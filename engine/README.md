@@ -6,7 +6,7 @@ Rust workspace for the Better Cartography engine. Apache-2.0.
 |-------|------|
 | `carto-core` | Project, layer and style model; display-list IR; command/undo; `.bcarto` package I/O. No native deps. |
 | `carto-data` | DuckDB (+spatial) project database, GDAL raster/vector access, imports. |
-| `carto-render` | Scene building (DB → display list) and Skia backends (raster/PNG now; Metal, PDF, SVG later). |
+| `carto-render` | Scene building (DB → display list), the canvas scene cache and Skia backends (raster/PNG and Metal now; PDF, SVG later). |
 | `carto-labels` | Label candidate placement with R-tree collision. |
 | `carto-terrain` | DEM grids and CPU reference relief shading; Metal kernels arrive in M2. |
 | `carto-session` | One open project: project + history + database + render. Shared by the FFI and the CLI. |

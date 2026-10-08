@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use carto_session::{Session, SessionError};
+use carto_session::{MetalTarget, Session, SessionError};
 
 uniffi::setup_scaffolding!();
 
@@ -203,5 +203,44 @@ impl Engine {
     /// interactive canvas; this stays for previews, Quick Look and the agent.
     pub fn render_png(&self, width: u32, height: u32) -> Result<Vec<u8>, EngineError> {
         self.with(|s| s.render_png(width, height))
+    }
+
+    /// Draw the map at `extent` into a Metal texture, normally the current
+    /// drawable of the canvas `MTKView`, with Skia's Metal backend.
+    ///
+    /// `device`, `queue` and `texture` are `id<MTLDevice>`,
+    /// `id<MTLCommandQueue>` and `id<MTLTexture>` pointers
+    /// (`Unmanaged.passUnretained(x).toOpaque()`) that stay alive for the
+    /// call. The texture comes from that device, is `width`×`height` pixels in
+    /// `.bgra8Unorm` and not framebuffer-only. `scale` is pixels per point.
+    /// The drawing is submitted to `queue`; present the drawable with a
+    /// command buffer from the same queue so it runs after the drawing. Keep
+    /// passing the same device and queue: the engine keeps one GPU context
+    /// for them. Call from one thread (the main thread in the app).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_into_texture(
+        &self,
+        device: u64,
+        queue: u64,
+        texture: u64,
+        width: u32,
+        height: u32,
+        scale: f64,
+        extent: ViewExtent,
+    ) -> Result<(), EngineError> {
+        if device == 0 || queue == 0 || texture == 0 {
+            return Err(EngineError::Failed("null Metal object".into()));
+        }
+        let handle = |p: u64| std::ptr::with_exposed_provenance::<std::ffi::c_void>(p as usize);
+        let target = MetalTarget {
+            device: handle(device),
+            queue: handle(queue),
+            texture: handle(texture),
+            width,
+            height,
+        };
+        // SAFETY: the Swift caller passes live Metal objects as documented
+        // above; UniFFI cannot express that contract in the signature.
+        self.with(|s| unsafe { s.render_into_texture(&target, scale, extent.into()) })
     }
 }

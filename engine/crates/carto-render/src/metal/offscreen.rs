@@ -1,0 +1,146 @@
+//! Offscreen Metal targets for tests, examples and benchmarks (feature
+//! `testing`): the system GPU, a command queue, textures to render into and
+//! a way to read them back. The app passes its own `MTKView` objects instead.
+
+use std::ptr::NonNull;
+
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2_metal::{
+    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue,
+    MTLCreateSystemDefaultDevice, MTLDevice, MTLOrigin, MTLPixelFormat, MTLResourceOptions,
+    MTLSize, MTLStorageMode, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+};
+
+use super::{Handle, MetalTarget};
+
+pub type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
+
+pub struct Offscreen {
+    device: Retained<ProtocolObject<dyn MTLDevice>>,
+    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+}
+
+impl Offscreen {
+    /// The system GPU and a new queue on it, or `None` on machines without a
+    /// usable GPU (some CI virtual machines).
+    pub fn system_default() -> Option<Self> {
+        let device = MTLCreateSystemDefaultDevice()?;
+        let queue = device.newCommandQueue()?;
+        Some(Offscreen { device, queue })
+    }
+
+    /// A `BGRA8Unorm` render target like an `MTKView` drawable's.
+    pub fn texture(&self, width: u32, height: u32) -> Texture {
+        // SAFETY: plain values; Metal validates the descriptor.
+        let desc = unsafe {
+            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                MTLPixelFormat::BGRA8Unorm,
+                width as usize,
+                height as usize,
+                false,
+            )
+        };
+        desc.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+        desc.setStorageMode(MTLStorageMode::Private);
+        self.device
+            .newTextureWithDescriptor(&desc)
+            .expect("Metal texture allocation")
+    }
+
+    /// The target describing `texture` on this device and queue. The pointers
+    /// are valid while `self` and `texture` live.
+    pub fn target(&self, texture: &Texture) -> MetalTarget {
+        MetalTarget {
+            device: Retained::as_ptr(&self.device).cast(),
+            queue: Retained::as_ptr(&self.queue).cast(),
+            texture: Retained::as_ptr(texture).cast(),
+            width: texture.width() as u32,
+            height: texture.height() as u32,
+        }
+    }
+
+    /// The device and queue pointers, as passed to the renderer.
+    pub fn handles(&self) -> (Handle, Handle) {
+        (
+            Retained::as_ptr(&self.device).cast(),
+            Retained::as_ptr(&self.queue).cast(),
+        )
+    }
+
+    /// A second queue on the same device.
+    pub fn other_queue(&self) -> Retained<ProtocolObject<dyn MTLCommandQueue>> {
+        self.device.newCommandQueue().expect("Metal command queue")
+    }
+
+    /// Wait until the GPU has finished drawing `texture` and return its
+    /// pixels as unpremultiplied-equivalent RGBA bytes (the canvas is opaque).
+    /// The blit reads the texture, so Metal orders it after the drawing that
+    /// was submitted to the queue before it.
+    pub fn read_rgba(&self, texture: &Texture) -> Vec<u8> {
+        let (w, h) = (texture.width(), texture.height());
+        let bgra = self.copy_region(texture, w, h);
+        bgra.chunks_exact(4)
+            .flat_map(|p| [p[2], p[1], p[0], p[3]])
+            .collect()
+    }
+
+    /// [`Self::read_rgba`], encoded as PNG.
+    pub fn read_png(&self, texture: &Texture) -> Result<Vec<u8>, crate::RenderError> {
+        let (w, h) = (texture.width() as i32, texture.height() as i32);
+        let info = skia_safe::ImageInfo::new(
+            (w, h),
+            skia_safe::ColorType::RGBA8888,
+            skia_safe::AlphaType::Unpremul,
+            None,
+        );
+        let data = skia_safe::Data::new_copy(&self.read_rgba(texture));
+        let image = skia_safe::images::raster_from_data(&info, data, w as usize * 4)
+            .ok_or(crate::RenderError::Encode)?;
+        let png = image
+            .encode(None, skia_safe::EncodedImageFormat::PNG, 100)
+            .ok_or(crate::RenderError::Encode)?;
+        Ok(png.as_bytes().to_vec())
+    }
+
+    /// Wait until the GPU has finished drawing `texture` (reads back one
+    /// pixel). For timing whole frames, CPU and GPU.
+    pub fn finish(&self, texture: &Texture) {
+        self.copy_region(texture, 1, 1);
+    }
+
+    fn copy_region(&self, texture: &Texture, w: usize, h: usize) -> Vec<u8> {
+        let len = w * h * 4;
+        let buffer = self
+            .device
+            .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
+            .expect("Metal buffer allocation");
+        let commands = self.queue.commandBuffer().expect("Metal command buffer");
+        let blit = commands.blitCommandEncoder().expect("Metal blit encoder");
+        // SAFETY: the region lies inside the texture, the buffer holds `len`
+        // bytes, and both outlive the wait below.
+        unsafe {
+            blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
+                texture,
+                0,
+                0,
+                MTLOrigin { x: 0, y: 0, z: 0 },
+                MTLSize {
+                    width: w,
+                    height: h,
+                    depth: 1,
+                },
+                &buffer,
+                0,
+                w * 4,
+                len,
+            );
+        }
+        blit.endEncoding();
+        commands.commit();
+        commands.waitUntilCompleted();
+        let contents: NonNull<u8> = buffer.contents().cast();
+        // SAFETY: a shared buffer of `len` bytes the GPU has finished writing.
+        unsafe { std::slice::from_raw_parts(contents.as_ptr(), len) }.to_vec()
+    }
+}

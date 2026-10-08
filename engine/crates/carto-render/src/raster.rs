@@ -55,7 +55,10 @@ fn new_surface(width: u32, height: u32) -> Result<Surface, RenderError> {
         .ok_or(RenderError::Surface(width, height))
 }
 
-fn draw(canvas: &Canvas, dl: &DisplayList, background: Option<Color>) {
+/// Clear to `background` and draw the display list under the canvas's
+/// current matrix. Every Skia backend draws through this one function (CPU
+/// raster here, Metal in [`crate::metal`]), so they produce the same picture.
+pub(crate) fn draw(canvas: &Canvas, dl: &DisplayList, background: Option<Color>) {
     canvas.clear(background.map(sk_color).unwrap_or(SkColor::TRANSPARENT));
     draw_group(canvas, &dl.root);
 }

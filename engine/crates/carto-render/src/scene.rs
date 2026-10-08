@@ -44,6 +44,50 @@ impl Viewport {
             ((self.extent.max_y - y) * s) as f32,
         ]
     }
+
+    /// The transform that moves a scene built for `self` to where the same map
+    /// coordinates fall in `other`: `other.to_px(p) == self.to_px(p) * scale + translate`.
+    pub fn transform_to(&self, other: &Viewport) -> ViewTransform {
+        let s = other.scale();
+        ViewTransform {
+            scale: s / self.scale(),
+            translate: [
+                (self.extent.min_x - other.extent.min_x) * s,
+                (other.extent.max_y - self.extent.max_y) * s,
+            ],
+        }
+    }
+}
+
+/// A uniform scale followed by a translation in pixel space:
+/// `p' = p * scale + translate`. Used to draw a scene built for one viewport
+/// into another without rebuilding it, and to go from points to device pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewTransform {
+    pub scale: f64,
+    pub translate: [f64; 2],
+}
+
+impl ViewTransform {
+    pub const IDENTITY: ViewTransform = ViewTransform {
+        scale: 1.0,
+        translate: [0.0, 0.0],
+    };
+
+    /// This transform followed by a uniform scale, e.g. points → pixels.
+    pub fn then_scale(self, factor: f64) -> ViewTransform {
+        ViewTransform {
+            scale: self.scale * factor,
+            translate: [self.translate[0] * factor, self.translate[1] * factor],
+        }
+    }
+
+    pub fn apply(&self, p: [f64; 2]) -> [f64; 2] {
+        [
+            p[0] * self.scale + self.translate[0],
+            p[1] * self.scale + self.translate[1],
+        ]
+    }
 }
 
 pub fn build_scene(
@@ -327,5 +371,32 @@ mod tests {
         let vp = Viewport::fit(Bbox::new(0.0, 0.0, 10.0, 10.0), 200, 100);
         assert_eq!(vp.extent.width(), 20.0);
         assert_eq!(vp.extent.center(), [5.0, 5.0]);
+    }
+
+    #[test]
+    fn transform_to_maps_a_built_scene_into_a_panned_and_zoomed_view() {
+        let built = Viewport::fit(Bbox::new(0.0, 0.0, 100.0, 50.0), 200, 100);
+        // Pan right/down and zoom in 2.5× around another point.
+        let live = Viewport::fit(Bbox::new(30.0, 5.0, 70.0, 25.0), 200, 100);
+        let t = built.transform_to(&live);
+        assert!((t.scale - 2.5).abs() < 1e-12);
+        for (x, y) in [(0.0, 0.0), (30.0, 25.0), (70.0, 5.0), (55.5, 12.25)] {
+            let [bx, by] = built.to_px(x, y);
+            let [lx, ly] = live.to_px(x, y);
+            let [tx, ty] = t.apply([bx as f64, by as f64]);
+            assert!((tx - lx as f64).abs() < 1e-3, "x of ({x}, {y})");
+            assert!((ty - ly as f64).abs() < 1e-3, "y of ({x}, {y})");
+        }
+        assert_eq!(built.transform_to(&built), ViewTransform::IDENTITY);
+    }
+
+    #[test]
+    fn then_scale_goes_from_points_to_pixels() {
+        let t = ViewTransform {
+            scale: 1.5,
+            translate: [10.0, -4.0],
+        }
+        .then_scale(2.0);
+        assert_eq!(t.apply([2.0, 3.0]), [26.0, 1.0]);
     }
 }
