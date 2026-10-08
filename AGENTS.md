@@ -1,0 +1,65 @@
+# Working in this repository
+
+Read this before changing anything. It applies to humans and coding agents alike.
+
+## What this is
+
+Better Cartography: a Mac-native cartography app. `PLAN.md` is the product and engineering
+plan; `docs/adr/` holds the architecture decisions; GitHub milestones M0–M7 and their issues
+track execution. Each issue has Context, Tasks, Acceptance and Pointers sections and names
+the issues it depends on. Pick issues labelled `agent-ready` in the earliest open milestone.
+
+## Layout and ownership
+
+| Path | Language | Notes |
+|------|----------|-------|
+| `engine/` | Rust 2024 edition | All behaviour lives in `carto-session`; `carto-ffi` and `carto-cli` are thin wrappers. Apache-2.0. |
+| `app/` | Swift 6, AppKit + SwiftUI | Generated Xcode project (`xcodegen`), edit `app/project.yml` not the project. Proprietary. |
+| `ml/` | Python | Relief-shading model. |
+| `skills/`, `evals/` | Markdown, YAML | Agent playbooks and eval tasks. |
+| `deps/`, `scripts/` | shell | Native dependency builds and the engine packaging script. |
+
+## Build and test
+
+```sh
+make test        # cargo test for the engine (needs: brew install gdal pkgconf)
+make engine      # cargo build --workspace
+make bindings    # engine XCFramework + UniFFI Swift bindings → app/Packages/CartoEngine
+make app         # xcodegen generate + xcodebuild (ad-hoc signed) into app/build
+make run         # build and launch the app
+make fixtures    # Natural Earth test data into testdata/natural-earth
+```
+
+Before opening a PR, from `engine/`: `cargo fmt --all --check`, `cargo clippy --workspace
+--all-targets -- -D warnings`, `cargo test --workspace`. CI runs exactly these, then builds
+the app. `xcodebuild` prints harmless CoreSimulator noise on this toolchain; ignore it.
+
+## Conventions
+
+- One behaviour, one place: add engine features to `carto-session` (or the crate below it),
+  then expose through `carto-ffi` and `carto-cli`. Never put logic in the Swift layer that
+  the CLI would also need.
+- Every project mutation is a `Command` with `apply`/`revert` (`carto-core::command`) so undo,
+  the agent's transactions and the CLI stay consistent.
+- Rendering backends consume only the display-list IR (`carto-core::display_list`). Do not
+  draw from geometry directly.
+- Style properties are constants or SQL evaluated by DuckDB; do not add a second expression
+  language.
+- Swift: main-actor UI, `nonisolated` for document read/write paths, no force-unwraps outside
+  `loadView`. The engine object is `Sendable`; call it from any thread.
+- Tests: unit tests next to the code; golden-image tests for rendering; keep fixtures small or
+  fetched by `testdata/fetch.sh`.
+- Decisions that change §4.2 of the plan get an ADR in `docs/adr/` (template there).
+- Commit messages: imperative subject, body explains why; reference the issue (`Closes #N`).
+- Do not commit anything under `app/build`, generated bindings, model weights or data; see
+  `.gitignore`.
+
+## Known constraints
+
+- Minimum macOS is 27 by decision (ADR 0006) but the skeleton targets 26.0 until the
+  Foundation Models work starts; raise `MACOSX_DEPLOYMENT_TARGET` in `app/project.yml` and
+  `engine/.cargo/config.toml` together.
+- The `gdal` crate is pinned to a git revision until a crates.io release supports GDAL 3.13.
+- DuckDB spatial types geometry columns as `GEOMETRY('EPSG:4326')`; read the CRS from the type.
+- `NSDocument` writes packages atomically, so the database works on a per-document copy and is
+  exported into the package on save (ADR 0003).

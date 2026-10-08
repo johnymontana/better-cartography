@@ -348,7 +348,7 @@ Confirmed with the project owner. Each gets an ADR in `docs/adr/` during M0.
 | 6 | NN relief training data | **Build our own dataset from the start** | No request to swisstopo. In-app curation tooling, openly licensed cantonal reliefs where terms allow, go/no-go gate at the end of M2 (§4.8). |
 | 7 | Distribution | **Direct download first, App Store later** | 1.0 is a notarized DMG with Sparkle; a sandboxed App Store build is a post-1.0 point release; payments provider chosen in M6. |
 
-Small follow-ups for the owner, none blocking: the organisation prefix for identifiers; whether the monorepo is public with `app/` source-available, or private with the engine mirrored to a public repo by CI (default: public); the payments provider.
+Small follow-ups for the owner, none blocking: the organisation prefix for identifiers; the monorepo is private for now at github.com/johnymontana/better-cartography; opening the engine publicly (CI mirror or flipping visibility) is a later call; the payments provider.
 
 ---
 

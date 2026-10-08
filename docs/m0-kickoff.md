@@ -26,6 +26,7 @@ Fixed after the first launch test: `@main` on an `NSApplicationDelegate` never
 instantiates the delegate without a main nib, so the menus were missing; the
 app now has an explicit `main.swift`.
 
-Open follow-ups from the kickoff: confirm the organisation prefix; decide
-public vs private repo. Resolved: `skia-safe` exposes both Ganesh and Graphite
+Open follow-ups from the kickoff: confirm the organisation prefix. The repo is
+private for now (github.com/johnymontana/better-cartography); execution is
+tracked there as milestones and issues (see `scripts/roadmap/`). Resolved: `skia-safe` exposes both Ganesh and Graphite
 behind feature flags; the engine uses Ganesh (ADR 0002).
