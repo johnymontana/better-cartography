@@ -177,6 +177,213 @@ impl VectorStyle {
             })],
         })
     }
+
+    pub fn to_json(&self) -> serde_json::Result<String> {
+        serde_json::to_string_pretty(self)
+    }
+
+    /// Parse a style and [`validate`](Self::validate) it. The serde model is
+    /// the schema: unknown symbol layer types, malformed colours and missing
+    /// properties are rejected while parsing.
+    pub fn from_json(json: &str) -> Result<Self, StyleError> {
+        let style: VectorStyle = serde_json::from_str(json)?;
+        style.validate()?;
+        Ok(style)
+    }
+
+    /// Checks serde cannot express: constant widths, sizes and dash lengths
+    /// are finite and non-negative, SQL expressions are not empty, and scale
+    /// ranges are ordered.
+    pub fn validate(&self) -> Result<(), StyleError> {
+        for rule in &self.rules {
+            let name = rule.name.as_str();
+            if let (Some(min), Some(max)) = (rule.min_scale, rule.max_scale)
+                && min > max
+            {
+                return Err(StyleError::invalid(
+                    name,
+                    format!("min_scale {min} is larger than max_scale {max}"),
+                ));
+            }
+            for layer in &rule.symbol.layers {
+                match layer {
+                    SymbolLayer::Fill(f) => check_sql(name, "fill color", &f.color)?,
+                    SymbolLayer::Stroke(s) => check_stroke(name, s)?,
+                    SymbolLayer::Marker(m) => {
+                        check_length(name, "marker size", &m.size)?;
+                        check_sql(name, "marker fill", &m.fill)?;
+                        if let Some(s) = &m.stroke {
+                            check_stroke(name, s)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The first rule's fill colour, stroke colour and stroke width, or
+    /// `None` when any of them is a SQL expression or there is no rule.
+    ///
+    /// The fill is the first fill layer's colour, else the first marker's
+    /// fill; the stroke is the first stroke layer, else the first marker's
+    /// outline. Properties the rule does not have are `None` in the result.
+    pub fn simple_style(&self) -> Option<SimpleStyle> {
+        let layers = &self.rules.first()?.symbol.layers;
+        let marker = layers.iter().find_map(|l| match l {
+            SymbolLayer::Marker(m) => Some(m),
+            _ => None,
+        });
+        let fill = layers
+            .iter()
+            .find_map(|l| match l {
+                SymbolLayer::Fill(f) => Some(&f.color),
+                _ => None,
+            })
+            .or(marker.map(|m| &m.fill));
+        let stroke = layers
+            .iter()
+            .find_map(|l| match l {
+                SymbolLayer::Stroke(s) => Some(s),
+                _ => None,
+            })
+            .or(marker.and_then(|m| m.stroke.as_ref()));
+        let mut simple = SimpleStyle::default();
+        if let Some(fill) = fill {
+            simple.fill = Some(*fill.constant()?);
+        }
+        if let Some(stroke) = stroke {
+            simple.stroke = Some(*stroke.color.constant()?);
+            simple.stroke_width = Some(*stroke.width.constant()?);
+        }
+        Some(simple)
+    }
+
+    /// Write the `Some` fields of `simple` into the first rule as constants,
+    /// replacing SQL expressions; `None` fields are left as they are. The
+    /// properties are found as in [`simple_style`](Self::simple_style). A
+    /// missing fill is added as a fill layer under the stack, a missing
+    /// stroke as a stroke layer on top (or as the marker's outline).
+    pub fn set_simple_style(&mut self, simple: &SimpleStyle) {
+        if self.rules.is_empty() {
+            *self = VectorStyle::simple(Symbol::default());
+        }
+        let layers = &mut self.rules[0].symbol.layers;
+
+        if let Some(color) = simple.fill {
+            if let Some(fill) = layers.iter_mut().find_map(|l| match l {
+                SymbolLayer::Fill(f) => Some(f),
+                _ => None,
+            }) {
+                fill.color = color.into();
+            } else if let Some(marker) = first_marker_mut(layers) {
+                marker.fill = color.into();
+            } else {
+                layers.insert(
+                    0,
+                    SymbolLayer::Fill(FillSymbol {
+                        color: color.into(),
+                    }),
+                );
+            }
+        }
+
+        if simple.stroke.is_none() && simple.stroke_width.is_none() {
+            return;
+        }
+        let stroke = if let Some(s) = layers.iter_mut().find_map(|l| match l {
+            SymbolLayer::Stroke(s) => Some(s),
+            _ => None,
+        }) {
+            s
+        } else if let Some(marker) = first_marker_mut(layers) {
+            marker.stroke.get_or_insert_with(StrokeSymbol::default)
+        } else {
+            let default = StrokeSymbol::default();
+            layers.push(SymbolLayer::Stroke(StrokeSymbol {
+                color: simple.stroke.map_or(default.color, Into::into),
+                width: simple.stroke_width.map_or(default.width, Into::into),
+                dash: None,
+            }));
+            return;
+        };
+        if let Some(color) = simple.stroke {
+            stroke.color = color.into();
+        }
+        if let Some(width) = simple.stroke_width {
+            stroke.width = width.into();
+        }
+    }
+}
+
+fn first_marker_mut(layers: &mut [SymbolLayer]) -> Option<&mut MarkerSymbol> {
+    layers.iter_mut().find_map(|l| match l {
+        SymbolLayer::Marker(m) => Some(m),
+        _ => None,
+    })
+}
+
+fn check_sql<T>(rule: &str, what: &str, e: &Expr<T>) -> Result<(), StyleError> {
+    match e.sql() {
+        Some(sql) if sql.trim().is_empty() => Err(StyleError::invalid(
+            rule,
+            format!("{what} has an empty SQL expression"),
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn check_length(rule: &str, what: &str, e: &Expr<f64>) -> Result<(), StyleError> {
+    check_sql(rule, what, e)?;
+    match e.constant() {
+        Some(v) if !v.is_finite() || *v < 0.0 => Err(StyleError::invalid(
+            rule,
+            format!("{what} must be a non-negative number, got {v}"),
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn check_stroke(rule: &str, s: &StrokeSymbol) -> Result<(), StyleError> {
+    check_sql(rule, "stroke color", &s.color)?;
+    check_length(rule, "stroke width", &s.width)?;
+    if let Some(dash) = &s.dash
+        && dash.iter().any(|d| !d.is_finite() || *d < 0.0)
+    {
+        return Err(StyleError::invalid(
+            rule,
+            "dash lengths must be non-negative numbers",
+        ));
+    }
+    Ok(())
+}
+
+/// Why a style could not be parsed or applied.
+#[derive(Debug, thiserror::Error)]
+pub enum StyleError {
+    #[error("invalid style JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("invalid style: {0}")]
+    Invalid(String),
+}
+
+impl StyleError {
+    fn invalid(rule: &str, message: impl fmt::Display) -> Self {
+        StyleError::Invalid(format!("rule “{rule}”: {message}"))
+    }
+}
+
+/// The fill colour, stroke colour and stroke width of a style's first rule:
+/// the part of a style the app's sidebar inspector and `carto style set
+/// --fill/--stroke/--width` edit. Read with [`VectorStyle::simple_style`],
+/// where `None` means the rule has no such property; written with
+/// [`VectorStyle::set_simple_style`], where `None` leaves it unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SimpleStyle {
+    pub fill: Option<Color>,
+    pub stroke: Option<Color>,
+    /// Points, like [`StrokeSymbol::width`].
+    pub stroke_width: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -220,6 +427,17 @@ pub struct StrokeSymbol {
     pub width: Expr<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dash: Option<Vec<f64>>,
+}
+
+impl Default for StrokeSymbol {
+    /// A solid black 1 pt line.
+    fn default() -> Self {
+        StrokeSymbol {
+            color: Color::BLACK.into(),
+            width: 1.0.into(),
+            dash: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -269,5 +487,150 @@ mod tests {
         let json = serde_json::to_string_pretty(&style).unwrap();
         let back: VectorStyle = serde_json::from_str(&json).unwrap();
         assert_eq!(style, back);
+    }
+
+    #[test]
+    fn from_json_round_trips_and_validates() {
+        for style in [
+            VectorStyle::default_polygon(),
+            VectorStyle::default_line(),
+            VectorStyle::default_point(),
+        ] {
+            assert_eq!(
+                VectorStyle::from_json(&style.to_json().unwrap()).unwrap(),
+                style
+            );
+        }
+        let bad = |json: &str| VectorStyle::from_json(json).unwrap_err().to_string();
+        assert!(bad("{").starts_with("invalid style JSON"));
+        assert!(
+            bad(r#"{"rules":[{"name":"r","symbol":{"layers":[{"type":"glow"}]}}]}"#)
+                .starts_with("invalid style JSON")
+        );
+        assert!(
+            bad(r#"{"rules":[{"name":"r","symbol":{"layers":[{"type":"fill","color":"red"}]}}]}"#)
+                .starts_with("invalid style JSON")
+        );
+        let negative = r##"{"rules":[{"name":"r","symbol":{"layers":[
+            {"type":"stroke","color":"#000000","width":-1}]}}]}"##;
+        assert_eq!(
+            bad(negative),
+            "invalid style: rule “r”: stroke width must be a non-negative number, got -1"
+        );
+        let empty_sql = r#"{"rules":[{"name":"r","symbol":{"layers":[
+            {"type":"fill","color":{"sql":" "}}]}}]}"#;
+        assert!(bad(empty_sql).contains("empty SQL expression"));
+        let scales =
+            r#"{"rules":[{"name":"r","min_scale":10,"max_scale":5,"symbol":{"layers":[]}}]}"#;
+        assert!(bad(scales).contains("min_scale"));
+    }
+
+    #[test]
+    fn simple_style_reads_constants_of_the_first_rule() {
+        let polygon = VectorStyle::default_polygon().simple_style().unwrap();
+        assert_eq!(polygon.fill, Some(Color::rgb(0xcf, 0xd8, 0xdc)));
+        assert_eq!(polygon.stroke, Some(Color::rgb(0x45, 0x5a, 0x64)));
+        assert_eq!(polygon.stroke_width, Some(0.6));
+
+        let line = VectorStyle::default_line().simple_style().unwrap();
+        assert_eq!(line.fill, None);
+        assert_eq!(line.stroke_width, Some(1.0));
+
+        let point = VectorStyle::default_point().simple_style().unwrap();
+        assert_eq!(point.fill, Some(Color::rgb(0xe5, 0x39, 0x35)));
+        assert_eq!(point.stroke, Some(Color::WHITE));
+
+        assert_eq!(VectorStyle::default().simple_style(), None);
+        let mut sql = VectorStyle::default_polygon();
+        sql.rules[0].symbol.layers[0] = SymbolLayer::Fill(FillSymbol {
+            color: Expr::Sql {
+                sql: "color_ramp(pop_est)".into(),
+            },
+        });
+        assert_eq!(sql.simple_style(), None);
+    }
+
+    #[test]
+    fn set_simple_style_rewrites_constants() {
+        let mut style = VectorStyle::default_polygon();
+        let red = Color::rgb(255, 0, 0);
+        style.set_simple_style(&SimpleStyle {
+            fill: Some(red),
+            ..Default::default()
+        });
+        let simple = style.simple_style().unwrap();
+        assert_eq!(simple.fill, Some(red));
+        assert_eq!(simple.stroke, Some(Color::rgb(0x45, 0x5a, 0x64)));
+        assert_eq!(style.rules[0].symbol.layers.len(), 2);
+
+        style.set_simple_style(&SimpleStyle {
+            stroke: Some(Color::BLACK),
+            stroke_width: Some(2.5),
+            ..Default::default()
+        });
+        assert_eq!(
+            style.simple_style(),
+            Some(SimpleStyle {
+                fill: Some(red),
+                stroke: Some(Color::BLACK),
+                stroke_width: Some(2.5),
+            })
+        );
+
+        // SQL values are replaced by the constant.
+        style.rules[0].symbol.layers[0] = SymbolLayer::Fill(FillSymbol {
+            color: Expr::Sql { sql: "c".into() },
+        });
+        style.set_simple_style(&SimpleStyle {
+            fill: Some(Color::WHITE),
+            ..Default::default()
+        });
+        assert_eq!(style.simple_style().unwrap().fill, Some(Color::WHITE));
+    }
+
+    #[test]
+    fn set_simple_style_adds_missing_layers() {
+        let mut line = VectorStyle::default_line();
+        line.set_simple_style(&SimpleStyle {
+            fill: Some(Color::WHITE),
+            ..Default::default()
+        });
+        assert!(matches!(
+            line.rules[0].symbol.layers[0],
+            SymbolLayer::Fill(_)
+        ));
+
+        let mut empty = VectorStyle::default();
+        empty.set_simple_style(&SimpleStyle {
+            stroke_width: Some(3.0),
+            ..Default::default()
+        });
+        assert_eq!(
+            empty.simple_style(),
+            Some(SimpleStyle {
+                fill: None,
+                stroke: Some(Color::BLACK),
+                stroke_width: Some(3.0),
+            })
+        );
+
+        let mut point = VectorStyle::default_point();
+        if let SymbolLayer::Marker(m) = &mut point.rules[0].symbol.layers[0] {
+            m.stroke = None;
+        }
+        point.set_simple_style(&SimpleStyle {
+            fill: Some(Color::BLACK),
+            stroke: Some(Color::WHITE),
+            stroke_width: None,
+        });
+        assert_eq!(point.rules[0].symbol.layers.len(), 1);
+        assert_eq!(
+            point.simple_style(),
+            Some(SimpleStyle {
+                fill: Some(Color::BLACK),
+                stroke: Some(Color::WHITE),
+                stroke_width: Some(1.0),
+            })
+        );
     }
 }

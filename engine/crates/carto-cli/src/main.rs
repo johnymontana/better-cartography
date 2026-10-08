@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use carto_data::Database;
 use carto_session::Session;
-use clap::{Parser, Subcommand};
+use carto_session::{Color, SimpleStyle};
+use clap::{ArgGroup, Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(name = "carto", version, about = "Better Cartography engine CLI")]
@@ -61,6 +62,57 @@ enum Command {
         db: PathBuf,
         query: String,
     },
+    /// Print or change a vector layer's style.
+    Style {
+        #[command(subcommand)]
+        action: StyleAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum StyleAction {
+    /// Print a layer's style as JSON.
+    Get {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+    },
+    /// Change a layer's style and save the package: replace it with JSON, or
+    /// set the fill colour, stroke colour and stroke width of its first rule.
+    #[command(group(
+        ArgGroup::new("change")
+            .required(true)
+            .multiple(true)
+            .args(["json", "fill", "stroke", "width"])
+    ))]
+    Set {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+        /// Replace the whole style with JSON read from this file (`-` for stdin).
+        #[arg(long, conflicts_with_all = ["fill", "stroke", "width"])]
+        json: Option<PathBuf>,
+        /// Fill colour: ff0000, '#ff0000' or '#ff000080' (quote a leading #).
+        #[arg(long, value_parser = parse_color)]
+        fill: Option<Color>,
+        /// Stroke colour, in the same forms as --fill.
+        #[arg(long, value_parser = parse_color)]
+        stroke: Option<Color>,
+        /// Stroke width in points.
+        #[arg(long)]
+        width: Option<f64>,
+    },
+}
+
+/// A hex colour with or without the leading `#`, which shells read as the
+/// start of a comment when it is not quoted.
+fn parse_color(s: &str) -> Result<Color, String> {
+    let hex = if s.starts_with('#') {
+        s.to_string()
+    } else {
+        format!("#{s}")
+    };
+    Color::from_hex(&hex).map_err(|e| e.to_string())
 }
 
 fn main() -> Result<()> {
@@ -165,6 +217,51 @@ fn main() -> Result<()> {
             let database = Database::open(&db).context("opening database")?;
             for line in database.query_json(&query).context("running query")? {
                 println!("{line}");
+            }
+        }
+        Command::Style {
+            action: StyleAction::Get { package, layer },
+        } => {
+            let s = Session::open_package(&package).context("opening package")?;
+            println!("{}", s.style_json(&layer).context("reading style")?);
+        }
+        Command::Style {
+            action:
+                StyleAction::Set {
+                    package,
+                    layer,
+                    json,
+                    fill,
+                    stroke,
+                    width,
+                },
+        } => {
+            let mut s = Session::open_package(&package).context("opening package")?;
+            let changed = match json {
+                Some(path) => {
+                    let text = if path.as_os_str() == "-" {
+                        std::io::read_to_string(std::io::stdin()).context("reading stdin")?
+                    } else {
+                        std::fs::read_to_string(&path)
+                            .with_context(|| format!("reading {}", path.display()))?
+                    };
+                    s.set_style_json(&layer, &text)
+                }
+                None => s.set_simple_style(
+                    &layer,
+                    &SimpleStyle {
+                        fill,
+                        stroke,
+                        stroke_width: width,
+                    },
+                ),
+            }
+            .context("setting style")?;
+            if changed {
+                s.save_package(&package).context("saving package")?;
+                println!("updated the style of layer {layer}");
+            } else {
+                println!("the style of layer {layer} is unchanged");
             }
         }
     }
