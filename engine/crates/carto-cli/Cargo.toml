@@ -13,6 +13,7 @@ path = "src/main.rs"
 anyhow = { workspace = true }
 carto-core = { workspace = true }
 carto-data = { workspace = true }
-carto-session = { workspace = true }
+# `offscreen`: `carto render --gpu` draws through the Metal backend.
+carto-session = { workspace = true, features = ["offscreen"] }
 clap = { version = "4", features = ["derive"] }
 tracing-subscriber = { workspace = true }

@@ -15,14 +15,24 @@ enum CanvasGPU {
 /// thread) the engine renders `extent` straight into the view's drawable
 /// with Skia's Metal backend and submits that work to the shared queue; the
 /// drawable is then presented from a command buffer on the same queue, so it
-/// goes on screen after the drawing. While only the extent moves, the engine
-/// redraws its cached scene under a transform (sharp vectors, no bitmap
-/// scaling) and rebuilds the scene once the controller commits the extent.
+/// goes on screen after the drawing. While a gesture or a resize is under
+/// way, frames are live: the engine redraws its cached scene under a
+/// transform (sharp vectors, no bitmap scaling) instead of rebuilding it on
+/// the main thread. The first frame after the view comes to rest is settled
+/// and rebuilds the scene for the final extent and size.
 @MainActor
 final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     /// The extent to draw. The controller moves it during gestures, ahead of
     /// the engine's committed view.
     var extent: ViewExtent
+    /// A gesture is moving `extent`; set by the controller.
+    var live = false
+
+    /// The drawable size changed recently (live resize, sidebar animation).
+    private var resizing = false
+    private var resizeSettle: Task<Void, Never>?
+    /// How long the size must stay put before the scene is rebuilt for it.
+    private static let resizeSettleDelay = Duration.milliseconds(150)
 
     private let engine: Engine
     private let queue: (any MTLCommandQueue)?
@@ -42,6 +52,16 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        // Draw the cached scene scaled into each new size; once the size has
+        // stayed put for a moment, draw one settled frame, which rebuilds it.
+        resizing = true
+        resizeSettle?.cancel()
+        resizeSettle = Task { [weak self, weak view] in
+            try? await Task.sleep(for: Self.resizeSettleDelay)
+            guard !Task.isCancelled, let self else { return }
+            self.resizing = false
+            view?.needsDisplay = true
+        }
         view.needsDisplay = true
     }
 
@@ -60,7 +80,7 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
                 device: Self.handle(device), queue: Self.handle(queue), texture: Self.handle(texture),
                 width: UInt32(texture.width), height: UInt32(texture.height),
                 scale: Double(texture.width) / Double(view.bounds.width),
-                extent: extent)
+                extent: extent, frame: live || resizing ? .live : .settled)
             lastError = nil
         } catch {
             // Keep the previous frame on screen; report each new failure once.
@@ -127,8 +147,15 @@ final class CanvasFrameStats {
             let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * 0.95 + 0.5))]
             return String(format: "mean %.2f p95 %.2f max %.2f", mean, p95, sorted.last ?? 0)
         }
-        let line = "\(Date()) \(label): \(drawMs.count) frames; draw(in:) ms \(summary(drawMs)); "
-            + "present interval ms \(summary(presentIntervalsMs))"
+        note("\(label): \(drawMs.count) frames; draw(in:) ms \(summary(drawMs)); "
+            + "present interval ms \(summary(presentIntervalsMs))")
+        drawMs.removeAll()
+        presentIntervalsMs.removeAll()
+    }
+
+    /// Log one line and append it, timestamped, to the log file.
+    func note(_ text: String) {
+        let line = "\(Date()) \(text)"
         Self.log.info("\(line, privacy: .public)")
         if let data = (line + "\n").data(using: .utf8) {
             if let file = FileHandle(forWritingAtPath: Self.path) {
@@ -139,8 +166,6 @@ final class CanvasFrameStats {
                 FileManager.default.createFile(atPath: Self.path, contents: data)
             }
         }
-        drawMs.removeAll()
-        presentIntervalsMs.removeAll()
     }
 }
 #endif

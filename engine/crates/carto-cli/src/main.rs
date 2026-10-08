@@ -45,6 +45,11 @@ enum Command {
         width: u32,
         #[arg(long, default_value_t = 1000)]
         height: u32,
+        /// Draw with the GPU (Skia's Metal backend, the app canvas's path)
+        /// into an offscreen texture and read it back, instead of the CPU
+        /// raster. Needs a Metal device.
+        #[arg(long)]
+        gpu: bool,
     },
     /// Describe a raster or vector file through GDAL.
     Info { file: PathBuf },
@@ -158,9 +163,15 @@ fn main() -> Result<()> {
             out,
             width,
             height,
+            gpu,
         } => {
-            let s = Session::open_package(&package).context("opening package")?;
-            let png = s.render_png(width, height).context("rendering")?;
+            let mut s = Session::open_package(&package).context("opening package")?;
+            let png = if gpu {
+                s.render_png_gpu(width, height)
+                    .context("rendering with the GPU")?
+            } else {
+                s.render_png(width, height).context("rendering")?
+            };
             std::fs::write(&out, png).with_context(|| format!("writing {}", out.display()))?;
             println!("wrote {} ({width}×{height})", out.display());
         }

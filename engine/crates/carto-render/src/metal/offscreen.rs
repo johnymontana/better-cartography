@@ -1,7 +1,9 @@
-//! Offscreen Metal targets for tests, examples and benchmarks (feature
-//! `testing`): the system GPU, a command queue, textures to render into and
-//! a way to read them back. The app passes its own `MTKView` objects instead.
+//! Offscreen Metal targets (feature `offscreen`): the system GPU, a command
+//! queue, textures to render into and a way to read them back. `carto render
+//! --gpu`, the GPU tests, examples and benchmarks use them; the app passes its
+//! own `MTKView` objects instead.
 
+use std::io::Write;
 use std::ptr::NonNull;
 
 use objc2::rc::Retained;
@@ -16,6 +18,9 @@ use super::{Handle, MetalTarget};
 
 pub type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 
+/// Set to `1` to make GPU tests fail, rather than skip, without a GPU.
+pub const REQUIRE_GPU: &str = "CARTO_REQUIRE_GPU";
+
 pub struct Offscreen {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
@@ -28,6 +33,26 @@ impl Offscreen {
         let device = MTLCreateSystemDefaultDevice()?;
         let queue = device.newCommandQueue()?;
         Some(Offscreen { device, queue })
+    }
+
+    /// The system GPU for the test `name`. Without one the test should return
+    /// early: this reports it as skipped on stderr, so a log tells a skip from
+    /// a pass. With `CARTO_REQUIRE_GPU=1` (`make test` sets it) a missing GPU
+    /// fails the test instead, for machines that are expected to have one.
+    pub fn for_test(name: &str) -> Option<Self> {
+        if let Some(gpu) = Self::system_default() {
+            return Some(gpu);
+        }
+        if std::env::var_os(REQUIRE_GPU).is_some_and(|v| v == "1") {
+            panic!("{name}: no Metal device, and {REQUIRE_GPU}=1");
+        }
+        // Straight to the stderr handle: the test harness captures
+        // `eprintln!` and only shows it for failing tests.
+        let _ = writeln!(
+            std::io::stderr(),
+            "skipped {name}: no Metal device (set {REQUIRE_GPU}=1 to fail instead)"
+        );
+        None
     }
 
     /// A `BGRA8Unorm` render target like an `MTKView` drawable's.

@@ -19,5 +19,7 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   fill/stroke/width view of the first rule in `carto-session`, `carto-ffi` and `carto style
   get|set`; a debounced fill/stroke/width inspector under the app's layer list.
 - Metal canvas: the map view is an `MTKView` the engine draws into with Skia's Metal (Ganesh)
-  backend (`carto-render::metal`, `Engine.render_into_texture`); the scene is cached per committed
-  view and redrawn under a transform during pan and pinch (#1).
+  backend (`carto-render::metal`, `Engine.render_into_texture`); the scene is cached and redrawn
+  under a transform during pan, pinch and window resizes, and rebuilt once the view settles. Each
+  gesture commits the view once, as an undoable step. `carto render --gpu` draws through the same
+  Metal path headlessly (#1).

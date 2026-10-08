@@ -13,14 +13,15 @@ geojson = "0.24"
 serde_json = { workspace = true }
 skia-safe = { version = "0.153", features = ["metal", "ganesh", "textlayout"] }
 thiserror = { workspace = true }
-# Only for the `testing` feature (offscreen Metal targets).
+# Only for the `offscreen` feature (offscreen Metal targets).
 objc2 = { version = "0.6", optional = true }
 objc2-metal = { version = "0.3", optional = true }
 
 [features]
 # `metal::offscreen`: render into offscreen Metal textures and read them back,
-# for tests, examples and benchmarks in this and dependent crates.
-testing = ["dep:objc2", "dep:objc2-metal"]
+# for `carto render --gpu`, tests, examples and benchmarks. The app passes its
+# own MTKView textures and does not need it.
+offscreen = ["dep:objc2", "dep:objc2-metal"]
 
 [dev-dependencies]
 objc2 = "0.6"

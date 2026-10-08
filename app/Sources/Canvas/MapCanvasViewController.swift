@@ -5,15 +5,17 @@ import MetalKit
 
 /// Owns the canvas view, the viewport (pan/zoom) and the canvas renderer.
 /// Gestures move `extent` and ask for a frame; the engine draws the moving
-/// extent from its cached scene, and rebuilds the scene when the gesture ends
-/// and the extent is committed to the project.
+/// extent from its cached scene (live frames). When the view decides the
+/// gesture is over, the extent is committed to the project as one undo step
+/// and the next frame rebuilds the scene for it (a settled frame).
 final class MapCanvasViewController: NSViewController {
     private let document: MapDocument
     private let renderer: MapCanvasRenderer
     private var canvas: MapCanvasView?
+    private var observing = false
 
     /// The extent on screen. During a gesture it runs ahead of the engine's
-    /// committed view; `commitExtent` pushes it.
+    /// view; `commitExtent` pushes it.
     private var extent: ViewExtent {
         didSet {
             renderer.extent = extent
@@ -21,9 +23,21 @@ final class MapCanvasViewController: NSViewController {
         }
     }
 
+    /// The engine's view as this controller last saw it. When a refresh
+    /// brings a different one, the view changed behind the canvas (undo,
+    /// Zoom to Fit, reading a file) and the canvas shows it.
+    private var committedExtent: ViewExtent
+
+    /// A gesture has moved `extent` and not committed it yet; its frames are
+    /// drawn live, from the cached scene.
+    private var gestureActive = false {
+        didSet { renderer.live = gestureActive }
+    }
+
     init(document: MapDocument) {
         self.document = document
         self.extent = document.state.extent
+        self.committedExtent = document.state.extent
         self.renderer = MapCanvasRenderer(
             engine: document.engine, queue: CanvasGPU.queue, extent: document.state.extent)
         super.init(nibName: nil, bundle: nil)
@@ -44,13 +58,23 @@ final class MapCanvasViewController: NSViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        observeState()
-        // The document may have refreshed its state (after reading a file)
-        // between init and now; later refreshes arrive through observeState.
-        extent = document.state.extent
+        // AppKit calls this again whenever the window comes back (after a
+        // miniaturize, a tab switch); observe once.
+        if !observing {
+            observing = true
+            observeState()
+        }
+        // The engine is the source of truth: the document may have read a
+        // file between init and now.
+        syncWithEngine()
         #if DEBUG
         startBenchmarkIfRequested()
         #endif
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        canvas?.finishPendingGesture()
     }
 
     override func viewDidLayout() {
@@ -58,16 +82,29 @@ final class MapCanvasViewController: NSViewController {
         redraw()
     }
 
-    /// Redraw whenever the document state's revision changes.
+    /// Follow the engine whenever the document state's revision changes.
     private func observeState() {
         withObservationTracking {
             _ = document.state.revision
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
-                self.extent = self.document.state.extent
+                self.syncWithEngine()
                 self.observeState()
             }
+        }
+    }
+
+    /// Show the engine's view if it changed behind the canvas; otherwise keep
+    /// the on-screen extent, which runs ahead of it during a gesture, and
+    /// redraw for whatever else changed (a layer, a style).
+    private func syncWithEngine() {
+        let engineExtent = document.engine.viewExtent()
+        if engineExtent != committedExtent {
+            committedExtent = engineExtent
+            extent = engineExtent
+        } else {
+            redraw()
         }
     }
 
@@ -78,39 +115,61 @@ final class MapCanvasViewController: NSViewController {
 
     // MARK: - Viewport
 
-    private var unitsPerPoint: Double {
-        let width = max(view.bounds.width, 1)
-        return (extent.maxX - extent.minX) / Double(width)
+    /// The extent as the engine draws it: grown to the view's aspect ratio
+    /// (`fitViewExtent`). Gestures are measured against this, so the map
+    /// follows the fingers whatever the stored extent's aspect.
+    private var shownExtent: ViewExtent {
+        fitViewExtent(extent: extent, width: Double(view.bounds.width), height: Double(view.bounds.height))
+    }
+
+    private func unitsPerPoint(_ shown: ViewExtent) -> Double {
+        (shown.maxX - shown.minX) / Double(max(view.bounds.width, 1))
     }
 
     private func pan(dx: CGFloat, dy: CGFloat) {
-        let s = unitsPerPoint
+        let shown = shownExtent
+        let s = unitsPerPoint(shown)
+        gestureActive = true
         extent = ViewExtent(
-            minX: extent.minX - Double(dx) * s, minY: extent.minY + Double(dy) * s,
-            maxX: extent.maxX - Double(dx) * s, maxY: extent.maxY + Double(dy) * s)
+            minX: shown.minX - Double(dx) * s, minY: shown.minY + Double(dy) * s,
+            maxX: shown.maxX - Double(dx) * s, maxY: shown.maxY + Double(dy) * s)
     }
 
     private func magnify(by delta: CGFloat, at point: CGPoint) {
+        gestureActive = true
         zoom(factor: 1.0 / (1.0 + Double(delta)), at: point)
     }
 
+    /// Scale the shown extent by `factor` around `point` (points from the top
+    /// left), which stays under the cursor.
     private func zoom(factor: Double, at point: CGPoint) {
-        let s = unitsPerPoint
-        let ax = extent.minX + Double(point.x) * s
-        let ay = extent.maxY - Double(point.y) * s
+        let shown = shownExtent
+        let s = unitsPerPoint(shown)
+        let ax = shown.minX + Double(point.x) * s
+        let ay = shown.maxY - Double(point.y) * s
         extent = ViewExtent(
-            minX: ax - (ax - extent.minX) * factor, minY: ay - (ay - extent.minY) * factor,
-            maxX: ax + (extent.maxX - ax) * factor, maxY: ay + (extent.maxY - ay) * factor)
+            minX: ax - (ax - shown.minX) * factor, minY: ay - (ay - shown.minY) * factor,
+            maxX: ax + (shown.maxX - ax) * factor, maxY: ay + (shown.maxY - ay) * factor)
     }
 
-    /// Push the on-screen extent into the project; the next frame rebuilds
-    /// the scene for it.
-    private func commitExtent() {
-        do {
-            try document.engine.setViewExtent(extent: extent)
-            document.updateChangeCount(.changeDone)
-        } catch {
-            document.presentError(error)
+    /// Push the on-screen extent into the project as one undo step; the next
+    /// frame rebuilds the scene for it.
+    private func commitExtent(actionName: String = "Change View") {
+        gestureActive = false
+        if extent != committedExtent {
+            do {
+                try document.engine.setViewExtent(extent: extent)
+                committedExtent = document.engine.viewExtent()
+                // The engine records the view change; mirror it so Edit › Undo
+                // stays in step with the engine's history.
+                document.registerEngineUndo(actionName: actionName)
+                document.changed()
+                #if DEBUG
+                benchmarkCommits += 1
+                #endif
+            } catch {
+                document.presentError(error)
+            }
         }
         redraw()
         #if DEBUG
@@ -120,7 +179,9 @@ final class MapCanvasViewController: NSViewController {
 
     @IBAction func zoomToFit(_ sender: Any?) {
         do {
-            _ = try document.engine.zoomToAll()
+            if try document.engine.zoomToAll() {
+                document.registerEngineUndo(actionName: "Zoom to Fit")
+            }
             document.changed()
         } catch {
             document.presentError(error)
@@ -129,45 +190,94 @@ final class MapCanvasViewController: NSViewController {
 
     @IBAction func zoomIn(_ sender: Any?) {
         zoom(factor: 0.5, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
-        commitExtent()
+        commitExtent(actionName: "Zoom In")
     }
 
     @IBAction func zoomOut(_ sender: Any?) {
         zoom(factor: 2.0, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
-        commitExtent()
+        commitExtent(actionName: "Zoom Out")
     }
 
     // MARK: - Frame-time benchmark (debug builds)
 
     #if DEBUG
+    private var benchmarkStarted = false
     private var benchmarkFrame = 0
+    /// View commits since the benchmark started.
+    private var benchmarkCommits = 0
 
     /// With `-CanvasBenchmark YES` on the command line, replay a scripted
-    /// trackpad pan and pinch through the gesture handlers, one step per
-    /// display refresh, and log the frame times (see `CanvasFrameStats`).
+    /// trackpad pan with momentum, a pinch and a burst of mouse-wheel ticks,
+    /// one step per display refresh, and log the frame times of each gesture
+    /// and the number of view commits (see `CanvasFrameStats`). Scrolls go
+    /// through `MapCanvasView.scrollWheel(with:)` as synthesized events with
+    /// real phases, so the deferred commits and the rebuilds after them are
+    /// measured too. Runs once per canvas, on its first appearance.
     private func startBenchmarkIfRequested() {
-        guard UserDefaults.standard.bool(forKey: "CanvasBenchmark"), let canvas else { return }
-        benchmarkFrame = 0
+        guard UserDefaults.standard.bool(forKey: "CanvasBenchmark"), !benchmarkStarted,
+              let canvas
+        else { return }
+        benchmarkStarted = true
         canvas.displayLink(target: self, selector: #selector(benchmarkStep(_:))).add(to: .main, forMode: .common)
     }
 
     @objc private func benchmarkStep(_ link: CADisplayLink) {
-        let steps = 240
-        let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-        switch benchmarkFrame {
-        case 0:
-            renderer.frameStats.flush(label: "before benchmark")
-        case 1...steps:
-            pan(dx: -3, dy: 1)
-        case (steps + 1)...(2 * steps):
-            magnify(by: 0.004, at: center)
-        default:
+        guard let canvas else {
             link.invalidate()
-            commitExtent()
-            NSLog("canvas benchmark done, see \(CanvasFrameStats.path)")
             return
         }
+        let steps = 120
+        let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        let step = benchmarkFrame
         benchmarkFrame += 1
+        switch step {
+        case 0:
+            renderer.frameStats.flush(label: "before benchmark")
+            benchmarkCommits = 0
+        case 1...steps:
+            // Fingers down, moving, lifted ...
+            let phase: CGScrollPhase = step == 1 ? .began : step == steps ? .ended : .changed
+            Self.scroll(canvas, dx: -6, dy: 2, phase: phase)
+        case (steps + 1)...(2 * steps):
+            // ... then momentum carries the pan on: one commit, when it stops.
+            let momentum: CGMomentumScrollPhase =
+                step == steps + 1 ? .begin : step == 2 * steps ? .end : .continuous
+            Self.scroll(canvas, dx: -3, dy: 1, momentum: momentum)
+        case (2 * steps + 1)...(4 * steps):
+            // A pinch. AppKit cannot synthesize magnify events, so this calls
+            // the handlers the view calls.
+            magnify(by: 0.004, at: center)
+            if step == 4 * steps { commitExtent() }
+        case (4 * steps + 1)...(5 * steps):
+            // A mouse wheel: a tick every fourth frame, no phases; one commit
+            // once it rests.
+            if step % 4 == 0 { Self.scroll(canvas, dx: 0, dy: -8) }
+        case (5 * steps + 1)...(6 * steps):
+            break  // Let the wheel's commit and its rebuild happen.
+        default:
+            link.invalidate()
+            renderer.frameStats.flush(label: "after the last commit")
+            renderer.frameStats.note(
+                "benchmark: \(benchmarkCommits) view commits for 3 gestures (pan with momentum, pinch, wheel)")
+            NSLog("canvas benchmark done, see \(CanvasFrameStats.path)")
+        }
+    }
+
+    /// Deliver a synthesized trackpad (with a phase) or mouse-wheel (no phase)
+    /// scroll event to the canvas.
+    private static func scroll(
+        _ canvas: MapCanvasView, dx: Int32, dy: Int32, phase: CGScrollPhase? = nil,
+        momentum: CGMomentumScrollPhase = .none
+    ) {
+        guard let cg = CGEvent(
+            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)
+        else { return }
+        if let phase {
+            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+        }
+        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
+        guard let event = NSEvent(cgEvent: cg) else { return }
+        canvas.scrollWheel(with: event)
     }
     #endif
 }

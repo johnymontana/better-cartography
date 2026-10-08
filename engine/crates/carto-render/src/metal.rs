@@ -12,6 +12,7 @@
 //! with a command buffer from that queue, which orders it after the drawing.
 
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use carto_core::display_list::DisplayList;
@@ -24,7 +25,7 @@ use crate::RenderError;
 use crate::raster;
 use crate::scene::ViewTransform;
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(any(test, feature = "offscreen"))]
 pub mod offscreen;
 
 /// A raw Objective-C object pointer, as Skia takes it.
@@ -54,11 +55,17 @@ pub struct MetalRenderer {
     /// It is taken out for the duration of a frame and put back afterwards.
     context: Option<Sendable<DirectContext>>,
     contexts_created: u32,
+    /// Unique per renderer created in this process.
+    id: u64,
 }
+
+/// Renderers created so far, for [`MetalRenderer::id`].
+static RENDERERS_CREATED: AtomicU64 = AtomicU64::new(0);
 
 impl std::fmt::Debug for MetalRenderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MetalRenderer")
+            .field("id", &self.id)
             .field("device", &format_args!("{:#x}", self.device))
             .field("queue", &format_args!("{:#x}", self.queue))
             .field("contexts_created", &self.contexts_created)
@@ -84,6 +91,7 @@ impl MetalRenderer {
             queue: queue.addr(),
             context: None,
             contexts_created: 0,
+            id: RENDERERS_CREATED.fetch_add(1, Ordering::Relaxed) + 1,
         };
         // Create the context now so a bad device fails here, not mid-frame.
         let context = renderer.take_context()?;
@@ -100,6 +108,13 @@ impl MetalRenderer {
     /// context was lost and rebuilt. For tests and diagnostics.
     pub fn contexts_created(&self) -> u32 {
         self.contexts_created
+    }
+
+    /// Identifies this renderer among all created in the process (from 1), so
+    /// callers can tell a reused renderer from a new one. For tests and
+    /// diagnostics.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     /// Clear `target` to `background` and draw `dl` into it, mapping display
@@ -236,11 +251,12 @@ mod tests {
         DisplayList { root }
     }
 
-    // Each test returns early, passing, on machines without a GPU.
+    // Without a GPU each test reports itself skipped and returns early (see
+    // `Offscreen::for_test`).
 
     #[test]
     fn metal_matches_the_cpu_raster() {
-        let Some(gpu) = Offscreen::system_default() else {
+        let Some(gpu) = Offscreen::for_test("metal_matches_the_cpu_raster") else {
             return;
         };
         let dl = square_scene();
@@ -282,7 +298,7 @@ mod tests {
 
     #[test]
     fn transform_moves_and_scales_the_vectors() {
-        let Some(gpu) = Offscreen::system_default() else {
+        let Some(gpu) = Offscreen::for_test("transform_moves_and_scales_the_vectors") else {
             return;
         };
         let dl = square_scene();
@@ -325,7 +341,7 @@ mod tests {
 
     #[test]
     fn one_context_serves_many_frames() {
-        let Some(gpu) = Offscreen::system_default() else {
+        let Some(gpu) = Offscreen::for_test("one_context_serves_many_frames") else {
             return;
         };
         let dl = square_scene();
@@ -348,17 +364,51 @@ mod tests {
         assert!(err.is_err(), "a target on another queue is refused");
     }
 
+    /// The app's path: every frame goes through `with_shared_renderer`. This is
+    /// the only test in the crate that touches the process-wide renderer, so
+    /// no other test swaps it between the calls below.
     #[test]
-    fn the_shared_renderer_follows_the_device_and_queue() {
-        let Some(gpu) = Offscreen::system_default() else {
+    fn the_shared_renderer_is_reused_until_the_queue_changes() {
+        let Some(gpu) =
+            Offscreen::for_test("the_shared_renderer_is_reused_until_the_queue_changes")
+        else {
             return;
         };
-        let (device, queue) = gpu.handles();
-        let first = unsafe { with_shared_renderer(device, queue, |r| Ok(r.uses(device, queue))) };
-        assert!(first.unwrap());
+        let dl = square_scene();
+        let tex = gpu.texture(16, 16);
+        let target = gpu.target(&tex);
+        // One frame through the shared renderer: its id, its context count and
+        // whether it draws with the target's device and queue.
+        let frame = |t: &MetalTarget| {
+            unsafe {
+                with_shared_renderer(t.device, t.queue, |r| {
+                    r.render(t, &dl, None, ViewTransform::IDENTITY)?;
+                    Ok((r.id(), r.contexts_created(), r.uses(t.device, t.queue)))
+                })
+            }
+            .unwrap()
+        };
+
+        let (first, contexts, uses) = frame(&target);
+        assert!(uses);
+        assert_eq!(contexts, 1);
+        for _ in 0..3 {
+            assert_eq!(
+                frame(&target),
+                (first, 1, true),
+                "the same device and queue reuse the renderer and its context"
+            );
+        }
+
         let other = gpu.other_queue();
-        let other = Retained::as_ptr(&other).cast();
-        let second = unsafe { with_shared_renderer(device, other, |r| Ok(r.uses(device, other))) };
-        assert!(second.unwrap(), "a new queue replaces the shared renderer");
+        let on_other = MetalTarget {
+            queue: Retained::as_ptr(&other).cast(),
+            ..target
+        };
+        let (replaced, contexts, uses) = frame(&on_other);
+        assert!(uses);
+        assert_eq!(contexts, 1);
+        assert_ne!(replaced, first, "a new queue replaces the shared renderer");
+        assert_eq!(frame(&on_other).0, replaced, "which is then reused");
     }
 }

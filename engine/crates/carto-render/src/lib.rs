@@ -7,7 +7,7 @@ pub mod metal;
 pub mod raster;
 pub mod scene;
 
-pub use cache::SceneCache;
+pub use cache::{FrameKind, SceneCache};
 pub use raster::{render_png, render_rgba};
 pub use scene::{ViewTransform, Viewport, build_scene};
 

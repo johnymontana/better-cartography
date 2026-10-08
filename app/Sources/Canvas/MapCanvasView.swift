@@ -5,13 +5,26 @@ import MetalKit
 /// The map canvas: an `MTKView` the engine draws into with Skia's Metal
 /// backend (see `MapCanvasRenderer`). It draws on demand, when something
 /// sets `needsDisplay`, on the main thread; there is no render loop. It
-/// forwards trackpad gestures to its controller, which owns the viewport.
+/// forwards trackpad gestures to its controller, which owns the viewport,
+/// and decides when a gesture has ended.
 final class MapCanvasView: MTKView {
     /// Scroll deltas in points (natural direction already applied by AppKit).
     var onPan: ((CGFloat, CGFloat) -> Void)?
     /// Magnification delta and the anchor point in points from the top left.
     var onMagnify: ((CGFloat, CGPoint) -> Void)?
+    /// A gesture is over: once per pinch, per trackpad scroll including its
+    /// momentum, and per burst of mouse-wheel ticks.
     var onGestureEnd: (() -> Void)?
+
+    /// After the fingers lift, how long to wait for momentum scrolling to
+    /// start before the scroll counts as ended. Momentum follows at once.
+    private static let momentumWait = Duration.milliseconds(100)
+    /// How long a mouse wheel, which reports no phases, must rest before its
+    /// ticks count as one ended gesture.
+    private static let wheelRest = Duration.milliseconds(250)
+
+    /// A gesture end waiting for momentum or for the wheel to rest.
+    private var pendingEnd: Task<Void, Never>?
 
     override init(frame frameRect: CGRect, device: (any MTLDevice)?) {
         super.init(frame: frameRect, device: device)
@@ -32,19 +45,65 @@ final class MapCanvasView: MTKView {
     override var acceptsFirstResponder: Bool { true }
 
     override func scrollWheel(with event: NSEvent) {
-        onPan?(event.scrollingDeltaX, event.scrollingDeltaY)
-        if event.phase == .ended || event.momentumPhase == .ended || (event.phase == [] && event.momentumPhase == []) {
-            onGestureEnd?()
+        if event.phase == .began || event.phase == .mayBegin || event.momentumPhase == .began {
+            // Fingers are back on the trackpad, or momentum carries the
+            // scroll on: the gesture continues.
+            cancelPendingEnd()
+        }
+        if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 {
+            onPan?(event.scrollingDeltaX, event.scrollingDeltaY)
+        }
+        if event.momentumPhase == .ended || event.momentumPhase == .cancelled {
+            endGesture()
+        } else if event.phase == .ended || event.phase == .cancelled {
+            // Fingers lifted; a flick continues as momentum events.
+            endGesture(after: Self.momentumWait)
+        } else if event.phase == [] && event.momentumPhase == [] {
+            // A mouse wheel tick.
+            endGesture(after: Self.wheelRest)
         }
     }
 
     override func magnify(with event: NSEvent) {
-        // The view is not flipped (the Metal layer draws top-down regardless);
-        // the viewport math measures y from the top.
-        let point = convert(event.locationInWindow, from: nil)
-        onMagnify?(event.magnification, CGPoint(x: point.x, y: bounds.height - point.y))
-        if event.phase == .ended {
-            onGestureEnd?()
+        if event.phase == .began {
+            cancelPendingEnd()
         }
+        if event.magnification != 0 {
+            // The view is not flipped (the Metal layer draws top-down
+            // regardless); the viewport math measures y from the top.
+            let point = convert(event.locationInWindow, from: nil)
+            onMagnify?(event.magnification, CGPoint(x: point.x, y: bounds.height - point.y))
+        }
+        if event.phase == .ended || event.phase == .cancelled {
+            endGesture()
+        }
+    }
+
+    /// End a gesture that is still waiting for momentum or a resting wheel
+    /// now, e.g. before the view goes off screen.
+    func finishPendingGesture() {
+        guard pendingEnd != nil else { return }
+        endGesture()
+    }
+
+    /// End the gesture now, or after `delay` unless another event continues
+    /// it first.
+    private func endGesture(after delay: Duration? = nil) {
+        cancelPendingEnd()
+        guard let delay else {
+            onGestureEnd?()
+            return
+        }
+        pendingEnd = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.pendingEnd = nil
+            self.onGestureEnd?()
+        }
+    }
+
+    private func cancelPendingEnd() {
+        pendingEnd?.cancel()
+        pendingEnd = nil
     }
 }

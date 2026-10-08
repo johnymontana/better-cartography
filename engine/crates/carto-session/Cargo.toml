@@ -14,6 +14,13 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
+[features]
+# `Session::render_png_gpu` (`carto render --gpu`): draw through the Metal
+# backend into an offscreen texture. The app draws into its own MTKView and
+# leaves it off.
+offscreen = ["carto-render/offscreen"]
+
 [dev-dependencies]
-carto-render = { workspace = true, features = ["testing"] }
+carto-render = { workspace = true, features = ["offscreen"] }
+skia-safe = "0.153"
 tempfile = { workspace = true }

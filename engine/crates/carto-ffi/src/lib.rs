@@ -125,6 +125,34 @@ impl From<SimpleStyle> for carto_session::SimpleStyle {
     }
 }
 
+/// Whether the canvas view is moving; see `Engine.render_into_texture`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CanvasFrame {
+    /// Mid-gesture or mid-resize: the engine may draw its cached scene
+    /// scaled and moved into the frame instead of rebuilding it.
+    Live,
+    /// The view at rest: drawn from a scene built for exactly this extent
+    /// and size.
+    Settled,
+}
+
+impl From<CanvasFrame> for carto_session::FrameKind {
+    fn from(f: CanvasFrame) -> Self {
+        match f {
+            CanvasFrame::Live => carto_session::FrameKind::Live,
+            CanvasFrame::Settled => carto_session::FrameKind::Settled,
+        }
+    }
+}
+
+/// The extent a `width`×`height` canvas (points) shows for `extent`: grown to
+/// its aspect ratio around the centre, as the engine draws it. Measure pans
+/// and zoom anchors against this.
+#[uniffi::export]
+pub fn fit_view_extent(extent: ViewExtent, width: f64, height: f64) -> ViewExtent {
+    carto_session::fit_extent(extent.into(), width, height).into()
+}
+
 #[derive(uniffi::Object)]
 pub struct Engine {
     session: Mutex<Session>,
@@ -274,6 +302,11 @@ impl Engine {
     /// command buffer from the same queue so it runs after the drawing. Keep
     /// passing the same device and queue: the engine keeps one GPU context
     /// for them. Call from one thread (the main thread in the app).
+    ///
+    /// `extent` is drawn grown to the texture's aspect (`fit_view_extent`).
+    /// Pass `frame: .live` while a gesture or a resize is under way, so the
+    /// cached scene is reused, and `.settled` once the view is at rest, which
+    /// rebuilds the scene for the final extent and size if needed.
     #[allow(clippy::too_many_arguments)]
     pub fn render_into_texture(
         &self,
@@ -284,6 +317,7 @@ impl Engine {
         height: u32,
         scale: f64,
         extent: ViewExtent,
+        frame: CanvasFrame,
     ) -> Result<(), EngineError> {
         if device == 0 || queue == 0 || texture == 0 {
             return Err(EngineError::Failed("null Metal object".into()));
@@ -298,7 +332,7 @@ impl Engine {
         };
         // SAFETY: the Swift caller passes live Metal objects as documented
         // above; UniFFI cannot express that contract in the signature.
-        self.with(|s| unsafe { s.render_into_texture(&target, scale, extent.into()) })
+        self.with(|s| unsafe { s.render_into_texture(&target, scale, extent.into(), frame.into()) })
     }
 
     /// The vector layer's style as JSON.
@@ -334,6 +368,24 @@ mod tests {
     use super::*;
 
     const LAYER: &str = "6a1f0f0e-8d3b-4c55-9a51-2b7f1e0c9d41";
+
+    /// The canvas measures gestures against this extent.
+    #[test]
+    fn fit_view_extent_grows_the_extent_to_the_canvas_aspect() {
+        let square = ViewExtent {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 10.0,
+            max_y: 10.0,
+        };
+        let f = fit_view_extent(square, 300.0, 150.0);
+        assert_eq!(
+            (f.min_x, f.min_y, f.max_x, f.max_y),
+            (-5.0, 0.0, 15.0, 10.0)
+        );
+        let f = fit_view_extent(square, 0.0, 150.0);
+        assert_eq!((f.min_x, f.max_x), (0.0, 10.0), "an empty canvas");
+    }
 
     /// The app's path: select a polygon layer, change its fill, undo.
     #[test]
