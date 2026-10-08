@@ -1,0 +1,146 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import MetalKit
+import os
+
+/// The Metal device and command queue every canvas shares, so the engine
+/// keeps one Skia GPU context for the whole app.
+@MainActor
+enum CanvasGPU {
+    static let device: (any MTLDevice)? = MTLCreateSystemDefaultDevice()
+    static let queue: (any MTLCommandQueue)? = device?.makeCommandQueue()
+}
+
+/// Draws a document's map into its canvas. On each `draw(in:)` (main
+/// thread) the engine renders `extent` straight into the view's drawable
+/// with Skia's Metal backend and submits that work to the shared queue; the
+/// drawable is then presented from a command buffer on the same queue, so it
+/// goes on screen after the drawing. While only the extent moves, the engine
+/// redraws its cached scene under a transform (sharp vectors, no bitmap
+/// scaling) and rebuilds the scene once the controller commits the extent.
+@MainActor
+final class MapCanvasRenderer: NSObject, MTKViewDelegate {
+    /// The extent to draw. The controller moves it during gestures, ahead of
+    /// the engine's committed view.
+    var extent: ViewExtent
+
+    private let engine: Engine
+    private let queue: (any MTLCommandQueue)?
+    private var lastError: String?
+
+    private static let log = Logger(subsystem: "com.bettercartography.app", category: "canvas")
+    private static let signposter = OSSignposter(logger: log)
+
+    #if DEBUG
+    let frameStats = CanvasFrameStats()
+    #endif
+
+    init(engine: Engine, queue: (any MTLCommandQueue)?, extent: ViewExtent) {
+        self.engine = engine
+        self.queue = queue
+        self.extent = extent
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        view.needsDisplay = true
+    }
+
+    func draw(in view: MTKView) {
+        guard let device = view.device, let queue, view.bounds.width >= 1,
+              let drawable = view.currentDrawable
+        else { return }
+        let texture = drawable.texture
+        let signpost = Self.signposter.beginInterval("frame")
+        defer { Self.signposter.endInterval("frame", signpost) }
+        #if DEBUG
+        let start = CACurrentMediaTime()
+        #endif
+        do {
+            try engine.renderIntoTexture(
+                device: Self.handle(device), queue: Self.handle(queue), texture: Self.handle(texture),
+                width: UInt32(texture.width), height: UInt32(texture.height),
+                scale: Double(texture.width) / Double(view.bounds.width),
+                extent: extent)
+            lastError = nil
+        } catch {
+            // Keep the previous frame on screen; report each new failure once.
+            let message = String(describing: error)
+            if message != lastError {
+                Self.log.error("canvas render failed: \(message, privacy: .public)")
+                lastError = message
+            }
+            return
+        }
+        guard let commands = queue.makeCommandBuffer() else { return }
+        commands.present(drawable)
+        commands.commit()
+        #if DEBUG
+        frameStats.record(milliseconds: (CACurrentMediaTime() - start) * 1000, drawable: drawable)
+        #endif
+    }
+
+    /// An Objective-C object's address, as the engine takes it. The caller
+    /// keeps the object alive for the call.
+    private static func handle(_ object: AnyObject) -> UInt64 {
+        UInt64(UInt(bitPattern: Unmanaged.passUnretained(object).toOpaque()))
+    }
+}
+
+#if DEBUG
+/// Debug builds only: canvas frame times, for checking the 60 fps target.
+/// Records how long each `draw(in:)` takes and the interval between frames
+/// reaching the screen; `flush` logs a summary (subsystem
+/// `com.bettercartography.app`, category `canvas`) and appends it to
+/// `/tmp/BetterCartography-canvas.log`. The controller flushes at the end of
+/// every gesture.
+@MainActor
+final class CanvasFrameStats {
+    private var drawMs: [Double] = []
+    private var presentIntervalsMs: [Double] = []
+    private var lastPresented: CFTimeInterval = 0
+
+    private static let log = Logger(subsystem: "com.bettercartography.app", category: "canvas")
+    static let path = "/tmp/BetterCartography-canvas.log"
+
+    func record(milliseconds: Double, drawable: any MTLDrawable) {
+        drawMs.append(milliseconds)
+        drawable.addPresentedHandler { [weak self] presented in
+            let time = presented.presentedTime
+            Task { @MainActor in self?.presented(at: time) }
+        }
+    }
+
+    private func presented(at time: CFTimeInterval) {
+        guard time > 0 else { return }
+        let interval = (time - lastPresented) * 1000
+        lastPresented = time
+        // Longer gaps are idle time between gestures, not frames.
+        if interval < 100 { presentIntervalsMs.append(interval) }
+    }
+
+    func flush(label: String) {
+        guard !drawMs.isEmpty else { return }
+        func summary(_ values: [Double]) -> String {
+            guard !values.isEmpty else { return "n/a" }
+            let sorted = values.sorted()
+            let mean = sorted.reduce(0, +) / Double(sorted.count)
+            let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * 0.95 + 0.5))]
+            return String(format: "mean %.2f p95 %.2f max %.2f", mean, p95, sorted.last ?? 0)
+        }
+        let line = "\(Date()) \(label): \(drawMs.count) frames; draw(in:) ms \(summary(drawMs)); "
+            + "present interval ms \(summary(presentIntervalsMs))"
+        Self.log.info("\(line, privacy: .public)")
+        if let data = (line + "\n").data(using: .utf8) {
+            if let file = FileHandle(forWritingAtPath: Self.path) {
+                file.seekToEndOfFile()
+                file.write(data)
+                file.closeFile()
+            } else {
+                FileManager.default.createFile(atPath: Self.path, contents: data)
+            }
+        }
+        drawMs.removeAll()
+        presentIntervalsMs.removeAll()
+    }
+}
+#endif

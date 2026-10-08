@@ -1,19 +1,31 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
 import CartoEngine
+import MetalKit
 
-/// Owns the canvas view, the viewport (pan/zoom) and preview rendering.
+/// Owns the canvas view, the viewport (pan/zoom) and the canvas renderer.
+/// Gestures move `extent` and ask for a frame; the engine draws the moving
+/// extent from its cached scene, and rebuilds the scene when the gesture ends
+/// and the extent is committed to the project.
 final class MapCanvasViewController: NSViewController {
     private let document: MapDocument
-    private var extent: ViewExtent
-    private var renderTask: Task<Void, Never>?
-    private var lastRevision = -1
+    private let renderer: MapCanvasRenderer
+    private var canvas: MapCanvasView?
 
-    private var canvas: MapCanvasView { view as! MapCanvasView }
+    /// The extent on screen. During a gesture it runs ahead of the engine's
+    /// committed view; `commitExtent` pushes it.
+    private var extent: ViewExtent {
+        didSet {
+            renderer.extent = extent
+            redraw()
+        }
+    }
 
     init(document: MapDocument) {
         self.document = document
         self.extent = document.state.extent
+        self.renderer = MapCanvasRenderer(
+            engine: document.engine, queue: CanvasGPU.queue, extent: document.state.extent)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -21,25 +33,32 @@ final class MapCanvasViewController: NSViewController {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func loadView() {
-        let v = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        let v = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), device: CanvasGPU.device)
+        v.delegate = renderer
         v.onPan = { [weak self] dx, dy in self?.pan(dx: dx, dy: dy) }
         v.onMagnify = { [weak self] delta, point in self?.magnify(by: delta, at: point) }
         v.onGestureEnd = { [weak self] in self?.commitExtent() }
+        canvas = v
         view = v
     }
 
     override func viewDidAppear() {
         super.viewDidAppear()
         observeState()
-        render()
+        // The document may have refreshed its state (after reading a file)
+        // between init and now; later refreshes arrive through observeState.
+        extent = document.state.extent
+        #if DEBUG
+        startBenchmarkIfRequested()
+        #endif
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        render()
+        redraw()
     }
 
-    /// Re-render whenever the document state's revision changes.
+    /// Redraw whenever the document state's revision changes.
     private func observeState() {
         withObservationTracking {
             _ = document.state.revision
@@ -47,10 +66,14 @@ final class MapCanvasViewController: NSViewController {
             Task { @MainActor in
                 guard let self else { return }
                 self.extent = self.document.state.extent
-                self.render()
                 self.observeState()
             }
         }
+    }
+
+    /// Ask for a frame; AppKit coalesces requests to one per display refresh.
+    private func redraw() {
+        canvas?.needsDisplay = true
     }
 
     // MARK: - Viewport
@@ -65,12 +88,10 @@ final class MapCanvasViewController: NSViewController {
         extent = ViewExtent(
             minX: extent.minX - Double(dx) * s, minY: extent.minY + Double(dy) * s,
             maxX: extent.maxX - Double(dx) * s, maxY: extent.maxY + Double(dy) * s)
-        renderThrottled()
     }
 
     private func magnify(by delta: CGFloat, at point: CGPoint) {
         zoom(factor: 1.0 / (1.0 + Double(delta)), at: point)
-        renderThrottled()
     }
 
     private func zoom(factor: Double, at point: CGPoint) {
@@ -82,6 +103,8 @@ final class MapCanvasViewController: NSViewController {
             maxX: ax + (extent.maxX - ax) * factor, maxY: ay + (extent.maxY - ay) * factor)
     }
 
+    /// Push the on-screen extent into the project; the next frame rebuilds
+    /// the scene for it.
     private func commitExtent() {
         do {
             try document.engine.setViewExtent(extent: extent)
@@ -89,7 +112,10 @@ final class MapCanvasViewController: NSViewController {
         } catch {
             document.presentError(error)
         }
-        render()
+        redraw()
+        #if DEBUG
+        renderer.frameStats.flush(label: "gesture")
+        #endif
     }
 
     @IBAction func zoomToFit(_ sender: Any?) {
@@ -111,38 +137,37 @@ final class MapCanvasViewController: NSViewController {
         commitExtent()
     }
 
-    // MARK: - Rendering (CPU preview until the Metal canvas lands)
+    // MARK: - Frame-time benchmark (debug builds)
 
-    private var throttle: Task<Void, Never>?
+    #if DEBUG
+    private var benchmarkFrame = 0
 
-    private func renderThrottled() {
-        throttle?.cancel()
-        throttle = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(80))
-            guard !Task.isCancelled else { return }
-            self?.render(previewExtent: true)
-        }
+    /// With `-CanvasBenchmark YES` on the command line, replay a scripted
+    /// trackpad pan and pinch through the gesture handlers, one step per
+    /// display refresh, and log the frame times (see `CanvasFrameStats`).
+    private func startBenchmarkIfRequested() {
+        guard UserDefaults.standard.bool(forKey: "CanvasBenchmark"), let canvas else { return }
+        benchmarkFrame = 0
+        canvas.displayLink(target: self, selector: #selector(benchmarkStep(_:))).add(to: .main, forMode: .common)
     }
 
-    private func render(previewExtent: Bool = false) {
-        let size = view.bounds.size
-        guard size.width > 1, size.height > 1 else { return }
-        let scale = view.window?.backingScaleFactor ?? 2
-        let width = UInt32(size.width * scale)
-        let height = UInt32(size.height * scale)
-        let engine = document.engine
-        let extent = self.extent
-        renderTask?.cancel()
-        renderTask = Task.detached(priority: .userInitiated) { [weak self] in
-            // The interactive extent is pushed to the engine only when a gesture
-            // ends; during the gesture we render the in-flight extent directly.
-            if previewExtent {
-                try? engine.setViewExtent(extent: extent)
-            }
-            guard let png = try? engine.renderPng(width: width, height: height),
-                  let image = NSImage(data: png), !Task.isCancelled
-            else { return }
-            await MainActor.run { self?.canvas.image = image }
+    @objc private func benchmarkStep(_ link: CADisplayLink) {
+        let steps = 240
+        let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        switch benchmarkFrame {
+        case 0:
+            renderer.frameStats.flush(label: "before benchmark")
+        case 1...steps:
+            pan(dx: -3, dy: 1)
+        case (steps + 1)...(2 * steps):
+            magnify(by: 0.004, at: center)
+        default:
+            link.invalidate()
+            commitExtent()
+            NSLog("canvas benchmark done, see \(CanvasFrameStats.path)")
+            return
         }
+        benchmarkFrame += 1
     }
+    #endif
 }
