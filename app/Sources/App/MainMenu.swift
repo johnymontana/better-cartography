@@ -10,6 +10,7 @@ enum MainMenu {
         menu.addItem(fileMenu())
         menu.addItem(editMenu())
         menu.addItem(viewMenu())
+        menu.addItem(mapMenu())
         menu.addItem(windowMenu())
         menu.addItem(helpMenu())
         return menu
@@ -79,6 +80,32 @@ enum MainMenu {
                                 action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "l")
         sidebar.keyEquivalentModifierMask = [.command, .control]
         return item("View", m)
+    }
+
+    /// Map › Projection presets: menu title and the CRS handed to the engine.
+    private static let projectionPresets: [(title: String, crs: String)] = [
+        ("Web Mercator", "EPSG:3857"),
+        ("Equal Earth", "EPSG:8857"),
+        ("WGS 84", "EPSG:4326"),
+        ("Robinson", "ESRI:54030"),
+    ]
+
+    @MainActor
+    private static func mapMenu() -> NSMenuItem {
+        // Every item goes to `MapDocument.setProjection(_:)` through the
+        // responder chain; presets carry their CRS in `representedObject`,
+        // “Custom…” carries none and asks for one.
+        let projection = NSMenu(title: "Projection")
+        for preset in projectionPresets {
+            let entry = projection.addItem(withTitle: "\(preset.title) (\(preset.crs))",
+                                           action: #selector(MapDocument.setProjection(_:)), keyEquivalent: "")
+            entry.representedObject = preset.crs
+        }
+        projection.addItem(.separator())
+        projection.addItem(withTitle: "Custom…", action: #selector(MapDocument.setProjection(_:)), keyEquivalent: "")
+        let m = NSMenu(title: "Map")
+        m.addItem(item("Projection", projection))
+        return item("Map", m)
     }
 
     @MainActor

@@ -9,6 +9,8 @@ import Observation
 final class DocumentState {
     var layers: [LayerSummary] = []
     var extent = ViewExtent(minX: -20_037_508, minY: -20_037_508, maxX: 20_037_508, maxY: 20_037_508)
+    /// Map CRS as the engine reports it, e.g. `EPSG:3857`.
+    var crs = "EPSG:3857"
     var revision = 0
     /// The layer selected in the sidebar; the style inspector edits it.
     var selectedLayerID: String?
@@ -19,6 +21,7 @@ final class DocumentState {
             selectedLayerID = nil
         }
         extent = engine.viewExtent()
+        crs = engine.crs()
         revision += 1
     }
 }
