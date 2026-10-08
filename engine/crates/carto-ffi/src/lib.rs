@@ -68,6 +68,63 @@ impl From<ViewExtent> for carto_session::Bbox {
     }
 }
 
+/// An sRGB colour with straight alpha, 0–255 per channel. Stored in the
+/// style JSON as `#rrggbb` or `#rrggbbaa`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct StyleColor {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl From<carto_session::Color> for StyleColor {
+    fn from(c: carto_session::Color) -> Self {
+        StyleColor {
+            r: c.r,
+            g: c.g,
+            b: c.b,
+            a: c.a,
+        }
+    }
+}
+
+impl From<StyleColor> for carto_session::Color {
+    fn from(c: StyleColor) -> Self {
+        carto_session::Color::rgba(c.r, c.g, c.b, c.a)
+    }
+}
+
+/// Fill colour, stroke colour and stroke width of a layer's first rule.
+/// Read: `None` means the rule has no such property. Write: `None` leaves
+/// it unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct SimpleStyle {
+    pub fill: Option<StyleColor>,
+    pub stroke: Option<StyleColor>,
+    pub stroke_width: Option<f64>,
+}
+
+impl From<carto_session::SimpleStyle> for SimpleStyle {
+    fn from(s: carto_session::SimpleStyle) -> Self {
+        SimpleStyle {
+            fill: s.fill.map(Into::into),
+            stroke: s.stroke.map(Into::into),
+            stroke_width: s.stroke_width,
+        }
+    }
+}
+
+impl From<SimpleStyle> for carto_session::SimpleStyle {
+    fn from(s: SimpleStyle) -> Self {
+        carto_session::SimpleStyle {
+            fill: s.fill.map(Into::into),
+            stroke: s.stroke.map(Into::into),
+            stroke_width: s.stroke_width,
+        }
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct Engine {
     session: Mutex<Session>,
@@ -203,5 +260,96 @@ impl Engine {
     /// interactive canvas; this stays for previews, Quick Look and the agent.
     pub fn render_png(&self, width: u32, height: u32) -> Result<Vec<u8>, EngineError> {
         self.with(|s| s.render_png(width, height))
+    }
+
+    /// The vector layer's style as JSON.
+    pub fn get_style(&self, layer_id: String) -> Result<String, EngineError> {
+        self.with(|s| s.style_json(&layer_id))
+    }
+
+    /// Replace the vector layer's style with validated JSON as one undo
+    /// step. Returns `false` when the style is unchanged (no undo step).
+    pub fn set_style(&self, layer_id: String, json: String) -> Result<bool, EngineError> {
+        self.with(|s| s.set_style_json(&layer_id, &json))
+    }
+
+    /// Fill, stroke and stroke width of the layer's first rule, or `None`
+    /// when any of them is a SQL expression.
+    pub fn simple_style(&self, layer_id: String) -> Result<Option<SimpleStyle>, EngineError> {
+        self.with(|s| s.simple_style(&layer_id).map(|o| o.map(Into::into)))
+    }
+
+    /// Set the non-`None` fields of `style` on the layer's first rule as one
+    /// undo step. Returns `false` when nothing changed (no undo step).
+    pub fn set_simple_style(
+        &self,
+        layer_id: String,
+        style: SimpleStyle,
+    ) -> Result<bool, EngineError> {
+        self.with(|s| s.set_simple_style(&layer_id, &style.into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAYER: &str = "6a1f0f0e-8d3b-4c55-9a51-2b7f1e0c9d41";
+
+    /// The app's path: select a polygon layer, change its fill, undo.
+    #[test]
+    fn simple_style_edit_and_undo_through_the_engine() {
+        let engine = Engine::new();
+        let project = format!(
+            r##"{{"schema_version": 1, "name": "t", "crs": {{"kind": "epsg", "code": 3857}},
+            "view": {{"extent": {{"min_x": 0, "min_y": 0, "max_x": 1, "max_y": 1}}, "rotation_deg": 0}},
+            "layers": [{{"id": "{LAYER}", "name": "Countries", "type": "vector",
+                "source": {{"kind": "table", "table": "countries", "geometry_column": "geom",
+                    "crs": {{"kind": "epsg", "code": 4326}}}},
+                "style": {{"rules": [{{"name": "default", "symbol": {{"layers": [
+                    {{"type": "fill", "color": "#cfd8dc"}},
+                    {{"type": "stroke", "color": "#455a64", "width": 0.6}}]}}}}]}}}}]}}"##
+        );
+        engine.load_project_json(project).unwrap();
+        let before = engine.simple_style(LAYER.into()).unwrap().unwrap();
+        assert_eq!(
+            before.fill,
+            Some(StyleColor {
+                r: 0xcf,
+                g: 0xd8,
+                b: 0xdc,
+                a: 255
+            })
+        );
+        assert_eq!(before.stroke_width, Some(0.6));
+
+        let red = StyleColor {
+            r: 255,
+            g: 0,
+            b: 0,
+            a: 128,
+        };
+        let edit = SimpleStyle {
+            fill: Some(red),
+            ..before
+        };
+        assert!(engine.set_simple_style(LAYER.into(), edit).unwrap());
+        assert!(!engine.set_simple_style(LAYER.into(), edit).unwrap());
+        assert!(
+            engine
+                .get_style(LAYER.into())
+                .unwrap()
+                .contains("\"#ff000080\"")
+        );
+
+        assert_eq!(engine.undo().unwrap().as_deref(), Some("Change style"));
+        assert_eq!(engine.simple_style(LAYER.into()).unwrap(), Some(before));
+        engine.redo().unwrap();
+        assert_eq!(engine.simple_style(LAYER.into()).unwrap(), Some(edit));
+
+        let err = engine
+            .set_style(LAYER.into(), "{\"rules\": 1}".into())
+            .unwrap_err();
+        assert!(err.to_string().starts_with("invalid style JSON"));
     }
 }

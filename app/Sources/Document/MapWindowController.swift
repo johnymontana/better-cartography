@@ -16,7 +16,10 @@ final class MapWindowController: NSWindowController {
         windowFrameAutosaveName = "MapWindow"
 
         let split = NSSplitViewController()
-        let layers = NSHostingController(rootView: LayerListView(state: document.state, document: document))
+        let layers = NSHostingController(rootView: VStack(spacing: 0) {
+            LayerListView(state: document.state, document: document)
+            StyleInspectorView(state: document.state, document: document)
+        })
         let sidebar = NSSplitViewItem(sidebarWithViewController: layers)
         sidebar.minimumThickness = 220
         sidebar.canCollapse = true

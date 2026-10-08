@@ -4,16 +4,19 @@
 
 use std::path::{Path, PathBuf};
 
+use carto_core::StyleError;
+use carto_core::command::SetStyle;
 use carto_core::command::{
     AddLayer, CommandError, History, RemoveLayer, SetLayerVisibility, SetView,
 };
 use carto_core::package::{self, Manifest, PackageError};
-use carto_core::{Color, Crs, Layer, LayerId, LayerKind, Project, VectorSource, VectorStyle, View};
+use carto_core::{Crs, Layer, LayerId, LayerKind, Project, VectorSource, VectorStyle, View};
 use carto_data::{DataError, Database, sanitize_table_name};
 use carto_render::{RenderError, Viewport, build_scene, render_png};
 use serde::{Deserialize, Serialize};
 
 pub use carto_core::Bbox;
+pub use carto_core::{Color, SimpleStyle};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -33,6 +36,10 @@ pub enum SessionError {
     LayerNotFound(String),
     #[error("{0}")]
     Other(String),
+    #[error(transparent)]
+    Style(#[from] StyleError),
+    #[error("layer {0} is not a vector layer")]
+    NotVectorLayer(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -345,5 +352,162 @@ impl Session {
         let vp = Viewport::fit(self.project.view.extent, width, height);
         let dl = build_scene(db, &self.project, &vp)?;
         Ok(render_png(&dl, width, height, Some(Color::WHITE))?)
+    }
+
+    fn vector_style(&self, id: &str) -> Result<&VectorStyle, SessionError> {
+        let layer = self
+            .project
+            .layer(Self::parse_id(id)?)
+            .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
+        match &layer.kind {
+            LayerKind::Vector { style, .. } => Ok(style),
+            _ => Err(SessionError::NotVectorLayer(id.to_string())),
+        }
+    }
+
+    /// A vector layer's style as pretty-printed JSON, the editing surface
+    /// shared by the CLI and the agent.
+    pub fn style_json(&self, id: &str) -> Result<String, SessionError> {
+        Ok(self.vector_style(id)?.to_json()?)
+    }
+
+    /// Replace a vector layer's style with parsed and validated JSON. See
+    /// [`set_style`](Self::set_style).
+    pub fn set_style_json(&mut self, id: &str, json: &str) -> Result<bool, SessionError> {
+        self.set_style(id, VectorStyle::from_json(json)?)
+    }
+
+    /// Replace a vector layer's style as one undo step. Returns `false`, and
+    /// records nothing, when the style is unchanged.
+    pub fn set_style(&mut self, id: &str, style: VectorStyle) -> Result<bool, SessionError> {
+        style.validate()?;
+        if *self.vector_style(id)? == style {
+            return Ok(false);
+        }
+        self.history.execute(
+            &mut self.project,
+            Box::new(SetStyle::new(Self::parse_id(id)?, style)),
+        )?;
+        Ok(true)
+    }
+
+    /// Fill, stroke and stroke width of the layer's first rule, or `None`
+    /// when they are not all constants (see [`VectorStyle::simple_style`]).
+    pub fn simple_style(&self, id: &str) -> Result<Option<SimpleStyle>, SessionError> {
+        Ok(self.vector_style(id)?.simple_style())
+    }
+
+    /// Set the `Some` fields of `simple` on the layer's first rule as one
+    /// undo step (see [`VectorStyle::set_simple_style`]). Returns `false`
+    /// when nothing changed.
+    pub fn set_simple_style(
+        &mut self,
+        id: &str,
+        simple: &SimpleStyle,
+    ) -> Result<bool, SessionError> {
+        let mut style = self.vector_style(id)?.clone();
+        style.set_simple_style(simple);
+        self.set_style(id, style)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A session with one table-backed polygon layer and no database, which
+    /// is all the style API needs.
+    fn session() -> (Session, String) {
+        let mut project = Project::new("Styles");
+        let layer = Layer::vector(
+            "Countries",
+            VectorSource::Table {
+                table: "countries".into(),
+                geometry_column: "geom".into(),
+                crs: Crs::WGS84,
+            },
+            VectorStyle::default_polygon(),
+        );
+        let id = layer.id.to_string();
+        project.layers.push(layer);
+        project.layers.push(Layer::group("Group", Vec::new()));
+        let mut s = Session::new("Styles");
+        s.load_project_json(&project.to_json().unwrap()).unwrap();
+        (s, id)
+    }
+
+    const RED: Color = Color::rgb(255, 0, 0);
+
+    #[test]
+    fn style_json_round_trip_and_undo() {
+        let (mut s, id) = session();
+        let json = s.style_json(&id).unwrap();
+        assert_eq!(
+            VectorStyle::from_json(&json).unwrap(),
+            VectorStyle::default_polygon()
+        );
+        assert!(!s.set_style_json(&id, &json).unwrap(), "same style: no-op");
+        assert!(!s.can_undo());
+
+        let red = json.replace("#cfd8dc", "#ff0000");
+        assert!(s.set_style_json(&id, &red).unwrap());
+        assert_eq!(s.simple_style(&id).unwrap().unwrap().fill, Some(RED));
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Change style"));
+        assert_eq!(s.style_json(&id).unwrap(), json);
+        s.redo().unwrap();
+        assert_eq!(s.style_json(&id).unwrap(), red);
+    }
+
+    #[test]
+    fn invalid_styles_are_rejected_without_an_undo_step() {
+        let (mut s, id) = session();
+        assert!(matches!(
+            s.set_style_json(&id, r#"{"rules": 3}"#),
+            Err(SessionError::Style(StyleError::Json(_)))
+        ));
+        let negative = SimpleStyle {
+            stroke_width: Some(-2.0),
+            ..Default::default()
+        };
+        assert!(matches!(
+            s.set_simple_style(&id, &negative),
+            Err(SessionError::Style(StyleError::Invalid(_)))
+        ));
+        assert!(!s.can_undo());
+
+        let group = s.list_layers()[1].id.clone();
+        assert!(matches!(
+            s.style_json(&group),
+            Err(SessionError::NotVectorLayer(_))
+        ));
+        assert!(matches!(
+            s.simple_style("not-a-uuid"),
+            Err(SessionError::LayerNotFound(_))
+        ));
+    }
+
+    #[test]
+    fn simple_style_edits_are_undoable_and_saved() {
+        let (mut s, id) = session();
+        let before = s.simple_style(&id).unwrap().unwrap();
+        let red = SimpleStyle {
+            fill: Some(RED),
+            ..Default::default()
+        };
+        assert!(s.set_simple_style(&id, &red).unwrap());
+        assert!(!s.set_simple_style(&id, &red).unwrap(), "unchanged: no-op");
+        let after = s.simple_style(&id).unwrap().unwrap();
+        assert_eq!(after.fill, Some(RED));
+        assert_eq!(after.stroke, before.stroke);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Styles.bcarto");
+        s.save_package(&dir).unwrap();
+        let reopened = Session::open_package(&dir).unwrap();
+        assert_eq!(reopened.simple_style(&id).unwrap(), Some(after));
+        assert!(reopened.style_json(&id).unwrap().contains("\"#ff0000\""));
+
+        s.undo().unwrap();
+        assert_eq!(s.simple_style(&id).unwrap(), Some(before));
     }
 }
