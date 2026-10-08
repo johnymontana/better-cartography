@@ -361,6 +361,17 @@ impl Engine {
     ) -> Result<bool, EngineError> {
         self.with(|s| s.set_simple_style(&layer_id, &style.into()))
     }
+
+    /// Change the map CRS (`EPSG:8857`, `ESRI:54030`, a PROJ string, WKT) and
+    /// zoom to the data in it. One undo step; invalid input changes nothing.
+    pub fn set_crs(&self, crs: String) -> Result<(), EngineError> {
+        self.with(|s| s.set_crs(&crs))
+    }
+
+    /// The map CRS, e.g. `EPSG:3857`.
+    pub fn crs(&self) -> String {
+        self.session.lock().map(|s| s.crs()).unwrap_or_default()
+    }
 }
 
 #[cfg(test)]

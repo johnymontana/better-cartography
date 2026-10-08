@@ -7,7 +7,7 @@ pub mod vector;
 
 pub use db::{ColumnInfo, Database, ImportSummary, TableInfo};
 pub use raster::{RasterInfo, raster_info};
-pub use vector::{VectorInfo, VectorLayerInfo, vector_crs, vector_info};
+pub use vector::{VectorInfo, VectorLayerInfo, validate_crs, vector_crs, vector_info};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DataError {
@@ -15,6 +15,8 @@ pub enum DataError {
     Db(#[from] duckdb::Error),
     #[error("GDAL error: {0}")]
     Gdal(#[from] gdal::errors::GdalError),
+    #[error("“{definition}” is not a usable map projection: {reason}")]
+    InvalidCrs { definition: String, reason: String },
     #[error("{0}")]
     Other(String),
 }

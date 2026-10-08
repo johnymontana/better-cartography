@@ -36,6 +36,12 @@ enum Command {
     },
     /// List the layers of a package.
     Layers { package: PathBuf },
+    /// Print a package's map CRS, or change it and zoom to the data.
+    Crs {
+        package: PathBuf,
+        /// New CRS, e.g. EPSG:8857 (Equal Earth), ESRI:54030 (Robinson) or a PROJ string.
+        crs: Option<String>,
+    },
     /// Render a package's current view to PNG.
     Render {
         package: PathBuf,
@@ -130,7 +136,7 @@ fn main() -> Result<()> {
         Command::New { package, name, crs } => {
             let mut s = Session::new(name);
             if let Some(crs) = crs {
-                s.set_crs(carto_core::Crs::parse_auth_string(&crs));
+                s.set_crs(&crs).context("setting the CRS")?;
             }
             s.save_package(&package).context("saving package")?;
             println!("created {}", package.display());
@@ -157,6 +163,14 @@ fn main() -> Result<()> {
                 let vis = if l.visible { "●" } else { "○" };
                 println!("{indent}{vis} {} [{}] {}", l.name, l.kind, l.id);
             }
+        }
+        Command::Crs { package, crs } => {
+            let mut s = Session::open_package(&package).context("opening package")?;
+            if let Some(crs) = crs {
+                s.set_crs(&crs).context("setting the CRS")?;
+                s.save_package(&package).context("saving package")?;
+            }
+            println!("{}", s.crs());
         }
         Command::Render {
             package,

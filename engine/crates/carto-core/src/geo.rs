@@ -12,13 +12,15 @@ impl Crs {
     pub const WGS84: Crs = Crs::Epsg { code: 4326 };
     pub const WEB_MERCATOR: Crs = Crs::Epsg { code: 3857 };
 
-    /// Parse `EPSG:4326` into [`Crs::Epsg`]; anything else is kept as a
-    /// PROJ string or WKT definition.
+    /// Parse `EPSG:4326` (or a bare EPSG code such as `4326`) into
+    /// [`Crs::Epsg`]; anything else is kept as a PROJ string or WKT definition.
     pub fn parse_auth_string(s: &str) -> Crs {
         let t = s.trim();
-        if let Some(code) = t.strip_prefix("EPSG:").or_else(|| t.strip_prefix("epsg:"))
-            && let Ok(code) = code.trim().parse::<u32>()
-        {
+        let code = t
+            .strip_prefix("EPSG:")
+            .or_else(|| t.strip_prefix("epsg:"))
+            .unwrap_or(t);
+        if let Ok(code) = code.trim().parse::<u32>() {
             return Crs::Epsg { code };
         }
         Crs::Proj {
@@ -134,6 +136,11 @@ mod tests {
         assert_eq!(
             Crs::parse_auth_string("EPSG:8857"),
             Crs::Epsg { code: 8857 }
+        );
+        assert_eq!(Crs::parse_auth_string(" 8857 "), Crs::Epsg { code: 8857 });
+        assert_eq!(
+            Crs::parse_auth_string("ESRI:54030").to_auth_string(),
+            "ESRI:54030"
         );
         assert!(matches!(
             Crs::parse_auth_string("+proj=laea +lat_0=45"),

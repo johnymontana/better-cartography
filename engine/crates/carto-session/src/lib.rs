@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use carto_core::StyleError;
 use carto_core::command::SetStyle;
 use carto_core::command::{
-    AddLayer, CommandError, History, RemoveLayer, SetLayerVisibility, SetView,
+    AddLayer, CommandError, History, RemoveLayer, SetCrs, SetLayerVisibility, SetView,
 };
 use carto_core::display_list::DisplayList;
 use carto_core::package::{self, Manifest, PackageError};
@@ -75,9 +75,39 @@ impl Session {
         }
     }
 
-    /// Change the map CRS. Layers are reprojected on the fly, so this is cheap.
-    pub fn set_crs(&mut self, crs: Crs) {
-        self.project.crs = crs;
+    /// Change the map CRS (`EPSG:8857`, a bare EPSG code, `ESRI:54030`, a PROJ
+    /// string or WKT) and zoom to the data in it. Layers are reprojected on
+    /// the fly, so this is cheap.
+    ///
+    /// Everything that can fail runs before the project changes: the
+    /// definition is validated and the new extent is computed first, so an
+    /// error leaves the project untouched. On success this records exactly one
+    /// undo step ("Change projection", holding the CRS and the view), which is
+    /// what callers mirroring the history step by step rely on.
+    pub fn set_crs(&mut self, definition: &str) -> Result<(), SessionError> {
+        let crs = Crs::parse_auth_string(definition);
+        let target = crs.to_auth_string();
+        carto_data::validate_crs(&target)?;
+        let view = self.fit_extent(&target)?.map(|extent| View {
+            extent,
+            ..self.project.view.clone()
+        });
+        self.history.begin("Change projection");
+        let mut result = self
+            .history
+            .execute(&mut self.project, Box::new(SetCrs::new(crs)));
+        if let (Ok(()), Some(view)) = (&result, view) {
+            result = self
+                .history
+                .execute(&mut self.project, Box::new(SetView::new(view)));
+        }
+        self.history.end();
+        Ok(result?)
+    }
+
+    /// The map CRS as an auth string or definition, e.g. `EPSG:3857`.
+    pub fn crs(&self) -> String {
+        self.project.crs.to_auth_string()
     }
 
     pub fn open_package(dir: &Path) -> Result<Self, SessionError> {
@@ -287,8 +317,22 @@ impl Session {
 
     /// Set the view to the union of every table-backed vector layer's extent.
     pub fn zoom_to_all(&mut self) -> Result<bool, SessionError> {
-        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
-        let target = self.project.crs.to_auth_string();
+        if self.db.is_none() {
+            return Err(SessionError::NoDatabase);
+        }
+        let Some(extent) = self.fit_extent(&self.project.crs.to_auth_string())? else {
+            return Ok(false);
+        };
+        self.set_view_extent(extent)?;
+        Ok(true)
+    }
+
+    /// The view extent that shows every table-backed vector layer in
+    /// `target_crs`, padded by 5 %, or `None` when there is no data to show.
+    fn fit_extent(&self, target_crs: &str) -> Result<Option<Bbox>, SessionError> {
+        let Some(db) = self.db.as_ref() else {
+            return Ok(None);
+        };
         let mut union: Option<Bbox> = None;
         fn walk<'a>(layers: &'a [Layer], out: &mut Vec<&'a Layer>) {
             for l in layers {
@@ -310,8 +354,12 @@ impl Session {
                     },
                 ..
             } = &layer.kind
-                && let Some(ext) =
-                    db.extent_transformed(table, geometry_column, &crs.to_auth_string(), &target)?
+                && let Some(ext) = db.extent_transformed(
+                    table,
+                    geometry_column,
+                    &crs.to_auth_string(),
+                    target_crs,
+                )?
             {
                 match &mut union {
                     Some(u) => u.expand_to_include(&ext),
@@ -319,11 +367,7 @@ impl Session {
                 }
             }
         }
-        let Some(ext) = union.filter(Bbox::is_valid) else {
-            return Ok(false);
-        };
-        self.set_view_extent(ext.padded(0.05))?;
-        Ok(true)
+        Ok(union.filter(Bbox::is_valid).map(|ext| ext.padded(0.05)))
     }
 
     /// Copy the project database to `path`. Returns `false` when the project
@@ -825,5 +869,72 @@ mod tests {
 
         s.undo().unwrap();
         assert_eq!(s.simple_style(&id).unwrap(), Some(before));
+    }
+
+    const SQUARES: &str = r#"{"type":"FeatureCollection","features":[
+      {"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}},
+      {"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[20,20],[30,20],[30,30],[20,30],[20,20]]]}}
+    ]}"#;
+
+    #[test]
+    fn set_crs_is_one_undo_step() {
+        let mut s = Session::new("t");
+        assert_eq!(s.crs(), "EPSG:3857");
+        s.set_crs("EPSG:8857").unwrap();
+        assert_eq!(s.crs(), "EPSG:8857");
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Change projection"));
+        assert_eq!(s.crs(), "EPSG:3857");
+        assert!(!s.can_undo());
+        s.redo().unwrap();
+        assert_eq!(s.crs(), "EPSG:8857");
+
+        s.set_crs(" 4326 ").unwrap();
+        assert_eq!(s.crs(), "EPSG:4326");
+        s.set_crs("ESRI:54030").unwrap();
+        assert_eq!(s.crs(), "ESRI:54030");
+    }
+
+    #[test]
+    fn invalid_crs_leaves_the_project_untouched() {
+        let mut s = Session::new("t");
+        let before = s.project_json().unwrap();
+        for bad in ["EPSG:999999", "", "nonsense", "EPSG:5703"] {
+            assert!(
+                matches!(
+                    s.set_crs(bad),
+                    Err(SessionError::Data(DataError::InvalidCrs { .. }))
+                ),
+                "{bad}"
+            );
+        }
+        assert_eq!(s.project_json().unwrap(), before);
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn set_crs_zooms_to_the_data_and_undoes_with_it() {
+        if let Err(e) = Database::open_in_memory() {
+            eprintln!("skipping: spatial extension unavailable ({e})");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("squares.geojson");
+        std::fs::write(&path, SQUARES).unwrap();
+        let mut s = Session::new("t");
+        s.import_vector(&path, None).unwrap();
+        let mercator = s.view_extent();
+        assert!(mercator.max_y > 3_000_000.0);
+
+        s.set_crs("EPSG:4326").unwrap();
+        let degrees = s.view_extent();
+        assert!(degrees.min_x < 0.0 && degrees.min_x > -5.0, "{degrees:?}");
+        assert!(degrees.max_y > 30.0 && degrees.max_y < 35.0, "{degrees:?}");
+
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Change projection"));
+        assert_eq!(s.crs(), "EPSG:3857");
+        assert_eq!(s.view_extent(), mercator);
+        s.redo().unwrap();
+        assert_eq!(s.crs(), "EPSG:4326");
+        assert_eq!(s.view_extent(), degrees);
     }
 }

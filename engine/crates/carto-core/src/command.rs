@@ -312,6 +312,41 @@ impl Command for SetView {
     }
 }
 
+/// Change the map CRS. Layers are reprojected on the fly, so this only
+/// swaps the project's CRS; callers validate the definition first.
+#[derive(Debug)]
+pub struct SetCrs {
+    pub crs: crate::geo::Crs,
+    previous: Option<crate::geo::Crs>,
+}
+
+impl SetCrs {
+    pub fn new(crs: crate::geo::Crs) -> Self {
+        SetCrs {
+            crs,
+            previous: None,
+        }
+    }
+}
+
+impl Command for SetCrs {
+    fn label(&self) -> String {
+        "Change projection".into()
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        self.previous = Some(std::mem::replace(&mut project.crs, self.crs.clone()));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        if let Some(prev) = self.previous.take() {
+            project.crs = prev;
+        }
+        Ok(())
+    }
+}
+
 /// Replace the style of a vector layer.
 #[derive(Debug)]
 pub struct SetStyle {
@@ -402,6 +437,26 @@ mod tests {
         h.redo(&mut p).unwrap();
         assert_eq!(p.layers[0].id, id);
         assert!(!h.can_redo());
+    }
+
+    #[test]
+    fn set_crs_undo_redo() {
+        let mut p = Project::new("t");
+        let mut h = History::new();
+        assert_eq!(p.crs, Crs::WEB_MERCATOR);
+        let equal_earth = Crs::Epsg { code: 8857 };
+        h.execute(&mut p, Box::new(SetCrs::new(equal_earth.clone())))
+            .unwrap();
+        assert_eq!(p.crs, equal_earth);
+        assert_eq!(
+            h.undo(&mut p).unwrap().as_deref(),
+            Some("Change projection")
+        );
+        assert_eq!(p.crs, Crs::WEB_MERCATOR);
+        h.redo(&mut p).unwrap();
+        assert_eq!(p.crs, equal_earth);
+        h.undo(&mut p).unwrap();
+        assert_eq!(p.crs, Crs::WEB_MERCATOR);
     }
 
     #[test]
