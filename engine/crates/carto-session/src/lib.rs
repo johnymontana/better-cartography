@@ -79,15 +79,28 @@ impl Session {
     /// string or WKT) and zoom to the data in it. Layers are reprojected on
     /// the fly, so this is cheap.
     ///
-    /// Everything that can fail runs before the project changes: the
-    /// definition is validated and the new extent is computed first, so an
-    /// error leaves the project untouched. On success this records exactly one
-    /// undo step ("Change projection", holding the CRS and the view), which is
-    /// what callers mirroring the history step by step rely on.
-    pub fn set_crs(&mut self, definition: &str) -> Result<(), SessionError> {
+    /// Returns `false`, and records nothing, when the project is already in
+    /// that CRS (`3857`, `epsg:3857` and `EPSG:3857` are the same).
+    ///
+    /// Everything that can fail runs before the project changes: GDAL
+    /// validates the definition, DuckDB checks that `ST_Transform` can use it
+    /// (in a scratch database when the project has none yet, so an empty
+    /// project cannot store a CRS its first import would fail on), and the new
+    /// extent is computed. An error leaves the project and the history
+    /// untouched. A change records exactly one undo step ("Change projection",
+    /// holding the CRS and the view), which is what callers mirroring the
+    /// history step by step rely on.
+    pub fn set_crs(&mut self, definition: &str) -> Result<bool, SessionError> {
         let crs = Crs::parse_auth_string(definition);
+        if crs == self.project.crs {
+            return Ok(false);
+        }
         let target = crs.to_auth_string();
         carto_data::validate_crs(&target)?;
+        match &self.db {
+            Some(db) => db.check_crs(&target)?,
+            None => Database::open_in_memory()?.check_crs(&target)?,
+        }
         let view = self.fit_extent(&target)?.map(|extent| View {
             extent,
             ..self.project.view.clone()
@@ -102,7 +115,8 @@ impl Session {
                 .execute(&mut self.project, Box::new(SetView::new(view)));
         }
         self.history.end();
-        Ok(result?)
+        result?;
+        Ok(true)
     }
 
     /// The map CRS as an auth string or definition, e.g. `EPSG:3857`.
@@ -871,16 +885,62 @@ mod tests {
         assert_eq!(s.simple_style(&id).unwrap(), Some(before));
     }
 
-    const SQUARES: &str = r#"{"type":"FeatureCollection","features":[
-      {"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}},
-      {"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[20,20],[30,20],[30,30],[20,30],[20,20]]]}}
+    // Map CRS
+
+    fn spatial_available() -> bool {
+        match Database::open_in_memory() {
+            Ok(_) => true,
+            Err(e) => {
+                eprintln!("skipping: spatial extension unavailable ({e})");
+                false
+            }
+        }
+    }
+
+    /// Two polygons in EPSG:4326 covering 0–40° E and 10–20° N, wider than
+    /// tall so that swapped axes show.
+    const STRIPS: &str = r#"{"type":"FeatureCollection","features":[
+      {"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[0,10],[15,10],[15,20],[0,20],[0,10]]]}},
+      {"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[25,10],[40,10],[40,15],[25,15],[25,10]]]}}
     ]}"#;
+
+    /// A new Web Mercator session with `STRIPS` imported and zoomed to.
+    fn session_with_strips() -> Session {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("strips.geojson");
+        std::fs::write(&path, STRIPS).unwrap();
+        let mut s = Session::new("t");
+        s.import_vector(&path, None).unwrap();
+        s
+    }
+
+    /// The data bounds behind a zoom-to-data view: `fit_extent` pads every
+    /// side by 5 % of the longer side.
+    fn unpadded(view: Bbox) -> [f64; 4] {
+        let pad = view.width().max(view.height()) / 1.1 * 0.05;
+        [
+            view.min_x + pad,
+            view.min_y + pad,
+            view.max_x - pad,
+            view.max_y - pad,
+        ]
+    }
+
+    fn assert_bounds(view: Bbox, expected: [f64; 4], tolerance: f64) {
+        let got = unpadded(view);
+        for (g, e) in got.iter().zip(expected) {
+            assert!((g - e).abs() < tolerance, "{got:?} vs {expected:?}");
+        }
+    }
 
     #[test]
     fn set_crs_is_one_undo_step() {
+        if !spatial_available() {
+            return;
+        }
         let mut s = Session::new("t");
         assert_eq!(s.crs(), "EPSG:3857");
-        s.set_crs("EPSG:8857").unwrap();
+        assert!(s.set_crs("EPSG:8857").unwrap());
         assert_eq!(s.crs(), "EPSG:8857");
         assert_eq!(s.undo().unwrap().as_deref(), Some("Change projection"));
         assert_eq!(s.crs(), "EPSG:3857");
@@ -888,17 +948,37 @@ mod tests {
         s.redo().unwrap();
         assert_eq!(s.crs(), "EPSG:8857");
 
-        s.set_crs(" 4326 ").unwrap();
+        assert!(s.set_crs(" 4326 ").unwrap());
         assert_eq!(s.crs(), "EPSG:4326");
-        s.set_crs("ESRI:54030").unwrap();
+        assert!(s.set_crs("esri:54030").unwrap());
         assert_eq!(s.crs(), "ESRI:54030");
+        assert!(s.database().is_none(), "checking a CRS keeps no database");
+    }
+
+    #[test]
+    fn an_unchanged_crs_records_nothing() {
+        let mut s = Session::new("t");
+        let before = s.project_json().unwrap();
+        for same in ["EPSG:3857", "3857", "epsg:3857", " EPSG: 3857 "] {
+            assert!(!s.set_crs(same).unwrap(), "{same}");
+        }
+        assert_eq!(s.project_json().unwrap(), before);
+        assert!(!s.can_undo());
     }
 
     #[test]
     fn invalid_crs_leaves_the_project_untouched() {
         let mut s = Session::new("t");
         let before = s.project_json().unwrap();
-        for bad in ["EPSG:999999", "", "nonsense", "EPSG:5703"] {
+        // GDAL rejects these.
+        for bad in [
+            "EPSG:999999",
+            "",
+            "nonsense",
+            "EPSG:5703",
+            "ESRI::/etc/hosts",
+            "etc/hosts",
+        ] {
             assert!(
                 matches!(
                     s.set_crs(bad),
@@ -907,34 +987,84 @@ mod tests {
                 "{bad}"
             );
         }
+        // GDAL accepts these and DuckDB's PROJ does not. The project has no
+        // database yet, so without the DuckDB check they would be stored and
+        // the first import would fail.
+        if spatial_available() {
+            for gdal_only in ["EPSGA:4326", "CRS:84", "osgb:BNG"] {
+                let err = s.set_crs(gdal_only).unwrap_err();
+                assert!(
+                    matches!(err, SessionError::Data(DataError::InvalidCrs { .. })),
+                    "{gdal_only}: {err:?}"
+                );
+                assert!(err.to_string().contains("DuckDB"), "{gdal_only}: {err}");
+            }
+        }
         assert_eq!(s.project_json().unwrap(), before);
         assert!(!s.can_undo());
     }
 
+    /// Mercator to Equal Earth: the view is the data's extent computed in the
+    /// new CRS, and one undo restores both the CRS and the Mercator view.
+    /// Expected values are from PROJ's `cs2cs EPSG:4326 EPSG:8857`.
     #[test]
-    fn set_crs_zooms_to_the_data_and_undoes_with_it() {
-        if let Err(e) = Database::open_in_memory() {
-            eprintln!("skipping: spatial extension unavailable ({e})");
+    fn set_crs_reprojects_the_view_and_undoes_with_it() {
+        if !spatial_available() {
             return;
         }
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("squares.geojson");
-        std::fs::write(&path, SQUARES).unwrap();
-        let mut s = Session::new("t");
-        s.import_vector(&path, None).unwrap();
+        let mut s = session_with_strips();
         let mercator = s.view_extent();
-        assert!(mercator.max_y > 3_000_000.0);
+        assert_bounds(
+            mercator,
+            [0.0, 1_118_889.975, 4_452_779.632, 2_273_030.927],
+            1.0,
+        );
 
-        s.set_crs("EPSG:4326").unwrap();
-        let degrees = s.view_extent();
-        assert!(degrees.min_x < 0.0 && degrees.min_x > -5.0, "{degrees:?}");
-        assert!(degrees.max_y > 30.0 && degrees.max_y < 35.0, "{degrees:?}");
+        assert!(s.set_crs("EPSG:8857").unwrap());
+        let equal_earth = s.view_extent();
+        assert_bounds(
+            equal_earth,
+            [0.0, 1_281_605.510, 3_804_392.970, 2_543_374.082],
+            1.0,
+        );
 
         assert_eq!(s.undo().unwrap().as_deref(), Some("Change projection"));
         assert_eq!(s.crs(), "EPSG:3857");
         assert_eq!(s.view_extent(), mercator);
         s.redo().unwrap();
-        assert_eq!(s.crs(), "EPSG:4326");
-        assert_eq!(s.view_extent(), degrees);
+        assert_eq!(s.crs(), "EPSG:8857");
+        assert_eq!(s.view_extent(), equal_earth);
+
+        // The data's own CRS: degrees, x before y.
+        assert!(s.set_crs("EPSG:4326").unwrap());
+        assert_bounds(s.view_extent(), [0.0, 10.0, 40.0, 20.0], 1e-9);
+    }
+
+    /// The new extent is computed before anything changes. Here the target
+    /// CRS passes both checks but DuckDB cannot transform the layer (its
+    /// source CRS is a spelling only GDAL reads), so `set_crs` fails late,
+    /// and the project and the history must be as they were.
+    #[test]
+    fn a_failed_reprojection_leaves_the_project_untouched() {
+        if !spatial_available() {
+            return;
+        }
+        let mut s = session_with_strips();
+        let mut project: serde_json::Value =
+            serde_json::from_str(&s.project_json().unwrap()).unwrap();
+        project["layers"][0]["source"]["crs"] =
+            serde_json::json!({"kind": "proj", "definition": "EPSGA:4326"});
+        s.load_project_json(&project.to_string()).unwrap();
+        let before = s.project_json().unwrap();
+        assert!(!s.can_undo());
+
+        let err = s.set_crs("EPSG:8857").unwrap_err();
+        assert!(
+            matches!(err, SessionError::Data(DataError::Db(_))),
+            "{err:?}"
+        );
+        assert_eq!(s.project_json().unwrap(), before);
+        assert!(!s.can_undo());
+        assert_eq!(s.crs(), "EPSG:3857");
     }
 }

@@ -13,15 +13,29 @@ impl Crs {
     pub const WEB_MERCATOR: Crs = Crs::Epsg { code: 3857 };
 
     /// Parse `EPSG:4326` (or a bare EPSG code such as `4326`) into
-    /// [`Crs::Epsg`]; anything else is kept as a PROJ string or WKT definition.
+    /// [`Crs::Epsg`]. Other `AUTHORITY:CODE` strings get an upper-case
+    /// authority, as in the PROJ database, so `esri:54030` and `ESRI:54030`
+    /// are the same CRS; anything else is kept as a PROJ string or WKT
+    /// definition.
     pub fn parse_auth_string(s: &str) -> Crs {
         let t = s.trim();
-        let code = t
-            .strip_prefix("EPSG:")
-            .or_else(|| t.strip_prefix("epsg:"))
-            .unwrap_or(t);
-        if let Ok(code) = code.trim().parse::<u32>() {
+        if let Ok(code) = t.parse::<u32>() {
             return Crs::Epsg { code };
+        }
+        let auth_code = t.split_once(':').map(|(a, c)| (a.trim(), c.trim()));
+        if let Some((auth, code)) = auth_code
+            && is_authority_name(auth)
+            && is_authority_code(code)
+        {
+            let auth = auth.to_ascii_uppercase();
+            if auth == "EPSG"
+                && let Ok(code) = code.parse::<u32>()
+            {
+                return Crs::Epsg { code };
+            }
+            return Crs::Proj {
+                definition: format!("{auth}:{code}"),
+            };
         }
         Crs::Proj {
             definition: t.to_string(),
@@ -41,6 +55,19 @@ impl Default for Crs {
     fn default() -> Self {
         Crs::WEB_MERCATOR
     }
+}
+
+/// `EPSG`, `ESRI`, `IAU_2015`: a letter, then letters, digits or `_`.
+fn is_authority_name(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_alphabetic())
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// `4326`, `LAMB93`: letters, digits, `_` or `.`.
+fn is_authority_code(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
 }
 
 /// Axis-aligned bounding box in the units of whatever CRS it belongs to.
@@ -138,13 +165,28 @@ mod tests {
             Crs::Epsg { code: 8857 }
         );
         assert_eq!(Crs::parse_auth_string(" 8857 "), Crs::Epsg { code: 8857 });
+        assert_eq!(Crs::parse_auth_string("epsg:3857"), Crs::WEB_MERCATOR);
+        assert_eq!(Crs::parse_auth_string("Epsg: 4326"), Crs::WGS84);
+        for esri in ["ESRI:54030", "esri:54030", " Esri:54030 "] {
+            assert_eq!(Crs::parse_auth_string(esri).to_auth_string(), "ESRI:54030");
+        }
         assert_eq!(
-            Crs::parse_auth_string("ESRI:54030").to_auth_string(),
-            "ESRI:54030"
+            Crs::parse_auth_string("IGNF:LAMB93").to_auth_string(),
+            "IGNF:LAMB93"
         );
-        assert!(matches!(
-            Crs::parse_auth_string("+proj=laea +lat_0=45"),
-            Crs::Proj { .. }
-        ));
+        // Not AUTHORITY:CODE, so kept exactly as given.
+        for kept in [
+            "+proj=laea +lat_0=45",
+            "epsg:4326+5773",
+            "AUTO:42001,9001,-100,45",
+            "urn:ogc:def:crs:EPSG::3857",
+        ] {
+            assert_eq!(
+                Crs::parse_auth_string(kept),
+                Crs::Proj {
+                    definition: kept.into()
+                }
+            );
+        }
     }
 }

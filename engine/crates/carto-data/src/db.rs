@@ -167,6 +167,26 @@ impl Database {
         })
     }
 
+    /// Check that `ST_Transform`, which uses DuckDB's own PROJ, can project
+    /// into `crs`. GDAL accepts spellings that PROJ does not (`EPSGA:4326`,
+    /// `CRS:84`, `osgb:BNG`), so a CRS that passes
+    /// [`validate_crs`](crate::validate_crs) can still fail here. Transforming
+    /// an empty point builds the transformation without depending on where
+    /// any coordinate falls.
+    pub fn check_crs(&self, crs: &str) -> Result<(), DataError> {
+        // A literal, like `transform_expr`, rather than a bound parameter or a
+        // `'POINT EMPTY'::GEOMETRY` cast: in the `carto-session` test binary
+        // DuckDB fails either of those inside `ST_Transform` with an unknown
+        // error, even for a valid CRS.
+        let sql = format!(
+            "SELECT ST_Transform(ST_GeomFromText('POINT EMPTY'), 'EPSG:4326', {}, true) IS NULL",
+            quote_literal(crs)
+        );
+        self.conn
+            .query_row(&sql, [], |_| Ok(()))
+            .map_err(|_| DataError::invalid_crs(crs, "DuckDB spatial cannot project into it"))
+    }
+
     /// Extent of a geometry column after reprojection to `target_crs`.
     pub fn extent_transformed(
         &self,
@@ -410,5 +430,25 @@ mod tests {
         drop(db);
         let reopened = Database::open(&path).unwrap();
         assert_eq!(reopened.row_count("t").unwrap(), 1);
+    }
+
+    #[test]
+    fn check_crs_uses_duckdbs_proj() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        for ok in ["EPSG:8857", "ESRI:54030", "+proj=robin +lon_0=150"] {
+            db.check_crs(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
+        }
+        // GDAL accepts these spellings; DuckDB's PROJ does not.
+        for gdal_only in ["EPSGA:4326", "CRS:84", "osgb:BNG"] {
+            crate::validate_crs(gdal_only).unwrap_or_else(|e| panic!("{gdal_only}: {e}"));
+            let err = db.check_crs(gdal_only).unwrap_err();
+            assert!(err.to_string().contains("DuckDB"), "{gdal_only}: {err}");
+        }
+        assert!(matches!(
+            db.check_crs("EPSG:999999"),
+            Err(DataError::InvalidCrs { .. })
+        ));
     }
 }

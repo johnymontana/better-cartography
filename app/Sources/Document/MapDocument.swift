@@ -154,13 +154,13 @@ final class MapDocument: NSDocument {
         }
     }
 
-    /// The engine validates the CRS and zooms to the data in one undo step;
-    /// on error nothing has changed and the message is shown as a sheet.
-    private func applyProjection(_ input: String) {
-        let crs = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard crs != state.crs else { return }
+    /// The engine validates the CRS and zooms to the data in one undo step.
+    /// It returns `false`, with no undo step, when the map is already in that
+    /// CRS (however it is spelled); on error nothing has changed and the
+    /// message is shown as a sheet.
+    private func applyProjection(_ crs: String) {
         do {
-            try engine.setCrs(crs: crs)
+            guard try engine.setCrs(crs: crs) else { return }
             registerEngineUndo(actionName: "Change Projection")
             changed()
         } catch {

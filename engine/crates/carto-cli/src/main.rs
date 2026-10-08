@@ -166,11 +166,17 @@ fn main() -> Result<()> {
         }
         Command::Crs { package, crs } => {
             let mut s = Session::open_package(&package).context("opening package")?;
-            if let Some(crs) = crs {
-                s.set_crs(&crs).context("setting the CRS")?;
-                s.save_package(&package).context("saving package")?;
+            match crs {
+                None => println!("{}", s.crs()),
+                Some(crs) => {
+                    if s.set_crs(&crs).context("setting the CRS")? {
+                        s.save_package(&package).context("saving package")?;
+                        println!("changed the map CRS to {}", s.crs());
+                    } else {
+                        println!("the map CRS is already {}", s.crs());
+                    }
+                }
             }
-            println!("{}", s.crs());
         }
         Command::Render {
             package,
