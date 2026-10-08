@@ -21,6 +21,23 @@ pub enum DataError {
     Other(String),
 }
 
+impl DataError {
+    /// [`DataError::InvalidCrs`], with long definitions (WKT) shortened so
+    /// the message fits an alert.
+    pub(crate) fn invalid_crs(definition: &str, reason: &str) -> Self {
+        const MAX: usize = 60;
+        let definition = if definition.chars().count() > MAX {
+            format!("{}…", definition.chars().take(MAX - 1).collect::<String>())
+        } else {
+            definition.to_string()
+        };
+        DataError::InvalidCrs {
+            definition,
+            reason: reason.to_string(),
+        }
+    }
+}
+
 pub(crate) fn quote_ident(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }

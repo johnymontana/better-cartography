@@ -503,6 +503,7 @@ dependencies = [
  "carto-core",
  "duckdb",
  "gdal",
+ "gdal-sys",
  "serde",
  "serde_json",
  "tempfile",

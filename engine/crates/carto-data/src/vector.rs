@@ -1,48 +1,68 @@
+use std::ffi::CString;
 use std::path::Path;
 
 use carto_core::Crs;
 use gdal::Dataset;
+use gdal::cpl::CslStringList;
 use gdal::spatial_ref::SpatialRef;
 use gdal::vector::LayerAccess;
 
 use crate::DataError;
 
-/// Check that `definition` is a geographic or projected CRS that PROJ
+/// Check that `definition` is a geographic or projected CRS that GDAL's PROJ
 /// understands: an authority code (`EPSG:8857`, `ESRI:54030`), a PROJ string,
-/// WKT or PROJJSON. Run this before a CRS reaches the project, because DuckDB's
-/// `ST_Transform` only fails at render time, with an opaque error.
+/// WKT or PROJJSON. DuckDB has its own PROJ and accepts fewer spellings, so
+/// follow this with [`Database::check_crs`](crate::Database::check_crs)
+/// before a CRS reaches the project; otherwise `ST_Transform` fails at render
+/// time, with an opaque error.
 ///
-/// File paths and URLs are refused: GDAL would read or fetch them, but DuckDB
-/// cannot use them, and the agent must not be able to make the engine do so.
+/// The agent must not be able to make the engine read files or fetch URLs
+/// through a CRS definition. GDAL parses it with `ALLOW_FILE_ACCESS=NO` and
+/// `ALLOW_NETWORK_ACCESS=NO` (its `SET_FROM_USER_INPUT_LIMITATIONS`), which
+/// stop the fallbacks that open the definition as a path (`/etc/hosts`,
+/// `crs.prj`, `/vsicurl/…`) or fetch it as a URL, with or without a leading
+/// `ESRI::`. Those options do not cover two syntaxes that still read files, so
+/// they are refused before GDAL sees them: `DICT:file,code`, and PROJ `init=`
+/// files (`+init=/path:key`, also inside a WKT `EXTENSION["PROJ4", …]`).
 pub fn validate_crs(definition: &str) -> Result<(), DataError> {
     let d = definition.trim();
-    let invalid = |reason: &str| {
-        const MAX: usize = 60;
-        let shown = if d.chars().count() > MAX {
-            format!("{}…", d.chars().take(MAX - 1).collect::<String>())
-        } else {
-            d.to_string()
-        };
-        DataError::InvalidCrs {
-            definition: shown,
-            reason: reason.to_string(),
-        }
-    };
+    let invalid = |reason: &str| DataError::invalid_crs(d, reason);
     if d.is_empty() {
         return Err(invalid("it is empty"));
     }
-    let is_path = d.starts_with(['/', '~', '.']) || d.to_ascii_lowercase().starts_with("dict:");
-    let is_url = d.split_once("://").is_some_and(|(scheme, _)| {
-        !scheme.is_empty() && scheme.bytes().all(|b| b.is_ascii_alphabetic())
-    });
-    if is_path || is_url {
-        return Err(invalid("file paths and URLs are not accepted"));
+    let lower = d.to_ascii_lowercase();
+    // GDAL drops one leading `ESRI::` before it looks at the syntax.
+    let body = lower.strip_prefix("esri::").unwrap_or(&lower);
+    if body.starts_with("dict:") || lower.contains("init=") {
+        return Err(invalid("it refers to a file, and CRS files are not read"));
     }
-    let srs = SpatialRef::from_definition(d).map_err(|_| invalid("PROJ does not recognise it"))?;
+    let Some(srs) = spatial_ref_without_io(d) else {
+        // GDAL does not say why it failed; this only picks the message.
+        let looks_like_location = body.starts_with(['/', '~', '.']) || body.contains("://");
+        return Err(invalid(if looks_like_location {
+            "file paths and URLs are not accepted"
+        } else {
+            "PROJ does not recognise it"
+        }));
+    };
     if !(srs.is_geographic() || srs.is_projected()) {
         return Err(invalid("it is not a geographic or projected CRS"));
     }
     Ok(())
+}
+
+/// `OSRSetFromUserInputEx` with no file or network access. The `gdal` crate
+/// only wraps `OSRSetFromUserInput`, which allows both.
+fn spatial_ref_without_io(definition: &str) -> Option<SpatialRef> {
+    let definition = CString::new(definition).ok()?;
+    let options = CslStringList::from_iter(["ALLOW_NETWORK_ACCESS=NO", "ALLOW_FILE_ACCESS=NO"]);
+    let srs = SpatialRef::new().ok()?;
+    // SAFETY: `srs` owns a valid handle, and `definition` and `options` are
+    // NUL-terminated and outlive the call, which copies what it keeps.
+    let rv = unsafe {
+        gdal_sys::OSRSetFromUserInputEx(srs.to_c_hsrs(), definition.as_ptr(), options.as_ptr())
+    };
+    (rv == gdal_sys::OGRErr::OGRERR_NONE).then_some(srs)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -100,16 +120,29 @@ mod tests {
     #[test]
     fn accepts_map_projections() {
         let wkt = SpatialRef::from_epsg(3857).unwrap().to_wkt().unwrap();
+        let projjson = SpatialRef::from_epsg(8857).unwrap().to_projjson().unwrap();
         for ok in [
             "EPSG:3857",
             "EPSG:8857",
             "EPSG:4326",
             "ESRI:54030",
             "+proj=robin +datum=WGS84",
+            "+proj=merc +a=6378137 +b=6378137 +nadgrids=@null +units=m +no_defs",
             " EPSG:2056 ",
+            "urn:ogc:def:crs:EPSG::3857",
             wkt.as_str(),
+            projjson.as_str(),
         ] {
             validate_crs(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
+        }
+    }
+
+    fn assert_rejected(bad: &str, reason: &str) {
+        match validate_crs(bad) {
+            Err(DataError::InvalidCrs { reason: r, .. }) => {
+                assert!(r.contains(reason), "{bad}: {r}")
+            }
+            other => panic!("{bad}: expected InvalidCrs, got {other:?}"),
         }
     }
 
@@ -124,16 +157,54 @@ mod tests {
             ("/etc/hosts", "file paths"),
             ("./crs.prj", "file paths"),
             ("https://example.com/crs.prj", "URLs"),
+            ("ESRI::/etc/hosts", "file paths"),
+            ("ESRI::https://example.com/x", "URLs"),
+            ("ESRI::/vsicurl/https://example.com/x.prj", "file paths"),
+            ("etc/hosts", "recognise"),
+            ("crs.prj", "recognise"),
+            ("DICT:epsg,4326", "file"),
+            ("ESRI::dict:epsg,4326", "file"),
+            ("+init=epsg:3857", "file"),
+            ("+proj=longlat init=/etc/hosts:x", "file"),
         ] {
-            match validate_crs(bad) {
-                Err(DataError::InvalidCrs { reason: r, .. }) => {
-                    assert!(r.contains(reason), "{bad}: {r}")
-                }
-                other => panic!("{bad}: expected InvalidCrs, got {other:?}"),
-            }
+            assert_rejected(bad, reason);
         }
         let long = format!("+proj=nonsense {}", "x".repeat(200));
         let msg = validate_crs(&long).unwrap_err().to_string();
         assert!(msg.chars().count() < 140, "{msg}");
+    }
+
+    /// GDAL's plain `SetFromUserInput` opens any definition it does not
+    /// recognise as a file, also after an `ESRI::` prefix and also relative
+    /// to the working directory (`/` for an app launched from Finder). A real
+    /// `.prj` that it would read and accept shows that `validate_crs` does not.
+    #[test]
+    fn never_reads_a_crs_from_a_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prj = tmp.path().join("crs.prj");
+        let wkt = SpatialRef::from_epsg(4326).unwrap().to_wkt().unwrap();
+        std::fs::write(&prj, wkt).unwrap();
+        let absolute = prj.to_str().unwrap().to_string();
+        let cwd = std::env::current_dir().unwrap();
+        let relative = format!(
+            "{}{}",
+            "../".repeat(cwd.components().count() - 1),
+            absolute.trim_start_matches('/')
+        );
+        for path in [
+            absolute.clone(),
+            format!("ESRI::{absolute}"),
+            relative.clone(),
+            format!("ESRI::{relative}"),
+        ] {
+            assert!(
+                SpatialRef::from_definition(&path).is_ok(),
+                "GDAL without limits reads {path}"
+            );
+            assert!(
+                matches!(validate_crs(&path), Err(DataError::InvalidCrs { .. })),
+                "{path}"
+            );
+        }
     }
 }
