@@ -4,7 +4,8 @@
 
 use thiserror::Error;
 
-use crate::project::{Layer, LayerId, Project, View};
+use crate::project::{Layer, LayerId, LayerKind, Project, View};
+use crate::style::VectorStyle;
 
 #[derive(Debug, Error)]
 pub enum CommandError {
@@ -311,6 +312,57 @@ impl Command for SetView {
     }
 }
 
+/// Replace the style of a vector layer.
+#[derive(Debug)]
+pub struct SetStyle {
+    pub id: LayerId,
+    pub style: VectorStyle,
+    previous: Option<VectorStyle>,
+}
+
+impl SetStyle {
+    pub fn new(id: LayerId, style: VectorStyle) -> Self {
+        SetStyle {
+            id,
+            style,
+            previous: None,
+        }
+    }
+
+    fn style_mut(project: &mut Project, id: LayerId) -> Result<&mut VectorStyle, CommandError> {
+        let layer = project
+            .layer_mut(id)
+            .ok_or(CommandError::LayerNotFound(id))?;
+        match &mut layer.kind {
+            LayerKind::Vector { style, .. } => Ok(style),
+            _ => Err(CommandError::Other(format!(
+                "layer “{}” is not a vector layer",
+                layer.name
+            ))),
+        }
+    }
+}
+
+impl Command for SetStyle {
+    fn label(&self) -> String {
+        "Change style".into()
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let style = Self::style_mut(project, self.id)?;
+        self.previous = Some(std::mem::replace(style, self.style.clone()));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let style = Self::style_mut(project, self.id)?;
+        if let Some(prev) = self.previous.take() {
+            *style = prev;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,5 +455,47 @@ mod tests {
         );
         h.undo(&mut p).unwrap();
         assert_eq!(p.layers[1].id, b);
+    }
+
+    #[test]
+    fn set_style_undo_redo() {
+        fn style_of(p: &Project) -> &VectorStyle {
+            match &p.layers[0].kind {
+                LayerKind::Vector { style, .. } => style,
+                _ => unreachable!(),
+            }
+        }
+        let mut p = Project::new("t");
+        let mut h = History::new();
+        let a = layer("A");
+        let id = a.id;
+        p.layers.push(a);
+        let red = VectorStyle::simple(crate::style::Symbol {
+            layers: vec![crate::style::SymbolLayer::Fill(crate::style::FillSymbol {
+                color: crate::style::Color::rgb(255, 0, 0).into(),
+            })],
+        });
+        h.execute(&mut p, Box::new(SetStyle::new(id, red.clone())))
+            .unwrap();
+        assert_eq!(style_of(&p), &red);
+        assert_eq!(h.undo(&mut p).unwrap().as_deref(), Some("Change style"));
+        assert_eq!(style_of(&p), &VectorStyle::default_polygon());
+        h.redo(&mut p).unwrap();
+        assert_eq!(style_of(&p), &red);
+        h.undo(&mut p).unwrap();
+        assert_eq!(style_of(&p), &VectorStyle::default_polygon());
+
+        let group = Layer::group("G", Vec::new());
+        let group_id = group.id;
+        p.layers.push(group);
+        let err = h
+            .execute(&mut p, Box::new(SetStyle::new(group_id, red.clone())))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "layer “G” is not a vector layer");
+        assert!(matches!(
+            h.execute(&mut p, Box::new(SetStyle::new(LayerId::new(), red))),
+            Err(CommandError::LayerNotFound(_))
+        ));
+        assert!(h.can_redo(), "failed commands are not recorded");
     }
 }

@@ -539,6 +539,7 @@ dependencies = [
  "carto-render",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tracing",
 ]

@@ -15,3 +15,6 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   layer sidebar and canvas, trackpad pan/zoom over an engine-rendered preview, Import Data.
 - Tooling: `scripts/build-engine.sh` (XCFramework + Swift bindings), `deps/build-static.sh`
   (vcpkg static GDAL/PROJ/GEOS), `deps/fetch-duckdb.sh`, `testdata/fetch.sh`.
+- Style editing (#3): undoable `SetStyle` command; style JSON get/set with validation and a
+  fill/stroke/width view of the first rule in `carto-session`, `carto-ffi` and `carto style
+  get|set`; a debounced fill/stroke/width inspector under the app's layer list.
