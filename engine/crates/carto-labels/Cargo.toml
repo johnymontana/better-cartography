@@ -1,0 +1,9 @@
+[package]
+name = "carto-labels"
+description = "Label placement for Better Cartography"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rstar = "0.12"

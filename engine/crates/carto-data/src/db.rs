@@ -1,0 +1,414 @@
+use std::path::Path;
+
+use carto_core::Bbox;
+use duckdb::Connection;
+
+use crate::{DataError, quote_ident, quote_literal};
+
+/// The project database: one DuckDB file inside the `.bcarto` package (or
+/// in memory for unsaved projects) with the spatial extension loaded.
+pub struct Database {
+    conn: Connection,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableInfo {
+    pub name: String,
+    pub estimated_rows: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColumnInfo {
+    pub name: String,
+    pub data_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportSummary {
+    pub table: String,
+    pub rows: i64,
+    pub geometry_column: Option<String>,
+    /// CRS recorded on the geometry column type, e.g. `EPSG:4326`.
+    pub crs: Option<String>,
+    /// Extent in the source CRS.
+    pub extent: Option<Bbox>,
+    /// First feature's geometry type, e.g. `POLYGON`, `MULTIPOLYGON`.
+    pub geometry_type: Option<String>,
+}
+
+impl Database {
+    pub fn open_in_memory() -> Result<Self, DataError> {
+        let conn = Connection::open_in_memory()?;
+        Self::init(conn)
+    }
+
+    pub fn open(path: &Path) -> Result<Self, DataError> {
+        let conn = Connection::open(path)?;
+        Self::init(conn)
+    }
+
+    fn init(conn: Connection) -> Result<Self, DataError> {
+        // INSTALL downloads the extension on first use (into ~/.duckdb). Packaged
+        // builds set `extension_directory` to the bundle before this runs.
+        conn.execute_batch("INSTALL spatial; LOAD spatial;")
+            .map_err(|e| {
+                DataError::Other(format!("could not load the DuckDB spatial extension: {e}"))
+            })?;
+        Ok(Database { conn })
+    }
+
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    pub fn list_tables(&self) -> Result<Vec<TableInfo>, DataError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT table_name, estimated_size FROM duckdb_tables() \
+             WHERE NOT internal AND database_name = current_database() ORDER BY table_name",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(TableInfo {
+                name: r.get(0)?,
+                estimated_rows: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn describe(&self, table: &str) -> Result<Vec<ColumnInfo>, DataError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT column_name, data_type FROM duckdb_columns() \
+             WHERE table_name = ? AND database_name = current_database() ORDER BY column_index",
+        )?;
+        let rows = stmt.query_map([table], |r| {
+            Ok(ColumnInfo {
+                name: r.get(0)?,
+                data_type: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn geometry_column(&self, table: &str) -> Result<Option<String>, DataError> {
+        Ok(self
+            .describe(table)?
+            .into_iter()
+            .find(|c| is_geometry_type(&c.data_type))
+            .map(|c| c.name))
+    }
+
+    /// The CRS DuckDB spatial records on a typed geometry column
+    /// (`GEOMETRY('EPSG:4326')`), if any.
+    pub fn geometry_crs(
+        &self,
+        table: &str,
+        geometry_column: &str,
+    ) -> Result<Option<String>, DataError> {
+        Ok(self
+            .describe(table)?
+            .into_iter()
+            .find(|c| c.name == geometry_column)
+            .and_then(|c| parse_geometry_crs(&c.data_type)))
+    }
+
+    pub fn row_count(&self, table: &str) -> Result<i64, DataError> {
+        let sql = format!("SELECT count(*) FROM {}", quote_ident(table));
+        Ok(self.conn.query_row(&sql, [], |r| r.get(0))?)
+    }
+
+    /// Import any OGR-readable vector file into `table` (replacing it) and
+    /// build an R-tree index on its geometry column.
+    pub fn import_vector(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
+        let t = quote_ident(table);
+        let p = quote_literal(&path.to_string_lossy());
+        self.conn.execute_batch(&format!(
+            "CREATE OR REPLACE TABLE {t} AS SELECT * FROM ST_Read({p});"
+        ))?;
+        let rows = self.row_count(table)?;
+        let geometry_column = self.geometry_column(table)?;
+        let crs = match &geometry_column {
+            Some(g) => self.geometry_crs(table, g)?,
+            None => None,
+        };
+        let (extent, geometry_type) = match &geometry_column {
+            Some(g) => {
+                let gq = quote_ident(g);
+                let idx = quote_ident(&format!("{table}_{g}_rtree"));
+                self.conn.execute_batch(&format!(
+                    "CREATE INDEX IF NOT EXISTS {idx} ON {t} USING RTREE ({gq});"
+                ))?;
+                (self.extent(table, g)?, self.geometry_type(table, g)?)
+            }
+            None => (None, None),
+        };
+        Ok(ImportSummary {
+            table: table.to_string(),
+            rows,
+            geometry_column,
+            crs,
+            extent,
+            geometry_type,
+        })
+    }
+
+    /// Extent of a geometry column in its own CRS.
+    pub fn extent(&self, table: &str, geometry_column: &str) -> Result<Option<Bbox>, DataError> {
+        let (t, g) = (quote_ident(table), quote_ident(geometry_column));
+        let sql = format!(
+            "SELECT min(ST_XMin({g})), min(ST_YMin({g})), max(ST_XMax({g})), max(ST_YMax({g})) FROM {t}"
+        );
+        let r: (Option<f64>, Option<f64>, Option<f64>, Option<f64>) =
+            self.conn.query_row(&sql, [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?;
+        Ok(match r {
+            (Some(a), Some(b), Some(c), Some(d)) => Some(Bbox::new(a, b, c, d)),
+            _ => None,
+        })
+    }
+
+    /// Extent of a geometry column after reprojection to `target_crs`.
+    pub fn extent_transformed(
+        &self,
+        table: &str,
+        geometry_column: &str,
+        source_crs: &str,
+        target_crs: &str,
+    ) -> Result<Option<Bbox>, DataError> {
+        if source_crs == target_crs {
+            return self.extent(table, geometry_column);
+        }
+        let (t, g) = (quote_ident(table), quote_ident(geometry_column));
+        let expr = transform_expr(&g, source_crs, target_crs);
+        let sql = format!(
+            "SELECT min(ST_XMin(g)), min(ST_YMin(g)), max(ST_XMax(g)), max(ST_YMax(g)) \
+             FROM (SELECT {expr} AS g FROM {t})"
+        );
+        let r: (Option<f64>, Option<f64>, Option<f64>, Option<f64>) =
+            self.conn.query_row(&sql, [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?;
+        Ok(match r {
+            (Some(a), Some(b), Some(c), Some(d)) if a.is_finite() && d.is_finite() => {
+                Some(Bbox::new(a, b, c, d))
+            }
+            _ => None,
+        })
+    }
+
+    pub fn geometry_type(
+        &self,
+        table: &str,
+        geometry_column: &str,
+    ) -> Result<Option<String>, DataError> {
+        let (t, g) = (quote_ident(table), quote_ident(geometry_column));
+        let sql = format!(
+            "SELECT CAST(ST_GeometryType({g}) AS VARCHAR) FROM {t} WHERE {g} IS NOT NULL LIMIT 1"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut rows = stmt.query([])?;
+        Ok(match rows.next()? {
+            Some(r) => Some(r.get::<_, String>(0)?),
+            None => None,
+        })
+    }
+
+    /// Run any query and return one JSON object per row (column names as keys).
+    pub fn query_json(&self, sql: &str) -> Result<Vec<String>, DataError> {
+        let inner = sql.trim().trim_end_matches(';');
+        let wrapped = format!("SELECT to_json(q) FROM ({inner}) q");
+        let mut stmt = self.conn.prepare(&wrapped)?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Execute statements that return nothing (DDL, inserts).
+    pub fn execute_batch(&self, sql: &str) -> Result<(), DataError> {
+        Ok(self.conn.execute_batch(sql)?)
+    }
+
+    /// `(rowid, GeoJSON)` for every feature, reprojected to `target_crs`.
+    /// M1 replaces this with a style-compiled query and bbox filtering.
+    pub fn geometries_geojson(
+        &self,
+        table: &str,
+        geometry_column: &str,
+        source_crs: &str,
+        target_crs: &str,
+    ) -> Result<Vec<(i64, String)>, DataError> {
+        let (t, g) = (quote_ident(table), quote_ident(geometry_column));
+        let geom_expr = transform_expr(&g, source_crs, target_crs);
+        let sql = format!(
+            "SELECT rowid, ST_AsGeoJSON({geom_expr}) FROM {t} WHERE {geom_expr} IS NOT NULL"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Copy every table into a new database file (used when an in-memory
+    /// project is saved into a package for the first time, or on Save As).
+    pub fn copy_to_file(&self, path: &Path) -> Result<(), DataError> {
+        let current: String = self
+            .conn
+            .query_row("SELECT current_database()", [], |r| r.get(0))?;
+        let p = quote_literal(&path.to_string_lossy());
+        let cur = quote_ident(&current);
+        self.conn.execute_batch(&format!(
+            "ATTACH {p} AS __copy_target; COPY FROM DATABASE {cur} TO __copy_target; DETACH __copy_target;"
+        ))?;
+        Ok(())
+    }
+}
+
+/// Projections with a finite valid latitude range. Geographic sources are
+/// clipped to it before `ST_Transform`, otherwise polygons touching the poles
+/// project to enormous coordinates (Antarctica in Web Mercator). M1 replaces
+/// this with clipping to each projection's valid domain from PROJ metadata.
+fn clip_envelope(source_crs: &str, target_crs: &str) -> Option<[f64; 4]> {
+    const MERCATOR_LAT: f64 = 85.0511;
+    let geographic = matches!(
+        source_crs.to_ascii_uppercase().as_str(),
+        "EPSG:4326" | "EPSG:4269" | "EPSG:4258" | "OGC:CRS84"
+    );
+    let mercator = matches!(
+        target_crs.to_ascii_uppercase().as_str(),
+        "EPSG:3857" | "EPSG:900913" | "EPSG:3395"
+    );
+    (geographic && mercator).then_some([-180.0, -MERCATOR_LAT, 180.0, MERCATOR_LAT])
+}
+
+/// SQL that reprojects `geom_sql` from `source_crs` to `target_crs`, clipping
+/// first when the projection needs it.
+fn transform_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> String {
+    if source_crs == target_crs {
+        return geom_sql.to_string();
+    }
+    let clipped = match clip_envelope(source_crs, target_crs) {
+        Some([x0, y0, x1, y1]) => {
+            format!("ST_Intersection({geom_sql}, ST_MakeEnvelope({x0}, {y0}, {x1}, {y1}))")
+        }
+        None => geom_sql.to_string(),
+    };
+    format!(
+        "ST_Transform({clipped}, {}, {}, true)",
+        quote_literal(source_crs),
+        quote_literal(target_crs)
+    )
+}
+
+fn is_geometry_type(data_type: &str) -> bool {
+    data_type
+        .trim()
+        .to_ascii_uppercase()
+        .starts_with("GEOMETRY")
+}
+
+/// `GEOMETRY('EPSG:4326')` → `Some("EPSG:4326")`; plain `GEOMETRY` → `None`.
+fn parse_geometry_crs(data_type: &str) -> Option<String> {
+    let inner = data_type.trim().strip_prefix("GEOMETRY")?.trim();
+    let inner = inner.strip_prefix('(')?.strip_suffix(')')?.trim();
+    let inner = inner.trim_matches('\'').trim();
+    (!inner.is_empty()).then(|| inner.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn mercator_sources_are_clipped() {
+        assert!(clip_envelope("EPSG:4326", "EPSG:3857").is_some());
+        assert!(clip_envelope("EPSG:4326", "EPSG:8857").is_none());
+        assert!(clip_envelope("EPSG:2056", "EPSG:3857").is_none());
+        assert_eq!(
+            transform_expr("\"geom\"", "EPSG:4326", "EPSG:4326"),
+            "\"geom\""
+        );
+        assert!(
+            transform_expr("\"geom\"", "EPSG:4326", "EPSG:3857")
+                .starts_with("ST_Transform(ST_Intersection(")
+        );
+    }
+
+    #[test]
+    fn geometry_type_parsing() {
+        assert!(is_geometry_type("GEOMETRY"));
+        assert!(is_geometry_type("GEOMETRY('EPSG:4326')"));
+        assert!(!is_geometry_type("VARCHAR"));
+        assert_eq!(
+            parse_geometry_crs("GEOMETRY('EPSG:4326')").as_deref(),
+            Some("EPSG:4326")
+        );
+        assert_eq!(parse_geometry_crs("GEOMETRY"), None);
+    }
+
+    fn spatial_available() -> Option<Database> {
+        match Database::open_in_memory() {
+            Ok(db) => Some(db),
+            Err(e) => {
+                eprintln!("skipping: spatial extension unavailable ({e})");
+                None
+            }
+        }
+    }
+
+    const GEOJSON: &str = r#"{"type":"FeatureCollection","features":[
+      {"type":"Feature","properties":{"name":"A","pop":10},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}},
+      {"type":"Feature","properties":{"name":"B","pop":20},"geometry":{"type":"Polygon","coordinates":[[[20,20],[30,20],[30,30],[20,30],[20,20]]]}}
+    ]}"#;
+
+    #[test]
+    fn import_geojson_and_query() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("squares.geojson");
+        std::fs::File::create(&path)
+            .unwrap()
+            .write_all(GEOJSON.as_bytes())
+            .unwrap();
+
+        let s = db.import_vector(&path, "squares").unwrap();
+        assert_eq!(s.rows, 2);
+        assert_eq!(s.geometry_column.as_deref(), Some("geom"));
+        assert_eq!(s.crs.as_deref(), Some("EPSG:4326"));
+        assert_eq!(s.extent, Some(Bbox::new(0.0, 0.0, 30.0, 30.0)));
+        assert_eq!(s.geometry_type.as_deref(), Some("POLYGON"));
+
+        let tables = db.list_tables().unwrap();
+        assert_eq!(tables[0].name, "squares");
+        let json = db
+            .query_json("SELECT name, pop FROM squares ORDER BY pop")
+            .unwrap();
+        assert_eq!(json[0], r#"{"name":"A","pop":10}"#);
+
+        let feats = db
+            .geometries_geojson("squares", "geom", "EPSG:4326", "EPSG:3857")
+            .unwrap();
+        assert_eq!(feats.len(), 2);
+        assert!(feats[0].1.starts_with(r#"{"type":"Polygon""#));
+
+        let ext = db
+            .extent_transformed("squares", "geom", "EPSG:4326", "EPSG:3857")
+            .unwrap()
+            .unwrap();
+        assert!(ext.min_x.abs() < 1.0 && ext.max_x > 3_000_000.0);
+    }
+
+    #[test]
+    fn copy_to_file_persists_tables() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        db.execute_batch("CREATE TABLE t AS SELECT 1 AS x").unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("data.duckdb");
+        db.copy_to_file(&path).unwrap();
+        drop(db);
+        let reopened = Database::open(&path).unwrap();
+        assert_eq!(reopened.row_count("t").unwrap(), 1);
+    }
+}

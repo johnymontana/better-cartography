@@ -1,0 +1,73 @@
+//! Data layer: the per-project DuckDB database (with the spatial extension)
+//! and GDAL access for rasters and for vector metadata.
+
+pub mod db;
+pub mod raster;
+pub mod vector;
+
+pub use db::{ColumnInfo, Database, ImportSummary, TableInfo};
+pub use raster::{RasterInfo, raster_info};
+pub use vector::{VectorInfo, VectorLayerInfo, vector_crs, vector_info};
+
+#[derive(Debug, thiserror::Error)]
+pub enum DataError {
+    #[error("database error: {0}")]
+    Db(#[from] duckdb::Error),
+    #[error("GDAL error: {0}")]
+    Gdal(#[from] gdal::errors::GdalError),
+    #[error("{0}")]
+    Other(String),
+}
+
+pub(crate) fn quote_ident(s: &str) -> String {
+    format!("\"{}\"", s.replace('"', "\"\""))
+}
+
+pub(crate) fn quote_literal(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// Turn an arbitrary name (file stem, layer name) into a safe table name.
+pub fn sanitize_table_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    let out = out.trim_matches('_').to_string();
+    if out.is_empty() {
+        "layer".to_string()
+    } else if out.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        format!("t_{out}")
+    } else {
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_names() {
+        assert_eq!(
+            sanitize_table_name("ne_110m_admin_0_countries"),
+            "ne_110m_admin_0_countries"
+        );
+        assert_eq!(
+            sanitize_table_name("My Layer (2024).geojson"),
+            "my_layer_2024_geojson"
+        );
+        assert_eq!(sanitize_table_name("2024 rivers"), "t_2024_rivers");
+        assert_eq!(sanitize_table_name("***"), "layer");
+    }
+
+    #[test]
+    fn quoting() {
+        assert_eq!(quote_ident(r#"we"ird"#), r#""we""ird""#);
+        assert_eq!(quote_literal("it's"), "'it''s'");
+    }
+}

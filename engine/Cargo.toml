@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/johnymontana/better-gis"
+rust-version = "1.97"
+
+[workspace.dependencies]
+carto-core = { path = "crates/carto-core" }
+carto-data = { path = "crates/carto-data" }
+carto-render = { path = "crates/carto-render" }
+carto-labels = { path = "crates/carto-labels" }
+carto-terrain = { path = "crates/carto-terrain" }
+carto-session = { path = "crates/carto-session" }
+
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+# Dependencies (Skia glue, DuckDB, GDAL bindings) are built optimized even in dev builds.
+opt-level = 2

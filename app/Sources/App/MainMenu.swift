@@ -1,0 +1,102 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+
+/// The main menu, built in code so there is no nib to keep in sync.
+enum MainMenu {
+    @MainActor
+    static func build() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(appMenu())
+        menu.addItem(fileMenu())
+        menu.addItem(editMenu())
+        menu.addItem(viewMenu())
+        menu.addItem(windowMenu())
+        menu.addItem(helpMenu())
+        return menu
+    }
+
+    private static func item(_ title: String, _ submenu: NSMenu) -> NSMenuItem {
+        let item = NSMenuItem()
+        item.title = title
+        item.submenu = submenu
+        return item
+    }
+
+    @MainActor
+    private static func appMenu() -> NSMenuItem {
+        let m = NSMenu()
+        m.addItem(withTitle: "About Better Cartography",
+                  action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        m.addItem(.separator())
+        m.addItem(withTitle: "Settings…", action: nil, keyEquivalent: ",")
+        m.addItem(.separator())
+        m.addItem(withTitle: "Hide Better Cartography", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = m.addItem(withTitle: "Hide Others",
+                                   action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        m.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        m.addItem(.separator())
+        m.addItem(withTitle: "Quit Better Cartography", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        return item("Better Cartography", m)
+    }
+
+    @MainActor
+    private static func fileMenu() -> NSMenuItem {
+        let m = NSMenu(title: "File")
+        m.addItem(withTitle: "New Map", action: #selector(NSDocumentController.newDocument(_:)), keyEquivalent: "n")
+        m.addItem(withTitle: "Open…", action: #selector(NSDocumentController.openDocument(_:)), keyEquivalent: "o")
+        m.addItem(.separator())
+        m.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        m.addItem(withTitle: "Save…", action: #selector(NSDocument.save(_:)), keyEquivalent: "s")
+        m.addItem(withTitle: "Save As…", action: #selector(NSDocument.saveAs(_:)), keyEquivalent: "S")
+        m.addItem(withTitle: "Revert to Saved…", action: #selector(NSDocument.revertToSaved(_:)), keyEquivalent: "")
+        m.addItem(.separator())
+        m.addItem(withTitle: "Import Data…", action: #selector(MapDocument.importData(_:)), keyEquivalent: "i")
+        return item("File", m)
+    }
+
+    @MainActor
+    private static func editMenu() -> NSMenuItem {
+        let m = NSMenu(title: "Edit")
+        m.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        m.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        m.addItem(.separator())
+        m.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        m.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        m.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        m.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        return item("Edit", m)
+    }
+
+    @MainActor
+    private static func viewMenu() -> NSMenuItem {
+        let m = NSMenu(title: "View")
+        m.addItem(withTitle: "Zoom to Fit", action: #selector(MapCanvasViewController.zoomToFit(_:)), keyEquivalent: "0")
+        m.addItem(withTitle: "Zoom In", action: #selector(MapCanvasViewController.zoomIn(_:)), keyEquivalent: "+")
+        m.addItem(withTitle: "Zoom Out", action: #selector(MapCanvasViewController.zoomOut(_:)), keyEquivalent: "-")
+        m.addItem(.separator())
+        let sidebar = m.addItem(withTitle: "Toggle Layers Sidebar",
+                                action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "l")
+        sidebar.keyEquivalentModifierMask = [.command, .control]
+        return item("View", m)
+    }
+
+    @MainActor
+    private static func windowMenu() -> NSMenuItem {
+        let m = NSMenu(title: "Window")
+        m.addItem(withTitle: "Minimize", action: #selector(NSWindow.miniaturize(_:)), keyEquivalent: "m")
+        m.addItem(withTitle: "Zoom", action: #selector(NSWindow.zoom(_:)), keyEquivalent: "")
+        m.addItem(.separator())
+        m.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        NSApp.windowsMenu = m
+        return item("Window", m)
+    }
+
+    @MainActor
+    private static func helpMenu() -> NSMenuItem {
+        let m = NSMenu(title: "Help")
+        m.addItem(withTitle: "Better Cartography Help", action: #selector(NSApplication.showHelp(_:)), keyEquivalent: "?")
+        NSApp.helpMenu = m
+        return item("Help", m)
+    }
+}

@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  engine:
+    name: Engine (Rust)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Native dependencies
+        run: brew install gdal pkgconf
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+      - name: Format
+        working-directory: engine
+        run: cargo fmt --all --check
+      - name: Clippy
+        working-directory: engine
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        working-directory: engine
+        run: cargo test --workspace
+
+  app:
+    name: App (Xcode)
+    runs-on: macos-latest
+    needs: engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native dependencies
+        run: brew install gdal pkgconf xcodegen
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+      - name: Select Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)/Contents/Developer"
+      - name: Build engine XCFramework and Swift bindings
+        run: scripts/build-engine.sh release
+      - name: Generate and build the app
+        working-directory: app
+        run: |
+          xcodegen generate
+          xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography \
+            -destination 'platform=macOS' -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO build

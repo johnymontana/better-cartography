@@ -1,0 +1,15 @@
+[package]
+name = "carto-session"
+description = "One open Better Cartography project: model, history, database and rendering"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+carto-core = { workspace = true }
+carto-data = { workspace = true }
+carto-render = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }

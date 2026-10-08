@@ -1,0 +1,23 @@
+//! Core domain model for Better Cartography.
+//!
+//! This crate holds plain data (project, layers, styles, terrain pipelines,
+//! the display-list IR) and the command/undo system that mutates it. It has
+//! no dependency on DuckDB, GDAL or Skia and does no I/O beyond reading and
+//! writing the `.bcarto` package on disk.
+
+pub mod command;
+pub mod display_list;
+pub mod geo;
+pub mod package;
+pub mod project;
+pub mod style;
+pub mod terrain;
+
+pub use geo::{Bbox, Crs};
+pub use project::{
+    Layer, LayerId, LayerKind, Project, RasterSource, SCHEMA_VERSION, VectorSource, View,
+};
+pub use style::{
+    Color, Expr, FillSymbol, MarkerShape, MarkerSymbol, Rule, StrokeSymbol, Symbol, SymbolLayer,
+    VectorStyle,
+};

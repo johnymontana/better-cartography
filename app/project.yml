@@ -1,0 +1,69 @@
+# XcodeGen spec. Run `xcodegen generate` in this directory after
+# `scripts/build-engine.sh` has produced the engine package.
+name: BetterCartography
+options:
+  bundleIdPrefix: com.bettercartography
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+  xcodeVersion: "27.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    # M0: 26.0 so the skeleton runs on the current dev Mac (macOS 26.7).
+    # Raise to 27.0 before the Foundation Models work starts (ADR 0006).
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    ENABLE_HARDENED_RUNTIME: YES
+    CODE_SIGN_STYLE: Automatic
+    DEAD_CODE_STRIPPING: YES
+    # Development links Homebrew GDAL; release builds switch to deps/vcpkg_installed.
+    OTHER_LDFLAGS: ["-L/opt/homebrew/lib", "-lgdal", "-lc++"]
+packages:
+  CartoEngine:
+    path: Packages/CartoEngine
+targets:
+  BetterCartography:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+    dependencies:
+      - package: CartoEngine
+        product: CartoEngine
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleName: Better Cartography
+        CFBundleDisplayName: Better Cartography
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        NSPrincipalClass: NSApplication
+        NSHumanReadableCopyright: "Copyright © 2026 the Better Cartography authors."
+        LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
+        LSApplicationCategoryType: public.app-category.graphics-design
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Better Cartography Map
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSTypeIsPackage: true
+            LSItemContentTypes: [com.bettercartography.bcarto.project]
+            NSDocumentClass: $(PRODUCT_MODULE_NAME).MapDocument
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.bettercartography.bcarto.project
+            UTTypeDescription: Better Cartography Map
+            UTTypeConformsTo: [com.apple.package, public.composite-content]
+            UTTypeTagSpecification:
+              public.filename-extension: [bcarto]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.app
+        PRODUCT_NAME: Better Cartography
+        PRODUCT_MODULE_NAME: BetterCartography
+schemes:
+  BetterCartography:
+    build:
+      targets:
+        BetterCartography: all
+    run:
+      config: Debug

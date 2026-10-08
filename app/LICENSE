@@ -1,0 +1,17 @@
+Better Cartography — macOS application
+Copyright (c) 2026 the Better Cartography authors. All rights reserved.
+
+PROPRIETARY. The contents of this directory (app/) and its subdirectories are
+NOT covered by the Apache License 2.0 that applies to the rest of this
+repository. They are made available for reading and for building the
+application for personal evaluation only. No license is granted to
+redistribute, sublicense, sell, or create derivative works of the files in
+this directory, in source or binary form, without written permission from the
+copyright holders.
+
+Generated engine bindings and frameworks placed under app/Packages/CartoEngine
+by the build scripts are derived from the Apache-2.0 engine and remain under
+that license.
+
+TODO(M0): replace "the Better Cartography authors" with the legal entity that
+owns the app before the first public build.

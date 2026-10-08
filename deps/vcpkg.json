@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "better-cartography-native-deps",
+  "version-string": "0.1.0",
+  "description": "Static GDAL/PROJ/GEOS for packaging the Better Cartography engine on Apple silicon.",
+  "dependencies": [
+    {
+      "name": "gdal",
+      "default-features": false,
+      "features": [
+        "geos",
+        "curl",
+        "sqlite3",
+        "expat",
+        "iconv",
+        "jpeg",
+        "png",
+        "openjpeg",
+        "webp",
+        "zstd",
+        "lerc",
+        "lzma",
+        "libxml2",
+        "qhull"
+      ]
+    },
+    "proj",
+    "geos"
+  ]
+}

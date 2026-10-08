@@ -1,0 +1,20 @@
+# Engine
+
+Rust workspace for the Better Cartography engine. Apache-2.0.
+
+| Crate | Role |
+|-------|------|
+| `carto-core` | Project, layer and style model; display-list IR; command/undo; `.bcarto` package I/O. No native deps. |
+| `carto-data` | DuckDB (+spatial) project database, GDAL raster/vector access, imports. |
+| `carto-render` | Scene building (DB → display list) and Skia backends (raster/PNG now; Metal, PDF, SVG later). |
+| `carto-labels` | Label candidate placement with R-tree collision. |
+| `carto-terrain` | DEM grids and CPU reference relief shading; Metal kernels arrive in M2. |
+| `carto-session` | One open project: project + history + database + render. Shared by the FFI and the CLI. |
+| `carto-ffi` | UniFFI bindings exposing `Engine` to Swift. |
+| `carto-cli` | `carto` command line: new/add/import/sql/info/render. |
+| `uniffi-bindgen` | Binary used by `scripts/build-engine.sh` to generate Swift bindings. |
+
+```sh
+cargo build && cargo test
+cargo run -p carto-cli -- --help
+```

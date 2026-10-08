@@ -1,0 +1,18 @@
+[package]
+name = "carto-cli"
+description = "carto: headless command line for the Better Cartography engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "carto"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+carto-core = { workspace = true }
+carto-data = { workspace = true }
+carto-session = { workspace = true }
+clap = { version = "4", features = ["derive"] }
+tracing-subscriber = { workspace = true }

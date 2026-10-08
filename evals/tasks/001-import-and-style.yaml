@@ -1,0 +1,10 @@
+id: 001-import-and-style
+prompt: "Import the countries file and colour countries by population with a light-to-dark blue ramp."
+fixture: fixtures/empty.bcarto
+inputs:
+  - testdata/natural-earth/ne_110m_admin_0_countries.geojson
+assertions:
+  - layers.count == 1
+  - layers[0].kind == "vector"
+  - style(layers[0]).rules[0].symbol.layers[0].color is sql
+  - render(1200, 800) perceptually matches golden/001.png within 0.02

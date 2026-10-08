@@ -1,0 +1,15 @@
+[package]
+name = "carto-ffi"
+description = "UniFFI bindings exposing the Better Cartography engine to Swift"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "carto_ffi"
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[dependencies]
+carto-session = { workspace = true }
+thiserror = { workspace = true }
+uniffi = "0.32"
