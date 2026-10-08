@@ -32,5 +32,12 @@ codegen-units = 1
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
-# Dependencies (Skia glue, DuckDB, GDAL bindings) are built optimized even in dev builds.
+# Dependencies (Skia glue, DuckDB, GDAL bindings) are built optimized even in dev builds,
+# and without debug info: with `-g` DuckDB's C++ objects alone take 3.5 GB and make
+# libcarto_ffi.a 2.2 GB (copied again into the XCFramework). Workspace crates keep
+# full debug info.
 opt-level = 2
+debug = false
+# `debug = false` implies `strip = "debuginfo"`, and the strip tool shipped with Xcode 27
+# produces proc-macro dylibs dyld rejects ("mis-aligned LINKEDIT string pool").
+strip = "none"
