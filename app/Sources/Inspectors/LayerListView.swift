@@ -3,11 +3,11 @@ import CartoEngine
 import SwiftUI
 
 struct LayerListView: View {
-    let state: DocumentState
+    @Bindable var state: DocumentState
     let document: MapDocument
 
     var body: some View {
-        List(state.layers, id: \.id) { layer in
+        List(state.layers, id: \.id, selection: $state.selectedLayerID) { layer in
             HStack(spacing: 8) {
                 Button {
                     toggle(layer)
