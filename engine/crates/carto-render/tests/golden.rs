@@ -460,7 +460,8 @@ fn symbol_levels_draw_all_casings_under_all_fills() {
 }
 
 /// Labels (#20): point, line and polygon placement in one pass, in a
-/// `labels` group drawn above every layer, none overlapping another.
+/// `labels` group drawn above every layer with a group per layer inside it,
+/// none overlapping another.
 #[test]
 fn labels_8857() {
     assert_scene("labels-8857");
@@ -473,14 +474,32 @@ fn labels_8857() {
         panic!("the labels group comes last");
     };
     assert_eq!(labels.name.as_deref(), Some("labels"));
-    let mut texts: Vec<&TextItem> = labels
-        .items
-        .iter()
-        .filter_map(|i| match i {
-            Item::Text(t) => Some(t),
-            _ => None,
-        })
-        .collect();
+    // One group per layer, in layer order, each with that layer's texts.
+    let mut texts: Vec<&TextItem> = Vec::new();
+    let mut per_layer: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (item, layer) in labels.items.iter().zip(&project.layers) {
+        let Item::Group(g) = item else {
+            panic!("a group per layer, found {item:?}");
+        };
+        assert_eq!(g.id, Some(format!("{}-labels", layer.id)));
+        let mut names = Vec::new();
+        for i in &g.items {
+            if let Item::Text(t) = i {
+                texts.push(t);
+                names.push(t.text.as_str());
+            }
+        }
+        names.sort();
+        per_layer.push((g.name.as_deref().unwrap_or_default(), names));
+    }
+    assert_eq!(
+        per_layer,
+        [
+            ("polygons", vec!["islands", "ring"]),
+            ("roads", vec!["road"]),
+            ("points", vec!["a", "b", "c"]),
+        ]
+    );
     texts.sort_by_key(|t| t.text.clone());
     let names: Vec<&str> = texts.iter().map(|t| t.text.as_str()).collect();
     assert_eq!(names, ["a", "b", "c", "islands", "ring", "road"]);

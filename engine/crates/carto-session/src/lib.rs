@@ -2473,13 +2473,22 @@ mod tests {
         assert_eq!(texts.len(), 6, "all placed with leaders: {warnings:?}");
         let vp = Viewport::fit(s.view_extent(), w, h);
         let dl = build_scene(s.database().unwrap(), s.project(), &vp).unwrap();
-        let carto_core::display_list::Item::Group(labels) = dl.root.items.last().unwrap() else {
+        use carto_core::display_list::Item;
+        let Item::Group(labels) = dl.root.items.last().unwrap() else {
             panic!("a labels group");
         };
-        let leaders = labels
+        // The layer's labels, in a group of their own.
+        let [Item::Group(crowd)] = labels.items.as_slice() else {
+            panic!("one group for the one layer: {:?}", labels.items);
+        };
+        assert_eq!(
+            crowd.name.as_deref(),
+            Some(s.project().layers[0].name.as_str())
+        );
+        let leaders = crowd
             .items
             .iter()
-            .filter(|i| matches!(i, carto_core::display_list::Item::Path(_)))
+            .filter(|i| matches!(i, Item::Path(_)))
             .count();
         assert!(leaders >= 1, "some labels hang off leader lines");
     }

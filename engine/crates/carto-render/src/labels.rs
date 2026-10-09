@@ -9,14 +9,17 @@
 //! with obstacles taken from the drawn display list (every marker, and the
 //! strokes of layers whose style is an
 //! [`obstacle`](carto_core::VectorStyle::obstacle)), places them
-//! (`carto_labels::place_with`) and returns the placed labels as one group
-//! of [`TextItem`]s, drawn above all layers. Labels whose boxes would leave
-//! the viewport are not placed.
+//! (`carto_labels::place_with`) and returns the placed labels as one
+//! `labels` group, drawn above all layers, holding one group of
+//! [`TextItem`]s (and leader lines) per layer with that layer's opacity and
+//! blend mode. Labels whose boxes would leave the viewport are not placed,
+//! so only the parts of obstacles in the view are cut into boxes.
 
 use std::collections::{HashMap, HashSet};
 
 use carto_core::display_list::{
-    FeatureRef, FontSpec, Group, Halo, Item, Path, PathCmd, PathItem, Stroke, TextAlign, TextItem,
+    BlendMode, FeatureRef, FontSpec, Group, Halo, Item, Path, PathCmd, PathItem, Stroke, TextAlign,
+    TextItem,
 };
 use carto_core::{Color, Expr, LabelSymbol, Layer, LayerId, Placement, Symbol, SymbolLayer};
 use carto_data::style_query::{Property, Slot, SlotValue};
@@ -130,6 +133,11 @@ struct PassLayer {
     name: String,
     /// Its strokes are obstacles to other layers' labels.
     obstacle: bool,
+    /// What its labels' group composites with: the layer's opacity times
+    /// that of every group layer it is in, and its blend mode (or, when
+    /// that is normal, the innermost group's that is not).
+    opacity: f32,
+    blend: BlendMode,
 }
 
 /// Labels collected while the layers are built, placed by [`finish`](Self::finish).
@@ -140,6 +148,9 @@ pub(crate) struct LabelPass {
     /// Features drawn as points: their paths are markers, obstacles to
     /// every label.
     points: HashSet<FeatureRef>,
+    /// The group layers being built, outermost first: their opacity and
+    /// blend mode, which also apply to their layers' labels.
+    groups: Vec<(f32, BlendMode)>,
 }
 
 /// A rule's labels prepared for per-feature resolution: every label layer
@@ -162,13 +173,30 @@ struct LabelLayer<'a> {
 }
 
 impl LabelPass {
+    /// The layers registered until the matching
+    /// [`leave_group`](Self::leave_group) are in `group`.
+    pub(crate) fn enter_group(&mut self, group: &Layer) {
+        self.groups.push((group.opacity, group.blend));
+    }
+
+    pub(crate) fn leave_group(&mut self) {
+        self.groups.pop();
+    }
+
     /// Register a vector layer being built: its index for
     /// [`template`](Self::template).
     pub(crate) fn layer(&mut self, layer: &Layer, obstacle: bool) -> usize {
+        let opacity = self.groups.iter().map(|g| g.0).product::<f32>() * layer.opacity;
+        let blend = std::iter::once(layer.blend)
+            .chain(self.groups.iter().rev().map(|g| g.1))
+            .find(|b| *b != BlendMode::Normal)
+            .unwrap_or(BlendMode::Normal);
         self.layers.push(PassLayer {
             id: layer.id,
             name: layer.name.clone(),
             obstacle,
+            opacity,
+            blend,
         });
         self.layers.len() - 1
     }
@@ -209,9 +237,9 @@ impl LabelPass {
     }
 
     /// Place every collected label; the placed ones as a group to draw
-    /// above all layers (`None` when none is placed). Obstacles come from
-    /// `root`, the layers already built. Adds one warning per layer with
-    /// labels that found no room.
+    /// above all layers (`None` when none is placed), with one group per
+    /// layer inside it. Obstacles come from `root`, the layers already
+    /// built. Adds one warning per layer with labels that found no room.
     pub(crate) fn finish(
         self,
         root: &Group,
@@ -227,11 +255,11 @@ impl LabelPass {
             .enumerate()
             .map(|(i, l)| (l.id, i))
             .collect();
+        let view = [0.0, 0.0, vp.width_px as f32, vp.height_px as f32];
         let mut obstacles = Vec::new();
         let mut markers: HashMap<FeatureRef, f32> = HashMap::new();
-        self.collect_obstacles(root, &layer_index, &mut obstacles, &mut markers);
+        self.collect_obstacles(root, &layer_index, &view, &mut obstacles, &mut markers);
 
-        let view = [0.0, 0.0, vp.width_px as f32, vp.height_px as f32];
         let mut candidates = Vec::new();
         // Per label id: the request it labels.
         let mut owners: Vec<usize> = Vec::new();
@@ -260,28 +288,47 @@ impl LabelPass {
         }
         let placed = place_with(&candidates, &obstacles, Budget::default());
 
-        let mut group = Group::named("labels");
-        let mut texts = Vec::new();
+        // One group per layer, in layer order: its leader lines under its
+        // texts. Its id is the layer's with `-labels`, so that it differs
+        // from the layer's own group in SVG and PDF output.
+        let mut layer_groups: Vec<Group> = self
+            .layers
+            .iter()
+            .map(|l| Group {
+                id: Some(format!("{}-labels", l.id)),
+                name: Some(l.name.clone()),
+                opacity: l.opacity,
+                blend: l.blend,
+                ..Default::default()
+            })
+            .collect();
+        let mut texts: Vec<Vec<Item>> = vec![Vec::new(); self.layers.len()];
         let mut placed_per_layer = vec![0usize; self.layers.len()];
         for p in &placed {
             let request = &self.requests[owners[p.label_id as usize]];
             placed_per_layer[request.layer] += 1;
             let position = &candidates[p.candidate_index].position;
             if let Some(leader) = position.leader {
-                group.push(Item::Path(PathItem {
+                layer_groups[request.layer].push(Item::Path(PathItem {
                     path: Path::polyline(&leader),
                     fill: None,
                     stroke: Some(Stroke::new(request.color, LEADER_WIDTH)),
                     feature: Some(request.feature),
                 }));
             }
-            texts.push(Item::Text(TextItem {
+            texts[request.layer].push(Item::Text(TextItem {
                 origin: position.anchor,
                 path: position.path.as_deref().map(Path::polyline),
                 ..text_item(request)
             }));
         }
-        group.items.extend(texts);
+        let mut group = Group::named("labels");
+        for (mut layer_group, texts) in layer_groups.into_iter().zip(texts) {
+            layer_group.items.extend(texts);
+            if !layer_group.is_empty() {
+                group.push(Item::Group(layer_group));
+            }
+        }
 
         let mut labels_per_layer = vec![0usize; self.layers.len()];
         for &r in &owners {
@@ -306,49 +353,70 @@ impl LabelPass {
     /// Markers (the paths of point features) block every label; the
     /// strokes of obstacle layers block other layers' labels. Also records
     /// each marked feature's radius, for its own point label's offset.
+    ///
+    /// Every candidate lies within `view`, so only what reaches into it
+    /// becomes an obstacle: markers whose box meets it, and the parts of
+    /// strokes inside it grown by half the stroke width. The scene holds
+    /// every feature however far out of view, so without this the number
+    /// of stroke boxes would grow without bound as the map zooms in.
     fn collect_obstacles(
         &self,
         group: &Group,
         layer_index: &HashMap<LayerId, usize>,
+        view: &[f32; 4],
         obstacles: &mut Vec<Obstacle>,
         markers: &mut HashMap<FeatureRef, f32>,
     ) {
         for item in &group.items {
             let p = match item {
                 Item::Group(g) => {
-                    self.collect_obstacles(g, layer_index, obstacles, markers);
+                    self.collect_obstacles(g, layer_index, view, obstacles, markers);
                     continue;
                 }
                 Item::Path(p) => p,
                 Item::Text(_) | Item::Image(_) => continue,
             };
             let Some(feature) = p.feature else { continue };
-            let half_stroke = p.stroke.as_ref().map_or(0.0, |s| s.width.max(0.0) / 2.0);
-            if self.points.contains(&feature)
-                && let Some(b) = p.path.bounds()
-            {
-                let b = [
+            let half_stroke = p
+                .stroke
+                .as_ref()
+                .map(|s| s.width)
+                .filter(|w| w.is_finite())
+                .map_or(0.0, |w| w.max(0.0) / 2.0);
+            let grown = |b: [f32; 4]| {
+                [
                     b[0] - half_stroke,
                     b[1] - half_stroke,
                     b[2] + half_stroke,
                     b[3] + half_stroke,
-                ];
-                obstacles.push(Obstacle::new(b));
-                let radius = ((b[2] - b[0]).max(b[3] - b[1])) / 2.0;
+                ]
+            };
+            let Some(bounds) = p.path.bounds().map(grown) else {
+                continue;
+            };
+            if self.points.contains(&feature) {
+                if meets(&bounds, view) {
+                    obstacles.push(Obstacle::new(bounds));
+                }
+                let radius = ((bounds[2] - bounds[0]).max(bounds[3] - bounds[1])) / 2.0;
                 let r = markers.entry(feature).or_insert(0.0);
                 *r = r.max(radius);
             }
             if let Some(&layer) = layer_index.get(&feature.layer)
                 && self.layers[layer].obstacle
+                && meets(&bounds, view)
             {
                 let width = p.stroke.as_ref().map_or(0.0, |s| s.width);
+                let clip = grown(*view);
                 for line in polylines(&p.path) {
-                    obstacles.extend(stroke_obstacles(
-                        &line,
-                        width,
-                        OBSTACLE_STEP,
-                        Some(layer as u32),
-                    ));
+                    for run in clip_polyline(&line, &clip) {
+                        obstacles.extend(stroke_obstacles(
+                            &run,
+                            width,
+                            OBSTACLE_STEP,
+                            Some(layer as u32),
+                        ));
+                    }
                 }
             }
         }
@@ -387,6 +455,11 @@ fn polylines(path: &Path) -> Vec<Vec<[f32; 2]>> {
 
 fn within(b: &[f32; 4], view: &[f32; 4]) -> bool {
     b[0] >= view[0] && b[1] >= view[1] && b[2] <= view[2] && b[3] <= view[3]
+}
+
+/// Whether two boxes share any point, edges included.
+fn meets(a: &[f32; 4], b: &[f32; 4]) -> bool {
+    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
 }
 
 /// The request as a straight text item anchored on its centre at the origin.
@@ -723,5 +796,202 @@ mod tests {
         assert_eq!(length(&line), 20.0);
         assert_eq!(midpoint(&line), [10.0, 0.0]);
         assert_eq!(midpoint(&[[0.0, 0.0], [4.0, 0.0]]), [2.0, 0.0]);
+    }
+
+    /// A layer as the pass sees it: only its id, name, opacity and blend
+    /// mode matter, so an empty group does.
+    fn named_layer(name: &str) -> Layer {
+        Layer::group(name, Vec::new())
+    }
+
+    fn stroked(points: &[[f32; 2]], width: f32, feature: FeatureRef) -> Item {
+        Item::Path(PathItem {
+            path: Path::polyline(points),
+            fill: None,
+            stroke: Some(Stroke::new(Color::BLACK, width)),
+            feature: Some(feature),
+        })
+    }
+
+    /// The obstacles `pass` finds in `items`, in a 400 × 200 view.
+    fn obstacles_in(pass: &LabelPass, items: Vec<Item>) -> Vec<Obstacle> {
+        let mut root = Group::named("map");
+        root.items = items;
+        let index = pass
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (l.id, i))
+            .collect();
+        let (mut obstacles, mut markers) = (Vec::new(), HashMap::new());
+        let view = [0.0, 0.0, 400.0, 200.0];
+        pass.collect_obstacles(&root, &index, &view, &mut obstacles, &mut markers);
+        obstacles
+    }
+
+    /// Only what reaches into the view is cut into obstacles: a stroke
+    /// millions of points long (a coastline at street scale) gives the
+    /// boxes of the part of it in view, and none at all when it is out of
+    /// view, however long it is.
+    #[test]
+    fn obstacles_are_cut_only_in_the_view() {
+        let layer = named_layer("coast");
+        let mut pass = LabelPass::default();
+        pass.layer(&layer, true);
+        let coast = FeatureRef {
+            layer: layer.id,
+            feature_id: 1,
+        };
+        let long = |y: f32| stroked(&[[-1e7, y], [1e7, y]], 4.0, coast);
+
+        assert!(obstacles_in(&pass, vec![long(-50.0)]).is_empty());
+        assert!(obstacles_in(&pass, vec![long(260.0)]).is_empty());
+
+        // Across the view: about 404 px (the view grown by the 2 px half
+        // stroke on either side) in 8 px pieces.
+        let across = obstacles_in(&pass, vec![long(100.0)]);
+        assert!((50..=53).contains(&across.len()), "{}", across.len());
+        for o in &across {
+            assert!(o.bbox[0] >= -5.0 && o.bbox[2] <= 405.0, "{:?}", o.bbox);
+            assert_eq!([o.bbox[1], o.bbox[3]], [98.0, 102.0]);
+            assert_eq!(o.layer, Some(0));
+        }
+        // A stroke just out of view whose width reaches into it still blocks.
+        assert!(!obstacles_in(&pass, vec![long(-1.0)]).is_empty());
+        // A closed ring around the view gives nothing either.
+        let ring = Item::Path(PathItem {
+            path: Path::polygon(&[[-1e6, -1e6], [1e6, -1e6], [1e6, 1e6], [-1e6, 1e6]]),
+            fill: None,
+            stroke: Some(Stroke::new(Color::BLACK, 1.0)),
+            feature: Some(coast),
+        });
+        assert!(obstacles_in(&pass, vec![ring]).is_empty());
+
+        // Markers out of view are no obstacles; those in view are.
+        let mut pass = LabelPass::default();
+        let dots = named_layer("dots");
+        pass.layer(&dots, false);
+        let mut dot = |id: i64, at: [f32; 2]| {
+            let feature = FeatureRef {
+                layer: dots.id,
+                feature_id: id,
+            };
+            pass.points.insert(feature);
+            stroked(&[at, [at[0] + 4.0, at[1] + 4.0]], 1.0, feature)
+        };
+        let items = vec![dot(1, [-500.0, 20.0]), dot(2, [100.0, 20.0])];
+        let markers = obstacles_in(&pass, items);
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].bbox, [99.5, 19.5, 104.5, 24.5]);
+        assert_eq!(markers[0].layer, None);
+    }
+
+    /// A layer's labels composite like the layer: its opacity times that of
+    /// every group it is in, and its blend mode or else the innermost
+    /// group's.
+    #[test]
+    fn labels_take_the_opacity_and_blend_of_their_layer_and_groups() {
+        let mut pass = LabelPass::default();
+        let mut outer = named_layer("outer");
+        outer.opacity = 0.5;
+        outer.blend = BlendMode::Multiply;
+        let mut inner = named_layer("inner");
+        inner.opacity = 0.5;
+        let mut plain = named_layer("plain");
+        plain.opacity = 0.8;
+        let mut screen = named_layer("screen");
+        screen.blend = BlendMode::Screen;
+
+        pass.enter_group(&outer);
+        pass.enter_group(&inner);
+        let a = pass.layer(&plain, false);
+        let b = pass.layer(&screen, false);
+        pass.leave_group();
+        pass.leave_group();
+        let c = pass.layer(&plain, false);
+        let composite = |i: usize| (pass.layers[i].opacity, pass.layers[i].blend);
+        assert_eq!(composite(a), (0.2, BlendMode::Multiply));
+        assert_eq!(composite(b), (0.25, BlendMode::Screen));
+        assert_eq!(composite(c), (0.8, BlendMode::Normal));
+    }
+
+    fn request(layer: usize, text: &str, at: [f32; 2]) -> LabelRequest {
+        LabelRequest {
+            layer,
+            feature: FeatureRef {
+                layer: LayerId::new(),
+                feature_id: 0,
+            },
+            text: text.into(),
+            size: 12.0,
+            color: Color::BLACK,
+            font: FontSpec::default(),
+            halo: None,
+            placement: None,
+            priority: 0.0,
+            geometry: LabelGeometry {
+                points: vec![at],
+                ..Default::default()
+            },
+        }
+    }
+
+    /// The placed labels come in one group per layer, in layer order,
+    /// carrying the layer's name, an id of its own and the layer's
+    /// opacity and blend mode; a layer with no placed label has no group.
+    #[test]
+    fn placed_labels_are_grouped_by_layer() {
+        let mut pass = LabelPass::default();
+        let mut cities = named_layer("cities");
+        cities.opacity = 0.5;
+        cities.blend = BlendMode::Multiply;
+        let rivers = named_layer("rivers");
+        let empty = named_layer("empty");
+        let (c, r) = (pass.layer(&cities, false), pass.layer(&rivers, false));
+        pass.layer(&empty, false);
+        pass.requests = vec![
+            request(r, "Danube", [100.0, 100.0]),
+            request(c, "Vienna", [300.0, 100.0]),
+            request(c, "Graz", [300.0, 160.0]),
+        ];
+        let vp = Viewport {
+            extent: carto_core::Bbox::new(0.0, 0.0, 400.0, 200.0),
+            width_px: 400,
+            height_px: 200,
+        };
+        let mut warnings = Vec::new();
+        let labels = pass
+            .finish(&Group::named("map"), &vp, &mut warnings)
+            .expect("labels placed");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(labels.name.as_deref(), Some("labels"));
+        let groups: Vec<(&Group, Vec<&str>)> = labels
+            .items
+            .iter()
+            .map(|item| {
+                let Item::Group(g) = item else {
+                    panic!("a group per layer, found {item:?}");
+                };
+                let texts = g
+                    .items
+                    .iter()
+                    .map(|i| match i {
+                        Item::Text(t) => t.text.as_str(),
+                        other => panic!("only texts here, found {other:?}"),
+                    })
+                    .collect();
+                (g, texts)
+            })
+            .collect();
+        assert_eq!(groups.len(), 2, "none for the empty layer");
+        let (g, texts) = &groups[0];
+        assert_eq!(texts, &["Vienna", "Graz"]);
+        assert_eq!(g.name.as_deref(), Some("cities"));
+        assert_eq!(g.id, Some(format!("{}-labels", cities.id)));
+        assert_eq!((g.opacity, g.blend), (0.5, BlendMode::Multiply));
+        let (g, texts) = &groups[1];
+        assert_eq!(texts, &["Danube"]);
+        assert_eq!(g.name.as_deref(), Some("rivers"));
+        assert_eq!((g.opacity, g.blend), (1.0, BlendMode::Normal));
     }
 }

@@ -11,8 +11,9 @@
 //! the whole layer is drawn one symbol-layer index at a time, each in a
 //! group of its own inside the layer's group. Label symbol layers are not
 //! drawn there: labels are collected while the layers are built and placed
-//! together at the end, in a `labels` group above every layer
-//! (`crate::labels`). M1 adds bbox pushdown, generalization and raster
+//! together at the end, in a `labels` group above every layer with one
+//! group per layer inside it, which carries the layer's opacity and blend
+//! mode (`crate::labels`). M1 adds bbox pushdown, generalization and raster
 //! layers.
 
 use std::borrow::Cow;
@@ -175,11 +176,14 @@ fn build_layer(
     };
     match &layer.kind {
         LayerKind::Group { children } => {
+            // Its opacity and blend mode apply to its layers' labels too.
+            labels.enter_group(layer);
             for child in children {
                 if let Some(g) = build_layer(db, project, child, vp, labels, warnings)? {
                     group.push(Item::Group(g));
                 }
             }
+            labels.leave_group();
         }
         LayerKind::Vector {
             source:
