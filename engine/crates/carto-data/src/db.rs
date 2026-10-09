@@ -344,9 +344,17 @@ impl Database {
     /// wrapper keeps that defence. Errors raised while the query runs (a
     /// failed cast, `error()`) come back as errors too. Like every method
     /// here it recovers after a failure, so the next query is unaffected.
+    ///
+    /// The rows come in table order (by `rowid`, the
+    /// [`feature_id`](StyledRow::feature_id)), the order features are drawn
+    /// in, later ones on top. A query with a
+    /// [window](crate::style_query::RenderParams::window) is answered from
+    /// the R-tree index, which yields its rows in the order of the tree, so
+    /// they are sorted here: otherwise overlapping features would stack
+    /// differently in a view with a window than in one without.
     pub fn query_styled(&self, query: &CompiledQuery) -> Result<Vec<StyledRow>, DataError> {
         let sql = format!("SELECT * FROM query({})", quote_literal(&query.sql));
-        self.run(|conn| {
+        let mut rows: Vec<StyledRow> = self.run(|conn| {
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map([], |r| {
                 let mut values = Vec::with_capacity(query.slots.len());
@@ -365,7 +373,12 @@ impl Database {
                 })
             })?;
             rows.collect()
-        })
+        })?;
+        // A table scan gives them in order already.
+        if !rows.is_sorted_by_key(|r| r.feature_id) {
+            rows.sort_unstable_by_key(|r| r.feature_id);
+        }
+        Ok(rows)
     }
 
     /// Bring the connection back to a clean state after a failed statement.
@@ -1392,5 +1405,62 @@ mod tests {
                 "{target} {filter:?}: {plan}"
             );
         }
+    }
+
+    /// Rows come back in table order with a window too, although the R-tree
+    /// scan yields them in the order of the tree: the order features are
+    /// drawn in must not change when the view gets a window.
+    #[test]
+    fn windowed_rows_come_in_table_order() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        // Points scattered so that the tree's order is not the table's.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("points.parquet");
+        db.execute_batch(&format!(
+            "COPY (SELECT ST_Point((i * 7919) % 1000 / 10.0, (i * 104729) % 997 / 20.0) AS geom, i \
+             FROM range(5000) r(i)) TO {} (FORMAT parquet)",
+            quote_literal(&path.to_string_lossy())
+        ))
+        .unwrap();
+        db.import_vector(&path, "points").unwrap();
+        let source = TableSource {
+            table: "points",
+            geometry_column: "geom",
+            crs: "EPSG:4326",
+        };
+        let rule = VectorStyle::default_point().rules[0].clone();
+        let everything = Bbox::new(-1.0, -1.0, 101.0, 51.0);
+        let mut tree_order = false;
+        for window in [
+            None,
+            Some(everything),
+            Some(Bbox::new(10.0, 10.0, 40.0, 30.0)),
+        ] {
+            let params = RenderParams {
+                target_crs: "EPSG:4326",
+                scale_denominator: 2e7,
+                view_bbox: everything,
+                window,
+            };
+            let query = compile(&rule, &source, &params);
+            let rows = db.query_styled(&query).unwrap();
+            let ids: Vec<i64> = rows.iter().map(|r| r.feature_id).collect();
+            assert!(!ids.is_empty() && ids.is_sorted(), "{window:?}");
+            // What DuckDB itself returns, for the record.
+            let mut stmt = db.conn().prepare(&query.sql).unwrap();
+            let raw: Vec<i64> = stmt
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<duckdb::Result<_>>()
+                .unwrap();
+            assert_eq!(raw.len(), rows.len());
+            tree_order |= !raw.is_sorted();
+        }
+        assert!(
+            tree_order,
+            "DuckDB now returns R-tree scans in table order; the sort in query_styled is moot"
+        );
     }
 }
