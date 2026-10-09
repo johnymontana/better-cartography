@@ -290,6 +290,18 @@ impl Engine {
         self.with(|s| s.render_png(width, height))
     }
 
+    /// Problems in the last scene drawn by `render_png` or
+    /// `render_into_texture` that did not stop it, one line each: e.g. a
+    /// layer whose style SQL DuckDB rejected (drawn with defaults instead),
+    /// or features whose SQL gave no usable colour. Empty after a clean
+    /// render.
+    pub fn last_render_warnings(&self) -> Vec<String> {
+        self.session
+            .lock()
+            .map(|s| s.last_render_warnings())
+            .unwrap_or_default()
+    }
+
     /// Draw the map at `extent` into a Metal texture, normally the current
     /// drawable of the canvas `MTKView`, with Skia's Metal backend.
     ///

@@ -5,7 +5,7 @@ Rust workspace for the Better Cartography engine. Apache-2.0.
 | Crate | Role |
 |-------|------|
 | `carto-core` | Project, layer and style model; display-list IR; command/undo; `.bcarto` package I/O. No native deps. |
-| `carto-data` | DuckDB (+spatial) project database, GDAL raster/vector access, imports. |
+| `carto-data` | DuckDB (+spatial) project database, the style-to-SQL compiler, GDAL raster/vector access, imports. |
 | `carto-render` | Scene building (DB → display list), the canvas scene cache and Skia backends (raster/PNG and Metal now; PDF, SVG later). |
 | `carto-labels` | Label candidate placement with R-tree collision. |
 | `carto-terrain` | DEM grids and CPU reference relief shading; Metal kernels arrive in M2. |
@@ -35,6 +35,36 @@ included; the glyphs are placed on a straight baseline or along a path and drawn
 first, then fill. `cargo run -p carto-render --example text_sample -- out.png` renders
 a sheet of samples. Tests that name a font (Georgia, Skia, a font with an fi ligature)
 print `skipped: …` and pass where it is not installed; every Mac has them.
+
+## Style SQL
+
+A style property is a constant or `{"sql": "…"}`, and a rule's `filter` is a SQL
+`WHERE` fragment. `carto_data::style_query::compile` turns a layer's rule into one
+DuckDB query per render, with one column per SQL property. Expressions can use the
+layer's columns, any DuckDB function, the render parameters `scale_denominator`
+(1 : N at the output size, one point per pixel) and `view_bbox` (map CRS), and
+these macros, which every `Database` connection registers:
+
+| Macro | Result |
+|-------|--------|
+| `color_ramp(name, t)` | Hex colour from `viridis`, `magma`, `blues` or `greens` at `t` in 0..1 (clamped) |
+| `interpolate_linear(t, t0, v0, t1, v1)` | `v0`…`v1` as `t` goes `t0`…`t1`, clamped |
+| `step(t, v0, t1, v1)` | `v0` below `t1`, else `v1` (numbers or strings) |
+| `size_by_scale(base, scale, reference_scale)` | `base * reference_scale / scale` |
+
+```sh
+carto style set map.bcarto <layer> --json - <<'EOF'
+{"rules": [{"name": "population", "symbol": {"layers": [
+  {"type": "fill", "color": {"sql": "color_ramp('viridis', POP_EST / 1.4e9)"}}]}}]}
+EOF
+```
+
+If DuckDB rejects the SQL, the render still completes: the layer is drawn with
+default values and the problem is reported as a warning (`carto render` prints it
+on stderr; `Session::last_render_warnings` and `Engine.lastRenderWarnings()` return
+it). The same happens when a value can't be used, such as a `NULL` or a malformed
+colour. The query runs inside DuckDB's `query()` table function, so it is always
+exactly one `SELECT`.
 
 ## Golden images and SVG snapshots
 

@@ -2,6 +2,7 @@
 //! [`History`], the project [`Database`] and rendering. The UniFFI layer and
 //! the CLI are both thin wrappers over it, so every capability exists once.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use carto_core::StyleError;
@@ -62,6 +63,9 @@ pub struct Session {
     package_dir: Option<PathBuf>,
     /// The canvas scene, reused across frames while only the view moves.
     scene: SceneCache,
+    /// The warnings of the scene drawn last; see
+    /// [`last_render_warnings`](Self::last_render_warnings).
+    last_warnings: RefCell<Vec<String>>,
 }
 
 impl Session {
@@ -72,6 +76,7 @@ impl Session {
             db: None,
             package_dir: None,
             scene: SceneCache::new(),
+            last_warnings: RefCell::default(),
         }
     }
 
@@ -138,6 +143,7 @@ impl Session {
             db,
             package_dir: Some(dir.to_path_buf()),
             scene: SceneCache::new(),
+            last_warnings: RefCell::default(),
         })
     }
 
@@ -415,12 +421,24 @@ impl Session {
         self.history.can_redo()
     }
 
-    /// Render the current view to PNG at the given pixel size.
+    /// Render the current view to PNG at the given pixel size. Problems that
+    /// do not stop the render, such as style SQL DuckDB rejects, are reported
+    /// by [`last_render_warnings`](Self::last_render_warnings).
     pub fn render_png(&self, width: u32, height: u32) -> Result<Vec<u8>, SessionError> {
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         let vp = Viewport::fit(self.project.view.extent, width, height);
         let dl = build_scene(db, &self.project, &vp)?;
+        self.last_warnings.replace(dl.warnings.clone());
         Ok(render_png(&dl, width, height, Some(Color::WHITE))?)
+    }
+
+    /// The warnings of the last scene drawn by [`render_png`](Self::render_png)
+    /// or [`render_into_texture`](Self::render_into_texture): one line per
+    /// problem that did not stop the render, e.g. a layer whose style SQL
+    /// DuckDB rejected and that was drawn with defaults instead, or features
+    /// whose SQL gave no usable colour. Empty when the last render was clean.
+    pub fn last_render_warnings(&self) -> Vec<String> {
+        self.last_warnings.borrow().clone()
     }
 
     fn vector_style(&self, id: &str) -> Result<&VectorStyle, SessionError> {
@@ -519,6 +537,9 @@ impl Session {
             Some(db) => self.scene.scene(db, &self.project, viewport, kind)?,
             None => (&empty, ViewTransform::IDENTITY),
         };
+        if *self.last_warnings.borrow() != list.warnings {
+            self.last_warnings.replace(list.warnings.clone());
+        }
         let transform = transform.then_scale(scale);
         // SAFETY: forwarded from the caller.
         unsafe {
@@ -586,6 +607,28 @@ mod tests {
     fn pixel(buf: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * width + x) * 4) as usize;
         [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    }
+
+    /// A PNG's width and unpremultiplied RGBA pixels.
+    fn decode_png(png: &[u8]) -> (i32, Vec<u8>) {
+        let image =
+            skia_safe::images::deferred_from_encoded_data(skia_safe::Data::new_copy(png), None)
+                .expect("a PNG");
+        let info = skia_safe::ImageInfo::new(
+            image.dimensions(),
+            skia_safe::ColorType::RGBA8888,
+            skia_safe::AlphaType::Unpremul,
+            None,
+        );
+        let mut px = vec![0u8; info.compute_min_byte_size()];
+        assert!(image.read_pixels(
+            &info,
+            &mut px,
+            info.min_row_bytes(),
+            (0, 0),
+            skia_safe::image::CachingHint::Allow,
+        ));
+        (image.width(), px)
     }
 
     fn moved(b: Bbox, dx: f64, zoom: f64) -> Bbox {
@@ -729,28 +772,8 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let (mut s, _) = square_session(dir.path());
-        let decode = |png: &[u8]| {
-            let image =
-                skia_safe::images::deferred_from_encoded_data(skia_safe::Data::new_copy(png), None)
-                    .expect("a PNG");
-            let info = skia_safe::ImageInfo::new(
-                image.dimensions(),
-                skia_safe::ColorType::RGBA8888,
-                skia_safe::AlphaType::Unpremul,
-                None,
-            );
-            let mut px = vec![0u8; info.compute_min_byte_size()];
-            assert!(image.read_pixels(
-                &info,
-                &mut px,
-                info.min_row_bytes(),
-                (0, 0),
-                skia_safe::image::CachingHint::Allow,
-            ));
-            (image.width(), px)
-        };
-        let (cpu_width, cpu) = decode(&s.render_png(160, 100).unwrap());
-        let (gpu_width, gpu) = decode(&s.render_png_gpu(160, 100).unwrap());
+        let (cpu_width, cpu) = decode_png(&s.render_png(160, 100).unwrap());
+        let (gpu_width, gpu) = decode_png(&s.render_png_gpu(160, 100).unwrap());
         assert_eq!((cpu_width, gpu_width), (160, 160));
         assert_eq!(pixel(&gpu, 160, 80, 50), FILL, "the square in the centre");
         assert_eq!(pixel(&gpu, 160, 2, 2), PAPER, "paper in the corner");
@@ -1066,5 +1089,290 @@ mod tests {
         assert_eq!(s.project_json().unwrap(), before);
         assert!(!s.can_undo());
         assert_eq!(s.crs(), "EPSG:3857");
+
+        // Not a style problem: rendering fails rather than warning.
+        assert!(
+            matches!(
+                s.render_png(40, 20),
+                Err(SessionError::Render(RenderError::Data(DataError::Db(_))))
+            ),
+            "a layer DuckDB cannot reproject fails the render"
+        );
+    }
+
+    // Style SQL. These run in the test binary that links the whole engine,
+    // where DuckDB's own exception handling is broken (#95), so they also
+    // check that bad style SQL neither crashes the process nor breaks the
+    // connection for the next query.
+
+    /// Two squares with a `pop` property, A (10) west of B (20) of the
+    /// meridian, each 18° wide and 20° tall.
+    const POP_SQUARES: &str = r#"{"type":"FeatureCollection","features":[
+      {"type":"Feature","properties":{"name":"A","pop":10},"geometry":{"type":"Polygon","coordinates":[[[-20,-10],[-2,-10],[-2,10],[-20,10],[-20,-10]]]}},
+      {"type":"Feature","properties":{"name":"B","pop":20},"geometry":{"type":"Polygon","coordinates":[[[2,-10],[20,-10],[20,10],[2,10],[2,-10]]]}}
+    ]}"#;
+
+    /// A Web Mercator session with `POP_SQUARES`, the layer's id and the
+    /// directory holding the GeoJSON.
+    fn pop_session() -> (Session, String, tempfile::TempDir) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("pop_squares.geojson");
+        std::fs::write(&path, POP_SQUARES).unwrap();
+        let mut s = Session::new("pop");
+        let id = s.import_vector(&path, None).unwrap().id;
+        (s, id, tmp)
+    }
+
+    /// A polygon style filling with `fill` (JSON: a colour string or a
+    /// `{"sql": …}` object) under a thin constant stroke, with an optional
+    /// rule filter.
+    fn fill_style(fill: serde_json::Value, filter: Option<&str>) -> String {
+        let mut rule = serde_json::json!({
+            "name": "default",
+            "symbol": {"layers": [
+                {"type": "fill", "color": fill},
+                {"type": "stroke", "color": "#455a64", "width": 0.6}
+            ]}
+        });
+        if let Some(filter) = filter {
+            rule["filter"] = filter.into();
+        }
+        serde_json::json!({"rules": [rule]}).to_string()
+    }
+
+    const W: u32 = 200;
+    const H: u32 = 100;
+
+    /// The centre pixels of squares A and B in a `W`×`H` render.
+    fn centres(s: &Session) -> ([u8; 4], [u8; 4]) {
+        let (width, px) = decode_png(&s.render_png(W, H).unwrap());
+        assert_eq!(width, W as i32);
+        let vp = Viewport::fit(s.view_extent(), W, H);
+        // Longitude to Web Mercator x; both centres are on the equator.
+        let probe = |lon: f64| {
+            let [x, y] = vp.to_px(lon * 20_037_508.342_789_244 / 180.0, 0.0);
+            pixel(&px, W, x as u32, y as u32)
+        };
+        (probe(-11.0), probe(11.0))
+    }
+
+    fn rgb(hex: &str) -> [u8; 4] {
+        let c = Color::from_hex(hex).unwrap();
+        [c.r, c.g, c.b, 255]
+    }
+
+    /// The fill used when a SQL colour gives nothing usable.
+    const DEFAULT_SQL_FILL: [u8; 4] = [200, 200, 200, 255];
+
+    /// The acceptance case of #8 on two features: a viridis ramp over `pop`.
+    #[test]
+    fn sql_fill_colours_each_feature_from_its_data() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, _tmp) = pop_session();
+        let style = fill_style(
+            serde_json::json!({"sql": "color_ramp('viridis', pop / 20)"}),
+            None,
+        );
+        assert!(s.set_style_json(&id, &style).unwrap());
+        let (a, b) = centres(&s);
+        assert_ne!(a, b, "the two features are coloured from their data");
+        assert_ne!(a, FILL);
+        assert_ne!(b, FILL);
+        assert_eq!(a, rgb("#21908c"), "pop 10 is the middle of viridis");
+        assert_eq!(b, rgb("#fde725"), "pop 20 is its end");
+        assert!(s.last_render_warnings().is_empty());
+
+        // The filter selects features: B alone.
+        let style = fill_style(
+            serde_json::json!({"sql": "color_ramp('viridis', pop / 20)"}),
+            Some("pop > 15"),
+        );
+        s.set_style_json(&id, &style).unwrap();
+        let (a, b) = centres(&s);
+        assert_eq!((a, b), (PAPER, rgb("#fde725")));
+
+        // Expressions can read the scale. The view is about 5 400 km across
+        // 200 points (7 cm), about 1 : 76 000 000.
+        let style = fill_style(
+            serde_json::json!({"sql": "step(scale_denominator, '#0000ff', 5e7, '#ff0000')"}),
+            None,
+        );
+        s.set_style_json(&id, &style).unwrap();
+        assert_eq!(centres(&s).1, rgb("#ff0000"), "zoomed out beyond 1 : 5e7");
+        let style = fill_style(
+            serde_json::json!({"sql": "step(scale_denominator, '#0000ff', 1e8, '#ff0000')"}),
+            None,
+        );
+        s.set_style_json(&id, &style).unwrap();
+        assert_eq!(centres(&s).1, rgb("#0000ff"), "zoomed in beyond 1 : 1e8");
+    }
+
+    #[test]
+    fn invalid_style_sql_warns_and_draws_defaults() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, _tmp) = pop_session();
+        // An unknown column, a syntax error (which DuckDB's parser would
+        // otherwise throw straight through the C API, aborting the process),
+        // and a type error.
+        for bad in [
+            "color_ramp('viridis', no_such_column)",
+            "color_ramp('viridis', pop / )",
+            "color_ramp('viridis', name)",
+        ] {
+            s.set_style_json(&id, &fill_style(serde_json::json!({"sql": bad}), None))
+                .unwrap();
+            let (a, b) = centres(&s);
+            assert_eq!((a, b), (DEFAULT_SQL_FILL, DEFAULT_SQL_FILL), "{bad}");
+            let warnings = s.last_render_warnings();
+            assert_eq!(warnings.len(), 1, "{bad}: {warnings:?}");
+            assert!(
+                warnings[0].starts_with("layer “pop_squares”: the SQL of rule “default” failed"),
+                "{}",
+                warnings[0]
+            );
+        }
+
+        // The connection is fine afterwards: a valid style draws the ramp.
+        let good = fill_style(
+            serde_json::json!({"sql": "color_ramp('viridis', pop / 20)"}),
+            None,
+        );
+        s.set_style_json(&id, &good).unwrap();
+        assert_eq!(centres(&s), (rgb("#21908c"), rgb("#fde725")));
+        assert!(s.last_render_warnings().is_empty());
+
+        // A filter that tries to run a second statement is an error: the rule
+        // draws nothing, and the table is still there.
+        let sneaky = fill_style(
+            serde_json::json!("#ff0000"),
+            Some("true) ; DROP TABLE pop_squares; SELECT (1"),
+        );
+        s.set_style_json(&id, &sneaky).unwrap();
+        assert_eq!(centres(&s), (PAPER, PAPER));
+        let warnings = s.last_render_warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("the filter of rule “default” failed"));
+        assert_eq!(s.database().unwrap().row_count("pop_squares").unwrap(), 2);
+
+        // The canvas path reports warnings too.
+        if let Some(gpu) = Offscreen::for_test("invalid_style_sql_warns_and_draws_defaults") {
+            s.set_style_json(&id, &good).unwrap();
+            let tex = gpu.texture(W, H);
+            let view = s.view_extent();
+            unsafe { s.render_into_texture(&gpu.target(&tex), 1.0, view, FrameKind::Settled) }
+                .unwrap();
+            assert!(s.last_render_warnings().is_empty());
+            let bad = fill_style(serde_json::json!({"sql": "nope("}), None);
+            s.set_style_json(&id, &bad).unwrap();
+            unsafe { s.render_into_texture(&gpu.target(&tex), 1.0, view, FrameKind::Settled) }
+                .unwrap();
+            assert_eq!(s.last_render_warnings().len(), 1);
+        }
+    }
+
+    #[test]
+    fn unusable_sql_values_draw_the_default_and_are_counted() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, _tmp) = pop_session();
+        // A gets NULL, B a colour; then A a malformed colour.
+        for (sql, example) in [
+            ("CASE WHEN pop > 15 THEN '#ff0000' END", "NULL"),
+            ("CASE WHEN pop > 15 THEN '#ff0000' ELSE 'red' END", "“red”"),
+        ] {
+            s.set_style_json(&id, &fill_style(serde_json::json!({"sql": sql}), None))
+                .unwrap();
+            assert_eq!(centres(&s), (DEFAULT_SQL_FILL, rgb("#ff0000")), "{sql}");
+            assert_eq!(
+                s.last_render_warnings(),
+                [format!(
+                    "layer “pop_squares”: 1 of 2 features got no usable fill color from `{sql}` \
+                     (e.g. {example}) and use the default"
+                )]
+            );
+        }
+    }
+
+    #[test]
+    fn a_scene_runs_one_query_per_visible_layer() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, pop, tmp) = pop_session();
+        let strips = tmp.path().join("strips.geojson");
+        std::fs::write(&strips, STRIPS).unwrap();
+        let strips = s.import_vector(&strips, None).unwrap().id;
+        let style = fill_style(
+            serde_json::json!({"sql": "color_ramp('magma', pop / 20)"}),
+            Some("pop > 0"),
+        );
+        s.set_style_json(&pop, &style).unwrap();
+        let queries = |s: &Session| s.database().unwrap().queries_run();
+
+        let before = queries(&s);
+        s.render_png(W, H).unwrap();
+        assert_eq!(queries(&s) - before, 2, "two visible layers");
+
+        s.set_layer_visibility(&strips, false).unwrap();
+        let before = queries(&s);
+        s.render_png(W, H).unwrap();
+        assert_eq!(queries(&s) - before, 1, "one visible layer");
+        assert!(s.last_render_warnings().is_empty());
+    }
+
+    /// The acceptance case of #8 on Natural Earth, when the fixtures are
+    /// there (`make fixtures`): a viridis ramp over `POP_EST` gives the
+    /// countries many distinct ramp colours.
+    #[test]
+    fn natural_earth_population_ramp() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/natural-earth/ne_110m_admin_0_countries.geojson");
+        if !path.exists() || !spatial_available() {
+            eprintln!("skipped natural_earth_population_ramp: run `make fixtures`");
+            return;
+        }
+        let mut s = Session::new("world");
+        let id = s.import_vector(&path, None).unwrap().id;
+        let expr = "color_ramp('viridis', POP_EST / 1.4e9)";
+        let style = fill_style(serde_json::json!({ "sql": expr }), None);
+        s.set_style_json(&id, &style).unwrap();
+        let (width, px) = decode_png(&s.render_png(800, 400).unwrap());
+        assert_eq!(width, 800);
+        assert!(s.last_render_warnings().is_empty());
+
+        let ramp: std::collections::HashSet<[u8; 4]> = s
+            .database()
+            .unwrap()
+            .query_json(&format!(
+                "SELECT DISTINCT {expr} AS c FROM ne_110m_admin_0_countries"
+            ))
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let v: serde_json::Value = serde_json::from_str(row).unwrap();
+                rgb(v["c"].as_str().unwrap())
+            })
+            .collect();
+        let drawn: std::collections::HashSet<[u8; 4]> = px
+            .chunks_exact(4)
+            .map(|p| [p[0], p[1], p[2], p[3]])
+            .filter(|p| ramp.contains(p))
+            .collect();
+        assert!(
+            drawn.len() >= 10,
+            "{} of {} ramp colours drawn",
+            drawn.len(),
+            ramp.len()
+        );
+        assert!(
+            !px.chunks_exact(4)
+                .any(|p| p == FILL || p == DEFAULT_SQL_FILL),
+            "no country is drawn with a default fill"
+        );
     }
 }

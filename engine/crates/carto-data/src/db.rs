@@ -1,14 +1,19 @@
+use std::cell::Cell;
 use std::path::Path;
 
 use carto_core::Bbox;
 use duckdb::Connection;
 
+use crate::style_query::{CompiledQuery, SlotValue, StyledRow, helper_macros_sql};
 use crate::{DataError, quote_ident, quote_literal};
 
 /// The project database: one DuckDB file inside the `.bcarto` package (or
-/// in memory for unsaved projects) with the spatial extension loaded.
+/// in memory for unsaved projects) with the spatial extension loaded and the
+/// style helper macros registered.
 pub struct Database {
     conn: Connection,
+    /// Style-compiled queries run so far; see [`queries_run`](Self::queries_run).
+    queries_run: Cell<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,7 +59,21 @@ impl Database {
             .map_err(|e| {
                 DataError::Other(format!("could not load the DuckDB spatial extension: {e}"))
             })?;
-        Ok(Database { conn })
+        for statement in helper_macros_sql() {
+            conn.execute_batch(&statement).map_err(|e| {
+                let name = statement
+                    .split_once("MACRO ")
+                    .and_then(|(_, rest)| rest.split_once('('))
+                    .map_or("", |(name, _)| name);
+                DataError::Other(format!(
+                    "could not register the style SQL macro {name}: {e}"
+                ))
+            })?;
+        }
+        Ok(Database {
+            conn,
+            queries_run: Cell::new(0),
+        })
     }
 
     pub fn conn(&self) -> &Connection {
@@ -247,23 +266,68 @@ impl Database {
         Ok(self.conn.execute_batch(sql)?)
     }
 
-    /// `(rowid, GeoJSON)` for every feature, reprojected to `target_crs`.
-    /// M1 replaces this with a style-compiled query and bbox filtering.
-    pub fn geometries_geojson(
-        &self,
-        table: &str,
-        geometry_column: &str,
-        source_crs: &str,
-        target_crs: &str,
-    ) -> Result<Vec<(i64, String)>, DataError> {
-        let (t, g) = (quote_ident(table), quote_ident(geometry_column));
-        let geom_expr = transform_expr(&g, source_crs, target_crs);
-        let sql = format!(
-            "SELECT rowid, ST_AsGeoJSON({geom_expr}) FROM {t} WHERE {geom_expr} IS NOT NULL"
-        );
+    /// Run a [style-compiled query](crate::style_query::compile): one row per
+    /// feature with its geometry and a value for every SQL property.
+    ///
+    /// Style SQL is user input, so the query runs as the argument of DuckDB's
+    /// `query()` table function: DuckDB parses it as exactly one `SELECT`
+    /// (a filter such as `true) ; DROP TABLE t; SELECT (1` is an error, not a
+    /// second statement), and a syntax error surfaces while the outer
+    /// statement is prepared, where the C API catches every exception, rather
+    /// than in statement extraction, where in the engine binaries (#95) it
+    /// would abort the process. After a failure a no-op statement clears the
+    /// transaction #95 leaves open, so the next query is unaffected.
+    pub fn query_styled(&self, query: &CompiledQuery) -> Result<Vec<StyledRow>, DataError> {
+        self.queries_run.set(self.queries_run.get() + 1);
+        let result = self.run_styled(query);
+        if result.is_err() {
+            self.recover();
+        }
+        result
+    }
+
+    fn run_styled(&self, query: &CompiledQuery) -> Result<Vec<StyledRow>, DataError> {
+        let sql = format!("SELECT * FROM query({})", quote_literal(&query.sql));
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let rows = stmt.query_map([], |r| {
+            let mut values = Vec::with_capacity(query.slots.len());
+            for (i, slot) in query.slots.iter().enumerate() {
+                let column = i + 2;
+                values.push(if slot.property.is_color() {
+                    r.get::<_, Option<String>>(column)?.map(SlotValue::Text)
+                } else {
+                    r.get::<_, Option<f64>>(column)?.map(SlotValue::Number)
+                });
+            }
+            Ok(StyledRow {
+                feature_id: r.get(0)?,
+                geojson: r.get(1)?,
+                values,
+            })
+        })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Bring the connection back to a clean state after a failed statement.
+    ///
+    /// In the binaries that link the whole engine, DuckDB's `catch
+    /// (std::exception &)` blocks miss (#95), so a statement that fails while
+    /// it is prepared leaves its auto-commit transaction open and the next
+    /// statement fails while DuckDB cleans that up. A no-op statement absorbs
+    /// that failure; where exceptions work it simply succeeds.
+    fn recover(&self) {
+        for _ in 0..2 {
+            if self.conn.query_row("SELECT 1", [], |_| Ok(())).is_ok() {
+                return;
+            }
+        }
+    }
+
+    /// How many [`query_styled`](Self::query_styled) calls this connection
+    /// has made, failed ones included. A scene build makes one per visible
+    /// vector layer when its style's SQL is valid; tests check that here.
+    pub fn queries_run(&self) -> u64 {
+        self.queries_run.get()
     }
 
     /// Copy every table into a new database file (used when an in-memory
@@ -287,10 +351,7 @@ impl Database {
 /// this with clipping to each projection's valid domain from PROJ metadata.
 fn clip_envelope(source_crs: &str, target_crs: &str) -> Option<[f64; 4]> {
     const MERCATOR_LAT: f64 = 85.0511;
-    let geographic = matches!(
-        source_crs.to_ascii_uppercase().as_str(),
-        "EPSG:4326" | "EPSG:4269" | "EPSG:4258" | "OGC:CRS84"
-    );
+    let geographic = is_geographic(source_crs);
     let mercator = matches!(
         target_crs.to_ascii_uppercase().as_str(),
         "EPSG:3857" | "EPSG:900913" | "EPSG:3395"
@@ -298,9 +359,19 @@ fn clip_envelope(source_crs: &str, target_crs: &str) -> Option<[f64; 4]> {
     (geographic && mercator).then_some([-180.0, -MERCATOR_LAT, 180.0, MERCATOR_LAT])
 }
 
+/// Whether `crs` is one of the common geographic (longitude/latitude, in
+/// degrees) CRSs: WGS 84, NAD83, ETRS89 or OGC:CRS84. A fixed list, not a
+/// PROJ lookup.
+pub fn is_geographic(crs: &str) -> bool {
+    matches!(
+        crs.trim().to_ascii_uppercase().as_str(),
+        "EPSG:4326" | "EPSG:4269" | "EPSG:4258" | "OGC:CRS84"
+    )
+}
+
 /// SQL that reprojects `geom_sql` from `source_crs` to `target_crs`, clipping
 /// first when the projection needs it.
-fn transform_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> String {
+pub(crate) fn transform_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> String {
     if source_crs == target_crs {
         return geom_sql.to_string();
     }
@@ -335,6 +406,10 @@ fn parse_geometry_crs(data_type: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::style_query::{RenderParams, TableSource, compile};
+    use carto_core::{
+        Color, Expr, FillSymbol, Rule, StrokeSymbol, Symbol, SymbolLayer, VectorStyle,
+    };
     use std::io::Write;
 
     #[test]
@@ -405,17 +480,192 @@ mod tests {
             .unwrap();
         assert_eq!(json[0], r#"{"name":"A","pop":10}"#);
 
+        let style = VectorStyle::default_polygon();
         let feats = db
-            .geometries_geojson("squares", "geom", "EPSG:4326", "EPSG:3857")
+            .query_styled(&compile(&style.rules[0], &SQUARES, &params("EPSG:3857")))
             .unwrap();
         assert_eq!(feats.len(), 2);
-        assert!(feats[0].1.starts_with(r#"{"type":"Polygon""#));
+        assert!(feats[0].geojson.starts_with(r#"{"type":"Polygon""#));
+        assert!(feats[0].values.is_empty());
+        assert_eq!(db.queries_run(), 1);
 
         let ext = db
             .extent_transformed("squares", "geom", "EPSG:4326", "EPSG:3857")
             .unwrap()
             .unwrap();
         assert!(ext.min_x.abs() < 1.0 && ext.max_x > 3_000_000.0);
+    }
+
+    const SQUARES: TableSource = TableSource {
+        table: "squares",
+        geometry_column: "geom",
+        crs: "EPSG:4326",
+    };
+
+    fn params(target_crs: &str) -> RenderParams<'_> {
+        RenderParams {
+            target_crs,
+            scale_denominator: 2e7,
+            view_bbox: Bbox::new(0.0, 0.0, 30.0, 30.0),
+        }
+    }
+
+    /// The squares table, imported into a fresh database.
+    fn squares() -> Option<(Database, tempfile::TempDir)> {
+        let db = spatial_available()?;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("squares.geojson");
+        std::fs::write(&path, GEOJSON).unwrap();
+        db.import_vector(&path, "squares").unwrap();
+        Some((db, tmp))
+    }
+
+    fn sql<T>(s: &str) -> Expr<T> {
+        Expr::Sql { sql: s.into() }
+    }
+
+    /// A rule filling with `fill` and stroking `width` wide.
+    fn fill_rule(fill: Expr<Color>, width: Expr<f64>, filter: Option<&str>) -> Rule {
+        Rule {
+            name: "r".into(),
+            filter: filter.map(str::to_string),
+            min_scale: None,
+            max_scale: None,
+            symbol: Symbol {
+                layers: vec![
+                    SymbolLayer::Fill(FillSymbol { color: fill }),
+                    SymbolLayer::Stroke(StrokeSymbol {
+                        color: Color::BLACK.into(),
+                        width,
+                        dash: None,
+                    }),
+                ],
+            },
+        }
+    }
+
+    fn one(db: &Database, sql: &str) -> String {
+        let rows = db.query_json(sql).unwrap();
+        assert_eq!(rows.len(), 1, "{sql}");
+        rows[0].clone()
+    }
+
+    #[test]
+    fn style_macros_evaluate() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        assert_eq!(
+            one(
+                &db,
+                "SELECT color_ramp('viridis', 0) AS a, color_ramp('Viridis', 0.5) AS b, \
+                 color_ramp('viridis', 1) AS c, color_ramp('viridis', -3) AS lo, \
+                 color_ramp('viridis', 7.5) AS hi, color_ramp('viridis', 1 / 16) AS mid"
+            ),
+            r##"{"a":"#440154","b":"#21908c","c":"#fde725","lo":"#440154","hi":"#fde725","mid":"#461768"}"##
+        );
+        assert_eq!(
+            one(
+                &db,
+                "SELECT color_ramp('magma', 0) AS m, color_ramp('blues', 1) AS b, \
+                 color_ramp('greens', 0.5) AS g, color_ramp('nope', 0.5) AS unknown, \
+                 color_ramp('viridis', NULL) AS null_t, color_ramp('viridis', 1::BIGINT) AS int_t"
+            ),
+            r##"{"m":"#000004","b":"#08306b","g":"#74c476","unknown":null,"null_t":null,"int_t":"#fde725"}"##
+        );
+        assert_eq!(
+            one(
+                &db,
+                "SELECT interpolate_linear(5, 0, 0, 10, 100) AS mid, \
+                 interpolate_linear(-5, 0, 10, 10, 20) AS below, \
+                 interpolate_linear(50, 0, 10, 10, 20) AS above, \
+                 interpolate_linear(1, 1, 3, 1, 9) AS flat, \
+                 interpolate_linear(NULL, 1, 3, 2, 9) AS null_t, \
+                 size_by_scale(2, 5e6, 1e7) AS zoomed_in, size_by_scale(2, 0, 1e7) AS zero"
+            ),
+            r#"{"mid":50.0,"below":10.0,"above":20.0,"flat":3.0,"null_t":null,"zoomed_in":4.0,"zero":2.0}"#
+        );
+        assert_eq!(
+            one(
+                &db,
+                "SELECT step(4, '#ff0000', 5, '#0000ff') AS s1, step(5, 'a', 5, 'b') AS s2, \
+                 step(NULL, 'a', 5, 'b') AS s3, step(4, 1, 5, 2.5) AS n1, \
+                 step(6::BIGINT, 1, 5, 2.5) * 2 AS n2, step(NULL, 1, 5, 2) AS n3"
+            ),
+            r##"{"s1":"#ff0000","s2":"b","s3":null,"n1":1.0,"n2":5.0,"n3":null}"##
+        );
+    }
+
+    #[test]
+    fn styled_queries_evaluate_properties_per_feature() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        let rule = fill_rule(
+            sql("color_ramp('viridis', pop / 20)"),
+            sql("pop / 10 * scale_denominator / 2e7 -- points"),
+            None,
+        );
+        let mut rows = db
+            .query_styled(&compile(&rule, &SQUARES, &params("EPSG:3857")))
+            .unwrap();
+        rows.sort_by_key(|r| r.feature_id);
+        let values: Vec<_> = rows.iter().map(|r| r.values.clone()).collect();
+        let text = |s: &str| Some(SlotValue::Text(s.into()));
+        assert_eq!(
+            values,
+            [
+                vec![text("#21908c"), Some(SlotValue::Number(1.0))],
+                vec![text("#fde725"), Some(SlotValue::Number(2.0))],
+            ]
+        );
+
+        // The filter selects features; NULLs and non-numbers come back as None.
+        let rule = fill_rule(
+            sql("CASE WHEN pop > 100 THEN '#ff0000' END"),
+            sql("name"),
+            Some("pop > 15 AND ST_Intersects(view_bbox, ST_Point(1, 1))"),
+        );
+        let rows = db
+            .query_styled(&compile(&rule, &SQUARES, &params("EPSG:3857")))
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].values, [None, None]);
+        assert_eq!(db.queries_run(), 2);
+    }
+
+    #[test]
+    fn bad_style_sql_is_a_database_error_and_runs_one_statement() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        for rule in [
+            fill_rule(sql("no_such_column"), 1.0.into(), None),
+            fill_rule(sql("color_ramp('viridis')"), 1.0.into(), None),
+            fill_rule(Color::WHITE.into(), sql("1 +"), None),
+            fill_rule(sql("color_ramp('viridis', name)"), 1.0.into(), None),
+            fill_rule(Color::WHITE.into(), 1.0.into(), Some("pop >")),
+            // Escaping the expression to run a second statement is an error.
+            fill_rule(
+                Color::WHITE.into(),
+                1.0.into(),
+                Some("true) ; DROP TABLE squares; SELECT (1"),
+            ),
+            fill_rule(
+                sql("'#fff') AS p0 FROM squares; DROP TABLE squares; SELECT ('#fff'"),
+                1.0.into(),
+                None,
+            ),
+        ] {
+            let q = compile(&rule, &SQUARES, &params("EPSG:3857"));
+            assert!(
+                matches!(db.query_styled(&q), Err(DataError::Db(_))),
+                "{}",
+                q.sql
+            );
+        }
+        assert_eq!(db.row_count("squares").unwrap(), 2);
+        assert_eq!(db.queries_run(), 7);
     }
 
     #[test]
@@ -430,6 +680,24 @@ mod tests {
         drop(db);
         let reopened = Database::open(&path).unwrap();
         assert_eq!(reopened.row_count("t").unwrap(), 1);
+        assert_eq!(
+            reopened.list_tables().unwrap().len(),
+            1,
+            "nothing but the user's tables"
+        );
+        drop(reopened);
+
+        // The style macros are per connection, not stored in the file.
+        let raw = Connection::open(&path).unwrap();
+        let macros: i64 = raw
+            .query_row(
+                "SELECT count(*) FROM duckdb_functions() \
+                 WHERE function_name IN ('color_ramp', 'interpolate_linear', 'step', 'size_by_scale')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(macros, 0);
     }
 
     #[test]

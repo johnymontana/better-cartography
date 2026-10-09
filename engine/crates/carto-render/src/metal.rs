@@ -248,7 +248,10 @@ mod tests {
             stroke: Some(Stroke::new(Color::rgb(0, 0, 255), 4.0)),
             feature: None,
         }));
-        DisplayList { root }
+        DisplayList {
+            root,
+            ..Default::default()
+        }
     }
 
     // Without a GPU each test reports itself skipped and returns early (see

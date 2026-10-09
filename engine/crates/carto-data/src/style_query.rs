@@ -1,0 +1,463 @@
+//! Style compilation: a [`Rule`] becomes one DuckDB query per layer and
+//! render (PLAN §4.6, ADR 0003).
+//!
+//! Every symbol-layer property that is an
+//! [`Expr::Sql`](carto_core::Expr::Sql) becomes a column of the query;
+//! constants stay in Rust and cost nothing per feature. The rule's filter
+//! becomes the `WHERE` clause. Expressions may use any column of the
+//! layer's table, any DuckDB function, the helper macros registered by
+//! [`Database`](crate::Database) (`interpolate_linear`, `step`, `color_ramp`,
+//! `size_by_scale`) and two render parameters:
+//!
+//! - `scale_denominator` (`DOUBLE`): the map scale is 1 : `scale_denominator`
+//!   at the output size;
+//! - `view_bbox` (`GEOMETRY`): the visible extent, in map CRS units.
+//!
+//! Colours are hex strings (`#rrggbb` or `#rrggbbaa`), lengths numbers in
+//! points. A value that cannot be used (`NULL`, a malformed colour) falls back
+//! to a default for that feature; the scene builder reports it.
+
+use carto_core::{Bbox, Rule, SymbolLayer};
+
+use crate::db::transform_expr;
+use crate::{quote_ident, quote_literal};
+
+/// The properties of a symbol layer that can be SQL expressions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Property {
+    FillColor,
+    StrokeColor,
+    StrokeWidth,
+    MarkerSize,
+    MarkerFill,
+    MarkerStrokeColor,
+    MarkerStrokeWidth,
+}
+
+impl Property {
+    /// Whether the property is a colour (read as a hex string) rather than a
+    /// length (read as a number of points).
+    pub fn is_color(self) -> bool {
+        matches!(
+            self,
+            Property::FillColor
+                | Property::StrokeColor
+                | Property::MarkerFill
+                | Property::MarkerStrokeColor
+        )
+    }
+
+    /// How warnings name the property, e.g. `fill color`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Property::FillColor => "fill color",
+            Property::StrokeColor => "stroke color",
+            Property::StrokeWidth => "stroke width",
+            Property::MarkerSize => "marker size",
+            Property::MarkerFill => "marker fill",
+            Property::MarkerStrokeColor => "marker stroke color",
+            Property::MarkerStrokeWidth => "marker stroke width",
+        }
+    }
+}
+
+/// One SQL-valued property: a column of the compiled query.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slot {
+    /// Index of the symbol layer in [`Symbol::layers`](carto_core::Symbol::layers).
+    pub layer: usize,
+    pub property: Property,
+    /// The style's expression, as written.
+    pub sql: String,
+}
+
+/// A style-compiled query. Its columns are `rowid`, the reprojected geometry
+/// as GeoJSON, then one column per [`Slot`] in order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompiledQuery {
+    /// The `SELECT`, which [`Database::query_styled`](crate::Database::query_styled)
+    /// runs inside DuckDB's `query()` table function.
+    pub sql: String,
+    pub slots: Vec<Slot>,
+}
+
+/// The table a vector layer reads.
+#[derive(Debug, Clone, Copy)]
+pub struct TableSource<'a> {
+    pub table: &'a str,
+    pub geometry_column: &'a str,
+    /// CRS of the geometry column, e.g. `EPSG:4326`.
+    pub crs: &'a str,
+}
+
+/// What a render binds into every expression.
+#[derive(Debug, Clone, Copy)]
+pub struct RenderParams<'a> {
+    /// The map CRS the geometry is projected into.
+    pub target_crs: &'a str,
+    pub scale_denominator: f64,
+    /// The visible extent in `target_crs` units.
+    pub view_bbox: Bbox,
+}
+
+/// A value read from a slot column.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SlotValue {
+    Text(String),
+    Number(f64),
+}
+
+/// One feature of a [`CompiledQuery`]'s result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StyledRow {
+    pub feature_id: i64,
+    /// The geometry in the map CRS, as GeoJSON.
+    pub geojson: String,
+    /// One value per [`Slot`], `None` where the expression gave `NULL` (or,
+    /// for a length, something that is not a number).
+    pub values: Vec<Option<SlotValue>>,
+}
+
+/// Compile `rule` against `source` into a single query.
+///
+/// This is pure string building, so the SQL can be asserted in tests. The
+/// render parameters are written into the query as literals in a one-row
+/// `params` subquery rather than bound with `?`: bound parameters fail to
+/// prepare inside spatial functions in the binaries that link the whole
+/// engine (#95). Expressions refer to them by name either way. Scale ranges
+/// (`min_scale`, `max_scale`) are not applied here.
+pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> CompiledQuery {
+    let mut slots = Vec::new();
+    let mut add = |layer: usize, property: Property, sql: Option<&str>| {
+        if let Some(sql) = sql {
+            slots.push(Slot {
+                layer,
+                property,
+                sql: sql.to_string(),
+            });
+        }
+    };
+    for (i, layer) in rule.symbol.layers.iter().enumerate() {
+        match layer {
+            SymbolLayer::Fill(f) => add(i, Property::FillColor, f.color.sql()),
+            SymbolLayer::Stroke(s) => {
+                add(i, Property::StrokeColor, s.color.sql());
+                add(i, Property::StrokeWidth, s.width.sql());
+            }
+            SymbolLayer::Marker(m) => {
+                add(i, Property::MarkerSize, m.size.sql());
+                add(i, Property::MarkerFill, m.fill.sql());
+                if let Some(s) = &m.stroke {
+                    add(i, Property::MarkerStrokeColor, s.color.sql());
+                    add(i, Property::MarkerStrokeWidth, s.width.sql());
+                }
+            }
+        }
+    }
+
+    let t = quote_ident(source.table);
+    let g = format!("{t}.{}", quote_ident(source.geometry_column));
+    let geom = transform_expr(&g, source.crs, params.target_crs);
+    let mut sql = format!("SELECT {t}.rowid, ST_AsGeoJSON({geom}) AS geom");
+    for (i, slot) in slots.iter().enumerate() {
+        // The newline ends a trailing `--` comment in the expression before
+        // the closing parenthesis.
+        let column = if slot.property.is_color() {
+            format!("CAST(({}\n) AS VARCHAR)", slot.sql)
+        } else {
+            format!("TRY_CAST(({}\n) AS DOUBLE)", slot.sql)
+        };
+        sql.push_str(&format!(",\n  {column} AS p{i}"));
+    }
+    let b = params.view_bbox;
+    sql.push_str(&format!(
+        "\nFROM {t}, (SELECT {} AS scale_denominator, ST_MakeEnvelope({}, {}, {}, {}) AS view_bbox) AS params\
+         \nWHERE {g} IS NOT NULL",
+        double_literal(params.scale_denominator),
+        double_literal(b.min_x),
+        double_literal(b.min_y),
+        double_literal(b.max_x),
+        double_literal(b.max_y),
+    ));
+    if let Some(filter) = rule.filter.as_deref().filter(|f| !f.trim().is_empty()) {
+        sql.push_str(&format!(" AND ({filter}\n)"));
+    }
+    CompiledQuery { sql, slots }
+}
+
+/// A `DOUBLE` literal: scientific notation, which DuckDB reads as `DOUBLE`
+/// (a plain `0.5` would be a `DECIMAL`). Non-finite values become `NULL`.
+fn double_literal(v: f64) -> String {
+    if v.is_finite() {
+        format!("{v:e}")
+    } else {
+        "CAST(NULL AS DOUBLE)".to_string()
+    }
+}
+
+/// Stops per [colour ramp](COLOR_RAMPS).
+const RAMP_STOPS: usize = 9;
+
+/// Named colour ramps for `color_ramp(name, t)`, with evenly spaced stops.
+/// Viridis and magma are matplotlib's, sampled as R's `viridis(9)` and
+/// `magma(9)`; blues and greens are ColorBrewer's 9-class sequential schemes.
+pub const COLOR_RAMPS: &[(&str, [&str; RAMP_STOPS])] = &[
+    (
+        "viridis",
+        [
+            "#440154", "#472d7b", "#3b528b", "#2c728e", "#21908c", "#27ad81", "#5dc863", "#aadc32",
+            "#fde725",
+        ],
+    ),
+    (
+        "magma",
+        [
+            "#000004", "#1d1147", "#51127c", "#822681", "#b63679", "#e65164", "#fb8861", "#fec287",
+            "#fcfdbf",
+        ],
+    ),
+    (
+        "blues",
+        [
+            "#f7fbff", "#deebf7", "#c6dbef", "#9ecae1", "#6baed6", "#4292c6", "#2171b5", "#08519c",
+            "#08306b",
+        ],
+    ),
+    (
+        "greens",
+        [
+            "#f7fcf5", "#e5f5e0", "#c7e9c0", "#a1d99b", "#74c476", "#41ab5d", "#238b45", "#006d2c",
+            "#00441b",
+        ],
+    ),
+];
+
+/// The helper macros, one `CREATE` statement each. They are `TEMP` macros:
+/// they live in the connection, not in the project database, so they are
+/// never saved into a package and every connection gets the current
+/// definitions.
+///
+/// - `interpolate_linear(t, t0, v0, t1, v1)`: `v0` at `t0` to `v1` at `t1`,
+///   clamped outside that range.
+/// - `step(t, v0, t1, v1)`: `v0` below `t1`, `v1` from `t1` on, for numbers
+///   or strings (colours); `NULL` when `t` is.
+/// - `size_by_scale(base, scale, reference_scale)`: `base` at the reference
+///   scale denominator, growing as the map zooms in (`base * reference_scale
+///   / scale`), e.g. `size_by_scale(4, scale_denominator, 5e7)`.
+/// - `color_ramp(name, t)`: a hex colour from a [named ramp](COLOR_RAMPS) at
+///   `t` in 0..1 (clamped), interpolated per channel between neighbouring
+///   stops; `NULL` for an unknown name or a `NULL` `t`.
+///
+/// Numeric parameters are `DOUBLE`, so integer and decimal arguments convert
+/// implicitly while text needs an explicit cast. The parameters are typed
+/// (DuckDB 1.4+, allowed for `TEMP` macros) rather than untyped because
+/// DuckDB checks an untyped macro body by binding it and catching the
+/// "parameter not resolved" exception, a catch that misses in the binaries
+/// that link the whole engine (#95). `least` and `greatest` skip `NULL`s, so
+/// `__carto_clamp01` passes `NULL` through explicitly: a missing value must
+/// not clamp to an end.
+pub(crate) fn helper_macros_sql() -> Vec<String> {
+    let mut ramps = String::from("CASE lower(name)");
+    for (name, stops) in COLOR_RAMPS {
+        let lists: Vec<String> = stops
+            .iter()
+            .map(|hex| {
+                let c = carto_core::Color::from_hex(hex).expect("ramp stops are valid colours");
+                format!("[{}, {}, {}]", c.r, c.g, c.b)
+            })
+            .collect();
+        ramps.push_str(&format!(
+            " WHEN {} THEN [{}]",
+            quote_literal(name),
+            lists.join(", ")
+        ));
+    }
+    ramps.push_str(" ELSE CAST(NULL AS INTEGER[][]) END");
+    let last_segment = RAMP_STOPS - 2;
+    let segments = RAMP_STOPS - 1;
+    // The 0-based segment of the ramp that `x` (0..segments) falls in.
+    let segment = format!("least(floor(x), {last_segment})");
+    let index = format!("CAST({segment} AS BIGINT)");
+    vec![
+        "CREATE OR REPLACE TEMP MACRO __carto_clamp01(x DOUBLE) AS \
+           CASE WHEN x IS NULL THEN NULL ELSE greatest(0.0::DOUBLE, least(1.0::DOUBLE, x)) END"
+            .to_string(),
+        "CREATE OR REPLACE TEMP MACRO \
+           interpolate_linear(t DOUBLE, t0 DOUBLE, v0 DOUBLE, t1 DOUBLE, v1 DOUBLE) AS \
+           CASE WHEN t1 = t0 THEN v0 \
+                ELSE v0 + (v1 - v0) * __carto_clamp01((t - t0) / (t1 - t0)) END"
+            .to_string(),
+        "CREATE OR REPLACE TEMP MACRO \
+           step(t DOUBLE, v0 DOUBLE, t1 DOUBLE, v1 DOUBLE) AS \
+             CASE WHEN t IS NULL THEN NULL WHEN t < t1 THEN v0 ELSE v1 END, \
+           (t DOUBLE, v0 VARCHAR, t1 DOUBLE, v1 VARCHAR) AS \
+             CASE WHEN t IS NULL THEN NULL WHEN t < t1 THEN v0 ELSE v1 END"
+            .to_string(),
+        "CREATE OR REPLACE TEMP MACRO \
+           size_by_scale(base DOUBLE, scale DOUBLE, reference_scale DOUBLE) AS \
+           CASE WHEN scale > 0 THEN base * reference_scale / scale ELSE base END"
+            .to_string(),
+        format!("CREATE OR REPLACE TEMP MACRO __carto_ramp(name VARCHAR) AS {ramps}"),
+        // Channel `c` (1–3) of ramp `name` at `x` in 0..segments.
+        format!(
+            "CREATE OR REPLACE TEMP MACRO __carto_ramp_channel(name VARCHAR, x DOUBLE, c BIGINT) AS \
+               CAST(round(interpolate_linear(x, \
+                 {segment}, CAST(__carto_ramp(name)[{index} + 1][c] AS DOUBLE), \
+                 {segment} + 1, CAST(__carto_ramp(name)[{index} + 2][c] AS DOUBLE))) AS INTEGER)"
+        ),
+        format!(
+            "CREATE OR REPLACE TEMP MACRO color_ramp(name VARCHAR, t DOUBLE) AS \
+               printf('#%02x%02x%02x', \
+                 __carto_ramp_channel(name, __carto_clamp01(t) * {segments}, 1), \
+                 __carto_ramp_channel(name, __carto_clamp01(t) * {segments}, 2), \
+                 __carto_ramp_channel(name, __carto_clamp01(t) * {segments}, 3))"
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use carto_core::{Color, Expr, FillSymbol, MarkerShape, MarkerSymbol, StrokeSymbol, Symbol};
+
+    fn sql<T>(s: &str) -> Expr<T> {
+        Expr::Sql { sql: s.into() }
+    }
+
+    const SOURCE: TableSource = TableSource {
+        table: "countries",
+        geometry_column: "geom",
+        crs: "EPSG:4326",
+    };
+
+    fn params() -> RenderParams<'static> {
+        RenderParams {
+            target_crs: "EPSG:8857",
+            scale_denominator: 25_000_000.0,
+            view_bbox: Bbox::new(-1.5, -2.0, 3.0, 4.25),
+        }
+    }
+
+    fn rule(symbol: Symbol, filter: Option<&str>) -> Rule {
+        Rule {
+            name: "r".into(),
+            filter: filter.map(str::to_string),
+            min_scale: None,
+            max_scale: None,
+            symbol,
+        }
+    }
+
+    #[test]
+    fn constants_compile_to_a_geometry_only_query() {
+        let style = carto_core::VectorStyle::default_polygon();
+        let q = compile(&style.rules[0], &SOURCE, &params());
+        assert!(q.slots.is_empty());
+        assert!(!q.sql.contains(" AS p0"), "{}", q.sql);
+        assert!(
+            q.sql.starts_with(
+                "SELECT \"countries\".rowid, ST_AsGeoJSON(ST_Transform(\"countries\".\"geom\", \
+                 'EPSG:4326', 'EPSG:8857', true)) AS geom"
+            ),
+            "{}",
+            q.sql
+        );
+        assert!(
+            q.sql.contains(
+                "FROM \"countries\", (SELECT 2.5e7 AS scale_denominator, \
+                 ST_MakeEnvelope(-1.5e0, -2e0, 3e0, 4.25e0) AS view_bbox) AS params"
+            ),
+            "{}",
+            q.sql
+        );
+        assert!(
+            q.sql.ends_with("WHERE \"countries\".\"geom\" IS NOT NULL"),
+            "{}",
+            q.sql
+        );
+    }
+
+    #[test]
+    fn sql_properties_become_columns_in_symbol_order() {
+        let symbol = Symbol {
+            layers: vec![
+                SymbolLayer::Fill(FillSymbol {
+                    color: sql("color_ramp('viridis', pop / 20)"),
+                }),
+                SymbolLayer::Stroke(StrokeSymbol {
+                    color: Color::BLACK.into(),
+                    width: sql("size_by_scale(1, scale_denominator, 1e7) -- thinner out"),
+                    dash: None,
+                }),
+                SymbolLayer::Marker(MarkerSymbol {
+                    shape: MarkerShape::Circle,
+                    size: 4.0.into(),
+                    fill: sql("'#ff0000'"),
+                    stroke: Some(StrokeSymbol {
+                        color: sql("'#000000'"),
+                        width: 1.0.into(),
+                        dash: None,
+                    }),
+                }),
+            ],
+        };
+        let q = compile(
+            &rule(symbol, Some("pop > 5 -- big ones")),
+            &SOURCE,
+            &params(),
+        );
+        let found: Vec<_> = q.slots.iter().map(|s| (s.layer, s.property)).collect();
+        assert_eq!(
+            found,
+            [
+                (0, Property::FillColor),
+                (1, Property::StrokeWidth),
+                (2, Property::MarkerFill),
+                (2, Property::MarkerStrokeColor),
+            ]
+        );
+        assert!(q.sql.contains(
+            "CAST((color_ramp('viridis', pop / 20)\n) AS VARCHAR) AS p0,\n  \
+             TRY_CAST((size_by_scale(1, scale_denominator, 1e7) -- thinner out\n) AS DOUBLE) AS p1,\n  \
+             CAST(('#ff0000'\n) AS VARCHAR) AS p2,\n  \
+             CAST(('#000000'\n) AS VARCHAR) AS p3\nFROM"
+        ));
+        assert!(
+            q.sql.ends_with("IS NOT NULL AND (pop > 5 -- big ones\n)"),
+            "{}",
+            q.sql
+        );
+        assert!(Property::MarkerFill.is_color() && !Property::MarkerSize.is_color());
+    }
+
+    #[test]
+    fn same_crs_skips_the_transform_and_blank_filters_are_ignored() {
+        let style = carto_core::VectorStyle::default_line();
+        let p = RenderParams {
+            target_crs: "EPSG:4326",
+            scale_denominator: f64::NAN,
+            ..params()
+        };
+        let q = compile(
+            &rule(style.rules[0].symbol.clone(), Some("  ")),
+            &SOURCE,
+            &p,
+        );
+        assert!(q.sql.contains("ST_AsGeoJSON(\"countries\".\"geom\")"));
+        assert!(
+            q.sql
+                .contains("(SELECT CAST(NULL AS DOUBLE) AS scale_denominator")
+        );
+        assert!(!q.sql.contains(" AND "));
+    }
+
+    #[test]
+    fn ramps_have_valid_stops() {
+        assert!(helper_macros_sql().join(";\n").contains(
+            "WHEN 'viridis' THEN [[68, 1, 84], [71, 45, 123], [59, 82, 139], [44, 114, 142], \
+             [33, 144, 140], [39, 173, 129], [93, 200, 99], [170, 220, 50], [253, 231, 37]]"
+        ));
+        let names: Vec<_> = COLOR_RAMPS.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, ["viridis", "magma", "blues", "greens"]);
+    }
+}
