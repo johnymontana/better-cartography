@@ -6,7 +6,7 @@ Rust workspace for the Better Cartography engine. Apache-2.0.
 |-------|------|
 | `carto-core` | Project, layer and style model; display-list IR; command/undo; `.bcarto` package I/O. No native deps. |
 | `carto-data` | DuckDB (+spatial) project database, the style-to-SQL compiler, GDAL raster/vector access, imports. |
-| `carto-render` | Scene building (DB → display list), the canvas scene cache, Skia backends (raster/PNG and Metal) and the structured SVG writer; PDF later. |
+| `carto-render` | Scene building (DB → display list), the canvas scene cache and its render thread, Skia backends (raster/PNG and Metal, with picture caching) and the structured SVG writer; PDF later. |
 | `carto-labels` | Label placement: point, line and polygon candidates, obstacles, R-tree collision, priorities and a bounded refinement. |
 | `carto-terrain` | DEM grids and CPU reference relief shading; Metal kernels arrive in M2. |
 | `carto-session` | One open project: project + history + database + render. Shared by the FFI and the CLI. |
@@ -297,3 +297,70 @@ Known limitations:
 - Polygons the data itself splits at ±180° (Natural Earth's Fiji, Russia,
   Antarctica) keep that seam, and it is stroked where the map is not cut there
   (azimuthal projections, maps centred away from Greenwich).
+
+## Canvas rendering
+
+The canvas never waits for the database (#10). `Session::render_into_texture` takes
+its scene from the scene cache (`carto_render::cache`), which builds scenes on a render
+thread with connections of its own (`Database::try_clone`):
+
+- A frame whose scene is built draws it. A live frame (a gesture, a resize) draws the
+  cached scene moved and scaled into place while the project is unchanged, the zoom has
+  drifted at most 2× and the view stays within what the scene read.
+- Any other frame (the settled frame of a new view, an edited layer, new data) asks the
+  render thread for its scene and draws the cached one moved into place meanwhile, or
+  paper before the first; `last_frame_was_stale` says so. The scene observer
+  (`Session::set_scene_observer`, `Engine.set_scene_observer` with a Swift
+  `SceneObserver`) hears, on the render thread, when the scene is ready; the app's canvas
+  then redraws. Only the newest request is built.
+- On the render thread each table-backed vector layer is built on its own, those missing
+  in parallel (rayon), then assembled with the label pass. Layers are kept per layer
+  source, style and name, map CRS, viewport and data version (bumped by imports): a style
+  edit rebuilds that layer, opacity, blend mode and visibility none, and an undo is
+  assembled from the cache. The result is the display list `build_scene` gives, which
+  `render_png`, the SVG export and the CLI keep building synchronously.
+
+A layer's query reads the view grown by its own width and height on every side
+(`scene::query_rect`), mapped into the layer's CRS with GDAL (`carto_data::layer_window`,
+the same sampling as `view_bbox`) and written as `ST_Intersects(geom,
+ST_MakeEnvelope(…))` with literals, which DuckDB answers from the R-tree index every
+import builds; at a projection's edge the whole table is read. A layer draws at most
+`VERTEX_BUDGET` (2 M) coordinates and warns when it leaves features out.
+
+The Metal backend draws with 4× MSAA, so Ganesh tessellates large paths on the GPU,
+from Skia pictures (`carto_render::picture`): each scene, and each layer the render thread
+built, is recorded once and replayed by every later frame; runs of identical markers are
+one sprite atlas in those pictures (exports draw every marker as its path). Pictures are
+a cache of the display list, which stays what every backend consumes.
+
+```sh
+cargo run -p carto-session --example canvas_frame_time -- ../testdata/natural-earth/*.geojson
+../testdata/fetch.sh --10m      # Natural Earth 1:10 m countries, rivers and places
+cargo run -p carto-session --example canvas_frame_time -- ../testdata/natural-earth/ne_10m_*.geojson
+cargo run -p carto-session --example canvas_frame_time -- --points 1000000   # GeoParquet
+```
+
+On an M3 Max in the dev profile (`carto-render` and `carto-data` are optimized in dev
+builds, like `carto-labels`), at 2560 × 1600 px: Natural Earth 1:10 m (about 850 000
+path coordinates at the world view) pans and pinches at about 8 ms per engine call, the
+settled frame after a gesture redraws the old scene in about 8 ms, and the render thread
+rebuilds in about 180 ms; a million points imported from GeoParquet are on screen about
+a second after the first frame. A live resize allocates the multisampled target for each
+new size: on 1:10 m its frames take about 15 ms on average and up to about 35 ms.
+
+`carto add` and `Session::import_vector` read GeoParquet (`.parquet`, `.geoparquet`)
+with DuckDB, which types the geometry column with the file's CRS.
+
+`cargo bench --workspace --bench scene --profile dev` (in `carto-render`) asserts
+budgets before criterion runs: `build_scene` and `render_rgba` of the Natural Earth
+1:110 m world view within 100 ms each, and a cold canvas frame of a million-point
+GeoParquet layer (render thread, then Metal when there is a GPU) within PLAN §4.7's two
+seconds; CI runs it with `-- --test`. Like the label bench it is a regression gate on
+one machine: `make bench-scene-baseline` saves criterion's timings as the baseline `main`
+(`BASELINE=name` for another), and `make bench-scene` compares with it and fails when a
+benchmark's median is more than 20 % slower (`TOLERANCE` in `benches/scene.rs`); CI keeps
+to the absolute budgets.
+
+Render threads are not joined. An `atexit` hook stops new builds and waits up to 5 s for
+running ones when the process exits, since a query still running while `exit` tears
+down DuckDB's and libarrow's state can crash the process on its way out.

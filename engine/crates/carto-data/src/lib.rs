@@ -7,6 +7,7 @@ mod domain;
 pub mod raster;
 pub mod style_query;
 pub mod vector;
+pub mod window;
 
 pub use db::{ColumnInfo, Database, ImportSummary, TableInfo, is_geographic};
 pub use raster::{RasterInfo, raster_info};
@@ -14,6 +15,7 @@ pub use style_query::{
     CompiledQuery, Property, RenderParams, Slot, SlotValue, StyledRow, TableSource,
 };
 pub use vector::{VectorInfo, VectorLayerInfo, validate_crs, vector_crs, vector_info};
+pub use window::layer_window;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DataError {

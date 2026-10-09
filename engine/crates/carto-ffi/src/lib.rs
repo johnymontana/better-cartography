@@ -299,6 +299,16 @@ impl From<CanvasFrame> for carto_session::FrameKind {
     }
 }
 
+/// Hears from the engine's render thread when a canvas scene is ready; see
+/// `Engine.set_scene_observer`. Implemented in Swift by the canvas.
+#[uniffi::export(with_foreign)]
+pub trait SceneObserver: Send + Sync {
+    /// A scene the canvas asked for is built: the next
+    /// `render_into_texture` draws it. Called on the render thread, not the
+    /// main thread; ask for a frame and return.
+    fn scene_ready(&self);
+}
+
 /// The extent a `width`×`height` canvas (points) shows for `extent`: grown to
 /// its aspect ratio around the centre, as the engine draws it. Measure pans
 /// and zoom anchors against this.
@@ -310,9 +320,22 @@ pub fn fit_view_extent(extent: ViewExtent, width: f64, height: f64) -> ViewExten
 #[derive(uniffi::Object)]
 pub struct Engine {
     session: Mutex<Session>,
+    /// What `set_scene_observer` set, for the sessions of projects opened
+    /// later.
+    observer: Mutex<Option<carto_session::SceneObserver>>,
 }
 
 impl Engine {
+    /// Make `session` the engine's, with the scene observer.
+    fn replace_session(&self, mut session: Session) {
+        if let Ok(observer) = self.observer.lock() {
+            session.set_scene_observer(observer.clone());
+        }
+        if let Ok(mut s) = self.session.lock() {
+            *s = session;
+        }
+    }
+
     fn with<T>(
         &self,
         f: impl FnOnce(&mut Session) -> Result<T, SessionError>,
@@ -331,6 +354,7 @@ impl Engine {
     pub fn new() -> std::sync::Arc<Self> {
         std::sync::Arc::new(Engine {
             session: Mutex::new(Session::new("Untitled Map")),
+            observer: Mutex::new(None),
         })
     }
 
@@ -339,16 +363,11 @@ impl Engine {
     }
 
     pub fn new_project(&self, name: String) {
-        if let Ok(mut s) = self.session.lock() {
-            *s = Session::new(name);
-        }
+        self.replace_session(Session::new(name));
     }
 
     pub fn open_package(&self, path: String) -> Result<(), EngineError> {
-        let session = Session::open_package(Path::new(&path))?;
-        if let Ok(mut s) = self.session.lock() {
-            *s = session;
-        }
+        self.replace_session(Session::open_package(Path::new(&path))?);
         Ok(())
     }
 
@@ -499,8 +518,15 @@ impl Engine {
     ///
     /// `extent` is drawn grown to the texture's aspect (`fit_view_extent`).
     /// Pass `frame: .live` while a gesture or a resize is under way, so the
-    /// cached scene is reused, and `.settled` once the view is at rest, which
-    /// rebuilds the scene for the final extent and size if needed.
+    /// cached scene is reused, and `.settled` once the view is at rest.
+    ///
+    /// The call never waits for the database: scenes are built on the
+    /// engine's render thread. A frame whose scene is not built yet (a
+    /// settled frame of a new extent or size, an edited layer) asks for it
+    /// and draws the last scene moved into place meanwhile, or the empty
+    /// map before the first; `last_frame_was_stale` then says so. When the
+    /// scene is ready the observer of `set_scene_observer` is called; draw
+    /// another frame then.
     #[allow(clippy::too_many_arguments)]
     pub fn render_into_texture(
         &self,
@@ -527,6 +553,31 @@ impl Engine {
         // SAFETY: the Swift caller passes live Metal objects as documented
         // above; UniFFI cannot express that contract in the signature.
         self.with(|s| unsafe { s.render_into_texture(&target, scale, extent.into(), frame.into()) })
+    }
+
+    /// Whether the last `render_into_texture` frame drew an older scene (or
+    /// the empty map) while the render thread builds the one it asked for.
+    pub fn last_frame_was_stale(&self) -> bool {
+        self.session
+            .lock()
+            .map(|s| s.last_frame_was_stale())
+            .unwrap_or(false)
+    }
+
+    /// Call `observer.scene_ready()`, on the render thread, each time a
+    /// canvas scene is built; `None` stops it. The engine keeps a strong
+    /// reference, so the observer should not own the engine. Kept when a
+    /// new project is opened in this engine.
+    pub fn set_scene_observer(&self, observer: Option<std::sync::Arc<dyn SceneObserver>>) {
+        let callback = observer.map(|o| -> carto_session::SceneObserver {
+            std::sync::Arc::new(move || o.scene_ready())
+        });
+        if let Ok(mut observers) = self.observer.lock() {
+            observers.clone_from(&callback);
+        }
+        if let Ok(mut s) = self.session.lock() {
+            s.set_scene_observer(callback);
+        }
     }
 
     /// The vector layer's style as JSON.
@@ -654,6 +705,64 @@ mod tests {
         );
         let f = fit_view_extent(square, 0.0, 150.0);
         assert_eq!((f.min_x, f.max_x), (0.0, 10.0), "an empty canvas");
+    }
+
+    /// The canvas's path: a settled frame of a new view is drawn stale at
+    /// once, the observer hears when its scene is built (also after a new
+    /// project replaced the session), and the next frame draws it.
+    #[test]
+    fn the_scene_observer_hears_when_the_canvas_scene_is_ready() {
+        use carto_render::metal::offscreen::Offscreen;
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let Some(gpu) =
+            Offscreen::for_test("the_scene_observer_hears_when_the_canvas_scene_is_ready")
+        else {
+            return;
+        };
+        struct Count(AtomicU32);
+        impl SceneObserver for Count {
+            fn scene_ready(&self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let engine = Engine::new();
+        let count = std::sync::Arc::new(Count(AtomicU32::new(0)));
+        engine.set_scene_observer(Some(count.clone()));
+        engine.new_project("observed".into());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("square.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [9, 0], [9, 9], [0, 0]]]}}]}"#,
+        )
+        .unwrap();
+        engine
+            .import_vector(path.to_string_lossy().into_owned(), None)
+            .unwrap();
+
+        let tex = gpu.texture(64, 32);
+        let t = gpu.target(&tex);
+        let handle = |p: *const std::ffi::c_void| p.expose_provenance() as u64;
+        let frame = || {
+            engine
+                .render_into_texture(
+                    handle(t.device),
+                    handle(t.queue),
+                    handle(t.texture),
+                    64,
+                    32,
+                    1.0,
+                    engine.view_extent(),
+                    CanvasFrame::Settled,
+                )
+                .unwrap();
+            engine.last_frame_was_stale()
+        };
+        assert!(frame(), "the first frame has no scene yet");
+        engine.session.lock().unwrap().wait_for_scene();
+        assert_eq!(count.0.load(Ordering::Relaxed), 1);
+        assert!(!frame(), "the next frame draws it");
     }
 
     /// The app's path: select a polygon layer, change its fill, undo.

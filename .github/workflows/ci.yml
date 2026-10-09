@@ -63,6 +63,14 @@ jobs:
       - name: Label placement budget
         working-directory: engine
         run: cargo bench -p carto-labels --bench place -- --test
+      # #10's budgets for scenes: building and rasterizing the Natural Earth world view, and
+      # a cold canvas frame of a million-point GeoParquet layer (render thread build, then
+      # Metal when the runner has a GPU) within PLAN §4.7's two seconds; then each benchmark
+      # once. The dev profile reuses the test build's dependencies. Comparing with a saved
+      # baseline (`make bench-scene`, +20 % fails) stays local: hosted runners are too noisy.
+      - name: Scene budget
+        working-directory: engine
+        run: cargo bench --workspace --bench scene --profile dev -- --test
       # A failing golden-image or SVG snapshot test (carto-testkit) leaves its actual output
       # and a diff image in engine/target/golden-diffs. Runs only when a step above failed.
       - name: Upload golden diffs

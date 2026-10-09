@@ -1313,6 +1313,7 @@ fn world_scenes_have_only_finite_coordinates() {
                 target_crs: &target,
                 scale_denominator: 1e8,
                 view_bbox: vp.extent,
+                window: None,
             };
             let query = carto_data::style_query::compile(&style.rules[0], &source, &params);
             let rows = db.query_styled(&query).unwrap();

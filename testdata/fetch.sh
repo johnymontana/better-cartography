@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
 # Fetch public fixtures used by tests, docs and evals.
+#
+#   testdata/fetch.sh         # Natural Earth 1:110 m (what the tests use, ~2 MB)
+#   testdata/fetch.sh --10m   # also 1:10 m countries, rivers and places (~40 MB), the
+#                             # canvas performance case of #10 (canvas_frame_time, benches)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 NE="$HERE/natural-earth"
 mkdir -p "$NE"
 BASE="https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson"
-for f in ne_110m_admin_0_countries ne_110m_populated_places ne_110m_rivers_lake_centerlines ne_110m_lakes; do
+FILES="ne_110m_admin_0_countries ne_110m_populated_places ne_110m_rivers_lake_centerlines ne_110m_lakes"
+if [ "${1:-}" = "--10m" ]; then
+  FILES="$FILES ne_10m_admin_0_countries ne_10m_rivers_lake_centerlines ne_10m_populated_places"
+fi
+for f in $FILES; do
   if [ ! -s "$NE/$f.geojson" ]; then
     echo "fetching $f"
     curl -fsSL "$BASE/$f.geojson" -o "$NE/$f.geojson"

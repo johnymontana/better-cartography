@@ -137,3 +137,24 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   The cause was hidden `std::exception` typeinfo in Skia's prebuilt `libskia-bindings.a`;
   `skia-bindings` is now vendored in `vendor/` with a build-script patch that makes
   those symbols local (`vendor/skia-bindings/PATCH.md`).
+- Render thread, per-layer cache and progressive canvas (#10): canvas scenes are built on a
+  render thread of the scene cache (`carto-render::cache`) with its own DuckDB connections
+  (`Database::try_clone`), never during a frame: a settled frame of a new view draws the
+  previous scene moved into place and asks for the new one, which a `SceneObserver`
+  (`Engine.set_scene_observer`; the Swift canvas redraws from it) hears about when it is
+  ready; `last_frame_was_stale` says when a frame showed an older scene. Each table-backed
+  vector layer is built on its own, in parallel (rayon), and kept per (layer source and
+  style, CRS, viewport, data version), so a style edit rebuilds one layer and an undo none;
+  `build_scene` gives the same display list for exports. The Metal canvas draws with 4×
+  MSAA from Skia pictures recorded once per scene and per layer (`carto-render::picture`),
+  runs of identical markers as one sprite atlas: Natural Earth 1:10 m pans at ~8 ms a
+  frame (from ~250 ms). Layer queries read the view grown by one view size each way, as an
+  `ST_Intersects` with a literal rectangle that DuckDB answers from the R-tree index
+  (`carto_data::layer_window`), and a layer draws at most 2 M vertices, with a warning.
+  GeoParquet imports (`.parquet`, `.geoparquet`); a million points from GeoParquet are on
+  screen about a second after the first frame. `cargo bench --workspace --bench scene
+  --profile dev` asserts budgets for scene builds and that first frame (CI runs it with
+  `-- --test`); `make bench-scene-baseline` and `make bench-scene` compare with a saved baseline
+  and fail over +20 %. `canvas_frame_time` reports the stale redraw and the render-thread rebuild
+  apart, and takes `--points N` and `--crs`; `testdata/fetch.sh --10m` fetches the 1:10 m
+  layers. `carto-render` and `carto-data` are built optimized in dev builds.

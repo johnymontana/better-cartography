@@ -527,6 +527,7 @@ dependencies = [
 name = "carto-ffi"
 version = "0.1.0"
 dependencies = [
+ "carto-render",
  "carto-session",
  "tempfile",
  "thiserror",
@@ -553,10 +554,12 @@ dependencies = [
  "carto-data",
  "carto-labels",
  "carto-testkit",
+ "criterion",
  "geo-types",
  "geojson",
  "objc2",
  "objc2-metal",
+ "rayon",
  "serde_json",
  "skia-safe",
  "tempfile",

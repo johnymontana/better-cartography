@@ -7,9 +7,12 @@
 //! is expensive to create (it compiles pipelines on first use), so the
 //! process keeps one shared renderer ([`with_shared_renderer`]) for as long as
 //! the app passes the same device and queue. Each frame wraps the texture as a
-//! render target, draws through the same code as the CPU raster backend and
-//! submits the GPU work to the queue; the caller then presents the drawable
-//! with a command buffer from that queue, which orders it after the drawing.
+//! surface with 4× MSAA (Skia resolves its multisampled target into the
+//! texture), draws through the same code as the CPU raster backend, or
+//! replays the scene's cached pictures (`crate::picture`) when the caller
+//! gives their keys, and submits the GPU work to the queue; the caller then
+//! presents the drawable with a command buffer from that queue, which orders
+//! it after the drawing.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,10 +21,11 @@ use std::sync::{Mutex, PoisonError};
 use carto_core::display_list::DisplayList;
 use carto_core::style::Color;
 use skia_safe::ColorType;
-use skia_safe::gpu::{self, DirectContext, SurfaceOrigin, backend_render_targets, mtl};
+use skia_safe::gpu::{self, DirectContext, SurfaceOrigin, mtl};
 use skia_safe::{ConditionallySend, Sendable};
 
 use crate::RenderError;
+use crate::picture::{self, PictureKeys};
 use crate::raster;
 use crate::scene::ViewTransform;
 
@@ -33,7 +37,8 @@ pub type Handle = *const c_void;
 
 /// Where a frame goes: a texture of `device`, drawn by work submitted to
 /// `queue`. The texture must be `width`×`height` pixels, `BGRA8Unorm`, usable
-/// as a render target and (for blend modes) not framebuffer-only.
+/// as a render target and not framebuffer-only (it is wrapped as a texture,
+/// and blend modes read it back).
 #[derive(Debug, Clone, Copy)]
 pub struct MetalTarget {
     pub device: Handle,
@@ -132,6 +137,26 @@ impl MetalRenderer {
         background: Option<Color>,
         transform: ViewTransform,
     ) -> Result<(), RenderError> {
+        // SAFETY: forwarded from the caller.
+        unsafe { self.render_scene(target, dl, None, background, transform) }
+    }
+
+    /// [`render`](Self::render), drawing `dl` from pictures cached under
+    /// `pictures` when given (`crate::picture`): recorded on first use and
+    /// replayed by every later frame of the same scene, which is what keeps
+    /// the canvas fast while a gesture moves a large scene.
+    ///
+    /// # Safety
+    ///
+    /// As for [`render`](Self::render).
+    pub unsafe fn render_scene(
+        &mut self,
+        target: &MetalTarget,
+        dl: &DisplayList,
+        pictures: Option<&PictureKeys>,
+        background: Option<Color>,
+        transform: ViewTransform,
+    ) -> Result<(), RenderError> {
         if !self.uses(target.device, target.queue) {
             return Err(RenderError::Gpu(
                 "the target belongs to another Metal device or queue".into(),
@@ -142,7 +167,8 @@ impl MetalRenderer {
         }
         let mut context = self.take_context()?;
         // SAFETY: the caller guarantees the texture.
-        let result = unsafe { draw_into(&mut context, target, dl, background, transform) };
+        let result =
+            unsafe { draw_into(&mut context, target, dl, pictures, background, transform) };
         self.put_context(context);
         result
     }
@@ -174,18 +200,32 @@ unsafe fn draw_into(
     context: &mut DirectContext,
     target: &MetalTarget,
     dl: &DisplayList,
+    pictures: Option<&PictureKeys>,
     background: Option<Color>,
     transform: ViewTransform,
 ) -> Result<(), RenderError> {
     let (width, height) = (target.width as i32, target.height as i32);
     // SAFETY: the caller guarantees a live texture; Skia retains it while the
-    // render target (and then its command buffer) uses it.
+    // surface (and then its command buffer) uses it.
     let info = unsafe { mtl::TextureInfo::new(target.texture) };
-    let render_target = backend_render_targets::make_mtl((width, height), &info);
-    let mut surface = gpu::surfaces::wrap_backend_render_target(
+    // SAFETY: as above; the texture is valid for its size.
+    let texture = unsafe {
+        gpu::backend_textures::make_mtl((width, height), gpu::Mipmapped::No, &info, "canvas")
+    };
+    // Multisampled: without MSAA Ganesh rasterizes the masks of large
+    // anti-aliased paths (a coastline, a country) on the CPU on every frame;
+    // with it, it tessellates them on the GPU. Skia renders into a
+    // multisampled texture of its own and resolves it into `target`.
+    let samples = if context.max_surface_sample_count_for_color_type(ColorType::BGRA8888) >= MSAA {
+        MSAA
+    } else {
+        1
+    };
+    let mut surface = gpu::surfaces::wrap_backend_texture(
         context,
-        &render_target,
+        &texture,
         SurfaceOrigin::TopLeft,
+        samples,
         ColorType::BGRA8888,
         None,
         None,
@@ -194,10 +234,19 @@ unsafe fn draw_into(
     let canvas = surface.canvas();
     canvas.translate((transform.translate[0] as f32, transform.translate[1] as f32));
     canvas.scale((transform.scale as f32, transform.scale as f32));
-    raster::draw(canvas, dl, background);
-    context.flush_and_submit();
+    match pictures.and_then(|keys| picture::scene_picture(dl, keys)) {
+        Some(picture) => {
+            canvas.clear(raster::sk_color(background.unwrap_or(Color::TRANSPARENT)));
+            canvas.draw_picture(&picture, None, None);
+        }
+        None => raster::draw(canvas, dl, background),
+    }
+    context.flush_and_submit_surface(&mut surface, None);
     Ok(())
 }
+
+/// Samples per pixel of the canvas.
+const MSAA: usize = 4;
 
 /// The process-wide renderer. One context serves every window: they all draw
 /// on the main thread with the app's one device and queue.
