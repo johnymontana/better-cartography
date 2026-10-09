@@ -65,6 +65,18 @@ pub(crate) fn spatial_ref_without_io(definition: &str) -> Option<SpatialRef> {
     (rv == gdal_sys::OGRErr::OGRERR_NONE).then_some(srs)
 }
 
+/// [`spatial_ref_without_io`] with GDAL's error handler silenced for the
+/// call: for callers to whom a definition GDAL cannot parse is an answer,
+/// not a message to print.
+pub(crate) fn quiet_spatial_ref(definition: &str) -> Option<SpatialRef> {
+    // SAFETY: CPLQuietErrorHandler is a valid handler, and the push is
+    // popped on this thread right after the call (handlers are per thread).
+    unsafe { gdal_sys::CPLPushErrorHandler(Some(gdal_sys::CPLQuietErrorHandler)) };
+    let srs = spatial_ref_without_io(definition);
+    unsafe { gdal_sys::CPLPopErrorHandler() };
+    srs
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct VectorLayerInfo {
     pub name: String,

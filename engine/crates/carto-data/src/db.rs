@@ -457,14 +457,47 @@ pub(crate) fn clip_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> O
     ProjectionDomain::for_crs(target_crs).map(|domain| domain.clip_sql(geom_sql))
 }
 
-/// Whether `crs` is one of the common geographic (longitude/latitude, in
-/// degrees) CRSs: WGS 84, NAD83, ETRS89 or OGC:CRS84. A fixed list, not a
-/// PROJ lookup.
+/// Whether `crs` is geographic: longitude and latitude in degrees, as GDAL's
+/// PROJ reads the definition, whatever its spelling (an authority code such
+/// as `EPSG:4283`, WKT, PROJJSON or a PROJ string). A derived geographic CRS
+/// (a rotated pole) is not: its degrees are those of another graticule,
+/// which the world's bounds and the projection domains (`crate::domain`) do
+/// not describe. Only a definition GDAL cannot parse is matched against the
+/// common geographic CRSs by name: WGS 84, NAD83, ETRS89 and OGC:CRS84.
+///
+/// Answers are kept per thread and CRS string: the scene builder asks for
+/// every rule of every layer it builds.
 pub fn is_geographic(crs: &str) -> bool {
-    matches!(
-        crs.trim().to_ascii_uppercase().as_str(),
-        "EPSG:4326" | "EPSG:4269" | "EPSG:4258" | "OGC:CRS84"
-    )
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static GEOGRAPHIC: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new());
+    }
+    /// Most answers kept per thread: a map's CRS and its layers' few more.
+    const MAX_KEPT: usize = 64;
+    GEOGRAPHIC.with(|kept| {
+        if let Some(&geographic) = kept.borrow().get(crs) {
+            return geographic;
+        }
+        let geographic = match crate::vector::quiet_spatial_ref(crs) {
+            Some(srs) => {
+                let degree = std::f64::consts::PI / 180.0;
+                srs.is_geographic()
+                    && !srs.is_derived_geographic()
+                    && (srs.angular_units() / degree - 1.0).abs() < 1e-9
+            }
+            None => matches!(
+                crs.trim().to_ascii_uppercase().as_str(),
+                "EPSG:4326" | "EPSG:4269" | "EPSG:4258" | "OGC:CRS84"
+            ),
+        };
+        let mut kept = kept.borrow_mut();
+        if kept.len() >= MAX_KEPT {
+            kept.clear();
+        }
+        kept.insert(crs.to_string(), geographic);
+        geographic
+    })
 }
 
 /// SQL that reprojects `geom_sql` from `source_crs` to `target_crs`, first
@@ -960,6 +993,78 @@ mod tests {
         let (names, bbox) = view_bbox_in(&db, &merc, &world_ee);
         assert_eq!(names, ["A", "B"]);
         assert_eq!(bbox, Bbox::new(-1e12, -1e12, 1e12, 1e12));
+    }
+
+    /// WGS 84 as WKT, without an authority code.
+    const WGS84_WKT: &str = r#"GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]"#;
+
+    /// Geographic is what GDAL reads in the definition, not a list of names.
+    #[test]
+    fn geographic_crss_are_known_by_their_definition() {
+        for crs in [
+            "EPSG:4326",
+            "epsg:4269",
+            "OGC:CRS84",
+            // GDA94, and WGS 84 in 3D.
+            "EPSG:4283",
+            "EPSG:4979",
+            WGS84_WKT,
+            "+proj=longlat +ellps=GRS80 +no_defs",
+        ] {
+            assert!(is_geographic(crs), "{crs}");
+            assert!(is_geographic(crs), "{crs}, answered again");
+        }
+        for crs in [
+            "EPSG:3857",
+            "EPSG:8857",
+            "ESRI:54030",
+            // NTF (Paris) counts in grads.
+            "EPSG:4807",
+            // A rotated pole.
+            "+proj=ob_tran +o_proj=longlat +o_lon_p=0 +o_lat_p=40 +lon_0=10 +datum=WGS84 +no_defs",
+            "not a crs",
+        ] {
+            assert!(!is_geographic(crs), "{crs}");
+        }
+    }
+
+    /// A geographic layer reads the same features through its window as
+    /// without one, and `view_bbox` holds them alike, whatever its CRS is
+    /// called (#115). In a polar stereographic view P lies nearer the pole
+    /// than any sample of the view, which only the geographic rules reach;
+    /// S is out of view.
+    #[test]
+    fn geographic_layers_read_alike_whatever_their_crs_string() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        db.execute_batch(
+            "CREATE TABLE polar AS SELECT * FROM (VALUES ('P', ST_Point(100, 89.9)), \
+             ('Q', ST_Point(0, 70)), ('R', ST_Point(135, 75)), ('S', ST_Point(10, 10))) \
+             t(name, geom)",
+        )
+        .unwrap();
+        let view = Bbox::new(-2.9e6, -3.1e6, 3.3e6, 2.7e6);
+        let params = |window| RenderParams {
+            target_crs: "EPSG:3413",
+            scale_denominator: 1e8,
+            view_bbox: view,
+            window,
+        };
+        for crs in ["EPSG:4326", "EPSG:4283", WGS84_WKT] {
+            let source = TableSource {
+                table: "polar",
+                geometry_column: "geom",
+                crs,
+            };
+            let (names, bbox) = view_bbox_in(&db, &source, &params(None));
+            assert_eq!(names, ["P", "Q", "R"], "{crs}");
+            assert_eq!((bbox.min_x, bbox.max_x, bbox.max_y), (-180.0, 180.0, 90.0));
+            let window = crate::layer_window(view, crs, "EPSG:3413");
+            assert!(window.is_some_and(|w| w.max_y == 90.0), "{crs}: {window:?}");
+            let (through, _) = view_bbox_in(&db, &source, &params(window));
+            assert_eq!(through, names, "{crs}: through the window");
+        }
     }
 
     /// A layer imported from `params.geojson` (table `params`, the
