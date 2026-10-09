@@ -53,19 +53,34 @@ pub enum SvgImages {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SvgOptions {
-    /// Decimal places of coordinates, trailing zeros dropped. Stroke widths,
-    /// dashes and font sizes keep at least three.
+    /// Decimal places of coordinates, trailing zeros dropped, from 0 to
+    /// [`SvgOptions::MAX_PRECISION`]; [`write_svg`] refuses more. Stroke
+    /// widths, dashes and font sizes keep at least three.
     pub precision: usize,
     pub unit: SvgUnit,
-    /// The Illustrator profile: group ids made from layer names (Illustrator
-    /// names layers and groups after the `id`, with the original name in
-    /// `data-name`), and an `id` on every feature path, `<group id>.<feature
-    /// id>`, so features keep their ids in the Layers panel.
+    /// The Illustrator profile: group ids made from layer names, and an `id`
+    /// on every feature path, `<layer id>.<feature id>`, so features keep
+    /// their ids in the Layers panel.
     ///
-    /// Ids are stable: a group's id depends only on the groups before it
+    /// Illustrator names layers and groups after the `id`, so a name is
+    /// encoded as Illustrator's own SVG export writes it: a space is `_`,
+    /// and every other character but an ASCII letter, digit or `-` (and a
+    /// digit or `-` at the start) is `_xHH_`, its UTF-16 code in hex.
+    /// `Layer 1` is `Layer_1`, `my_layer` `my_x5F_layer`, `Flüsse`
+    /// `Fl_xFC_sse` and `1 Roads` `_x31__Roads`. The name as written is in
+    /// `data-name` wherever the id differs from it.
+    ///
+    /// A layer is a group with a [`Group::id`]. A named group without one
+    /// inside a layer, such as a symbol level, takes the id of the group it
+    /// is in plus its name (`streets-symbol_level_1`) and writes its name as
+    /// `data-name` only; its features are still named after the layer.
+    ///
+    /// Ids are stable: a layer's id depends only on the layers before it
     /// (two layers named "Roads" are `Roads` and `Roads-2`), never on how
-    /// many features, clips or text paths come earlier, and a feature's id
-    /// only on its group and feature id.
+    /// many symbol levels, features, clips or text paths come earlier, and a
+    /// feature's id only on its layer, its feature id and how often that
+    /// feature came earlier in the layer (a casing `streets.7`, then the
+    /// fill above it `streets.7-2`).
     ///
     /// Both profiles already avoid what Illustrator does not read: no
     /// stylesheet or classes, `#rrggbb` plus `*-opacity` instead of 8-digit
@@ -74,6 +89,13 @@ pub struct SvgOptions {
     /// attribute; whether Illustrator honours it is checked by hand in #28.
     pub illustrator: bool,
     pub images: SvgImages,
+}
+
+impl SvgOptions {
+    /// The most decimal places [`write_svg`] writes: a millionth of a point
+    /// is far below what any output device resolves, and every decimal more
+    /// only makes the file bigger.
+    pub const MAX_PRECISION: usize = 6;
 }
 
 impl Default for SvgOptions {
@@ -107,11 +129,18 @@ pub struct LinkedImage {
 /// Write `dl` as an SVG page of `width`×`height` scene units, over
 /// `background` when given.
 ///
-/// Groups become `<g>` elements: a group's id is written as
-/// `id="layer-<id>"` and its name as `data-layer` (in the Illustrator profile
-/// the id comes from the name). A root group that only contains the others
-/// is left out, so each layer is a top-level `<g>`. Paths carry the feature
-/// id as `data-id`.
+/// Groups become `<g>` elements. A group with an id, a layer, has it written
+/// as `id="layer-<id>"` and its name as `data-layer` (in the Illustrator
+/// profile the id comes from the name); a group without one, such as a
+/// symbol level or the labels, writes its name as `data-name`. A root group
+/// that only contains the others is left out, so each layer is a top-level
+/// `<g>`. Paths carry the feature id as `data-id`.
+///
+/// A page without area is refused with [`RenderError::Surface`], as the
+/// raster backend refuses it, and a precision above
+/// [`SvgOptions::MAX_PRECISION`] with [`RenderError::SvgPrecision`]. These
+/// checks are here so that every caller (the session, the app through it,
+/// the CLI) applies the same rule.
 pub fn write_svg(
     dl: &DisplayList,
     width: u32,
@@ -119,6 +148,12 @@ pub fn write_svg(
     background: Option<Color>,
     opts: &SvgOptions,
 ) -> Result<SvgDocument, RenderError> {
+    if width == 0 || height == 0 {
+        return Err(RenderError::Surface(width, height));
+    }
+    if opts.precision > SvgOptions::MAX_PRECISION {
+        return Err(RenderError::SvgPrecision(opts.precision));
+    }
     let mut w = Writer {
         opts,
         body: String::new(),
@@ -146,15 +181,25 @@ pub fn write_svg(
         && root.blend == BlendMode::Normal
         && root.clip.is_none();
     // Every group's id is settled before any feature, clip or text path
-    // takes one, so it does not depend on how many of those come first.
-    if plain {
-        for item in &root.items {
-            if let Item::Group(g) = item {
-                w.reserve_group_ids(g);
-            }
-        }
+    // takes one, so it does not depend on how many of those come first; and
+    // every layer's before the groups inside layers take theirs.
+    let groups: Vec<&Group> = if plain {
+        (root.items.iter())
+            .filter_map(|item| match item {
+                Item::Group(g) => Some(g),
+                _ => None,
+            })
+            .collect()
     } else {
-        w.reserve_group_ids(root);
+        vec![root]
+    };
+    for g in &groups {
+        w.reserve_layer_ids(g);
+    }
+    if opts.illustrator {
+        for g in &groups {
+            w.reserve_inner_group_ids(g, None);
+        }
     }
     if plain {
         for item in &root.items {
@@ -236,8 +281,8 @@ impl Writer<'_> {
         id
     }
 
-    /// `scope` is the id of the innermost enclosing group that has one; the
-    /// Illustrator profile derives feature ids from it.
+    /// `scope` is the id of the innermost enclosing layer, a group with a
+    /// [`Group::id`]; the Illustrator profile derives feature ids from it.
     fn item(&mut self, item: &Item, scope: Option<&str>) -> Result<(), RenderError> {
         match item {
             Item::Group(g) => self.group(g, scope)?,
@@ -248,24 +293,57 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Take the ids of `g` and the groups inside it, in the order they are
-    /// written.
-    fn reserve_group_ids(&mut self, g: &Group) {
-        let layer_id =
-            g.id.as_deref()
-                .map(|id| sanitize_id(&format!("layer-{id}")));
-        let base = if self.opts.illustrator {
-            g.name.as_deref().map(sanitize_id).or(layer_id)
+    /// An XML id from a name, in the profile's encoding.
+    fn id_from(&self, name: &str) -> String {
+        if self.opts.illustrator {
+            illustrator_id(name)
         } else {
-            layer_id
-        };
-        if let Some(base) = base {
+            sanitize_id(name)
+        }
+    }
+
+    /// Take the ids of the layers among `g` and the groups inside it, the
+    /// groups with a [`Group::id`], in the order they are written:
+    /// `layer-<id>`, or in the Illustrator profile the name.
+    fn reserve_layer_ids(&mut self, g: &Group) {
+        if let Some(layer) = &g.id {
+            let base = match g.name.as_deref().filter(|_| self.opts.illustrator) {
+                Some(name) => self.id_from(name),
+                None => self.id_from(&format!("layer-{layer}")),
+            };
             let id = self.unique_id(&base);
             self.group_ids.insert(std::ptr::from_ref(g), id);
         }
         for item in &g.items {
             if let Item::Group(child) = item {
-                self.reserve_group_ids(child);
+                self.reserve_layer_ids(child);
+            }
+        }
+    }
+
+    /// Illustrator profile: take an id for each named group without a
+    /// [`Group::id`] among `g` and the groups inside it, in the order they
+    /// are written, once every layer has its id. It is the id of the group
+    /// it is in, `enclosing`, and its name (`streets-symbol_level_1` for a
+    /// symbol level of `streets`), or the name alone at the top (`labels`).
+    fn reserve_inner_group_ids(&mut self, g: &Group, enclosing: Option<&str>) {
+        let key = std::ptr::from_ref(g);
+        if g.id.is_none()
+            && let Some(name) = &g.name
+        {
+            let name = self.id_from(name);
+            let base = match enclosing {
+                Some(enclosing) => format!("{enclosing}-{name}"),
+                None => name,
+            };
+            let id = self.unique_id(&base);
+            self.group_ids.insert(key, id);
+        }
+        let own = self.group_ids.get(&key).cloned();
+        let enclosing = own.as_deref().or(enclosing);
+        for item in &g.items {
+            if let Item::Group(child) = item {
+                self.reserve_inner_group_ids(child, enclosing);
             }
         }
     }
@@ -279,10 +357,16 @@ impl Writer<'_> {
             attr(&mut self.body, "id", id);
         }
         if let Some(name) = &g.name {
-            if self.opts.illustrator && id.as_deref() != Some(name.as_str()) {
+            // Only layers are `data-layer`. Any other name is `data-name`,
+            // as is a layer's name in the Illustrator profile where its id
+            // is not the name as written, as Illustrator's export does.
+            let layer = g.id.is_some();
+            if id.as_deref() != Some(name.as_str()) && (!layer || self.opts.illustrator) {
                 attr(&mut self.body, "data-name", name);
             }
-            attr(&mut self.body, "data-layer", name);
+            if layer {
+                attr(&mut self.body, "data-layer", name);
+            }
         }
         if g.opacity < 1.0 {
             attr(
@@ -301,7 +385,9 @@ impl Writer<'_> {
             attr(&mut self.body, "style", &format!("mix-blend-mode:{mode}"));
         }
         self.body.push_str(">\n");
-        let scope = id.as_deref().or(scope);
+        // Features are named after their layer, not after a symbol level or
+        // another group inside it, whose id may change with other layers.
+        let scope = g.id.as_ref().and(id.as_deref()).or(scope);
         for item in &g.items {
             self.item(item, scope)?;
         }
@@ -333,8 +419,10 @@ impl Writer<'_> {
         if p.path.is_empty() || (p.fill.is_none() && stroke.is_none()) {
             return;
         }
-        // `.` never occurs in a group id (`sanitize_id` replaces it), so a
-        // feature id cannot take a group's id or the other way round.
+        // `.` never occurs in a group id (`sanitize_id` replaces it and
+        // `illustrator_id` encodes it), so a feature id cannot take a
+        // group's id or the other way round, nor one of another layer's
+        // features.
         let id = match (&p.feature, self.opts.illustrator) {
             (Some(f), true) => {
                 let base = format!("{}.{}", scope.unwrap_or("feature"), f.feature_id);
@@ -779,8 +867,9 @@ fn escape(s: &str) -> String {
     out
 }
 
-/// An XML id from arbitrary text: ASCII letters, digits, `_` and `-`, other
-/// characters replaced by `_`, starting with a letter or `_`.
+/// An XML id from arbitrary text, in the default profile: ASCII letters,
+/// digits, `_` and `-`, other characters replaced by `_`, starting with a
+/// letter or `_`.
 fn sanitize_id(s: &str) -> String {
     let mut id: String = s
         .chars()
@@ -794,6 +883,33 @@ fn sanitize_id(s: &str) -> String {
         .collect();
     if !id.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
         id.insert(0, '_');
+    }
+    id
+}
+
+/// An XML id from a layer name in the encoding Illustrator's SVG export
+/// writes, so that Illustrator reads the name back: ASCII letters and
+/// digits and `-` as they are, a space as `_`, and every other character
+/// (`_` and `.` included) as `_xHH_`, each UTF-16 code unit in upper-case
+/// hex, at least two digits. A leading digit or `-` is encoded too, so the
+/// id starts as an XML name must. `Layer 1` → `Layer_1`, `my_layer` →
+/// `my_x5F_layer`, `Flüsse` → `Fl_xFC_sse`, `1 Roads` → `_x31__Roads`.
+fn illustrator_id(s: &str) -> String {
+    let mut id = String::with_capacity(s.len());
+    for c in s.chars() {
+        let start = id.is_empty();
+        if c == ' ' {
+            id.push('_');
+        } else if c.is_ascii_alphabetic() || (!start && (c.is_ascii_digit() || c == '-')) {
+            id.push(c);
+        } else {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                let _ = write!(id, "_x{unit:02X}_");
+            }
+        }
+    }
+    if id.is_empty() {
+        id.push('_');
     }
     id
 }
@@ -1004,14 +1120,15 @@ mod tests {
         let svg = without_payloads(&doc.svg);
         assert!(
             svg.contains(
-                "<g id=\"Rivers____lakes_\" data-name=\"Rivers &amp; &quot;lakes&quot;\" \
+                "<g id=\"Rivers__x26___x22_lakes_x22_\" \
+                 data-name=\"Rivers &amp; &quot;lakes&quot;\" \
                  data-layer=\"Rivers &amp; &quot;lakes&quot;\" opacity=\"0.5\" \
                  style=\"mix-blend-mode:multiply\">\n"
             ),
             "{svg}"
         );
         assert!(
-            svg.contains("<path id=\"Rivers____lakes_.7\" d=\"M4 4L"),
+            svg.contains("<path id=\"Rivers__x26___x22_lakes_x22_.7\" d=\"M4 4L"),
             "{svg}"
         );
         assert!(!svg.contains("<rect"), "no background was asked for");
@@ -1030,37 +1147,32 @@ mod tests {
         assert_eq!(strip(&svg), strip(&default));
     }
 
-    /// Illustrator-profile layers named `background`, `1 Roads` (clipped,
-    /// with the features `first_roads`), `1 Roads` again, `clip-1` and
-    /// `Ünïcode`, each holding a feature path; the `id`s in document order.
-    fn layer_ids(first_roads: &[i64]) -> Vec<String> {
-        let feature = |feature_id| {
-            Item::Path(PathItem {
-                path: Path::polygon(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]),
-                fill: Some(Color::BLACK.into()),
-                stroke: None,
-                feature: Some(FeatureRef {
-                    layer: layer_id(),
-                    feature_id,
-                }),
-            })
-        };
-        let mut root = Group::default();
-        for (i, name) in ["background", "1 Roads", "1 Roads", "clip-1", "Ünïcode"]
-            .into_iter()
-            .enumerate()
-        {
-            let mut g = Group::named(name);
-            match i {
-                1 => {
-                    g.clip = Some(Path::polygon(&[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0]]));
-                    first_roads.iter().for_each(|&id| g.push(feature(id)));
-                }
-                2 => g.push(feature(2)),
-                _ => g.push(feature(1)),
-            }
-            root.push(Item::Group(g));
+    /// A filled triangle drawn for feature `feature_id`.
+    fn feature(feature_id: i64) -> Item {
+        Item::Path(PathItem {
+            path: Path::polygon(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]),
+            fill: Some(Color::BLACK.into()),
+            stroke: None,
+            feature: Some(FeatureRef {
+                layer: layer_id(),
+                feature_id,
+            }),
+        })
+    }
+
+    /// An empty layer group: a [`Group::id`], as `build_scene` gives it, and
+    /// a name.
+    fn layer(id: usize, name: &str) -> Group {
+        Group {
+            id: Some(format!("layer-{id}")),
+            name: Some(name.into()),
+            ..Default::default()
         }
+    }
+
+    /// The `id`s of a page with `root` and a background, written in the
+    /// Illustrator profile, in document order.
+    fn illustrator_ids(root: Group) -> Vec<String> {
         let opts = SvgOptions {
             illustrator: true,
             ..Default::default()
@@ -1083,6 +1195,29 @@ mod tests {
             .collect()
     }
 
+    /// Illustrator-profile layers named `background`, `1 Roads` (clipped,
+    /// with the features `first_roads`), `1 Roads` again, `clip-1` and
+    /// `Ünïcode`, each holding a feature path; the `id`s in document order.
+    fn layer_ids(first_roads: &[i64]) -> Vec<String> {
+        let mut root = Group::default();
+        for (i, name) in ["background", "1 Roads", "1 Roads", "clip-1", "Ünïcode"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut g = layer(i, name);
+            match i {
+                1 => {
+                    g.clip = Some(Path::polygon(&[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0]]));
+                    first_roads.iter().for_each(|&id| g.push(feature(id)));
+                }
+                2 => g.push(feature(2)),
+                _ => g.push(feature(1)),
+            }
+            root.push(Item::Group(g));
+        }
+        illustrator_ids(root)
+    }
+
     #[test]
     fn ids_are_sanitised_and_unique() {
         assert_eq!(
@@ -1094,16 +1229,42 @@ mod tests {
                 "background",
                 "background-2",
                 "background-2.1",
-                "_1_Roads",
-                "_1_Roads.2",
-                "_1_Roads-2",
-                "_1_Roads-2.2",
+                "_x31__Roads",
+                "_x31__Roads.2",
+                "_x31__Roads-2",
+                "_x31__Roads-2.2",
                 "clip-1",
                 "clip-1.1",
-                "_n_code",
-                "_n_code.1",
+                "_xDC_n_xEF_code",
+                "_xDC_n_xEF_code.1",
             ]
         );
+    }
+
+    /// The encoding Illustrator's SVG export writes for layer names, which
+    /// Illustrator reads back as the name; the default profile only
+    /// replaces. Neither ever writes a `.`, which separates a feature id
+    /// from its layer's.
+    #[test]
+    fn illustrator_ids_encode_names_as_illustrator_does() {
+        for (name, id) in [
+            ("Layer 1", "Layer_1"),
+            ("Flüsse", "Fl_xFC_sse"),
+            ("1 Roads", "_x31__Roads"),
+            ("my_layer v1.2", "my_x5F_layer_v1_x2E_2"),
+            ("-roads-", "_x2D_roads-"),
+            (" 2", "_2"),
+            ("河川", "_x6CB3__x5DDD_"),
+            ("🗺 Map", "_xD83D__xDDFA__Map"),
+            ("tab\there", "tab_x09_here"),
+            ("", "_"),
+        ] {
+            assert_eq!(illustrator_id(name), id, "{name:?}");
+            assert!(!sanitize_id(name).contains('.'), "{name:?}");
+        }
+        assert_eq!(sanitize_id("Flüsse"), "Fl_sse");
+        assert_eq!(sanitize_id("1 Roads"), "_1_Roads");
+        assert_eq!(sanitize_id("v1.2"), "v1_2");
     }
 
     /// A layer's id does not depend on how many features an earlier layer
@@ -1112,17 +1273,175 @@ mod tests {
     #[test]
     fn ids_are_stable_when_an_earlier_layer_changes() {
         let second_layer = |ids: Vec<String>| {
-            let at =
-                (ids.iter().position(|id| id == "_1_Roads-2")).unwrap_or_else(|| panic!("{ids:?}"));
+            let at = (ids.iter().position(|id| id == "_x31__Roads-2"))
+                .unwrap_or_else(|| panic!("{ids:?}"));
             ids[at..at + 2].to_vec()
         };
-        let expected = ["_1_Roads-2", "_1_Roads-2.2"];
+        let expected = ["_x31__Roads-2", "_x31__Roads-2.2"];
         assert_eq!(second_layer(layer_ids(&[2])), expected);
         assert_eq!(second_layer(layer_ids(&[1, 2, 3, 4])), expected);
         assert_eq!(second_layer(layer_ids(&[])), expected);
         // A repeated feature id stays unique.
         let ids = layer_ids(&[2, 2]);
-        assert!(ids.contains(&"_1_Roads.2-2".to_string()), "{ids:?}");
+        assert!(ids.contains(&"_x31__Roads.2-2".to_string()), "{ids:?}");
+    }
+
+    /// A layer as `build_scene` draws it, holding features 1 and 2, each a
+    /// casing and a fill: in one group per symbol level when `levels`, and
+    /// otherwise casing then fill, feature by feature.
+    fn roads(id: usize, name: &str, levels: bool) -> Group {
+        let mut layer = layer(id, name);
+        if levels {
+            for level in 1..=2 {
+                let mut group = Group::named(format!("symbol level {level}"));
+                group.push(feature(1));
+                group.push(feature(2));
+                layer.push(Item::Group(group));
+            }
+        } else {
+            for feature_id in [1, 1, 2, 2] {
+                layer.push(feature(feature_id));
+            }
+        }
+        layer
+    }
+
+    /// Features in symbol-level groups are named after their layer, as
+    /// without symbol levels, so turning them on or off in one layer leaves
+    /// the other layers' ids as they are (with the symbol level as the
+    /// scope, the second layer's were `symbol_level_1-2.1` with symbol
+    /// levels in the first, and `symbol_level_1.1` without).
+    #[test]
+    fn features_in_symbol_levels_are_named_after_their_layer() {
+        let ids = |levels: bool| {
+            let mut root = Group::default();
+            root.push(Item::Group(roads(0, "Streets", levels)));
+            root.push(Item::Group(roads(1, "Paths", true)));
+            illustrator_ids(root)
+        };
+        let paths = [
+            "Paths",
+            "Paths-symbol_level_1",
+            "Paths.1",
+            "Paths.2",
+            "Paths-symbol_level_2",
+            "Paths.1-2",
+            "Paths.2-2",
+        ];
+        let streets_with_levels = [
+            "background",
+            "Streets",
+            "Streets-symbol_level_1",
+            "Streets.1",
+            "Streets.2",
+            "Streets-symbol_level_2",
+            "Streets.1-2",
+            "Streets.2-2",
+        ];
+        assert_eq!(ids(true), [&streets_with_levels[..], &paths].concat());
+        let streets_without_levels = [
+            "background",
+            "Streets",
+            "Streets.1",
+            "Streets.1-2",
+            "Streets.2",
+            "Streets.2-2",
+        ];
+        assert_eq!(ids(false), [&streets_without_levels[..], &paths].concat());
+
+        // A symbol level is not a layer: its name is `data-name` in both
+        // profiles, and it has an id only in the Illustrator profile.
+        let mut root = Group::default();
+        root.push(Item::Group(roads(0, "Streets", true)));
+        let dl = DisplayList {
+            root,
+            ..Default::default()
+        };
+        let group_tags = |illustrator| {
+            let opts = SvgOptions {
+                illustrator,
+                ..Default::default()
+            };
+            let svg = write_svg(&dl, 10, 10, None, &opts).unwrap().svg;
+            (svg.lines())
+                .filter(|l| l.starts_with("<g"))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            group_tags(true),
+            [
+                "<g id=\"Streets\" data-layer=\"Streets\">",
+                "<g id=\"Streets-symbol_level_1\" data-name=\"symbol level 1\">",
+                "<g id=\"Streets-symbol_level_2\" data-name=\"symbol level 2\">",
+            ]
+        );
+        assert_eq!(
+            group_tags(false),
+            [
+                "<g id=\"layer-layer-0\" data-layer=\"Streets\">",
+                "<g data-name=\"symbol level 1\">",
+                "<g data-name=\"symbol level 2\">",
+            ]
+        );
+    }
+
+    /// A group without an id at the top, such as the labels, is named after
+    /// itself, and the layers inside it, which take their ids before it,
+    /// after theirs.
+    #[test]
+    fn a_top_level_group_without_an_id_keeps_its_name() {
+        let mut streets_labels = layer(1, "Streets");
+        streets_labels.push(feature(3));
+        let mut labels = Group::named("labels");
+        labels.push(Item::Group(streets_labels));
+        let mut root = Group::default();
+        root.push(Item::Group(layer(0, "Streets")));
+        root.push(Item::Group(labels));
+        assert_eq!(
+            illustrator_ids(root),
+            [
+                "background",
+                "Streets",
+                "labels",
+                "Streets-2",
+                "Streets-2.3"
+            ]
+        );
+    }
+
+    /// The page and precision rule every caller shares: no page without
+    /// area, as in the raster backend, and at most six decimals.
+    #[test]
+    fn empty_pages_and_too_many_decimals_are_refused() {
+        let dl = DisplayList::default();
+        for (width, height) in [(0, 10), (10, 0), (0, 0)] {
+            let err = write_svg(&dl, width, height, None, &SvgOptions::default()).unwrap_err();
+            assert!(
+                matches!(err, RenderError::Surface(w, h) if (w, h) == (width, height)),
+                "{err}"
+            );
+            assert!(matches!(
+                crate::raster::render_rgba(&dl, width, height, None),
+                Err(RenderError::Surface(..))
+            ));
+        }
+        let precise = |precision| SvgOptions {
+            precision,
+            ..Default::default()
+        };
+        assert!(write_svg(&dl, 10, 10, None, &precise(SvgOptions::MAX_PRECISION)).is_ok());
+        for precision in [7, 255, usize::MAX] {
+            let err = write_svg(&dl, 10, 10, None, &precise(precision)).unwrap_err();
+            assert!(
+                matches!(err, RenderError::SvgPrecision(p) if p == precision),
+                "{err}"
+            );
+        }
+        assert_eq!(
+            RenderError::SvgPrecision(7).to_string(),
+            "SVG precision must be 0 to 6, got 7"
+        );
     }
 
     #[test]

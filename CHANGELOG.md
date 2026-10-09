@@ -163,3 +163,15 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   commit they merge into. `canvas_frame_time` reports the stale redraw and the render-thread
   rebuild apart, and takes `--points N` and `--crs`; `testdata/fetch.sh --10m` fetches the
   1:10 m layers. `carto-render` and `carto-data` are built optimized in dev builds.
+- SVG writer follow-ups (#107): in the Illustrator profile, features inside symbol-level
+  groups are named after their layer (`streets.7`, not `symbol_level_1.7`), so their ids no
+  longer shift when another layer turns symbol levels on; a symbol level's group is
+  `<layer>-symbol_level_N`, and groups that are not layers (symbol levels, the labels)
+  write `data-name` instead of `data-layer`. Illustrator-profile ids encode layer names as
+  Illustrator writes them (a space `_`, other characters `_xHH_`: `Flüsse` →
+  `Fl_xFC_sse`, `ne_110m` → `ne_x5F_110m`) instead of collapsing them to `_`.
+  `write_svg`, and with it `Session::render_svg`/`export_svg`, `Engine.render_svg`/
+  `export_svg` and `carto export`, refuses a zero page width or height
+  (`RenderError::Surface`, as `render_png` does) and a precision above 6
+  (`RenderError::SvgPrecision`); `carto export` has no bounds of its own on these, so it
+  reports the engine's message.

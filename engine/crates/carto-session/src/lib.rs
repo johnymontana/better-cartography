@@ -98,7 +98,7 @@ pub fn blend_modes() -> Vec<String> {
 /// caller chooses, with images either embedded or written next to the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SvgExportOptions {
-    /// Decimal places of coordinates; see [`SvgOptions::precision`].
+    /// Decimal places of coordinates, 0 to 6; see [`SvgOptions::precision`].
     pub precision: usize,
     pub unit: SvgUnit,
     /// The Illustrator profile; see [`SvgOptions::illustrator`].
@@ -801,6 +801,9 @@ impl Session {
     /// [`render_png`](Self::render_png) draws, on a `width`×`height` page of
     /// scene units, with one `<g>` per layer. Its warnings are reported by
     /// [`last_render_warnings`](Self::last_render_warnings), as for a PNG.
+    /// A page without area is refused with `RenderError::Surface`, as by
+    /// `render_png`, and a precision above 6 with
+    /// `RenderError::SvgPrecision` ([`write_svg`] holds the rule).
     pub fn render_svg(
         &self,
         width: u32,
@@ -1402,6 +1405,42 @@ mod tests {
             "{err}"
         );
         assert!(err.to_string().starts_with("writing "), "{err}");
+    }
+
+    /// The writer's rule, which the app (`Engine.export_svg`) and the CLI
+    /// reach through these methods: a page without area is refused as
+    /// `render_png` refuses it, and so are more than six decimals, and
+    /// nothing is written.
+    #[test]
+    fn svg_export_refuses_an_empty_page_and_too_many_decimals() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let path = dir.path().join("map.svg");
+        for (width, height) in [(0, 100), (160, 0)] {
+            let surface = |r: Result<(), SessionError>| {
+                matches!(r, Err(SessionError::Render(RenderError::Surface(w, h)))
+                    if (w, h) == (width, height))
+            };
+            let (svg, export) = (SvgOptions::default(), SvgExportOptions::default());
+            assert!(surface(s.render_png(width, height).map(drop)));
+            assert!(surface(s.render_svg(width, height, &svg).map(drop)));
+            assert!(surface(
+                s.export_svg(&path, width, height, &export).map(drop)
+            ));
+        }
+        let precise = |precision| SvgExportOptions {
+            precision,
+            ..Default::default()
+        };
+        let err = s.export_svg(&path, 160, 100, &precise(7)).unwrap_err();
+        assert!(
+            matches!(err, SessionError::Render(RenderError::SvgPrecision(7))),
+            "{err}"
+        );
+        assert_eq!(err.to_string(), "SVG precision must be 0 to 6, got 7");
+        assert!(!path.exists(), "nothing was written");
+        s.export_svg(&path, 160, 100, &precise(6)).unwrap();
+        assert!(path.exists());
     }
 
     /// The scene builder draws no images yet, so this exports a hand-built

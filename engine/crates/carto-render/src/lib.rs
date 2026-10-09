@@ -35,4 +35,7 @@ pub enum RenderError {
     /// error, as text.
     #[error("{0}")]
     Build(String),
+    /// More SVG decimal places than [`SvgOptions::MAX_PRECISION`].
+    #[error("SVG precision must be 0 to {max}, got {0}", max = SvgOptions::MAX_PRECISION)]
+    SvgPrecision(usize),
 }

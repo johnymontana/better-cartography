@@ -34,14 +34,19 @@ lost.
 
 `carto export demo.bcarto -o demo.svg` writes the current view as SVG with one `<g>` per
 layer (`id="layer-<uuid>"`, `data-layer="<name>"`), a `data-id` on every feature path and
-real `<text>`; `--illustrator` names groups and paths after layers and features, as
-Illustrator's Layers panel shows them, `--unit px|pt|mm` and `--precision` set the page unit
-and coordinate decimals, `--link-images` writes images as PNG files next to the SVG
-(`<stem>-image-<n>.png`). Placed labels are `<text>` in a `labels` group above the layers,
-one group per layer carrying its opacity and blend mode. Like `carto render`, the export
-prints the scene's warnings on stderr (`Session::last_render_warnings` after `render_svg`
-or `export_svg`). The CLI only maps flags: `Session::export_svg` does the work, and the
-app reaches it through `Engine.exportSvg`.
+real `<text>`; groups that are not layers (symbol levels, the labels) carry `data-name`.
+`--illustrator` names groups and paths after layers and features, as Illustrator's Layers
+panel shows them: the layer name encoded as Illustrator writes it (`1 Seen & Flüsse` →
+`_x31__Seen__x26__Fl_xFC_sse`), a symbol level after its layer (`streets-symbol_level_1`)
+and features `<layer>.<feature id>`, whatever group they are in. `--unit px|pt|mm` and
+`--precision 0..6` set the page unit and coordinate decimals (the writer refuses more
+decimals, and a page without area, for every caller), `--link-images` writes images as PNG
+files next to the SVG (`<stem>-image-<n>.png`). Placed labels are `<text>` in a `labels`
+group above the layers, one group per layer carrying its opacity and blend mode. Like
+`carto render`, the export prints the scene's warnings on stderr
+(`Session::last_render_warnings` after `render_svg` or `export_svg`). The CLI only maps
+flags: `Session::export_svg` does the work, and the app reaches it through
+`Engine.exportSvg`.
 
 `carto render --gpu` draws the same PNG through the Metal backend into an offscreen
 texture; it needs the `offscreen` feature of `carto-render` and `carto-session`, which

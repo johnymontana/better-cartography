@@ -2,17 +2,17 @@
 <svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
   <rect fill="#ffffff" height="200" id="background" width="320"/>
   <g data-layer="streets" id="streets">
-    <g data-layer="symbol level 1" data-name="symbol level 1" id="symbol_level_1">
-      <path d="M-391.72 -74.57L14.81 15.84L363.27 164.06L711.72 251.94" data-id="1" fill="none" id="symbol_level_1.1" stroke="#78909c" stroke-linecap="round" stroke-linejoin="round" stroke-width="7"/>
-      <path d="M43.85 397.45L101.92 105.09L189.04 -197.45" data-id="2" fill="none" id="symbol_level_1.2" stroke="#78909c" stroke-linecap="round" stroke-linejoin="round" stroke-width="7"/>
-      <path d="M479.42 397.45L450.38 134.62L537.5 -197.45" data-id="3" fill="none" id="symbol_level_1.3" stroke="#78909c" stroke-linecap="round" stroke-linejoin="round" stroke-width="7"/>
-      <path d="M-391.72 339.33L-14.23 193.42L334.23 45.71L711.72 -135.64" data-id="0" fill="none" id="symbol_level_1.0" stroke="#bf360c" stroke-linecap="round" stroke-linejoin="round" stroke-width="9"/>
+    <g data-name="symbol level 1" id="streets-symbol_level_1">
+      <path d="M-391.72 -74.57L14.81 15.84L363.27 164.06L711.72 251.94" data-id="1" fill="none" id="streets.1" stroke="#78909c" stroke-linecap="round" stroke-linejoin="round" stroke-width="7"/>
+      <path d="M43.85 397.45L101.92 105.09L189.04 -197.45" data-id="2" fill="none" id="streets.2" stroke="#78909c" stroke-linecap="round" stroke-linejoin="round" stroke-width="7"/>
+      <path d="M479.42 397.45L450.38 134.62L537.5 -197.45" data-id="3" fill="none" id="streets.3" stroke="#78909c" stroke-linecap="round" stroke-linejoin="round" stroke-width="7"/>
+      <path d="M-391.72 339.33L-14.23 193.42L334.23 45.71L711.72 -135.64" data-id="0" fill="none" id="streets.0" stroke="#bf360c" stroke-linecap="round" stroke-linejoin="round" stroke-width="9"/>
     </g>
-    <g data-layer="symbol level 2" data-name="symbol level 2" id="symbol_level_2">
-      <path d="M-391.72 -74.57L14.81 15.84L363.27 164.06L711.72 251.94" data-id="1" fill="none" id="symbol_level_2.1" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"/>
-      <path d="M43.85 397.45L101.92 105.09L189.04 -197.45" data-id="2" fill="none" id="symbol_level_2.2" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"/>
-      <path d="M479.42 397.45L450.38 134.62L537.5 -197.45" data-id="3" fill="none" id="symbol_level_2.3" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"/>
-      <path d="M-391.72 339.33L-14.23 193.42L334.23 45.71L711.72 -135.64" data-id="0" fill="none" id="symbol_level_2.0" stroke="#ffb74d" stroke-linecap="round" stroke-linejoin="round" stroke-width="6"/>
+    <g data-name="symbol level 2" id="streets-symbol_level_2">
+      <path d="M-391.72 -74.57L14.81 15.84L363.27 164.06L711.72 251.94" data-id="1" fill="none" id="streets.1-2" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"/>
+      <path d="M43.85 397.45L101.92 105.09L189.04 -197.45" data-id="2" fill="none" id="streets.2-2" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"/>
+      <path d="M479.42 397.45L450.38 134.62L537.5 -197.45" data-id="3" fill="none" id="streets.3-2" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"/>
+      <path d="M-391.72 339.33L-14.23 193.42L334.23 45.71L711.72 -135.64" data-id="0" fill="none" id="streets.0-2" stroke="#ffb74d" stroke-linecap="round" stroke-linejoin="round" stroke-width="6"/>
     </g>
   </g>
 </svg>

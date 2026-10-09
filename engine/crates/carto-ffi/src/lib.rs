@@ -178,8 +178,9 @@ impl From<SvgUnit> for carto_session::SvgUnit {
 /// Options of `Engine.render_svg`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SvgOptions {
-    /// Decimal places of coordinates (the CLI's default is 2). Stroke
-    /// widths, dashes and font sizes keep at least 3.
+    /// Decimal places of coordinates, `0..=6` (the CLI's default is 2);
+    /// `Engine.render_svg` fails for more, as for a zero width or height.
+    /// Stroke widths, dashes and font sizes keep at least 3.
     pub precision: u8,
     pub unit: SvgUnit,
     /// Name groups and feature paths after layers and features, as
@@ -239,7 +240,9 @@ impl From<carto_session::SvgDocument> for SvgDocument {
 /// Options of `Engine.export_svg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct SvgExportOptions {
-    /// Decimal places of coordinates (the CLI's default is 2).
+    /// Decimal places of coordinates, `0..=6` (the CLI's default is 2);
+    /// `Engine.export_svg` fails for more, as for a zero width or height,
+    /// and writes nothing.
     pub precision: u8,
     pub unit: SvgUnit,
     /// Name groups and feature paths after layers and features, as
