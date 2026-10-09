@@ -41,6 +41,7 @@ cd engine && cargo build && cargo test
 cargo run -p carto-cli -- new /tmp/demo.bcarto --name Demo
 cargo run -p carto-cli -- add /tmp/demo.bcarto ../testdata/natural-earth/ne_110m_admin_0_countries.geojson
 cargo run -p carto-cli -- render /tmp/demo.bcarto --out /tmp/demo.png
+cargo run -p carto-cli -- export /tmp/demo.bcarto --out /tmp/demo.svg --illustrator
 
 # App: build the engine XCFramework + Swift bindings, then generate and build the Xcode project
 cd .. && scripts/build-engine.sh

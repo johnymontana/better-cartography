@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <rect fill="#ffffff" height="200" id="background" width="320"/>
+  <g data-layer="roads" id="roads">
+    <path d="M22.52 178L87.64 119.85L160 149.02L232.36 90.36L297.48 134.46" data-id="0" fill="none" id="roads.0" stroke="#37474f" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+  </g>
+  <g data-layer="trails" id="trails">
+    <path d="M37 22L102.12 60.39L174.47 22L246.83 67.94L290.24 29.77" data-id="0" fill="none" id="trails.0" stroke="#37474f" stroke-dasharray="4 2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+  </g>
+</svg>

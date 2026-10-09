@@ -113,6 +113,48 @@ jobs:
             ${{ runner.temp }}/demo.png
             ${{ runner.temp }}/ramp.png
           if-no-files-found: error
+      # `carto export`: a PNG export is the same image `carto render` wrote for the package
+      # as it stands (ramp.png). Then the places get labels (#20), and the Illustrator-profile
+      # SVG is well-formed XML with one top-level group per layer plus the labels group, and
+      # the labels as editable <text>. demo.svg is the file for the manual Illustrator check
+      # (#28).
+      - name: CLI smoke export
+        working-directory: engine
+        run: |
+          carto=target/debug/carto
+          pkg="$RUNNER_TEMP/demo.bcarto"
+          svg="$RUNNER_TEMP/demo.svg"
+          "$carto" export "$pkg" -o "$RUNNER_TEMP/export.png" --width 1600 --height 1000
+          cmp "$RUNNER_TEMP/ramp.png" "$RUNNER_TEMP/export.png"
+          places=$("$carto" layers "$pkg" | awk '$2 == "ne_110m_populated_places" { print $NF }')
+          "$carto" style set "$pkg" "$places" --json - <<'EOF'
+          {"rules": [{"name": "places", "symbol": {"layers": [
+            {"type": "marker", "shape": "circle", "size": 4, "fill": "#e53935"},
+            {"type": "label", "text": {"sql": "NAME"}, "size": 11, "color": "#222222",
+             "halo": {"color": "#ffffff", "width": 1.5}, "placement": {"type": "point"},
+             "priority": {"sql": "POP_MAX"}}]}}]}
+          EOF
+          "$carto" export "$pkg" -o "$svg" --width 1600 --height 1000 --illustrator 2> "$RUNNER_TEMP/export.err"
+          cat "$RUNNER_TEMP/export.err"
+          # At world scale some places find no room for their label; any other warning fails.
+          if grep '^warning:' "$RUNNER_TEMP/export.err" | grep -qv 'found no room'; then exit 1; fi
+          xmllint --noout "$svg"
+          groups=$(xmllint --xpath 'count(/*[local-name()="svg"]/*[local-name()="g"])' "$svg")
+          if [ "$groups" != 5 ]; then
+            echo "::error title=CLI smoke export::expected 5 top-level groups (4 layers and the labels), found $groups"
+            exit 1
+          fi
+          texts=$(xmllint --xpath 'count(//*[local-name()="text"])' "$svg")
+          if [ "$texts" -lt 100 ]; then
+            echo "::error title=CLI smoke export::expected the place labels as <text>, found $texts"
+            exit 1
+          fi
+      - name: Upload demo.svg
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-svg
+          path: ${{ runner.temp }}/demo.svg
+          if-no-files-found: error
 
   app:
     name: App (Xcode)

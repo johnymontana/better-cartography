@@ -6,11 +6,13 @@
 //! DuckDB evaluates per feature, the rules scene with scale-ranged rules and
 //! symbol levels, at three zooms, the labels scene with label layers in
 //! Helvetica), renders 320×200 pixels on white and compares the result with
-//! `tests/golden/<scene>.png` through `carto-testkit`. Rewrite the
-//! references with `UPDATE_GOLDEN=1 cargo test -p carto-render --test
-//! golden`, and look at them before committing. The projection corpus at the
-//! end (#12) draws Natural Earth's countries and rivers instead, from
-//! `make fixtures`.
+//! `tests/golden/<scene>.png` through `carto-testkit`. The SVG writer's
+//! output for the same display list is compared, normalized, with
+//! `tests/golden/<scene>.svg`. Rewrite the references with
+//! `UPDATE_GOLDEN=1 cargo test -p carto-render --test golden`, and look at
+//! them before committing. The projection corpus at the end (#12) draws
+//! Natural Earth's countries and rivers instead, from `make fixtures`, and
+//! is compared as PNG only.
 //!
 //! The calibration tests after the first scenes pin [`golden::THRESHOLD`]:
 //! a stroke one pixel wider, a missing marker or a missing label fails;
@@ -19,13 +21,13 @@
 
 use std::path::{Path, PathBuf};
 
-use carto_core::display_list::{Item, TextItem};
+use carto_core::display_list::{BlendMode, DisplayList, Group, Item, TextItem};
 use carto_core::{
     Bbox, Color, Crs, Expr, Layer, LayerKind, Project, StrokeSymbol, SymbolLayer, VectorSource,
     VectorStyle,
 };
 use carto_data::Database;
-use carto_render::{Viewport, build_scene, render_rgba, text_quads};
+use carto_render::{SvgOptions, Viewport, build_scene, render_rgba, text_quads, write_svg};
 use carto_testkit::golden::{self, THRESHOLD};
 
 const WIDTH: u32 = 320;
@@ -276,11 +278,36 @@ fn viewport(db: &Database, project: &Project) -> Viewport {
     Viewport::fit(extent.unwrap().padded(0.08), WIDTH, HEIGHT)
 }
 
-fn render(db: &Database, project: &Project, vp: &Viewport) -> Vec<u8> {
+fn display_list(db: &Database, project: &Project, vp: &Viewport) -> DisplayList {
     let dl = build_scene(db, project, vp).unwrap();
     // A style DuckDB rejects still renders, with defaults and a warning.
     assert!(dl.warnings.is_empty(), "{:?}", dl.warnings);
+    dl
+}
+
+fn render(db: &Database, project: &Project, vp: &Viewport) -> Vec<u8> {
+    let dl = display_list(db, project, vp);
     render_rgba(&dl, vp.width_px, vp.height_px, Some(Color::WHITE)).unwrap()
+}
+
+/// `dl` drawn as PNG against `<name>.png`, and written as SVG against
+/// `<name>.svg`. The SVG uses the Illustrator profile, whose ids come from
+/// layer names, so the snapshot does not change with the layers' random
+/// UUIDs. The projection corpus is compared as PNG only: its SVG would be
+/// about 200 KB of Natural Earth coordinates per scene, and it writes
+/// nothing the inline scenes don't.
+fn assert_golden(name: &str, dl: &DisplayList, vp: &Viewport) {
+    let rgba = render_rgba(dl, vp.width_px, vp.height_px, Some(Color::WHITE)).unwrap();
+    golden::assert_png(&golden_dir(), name, &rgba, WIDTH, HEIGHT);
+    if name.starts_with(WORLD) {
+        return;
+    }
+    let options = SvgOptions {
+        illustrator: true,
+        ..Default::default()
+    };
+    let svg = write_svg(dl, WIDTH, HEIGHT, Some(Color::WHITE), &options).unwrap();
+    carto_testkit::svg::assert_snapshot(&golden_dir(), name, &svg.svg);
 }
 
 fn assert_scene(name: &str) {
@@ -293,8 +320,7 @@ fn assert_scene(name: &str) {
     };
     let project = scene(name);
     let vp = viewport(&db, &project);
-    let rgba = render(&db, &project, &vp);
-    golden::assert_png(&golden_dir(), name, &rgba, WIDTH, HEIGHT);
+    assert_golden(name, &display_list(&db, &project, &vp), &vp);
 }
 
 #[test]
@@ -375,7 +401,9 @@ fn rules_3857() {
         let names: Vec<_> = applicable.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, expected, "{golden} at 1 : {scale:.3e}");
 
-        let (rgba, statements) = db.statements_run_by(|| render(&db, &project, &vp)).unwrap();
+        let (dl, statements) = db
+            .statements_run_by(|| display_list(&db, &project, &vp))
+            .unwrap();
         let queries: Vec<_> = statements
             .iter()
             .filter(|s| s.starts_with("SELECT * FROM query("))
@@ -390,7 +418,7 @@ fn rules_3857() {
                 rule.name
             );
         }
-        golden::assert_png(&golden_dir(), golden, &rgba, WIDTH, HEIGHT);
+        assert_golden(golden, &dl, &vp);
     }
 }
 
@@ -519,6 +547,138 @@ fn labels_8857() {
             }
         }
     }
+}
+
+/// The labels scene with the layer tree (#15) written as SVG: the polygons
+/// at half opacity, multiplied, and the roads and points in a group layer
+/// screened at 80 %. Each layer's `<g>` carries its opacity and blend mode,
+/// and so does its `<g>` of labels; the group layer wraps its children; and
+/// every placed label is editable `<text>` under its halo twin, the road's
+/// along its path.
+#[test]
+fn the_layer_tree_and_labels_reach_the_svg() {
+    let Some(db) = database("the_layer_tree_and_labels_reach_the_svg") else {
+        return;
+    };
+    let mut project = scene("labels-8857");
+    let vp = viewport(&db, &project);
+    let mut layers = std::mem::take(&mut project.layers);
+    let mut lines_and_points = Layer::group("Lines & points", layers.split_off(1));
+    lines_and_points.opacity = 0.8;
+    lines_and_points.blend = BlendMode::Screen;
+    let mut polygons = layers.pop().unwrap();
+    polygons.opacity = 0.5;
+    polygons.blend = BlendMode::Multiply;
+    project.layers = vec![polygons, lines_and_points];
+    let dl = display_list(&db, &project, &vp);
+    let options = SvgOptions {
+        illustrator: true,
+        ..Default::default()
+    };
+    let svg = write_svg(&dl, WIDTH, HEIGHT, None, &options).unwrap().svg;
+
+    // Every `<g>` start tag, with the `data-layer` of the group it is in.
+    let mut open: Vec<&str> = Vec::new();
+    let mut groups: Vec<(&str, &str)> = Vec::new();
+    for line in svg.lines() {
+        if line.starts_with("<g") {
+            groups.push((open.last().copied().unwrap_or_default(), line));
+            open.push(attribute(line, "data-layer").unwrap_or_default());
+        } else if line == "</g>" {
+            open.pop();
+        }
+    }
+    assert!(open.is_empty(), "balanced groups:\n{svg}");
+    let named = |name: &str| -> Vec<(&str, &str)> {
+        groups
+            .iter()
+            .filter(|(_, tag)| attribute(tag, "data-layer") == Some(name))
+            .copied()
+            .collect()
+    };
+    fn opacity_and_blend(tag: &str) -> (Option<&str>, Option<&str>) {
+        (attribute(tag, "opacity"), attribute(tag, "style"))
+    }
+    let multiplied = (Some("0.5"), Some("mix-blend-mode:multiply"));
+    let screened = (Some("0.8"), Some("mix-blend-mode:screen"));
+
+    let [(parent, layer), (labels_parent, labels)] = named("polygons")[..] else {
+        panic!("a layer group and a labels group for polygons:\n{svg}");
+    };
+    assert_eq!((parent, labels_parent), ("", "labels"));
+    assert_eq!(opacity_and_blend(layer), multiplied, "{layer}");
+    assert_eq!(opacity_and_blend(labels), multiplied, "{labels}");
+
+    let group_name = "Lines &amp; points";
+    let [("", group)] = named(group_name)[..] else {
+        panic!("one top-level group layer:\n{svg}");
+    };
+    assert_eq!(attribute(group, "id"), Some("Lines___points"));
+    assert_eq!(opacity_and_blend(group), screened, "{group}");
+    for name in ["roads", "points"] {
+        let [(parent, layer), (labels_parent, labels)] = named(name)[..] else {
+            panic!("a layer group and a labels group for {name}:\n{svg}");
+        };
+        assert_eq!((parent, labels_parent), (group_name, "labels"));
+        assert_eq!(opacity_and_blend(layer), (None, None), "{layer}");
+        // Labels draw above every layer, outside the group layer, so their
+        // group carries the group layer's opacity and blend mode itself.
+        assert_eq!(opacity_and_blend(labels), screened, "{labels}");
+    }
+
+    // Each placed label: a halo twin, then the fill, with the same text.
+    let texts = all_texts(&dl.root);
+    assert_eq!(texts.len(), 6);
+    let text_tags: Vec<&str> = svg.lines().filter(|l| l.starts_with("<text")).collect();
+    assert_eq!(text_tags.len(), 2 * texts.len(), "{svg}");
+    for t in &texts {
+        let content = match &t.path {
+            None => format!(">{}</text>", t.text),
+            Some(_) => format!(">{}</tspan></textPath></text>", t.text),
+        };
+        let tags: Vec<&str> = text_tags
+            .iter()
+            .filter(|l| l.ends_with(&content))
+            .copied()
+            .collect();
+        let [halo, fill] = tags[..] else {
+            panic!("“{}”: a halo and a fill: {tags:#?}", t.text);
+        };
+        assert_eq!(attribute(halo, "fill"), Some("none"), "{halo}");
+        assert_eq!(attribute(halo, "stroke"), Some("#ffffff"), "{halo}");
+        assert_eq!(attribute(halo, "stroke-width"), Some("3"), "{halo}");
+        assert_eq!(attribute(fill, "fill"), Some("#1a237e"), "{fill}");
+        assert_eq!(
+            attribute(fill, "font-family"),
+            Some("'Helvetica'"),
+            "{fill}"
+        );
+        assert_eq!(
+            fill.contains("<textPath "),
+            t.path.is_some(),
+            "“{}” follows its path: {fill}",
+            t.text
+        );
+    }
+}
+
+/// Every text item in `g` and the groups inside it.
+fn all_texts(g: &Group) -> Vec<&TextItem> {
+    g.items
+        .iter()
+        .flat_map(|item| match item {
+            Item::Group(child) => all_texts(child),
+            Item::Text(t) => vec![t],
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+/// The value of attribute `name` in the start tag `tag`, as written.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    let len = tag[start..].find('"')?;
+    Some(&tag[start..start + len])
 }
 
 /// Whether two convex quads share interior (separating axis test).

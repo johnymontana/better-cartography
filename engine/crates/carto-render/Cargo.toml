@@ -9,6 +9,7 @@ license.workspace = true
 carto-core = { workspace = true }
 carto-data = { workspace = true }
 carto-labels = { workspace = true }
+base64 = "0.22"
 geo-types = "0.7"
 geojson = "0.24"
 serde_json = { workspace = true }

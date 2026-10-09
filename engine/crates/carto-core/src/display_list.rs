@@ -27,6 +27,18 @@ pub struct Group {
     pub name: Option<String>,
     pub opacity: f32,
     pub blend: BlendMode,
+    /// Only what falls inside this path is drawn; its fill rule decides
+    /// which side is inside. Written as a `<clipPath>` in SVG.
+    ///
+    /// A clip makes the group isolated, as an opacity below 1 or a blend
+    /// mode do: its items are composited together first, and the result is
+    /// clipped and composited with what is under the group. A blend mode
+    /// inside therefore blends only with the group's own items. This is what
+    /// SVG does with `clip-path` on a `<g>` (Compositing and Blending 1,
+    /// §3.2), and the Skia backends draw such a group into a layer of its
+    /// own. A PDF clip does not isolate, so the PDF writer has to draw a
+    /// clipped group as an isolated transparency group (`/I true`).
+    pub clip: Option<Path>,
     pub items: Vec<Item>,
 }
 
@@ -37,6 +49,7 @@ impl Default for Group {
             name: None,
             opacity: 1.0,
             blend: BlendMode::Normal,
+            clip: None,
             items: Vec::new(),
         }
     }
@@ -195,7 +208,8 @@ pub enum LineJoin {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stroke {
     pub paint: Paint,
-    /// Width in output pixels/points.
+    /// Width in output pixels/points. Zero or less draws no line in any
+    /// backend (see [`Stroke::is_drawn`]).
     pub width: f32,
     pub cap: LineCap,
     pub join: LineJoin,
@@ -211,6 +225,16 @@ impl Stroke {
             join: LineJoin::default(),
             dash: None,
         }
+    }
+
+    /// Whether the stroke draws a line: its width is positive and finite.
+    ///
+    /// A width of zero draws nothing, as in SVG and Illustrator, rather
+    /// than Skia's one-device-pixel hairline. A hairline has no size on
+    /// paper, differs between the canvas and an export at another scale,
+    /// and SVG cannot express it.
+    pub fn is_drawn(&self) -> bool {
+        self.width.is_finite() && self.width > 0.0
     }
 }
 
@@ -457,8 +481,9 @@ impl Default for FontSpec {
 }
 
 /// An outline around the glyphs, drawn first so the fill sits on top. SVG: a
-/// `stroke` of `2 × width` with `stroke-linejoin="round"` and
-/// `paint-order="stroke"`.
+/// twin of the text written just before it, with `fill="none"`, a `stroke`
+/// of `2 × width` and `stroke-linejoin="round"`. Not `paint-order="stroke"`
+/// on the text itself, which Illustrator ignores.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Halo {
     pub color: Color,

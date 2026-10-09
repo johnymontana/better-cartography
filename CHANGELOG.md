@@ -93,3 +93,25 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   `label_pass_time` example of `carto-session` times the whole pass on Natural Earth.
   `carto-labels` is built optimized in dev builds. Text baselines are no longer snapped to
   whole pixels, so labels do not jump while the view moves.
+- SVG export (#22): `carto-render::svg` writes the display list as structured SVG — one `<g>`
+  per layer with its id and name, `data-id` per feature, fills, strokes, dashes, opacity,
+  `mix-blend-mode`, clip paths (a new `clip` on display-list groups, honoured by the Skia
+  backends too; a clipped group is isolated in every backend, as SVG's `clip-path` makes
+  it), editable `<text>` laid out as the raster backend lays it out (the family it draws
+  with, weight, style, variation axes and OpenType features, `letter-spacing`,
+  `text-anchor`, a `<tspan>` per line, `<textPath>` on a path, and the halo as a stroked
+  twin underneath), and images embedded as base64 PNG or linked; coordinate precision,
+  px/pt/mm page units and an Illustrator profile (ids named after layers, and
+  `<layer>.<feature id>` for features, stable when other layers change).
+  Placed labels (#20) export as editable text in the `labels` group, and layer and group
+  opacity and blend modes (#15) on each `<g>`. `Session::render_svg`, and
+  `Session::export_svg`, which writes the SVG and its linked images
+  (`<stem>-image-<n>.png`) next to each other; both record the scene's warnings for
+  `last_render_warnings`, as `render_png` does, and both are on the Swift `Engine` too.
+  `carto export` (SVG, or PNG by extension; warnings on stderr). The inline golden scenes
+  snapshot the SVG next to the PNG, and CI exports the Natural Earth demo with labelled
+  places. The outlined-text option is #100.
+- Text that starts with a line break now starts a line below the anchor, as `TextItem`
+  documents, instead of on its baseline.
+- A stroke of zero (or negative) width now draws nothing in every backend, as in SVG and
+  Illustrator, instead of Skia's one-pixel hairline.

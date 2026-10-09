@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <rect fill="#ffffff" height="200" id="background" width="320"/>
+  <g data-layer="streets" id="streets">
+    <g data-layer="symbol level 1" data-name="symbol level 1" id="symbol_level_1">
+      <path d="M125.52 114.96L149.11 105.84L170.89 96.61L194.48 85.27" data-id="0" fill="none" id="symbol_level_1.0" stroke="#bf360c" stroke-linecap="round" stroke-linejoin="round" stroke-width="9"/>
+    </g>
+    <g data-layer="symbol level 2" data-name="symbol level 2" id="symbol_level_2">
+      <path d="M125.52 114.96L149.11 105.84L170.89 96.61L194.48 85.27" data-id="0" fill="none" id="symbol_level_2.0" stroke="#ffb74d" stroke-linecap="round" stroke-linejoin="round" stroke-width="6"/>
+    </g>
+  </g>
+</svg>

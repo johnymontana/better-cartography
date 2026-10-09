@@ -6,12 +6,12 @@ Rust workspace for the Better Cartography engine. Apache-2.0.
 |-------|------|
 | `carto-core` | Project, layer and style model; display-list IR; command/undo; `.bcarto` package I/O. No native deps. |
 | `carto-data` | DuckDB (+spatial) project database, the style-to-SQL compiler, GDAL raster/vector access, imports. |
-| `carto-render` | Scene building (DB → display list), the canvas scene cache and Skia backends (raster/PNG and Metal now; PDF, SVG later). |
+| `carto-render` | Scene building (DB → display list), the canvas scene cache, Skia backends (raster/PNG and Metal) and the structured SVG writer; PDF later. |
 | `carto-labels` | Label placement: point, line and polygon candidates, obstacles, R-tree collision, priorities and a bounded refinement. |
 | `carto-terrain` | DEM grids and CPU reference relief shading; Metal kernels arrive in M2. |
 | `carto-session` | One open project: project + history + database + render. Shared by the FFI and the CLI. |
 | `carto-ffi` | UniFFI bindings exposing `Engine` to Swift. |
-| `carto-cli` | `carto` command line: new/add/layers/layer/style/crs/import/sql/info/render. |
+| `carto-cli` | `carto` command line: new/add/layers/layer/style/crs/import/sql/info/render/export. |
 | `uniffi-bindgen` | Binary used by `scripts/build-engine.sh` to generate Swift bindings. |
 | `carto-testkit` | Test support (dev-dependency only, unpublished): golden-image and normalized-SVG snapshot assertions. |
 
@@ -19,6 +19,17 @@ Rust workspace for the Better Cartography engine. Apache-2.0.
 cargo build && cargo test
 cargo run -p carto-cli -- --help
 ```
+
+`carto export demo.bcarto -o demo.svg` writes the current view as SVG with one `<g>` per
+layer (`id="layer-<uuid>"`, `data-layer="<name>"`), a `data-id` on every feature path and
+real `<text>`; `--illustrator` names groups and paths after layers and features, as
+Illustrator's Layers panel shows them, `--unit px|pt|mm` and `--precision` set the page unit
+and coordinate decimals, `--link-images` writes images as PNG files next to the SVG
+(`<stem>-image-<n>.png`). Placed labels are `<text>` in a `labels` group above the layers,
+one group per layer carrying its opacity and blend mode. Like `carto render`, the export
+prints the scene's warnings on stderr (`Session::last_render_warnings` after `render_svg`
+or `export_svg`). The CLI only maps flags: `Session::export_svg` does the work, and the
+app reaches it through `Engine.exportSvg`.
 
 `carto render --gpu` draws the same PNG through the Metal backend into an offscreen
 texture; it needs the `offscreen` feature of `carto-render` and `carto-session`, which
@@ -32,9 +43,13 @@ sets it, since development Macs have a GPU.
 Text in the display list (`TextItem`) is shaped with Skia's SkParagraph against the
 system font manager, so any installed font works, variable axes and OpenType features
 included; the glyphs are placed on a straight baseline or along a path and drawn halo
-first, then fill. `cargo run -p carto-render --example text_sample -- out.png` renders
-a sheet of samples. Tests that name a font (Georgia, Skia, a font with an fi ligature)
-print `skipped: …` and pass where it is not installed; every Mac has them.
+first, then fill. The SVG writer sets the same text as editable `<text>` from the same
+layout: the family the raster backend draws with, a `<tspan>` per line, `<textPath>` on
+a path, and the halo as a stroked twin underneath. Placed labels (below) are such text
+items, so they export as editable text too. `cargo run -p carto-render --example
+text_sample -- out.png` renders a sheet of samples. Tests that name a font (Georgia,
+Skia, a font with an fi ligature) print `skipped: …` and pass where it is not
+installed; every Mac has them.
 
 ## Layer tree
 
@@ -179,8 +194,11 @@ without `make fixtures`) at 320×200 and compares them with the PNGs in
 perceptual DSSIM (multi-scale SSIM per 64×64 tile, worst tile wins) and fails above
 `golden::THRESHOLD` (0.02): a stroke one pixel wider or a missing marker fails,
 anti-aliasing noise passes, and calibration tests in the same file hold the threshold
-to that. SVG writer output is compared after
-`carto_testkit::svg::normalize` with `svg::assert_snapshot`.
+to that. Each inline scene's display list is also written as SVG (Illustrator profile,
+so ids come from layer names rather than random layer UUIDs) and compared with
+`<scene>.svg` after `carto_testkit::svg::normalize`, by `svg::assert_snapshot`; the
+labels scene's snapshot holds the placed labels as `<text>` and `<textPath>` with their
+halos. The projection corpus is compared as PNG only.
 
 ```sh
 cargo test -p carto-render --test golden                   # compare
