@@ -28,3 +28,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   PROJ, zooms to the data in it as one undo step and records nothing when the CRS is
   unchanged; a Map › Projection menu in the app with Web Mercator, Equal Earth, WGS 84,
   Robinson and a Custom… sheet.
+- Golden-image and SVG snapshot harness (#25): `carto-testkit` (dev-only) compares renderings
+  with reference PNGs by a perceptual DSSIM under a calibrated threshold and SVG text after
+  normalization, rewrites references with `UPDATE_GOLDEN=1` and leaves actual and diff images
+  in `engine/target/golden-diffs`, which CI uploads on failure; golden scenes for the raster
+  backend in `carto-render/tests/golden.rs`, with the Metal backend checked against them.
