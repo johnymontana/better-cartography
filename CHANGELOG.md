@@ -53,3 +53,19 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   every fill. `carto render --extent minx,miny,maxx,maxy` renders another extent without
   saving it. Golden scenes `rules-3857`, `-city` and `-world` cover a road network at three
   zooms.
+- Layer tree (#15): layers gain a blend mode, a lock and a scale range (`min_scale`/`max_scale`
+  as scale denominators; written to `project.json` only when set, schema version unchanged).
+  Undoable `MoveLayer`, `GroupLayers`, `UngroupLayers`, `SetLayerOpacity`, `SetLayerBlend`,
+  `SetLayerScaleRange` and `SetLayerLocked` commands work at any depth, and `RemoveLayer` now
+  removes nested layers. `carto-session` adds `move_layer`, `group_layers`, `ungroup_layer`,
+  `rename_layer` and the property setters (each one undo step, `false` when unchanged); a
+  locked layer, or anything in a locked group, refuses every edit but visibility and
+  unlocking. The scene applies each layer's opacity and blend mode to its display-list group
+  and leaves out layers outside their scale range. `LayerSummary` carries `parent_id`,
+  opacity, blend, lock and scale range through `carto-ffi`; `carto layers` prints the tree
+  with them, and `carto layer <pkg> <id> --name/--show/--hide/--opacity/--blend/--lock/
+  --unlock/--min-scale/--max-scale`, `carto layer move|group|ungroup` edit it. The app's
+  sidebar is an outline: drag rows to reorder or into groups, a context menu to group,
+  ungroup, rename inline (or double-click), lock and set opacity and blend mode, and a layer
+  inspector with an opacity slider, blend picker, lock and scale range. A layer's scale range
+  hides the whole layer; a rule's (#9) selects rules within it.

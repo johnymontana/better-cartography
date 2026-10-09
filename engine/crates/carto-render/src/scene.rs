@@ -152,13 +152,15 @@ fn build_layer(
     vp: &Viewport,
     warnings: &mut Vec<String>,
 ) -> Result<Option<Group>, RenderError> {
-    if !layer.visible {
+    let scale = vp.scale_denominator(carto_data::is_geographic(&project.crs.to_auth_string()));
+    if !layer.visible || !layer.shows_at_scale(scale) {
         return Ok(None);
     }
     let mut group = Group {
         id: Some(layer.id.to_string()),
         name: Some(layer.name.clone()),
         opacity: layer.opacity,
+        blend: layer.blend,
         ..Default::default()
     };
     match &layer.kind {
@@ -1007,6 +1009,70 @@ mod tests {
         let geo = Viewport::fit(Bbox::new(0.0, 0.0, 10.0, 5.0), 1000, 500);
         let expected = 10.0 * 111_320.0 / (1000.0 * 0.0254 / 72.0);
         assert!((geo.scale_denominator(true) - expected).abs() < 1e-6);
+    }
+
+    /// Each layer's group carries its opacity and blend mode, and a layer
+    /// outside its scale range is left out, with everything in it.
+    #[test]
+    fn layer_groups_carry_blend_and_scale_range() {
+        use carto_core::display_list::BlendMode;
+        let db = match Database::open_in_memory() {
+            Ok(db) => db,
+            Err(e) => {
+                eprintln!("skipped: spatial extension unavailable ({e})");
+                return;
+            }
+        };
+        // About 1 : 2 835 000 in Web Mercator metres.
+        let vp = Viewport::fit(Bbox::new(0.0, 0.0, 1_000_000.0, 500_000.0), 1000, 500);
+        let scale = vp.scale_denominator(false);
+        let group = |name: &str, min: Option<f64>, max: Option<f64>, children| {
+            let mut g = Layer::group(name, children);
+            (g.min_scale, g.max_scale) = (min, max);
+            g
+        };
+        let mut shaded = group("shaded", Some(scale), Some(scale), Vec::new());
+        shaded.opacity = 0.5;
+        shaded.blend = BlendMode::Multiply;
+        let mut project = Project::new("t");
+        project.layers = vec![
+            shaded,
+            group("zoom out to see", Some(scale * 2.0), None, Vec::new()),
+            group("zoom in to see", None, Some(scale / 2.0), Vec::new()),
+            group(
+                "outer",
+                None,
+                Some(scale / 2.0),
+                vec![group("inner", None, None, Vec::new())],
+            ),
+            group(
+                "kept",
+                Some(scale / 2.0),
+                Some(scale * 2.0),
+                vec![group("hidden inside", Some(scale * 2.0), None, Vec::new())],
+            ),
+        ];
+        let dl = build_scene(&db, &project, &vp).unwrap();
+        let groups: Vec<&Group> = dl
+            .root
+            .items
+            .iter()
+            .map(|i| match i {
+                Item::Group(g) => g,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let names: Vec<_> = groups.iter().map(|g| g.name.as_deref().unwrap()).collect();
+        assert_eq!(names, ["shaded", "kept"]);
+        assert_eq!(
+            (groups[0].opacity, groups[0].blend),
+            (0.5, BlendMode::Multiply)
+        );
+        assert_eq!(groups[1].blend, BlendMode::Normal);
+        assert!(
+            groups[1].items.is_empty(),
+            "the child out of range is left out"
+        );
     }
 
     #[test]

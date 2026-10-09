@@ -5,6 +5,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::display_list::BlendMode;
 use crate::geo::{Bbox, Crs};
 use crate::style::VectorStyle;
 use crate::terrain::TerrainPipeline;
@@ -83,6 +84,89 @@ impl Project {
     pub fn layer_index(&self, id: LayerId) -> Option<usize> {
         self.layers.iter().position(|l| l.id == id)
     }
+
+    /// Where a layer is, at any depth: its parent group (`None` at the top
+    /// level) and its index among its siblings.
+    pub fn locate(&self, id: LayerId) -> Option<(Option<LayerId>, usize)> {
+        fn search(
+            layers: &[Layer],
+            parent: Option<LayerId>,
+            id: LayerId,
+        ) -> Option<(Option<LayerId>, usize)> {
+            layers.iter().enumerate().find_map(|(i, l)| {
+                if l.id == id {
+                    Some((parent, i))
+                } else {
+                    search(l.children()?, Some(l.id), id)
+                }
+            })
+        }
+        search(&self.layers, None, id)
+    }
+
+    /// The top-level layers (`parent` `None`) or a group's children; `None`
+    /// when `parent` is not in the project or not a group.
+    pub fn children_of(&self, parent: Option<LayerId>) -> Option<&Vec<Layer>> {
+        match parent {
+            None => Some(&self.layers),
+            Some(p) => self.layer(p)?.children(),
+        }
+    }
+
+    pub fn children_of_mut(&mut self, parent: Option<LayerId>) -> Option<&mut Vec<Layer>> {
+        match parent {
+            None => Some(&mut self.layers),
+            Some(p) => self.layer_mut(p)?.children_mut(),
+        }
+    }
+
+    /// Take a layer, with its children if it is a group, out of the tree,
+    /// wherever it is.
+    pub fn detach(&mut self, id: LayerId) -> Option<Layer> {
+        let (parent, index) = self.locate(id)?;
+        Some(self.children_of_mut(parent)?.remove(index))
+    }
+
+    /// Insert `layer` at `index` (clamped to the end) among the top-level
+    /// layers (`parent` `None`) or a group's children. Hands the layer back
+    /// when `parent` is not in the project or not a group.
+    pub fn attach(
+        &mut self,
+        parent: Option<LayerId>,
+        index: usize,
+        layer: Layer,
+    ) -> Result<(), Box<Layer>> {
+        match self.children_of_mut(parent) {
+            Some(children) => {
+                children.insert(index.min(children.len()), layer);
+                Ok(())
+            }
+            None => Err(Box::new(layer)),
+        }
+    }
+
+    /// The layer and the groups it is in, innermost first; empty when the
+    /// layer is not in the project.
+    pub fn lineage(&self, id: LayerId) -> Vec<&Layer> {
+        fn search<'a>(layers: &'a [Layer], id: LayerId, out: &mut Vec<&'a Layer>) -> bool {
+            for l in layers {
+                if l.id == id || l.children().is_some_and(|c| search(c, id, out)) {
+                    out.push(l);
+                    return true;
+                }
+            }
+            false
+        }
+        let mut out = Vec::new();
+        search(&self.layers, id, &mut out);
+        out
+    }
+
+    /// What keeps a layer from being edited: the layer itself when it is
+    /// locked, else the innermost locked group it is in.
+    pub fn lock_holder(&self, id: LayerId) -> Option<&Layer> {
+        self.lineage(id).into_iter().find(|l| l.locked)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -102,6 +186,9 @@ impl Default for View {
     }
 }
 
+/// A layer of the map, or a group of them. Layers draw in order, first at
+/// the bottom; a group draws its children into one layer that its opacity
+/// and blend mode then apply to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
     pub id: LayerId,
@@ -110,6 +197,22 @@ pub struct Layer {
     pub visible: bool,
     #[serde(default = "default_opacity")]
     pub opacity: f32,
+    /// How the layer composites onto what is drawn below it.
+    #[serde(default, skip_serializing_if = "BlendMode::is_normal")]
+    pub blend: BlendMode,
+    /// A locked layer (or anything in a locked group) can be shown, hidden
+    /// and unlocked, but not edited, moved or removed; see
+    /// [`Project::lock_holder`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    /// Scale range, as scale denominators (the `N` of 1 : `N`): the layer
+    /// draws only while the map scale is between 1 : `min_scale` (the most
+    /// zoomed in) and 1 : `max_scale` (the most zoomed out), inclusive. `None`
+    /// leaves that end open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_scale: Option<f64>,
     #[serde(flatten)]
     pub kind: LayerKind,
 }
@@ -129,7 +232,37 @@ impl Layer {
             name: name.into(),
             visible: true,
             opacity: 1.0,
+            blend: BlendMode::Normal,
+            locked: false,
+            min_scale: None,
+            max_scale: None,
             kind,
+        }
+    }
+
+    /// Whether the layer draws at the map scale 1 : `scale_denominator`
+    /// (see [`Layer::min_scale`]).
+    pub fn shows_at_scale(&self, scale_denominator: f64) -> bool {
+        self.min_scale.is_none_or(|min| scale_denominator >= min)
+            && self.max_scale.is_none_or(|max| scale_denominator <= max)
+    }
+
+    pub fn is_group(&self) -> bool {
+        matches!(self.kind, LayerKind::Group { .. })
+    }
+
+    /// A group's children; `None` for other layers.
+    pub fn children(&self) -> Option<&Vec<Layer>> {
+        match &self.kind {
+            LayerKind::Group { children } => Some(children),
+            _ => None,
+        }
+    }
+
+    pub fn children_mut(&mut self) -> Option<&mut Vec<Layer>> {
+        match &mut self.kind {
+            LayerKind::Group { children } => Some(children),
+            _ => None,
         }
     }
 
@@ -266,5 +399,97 @@ mod tests {
         assert_eq!(p.layer(relief_id).unwrap().name, "Relief");
         assert_eq!(p.layer_index(relief_id), None);
         assert_eq!(p.layer_index(p.layers[0].id), Some(0));
+    }
+
+    /// Projects written before layers had a blend mode, lock or scale range
+    /// read with the defaults, and the defaults are not written, so schema 1
+    /// files keep their shape.
+    #[test]
+    fn layer_tree_properties_default_and_round_trip() {
+        let mut p = sample();
+        let json = p.to_json().unwrap();
+        for key in ["blend", "locked", "min_scale", "max_scale"] {
+            assert!(!json.contains(key), "{key} is not written by default");
+        }
+        let countries = &mut p.layers[0];
+        countries.blend = BlendMode::Multiply;
+        countries.locked = true;
+        countries.min_scale = Some(1e6);
+        countries.max_scale = Some(5e7);
+        let json = p.to_json().unwrap();
+        assert!(json.contains(r#""blend": "multiply""#), "{json}");
+        assert!(json.contains(r#""locked": true"#));
+        assert!(json.contains(r#""min_scale": 1000000.0"#));
+        let back = Project::from_json(&json).unwrap();
+        assert_eq!(back, p);
+        assert_eq!(back.schema_version, SCHEMA_VERSION);
+        assert_eq!(SCHEMA_VERSION, 1);
+    }
+
+    #[test]
+    fn scale_range_is_inclusive_and_open_ended() {
+        let mut l = Layer::group("G", Vec::new());
+        assert!(l.shows_at_scale(1.0) && l.shows_at_scale(1e12));
+        l.min_scale = Some(1e6);
+        assert!(!l.shows_at_scale(999_999.0));
+        assert!(l.shows_at_scale(1e6) && l.shows_at_scale(1e12));
+        l.max_scale = Some(5e7);
+        assert!(l.shows_at_scale(5e7));
+        assert!(!l.shows_at_scale(5.1e7));
+        l.min_scale = None;
+        assert!(l.shows_at_scale(1.0));
+    }
+
+    #[test]
+    fn locate_detach_and_attach_at_any_depth() {
+        let mut p = sample();
+        let countries = p.layers[0].id;
+        let terrain = p.layers[1].id;
+        let relief = p.layers[1].children().unwrap()[0].id;
+        assert_eq!(p.locate(countries), Some((None, 0)));
+        assert_eq!(p.locate(relief), Some((Some(terrain), 0)));
+        assert_eq!(p.locate(LayerId::new()), None);
+        assert_eq!(
+            p.lineage(relief).iter().map(|l| l.id).collect::<Vec<_>>(),
+            [relief, terrain]
+        );
+        assert!(p.lineage(LayerId::new()).is_empty());
+
+        let layer = p.detach(relief).unwrap();
+        assert!(p.layers[1].children().unwrap().is_empty());
+        assert_eq!(p.locate(relief), None);
+        // Not into a vector layer, nor a missing one; the layer comes back.
+        let layer = *p.attach(Some(countries), 0, layer).unwrap_err();
+        let layer = *p.attach(Some(LayerId::new()), 0, layer).unwrap_err();
+        p.attach(None, 99, layer).unwrap();
+        assert_eq!(p.locate(relief), Some((None, 2)));
+        let layer = p.detach(relief).unwrap();
+        p.attach(Some(terrain), 0, layer).unwrap();
+        assert_eq!(p, sample_with_ids(&p));
+        assert!(p.children_of(Some(countries)).is_none());
+        assert_eq!(p.children_of(None).unwrap().len(), 2);
+    }
+
+    /// `sample()` with the ids of `like`, for comparing whole trees.
+    fn sample_with_ids(like: &Project) -> Project {
+        let mut p = sample();
+        p.layers[0].id = like.layers[0].id;
+        p.layers[1].id = like.layers[1].id;
+        let relief = like.layers[1].children().unwrap()[0].id;
+        p.layers[1].children_mut().unwrap()[0].id = relief;
+        p
+    }
+
+    #[test]
+    fn a_locked_group_locks_what_is_in_it() {
+        let mut p = sample();
+        let terrain = p.layers[1].id;
+        let relief = p.layers[1].children().unwrap()[0].id;
+        assert!(p.lock_holder(relief).is_none());
+        p.layer_mut(terrain).unwrap().locked = true;
+        assert_eq!(p.lock_holder(relief).unwrap().id, terrain);
+        p.layer_mut(relief).unwrap().locked = true;
+        assert_eq!(p.lock_holder(relief).unwrap().id, relief);
+        assert!(p.lock_holder(p.layers[0].id).is_none());
     }
 }

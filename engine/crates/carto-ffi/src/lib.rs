@@ -21,6 +21,9 @@ impl From<SessionError> for EngineError {
     }
 }
 
+/// One row of the layer tree: `Engine.list_layers` lists them depth first in
+/// drawing order (first drawn first, at the bottom), each group followed by
+/// its children.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct LayerSummary {
     pub id: String,
@@ -28,6 +31,18 @@ pub struct LayerSummary {
     pub kind: String,
     pub visible: bool,
     pub depth: u32,
+    /// The group the layer is in; `None` at the top level.
+    pub parent_id: Option<String>,
+    pub opacity: f32,
+    /// Blend mode name, one of `blend_modes()`.
+    pub blend: String,
+    /// Whether this layer itself is locked; anything in a locked group is
+    /// locked too.
+    pub locked: bool,
+    /// Scale range as scale denominators (the N of 1 : N): the layer draws
+    /// between 1 : `min_scale` (zoomed in) and 1 : `max_scale` (zoomed out).
+    pub min_scale: Option<f64>,
+    pub max_scale: Option<f64>,
 }
 
 impl From<carto_session::LayerSummary> for LayerSummary {
@@ -38,8 +53,21 @@ impl From<carto_session::LayerSummary> for LayerSummary {
             kind: l.kind,
             visible: l.visible,
             depth: l.depth,
+            parent_id: l.parent_id,
+            opacity: l.opacity,
+            blend: l.blend,
+            locked: l.locked,
+            min_scale: l.min_scale,
+            max_scale: l.max_scale,
         }
     }
+}
+
+/// The blend mode names `Engine.set_layer_blend` takes, in picker order:
+/// `normal`, `multiply`, `screen`, …
+#[uniffi::export]
+pub fn blend_modes() -> Vec<String> {
+    carto_session::blend_modes()
 }
 
 /// Visible extent in map CRS units.
@@ -386,6 +414,68 @@ impl Engine {
     pub fn crs(&self) -> String {
         self.session.lock().map(|s| s.crs()).unwrap_or_default()
     }
+
+    // Layer tree. Each edit is one undo step; those returning `false` changed
+    // nothing and recorded no step. Locked layers (and anything in a locked
+    // group) refuse every edit but visibility and unlocking.
+
+    /// Rename a layer. Returns `false` when the name is unchanged.
+    pub fn rename_layer(&self, id: String, name: String) -> Result<bool, EngineError> {
+        self.with(|s| s.rename_layer(&id, &name))
+    }
+
+    /// Move a layer to `index` among the children of the group `parent_id`
+    /// (`None`: the top level). `index` is where it ends up, counting its new
+    /// siblings without it, and is clamped to the end.
+    pub fn move_layer(
+        &self,
+        id: String,
+        parent_id: Option<String>,
+        index: u32,
+    ) -> Result<bool, EngineError> {
+        self.with(|s| s.move_layer(&id, parent_id.as_deref(), index as usize))
+    }
+
+    /// Put layers into a new group at the place of the first of them in
+    /// drawing order, and return the group.
+    pub fn group_layers(
+        &self,
+        ids: Vec<String>,
+        name: String,
+    ) -> Result<LayerSummary, EngineError> {
+        self.with(|s| s.group_layers(&ids, &name).map(Into::into))
+    }
+
+    /// Replace a group by its children, in its place.
+    pub fn ungroup_layer(&self, id: String) -> Result<(), EngineError> {
+        self.with(|s| s.ungroup_layer(&id))
+    }
+
+    /// Opacity from 0 (transparent) to 1; for a group, of the group drawn as
+    /// a whole.
+    pub fn set_layer_opacity(&self, id: String, opacity: f32) -> Result<bool, EngineError> {
+        self.with(|s| s.set_layer_opacity(&id, opacity))
+    }
+
+    /// Blend mode by name, one of `blend_modes()`.
+    pub fn set_layer_blend(&self, id: String, blend: String) -> Result<bool, EngineError> {
+        self.with(|s| s.set_layer_blend(&id, &blend))
+    }
+
+    /// Scale range as scale denominators; `None` leaves that end open.
+    pub fn set_layer_scale_range(
+        &self,
+        id: String,
+        min_scale: Option<f64>,
+        max_scale: Option<f64>,
+    ) -> Result<bool, EngineError> {
+        self.with(|s| s.set_layer_scale_range(&id, min_scale, max_scale))
+    }
+
+    /// Lock or unlock a layer; works on locked layers too.
+    pub fn set_layer_locked(&self, id: String, locked: bool) -> Result<bool, EngineError> {
+        self.with(|s| s.set_layer_locked(&id, locked))
+    }
 }
 
 #[cfg(test)]
@@ -467,6 +557,75 @@ mod tests {
             .set_style(LAYER.into(), "{\"rules\": 1}".into())
             .unwrap_err();
         assert!(err.to_string().starts_with("invalid style JSON"));
+    }
+
+    /// The app's sidebar path: group two layers, drag one out of the group,
+    /// set the group's blend mode, lock it, and undo.
+    #[test]
+    fn layer_tree_edits_through_the_engine() {
+        let engine = Engine::new();
+        let layer = |id: &str, name: &str| {
+            format!(
+                r#"{{"id": "{id}", "name": "{name}", "type": "vector",
+                "source": {{"kind": "table", "table": "t", "geometry_column": "geom",
+                    "crs": {{"kind": "epsg", "code": 4326}}}},
+                "style": {{"rules": []}}}}"#
+            )
+        };
+        const OTHER: &str = "0b0f3a52-1c7e-4d0b-8f43-63c1a8f2e9d7";
+        let project = format!(
+            r#"{{"schema_version": 1, "name": "t", "crs": {{"kind": "epsg", "code": 3857}},
+            "view": {{"extent": {{"min_x": 0, "min_y": 0, "max_x": 1, "max_y": 1}}, "rotation_deg": 0}},
+            "layers": [{}, {}]}}"#,
+            layer(LAYER, "Countries"),
+            layer(OTHER, "Rivers")
+        );
+        engine.load_project_json(project).unwrap();
+        let rows = engine.list_layers();
+        assert_eq!(rows[0].blend, "normal");
+        assert_eq!((rows[0].opacity, rows[0].locked), (1.0, false));
+        assert_eq!(rows[0].parent_id, None);
+        assert_eq!(blend_modes()[..2], ["normal", "multiply"]);
+
+        let group = engine
+            .group_layers(vec![OTHER.into(), LAYER.into()], "Base".into())
+            .unwrap();
+        let rows = engine.list_layers();
+        let names: Vec<_> = rows.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["Base", "Countries", "Rivers"]);
+        assert_eq!(rows[1].parent_id.as_deref(), Some(group.id.as_str()));
+        assert_eq!(rows[1].depth, 1);
+
+        assert!(engine.move_layer(OTHER.into(), None, 0).unwrap());
+        assert!(!engine.move_layer(OTHER.into(), None, 0).unwrap());
+        assert!(
+            engine
+                .set_layer_blend(group.id.clone(), "multiply".into())
+                .unwrap()
+        );
+        assert!(engine.set_layer_locked(group.id.clone(), true).unwrap());
+        let err = engine
+            .rename_layer(LAYER.into(), "Land".into())
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "layer “Countries” is in locked group “Base”"
+        );
+        let rows = engine.list_layers();
+        let names: Vec<_> = rows.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["Rivers", "Base", "Countries"]);
+        assert_eq!((rows[1].blend.as_str(), rows[1].locked), ("multiply", true));
+
+        for label in [
+            "Lock layer",
+            "Change blend mode",
+            "Move layer",
+            "Group layers",
+        ] {
+            assert_eq!(engine.undo().unwrap().as_deref(), Some(label));
+        }
+        let names: Vec<_> = engine.list_layers().into_iter().map(|l| l.name).collect();
+        assert_eq!(names, ["Countries", "Rivers"]);
     }
 
     /// The app's Map › Projection path: choosing the current CRS, however it

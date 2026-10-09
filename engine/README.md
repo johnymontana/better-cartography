@@ -11,7 +11,7 @@ Rust workspace for the Better Cartography engine. Apache-2.0.
 | `carto-terrain` | DEM grids and CPU reference relief shading; Metal kernels arrive in M2. |
 | `carto-session` | One open project: project + history + database + render. Shared by the FFI and the CLI. |
 | `carto-ffi` | UniFFI bindings exposing `Engine` to Swift. |
-| `carto-cli` | `carto` command line: new/add/layers/style/crs/import/sql/info/render. |
+| `carto-cli` | `carto` command line: new/add/layers/layer/style/crs/import/sql/info/render. |
 | `uniffi-bindgen` | Binary used by `scripts/build-engine.sh` to generate Swift bindings. |
 | `carto-testkit` | Test support (dev-dependency only, unpublished): golden-image and normalized-SVG snapshot assertions. |
 
@@ -35,6 +35,28 @@ included; the glyphs are placed on a straight baseline or along a path and drawn
 first, then fill. `cargo run -p carto-render --example text_sample -- out.png` renders
 a sheet of samples. Tests that name a font (Georgia, Skia, a font with an fi ligature)
 print `skipped: …` and pass where it is not installed; every Mac has them.
+
+## Layer tree
+
+Layers draw in order, first at the bottom; a group draws its children into one layer
+that the group's opacity and blend mode (`normal`, `multiply`, `screen`, `overlay`,
+`darken`, `lighten`, `soft_light`, `hard_light`) then apply to. A scale range is a pair
+of scale denominators: the layer draws only between 1 : `min_scale` (zoomed in) and
+1 : `max_scale` (zoomed out). A locked layer, and anything in a locked group, can be
+shown, hidden and unlocked but not edited, moved or removed. Every change is one undo
+step.
+
+```sh
+carto layers map.bcarto                                   # the tree, in drawing order
+carto layer group map.bcarto <id> <id> --name Water       # prints the group's id
+carto layer move map.bcarto <id> --parent <group> --index 0
+carto layer map.bcarto <group> --opacity 0.6 --blend multiply --max-scale 1:5000000
+carto layer ungroup map.bcarto <group>
+carto layer map.bcarto <id> --lock                        # --unlock to edit it again
+```
+
+`--index` is where the layer ends up among its new siblings (0 is drawn first; past
+the end is the end), and `--min-scale`/`--max-scale` take `N`, `1:N` or `none`.
 
 ## Style SQL
 

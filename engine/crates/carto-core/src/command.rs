@@ -4,6 +4,7 @@
 
 use thiserror::Error;
 
+use crate::display_list::BlendMode;
 use crate::project::{Layer, LayerId, LayerKind, Project, View};
 use crate::style::VectorStyle;
 
@@ -145,19 +146,19 @@ impl Command for AddLayer {
     }
 
     fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
-        let index = project
-            .layer_index(self.layer.id)
+        project
+            .detach(self.layer.id)
             .ok_or(CommandError::LayerNotFound(self.layer.id))?;
-        project.layers.remove(index);
         Ok(())
     }
 }
 
-/// Remove a top-level layer.
+/// Remove a layer, at any depth; a group goes with its children.
 #[derive(Debug)]
 pub struct RemoveLayer {
     pub id: LayerId,
-    removed: Option<(usize, Layer)>,
+    /// Where the layer was (parent, index) and the layer itself.
+    removed: Option<(Option<LayerId>, usize, Layer)>,
 }
 
 impl RemoveLayer {
@@ -169,29 +170,76 @@ impl RemoveLayer {
 impl Command for RemoveLayer {
     fn label(&self) -> String {
         match &self.removed {
-            Some((_, layer)) => format!("Remove layer “{}”", layer.name),
+            Some((_, _, layer)) => format!("Remove layer “{}”", layer.name),
             None => "Remove layer".to_string(),
         }
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
-        let index = project
-            .layer_index(self.id)
+        let (parent, index) = project
+            .locate(self.id)
             .ok_or(CommandError::LayerNotFound(self.id))?;
-        self.removed = Some((index, project.layers.remove(index)));
+        let layer = project
+            .detach(self.id)
+            .ok_or(CommandError::LayerNotFound(self.id))?;
+        self.removed = Some((parent, index, layer));
         Ok(())
     }
 
     fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
-        let (index, layer) = self
+        let (parent, index, layer) = self
             .removed
             .take()
             .ok_or_else(|| CommandError::Other("nothing to restore".into()))?;
-        project
-            .layers
-            .insert(index.min(project.layers.len()), layer);
-        Ok(())
+        attach(project, parent, index, layer)
     }
+}
+
+/// [`Project::attach`], failing with the missing parent. Commands check the
+/// parent before they take anything out of the tree, and revert in the
+/// reverse order of apply, so this does not fail in practice.
+fn attach(
+    project: &mut Project,
+    parent: Option<LayerId>,
+    index: usize,
+    layer: Layer,
+) -> Result<(), CommandError> {
+    project.attach(parent, index, layer).map_err(|layer| {
+        CommandError::Other(format!(
+            "cannot put “{}” back: its group is gone",
+            layer.name
+        ))
+    })
+}
+
+/// Check that `parent` can take `id` as a child: it is the top level or a
+/// group that is neither `id` itself nor inside it.
+fn check_parent(
+    project: &Project,
+    id: LayerId,
+    parent: Option<LayerId>,
+) -> Result<(), CommandError> {
+    let Some(parent_id) = parent else {
+        return Ok(());
+    };
+    let target = project
+        .layer(parent_id)
+        .ok_or(CommandError::LayerNotFound(parent_id))?;
+    if !target.is_group() {
+        return Err(CommandError::Other(format!(
+            "layer “{}” is not a group",
+            target.name
+        )));
+    }
+    if let Some(layer) = project.layer(id)
+        && layer.find(parent_id).is_some()
+    {
+        return Err(CommandError::Other(format!(
+            "cannot move group “{}” into itself or a group inside it",
+            layer.name
+        )));
+    }
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -398,6 +446,322 @@ impl Command for SetStyle {
     }
 }
 
+/// Move a layer, at any depth, to `index` among the children of `parent`
+/// (`None`: the top level). `index` is where the layer ends up, counting
+/// its new siblings without it, and is clamped to the end. A group cannot
+/// move into itself or a group inside it.
+#[derive(Debug)]
+pub struct MoveLayer {
+    pub id: LayerId,
+    pub parent: Option<LayerId>,
+    pub index: usize,
+    /// Where the layer was: parent and index.
+    previous: Option<(Option<LayerId>, usize)>,
+}
+
+impl MoveLayer {
+    pub fn new(id: LayerId, parent: Option<LayerId>, index: usize) -> Self {
+        MoveLayer {
+            id,
+            parent,
+            index,
+            previous: None,
+        }
+    }
+}
+
+impl Command for MoveLayer {
+    fn label(&self) -> String {
+        "Move layer".into()
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let from = project
+            .locate(self.id)
+            .ok_or(CommandError::LayerNotFound(self.id))?;
+        check_parent(project, self.id, self.parent)?;
+        let layer = project
+            .detach(self.id)
+            .ok_or(CommandError::LayerNotFound(self.id))?;
+        attach(project, self.parent, self.index, layer)?;
+        self.previous = Some(from);
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let (parent, index) = self
+            .previous
+            .take()
+            .ok_or_else(|| CommandError::Other("nothing to restore".into()))?;
+        let layer = project
+            .detach(self.id)
+            .ok_or(CommandError::LayerNotFound(self.id))?;
+        attach(project, parent, index, layer)
+    }
+}
+
+/// Put layers from anywhere in the tree into a new group. The group takes
+/// the place of the first of them in drawing order (a depth-first walk of
+/// the tree), and they keep their drawing order inside it. A layer inside a
+/// group that is grouped too goes along with its group.
+#[derive(Debug)]
+pub struct GroupLayers {
+    pub ids: Vec<LayerId>,
+    pub name: String,
+    /// The new group's id; a redo recreates the group with it.
+    pub group_id: LayerId,
+    /// Each grouped layer and where it was (parent, index), in drawing order.
+    previous: Vec<(LayerId, Option<LayerId>, usize)>,
+}
+
+impl GroupLayers {
+    pub fn new(ids: Vec<LayerId>, name: impl Into<String>) -> Self {
+        GroupLayers {
+            ids,
+            name: name.into(),
+            group_id: LayerId::new(),
+            previous: Vec::new(),
+        }
+    }
+}
+
+impl Command for GroupLayers {
+    fn label(&self) -> String {
+        "Group layers".into()
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        fn in_drawing_order(layers: &[Layer], wanted: &[LayerId], out: &mut Vec<LayerId>) {
+            for l in layers {
+                if wanted.contains(&l.id) {
+                    out.push(l.id);
+                } else if let Some(children) = l.children() {
+                    in_drawing_order(children, wanted, out);
+                }
+            }
+        }
+        if let Some(missing) = self.ids.iter().find(|id| project.layer(**id).is_none()) {
+            return Err(CommandError::LayerNotFound(*missing));
+        }
+        let mut grouped = Vec::new();
+        in_drawing_order(&project.layers, &self.ids, &mut grouped);
+        let mut previous = Vec::with_capacity(grouped.len());
+        for id in grouped {
+            let (parent, index) = project.locate(id).ok_or(CommandError::LayerNotFound(id))?;
+            previous.push((id, parent, index));
+        }
+        // The first layer's siblings before it are neither grouped nor
+        // removed (they come earlier in drawing order), so its index still
+        // holds once the layers are taken out.
+        let &(_, parent, index) = previous
+            .first()
+            .ok_or_else(|| CommandError::Other("no layers to group".into()))?;
+        let mut children = Vec::with_capacity(previous.len());
+        for (id, ..) in &previous {
+            children.push(
+                project
+                    .detach(*id)
+                    .ok_or(CommandError::LayerNotFound(*id))?,
+            );
+        }
+        let mut group = Layer::group(self.name.clone(), children);
+        group.id = self.group_id;
+        attach(project, parent, index, group)?;
+        self.previous = previous;
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let mut group = project
+            .detach(self.group_id)
+            .ok_or(CommandError::LayerNotFound(self.group_id))?;
+        let children = group.children_mut().map(std::mem::take).unwrap_or_default();
+        // In drawing order, so siblings go back in increasing index order.
+        for ((id, parent, index), child) in
+            std::mem::take(&mut self.previous).into_iter().zip(children)
+        {
+            debug_assert_eq!(id, child.id);
+            attach(project, parent, index, child)?;
+        }
+        Ok(())
+    }
+}
+
+/// Replace a group by its children, in its place.
+#[derive(Debug)]
+pub struct UngroupLayers {
+    pub id: LayerId,
+    /// The group without its children, where it was (parent, index) and its
+    /// children's ids.
+    removed: Option<(Layer, Option<LayerId>, usize, Vec<LayerId>)>,
+}
+
+impl UngroupLayers {
+    pub fn new(id: LayerId) -> Self {
+        UngroupLayers { id, removed: None }
+    }
+}
+
+impl Command for UngroupLayers {
+    fn label(&self) -> String {
+        "Ungroup layers".into()
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let group = project
+            .layer(self.id)
+            .ok_or(CommandError::LayerNotFound(self.id))?;
+        if !group.is_group() {
+            return Err(CommandError::Other(format!(
+                "layer “{}” is not a group",
+                group.name
+            )));
+        }
+        let (parent, index) = project
+            .locate(self.id)
+            .ok_or(CommandError::LayerNotFound(self.id))?;
+        let mut group = project
+            .detach(self.id)
+            .ok_or(CommandError::LayerNotFound(self.id))?;
+        let children = group.children_mut().map(std::mem::take).unwrap_or_default();
+        let ids = children.iter().map(|c| c.id).collect();
+        for (i, child) in children.into_iter().enumerate() {
+            attach(project, parent, index + i, child)?;
+        }
+        self.removed = Some((group, parent, index, ids));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let (mut group, parent, index, ids) = self
+            .removed
+            .take()
+            .ok_or_else(|| CommandError::Other("nothing to restore".into()))?;
+        if let Some(children) = group.children_mut() {
+            for id in ids {
+                children.push(project.detach(id).ok_or(CommandError::LayerNotFound(id))?);
+            }
+        }
+        attach(project, parent, index, group)
+    }
+}
+
+/// A command that sets one field of a layer and puts the old value back on
+/// revert, shaped like [`SetLayerVisibility`].
+macro_rules! layer_field_command {
+    (
+        $(#[$meta:meta])*
+        $name:ident { $field:ident: $ty:ty }, |$value:ident| $label:expr
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug)]
+        pub struct $name {
+            pub id: LayerId,
+            pub $field: $ty,
+            previous: Option<$ty>,
+        }
+
+        impl $name {
+            pub fn new(id: LayerId, $field: $ty) -> Self {
+                $name {
+                    id,
+                    $field,
+                    previous: None,
+                }
+            }
+        }
+
+        impl Command for $name {
+            fn label(&self) -> String {
+                let $value = &self.$field;
+                $label
+            }
+
+            fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+                let layer = project
+                    .layer_mut(self.id)
+                    .ok_or(CommandError::LayerNotFound(self.id))?;
+                self.previous = Some(std::mem::replace(&mut layer.$field, self.$field.clone()));
+                Ok(())
+            }
+
+            fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+                let layer = project
+                    .layer_mut(self.id)
+                    .ok_or(CommandError::LayerNotFound(self.id))?;
+                if let Some(previous) = self.previous.take() {
+                    layer.$field = previous;
+                }
+                Ok(())
+            }
+        }
+    };
+}
+
+layer_field_command! {
+    /// Set a layer's opacity, 0 (transparent) to 1. Callers validate it.
+    SetLayerOpacity { opacity: f32 }, |_opacity| "Change opacity".into()
+}
+
+layer_field_command! {
+    /// Set how a layer composites onto what is drawn below it.
+    SetLayerBlend { blend: BlendMode }, |_blend| "Change blend mode".into()
+}
+
+layer_field_command! {
+    /// Lock or unlock a layer (see [`Layer::locked`]).
+    SetLayerLocked { locked: bool }, |locked| {
+        if *locked { "Lock layer".into() } else { "Unlock layer".into() }
+    }
+}
+
+/// Set a layer's scale range (see [`Layer::min_scale`]). Callers validate it.
+#[derive(Debug)]
+pub struct SetLayerScaleRange {
+    pub id: LayerId,
+    pub min_scale: Option<f64>,
+    pub max_scale: Option<f64>,
+    previous: Option<(Option<f64>, Option<f64>)>,
+}
+
+impl SetLayerScaleRange {
+    pub fn new(id: LayerId, min_scale: Option<f64>, max_scale: Option<f64>) -> Self {
+        SetLayerScaleRange {
+            id,
+            min_scale,
+            max_scale,
+            previous: None,
+        }
+    }
+}
+
+impl Command for SetLayerScaleRange {
+    fn label(&self) -> String {
+        "Change scale range".into()
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let layer = project
+            .layer_mut(self.id)
+            .ok_or(CommandError::LayerNotFound(self.id))?;
+        self.previous = Some((layer.min_scale, layer.max_scale));
+        layer.min_scale = self.min_scale;
+        layer.max_scale = self.max_scale;
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let layer = project
+            .layer_mut(self.id)
+            .ok_or(CommandError::LayerNotFound(self.id))?;
+        if let Some((min, max)) = self.previous.take() {
+            layer.min_scale = min;
+            layer.max_scale = max;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -552,5 +916,343 @@ mod tests {
             Err(CommandError::LayerNotFound(_))
         ));
         assert!(h.can_redo(), "failed commands are not recorded");
+    }
+
+    // The layer tree
+
+    /// The tree as text: names in drawing order, a group's children in
+    /// parentheses.
+    fn tree(p: &Project) -> String {
+        fn walk(layers: &[Layer]) -> String {
+            layers
+                .iter()
+                .map(|l| match l.children() {
+                    Some(c) => format!("{}({})", l.name, walk(c)),
+                    None => l.name.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        walk(&p.layers)
+    }
+
+    fn id(p: &Project, name: &str) -> LayerId {
+        fn walk(layers: &[Layer], name: &str) -> Option<LayerId> {
+            layers.iter().find_map(|l| {
+                if l.name == name {
+                    Some(l.id)
+                } else {
+                    walk(l.children()?, name)
+                }
+            })
+        }
+        walk(&p.layers, name).unwrap_or_else(|| panic!("no layer {name}"))
+    }
+
+    const NESTED: &str = "A G(B H(C D)) E";
+
+    /// `A G(B H(C D)) E`: vector layers A to E, groups G and H.
+    fn nested() -> Project {
+        let mut p = Project::new("t");
+        let h = Layer::group("H", vec![layer("C"), layer("D")]);
+        p.layers = vec![
+            layer("A"),
+            Layer::group("G", vec![layer("B"), h]),
+            layer("E"),
+        ];
+        assert_eq!(tree(&p), NESTED);
+        p
+    }
+
+    /// Run `cmd`, check the tree, then undo, redo and undo again.
+    fn round_trip(p: &mut Project, cmd: Box<dyn Command>, expected: &str) {
+        let before = p.clone();
+        let mut h = History::new();
+        h.execute(p, cmd).unwrap();
+        assert_eq!(tree(p), expected);
+        let after = p.clone();
+        h.undo(p).unwrap();
+        assert_eq!(*p, before, "undo restores the tree");
+        h.redo(p).unwrap();
+        assert_eq!(*p, after, "redo gives the same tree, ids included");
+        h.undo(p).unwrap();
+        assert_eq!(*p, before);
+    }
+
+    #[test]
+    fn move_layer_within_and_across_groups() {
+        let mut p = nested();
+        let (e, c, d, g, h) = (
+            id(&p, "E"),
+            id(&p, "C"),
+            id(&p, "D"),
+            id(&p, "G"),
+            id(&p, "H"),
+        );
+        let cases = [
+            (e, Some(h), 0, "A G(B H(E C D))"),
+            (c, None, 0, "C A G(B H(D)) E"),
+            (c, Some(h), 1, "A G(B H(D C)) E"),
+            (d, Some(h), 0, "A G(B H(D C)) E"),
+            (h, None, 99, "A G(B) E H(C D)"),
+            (g, None, 2, "A E G(B H(C D))"),
+            (id(&p, "A"), Some(g), 1, "G(B A H(C D)) E"),
+        ];
+        for (layer, parent, index, expected) in cases {
+            round_trip(
+                &mut p,
+                Box::new(MoveLayer::new(layer, parent, index)),
+                expected,
+            );
+            assert_eq!(tree(&p), NESTED);
+        }
+    }
+
+    #[test]
+    fn move_layer_refuses_impossible_moves() {
+        let mut p = nested();
+        let mut h = History::new();
+        let (b, g) = (id(&p, "B"), id(&p, "G"));
+        for (layer, parent, message) in [
+            (
+                g,
+                Some(g),
+                "cannot move group “G” into itself or a group inside it",
+            ),
+            (
+                g,
+                Some(id(&p, "H")),
+                "cannot move group “G” into itself or a group inside it",
+            ),
+            (id(&p, "A"), Some(b), "layer “B” is not a group"),
+        ] {
+            let err = h
+                .execute(&mut p, Box::new(MoveLayer::new(layer, parent, 0)))
+                .unwrap_err();
+            assert_eq!(err.to_string(), message);
+        }
+        assert!(matches!(
+            h.execute(&mut p, Box::new(MoveLayer::new(LayerId::new(), None, 0))),
+            Err(CommandError::LayerNotFound(_))
+        ));
+        assert!(matches!(
+            h.execute(&mut p, Box::new(MoveLayer::new(b, Some(LayerId::new()), 0))),
+            Err(CommandError::LayerNotFound(_))
+        ));
+        assert_eq!(tree(&p), NESTED);
+        assert!(!h.can_undo(), "failed moves are not recorded");
+    }
+
+    #[test]
+    fn group_layers_at_the_first_in_drawing_order() {
+        let mut p = nested();
+        let (a, b, c, d, e, g) = (
+            id(&p, "A"),
+            id(&p, "B"),
+            id(&p, "C"),
+            id(&p, "D"),
+            id(&p, "E"),
+            id(&p, "G"),
+        );
+        let cases = [
+            (vec![d, b], "A G(N(B D) H(C)) E"),
+            (vec![e, a], "N(A E) G(B H(C D))"),
+            (vec![c], "A G(B H(N(C) D)) E"),
+            // C is in G, so it goes along with it.
+            (vec![e, c, g, c], "A N(G(B H(C D)) E)"),
+            (vec![a, d], "N(A D) G(B H(C)) E"),
+        ];
+        for (ids, expected) in cases {
+            let cmd = GroupLayers::new(ids, "N");
+            let group = cmd.group_id;
+            round_trip(&mut p, Box::new(cmd), expected);
+            assert!(p.layer(group).is_none());
+        }
+
+        let mut h = History::new();
+        let cmd = GroupLayers::new(vec![b, d], "N");
+        let group = cmd.group_id;
+        h.execute(&mut p, Box::new(cmd)).unwrap();
+        assert_eq!(p.layer(group).unwrap().name, "N");
+        h.undo(&mut p).unwrap();
+        h.redo(&mut p).unwrap();
+        assert_eq!(p.locate(group), Some((Some(g), 0)), "redo keeps the id");
+
+        let err = h
+            .execute(&mut p, Box::new(GroupLayers::new(Vec::new(), "N")))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "no layers to group");
+        assert!(matches!(
+            h.execute(
+                &mut p,
+                Box::new(GroupLayers::new(vec![a, LayerId::new()], "N"))
+            ),
+            Err(CommandError::LayerNotFound(_))
+        ));
+        assert_eq!(h.undo_label(), Some("Group layers"));
+    }
+
+    #[test]
+    fn ungroup_layers_in_place() {
+        let mut p = nested();
+        let (b, g, h) = (id(&p, "B"), id(&p, "G"), id(&p, "H"));
+        round_trip(&mut p, Box::new(UngroupLayers::new(h)), "A G(B C D) E");
+        round_trip(&mut p, Box::new(UngroupLayers::new(g)), "A B H(C D) E");
+        let empty = Layer::group("Empty", Vec::new());
+        let empty_id = empty.id;
+        p.layers.insert(1, empty);
+        round_trip(&mut p, Box::new(UngroupLayers::new(empty_id)), NESTED);
+
+        let mut history = History::new();
+        let err = history
+            .execute(&mut p, Box::new(UngroupLayers::new(b)))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "layer “B” is not a group");
+        assert!(!history.can_undo());
+    }
+
+    #[test]
+    fn remove_nested_layer_restores_position() {
+        let mut p = nested();
+        let (c, h) = (id(&p, "C"), id(&p, "H"));
+        round_trip(&mut p, Box::new(RemoveLayer::new(c)), "A G(B H(D)) E");
+        round_trip(&mut p, Box::new(RemoveLayer::new(h)), "A G(B) E");
+    }
+
+    #[test]
+    fn layer_properties_undo_redo() {
+        let mut p = nested();
+        let mut h = History::new();
+        let c = id(&p, "C");
+        let before = p.clone();
+        h.execute(&mut p, Box::new(SetLayerOpacity::new(c, 0.25)))
+            .unwrap();
+        h.execute(&mut p, Box::new(SetLayerBlend::new(c, BlendMode::Multiply)))
+            .unwrap();
+        h.execute(&mut p, Box::new(SetLayerLocked::new(c, true)))
+            .unwrap();
+        h.execute(
+            &mut p,
+            Box::new(SetLayerScaleRange::new(c, Some(1e6), Some(5e7))),
+        )
+        .unwrap();
+        let after = p.clone();
+        let layer = p.layer(c).unwrap();
+        assert_eq!(layer.opacity, 0.25);
+        assert_eq!(layer.blend, BlendMode::Multiply);
+        assert!(layer.locked);
+        assert_eq!((layer.min_scale, layer.max_scale), (Some(1e6), Some(5e7)));
+
+        let labels: Vec<_> = (0..4).map(|_| h.undo(&mut p).unwrap().unwrap()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Change scale range",
+                "Lock layer",
+                "Change blend mode",
+                "Change opacity"
+            ]
+        );
+        assert_eq!(p, before);
+        for _ in 0..4 {
+            h.redo(&mut p).unwrap();
+        }
+        assert_eq!(p, after);
+        assert_eq!(SetLayerLocked::new(c, false).label(), "Unlock layer");
+        assert!(matches!(
+            h.execute(&mut p, Box::new(SetLayerOpacity::new(LayerId::new(), 0.5))),
+            Err(CommandError::LayerNotFound(_))
+        ));
+    }
+
+    /// The issue's acceptance case at the model level: 20 layers reordered,
+    /// grouped, nested and ungrouped by a long deterministic sequence of
+    /// commands; undoing every step walks back through the same trees, and
+    /// redoing them all arrives at the same final tree, ids included.
+    #[test]
+    fn twenty_layer_reorder_round_trip() {
+        let mut p = Project::new("t");
+        p.layers = (0..20).map(|i| layer(&format!("L{i}"))).collect();
+        let mut h = History::new();
+        let mut states = vec![p.clone()];
+        // A small LCG, so the sequence is the same on every run.
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = |n: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) as usize) % n.max(1)
+        };
+        let all_ids = |p: &Project| {
+            fn walk(layers: &[Layer], out: &mut Vec<LayerId>) {
+                for l in layers {
+                    out.push(l.id);
+                    if let Some(c) = l.children() {
+                        walk(c, out);
+                    }
+                }
+            }
+            let mut out = Vec::new();
+            walk(&p.layers, &mut out);
+            out
+        };
+        let mut groups = 0;
+        let mut refused = 0;
+        for step in 0..200 {
+            let ids = all_ids(&p);
+            let target = ids[next(ids.len())];
+            let cmd: Box<dyn Command> = match step % 10 {
+                0 | 5 => {
+                    let others = [target, ids[next(ids.len())], ids[next(ids.len())]];
+                    groups += 1;
+                    Box::new(GroupLayers::new(others.to_vec(), format!("G{groups}")))
+                }
+                7 => Box::new(UngroupLayers::new(target)),
+                _ => {
+                    let group_ids: Vec<LayerId> = ids
+                        .iter()
+                        .copied()
+                        .filter(|i| p.layer(*i).unwrap().is_group())
+                        .collect();
+                    let parent = match next(group_ids.len() + 1) {
+                        0 => None,
+                        i => Some(group_ids[i - 1]),
+                    };
+                    let len = p.children_of(parent).map_or(0, Vec::len);
+                    Box::new(MoveLayer::new(target, parent, next(len + 1)))
+                }
+            };
+            match h.execute(&mut p, cmd) {
+                Ok(()) => states.push(p.clone()),
+                Err(_) => refused += 1,
+            }
+        }
+        let leaves = |p: &Project| {
+            all_ids(p)
+                .into_iter()
+                .filter(|i| !p.layer(*i).unwrap().is_group())
+                .count()
+        };
+        assert_eq!(leaves(&p), 20, "no layer lost or duplicated");
+        assert!(states.len() > 150, "{} steps applied", states.len() - 1);
+        assert!(refused > 0, "some moves into a group's own subtree");
+        assert!(
+            p.layers
+                .iter()
+                .any(|l| l.children().is_some_and(|c| c.iter().any(Layer::is_group))),
+            "the sequence nests groups: {}",
+            tree(&p)
+        );
+
+        let last = states.pop().unwrap();
+        while let Some(expected) = states.pop() {
+            h.undo(&mut p).unwrap();
+            assert_eq!(p, expected);
+        }
+        assert!(!h.can_undo());
+        while h.can_redo() {
+            h.redo(&mut p).unwrap();
+        }
+        assert_eq!(p, last);
     }
 }

@@ -1,29 +1,42 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import AppKit
 import CartoEngine
 import SwiftUI
+import UniformTypeIdentifiers
 
+/// The layer tree in the sidebar: groups disclose their children; rows drag
+/// onto other rows to reorder (upper or lower edge: before or after the row)
+/// or into a group (the middle of a group row); the context menu groups,
+/// ungroups, renames inline (also on double-click), locks and sets opacity
+/// and blend mode. Every edit is one engine call, mirrored into the undo
+/// manager, after which the document refreshes `state` and the canvas
+/// redraws from its revision.
 struct LayerListView: View {
     @Bindable var state: DocumentState
     let document: MapDocument
 
+    /// The layer whose name is being edited in place.
+    @State private var renamingID: String?
+
     var body: some View {
-        List(state.layers, id: \.id, selection: $state.selectedLayerID) { layer in
-            HStack(spacing: 8) {
-                Button {
-                    toggle(layer)
-                } label: {
-                    Image(systemName: layer.visible ? "eye" : "eye.slash")
-                        .foregroundStyle(layer.visible ? .primary : .tertiary)
-                }
-                .buttonStyle(.plain)
-                Text(layer.name)
-                    .foregroundStyle(layer.visible ? .primary : .secondary)
-                Spacer()
-                Text(layer.kind)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+        let nodes = LayerNode.tree(state.layers)
+        List(nodes, children: \.children, selection: $state.selectedLayerIDs) { node in
+            LayerRow(
+                node: node,
+                isRenaming: renamingID == node.id,
+                toggleVisibility: { toggle(node.layer) },
+                commitRename: { commitRename(node, $0) },
+                drop: { [document] id, placement in
+                    document.dropLayer(id, on: node.id, placement: placement)
+                })
+        }
+        .contextMenu(forSelectionType: String.self) { ids in
+            menu(for: ids)
+        } primaryAction: { ids in
+            // Double-click renames.
+            if ids.count == 1, let id = ids.first, !state.isLocked(id) {
+                renamingID = id
             }
-            .padding(.leading, CGFloat(layer.depth) * 12)
         }
         .overlay {
             if state.layers.isEmpty {
@@ -35,6 +48,85 @@ struct LayerListView: View {
         .navigationTitle("Layers")
     }
 
+    // MARK: - Context menu
+
+    /// The menu for the right-clicked row, or for the selection when the
+    /// click was on a selected row.
+    @ViewBuilder
+    private func menu(for ids: Set<String>) -> some View {
+        // In drawing order, which grouping keeps.
+        let targets = state.layers.filter { ids.contains($0.id) }
+        let anyLocked = targets.contains { state.isLocked($0.id) }
+        if targets.count == 1, let layer = targets.first {
+            Button("Rename") { renamingID = layer.id }
+                .disabled(anyLocked)
+        }
+        if !targets.isEmpty {
+            Button(targets.count > 1 ? "Group \(targets.count) Layers" : "Group") { group(targets) }
+                .disabled(anyLocked)
+        }
+        if targets.count == 1, let layer = targets.first, layer.kind == "group" {
+            Button("Ungroup") {
+                document.performEngineEdit("Ungroup Layers") { engine in
+                    try engine.ungroupLayer(id: layer.id)
+                    return true
+                }
+            }
+            .disabled(anyLocked)
+        }
+        if !targets.isEmpty {
+            Divider()
+            let lock = !targets.allSatisfy(\.locked)
+            Button(lock ? "Lock" : "Unlock") {
+                for layer in targets where layer.locked != lock {
+                    document.performEngineEdit(lock ? "Lock Layer" : "Unlock Layer") { engine in
+                        try engine.setLayerLocked(id: layer.id, locked: lock)
+                    }
+                }
+            }
+        }
+        if targets.count == 1, let layer = targets.first {
+            Menu("Opacity") {
+                Picker("Opacity", selection: opacityBinding(layer)) {
+                    ForEach([100, 75, 50, 25], id: \.self) { percent in
+                        Text("\(percent) %").tag(Float(percent) / 100)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            .disabled(anyLocked)
+            Menu("Blend Mode") {
+                Picker("Blend Mode", selection: blendBinding(layer)) {
+                    ForEach(BlendModes.all, id: \.self) { name in
+                        Text(BlendModes.title(name)).tag(name)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            .disabled(anyLocked)
+        }
+    }
+
+    private func opacityBinding(_ layer: LayerSummary) -> Binding<Float> {
+        Binding(get: { layer.opacity }, set: { opacity in
+            document.performEngineEdit("Change Opacity") { engine in
+                try engine.setLayerOpacity(id: layer.id, opacity: opacity)
+            }
+        })
+    }
+
+    private func blendBinding(_ layer: LayerSummary) -> Binding<String> {
+        Binding(get: { layer.blend }, set: { blend in
+            document.performEngineEdit("Change Blend Mode") { engine in
+                try engine.setLayerBlend(id: layer.id, blend: blend)
+            }
+        })
+    }
+
+    // MARK: - Edits
+
     private func toggle(_ layer: LayerSummary) {
         do {
             try document.engine.setLayerVisibility(id: layer.id, visible: !layer.visible)
@@ -42,6 +134,257 @@ struct LayerListView: View {
             document.changed()
         } catch {
             document.presentError(error)
+        }
+    }
+
+    /// Group `layers` (in drawing order) and start renaming the new group.
+    private func group(_ layers: [LayerSummary]) {
+        var created: LayerSummary?
+        document.performEngineEdit("Group Layers") { engine in
+            created = try engine.groupLayers(ids: layers.map(\.id), name: "Group")
+            return true
+        }
+        if let created {
+            state.selectedLayerIDs = [created.id]
+            renamingID = created.id
+        }
+    }
+
+    /// End an inline rename: `name` is the edited text, `nil` to cancel.
+    /// Runs once per rename (Return, Escape or the field losing focus).
+    private func commitRename(_ node: LayerNode, _ name: String?) {
+        guard renamingID == node.id else { return }
+        renamingID = nil
+        guard let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        document.performEngineEdit("Rename Layer") { engine in
+            try engine.renameLayer(id: node.id, name: name)
+        }
+    }
+}
+
+/// One row of the sidebar tree, built from the engine's flat layer list.
+struct LayerNode: Identifiable, Sendable {
+    let layer: LayerSummary
+    /// A group's children (empty for an empty group); `nil` for other
+    /// layers, so they show no disclosure triangle.
+    let children: [LayerNode]?
+    /// A group this layer is in is locked, which locks the layer too.
+    let inLockedGroup: Bool
+
+    var id: String { layer.id }
+    var isGroup: Bool { layer.kind == "group" }
+    /// The engine refuses edits other than visibility and unlocking.
+    var isLocked: Bool { layer.locked || inLockedGroup }
+
+    /// The tree of `layers`, which the engine lists depth first with each
+    /// layer's `parentId`, siblings in drawing order.
+    static func tree(_ layers: [LayerSummary]) -> [LayerNode] {
+        var children: [String?: [LayerSummary]] = [:]
+        for layer in layers {
+            children[layer.parentId, default: []].append(layer)
+        }
+        func build(_ parent: String?, locked: Bool) -> [LayerNode] {
+            (children[parent] ?? []).map { layer in
+                LayerNode(
+                    layer: layer,
+                    children: layer.kind == "group" ? build(layer.id, locked: locked || layer.locked) : nil,
+                    inLockedGroup: locked)
+            }
+        }
+        return build(nil, locked: false)
+    }
+}
+
+/// Where a dragged layer goes relative to the row it is dropped on.
+enum DropPlacement: Sendable {
+    case before, into, after
+}
+
+private struct LayerRow: View {
+    let node: LayerNode
+    let isRenaming: Bool
+    let toggleVisibility: () -> Void
+    /// The edited name, or `nil` when the rename was cancelled.
+    let commitRename: (String?) -> Void
+    /// Move the layer with this id to where it was dropped on this row.
+    let drop: @MainActor @Sendable (String, DropPlacement) -> Void
+
+    @State private var rowHeight: CGFloat = 22
+    @State private var dropPlacement: DropPlacement?
+    @State private var draft = ""
+    @FocusState private var nameFocused: Bool
+
+    private var layer: LayerSummary { node.layer }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: toggleVisibility) {
+                Image(systemName: layer.visible ? "eye" : "eye.slash")
+                    .foregroundStyle(layer.visible ? .primary : .tertiary)
+            }
+            .buttonStyle(.plain)
+            .help(layer.visible ? "Hide" : "Show")
+            if isRenaming {
+                TextField("Name", text: $draft)
+                    .focused($nameFocused)
+                    .onSubmit { commitRename(draft) }
+                    .onExitCommand { commitRename(nil) }
+                    .onAppear {
+                        draft = layer.name
+                        // A turn later, once the row (and a closing context
+                        // menu) has settled, or the focus does not stick.
+                        Task { nameFocused = true }
+                    }
+                    .onChange(of: nameFocused) { _, focused in
+                        if !focused { commitRename(draft) }
+                    }
+            } else {
+                Text(layer.name)
+                    .lineLimit(1)
+                    .foregroundStyle(layer.visible ? .primary : .secondary)
+            }
+            Spacer(minLength: 4)
+            badges
+        }
+        .contentShape(Rectangle())
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
+        .onDrag { NSItemProvider(object: layer.id as NSString) }
+        .onDrop(of: [.plainText], delegate: LayerDropDelegate(
+            isGroup: node.isGroup, rowHeight: rowHeight, placement: $dropPlacement, drop: drop))
+        .overlay { dropIndicator }
+    }
+
+    /// Opacity, blend mode, scale range and lock, where not the defaults.
+    @ViewBuilder
+    private var badges: some View {
+        if layer.opacity < 1 {
+            Text("\(Int((layer.opacity * 100).rounded())) %")
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        if layer.blend != "normal" {
+            Image(systemName: "circle.lefthalf.filled")
+                .foregroundStyle(.secondary)
+                .help("Blend mode: \(BlendModes.title(layer.blend))")
+        }
+        if layer.minScale != nil || layer.maxScale != nil {
+            Image(systemName: "plusminus.magnifyingglass")
+                .foregroundStyle(.secondary)
+                .help("Drawn only within a scale range")
+        }
+        if node.isLocked {
+            Image(systemName: "lock.fill")
+                .foregroundStyle(layer.locked ? .secondary : .tertiary)
+                .help(layer.locked ? "Locked" : "In a locked group")
+        }
+        Text(layer.kind)
+            .font(.caption)
+            .foregroundStyle(.tertiary)
+    }
+
+    @ViewBuilder
+    private var dropIndicator: some View {
+        switch dropPlacement {
+        case .before:
+            VStack { Rectangle().fill(.tint).frame(height: 2); Spacer() }
+                .allowsHitTesting(false)
+        case .after:
+            VStack { Spacer(); Rectangle().fill(.tint).frame(height: 2) }
+                .allowsHitTesting(false)
+        case .into:
+            RoundedRectangle(cornerRadius: 4).stroke(.tint, lineWidth: 2)
+                .allowsHitTesting(false)
+        case nil:
+            EmptyView()
+        }
+    }
+}
+
+/// Tracks where over a row a layer is dragged, for the indicator, and on
+/// drop reads the dragged layer's id from the drag and hands it on. Text
+/// from elsewhere is ignored: `MapDocument.dropLayer` only moves ids of
+/// layers in the document.
+private struct LayerDropDelegate: DropDelegate {
+    let isGroup: Bool
+    let rowHeight: CGFloat
+    @Binding var placement: DropPlacement?
+    let drop: @MainActor @Sendable (String, DropPlacement) -> Void
+
+    /// Upper or lower edge: before or after the row; the middle of a group
+    /// row: into the group.
+    private func placement(at location: CGPoint) -> DropPlacement {
+        let y = location.y / max(rowHeight, 1)
+        if isGroup {
+            return y < 0.25 ? .before : (y > 0.75 ? .after : .into)
+        }
+        return y < 0.5 ? .before : .after
+    }
+
+    func validateDrop(info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: [.plainText])
+    }
+
+    func dropEntered(info: DropInfo) {
+        placement = placement(at: info.location)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        placement = placement(at: info.location)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        placement = nil
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let dropped = placement(at: info.location)
+        placement = nil
+        guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
+        let drop = self.drop
+        _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let id = (object as? NSString).map(String.init) else { return }
+            Task { @MainActor in drop(id, dropped) }
+        }
+        return true
+    }
+}
+
+extension MapDocument {
+    /// Move the layer `id` to where it was dropped on the row of `targetID`,
+    /// as one undo step. Ignores ids that are not layers of this document and
+    /// drops onto the layer itself or into it; the engine refuses locked
+    /// layers and destinations, with a message.
+    func dropLayer(_ id: String, on targetID: String, placement: DropPlacement) {
+        let layers = state.layers
+        guard let dragged = layers.first(where: { $0.id == id }),
+              let target = layers.first(where: { $0.id == targetID })
+        else { return }
+        // Not onto the layer itself, nor anywhere inside it.
+        var ancestor: String? = target.id
+        while let current = ancestor {
+            if current == id { return }
+            ancestor = layers.first(where: { $0.id == current })?.parentId
+        }
+        let parent: String?
+        var index: Int
+        switch placement {
+        case .into:
+            parent = target.id
+            // The end, drawn last; the engine clamps.
+            index = layers.count(where: { $0.parentId == target.id })
+        case .before, .after:
+            parent = target.parentId
+            let siblings = layers.filter { $0.parentId == parent }.map(\.id)
+            index = (siblings.firstIndex(of: target.id) ?? 0) + (placement == .after ? 1 : 0)
+            // The engine's index counts the new siblings without the layer.
+            if dragged.parentId == parent, let from = siblings.firstIndex(of: id), from < index {
+                index -= 1
+            }
+        }
+        performEngineEdit("Move Layer") { engine in
+            try engine.moveLayer(id: id, parentId: parent, index: UInt32(max(index, 0)))
         }
     }
 }
