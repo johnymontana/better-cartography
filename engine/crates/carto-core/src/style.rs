@@ -140,6 +140,11 @@ pub struct VectorStyle {
     /// casing drawn later cuts across a fill drawn earlier.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub symbol_levels: bool,
+    /// The layer's symbols block other layers' labels: no label is placed
+    /// over its strokes (lines and polygon outlines). Markers block labels
+    /// whatever this says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub obstacle: bool,
 }
 
 impl VectorStyle {
@@ -234,6 +239,7 @@ impl VectorStyle {
                             check_stroke(name, s)?;
                         }
                     }
+                    SymbolLayer::Label(l) => l.validate(name)?,
                 }
             }
         }
@@ -442,6 +448,10 @@ pub enum SymbolLayer {
     Fill(FillSymbol),
     Stroke(StrokeSymbol),
     Marker(MarkerSymbol),
+    /// Text for each feature, placed by the label engine in one pass over
+    /// all layers after their symbols are drawn, wherever this layer sits
+    /// in the stack.
+    Label(LabelSymbol),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -485,6 +495,216 @@ pub enum MarkerShape {
     Circle,
     Square,
     Triangle,
+}
+
+/// Text for each feature (PLAN §3.3). Labels are not drawn with the rest
+/// of the symbol: every label of every layer goes through one placement
+/// pass after the layers are drawn, which keeps them from overlapping each
+/// other and the map's markers, and drops those that do not fit. Sizes and
+/// distances are in points.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LabelSymbol {
+    /// The text: a constant, or SQL such as `NAME` or
+    /// `NAME || ' ' || round(POP_MAX / 1e6, 1) || ' M'`. A feature whose text
+    /// is `NULL` or blank gets no label.
+    pub text: Expr<String>,
+    /// Font size in points.
+    #[serde(default = "LabelSymbol::default_size")]
+    pub size: Expr<f64>,
+    #[serde(default = "LabelSymbol::default_color")]
+    pub color: Expr<Color>,
+    #[serde(default, skip_serializing_if = "LabelFont::is_default")]
+    pub font: LabelFont,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub halo: Option<LabelHalo>,
+    /// Where labels go. `None` follows the geometry: next to points, along
+    /// lines, inside polygons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
+    /// Labels with a higher priority are placed first, across all layers;
+    /// e.g. `POP_MAX` so that larger cities win. Ties go to the layer drawn
+    /// first, then to the feature read first.
+    #[serde(default = "LabelSymbol::default_priority")]
+    pub priority: Expr<f64>,
+}
+
+impl LabelSymbol {
+    fn default_size() -> Expr<f64> {
+        Expr::Constant(10.0)
+    }
+
+    fn default_color() -> Expr<Color> {
+        Expr::Constant(Color::BLACK)
+    }
+
+    fn default_priority() -> Expr<f64> {
+        Expr::Constant(0.0)
+    }
+
+    /// A label of `text` with the defaults: 10 pt black text in the system
+    /// font, no halo, placed by geometry, priority 0.
+    pub fn new(text: Expr<String>) -> Self {
+        LabelSymbol {
+            text,
+            size: Self::default_size(),
+            color: Self::default_color(),
+            font: LabelFont::default(),
+            halo: None,
+            placement: None,
+            priority: Self::default_priority(),
+        }
+    }
+
+    fn validate(&self, rule: &str) -> Result<(), StyleError> {
+        check_sql(rule, "label text", &self.text)?;
+        check_length(rule, "label size", &self.size)?;
+        check_sql(rule, "label color", &self.color)?;
+        check_sql(rule, "label priority", &self.priority)?;
+        if let Some(p) = self.priority.constant()
+            && !p.is_finite()
+        {
+            return Err(StyleError::invalid(
+                rule,
+                format!("label priority must be a number, got {p}"),
+            ));
+        }
+        if !(1..=1000).contains(&self.font.weight) {
+            return Err(StyleError::invalid(
+                rule,
+                format!("font weight must be 1 to 1000, got {}", self.font.weight),
+            ));
+        }
+        if self
+            .font
+            .family
+            .as_deref()
+            .is_some_and(|f| f.trim().is_empty())
+        {
+            return Err(StyleError::invalid(rule, "font family is empty"));
+        }
+        let distance = |what: &str, v: f64| {
+            if v.is_finite() && v >= 0.0 {
+                Ok(())
+            } else {
+                Err(StyleError::invalid(
+                    rule,
+                    format!("{what} must be a non-negative number, got {v}"),
+                ))
+            }
+        };
+        if let Some(halo) = &self.halo {
+            distance("halo width", halo.width)?;
+        }
+        match self.placement {
+            Some(Placement::Point { offset, leader }) => {
+                distance("label offset", offset)?;
+                if let Some(leader) = leader {
+                    distance("leader length", leader)?;
+                }
+            }
+            Some(Placement::Line {
+                repeat: Some(repeat),
+                ..
+            }) => distance("label repeat", repeat)?,
+            Some(Placement::Line { repeat: None, .. } | Placement::Polygon { .. }) | None => {}
+        }
+        Ok(())
+    }
+}
+
+/// The typeface of a label: any installed family, variable fonts included.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LabelFont {
+    /// Family name as the system knows it ("Helvetica", "Avenir Next");
+    /// `None`, or a family that is not installed, uses the system font.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    /// CSS weight, 1–1000: 400 regular, 700 bold.
+    pub weight: u16,
+    pub italic: bool,
+}
+
+impl Default for LabelFont {
+    fn default() -> Self {
+        LabelFont {
+            family: None,
+            weight: 400,
+            italic: false,
+        }
+    }
+}
+
+impl LabelFont {
+    fn is_default(&self) -> bool {
+        *self == LabelFont::default()
+    }
+}
+
+/// An outline around the glyphs that lifts them off the map.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LabelHalo {
+    pub color: Color,
+    /// How far it reaches beyond the glyphs, in points.
+    #[serde(default = "LabelHalo::default_width")]
+    pub width: f64,
+}
+
+impl LabelHalo {
+    fn default_width() -> f64 {
+        1.0
+    }
+}
+
+/// Where a label goes relative to its feature. Lines and polygons given
+/// point placement are labelled around their middle (a line's midpoint, a
+/// polygon's pole of inaccessibility); points given line or polygon
+/// placement get point labels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Placement {
+    /// In one of eight positions around the point, in order of preference:
+    /// north-east, north-west, south-east, south-west, east, west, north,
+    /// south.
+    Point {
+        /// Gap in points between the marker (or the point, without one) and
+        /// the text.
+        #[serde(default = "Placement::default_offset")]
+        offset: f64,
+        /// Leader length in points: when no position next to the point is
+        /// free, the label may sit this much farther out, joined to the
+        /// point by a thin line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leader: Option<f64>,
+    },
+    /// Along the line, curved with it, avoiding sharp bends.
+    Line {
+        /// Distance between repeated labels in points; `None` labels each
+        /// line once, near its middle.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repeat: Option<f64>,
+        /// Keep text reading left to right whichever way the line runs.
+        #[serde(default = "Placement::default_upright")]
+        upright: bool,
+    },
+    /// Inside the polygon, centred on its pole of inaccessibility (the
+    /// interior point farthest from the edges), in its largest part.
+    Polygon {
+        /// Run the text along the polygon's longest chord through that
+        /// point, up to 60° from horizontal, when it fits there.
+        #[serde(default)]
+        follow_shape: bool,
+    },
+}
+
+impl Placement {
+    fn default_offset() -> f64 {
+        2.0
+    }
+
+    fn default_upright() -> bool {
+        true
+    }
 }
 
 #[cfg(test)]
@@ -744,6 +964,148 @@ mod tests {
                 stroke: Some(Color::WHITE),
                 stroke_width: Some(1.0),
             })
+        );
+    }
+
+    /// A marker and a label for populated places, with everything a label
+    /// can say.
+    const PLACES_LABEL: &str = r##"{"rules": [{"name": "places", "symbol": {"layers": [
+        {"type": "marker", "shape": "circle", "size": 4, "fill": "#333333"},
+        {"type": "label", "text": {"sql": "NAME"}, "size": 11, "color": "#222222",
+         "font": {"family": "Helvetica", "weight": 600},
+         "halo": {"color": "#ffffff", "width": 1.5},
+         "placement": {"type": "point", "offset": 3, "leader": 12},
+         "priority": {"sql": "POP_MAX"}}]}}]}"##;
+
+    #[test]
+    fn label_layers_parse_validate_and_round_trip() {
+        let style = VectorStyle::from_json(PLACES_LABEL).unwrap();
+        let SymbolLayer::Label(label) = &style.rules[0].symbol.layers[1] else {
+            panic!("a label layer");
+        };
+        assert_eq!(label.text.sql(), Some("NAME"));
+        assert_eq!(label.size, Expr::Constant(11.0));
+        assert_eq!(label.color, Expr::Constant(Color::rgb(0x22, 0x22, 0x22)));
+        assert_eq!(
+            label.font,
+            LabelFont {
+                family: Some("Helvetica".into()),
+                weight: 600,
+                italic: false
+            }
+        );
+        assert_eq!(
+            label.halo,
+            Some(LabelHalo {
+                color: Color::WHITE,
+                width: 1.5
+            })
+        );
+        assert_eq!(
+            label.placement,
+            Some(Placement::Point {
+                offset: 3.0,
+                leader: Some(12.0)
+            })
+        );
+        assert_eq!(label.priority.sql(), Some("POP_MAX"));
+        assert!(!style.obstacle);
+        assert_eq!(
+            VectorStyle::from_json(&style.to_json().unwrap()).unwrap(),
+            style
+        );
+        // The simple style is the marker's; the label is not part of it.
+        let simple = style.simple_style().unwrap();
+        assert_eq!(simple.fill, Some(Color::rgb(0x33, 0x33, 0x33)));
+    }
+
+    #[test]
+    fn label_defaults_are_left_out_of_the_json() {
+        let style = VectorStyle::from_json(
+            r#"{"rules": [{"name": "r", "symbol": {"layers": [
+                {"type": "label", "text": "Atlantic Ocean"}]}}], "obstacle": true}"#,
+        )
+        .unwrap();
+        assert!(style.obstacle);
+        let SymbolLayer::Label(label) = &style.rules[0].symbol.layers[0] else {
+            panic!("a label layer");
+        };
+        assert_eq!(
+            *label,
+            LabelSymbol::new(Expr::Constant("Atlantic Ocean".into()))
+        );
+        let json: serde_json::Value = serde_json::from_str(&style.to_json().unwrap()).unwrap();
+        assert_eq!(
+            json["rules"][0]["symbol"]["layers"][0],
+            serde_json::json!({"type": "label", "text": "Atlantic Ocean", "size": 10.0,
+                "color": "#000000", "priority": 0.0})
+        );
+        assert_eq!(json["obstacle"], true);
+        // Placement variants and their defaults.
+        let line: Placement = serde_json::from_str(r#"{"type": "line"}"#).unwrap();
+        assert_eq!(
+            line,
+            Placement::Line {
+                repeat: None,
+                upright: true
+            }
+        );
+        let polygon: Placement = serde_json::from_str(r#"{"type": "polygon"}"#).unwrap();
+        assert_eq!(
+            polygon,
+            Placement::Polygon {
+                follow_shape: false
+            }
+        );
+        // A style without the flag serializes as before.
+        let plain = VectorStyle::default_polygon().to_json().unwrap();
+        assert!(!plain.contains("obstacle"), "{plain}");
+    }
+
+    #[test]
+    fn invalid_labels_are_rejected() {
+        let bad = |layer: &str| {
+            let json =
+                format!(r#"{{"rules": [{{"name": "r", "symbol": {{"layers": [{layer}]}}}}]}}"#);
+            VectorStyle::from_json(&json).unwrap_err().to_string()
+        };
+        assert!(bad(r#"{"type": "label"}"#).starts_with("invalid style JSON"));
+        for (layer, message) in [
+            (r#"{"type": "label", "text": {"sql": " "}}"#, "label text"),
+            (
+                r#"{"type": "label", "text": "x", "size": -1}"#,
+                "label size",
+            ),
+            (
+                r#"{"type": "label", "text": "x", "font": {"weight": 0}}"#,
+                "font weight",
+            ),
+            (
+                r#"{"type": "label", "text": "x", "font": {"family": ""}}"#,
+                "font family",
+            ),
+            (
+                r##"{"type": "label", "text": "x", "halo": {"color": "#fff", "width": -2}}"##,
+                "halo width",
+            ),
+            (
+                r#"{"type": "label", "text": "x", "placement": {"type": "point", "offset": -1}}"#,
+                "label offset",
+            ),
+            (
+                r#"{"type": "label", "text": "x", "placement": {"type": "line", "repeat": -5}}"#,
+                "label repeat",
+            ),
+        ] {
+            let error = bad(layer);
+            assert!(
+                error.starts_with("invalid style: rule “r”: ") && error.contains(message),
+                "{layer}: {error}"
+            );
+        }
+        assert!(
+            bad(r#"{"type": "label", "text": "x", "placement": {"type": "spiral"}}"#)
+                .starts_with("invalid style JSON")
         );
     }
 }

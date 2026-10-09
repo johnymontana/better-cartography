@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 carto-core = { workspace = true }
 carto-data = { workspace = true }
+carto-labels = { workspace = true }
 geo-types = "0.7"
 geojson = "0.24"
 serde_json = { workspace = true }

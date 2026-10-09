@@ -2181,4 +2181,393 @@ mod tests {
         assert_eq!(listed_tree(&s), end);
         assert_eq!(scene_tree(&s), end);
     }
+
+    // Labels (#20)
+
+    use carto_core::display_list::TextItem;
+
+    /// A style JSON: the layer's default symbol plus a label layer.
+    fn with_label(base: VectorStyle, label: serde_json::Value) -> String {
+        let mut style = serde_json::to_value(base).unwrap();
+        style["rules"][0]["symbol"]["layers"]
+            .as_array_mut()
+            .unwrap()
+            .push(label);
+        style.to_string()
+    }
+
+    /// The placed labels of a `width`×`height` scene of the session's view,
+    /// with the markers' boxes, and the scene's warnings.
+    fn labels_of(
+        s: &Session,
+        width: u32,
+        height: u32,
+    ) -> (Vec<TextItem>, Vec<[f32; 4]>, Vec<String>) {
+        use carto_core::display_list::{Group, Item};
+        let vp = Viewport::fit(s.view_extent(), width, height);
+        let dl = build_scene(s.database().unwrap(), s.project(), &vp).unwrap();
+        let mut texts = Vec::new();
+        let mut markers = Vec::new();
+        fn walk(g: &Group, texts: &mut Vec<TextItem>, markers: &mut Vec<[f32; 4]>) {
+            for item in &g.items {
+                match item {
+                    Item::Group(g) => walk(g, texts, markers),
+                    Item::Text(t) => texts.push(t.clone()),
+                    // Markers are the only curved paths in these scenes.
+                    Item::Path(p)
+                        if p.path.commands.iter().any(|c| {
+                            matches!(c, carto_core::display_list::PathCmd::CubicTo(..))
+                        }) =>
+                    {
+                        markers.extend(p.path.bounds());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        walk(&dl.root, &mut texts, &mut markers);
+        (texts, markers, dl.warnings)
+    }
+
+    /// Whether two convex quads share interior (separating axis test).
+    fn quads_overlap(a: &[[f32; 2]; 4], b: &[[f32; 2]; 4]) -> bool {
+        for quad in [a, b] {
+            for i in 0..4 {
+                let (p, q) = (quad[i], quad[(i + 1) % 4]);
+                let axis = [p[1] - q[1], q[0] - p[0]];
+                let project = |r: &[[f32; 2]; 4]| {
+                    r.iter()
+                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
+                            let d = v[0] * axis[0] + v[1] * axis[1];
+                            (lo.min(d), hi.max(d))
+                        })
+                };
+                let ((a0, a1), (b0, b1)) = (project(a), project(b));
+                if a1 <= b0 || b1 <= a0 {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn quad_of(b: [f32; 4]) -> [[f32; 2]; 4] {
+        [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]
+    }
+
+    /// No glyph of one label overlaps a glyph of another or a marker, and
+    /// every glyph is in the view.
+    fn assert_no_overlaps(texts: &[TextItem], markers: &[[f32; 4]], width: u32, height: u32) {
+        let glyphs: Vec<Vec<[[f32; 2]; 4]>> = texts.iter().map(carto_render::text_quads).collect();
+        let bounds: Vec<[f32; 4]> = glyphs
+            .iter()
+            .map(|qs| {
+                qs.iter().flatten().fold(
+                    [
+                        f32::INFINITY,
+                        f32::INFINITY,
+                        f32::NEG_INFINITY,
+                        f32::NEG_INFINITY,
+                    ],
+                    |b, p| {
+                        [
+                            b[0].min(p[0]),
+                            b[1].min(p[1]),
+                            b[2].max(p[0]),
+                            b[3].max(p[1]),
+                        ]
+                    },
+                )
+            })
+            .collect();
+        let apart = |a: &[f32; 4], b: &[f32; 4]| {
+            a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1]
+        };
+        for (i, t) in texts.iter().enumerate() {
+            let b = bounds[i];
+            assert!(
+                b[0] >= -0.5
+                    && b[1] >= -0.5
+                    && b[2] <= width as f32 + 0.5
+                    && b[3] <= height as f32 + 0.5,
+                "“{}” leaves the view: {b:?}",
+                t.text
+            );
+            for (j, u) in texts.iter().enumerate().skip(i + 1) {
+                if apart(&b, &bounds[j]) {
+                    continue;
+                }
+                for qa in &glyphs[i] {
+                    for qb in &glyphs[j] {
+                        assert!(!quads_overlap(qa, qb), "“{}” overlaps “{}”", t.text, u.text);
+                    }
+                }
+            }
+            for m in markers.iter().filter(|m| !apart(&b, m)) {
+                for qa in &glyphs[i] {
+                    assert!(
+                        !quads_overlap(qa, &quad_of(*m)),
+                        "“{}” covers a marker at {m:?}",
+                        t.text
+                    );
+                }
+            }
+        }
+    }
+
+    /// A Web Mercator session with `layers` (name, GeoJSON) imported, their
+    /// ids, viewing 10° × 5° around the origin.
+    fn label_session(layers: &[(&str, &str)]) -> (Session, Vec<String>, tempfile::TempDir) {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = Session::new("labels");
+        let ids = layers
+            .iter()
+            .map(|(name, geojson)| {
+                let path = tmp.path().join(format!("{name}.geojson"));
+                std::fs::write(&path, geojson).unwrap();
+                s.import_vector(&path, None).unwrap().id
+            })
+            .collect();
+        let x = |deg: f64| deg * 20_037_508.342_789_244 / 180.0;
+        s.set_view_extent(Bbox::new(x(-5.0), x(-2.5), x(5.0), x(2.5)))
+            .unwrap();
+        (s, ids, tmp)
+    }
+
+    const DOT: &str = r#"{"type":"FeatureCollection","features":[
+      {"type":"Feature","properties":{"name":"Dot"},"geometry":{"type":"Point","coordinates":[0,0]}}]}"#;
+
+    /// A road 0.3° north of the dot: about 12 points above it at 40 points
+    /// per degree, through the label positions north of the dot.
+    const ROAD: &str = r#"{"type":"FeatureCollection","features":[
+      {"type":"Feature","properties":{"name":"Road"},"geometry":{"type":"LineString","coordinates":[[-5,0.3],[5,0.3]]}}]}"#;
+
+    /// Labels keep off markers always and off the strokes of layers flagged
+    /// as obstacles, but not off their own layer's.
+    #[test]
+    fn labels_avoid_obstacle_layers() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, ids, _tmp) = label_session(&[("dot", DOT), ("road", ROAD)]);
+        let label = serde_json::json!({"type": "label", "text": {"sql": "name"}, "size": 12});
+        s.set_style_json(
+            &ids[0],
+            &with_label(VectorStyle::default_point(), label.clone()),
+        )
+        .unwrap();
+        let (w, h) = (400, 200);
+        let dot_label = |s: &Session| {
+            let (texts, markers, warnings) = labels_of(s, w, h);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_no_overlaps(&texts, &markers, w, h);
+            texts
+                .into_iter()
+                .find(|t| t.text == "Dot")
+                .expect("labelled")
+        };
+        // The road is no obstacle: north-east, above the dot (y 100).
+        let free = dot_label(&s);
+        assert!(
+            free.origin[1] < 100.0 && free.origin[0] > 200.0,
+            "{:?}",
+            free.origin
+        );
+
+        // As an obstacle it pushes the label south-east, below the dot.
+        let mut road: serde_json::Value =
+            serde_json::to_value(VectorStyle::default_line()).unwrap();
+        road["obstacle"] = true.into();
+        s.set_style_json(&ids[1], &road.to_string()).unwrap();
+        let blocked = dot_label(&s);
+        assert!(
+            blocked.origin[1] > 100.0 && blocked.origin[0] > 200.0,
+            "{:?}",
+            blocked.origin
+        );
+
+        // The road's own label sits on the road all the same.
+        let on_road = serde_json::json!({"type": "label", "text": {"sql": "name"}, "size": 12,
+            "placement": {"type": "line"}});
+        let mut labelled: serde_json::Value =
+            serde_json::from_str(&with_label(VectorStyle::default_line(), on_road)).unwrap();
+        labelled["obstacle"] = true.into();
+        s.set_style_json(&ids[1], &labelled.to_string()).unwrap();
+        let (texts, _, warnings) = labels_of(&s, w, h);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(texts.iter().any(|t| t.text == "Road" && t.path.is_some()));
+    }
+
+    /// Labels belong to rules: a rule out of its scale range labels
+    /// nothing, and every label layer of a symbol labels the feature.
+    #[test]
+    fn labels_follow_their_rules() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, ids, _tmp) = label_session(&[("dot", DOT)]);
+        // The view is about 1 : 140 000 000 at 400 points across.
+        let style = serde_json::json!({"rules": [
+            {"name": "near", "max_scale": 1e6, "symbol": {"layers": [
+                {"type": "label", "text": "zoomed in"}]}},
+            {"name": "far", "symbol": {"layers": [
+                {"type": "marker", "shape": "circle", "size": 6, "fill": "#000000"},
+                {"type": "label", "text": {"sql": "name"}, "size": 12},
+                {"type": "label", "text": {"sql": "upper(name)"}, "size": 12}]}}]});
+        s.set_style_json(&ids[0], &style.to_string()).unwrap();
+        let (w, h) = (400, 200);
+        let (texts, markers, warnings) = labels_of(&s, w, h);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_no_overlaps(&texts, &markers, w, h);
+        let mut names: Vec<&str> = texts.iter().map(|t| t.text.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["DOT", "Dot"]);
+    }
+
+    /// Six places at one spot: the eight positions around it hold only some
+    /// of them; leader lines fit the rest farther out.
+    #[test]
+    fn crowded_points_get_leader_lines() {
+        if !spatial_available() {
+            return;
+        }
+        let features: Vec<String> = (0..6)
+            .map(|i| {
+                format!(
+                    r#"{{"type":"Feature","properties":{{"name":"Place {i}","pop":{i}}},
+                    "geometry":{{"type":"Point","coordinates":[0,0]}}}}"#
+                )
+            })
+            .collect();
+        let crowd = format!(
+            r#"{{"type":"FeatureCollection","features":[{}]}}"#,
+            features.join(",")
+        );
+        let (mut s, ids, _tmp) = label_session(&[("crowd", &crowd)]);
+        let style = |leader: Option<f64>| {
+            let mut placement = serde_json::json!({"type": "point"});
+            if let Some(l) = leader {
+                placement["leader"] = l.into();
+            }
+            with_label(
+                VectorStyle::default_point(),
+                serde_json::json!({"type": "label", "text": {"sql": "name"}, "size": 12,
+                    "priority": {"sql": "pop"}, "placement": placement}),
+            )
+        };
+        let (w, h) = (400, 200);
+        s.set_style_json(&ids[0], &style(None)).unwrap();
+        let (texts, markers, warnings) = labels_of(&s, w, h);
+        assert_no_overlaps(&texts, &markers, w, h);
+        assert!(texts.len() < 6, "{} placed without leaders", texts.len());
+        assert!(
+            texts.iter().any(|t| t.text == "Place 5"),
+            "the highest priority is placed"
+        );
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("found no room"), "{}", warnings[0]);
+
+        s.set_style_json(&ids[0], &style(Some(24.0))).unwrap();
+        let (texts, markers, warnings) = labels_of(&s, w, h);
+        assert_no_overlaps(&texts, &markers, w, h);
+        assert_eq!(texts.len(), 6, "all placed with leaders: {warnings:?}");
+        let vp = Viewport::fit(s.view_extent(), w, h);
+        let dl = build_scene(s.database().unwrap(), s.project(), &vp).unwrap();
+        let carto_core::display_list::Item::Group(labels) = dl.root.items.last().unwrap() else {
+            panic!("a labels group");
+        };
+        let leaders = labels
+            .items
+            .iter()
+            .filter(|i| matches!(i, carto_core::display_list::Item::Path(_)))
+            .count();
+        assert!(leaders >= 1, "some labels hang off leader lines");
+    }
+
+    /// The acceptance case of #20, when the fixtures are there (`make
+    /// fixtures`): Natural Earth countries, populated places and rivers
+    /// labelled without overlaps at world and continent scales.
+    #[test]
+    fn natural_earth_labels() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth");
+        let file = |name: &str| dir.join(format!("{name}.geojson"));
+        let names = [
+            "ne_110m_admin_0_countries",
+            "ne_110m_rivers_lake_centerlines",
+            "ne_110m_populated_places",
+        ];
+        if names.iter().any(|n| !file(n).exists()) || !spatial_available() {
+            eprintln!("skipped natural_earth_labels: run `make fixtures`");
+            return;
+        }
+        let mut s = Session::new("world");
+        let ids: Vec<String> = names
+            .iter()
+            .map(|n| s.import_vector(&file(n), None).unwrap().id)
+            .collect();
+        s.set_crs("EPSG:8857").unwrap();
+        let halo = serde_json::json!({"color": "#ffffff", "width": 1.25});
+        let countries = with_label(
+            VectorStyle::default_polygon(),
+            serde_json::json!({"type": "label", "text": {"sql": "NAME"}, "size": 10,
+                "color": "#37474f", "font": {"weight": 600}, "halo": halo,
+                "priority": {"sql": "POP_EST / 20"}}),
+        );
+        let rivers = with_label(
+            VectorStyle::default_line(),
+            serde_json::json!({"type": "label", "text": {"sql": "name"}, "size": 9,
+                "color": "#1565c0", "font": {"italic": true}, "halo": halo,
+                "placement": {"type": "line"}, "priority": 1e7}),
+        );
+        let places = with_label(
+            VectorStyle::default_point(),
+            serde_json::json!({"type": "label", "text": {"sql": "NAME"}, "size": 9,
+                "color": "#212121", "halo": halo, "priority": {"sql": "POP_MAX"}}),
+        );
+        for (id, style) in ids.iter().zip([countries, rivers, places]) {
+            s.set_style_json(id, &style).unwrap();
+        }
+
+        let (w, h) = (1200, 600);
+        let (texts, markers, warnings) = labels_of(&s, w, h);
+        assert_no_overlaps(&texts, &markers, w, h);
+        assert!(texts.len() >= 80, "{} labels at world scale", texts.len());
+        assert!(
+            texts.iter().any(|t| t.path.is_some()),
+            "rivers are labelled along their course"
+        );
+        for name in ["Brazil", "China", "Australia"] {
+            assert!(texts.iter().any(|t| t.text == name), "{name} is labelled");
+        }
+        // Not every label fits at world scale; the warning says how many.
+        assert!(
+            warnings.iter().all(|w| w.contains("found no room")),
+            "{warnings:?}"
+        );
+        assert!(s.render_png(w, h).is_ok());
+
+        // Europe: 12° W to 40° E, 34° N to 62° N in Equal Earth metres.
+        let row = s
+            .database()
+            .unwrap()
+            .query_json(
+                "SELECT ST_XMin(b) AS x0, ST_YMin(b) AS y0, ST_XMax(b) AS x1, ST_YMax(b) AS y1 \
+                 FROM (SELECT ST_Transform(ST_MakeEnvelope(-12, 34, 40, 62), 'EPSG:4326', \
+                 'EPSG:8857', true) AS b)",
+            )
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&row[0]).unwrap();
+        let n = |k: &str| v[k].as_f64().unwrap();
+        s.set_view_extent(Bbox::new(n("x0"), n("y0"), n("x1"), n("y1")))
+            .unwrap();
+        let (texts, markers, _) = labels_of(&s, w, h);
+        assert_no_overlaps(&texts, &markers, w, h);
+        for name in ["France", "Germany", "Paris", "Berlin", "Rome"] {
+            assert!(
+                texts.iter().any(|t| t.text == name),
+                "{name} is labelled in Europe: {:?}",
+                texts.iter().map(|t| &t.text).collect::<Vec<_>>()
+            );
+        }
+    }
 }

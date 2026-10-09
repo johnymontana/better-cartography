@@ -4,25 +4,28 @@
 //! Each scene imports small inline GeoJSON into an in-memory database,
 //! styles it with the default symbols (the ramp scene with style SQL that
 //! DuckDB evaluates per feature, the rules scene with scale-ranged rules and
-//! symbol levels, at three zooms), renders 320×200 pixels on white and
-//! compares the result with `tests/golden/<scene>.png` through
-//! `carto-testkit`. Rewrite the references with
-//! `UPDATE_GOLDEN=1 cargo test -p carto-render --test golden`, and look at
-//! them before committing. The projection corpus at the end (#12) draws
-//! Natural Earth's countries and rivers instead, from `make fixtures`.
+//! symbol levels, at three zooms, the labels scene with label layers in
+//! Helvetica), renders 320×200 pixels on white and compares the result with
+//! `tests/golden/<scene>.png` through `carto-testkit`. Rewrite the
+//! references with `UPDATE_GOLDEN=1 cargo test -p carto-render --test
+//! golden`, and look at them before committing. The projection corpus at the
+//! end (#12) draws Natural Earth's countries and rivers instead, from
+//! `make fixtures`.
 //!
 //! The calibration tests after the first scenes pin [`golden::THRESHOLD`]:
-//! a stroke one pixel wider or a missing marker fails; sub-pixel
+//! a stroke one pixel wider, a missing marker or a missing label fails;
+//! sub-pixel
 //! anti-aliasing jitter and the Metal backend's anti-aliasing do not.
 
 use std::path::{Path, PathBuf};
 
+use carto_core::display_list::{Item, TextItem};
 use carto_core::{
     Bbox, Color, Crs, Expr, Layer, LayerKind, Project, StrokeSymbol, SymbolLayer, VectorSource,
     VectorStyle,
 };
 use carto_data::Database;
-use carto_render::{Viewport, build_scene, render_rgba};
+use carto_render::{Viewport, build_scene, render_rgba, text_quads};
 use carto_testkit::golden::{self, THRESHOLD};
 
 const WIDTH: u32 = 320;
@@ -111,16 +114,34 @@ const RULES_STYLE: &str = r##"{"symbol_levels": true, "rules": [
      {"type": "stroke", "color": "#bf360c", "width": 9},
      {"type": "stroke", "color": "#ffb74d", "width": 6}]}}]}"##;
 
+/// The labels scene's label layer for `placement`: `name` in 14 pt
+/// Helvetica, which every Mac has (CI's runner included), with a white halo.
+fn label_style(base: VectorStyle, placement: &str) -> VectorStyle {
+    let label = format!(
+        r##"{{"type": "label", "text": {{"sql": "name"}}, "size": 14, "color": "#1a237e",
+            "font": {{"family": "Helvetica"}}, "halo": {{"color": "#ffffff", "width": 1.5}},
+            "placement": {placement}}}"##
+    );
+    let mut style = base;
+    style.rules[0]
+        .symbol
+        .layers
+        .push(serde_json::from_str(&label).unwrap());
+    style.validate().unwrap();
+    style
+}
+
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 12] = [
+const SCENES: [&str; 13] = [
     "polygons-3857",
     "lines-3857",
     "points-3857",
     "all-8857",
     "ramp-8857",
     "rules-3857",
+    "labels-8857",
     "world-3857",
     "world-8857",
     "world-3035",
@@ -197,6 +218,26 @@ fn scene(name: &str) -> Project {
         "all-8857" => (EQUAL_EARTH, vec![polygons(), roads(), trails(), points()]),
         "ramp-8857" => (EQUAL_EARTH, vec![districts()]),
         "rules-3857" => (Crs::WEB_MERCATOR, vec![streets()]),
+        // Labels (#20): the polygons at their poles, the road along a
+        // straight stretch between its sharp bends, the points beside their
+        // markers.
+        "labels-8857" => (
+            EQUAL_EARTH,
+            vec![
+                layer(
+                    "polygons",
+                    label_style(VectorStyle::default_polygon(), r#"{"type": "polygon"}"#),
+                ),
+                layer(
+                    "roads",
+                    label_style(VectorStyle::default_line(), r#"{"type": "line"}"#),
+                ),
+                layer(
+                    "points",
+                    label_style(VectorStyle::default_point(), r#"{"type": "point"}"#),
+                ),
+            ],
+        ),
         world if world.starts_with(WORLD) => (world_crs(world), world_layers()),
         _ => panic!("no scene {name}"),
     };
@@ -418,6 +459,71 @@ fn symbol_levels_draw_all_casings_under_all_fills() {
     );
 }
 
+/// Labels (#20): point, line and polygon placement in one pass, in a
+/// `labels` group drawn above every layer, none overlapping another.
+#[test]
+fn labels_8857() {
+    assert_scene("labels-8857");
+    let Some(db) = database("labels_8857") else {
+        return;
+    };
+    let project = scene("labels-8857");
+    let dl = build_scene(&db, &project, &viewport(&db, &project)).unwrap();
+    let Some(Item::Group(labels)) = dl.root.items.last() else {
+        panic!("the labels group comes last");
+    };
+    assert_eq!(labels.name.as_deref(), Some("labels"));
+    let mut texts: Vec<&TextItem> = labels
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Text(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    texts.sort_by_key(|t| t.text.clone());
+    let names: Vec<&str> = texts.iter().map(|t| t.text.as_str()).collect();
+    assert_eq!(names, ["a", "b", "c", "islands", "ring", "road"]);
+    let road = texts.iter().find(|t| t.text == "road").unwrap();
+    assert!(road.path.is_some(), "the road's label runs along it");
+    for (i, a) in texts.iter().enumerate() {
+        for b in &texts[i + 1..] {
+            for qa in text_quads(a) {
+                for qb in text_quads(b) {
+                    assert!(
+                        !quads_overlap(&qa, &qb),
+                        "“{}” and “{}” overlap",
+                        a.text,
+                        b.text
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Whether two convex quads share interior (separating axis test).
+fn quads_overlap(a: &[[f32; 2]; 4], b: &[[f32; 2]; 4]) -> bool {
+    for quad in [a, b] {
+        for i in 0..4 {
+            let (p, q) = (quad[i], quad[(i + 1) % 4]);
+            let axis = [p[1] - q[1], q[0] - p[0]];
+            let project = |r: &[[f32; 2]; 4]| {
+                r.iter()
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
+                        let d = v[0] * axis[0] + v[1] * axis[1];
+                        (lo.min(d), hi.max(d))
+                    })
+            };
+            let ((a0, a1), (b0, b1)) = (project(a), project(b));
+            if a1 <= b0 || b1 <= a0 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 // Calibration -------------------------------------------------------------
 //
 // These compare two fresh renderings rather than the references, so they
@@ -458,7 +564,7 @@ fn widen_strokes(project: &mut Project, by: f64) {
                 match symbol_layer {
                     SymbolLayer::Stroke(stroke) => widen(stroke),
                     SymbolLayer::Marker(marker) => marker.stroke.iter_mut().for_each(widen),
-                    SymbolLayer::Fill(_) => {}
+                    SymbolLayer::Fill(_) | SymbolLayer::Label(_) => {}
                 }
             }
         }
@@ -504,6 +610,31 @@ fn a_missing_marker_fails() {
     assert!(
         score > THRESHOLD,
         "one of three markers missing scores {score:.5}, within the threshold {THRESHOLD}"
+    );
+}
+
+/// A missing label fails too: point c's label dropped (its text `NULL`),
+/// its marker kept.
+#[test]
+fn a_missing_label_fails() {
+    let Some(db) = database("a_missing_label_fails") else {
+        return;
+    };
+    let score = score_change(&db, "labels-8857", |project, _| {
+        let LayerKind::Vector { style, .. } = &mut project.layers[2].kind else {
+            panic!("the points layer");
+        };
+        for symbol_layer in &mut style.rules[0].symbol.layers {
+            if let SymbolLayer::Label(label) = symbol_layer {
+                label.text = Expr::Sql {
+                    sql: "CASE WHEN name <> 'c' THEN name END".into(),
+                };
+            }
+        }
+    });
+    assert!(
+        score > THRESHOLD,
+        "one of six labels missing scores {score:.5}, within the threshold {THRESHOLD}"
     );
 }
 

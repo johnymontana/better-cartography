@@ -78,3 +78,15 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   outside the domain are dropped from renders and extents. Golden images of Natural Earth
   in Web Mercator, Equal Earth, LAEA Europe, north polar stereographic and Robinson
   (centred on Greenwich and on 150° E).
+- Label engine v1 (#20): a `label` symbol layer (text, size, colour and priority as constants
+  or style SQL; font, halo, point/line/polygon placement) and an `obstacle` flag on vector
+  styles. `carto-labels` generates candidates (eight positions around a point with optional
+  leader lines, curved positions along a line with repeats and an upright rule, a polygon's
+  pole of inaccessibility via `polylabel` or its longest chord), seeds an R-tree with
+  obstacles (markers, strokes of obstacle layers), places by priority and refines within an
+  iteration budget (relocation, eviction of lower priorities, annealing from a fixed xorshift
+  seed); output is deterministic and independent of input order. `build_scene` places every
+  layer's labels in one pass into a `labels` group above all layers, with one warning per
+  layer for labels that found no room. `cargo bench -p carto-labels` asserts the 100 ms
+  budget for 5 000 candidates. Text baselines are no longer snapped to whole pixels, so labels
+  do not jump while the view moves.

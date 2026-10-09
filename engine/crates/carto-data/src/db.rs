@@ -312,7 +312,7 @@ impl Database {
                 let mut values = Vec::with_capacity(query.slots.len());
                 for (i, slot) in query.slots.iter().enumerate() {
                     let column = i + 2;
-                    values.push(if slot.property.is_color() {
+                    values.push(if slot.property.is_text() {
                         r.get::<_, Option<String>>(column)?.map(SlotValue::Text)
                     } else {
                         r.get::<_, Option<f64>>(column)?.map(SlotValue::Number)
@@ -726,6 +726,60 @@ mod tests {
             .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].values, [None, None]);
+    }
+
+    /// A label's text is read as text, whatever the expression's type, and
+    /// its size and priority as numbers.
+    #[test]
+    fn label_slots_read_text_and_numbers() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        let mut label = carto_core::LabelSymbol::new(sql("name || ' ' || pop"));
+        label.priority = sql("pop");
+        label.size = sql("pop / 2");
+        let rule = Rule {
+            name: "r".into(),
+            filter: None,
+            min_scale: None,
+            max_scale: None,
+            symbol: Symbol {
+                layers: vec![SymbolLayer::Label(label.clone())],
+            },
+        };
+        let mut rows = db
+            .query_styled(&compile(&rule, &SQUARES, &params("EPSG:3857")))
+            .unwrap();
+        rows.sort_by_key(|r| r.feature_id);
+        let values: Vec<_> = rows.iter().map(|r| r.values.clone()).collect();
+        let (text, n) = (
+            |s: &str| Some(SlotValue::Text(s.into())),
+            |v: f64| Some(SlotValue::Number(v)),
+        );
+        assert_eq!(
+            values,
+            [
+                vec![text("A 10"), n(5.0), n(10.0)],
+                vec![text("B 20"), n(10.0), n(20.0)],
+            ]
+        );
+        // A number as text is text.
+        label.text = sql("pop");
+        let rule = Rule {
+            symbol: Symbol {
+                layers: vec![SymbolLayer::Label(label)],
+            },
+            ..rule
+        };
+        let rows = db
+            .query_styled(&compile(&rule, &SQUARES, &params("EPSG:3857")))
+            .unwrap();
+        assert!(
+            rows.iter().all(
+                |r| matches!(&r.values[0], Some(SlotValue::Text(t)) if t == "10" || t == "20")
+            ),
+            "{rows:?}"
+        );
     }
 
     /// `view_bbox` as the style sees it, read back through a colour slot:

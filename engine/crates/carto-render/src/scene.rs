@@ -9,8 +9,11 @@
 //! drawn one symbol layer at a time, bottom to top, or with symbol levels
 //! ([`VectorStyle::symbol_levels`](carto_core::VectorStyle::symbol_levels))
 //! the whole layer is drawn one symbol-layer index at a time, each in a
-//! group of its own inside the layer's group. M1 adds bbox pushdown,
-//! generalization, labels and raster layers.
+//! group of its own inside the layer's group. Label symbol layers are not
+//! drawn there: labels are collected while the layers are built and placed
+//! together at the end, in a `labels` group above every layer
+//! (`crate::labels`). M1 adds bbox pushdown, generalization and raster
+//! layers.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -27,6 +30,7 @@ use carto_data::{DataError, Database, TableSource};
 use geo_types::{Coord, Geometry, LineString, Point, Polygon};
 
 use crate::RenderError;
+use crate::labels::{LabelPass, collect_label};
 
 /// Metres per point (1/72 in): scenes are laid out in points, one per
 /// viewport pixel.
@@ -137,10 +141,15 @@ pub fn build_scene(
 ) -> Result<DisplayList, RenderError> {
     let mut root = Group::named("map");
     let mut warnings = Vec::new();
+    let mut labels = LabelPass::default();
     for layer in &project.layers {
-        if let Some(g) = build_layer(db, project, layer, vp, &mut warnings)? {
+        if let Some(g) = build_layer(db, project, layer, vp, &mut labels, &mut warnings)? {
             root.push(Item::Group(g));
         }
+    }
+    // The label pass: every layer's labels placed together, above them all.
+    if let Some(g) = labels.finish(&root, vp, &mut warnings) {
+        root.push(Item::Group(g));
     }
     Ok(DisplayList { root, warnings })
 }
@@ -150,6 +159,7 @@ fn build_layer(
     project: &Project,
     layer: &Layer,
     vp: &Viewport,
+    labels: &mut LabelPass,
     warnings: &mut Vec<String>,
 ) -> Result<Option<Group>, RenderError> {
     let scale = vp.scale_denominator(carto_data::is_geographic(&project.crs.to_auth_string()));
@@ -166,7 +176,7 @@ fn build_layer(
     match &layer.kind {
         LayerKind::Group { children } => {
             for child in children {
-                if let Some(g) = build_layer(db, project, child, vp, warnings)? {
+                if let Some(g) = build_layer(db, project, child, vp, labels, warnings)? {
                     group.push(Item::Group(g));
                 }
             }
@@ -197,12 +207,14 @@ fn build_layer(
             // group bottom to top once every rule is drawn.
             let mut levels: Vec<Group> = Vec::new();
             let mut skipped = HashSet::new();
+            let label_layer = labels.layer(layer, style.obstacle);
             // One query per rule in its scale range, in rule order, so later
             // rules draw on top; none for the others.
             let in_range = |rule: &&Rule| rule.applies_at(params.scale_denominator);
             for rule in style.rules.iter().filter(in_range) {
                 let (rows, slots) = query_rule(db, &layer.name, rule, &source, &params, warnings)?;
                 let mut template = SymbolTemplate::new(&rule.symbol, &slots);
+                let mut label = labels.template(label_layer, &rule.symbol, &slots);
                 for row in &rows {
                     // Features that do not survive projection come back with
                     // non-finite coordinates; skip them rather than failing
@@ -233,8 +245,10 @@ fn build_layer(
                     } else {
                         push_geometry(&mut group, &geom, &symbol.layers, vp, fref);
                     }
+                    collect_label(labels, &mut label, fref, &geom, &row.values, vp);
                 }
                 template.report(&layer.name, &rule.name, warnings);
+                label.report(&layer.name, &rule.name, warnings);
             }
             for (i, mut level) in levels.into_iter().enumerate() {
                 if !level.is_empty() {
@@ -341,6 +355,9 @@ enum ResolvedLayer {
     Fill(Paint),
     Stroke(Stroke),
     Marker(Marker),
+    /// A label, which the label pass draws (`crate::labels`); here it only
+    /// keeps the indices of the symbol's layers.
+    Label,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -396,6 +413,7 @@ impl ResolvedSymbol {
                     },
                     stroke: m.stroke.as_ref().map(stroke_of),
                 }),
+                SymbolLayer::Label(_) => ResolvedLayer::Label,
             })
             .collect();
         ResolvedSymbol { layers }
@@ -438,6 +456,11 @@ fn has_property(layer: &SymbolLayer, property: Property) -> bool {
         Property::MarkerStrokeColor | Property::MarkerStrokeWidth => {
             matches!(layer, SymbolLayer::Marker(m) if m.stroke.is_some())
         }
+        // Resolved by the label pass's own template (`crate::labels`).
+        Property::LabelText
+        | Property::LabelSize
+        | Property::LabelColor
+        | Property::LabelPriority => false,
     }
 }
 
@@ -582,6 +605,11 @@ fn passes(layers: &[ResolvedLayer]) -> Vec<Pass<'_>> {
                 marker: Some(marker),
                 ..Default::default()
             },
+            // Drawn by the label pass.
+            (ResolvedLayer::Label, _) => {
+                i += 1;
+                continue;
+            }
         };
         out.push(pass);
         i += 1;
