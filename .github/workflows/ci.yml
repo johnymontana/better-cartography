@@ -66,11 +66,26 @@ jobs:
       # #10's budgets for scenes: building and rasterizing the Natural Earth world view, and
       # a cold canvas frame of a million-point GeoParquet layer (render thread build, then
       # Metal when the runner has a GPU) within PLAN §4.7's two seconds; then each benchmark
-      # once. The dev profile reuses the test build's dependencies. Comparing with a saved
-      # baseline (`make bench-scene`, +20 % fails) stays local: hosted runners are too noisy.
+      # once. The dev profile reuses the test build's dependencies.
       - name: Scene budget
         working-directory: engine
         run: cargo bench --workspace --bench scene --profile dev -- --test
+      # #10's regression gate: on a pull request that changes the engine, the scene benchmarks
+      # of the commit it merges into, then of the pull request, one right after the other on
+      # this runner; a median more than 20 % slower fails. A saved baseline from another run
+      # would not do: hosted runners differ from each other by more than that. Checking out
+      # the base in place recompiles only the workspace crates the pull request changes.
+      - name: Scene regression gate
+        if: github.event_name == 'pull_request'
+        run: |
+          # The checkout is GitHub's merge commit; its first parent is the base.
+          base=$(git cat-file -p HEAD | awk '/^parent /{ print $2; exit }')
+          git fetch --no-tags --depth=1 origin "$base"
+          if git diff --quiet "$base" HEAD -- engine vendor; then
+            echo "The engine is unchanged against $base: nothing to compare."
+            exit 0
+          fi
+          scripts/bench-scene-ab.sh "$base"
       # A failing golden-image or SVG snapshot test (carto-testkit) leaves its actual output
       # and a diff image in engine/target/golden-diffs. Runs only when a step above failed.
       - name: Upload golden diffs

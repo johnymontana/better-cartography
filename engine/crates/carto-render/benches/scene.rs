@@ -21,13 +21,16 @@
 //! bindings again for the bench profile would take CI longer than the
 //! benchmarks.
 //!
-//! It is also a regression gate on one machine, as `carto-labels`' place
-//! bench is: `make bench-scene-baseline` saves criterion's timings as the
-//! baseline `main` (`-- --save-baseline main`), and after a change `make
-//! bench-scene` (`-- --baseline main`) compares with them and fails when a
-//! benchmark's median is more than [`TOLERANCE`] slower. CI checks only the
-//! absolute budgets: hosted runners differ from run to run by more than
-//! that.
+//! It is also a regression gate: given a saved baseline (`-- --baseline
+//! <name>`, or `--baseline-lenient`) it fails when a benchmark's median is
+//! more than [`TOLERANCE`] slower than there. On one machine, `make
+//! bench-scene-baseline` saves the baseline `main` and `make bench-scene`
+//! compares with it after a change, as `carto-labels`' place bench does.
+//! `scripts/bench-scene-ab.sh BASE` (`make bench-scene-ab`) benchmarks BASE
+//! and then the commit checked out, one right after the other; CI runs it on
+//! every pull request that changes the engine, against the commit the pull
+//! request merges into. A baseline saved by an earlier CI run would not do:
+//! hosted runners differ from each other by more than the tolerance.
 
 use std::hint::black_box;
 use std::path::{Path, PathBuf};

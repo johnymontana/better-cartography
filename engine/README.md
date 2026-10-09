@@ -317,15 +317,22 @@ thread with connections of its own (`Database::try_clone`):
   in parallel (rayon), then assembled with the label pass. Layers are kept per layer
   source, style and name, map CRS, viewport and data version (bumped by imports): a style
   edit rebuilds that layer, opacity, blend mode and visibility none, and an undo is
-  assembled from the cache. The result is the display list `build_scene` gives, which
-  `render_png`, the SVG export and the CLI keep building synchronously.
+  assembled from the cache. The data version is unique in the process, so two documents
+  showing the same layer never share its cached picture. The result is the display list
+  `build_scene` gives, which `render_png`, the SVG export and the CLI keep building
+  synchronously, except for the canvas's vertex budget below.
+- After a change of map CRS the old scene is in other units, so the stale frame is paper.
 
 A layer's query reads the view grown by its own width and height on every side
 (`scene::query_rect`), mapped into the layer's CRS with GDAL (`carto_data::layer_window`,
 the same sampling as `view_bbox`) and written as `ST_Intersects(geom,
 ST_MakeEnvelope(…))` with literals, which DuckDB answers from the R-tree index every
-import builds; at a projection's edge the whole table is read. A layer draws at most
-`VERTEX_BUDGET` (2 M) coordinates and warns when it leaves features out.
+import builds; at a projection's edge the whole table is read. Rows come back in table
+order whichever way DuckDB reads them (an R-tree scan yields the tree's order), so
+overlapping features stack alike with and without a window. On the canvas a layer draws
+at most `VERTEX_BUDGET` (2 M) coordinates: the features in view first, then those around
+it, each in drawing order, with a warning that counts what it left out. Exports draw
+every feature.
 
 The Metal backend draws with 4× MSAA, so Ganesh tessellates large paths on the GPU,
 from Skia pictures (`carto_render::picture`): each scene, and each layer the render thread
@@ -341,12 +348,15 @@ cargo run -p carto-session --example canvas_frame_time -- --points 1000000   # G
 ```
 
 On an M3 Max in the dev profile (`carto-render` and `carto-data` are optimized in dev
-builds, like `carto-labels`), at 2560 × 1600 px: Natural Earth 1:10 m (about 850 000
-path coordinates at the world view) pans and pinches at about 8 ms per engine call, the
-settled frame after a gesture redraws the old scene in about 8 ms, and the render thread
-rebuilds in about 180 ms; a million points imported from GeoParquet are on screen about
-a second after the first frame. A live resize allocates the multisampled target for each
-new size: on 1:10 m its frames take about 15 ms on average and up to about 35 ms.
+builds, like `carto-labels`), at 2560 × 1600 px, frame times until the GPU is done
+(the engine call alone in brackets): Natural Earth 1:10 m (about 850 000 path
+coordinates at the world view) pans at 10.5 ms p50 and 10.7 ms p95 (7.2 ms) and pinches
+at 11.2 ms p50 and 11.7 ms p95 (7.2 ms); the settled frame after a gesture redraws the
+old scene in about 12.5 ms (8.3 ms), the render thread rebuilds in about 175 ms, and the
+first frame of the new scene, which records its pictures, takes about 41 ms (33 ms). A
+million points imported from GeoParquet are on screen about a second after the first
+frame; their pans take about 24 ms a frame (12 ms). A live resize allocates the
+multisampled target for each new size: on 1:10 m its frames take 13 ms p50 and 42 ms p95.
 
 `carto add` and `Session::import_vector` read GeoParquet (`.parquet`, `.geoparquet`)
 with DuckDB, which types the geometry column with the file's CRS.
@@ -355,11 +365,15 @@ with DuckDB, which types the geometry column with the file's CRS.
 budgets before criterion runs: `build_scene` and `render_rgba` of the Natural Earth
 1:110 m world view within 100 ms each, and a cold canvas frame of a million-point
 GeoParquet layer (render thread, then Metal when there is a GPU) within PLAN §4.7's two
-seconds; CI runs it with `-- --test`. Like the label bench it is a regression gate on
-one machine: `make bench-scene-baseline` saves criterion's timings as the baseline `main`
-(`BASELINE=name` for another), and `make bench-scene` compares with it and fails when a
-benchmark's median is more than 20 % slower (`TOLERANCE` in `benches/scene.rs`); CI keeps
-to the absolute budgets.
+seconds, every run cold; CI runs it with `-- --test`. It is also a regression gate that
+fails when a benchmark's median is more than 20 % slower (`TOLERANCE` in
+`benches/scene.rs`). On one machine, `make bench-scene-baseline` saves criterion's
+timings as the baseline `main` (`BASELINE=name` for another) and `make bench-scene`
+compares with it, as the label bench does. `scripts/bench-scene-ab.sh BASE` (`make
+bench-scene-ab BASE=…`, a clean tree) checks out BASE in place, benchmarks it, then
+benchmarks the commit you were on and compares; CI runs it on every pull request that
+changes the engine, against the commit it merges into, since two runs on one runner
+differ far less than runs on different hosted runners.
 
 Render threads are not joined. An `atexit` hook stops new builds and waits up to 5 s for
 running ones when the process exits, since a query still running while `exit` tears
