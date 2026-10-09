@@ -3,7 +3,8 @@
 //!
 //! Each scene imports small inline GeoJSON into an in-memory database,
 //! styles it with the default symbols (the ramp scene with style SQL that
-//! DuckDB evaluates per feature), renders 320×200 pixels on white and
+//! DuckDB evaluates per feature, the rules scene with scale-ranged rules and
+//! symbol levels, at three zooms), renders 320×200 pixels on white and
 //! compares the result with `tests/golden/<scene>.png` through
 //! `carto-testkit`. Rewrite the references with
 //! `UPDATE_GOLDEN=1 cargo test -p carto-render --test golden`, and look at
@@ -77,15 +78,48 @@ const RAMP_STYLE: &str = r##"{"rules": [{"name": "pop", "filter": "pop IS NOT NU
     {"type": "stroke", "color": {"sql": "step(pop, '#ffffff', 50, '#000000')"},
      "width": {"sql": "interpolate_linear(pop, 0, 0.5, 100, 3)"}}]}}]}"##;
 
+/// A small road network for the rules scene (#9): a motorway, a primary
+/// road and two residential streets. Around the middle of the extent the
+/// motorway, the primary and Elm Street cross each other; Oak Street crosses
+/// the other two further east.
+const STREETS: &str = r#"{"type":"FeatureCollection","features":[
+  {"type":"Feature","properties":{"name":"A1","highway":"motorway"},"geometry":{"type":"LineString","coordinates":
+    [[1,3],[14,8],[26,13],[39,19]]}},
+  {"type":"Feature","properties":{"name":"High Street","highway":"primary"},"geometry":{"type":"LineString","coordinates":
+    [[1,17],[15,14],[27,9],[39,6]]}},
+  {"type":"Feature","properties":{"name":"Elm Street","highway":"residential"},"geometry":{"type":"LineString","coordinates":
+    [[16,1],[18,11],[21,21]]}},
+  {"type":"Feature","properties":{"name":"Oak Street","highway":"residential"},"geometry":{"type":"LineString","coordinates":
+    [[31,1],[30,10],[33,21]]}}
+]}"#;
+
+/// The rules scene's style (#9): cased streets when zoomed in (up to
+/// 1 : 20 M), only the primary road as a thin line from there to
+/// 1 : 80 M, and a cased motorway at every scale. With symbol levels every
+/// casing is drawn under every fill, so junctions read as at grade.
+const RULES_STYLE: &str = r##"{"symbol_levels": true, "rules": [
+  {"name": "streets", "filter": "highway <> 'motorway'", "max_scale": 2e7,
+   "symbol": {"layers": [
+     {"type": "stroke", "color": "#78909c", "width": 7},
+     {"type": "stroke", "color": "#ffffff", "width": 5}]}},
+  {"name": "primary overview", "filter": "highway = 'primary'", "min_scale": 2e7, "max_scale": 8e7,
+   "symbol": {"layers": [
+     {"type": "stroke", "color": "#78909c", "width": 1.5}]}},
+  {"name": "motorway", "filter": "highway = 'motorway'",
+   "symbol": {"layers": [
+     {"type": "stroke", "color": "#bf360c", "width": 9},
+     {"type": "stroke", "color": "#ffb74d", "width": 6}]}}]}"##;
+
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 5] = [
+const SCENES: [&str; 6] = [
     "polygons-3857",
     "lines-3857",
     "points-3857",
     "all-8857",
     "ramp-8857",
+    "rules-3857",
 ];
 
 fn golden_dir() -> PathBuf {
@@ -109,6 +143,7 @@ fn database(test: &str) -> Option<Database> {
         ("trails", TRAILS),
         ("points", POINTS),
         ("districts", DISTRICTS),
+        ("streets", STREETS),
     ] {
         let path = dir.path().join(format!("{table}.geojson"));
         std::fs::write(&path, geojson).unwrap();
@@ -142,12 +177,14 @@ fn scene(name: &str) -> Project {
     let trails = || layer("trails", dashed_line());
     let points = || layer("points", VectorStyle::default_point());
     let districts = || layer("districts", VectorStyle::from_json(RAMP_STYLE).unwrap());
+    let streets = || layer("streets", VectorStyle::from_json(RULES_STYLE).unwrap());
     let (crs, layers) = match name {
         "polygons-3857" => (Crs::WEB_MERCATOR, vec![polygons()]),
         "lines-3857" => (Crs::WEB_MERCATOR, vec![roads(), trails()]),
         "points-3857" => (Crs::WEB_MERCATOR, vec![points()]),
         "all-8857" => (EQUAL_EARTH, vec![polygons(), roads(), trails(), points()]),
         "ramp-8857" => (EQUAL_EARTH, vec![districts()]),
+        "rules-3857" => (Crs::WEB_MERCATOR, vec![streets()]),
         _ => panic!("no scene {name}"),
     };
     let mut project = Project::new(name);
@@ -229,6 +266,139 @@ fn all_8857() {
 #[test]
 fn ramp_8857() {
     assert_scene("ramp-8857");
+}
+
+/// `vp` zoomed by `factor` about its centre: above 1 zooms in.
+fn zoomed(vp: &Viewport, factor: f64) -> Viewport {
+    let [cx, cy] = vp.extent.center();
+    let (hw, hh) = (
+        vp.extent.width() / factor / 2.0,
+        vp.extent.height() / factor / 2.0,
+    );
+    Viewport::fit(
+        Bbox::new(cx - hw, cy - hh, cx + hw, cy + hh),
+        vp.width_px,
+        vp.height_px,
+    )
+}
+
+/// The rules scene at three zooms (#9), with the rules expected at each:
+/// zoomed out to about 1 : 170 M, at the data's extent (about 1 : 43 M),
+/// and zoomed in to about 1 : 11 M.
+fn rules_views(region: Viewport) -> [(&'static str, Viewport, &'static [&'static str]); 3] {
+    [
+        ("rules-3857-world", zoomed(&region, 0.25), &["motorway"]),
+        ("rules-3857", region, &["primary overview", "motorway"]),
+        (
+            "rules-3857-city",
+            zoomed(&region, 4.0),
+            &["streets", "motorway"],
+        ),
+    ]
+}
+
+/// Rule filters, scale ranges and symbol levels (#9): each zoom draws the
+/// rules whose scale range holds its scale denominator, one DuckDB query per
+/// rule in rule order (none for the others), each with its filter; casings
+/// lie under every fill.
+#[test]
+fn rules_3857() {
+    let name = "rules-3857";
+    let Some(db) = database(name) else {
+        return;
+    };
+    let project = scene(name);
+    let LayerKind::Vector { style, .. } = &project.layers[0].kind else {
+        unreachable!("the rules scene is one vector layer")
+    };
+    for (golden, vp, expected) in rules_views(viewport(&db, &project)) {
+        let scale = vp.scale_denominator(false);
+        let applicable: Vec<_> = style.rules.iter().filter(|r| r.applies_at(scale)).collect();
+        let names: Vec<_> = applicable.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, expected, "{golden} at 1 : {scale:.3e}");
+
+        let (rgba, statements) = db.statements_run_by(|| render(&db, &project, &vp)).unwrap();
+        let queries: Vec<_> = statements
+            .iter()
+            .filter(|s| s.starts_with("SELECT * FROM query("))
+            .collect();
+        assert_eq!(queries.len(), applicable.len(), "{golden}: {statements:#?}");
+        for (query, rule) in queries.iter().zip(&applicable) {
+            // The filter as it appears inside the quoted `query()` argument.
+            let filter = rule.filter.as_deref().unwrap().replace('\'', "''");
+            assert!(
+                query.contains(&format!("AND ({filter}\n)")),
+                "{golden}: rule “{}” runs with its filter: {query}",
+                rule.name
+            );
+        }
+        golden::assert_png(&golden_dir(), golden, &rgba, WIDTH, HEIGHT);
+    }
+}
+
+/// Stroke widths of the path items of `group`, in drawing order.
+fn stroke_widths(group: &carto_core::display_list::Group) -> Vec<f32> {
+    use carto_core::display_list::Item;
+    group
+        .items
+        .iter()
+        .map(|item| match item {
+            Item::Path(p) => p.stroke.as_ref().expect("roads are stroked").width,
+            other => panic!("expected a path, found {other:?}"),
+        })
+        .collect()
+}
+
+/// The drawing order of the zoomed-in rules scene, with and without symbol
+/// levels. With them the layer's group holds one group per symbol level:
+/// every casing (7 pt streets, then the 9 pt motorway, in rule order) and
+/// then every fill. Without them each feature is drawn casing then fill,
+/// rule by rule, so later casings cut across earlier fills at junctions.
+#[test]
+fn symbol_levels_draw_all_casings_under_all_fills() {
+    use carto_core::display_list::Item;
+    let name = "rules-3857";
+    let Some(db) = database("symbol_levels_draw_all_casings_under_all_fills") else {
+        return;
+    };
+    let mut project = scene(name);
+    let [_, _, (_, city, _)] = rules_views(viewport(&db, &project));
+    let layer_group = |project: &Project| {
+        let dl = build_scene(&db, project, &city).unwrap();
+        assert!(dl.warnings.is_empty(), "{:?}", dl.warnings);
+        let [Item::Group(layer)] = dl.root.items.as_slice() else {
+            panic!("one group per layer: {:?}", dl.root.items);
+        };
+        assert_eq!(layer.id, Some(project.layers[0].id.to_string()));
+        layer.clone()
+    };
+
+    let levels = layer_group(&project);
+    let groups: Vec<_> = levels
+        .items
+        .iter()
+        .map(|item| match item {
+            Item::Group(g) => (g.name.clone().unwrap_or_default(), stroke_widths(g)),
+            other => panic!("expected a symbol level group, found {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("symbol level 1".to_string(), vec![7.0, 7.0, 7.0, 9.0]),
+            ("symbol level 2".to_string(), vec![5.0, 5.0, 5.0, 6.0]),
+        ]
+    );
+
+    let LayerKind::Vector { style, .. } = &mut project.layers[0].kind else {
+        unreachable!()
+    };
+    style.symbol_levels = false;
+    let flat = layer_group(&project);
+    assert_eq!(
+        stroke_widths(&flat),
+        [7.0, 5.0, 7.0, 5.0, 7.0, 5.0, 9.0, 6.0]
+    );
 }
 
 // Calibration -------------------------------------------------------------

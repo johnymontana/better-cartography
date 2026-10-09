@@ -44,3 +44,12 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   macros; `scale_denominator` and `view_bbox` (in the layer's CRS) in every expression. Style
   SQL DuckDB rejects, and values that can't be used, draw defaults and report warnings
   (`Session::last_render_warnings`, `carto render` on stderr, `Engine.lastRenderWarnings()`).
+- Rules, scale ranges and symbol levels (#9): a vector layer draws every rule whose
+  `min_scale`…`max_scale` holds the view's scale denominator (`Rule::applies_at`), one DuckDB
+  query each with its filter, in rule order; rules out of range run no query. Every symbol
+  layer of a symbol now draws, bottom to top (before, only the last fill, stroke and marker
+  did, so a two-stroke casing drew one stroke). `"symbol_levels": true` on a style draws the
+  layer one symbol-layer index at a time, in a group per level, so every casing lies under
+  every fill. `carto render --extent minx,miny,maxx,maxy` renders another extent without
+  saving it. Golden scenes `rules-3857`, `-city` and `-world` cover a road network at three
+  zooms.

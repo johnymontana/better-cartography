@@ -1,14 +1,19 @@
 //! Project + database → display list for one viewport.
 //!
-//! Every visible table-backed vector layer is drawn with its first rule. The
+//! Every visible table-backed vector layer is drawn with each rule whose
+//! scale range holds the view's scale denominator, in rule order. Each such
 //! rule is compiled to one DuckDB query (`carto_data::style_query`) that
 //! applies its filter and evaluates every SQL-valued property per feature;
 //! a style whose SQL DuckDB rejects is drawn with defaults and reported in
-//! [`DisplayList::warnings`] rather than failing the render. M1 adds
-//! multiple rules and scale ranges, bbox pushdown, generalization, labels and
-//! raster layers.
+//! [`DisplayList::warnings`] rather than failing the render. A feature is
+//! drawn one symbol layer at a time, bottom to top, or with symbol levels
+//! ([`VectorStyle::symbol_levels`](carto_core::VectorStyle::symbol_levels))
+//! the whole layer is drawn one symbol-layer index at a time, each in a
+//! group of its own inside the layer's group. M1 adds bbox pushdown,
+//! generalization, labels and raster layers.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use carto_core::display_list::{
     DisplayList, FeatureRef, FillRule, Group, Item, Paint, Path, PathItem, Stroke,
@@ -173,9 +178,6 @@ fn build_layer(
                 },
             style,
         } => {
-            let Some(rule) = style.rules.first() else {
-                return Ok(Some(group));
-            };
             let source_crs = crs.to_auth_string();
             let target_crs = project.crs.to_auth_string();
             let source = TableSource {
@@ -188,34 +190,59 @@ fn build_layer(
                 scale_denominator: vp.scale_denominator(carto_data::is_geographic(&target_crs)),
                 view_bbox: vp.extent,
             };
-            let (rows, slots) = query_rule(db, &layer.name, rule, &source, &params, warnings)?;
-            let mut template = SymbolTemplate::new(&rule.symbol, &slots);
-            let mut skipped = 0usize;
-            for row in &rows {
-                // Features that do not survive projection (e.g. the poles in
-                // Web Mercator) come back with non-finite coordinates; skip
-                // them rather than failing the whole layer. M1 clips in
-                // geographic space before projecting.
-                let geom: Option<Geometry<f64>> =
-                    serde_json::from_str::<geojson::Geometry>(&row.geojson)
-                        .ok()
-                        .and_then(|gj| gj.try_into().ok());
-                let Some(geom) = geom else {
-                    skipped += 1;
-                    continue;
-                };
-                let fref = FeatureRef {
-                    layer: layer.id,
-                    feature_id: row.feature_id,
-                };
-                let symbol = template.resolve(&row.values);
-                push_geometry(&mut group, &geom, &symbol, vp, fref);
+            // With symbol levels, level `i` collects the `i`-th symbol layer
+            // of every rule and feature, and the levels go into the layer's
+            // group bottom to top once every rule is drawn.
+            let mut levels: Vec<Group> = Vec::new();
+            let mut skipped = HashSet::new();
+            // One query per rule in its scale range, in rule order, so later
+            // rules draw on top; none for the others.
+            let in_range = |rule: &&Rule| rule.applies_at(params.scale_denominator);
+            for rule in style.rules.iter().filter(in_range) {
+                let (rows, slots) = query_rule(db, &layer.name, rule, &source, &params, warnings)?;
+                let mut template = SymbolTemplate::new(&rule.symbol, &slots);
+                for row in &rows {
+                    // Features that do not survive projection (e.g. the poles
+                    // in Web Mercator) come back with non-finite coordinates;
+                    // skip them rather than failing the whole layer. M1 clips
+                    // in geographic space before projecting.
+                    let geom: Option<Geometry<f64>> =
+                        serde_json::from_str::<geojson::Geometry>(&row.geojson)
+                            .ok()
+                            .and_then(|gj| gj.try_into().ok());
+                    let Some(geom) = geom else {
+                        skipped.insert(row.feature_id);
+                        continue;
+                    };
+                    let fref = FeatureRef {
+                        layer: layer.id,
+                        feature_id: row.feature_id,
+                    };
+                    let symbol = template.resolve(&row.values);
+                    if style.symbol_levels {
+                        if levels.len() < symbol.layers.len() {
+                            levels.resize_with(symbol.layers.len(), Group::default);
+                        }
+                        for (level, resolved) in levels.iter_mut().zip(&symbol.layers) {
+                            push_geometry(level, &geom, std::slice::from_ref(resolved), vp, fref);
+                        }
+                    } else {
+                        push_geometry(&mut group, &geom, &symbol.layers, vp, fref);
+                    }
+                }
+                template.report(&layer.name, &rule.name, warnings);
             }
-            template.report(&layer.name, warnings);
-            if skipped > 0 {
+            for (i, mut level) in levels.into_iter().enumerate() {
+                if !level.is_empty() {
+                    level.name = Some(format!("symbol level {}", i + 1));
+                    group.push(Item::Group(level));
+                }
+            }
+            if !skipped.is_empty() {
                 warnings.push(format!(
-                    "layer “{}”: skipped {skipped} unprojectable feature(s)",
-                    layer.name
+                    "layer “{}”: skipped {} unprojectable feature(s)",
+                    layer.name,
+                    skipped.len()
                 ));
             }
         }
@@ -296,13 +323,20 @@ fn query_rule(
     Ok((Vec::new(), Vec::new()))
 }
 
-/// What one feature is drawn with: the last fill, stroke and marker layer of
-/// its rule's symbol, with every property resolved to a value.
+/// What one feature is drawn with: its rule's symbol layers, bottom to top,
+/// with every property resolved to a value. `layers[i]` is the symbol's
+/// `layers[i]`, so a [`Slot::layer`] indexes both.
 #[derive(Debug, Clone, PartialEq)]
 struct ResolvedSymbol {
-    fill: Option<Paint>,
-    stroke: Option<Stroke>,
-    marker: Option<Marker>,
+    layers: Vec<ResolvedLayer>,
+}
+
+/// One resolved symbol layer.
+#[derive(Debug, Clone, PartialEq)]
+enum ResolvedLayer {
+    Fill(Paint),
+    Stroke(Stroke),
+    Marker(Marker),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -343,75 +377,62 @@ fn stroke_of(s: &StrokeSymbol) -> Stroke {
 impl ResolvedSymbol {
     /// The constants of `symbol`, with SQL properties at their defaults.
     fn constants(symbol: &Symbol) -> Self {
-        let mut r = ResolvedSymbol {
-            fill: None,
-            stroke: None,
-            marker: None,
-        };
-        for layer in &symbol.layers {
-            match layer {
-                SymbolLayer::Fill(f) => {
-                    r.fill = Some(Paint {
-                        color: color_of(&f.color, DEFAULT_FILL),
-                    })
-                }
-                SymbolLayer::Stroke(s) => r.stroke = Some(stroke_of(s)),
-                SymbolLayer::Marker(m) => {
-                    r.marker = Some(Marker {
-                        size: number_of(&m.size, DEFAULT_MARKER_SIZE) as f32,
-                        fill: Paint {
-                            color: color_of(&m.fill, DEFAULT_MARKER_FILL),
-                        },
-                        stroke: m.stroke.as_ref().map(stroke_of),
-                    })
-                }
-            }
-        }
-        r
+        let layers = symbol
+            .layers
+            .iter()
+            .map(|layer| match layer {
+                SymbolLayer::Fill(f) => ResolvedLayer::Fill(Paint {
+                    color: color_of(&f.color, DEFAULT_FILL),
+                }),
+                SymbolLayer::Stroke(s) => ResolvedLayer::Stroke(stroke_of(s)),
+                SymbolLayer::Marker(m) => ResolvedLayer::Marker(Marker {
+                    size: number_of(&m.size, DEFAULT_MARKER_SIZE) as f32,
+                    fill: Paint {
+                        color: color_of(&m.fill, DEFAULT_MARKER_FILL),
+                    },
+                    stroke: m.stroke.as_ref().map(stroke_of),
+                }),
+            })
+            .collect();
+        ResolvedSymbol { layers }
     }
 
-    /// Set one property to a value read from SQL.
-    fn set(&mut self, property: Property, value: Value) {
-        fn marker_stroke(m: &mut Marker) -> Option<&mut Stroke> {
-            m.stroke.as_mut()
-        }
-        match (property, value) {
-            (Property::FillColor, Value::Color(c)) => {
-                if let Some(f) = &mut self.fill {
-                    f.color = c;
-                }
-            }
-            (Property::StrokeColor, Value::Color(c)) => {
-                if let Some(s) = &mut self.stroke {
+    /// Set one property of symbol layer `layer` to a value read from SQL.
+    /// A property the layer does not have is ignored.
+    fn set(&mut self, layer: usize, property: Property, value: Value) {
+        use ResolvedLayer as L;
+        let Some(target) = self.layers.get_mut(layer) else {
+            return;
+        };
+        match (target, property, value) {
+            (L::Fill(f), Property::FillColor, Value::Color(c)) => f.color = c,
+            (L::Stroke(s), Property::StrokeColor, Value::Color(c)) => s.paint.color = c,
+            (L::Stroke(s), Property::StrokeWidth, Value::Length(w)) => s.width = w,
+            (L::Marker(m), Property::MarkerSize, Value::Length(size)) => m.size = size,
+            (L::Marker(m), Property::MarkerFill, Value::Color(c)) => m.fill.color = c,
+            (L::Marker(m), Property::MarkerStrokeColor, Value::Color(c)) => {
+                if let Some(s) = &mut m.stroke {
                     s.paint.color = c;
                 }
             }
-            (Property::StrokeWidth, Value::Length(w)) => {
-                if let Some(s) = &mut self.stroke {
-                    s.width = w;
-                }
-            }
-            (Property::MarkerSize, Value::Length(size)) => {
-                if let Some(m) = &mut self.marker {
-                    m.size = size;
-                }
-            }
-            (Property::MarkerFill, Value::Color(c)) => {
-                if let Some(m) = &mut self.marker {
-                    m.fill.color = c;
-                }
-            }
-            (Property::MarkerStrokeColor, Value::Color(c)) => {
-                if let Some(s) = self.marker.as_mut().and_then(marker_stroke) {
-                    s.paint.color = c;
-                }
-            }
-            (Property::MarkerStrokeWidth, Value::Length(w)) => {
-                if let Some(s) = self.marker.as_mut().and_then(marker_stroke) {
+            (L::Marker(m), Property::MarkerStrokeWidth, Value::Length(w)) => {
+                if let Some(s) = &mut m.stroke {
                     s.width = w;
                 }
             }
             _ => {}
+        }
+    }
+}
+
+/// Whether `property` is a property of symbol layer `layer`.
+fn has_property(layer: &SymbolLayer, property: Property) -> bool {
+    match property {
+        Property::FillColor => matches!(layer, SymbolLayer::Fill(_)),
+        Property::StrokeColor | Property::StrokeWidth => matches!(layer, SymbolLayer::Stroke(_)),
+        Property::MarkerSize | Property::MarkerFill => matches!(layer, SymbolLayer::Marker(_)),
+        Property::MarkerStrokeColor | Property::MarkerStrokeWidth => {
+            matches!(layer, SymbolLayer::Marker(m) if m.stroke.is_some())
         }
     }
 }
@@ -439,15 +460,15 @@ impl Value {
 }
 
 /// A rule's symbol prepared for per-feature resolution: its constants are
-/// resolved once, and each [`Slot`] whose symbol layer is the one drawn is
-/// applied on top from the feature's values. Unusable values (`NULL`, a
+/// resolved once, and each [`Slot`] is applied on top, to the symbol layer
+/// it indexes, from the feature's values. Unusable values (`NULL`, a
 /// malformed colour, a negative width) keep the default and are counted for
 /// [`report`](Self::report).
 struct SymbolTemplate<'a> {
     slots: &'a [Slot],
     base: ResolvedSymbol,
-    /// Per slot: whether its symbol layer is the one drawn (the last of its
-    /// kind; [`ResolvedSymbol`] holds one fill, stroke and marker).
+    /// Per slot: whether it indexes a symbol layer that has its property,
+    /// as every slot of the rule's own compiled query does.
     active: Vec<bool>,
     /// Per slot: features with an unusable value, and the first such value.
     invalid: Vec<(usize, String)>,
@@ -456,22 +477,13 @@ struct SymbolTemplate<'a> {
 
 impl<'a> SymbolTemplate<'a> {
     fn new(symbol: &Symbol, slots: &'a [Slot]) -> Self {
-        let last = |kind: fn(&SymbolLayer) -> bool| symbol.layers.iter().rposition(kind);
-        let fill = last(|l| matches!(l, SymbolLayer::Fill(_)));
-        let stroke = last(|l| matches!(l, SymbolLayer::Stroke(_)));
-        let marker = last(|l| matches!(l, SymbolLayer::Marker(_)));
         let active = slots
             .iter()
             .map(|slot| {
-                let drawn = match slot.property {
-                    Property::FillColor => fill,
-                    Property::StrokeColor | Property::StrokeWidth => stroke,
-                    Property::MarkerSize
-                    | Property::MarkerFill
-                    | Property::MarkerStrokeColor
-                    | Property::MarkerStrokeWidth => marker,
-                };
-                drawn == Some(slot.layer)
+                symbol
+                    .layers
+                    .get(slot.layer)
+                    .is_some_and(|layer| has_property(layer, slot.property))
             })
             .collect();
         SymbolTemplate {
@@ -497,7 +509,7 @@ impl<'a> SymbolTemplate<'a> {
             }
             let value = values.get(i).and_then(Option::as_ref);
             match Value::parse(slot.property, value) {
-                Some(v) => symbol.set(slot.property, v),
+                Some(v) => symbol.set(slot.layer, slot.property, v),
                 None => {
                     let (count, example) = &mut self.invalid[i];
                     if *count == 0 {
@@ -515,12 +527,12 @@ impl<'a> SymbolTemplate<'a> {
     }
 
     /// One warning per property that had unusable values.
-    fn report(&self, layer_name: &str, warnings: &mut Vec<String>) {
+    fn report(&self, layer_name: &str, rule_name: &str, warnings: &mut Vec<String>) {
         for (slot, (count, example)) in self.slots.iter().zip(&self.invalid) {
             if *count > 0 {
                 warnings.push(format!(
-                    "layer “{layer_name}”: {count} of {} features got no usable {} from `{}` \
-                     (e.g. {example}) and use the default",
+                    "layer “{layer_name}”: {count} of {} features of rule “{rule_name}” got no \
+                     usable {} from `{}` (e.g. {example}) and use the default",
                     self.resolved,
                     slot.property.label(),
                     slot.sql.trim(),
@@ -530,40 +542,97 @@ impl<'a> SymbolTemplate<'a> {
     }
 }
 
+/// What one display-list item of a feature is drawn with: one symbol layer,
+/// or a fill and the stroke right above it, which one path item draws (fill,
+/// then stroke) as well as two would.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Pass<'a> {
+    fill: Option<&'a Paint>,
+    stroke: Option<&'a Stroke>,
+    marker: Option<&'a Marker>,
+}
+
+/// The passes that draw `layers`, bottom to top.
+fn passes(layers: &[ResolvedLayer]) -> Vec<Pass<'_>> {
+    let mut out = Vec::with_capacity(layers.len());
+    let mut i = 0;
+    while i < layers.len() {
+        let pass = match (&layers[i], layers.get(i + 1)) {
+            (ResolvedLayer::Fill(fill), Some(ResolvedLayer::Stroke(stroke))) => {
+                i += 1;
+                Pass {
+                    fill: Some(fill),
+                    stroke: Some(stroke),
+                    ..Default::default()
+                }
+            }
+            (ResolvedLayer::Fill(fill), _) => Pass {
+                fill: Some(fill),
+                ..Default::default()
+            },
+            (ResolvedLayer::Stroke(stroke), _) => Pass {
+                stroke: Some(stroke),
+                ..Default::default()
+            },
+            (ResolvedLayer::Marker(marker), _) => Pass {
+                marker: Some(marker),
+                ..Default::default()
+            },
+        };
+        out.push(pass);
+        i += 1;
+    }
+    out
+}
+
+/// Draw one feature with `layers`, one symbol layer (or merged fill and
+/// stroke, see [`Pass`]) at a time over all of its parts. Polygons take
+/// fills and strokes, lines strokes and points markers; a symbol layer that
+/// does not apply to the geometry draws nothing.
 fn push_geometry(
     group: &mut Group,
     geom: &Geometry<f64>,
-    symbol: &ResolvedSymbol,
+    layers: &[ResolvedLayer],
+    vp: &Viewport,
+    fref: FeatureRef,
+) {
+    for pass in passes(layers) {
+        push_pass(group, geom, &pass, vp, fref);
+    }
+}
+
+fn push_pass(
+    group: &mut Group,
+    geom: &Geometry<f64>,
+    pass: &Pass,
     vp: &Viewport,
     fref: FeatureRef,
 ) {
     match geom {
-        Geometry::Point(p) => push_point(group, p, symbol, vp, fref),
+        Geometry::Point(p) => push_point(group, p, pass, vp, fref),
         Geometry::MultiPoint(mp) => {
             mp.0.iter()
-                .for_each(|p| push_point(group, p, symbol, vp, fref))
+                .for_each(|p| push_point(group, p, pass, vp, fref))
         }
-        Geometry::LineString(ls) => push_lines(group, std::slice::from_ref(ls), symbol, vp, fref),
-        Geometry::MultiLineString(mls) => push_lines(group, &mls.0, symbol, vp, fref),
-        Geometry::Polygon(poly) => {
-            push_polygons(group, std::slice::from_ref(poly), symbol, vp, fref)
-        }
-        Geometry::MultiPolygon(mp) => push_polygons(group, &mp.0, symbol, vp, fref),
+        Geometry::LineString(ls) => push_lines(group, std::slice::from_ref(ls), pass, vp, fref),
+        Geometry::MultiLineString(mls) => push_lines(group, &mls.0, pass, vp, fref),
+        Geometry::Polygon(poly) => push_polygons(group, std::slice::from_ref(poly), pass, vp, fref),
+        Geometry::MultiPolygon(mp) => push_polygons(group, &mp.0, pass, vp, fref),
         Geometry::GeometryCollection(gc) => {
             gc.0.iter()
-                .for_each(|g| push_geometry(group, g, symbol, vp, fref))
+                .for_each(|g| push_pass(group, g, pass, vp, fref))
         }
         Geometry::Line(l) => {
             let ls = LineString::from(vec![l.start, l.end]);
-            push_lines(group, std::slice::from_ref(&ls), symbol, vp, fref)
+            push_lines(group, std::slice::from_ref(&ls), pass, vp, fref)
         }
         Geometry::Rect(r) => {
             let poly = r.to_polygon();
-            push_polygons(group, std::slice::from_ref(&poly), symbol, vp, fref)
+            push_polygons(group, std::slice::from_ref(&poly), pass, vp, fref)
         }
         Geometry::Triangle(t) => {
             let poly = t.to_polygon();
-            push_polygons(group, std::slice::from_ref(&poly), symbol, vp, fref)
+            push_polygons(group, std::slice::from_ref(&poly), pass, vp, fref)
         }
     }
 }
@@ -579,11 +648,11 @@ fn ring_px(coords: &[Coord<f64>], vp: &Viewport) -> Vec<[f32; 2]> {
 fn push_polygons(
     group: &mut Group,
     polys: &[Polygon<f64>],
-    symbol: &ResolvedSymbol,
+    pass: &Pass,
     vp: &Viewport,
     fref: FeatureRef,
 ) {
-    if symbol.fill.is_none() && symbol.stroke.is_none() {
+    if pass.fill.is_none() && pass.stroke.is_none() {
         return;
     }
     let mut path = Path {
@@ -599,8 +668,8 @@ fn push_polygons(
     if !path.is_empty() {
         group.push(Item::Path(PathItem {
             path,
-            fill: symbol.fill.clone(),
-            stroke: symbol.stroke.clone(),
+            fill: pass.fill.cloned(),
+            stroke: pass.stroke.cloned(),
             feature: Some(fref),
         }));
     }
@@ -609,11 +678,11 @@ fn push_polygons(
 fn push_lines(
     group: &mut Group,
     lines: &[LineString<f64>],
-    symbol: &ResolvedSymbol,
+    pass: &Pass,
     vp: &Viewport,
     fref: FeatureRef,
 ) {
-    let Some(stroke) = &symbol.stroke else { return };
+    let Some(stroke) = pass.stroke else { return };
     let mut path = Path::new();
     for line in lines {
         path.add_polyline(&ring_px(&line.0, vp));
@@ -628,14 +697,8 @@ fn push_lines(
     }
 }
 
-fn push_point(
-    group: &mut Group,
-    p: &Point<f64>,
-    symbol: &ResolvedSymbol,
-    vp: &Viewport,
-    fref: FeatureRef,
-) {
-    let Some(marker) = &symbol.marker else {
+fn push_point(group: &mut Group, p: &Point<f64>, pass: &Pass, vp: &Viewport, fref: FeatureRef) {
+    let Some(marker) = pass.marker else {
         return;
     };
     let [x, y] = vp.to_px(p.x(), p.y());
@@ -688,38 +751,38 @@ mod tests {
         let a = template
             .resolve(&[text("#21908c"), Some(SlotValue::Number(2.5))])
             .into_owned();
-        assert_eq!(a.fill, Some(Paint::from(Color::rgb(0x21, 0x90, 0x8c))));
-        let stroke = a.stroke.unwrap();
-        assert_eq!((stroke.paint.color, stroke.width), (RED, 2.5));
-        assert_eq!(stroke.dash, Some(vec![2.0, 1.0]), "constants are kept");
+        assert_eq!(fill(&a, 0), &Paint::from(Color::rgb(0x21, 0x90, 0x8c)));
+        let outline = stroke(&a, 1);
+        assert_eq!((outline.paint.color, outline.width), (RED, 2.5));
+        assert_eq!(outline.dash, Some(vec![2.0, 1.0]), "constants are kept");
 
         // Unusable values keep the defaults and are reported once per property.
         let b = template
             .resolve(&[None, Some(SlotValue::Number(-1.0))])
             .into_owned();
-        assert_eq!(b.fill, Some(Paint::from(DEFAULT_FILL)));
-        assert_eq!(b.stroke.unwrap().width, DEFAULT_STROKE_WIDTH as f32);
+        assert_eq!(fill(&b, 0), &Paint::from(DEFAULT_FILL));
+        assert_eq!(stroke(&b, 1).width, DEFAULT_STROKE_WIDTH as f32);
         let c = template
             .resolve(&[text("teal"), Some(SlotValue::Number(f64::NAN))])
             .into_owned();
-        assert_eq!(c.fill, Some(Paint::from(DEFAULT_FILL)));
+        assert_eq!(fill(&c, 0), &Paint::from(DEFAULT_FILL));
         template.resolve(&[text("#fff"), Some(SlotValue::Number(0.0))]);
         // Table data, not just style JSON: a multibyte character where a
         // byte-wise parser would split it is unusable, not a panic.
         let d = template
             .resolve(&[text("#aéaaa"), Some(SlotValue::Number(1.0))])
             .into_owned();
-        assert_eq!(d.fill, Some(Paint::from(DEFAULT_FILL)));
+        assert_eq!(fill(&d, 0), &Paint::from(DEFAULT_FILL));
 
         let mut warnings = Vec::new();
-        template.report("Countries", &mut warnings);
+        template.report("Countries", "pop", &mut warnings);
         assert_eq!(
             warnings,
             [
-                "layer “Countries”: 3 of 5 features got no usable fill color from `x` \
-                 (e.g. NULL) and use the default",
-                "layer “Countries”: 2 of 5 features got no usable stroke width from `x` \
-                 (e.g. -1) and use the default",
+                "layer “Countries”: 3 of 5 features of rule “pop” got no usable fill color \
+                 from `x` (e.g. NULL) and use the default",
+                "layer “Countries”: 2 of 5 features of rule “pop” got no usable stroke width \
+                 from `x` (e.g. -1) and use the default",
             ]
         );
     }
@@ -735,17 +798,17 @@ mod tests {
             "constant styles are not copied per feature"
         );
         let r = template.resolve(&[]).into_owned();
-        let marker = r.marker.unwrap();
+        let marker = marker(&r, 0);
         assert_eq!(marker.size, 6.0);
         assert_eq!(marker.fill.color, Color::rgb(0xe5, 0x39, 0x35));
         let mut warnings = Vec::new();
-        template.report("Places", &mut warnings);
+        template.report("Places", "default", &mut warnings);
         assert!(warnings.is_empty());
     }
 
     #[test]
-    fn only_the_drawn_layer_of_each_kind_takes_slot_values() {
-        // Two fills: the second is drawn; a value for the first is ignored.
+    fn slot_values_go_to_the_layer_they_index() {
+        // Two fills, both drawn: a value for the first leaves the second alone.
         let symbol = Symbol {
             layers: vec![
                 SymbolLayer::Fill(FillSymbol { color: sql("a") }),
@@ -775,10 +838,163 @@ mod tests {
                 text("#00ff00"),
             ])
             .into_owned();
-        assert_eq!(r.fill, Some(Paint::from(RED)));
-        let marker = r.marker.unwrap();
-        assert_eq!(marker.size, 9.0);
-        assert_eq!(marker.stroke.unwrap().paint.color, Color::rgb(0, 255, 0));
+        assert_eq!(fill(&r, 0), &Paint::from(Color::BLACK));
+        assert_eq!(fill(&r, 1), &Paint::from(RED));
+        let m = marker(&r, 2);
+        assert_eq!(m.size, 9.0);
+        assert_eq!(
+            m.stroke.as_ref().unwrap().paint.color,
+            Color::rgb(0, 255, 0)
+        );
+
+        // A slot that does not match its layer (not one `compile` makes) is
+        // ignored rather than written into another layer.
+        let stray = [slot(1, Property::StrokeWidth), slot(7, Property::FillColor)];
+        let mut template = SymbolTemplate::new(&symbol, &stray);
+        let r = template
+            .resolve(&[Some(SlotValue::Number(3.0)), text("#000000")])
+            .into_owned();
+        assert_eq!(r, ResolvedSymbol::constants(&symbol));
+        let mut warnings = Vec::new();
+        template.report("Places", "default", &mut warnings);
+        assert!(warnings.is_empty());
+    }
+
+    fn fill_layer(c: Color) -> ResolvedLayer {
+        ResolvedLayer::Fill(Paint::from(c))
+    }
+
+    fn stroke_layer(width: f32) -> ResolvedLayer {
+        ResolvedLayer::Stroke(Stroke::new(Color::BLACK, width))
+    }
+
+    fn marker_layer(size: f32) -> ResolvedLayer {
+        ResolvedLayer::Marker(Marker {
+            size,
+            fill: Paint::from(RED),
+            stroke: None,
+        })
+    }
+
+    /// Each pass as (fill, stroke width, marker size).
+    fn pass_summary(layers: &[ResolvedLayer]) -> Vec<(Option<Color>, Option<f32>, Option<f32>)> {
+        passes(layers)
+            .iter()
+            .map(|p| {
+                (
+                    p.fill.map(|f| f.color),
+                    p.stroke.map(|s| s.width),
+                    p.marker.map(|m| m.size),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_fill_merges_with_the_stroke_right_above_it() {
+        let white = Color::WHITE;
+        assert_eq!(
+            pass_summary(&[fill_layer(RED), stroke_layer(1.0)]),
+            [(Some(RED), Some(1.0), None)],
+            "the default polygon symbol stays one item per feature"
+        );
+        // A stroke under a fill, two strokes (a casing), a fill on a fill:
+        // one pass per layer, in order.
+        assert_eq!(
+            pass_summary(&[
+                stroke_layer(6.0),
+                stroke_layer(4.0),
+                fill_layer(RED),
+                fill_layer(white),
+                stroke_layer(1.0),
+                marker_layer(5.0),
+                fill_layer(RED),
+            ]),
+            [
+                (None, Some(6.0), None),
+                (None, Some(4.0), None),
+                (Some(RED), None, None),
+                (Some(white), Some(1.0), None),
+                (None, None, Some(5.0)),
+                (Some(RED), None, None),
+            ]
+        );
+        assert!(passes(&[]).is_empty());
+    }
+
+    /// Every symbol layer draws, bottom to top, whatever its kind: a stroke
+    /// under a fill is no longer drawn over it, and both strokes of a casing
+    /// draw.
+    #[test]
+    fn features_draw_every_symbol_layer_in_order() {
+        let vp = Viewport::fit(Bbox::new(0.0, 0.0, 100.0, 50.0), 200, 100);
+        let fref = FeatureRef {
+            layer: carto_core::LayerId::new(),
+            feature_id: 1,
+        };
+        let square = Geometry::Polygon(Polygon::new(
+            LineString::from(vec![(10.0, 10.0), (40.0, 10.0), (40.0, 40.0), (10.0, 10.0)]),
+            vec![],
+        ));
+        let road = Geometry::LineString(LineString::from(vec![(0.0, 0.0), (90.0, 40.0)]));
+        let place = Geometry::MultiPoint(vec![Point::new(5.0, 5.0), Point::new(9.0, 9.0)].into());
+        let layers = [
+            stroke_layer(6.0),
+            fill_layer(RED),
+            stroke_layer(4.0),
+            marker_layer(5.0),
+        ];
+        let drawn = |geom: &Geometry<f64>| {
+            let mut group = Group::default();
+            push_geometry(&mut group, geom, &layers, &vp, fref);
+            group
+                .items
+                .iter()
+                .map(|item| match item {
+                    Item::Path(p) => (
+                        p.fill.as_ref().map(|f| f.color),
+                        p.stroke.as_ref().map(|s| s.width),
+                    ),
+                    other => panic!("not a path: {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            drawn(&square),
+            [(None, Some(6.0)), (Some(RED), Some(4.0))],
+            "polygons take fills and strokes, merging a fill with the stroke above it"
+        );
+        assert_eq!(
+            drawn(&road),
+            [(None, Some(6.0)), (None, Some(4.0))],
+            "lines take strokes"
+        );
+        assert_eq!(
+            drawn(&place),
+            [(Some(RED), None), (Some(RED), None)],
+            "points take markers, one per part"
+        );
+    }
+
+    fn fill(r: &ResolvedSymbol, i: usize) -> &Paint {
+        match &r.layers[i] {
+            ResolvedLayer::Fill(p) => p,
+            other => panic!("layer {i} is not a fill: {other:?}"),
+        }
+    }
+
+    fn stroke(r: &ResolvedSymbol, i: usize) -> &Stroke {
+        match &r.layers[i] {
+            ResolvedLayer::Stroke(s) => s,
+            other => panic!("layer {i} is not a stroke: {other:?}"),
+        }
+    }
+
+    fn marker(r: &ResolvedSymbol, i: usize) -> &Marker {
+        match &r.layers[i] {
+            ResolvedLayer::Marker(m) => m,
+            other => panic!("layer {i} is not a marker: {other:?}"),
+        }
     }
 
     #[test]

@@ -127,10 +127,19 @@ impl<'de> Deserialize<'de> for Color {
 }
 
 /// Symbology for a vector layer: an ordered list of rules. Every rule whose
-/// filter and scale range match a feature draws it with the rule's symbol.
+/// filter and scale range match a feature draws it with the rule's symbol;
+/// later rules draw on top of earlier ones.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct VectorStyle {
     pub rules: Vec<Rule>,
+    /// Symbol levels: draw the layer one symbol-layer index at a time
+    /// rather than one feature at a time, so the first symbol layer of every
+    /// rule and feature (a road's casing) lies under the second of all of
+    /// them (its fill), and so on. Without it each feature gets its whole
+    /// symbol before the next feature, rule by rule, so where roads cross a
+    /// casing drawn later cuts across a fill drawn earlier.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub symbol_levels: bool,
 }
 
 impl VectorStyle {
@@ -143,6 +152,7 @@ impl VectorStyle {
                 max_scale: None,
                 symbol,
             }],
+            ..Default::default()
         }
     }
 
@@ -409,6 +419,17 @@ pub struct Rule {
     pub symbol: Symbol,
 }
 
+impl Rule {
+    /// Whether the rule draws at 1 : `scale_denominator`, i.e. `min_scale <=
+    /// scale_denominator <= max_scale`, an absent bound being open. A `NaN`
+    /// denominator (a degenerate view) is outside every bounded range, so
+    /// only rules without one draw.
+    pub fn applies_at(&self, scale_denominator: f64) -> bool {
+        self.min_scale.is_none_or(|min| scale_denominator >= min)
+            && self.max_scale.is_none_or(|max| scale_denominator <= max)
+    }
+}
+
 /// A symbol is a stack of symbol layers drawn bottom to top.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Symbol {
@@ -561,6 +582,60 @@ mod tests {
         let scales =
             r#"{"rules":[{"name":"r","min_scale":10,"max_scale":5,"symbol":{"layers":[]}}]}"#;
         assert!(bad(scales).contains("min_scale"));
+    }
+
+    fn ranged(min_scale: Option<f64>, max_scale: Option<f64>) -> Rule {
+        Rule {
+            name: "r".into(),
+            filter: None,
+            min_scale,
+            max_scale,
+            symbol: Symbol::default(),
+        }
+    }
+
+    /// Three scales, zoomed in to zoomed out, against a rule for each part
+    /// of the range and open-ended ones.
+    #[test]
+    fn rules_apply_inside_their_scale_range() {
+        let (city, region, world) = (25_000.0, 5_000_000.0, 150_000_000.0);
+        let cases = [
+            (ranged(None, None), [true, true, true]),
+            (ranged(None, Some(100_000.0)), [true, false, false]),
+            (
+                ranged(Some(100_000.0), Some(50_000_000.0)),
+                [false, true, false],
+            ),
+            (ranged(Some(50_000_000.0), None), [false, false, true]),
+        ];
+        for (rule, expected) in cases {
+            let got = [city, region, world].map(|d| rule.applies_at(d));
+            assert_eq!(got, expected, "{:?}..{:?}", rule.min_scale, rule.max_scale);
+        }
+        // Both bounds are inclusive.
+        let band = ranged(Some(100_000.0), Some(50_000_000.0));
+        assert!(band.applies_at(100_000.0) && band.applies_at(50_000_000.0));
+        assert!(!band.applies_at(f64::NAN));
+        assert!(ranged(None, None).applies_at(f64::NAN));
+    }
+
+    #[test]
+    fn symbol_levels_default_off_and_round_trip() {
+        let plain = VectorStyle::default_line();
+        assert!(!plain.symbol_levels);
+        assert!(
+            !plain.to_json().unwrap().contains("symbol_levels"),
+            "off is not written"
+        );
+        let json = r##"{"symbol_levels": true, "rules": [{"name": "roads", "symbol": {"layers": [
+            {"type": "stroke", "color": "#455a64", "width": 6},
+            {"type": "stroke", "color": "#ffffff", "width": 4}]}}]}"##;
+        let style = VectorStyle::from_json(json).unwrap();
+        assert!(style.symbol_levels);
+        assert_eq!(
+            VectorStyle::from_json(&style.to_json().unwrap()).unwrap(),
+            style
+        );
     }
 
     #[test]

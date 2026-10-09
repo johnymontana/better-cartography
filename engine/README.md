@@ -40,7 +40,13 @@ print `skipped: …` and pass where it is not installed; every Mac has them.
 
 A style property is a constant or `{"sql": "…"}`, and a rule's `filter` is a SQL
 `WHERE` fragment. `carto_data::style_query::compile` turns a layer's rule into one
-DuckDB query per render, with one column per SQL property. Expressions can use the
+DuckDB query per render, with one column per SQL property. A layer draws every rule
+whose `min_scale`…`max_scale` (scale denominators, both inclusive, either optional)
+holds the view's `scale_denominator`, in rule order with later rules on top, one
+query each; rules out of range run no query. Within a rule each feature is drawn with
+its symbol layers bottom to top; with `"symbol_levels": true` on the style the layer
+is drawn one symbol-layer index at a time instead, so the first layers (casings) of
+every rule and feature lie under all the second layers (fills). Expressions can use the
 layer's columns (`geom` is the geometry as stored, in the layer's CRS), any DuckDB
 function, the render parameters `scale_denominator` (1 : N at the output size, one
 point per pixel) and `view_bbox`, and these macros, which every `Database`
@@ -66,6 +72,18 @@ carto style set map.bcarto <layer> --json - <<'EOF'
 {"rules": [{"name": "population", "symbol": {"layers": [
   {"type": "fill", "color": {"sql": "color_ramp('viridis', POP_EST / 1.4e9)"}}]}}]}
 EOF
+
+# Cased roads: minor roads only zoomed in to 1 : 5 M, motorways on top at every scale.
+carto style set map.bcarto <layer> --json - <<'EOF'
+{"symbol_levels": true, "rules": [
+  {"name": "roads", "filter": "highway <> 'motorway'", "max_scale": 5e6,
+   "symbol": {"layers": [{"type": "stroke", "color": "#78909c", "width": 7},
+                         {"type": "stroke", "color": "#ffffff", "width": 5}]}},
+  {"name": "motorway", "filter": "highway = 'motorway'",
+   "symbol": {"layers": [{"type": "stroke", "color": "#bf360c", "width": 9},
+                         {"type": "stroke", "color": "#ffb74d", "width": 6}]}}]}
+EOF
+carto render map.bcarto --out city.png --extent=1.9e6,1.0e6,2.6e6,1.5e6   # not saved
 ```
 
 If DuckDB rejects the SQL, whether while preparing it (a syntax error, an unknown
@@ -81,7 +99,8 @@ query runs inside DuckDB's `query()` table function, so it is always exactly one
 
 `carto-render/tests/golden.rs` renders small inline fixtures (polygons with a hole,
 solid and dashed lines, point markers, districts styled by a SQL colour ramp and
-filter; Web Mercator and Equal Earth) at 320×200 and compares them with the PNGs in
+filter, a road network styled by scale-ranged rules with symbol levels at three
+zooms; Web Mercator and Equal Earth) at 320×200 and compares them with the PNGs in
 `carto-render/tests/golden/` through `carto_testkit::golden::assert_png`. The score is a
 perceptual DSSIM (multi-scale SSIM per 64×64 tile, worst tile wins) and fails above
 `golden::THRESHOLD` (0.02): a stroke one pixel wider or a missing marker fails,
