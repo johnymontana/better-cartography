@@ -101,7 +101,7 @@ impl Session {
             Some(db) => db.check_crs(&target)?,
             None => Database::open_in_memory()?.check_crs(&target)?,
         }
-        let view = self.fit_extent(&target)?.map(|extent| View {
+        let view = self.data_extent(&target)?.map(|extent| View {
             extent,
             ..self.project.view.clone()
         });
@@ -334,7 +334,7 @@ impl Session {
         if self.db.is_none() {
             return Err(SessionError::NoDatabase);
         }
-        let Some(extent) = self.fit_extent(&self.project.crs.to_auth_string())? else {
+        let Some(extent) = self.data_extent(&self.project.crs.to_auth_string())? else {
             return Ok(false);
         };
         self.set_view_extent(extent)?;
@@ -343,7 +343,7 @@ impl Session {
 
     /// The view extent that shows every table-backed vector layer in
     /// `target_crs`, padded by 5 %, or `None` when there is no data to show.
-    fn fit_extent(&self, target_crs: &str) -> Result<Option<Bbox>, SessionError> {
+    fn data_extent(&self, target_crs: &str) -> Result<Option<Bbox>, SessionError> {
         let Some(db) = self.db.as_ref() else {
             return Ok(None);
         };
@@ -914,7 +914,7 @@ mod tests {
         s
     }
 
-    /// The data bounds behind a zoom-to-data view: `fit_extent` pads every
+    /// The data bounds behind a zoom-to-data view: `data_extent` pads every
     /// side by 5 % of the longer side.
     fn unpadded(view: Bbox) -> [f64; 4] {
         let pad = view.width().max(view.height()) / 1.1 * 0.05;
