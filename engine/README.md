@@ -318,6 +318,12 @@ thread with connections of its own (`Database::try_clone`):
   (`Session::set_scene_observer`, `Engine.set_scene_observer` with a Swift
   `SceneObserver`) hears, on the render thread, when the scene is ready; the app's canvas
   then redraws. Only the newest request is built.
+- A build that finishes after a newer request, or after a frame stopped wanting it (a
+  frame that draws the scene it has without asking for another withdraws a pending
+  request), is late. It reaches the screen only when it shows the map the newest request
+  asks for at another view, as during a pinch past 2×, which asks for a scene on every
+  frame: it is then a closer stale picture than the one it replaces. Any other late build
+  (an edit superseded by the next, an undone edit) is dropped and never shows.
 - On the render thread each table-backed vector layer is built on its own, those missing
   in parallel (rayon), then assembled with the label pass. Layers are kept per layer
   source, style and name, map CRS, viewport and data version (bumped by imports): a style
@@ -332,12 +338,18 @@ A layer's query reads the view grown by its own width and height on every side
 (`scene::query_rect`), mapped into the layer's CRS with GDAL (`carto_data::layer_window`,
 the same sampling as `view_bbox`) and written as `ST_Intersects(geom,
 ST_MakeEnvelope(…))` with literals, which DuckDB answers from the R-tree index every
-import builds; at a projection's edge the whole table is read. Rows come back in table
-order whichever way DuckDB reads them (an R-tree scan yields the tree's order), so
-overlapping features stack alike with and without a window. On the canvas a layer draws
-at most `VERTEX_BUDGET` (2 M) coordinates: the features in view first, then those around
-it, each in drawing order, with a warning that counts what it left out. Exports draw
-every feature.
+import builds; at a projection's edge the whole table is read. For a geographic layer
+the rectangle is clamped to the world and reaches a pole in view at every longitude;
+geographic is what GDAL reads in the layer's CRS (`carto_data::is_geographic`), however
+it is spelled (`EPSG:4283`, WKT), with a list of common names only for a definition GDAL
+cannot parse. Rows come back in table order whichever way DuckDB reads them (an R-tree
+scan yields the tree's order), so overlapping features stack alike with and without a
+window. On the canvas a layer draws at most `VERTEX_BUDGET` (2 M) coordinates: the
+features in view first, then those around it, each in drawing order, with a warning that
+counts what it left out. The first feature in view that alone holds more than the budget
+is drawn even so, and the warning names it, so that no layer is blank at every zoom
+because of one feature until generalization (#11) simplifies it. Exports draw every
+feature.
 
 The Metal backend draws with 4× MSAA, so Ganesh tessellates large paths on the GPU,
 from Skia pictures (`carto_render::picture`): each scene, and each layer the render thread
@@ -359,6 +371,11 @@ coordinates at the world view) pans at 10.5 ms p50 and 10.7 ms p95 (7.2 ms) and 
 at 11.2 ms p50 and 11.7 ms p95 (7.2 ms); the settled frame after a gesture redraws the
 old scene in about 12.5 ms (8.3 ms), the render thread rebuilds in about 175 ms, and the
 first frame of the new scene, which records its pictures, takes about 41 ms (33 ms). A
+pinch on past 2× (`canvas_frame_time`'s third gesture) asks for a scene on every frame
+beyond the drift bound and draws the cached one stale meanwhile; the first scene built
+lands mid-gesture about 200 ms (14 to 15 frames) after the first stale frame, and the
+frame it lands on, which records its pictures, takes about 42 ms (37 ms), the rest of the
+pinch 11.5 ms p50 and 15 ms p95 (7.2 ms). A
 million points imported from GeoParquet are on screen about a second after the first
 frame; their pans take about 24 ms a frame (12 ms). A live resize allocates the
 multisampled target for each new size: on 1:10 m its frames take 13 ms p50 and 42 ms p95.

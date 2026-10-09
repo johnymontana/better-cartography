@@ -5,7 +5,9 @@
 //! the frame. Scenes are built on the engine's render thread (#10), so the
 //! frame at the end of a gesture draws the old scene moved into place
 //! ("stale redraw") and the rebuild is timed on its own, as the app sees it:
-//! from that frame until the render thread reports the scene ready.
+//! from that frame until the render thread reports the scene ready. A pinch
+//! on past the 2× zoom drift asks for a scene mid-gesture: the frame on which
+//! it arrives, which records its pictures, is reported on its own line.
 //!
 //! ```sh
 //! cd engine
@@ -79,6 +81,18 @@ impl Times {
             summary(&self.ms)
         );
     }
+}
+
+/// The frame of a gesture on which a scene the render thread built for it
+/// arrives.
+struct Arrival {
+    /// Of the gesture, from 0.
+    frame: usize,
+    /// Frames since the first stale one, which asked for a scene.
+    after: usize,
+    since_asked_ms: f64,
+    engine_ms: f64,
+    frame_ms: f64,
 }
 
 fn summary(v: &[f64]) -> String {
@@ -214,6 +228,41 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     save("gesture.png")?;
 
+    // A pinch on to 3×: past the 2× zoom drift every frame asks the render
+    // thread for its own scene and draws the cached one meanwhile (stale).
+    // The first scene built lands mid-gesture, on the first frame that is
+    // not stale again, which records its pictures.
+    let mut deep = Stats::new("pinch past 2× (rebuild)");
+    let before_deep = session.scene_builds();
+    let mut first_stale: Option<(usize, Instant)> = None;
+    let mut arrival: Option<Arrival> = None;
+    for i in 0..frames {
+        let extent = shift(view, 0.0, 1.0 + 2.0 * i as f64 / frames as f64);
+        let start = frame(&mut session, &tex, extent, FrameKind::Live, &mut deep);
+        if session.last_frame_was_stale() {
+            first_stale.get_or_insert((i, start));
+        } else if let Some((stale_at, asked)) = first_stale
+            && arrival.is_none()
+            && session.scene_builds() > before_deep
+        {
+            arrival = Some(Arrival {
+                frame: i,
+                after: i - stale_at,
+                since_asked_ms: ms(start - asked),
+                engine_ms: deep.engine_ms[i],
+                frame_ms: deep.frame_ms[i],
+            });
+        }
+    }
+    session.wait_for_scene();
+    let deep_builds = session.scene_builds() - before_deep;
+    // Back to the view the pinches began at, so that the gesture end below
+    // starts from the same scene as without this pinch.
+    let mut back = Stats::new("back to the first view");
+    frame(&mut session, &tex, view, FrameKind::Settled, &mut back);
+    session.wait_for_scene();
+    frame(&mut session, &tex, view, FrameKind::Settled, &mut back);
+
     // Gesture end: the view is committed; the settled frame draws the cached
     // scene moved into place at once, and the render thread rebuilds it.
     let mut commit = Stats::new("gesture end (stale redraw)");
@@ -271,9 +320,27 @@ fn main() -> Result<(), Box<dyn Error>> {
         "{:<26} {first_map:.1} ms after the first frame",
         "map on screen"
     );
-    for s in [&pan, &pinch, &commit] {
+    for s in [&pan, &pinch, &deep] {
         s.print();
     }
+    match &arrival {
+        Some(a) => println!(
+            "{:<26} frame {} of {frames}, {} after the first stale one ({:.0} ms later)\n\
+             {:<44} engine call ms: {:7.2}  until GPU done ms: {:7.2}",
+            "new scene mid-gesture",
+            a.frame + 1,
+            a.after,
+            a.since_asked_ms,
+            "",
+            a.engine_ms,
+            a.frame_ms
+        ),
+        None => println!(
+            "{:<26} none: the pinch ended before the render thread built a scene",
+            "new scene mid-gesture"
+        ),
+    }
+    commit.print();
     rebuild.print();
     fresh.print();
     resize.print();
@@ -281,7 +348,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     resize_rebuild.print();
     println!(
         "scene builds: {gesture_builds} for the first frame and {} gesture frames, \
-         {resize_builds} for {frames} live resize frames; {} layer builds in all",
+         {deep_builds} for the {frames}-frame pinch past 2×, {resize_builds} for {frames} live \
+         resize frames; {} layer builds in all",
         2 * frames,
         session.layer_builds()
     );
