@@ -6,6 +6,7 @@ pub mod cache;
 pub mod metal;
 pub mod raster;
 pub mod scene;
+mod text;
 
 pub use cache::{FrameKind, SceneCache};
 pub use raster::{render_png, render_rgba};

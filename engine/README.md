@@ -27,3 +27,10 @@ Tests that need a Metal device (`carto-render::metal`, the canvas tests in
 `carto-session`) print `skipped <test>: no Metal device` and pass on machines
 without one. `CARTO_REQUIRE_GPU=1` turns that skip into a failure; `make test`
 sets it, since development Macs have a GPU.
+
+Text in the display list (`TextItem`) is shaped with Skia's SkParagraph against the
+system font manager, so any installed font works, variable axes and OpenType features
+included; the glyphs are placed on a straight baseline or along a path and drawn halo
+first, then fill. `cargo run -p carto-render --example text_sample -- out.png` renders
+a sheet of samples. Tests that name a font (Georgia, Skia, a font with an fi ligature)
+print `skipped: …` and pass where it is not installed; every Mac has them.
