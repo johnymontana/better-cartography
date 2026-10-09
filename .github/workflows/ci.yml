@@ -162,6 +162,11 @@ jobs:
              "halo": {"color": "#ffffff", "width": 1.5}, "placement": {"type": "point"},
              "priority": {"sql": "POP_MAX"}}]}}]}
           EOF
+          # A layer name with a leading digit, a space, `&` and a non-ASCII letter, which the
+          # Illustrator profile encodes as Illustrator writes names (#107); the check in #28
+          # confirms Illustrator shows it as "1 Seen & Flüsse".
+          lakes=$("$carto" layers "$pkg" | awk '$2 == "ne_110m_lakes" { print $NF }')
+          "$carto" layer "$pkg" "$lakes" --name "1 Seen & Flüsse"
           "$carto" export "$pkg" -o "$svg" --width 1600 --height 1000 --illustrator 2> "$RUNNER_TEMP/export.err"
           cat "$RUNNER_TEMP/export.err"
           # At world scale some places find no room for their label; any other warning fails.
@@ -175,6 +180,12 @@ jobs:
           texts=$(xmllint --xpath 'count(//*[local-name()="text"])' "$svg")
           if [ "$texts" -lt 100 ]; then
             echo "::error title=CLI smoke export::expected the place labels as <text>, found $texts"
+            exit 1
+          fi
+          # Layers named in Illustrator's encoding, features `<layer>.<feature id>`.
+          if ! grep -q 'id="_x31__Seen__x26__Fl_xFC_sse"' "$svg" ||
+             ! grep -q 'id="ne_x5F_110m_x5F_populated_x5F_places\.[0-9]' "$svg"; then
+            echo "::error title=CLI smoke export::expected Illustrator-encoded layer and feature ids"
             exit 1
           fi
       - name: Upload demo.svg

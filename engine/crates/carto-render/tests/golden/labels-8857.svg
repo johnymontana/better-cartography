@@ -16,7 +16,7 @@
     <path d="M136.37 126.61C136.37 128.27 135.03 129.61 133.37 129.61C131.71 129.61 130.37 128.27 130.37 126.61C130.37 124.96 131.71 123.61 133.37 123.61C135.03 123.61 136.37 124.96 136.37 126.61Z" data-id="1" fill="#e53935" id="points.1" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
     <path d="M215.43 56.56C215.43 58.21 214.08 59.56 212.43 59.56C210.77 59.56 209.43 58.21 209.43 56.56C209.43 54.9 210.77 53.56 212.43 53.56C214.08 53.56 215.43 54.9 215.43 56.56Z" data-id="2" fill="#e53935" id="points.2" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
   </g>
-  <g data-layer="labels" id="labels">
+  <g id="labels">
     <g data-layer="polygons" data-name="polygons" id="polygons-2">
       <g>
         <text fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="100.78" xml:space="preserve" y="64.36">

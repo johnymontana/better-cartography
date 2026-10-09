@@ -2,12 +2,12 @@
 <svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
   <rect fill="#ffffff" height="200" id="background" width="320"/>
   <g data-layer="streets" id="streets">
-    <g data-layer="symbol level 1" data-name="symbol level 1" id="symbol_level_1">
-      <path d="M22.07 56.36L123.7 78.96L210.82 116.02L297.93 137.98" data-id="1" fill="none" id="symbol_level_1.1" stroke="#78909c" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
-      <path d="M22.07 159.83L116.44 123.36L203.56 86.43L297.93 41.09" data-id="0" fill="none" id="symbol_level_1.0" stroke="#bf360c" stroke-linecap="round" stroke-linejoin="round" stroke-width="9"/>
+    <g data-name="symbol level 1" id="streets-symbol_level_1">
+      <path d="M22.07 56.36L123.7 78.96L210.82 116.02L297.93 137.98" data-id="1" fill="none" id="streets.1" stroke="#78909c" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+      <path d="M22.07 159.83L116.44 123.36L203.56 86.43L297.93 41.09" data-id="0" fill="none" id="streets.0" stroke="#bf360c" stroke-linecap="round" stroke-linejoin="round" stroke-width="9"/>
     </g>
-    <g data-layer="symbol level 2" data-name="symbol level 2" id="symbol_level_2">
-      <path d="M22.07 159.83L116.44 123.36L203.56 86.43L297.93 41.09" data-id="0" fill="none" id="symbol_level_2.0" stroke="#ffb74d" stroke-linecap="round" stroke-linejoin="round" stroke-width="6"/>
+    <g data-name="symbol level 2" id="streets-symbol_level_2">
+      <path d="M22.07 159.83L116.44 123.36L203.56 86.43L297.93 41.09" data-id="0" fill="none" id="streets.0-2" stroke="#ffb74d" stroke-linecap="round" stroke-linejoin="round" stroke-width="6"/>
     </g>
   </g>
 </svg>

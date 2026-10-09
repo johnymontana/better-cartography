@@ -855,13 +855,15 @@ fn the_layer_tree_and_labels_reach_the_svg() {
     };
     let svg = write_svg(&dl, WIDTH, HEIGHT, None, &options).unwrap().svg;
 
-    // Every `<g>` start tag, with the `data-layer` of the group it is in.
+    // Every `<g>` start tag, with the `data-layer` of the group it is in, or
+    // its id when that group is not a layer (the labels).
     let mut open: Vec<&str> = Vec::new();
     let mut groups: Vec<(&str, &str)> = Vec::new();
     for line in svg.lines() {
         if line.starts_with("<g") {
             groups.push((open.last().copied().unwrap_or_default(), line));
-            open.push(attribute(line, "data-layer").unwrap_or_default());
+            let name = attribute(line, "data-layer").or_else(|| attribute(line, "id"));
+            open.push(name.unwrap_or_default());
         } else if line == "</g>" {
             open.pop();
         }
@@ -891,7 +893,8 @@ fn the_layer_tree_and_labels_reach_the_svg() {
     let [("", group)] = named(group_name)[..] else {
         panic!("one top-level group layer:\n{svg}");
     };
-    assert_eq!(attribute(group, "id"), Some("Lines___points"));
+    // Encoded as Illustrator writes the name, which it reads back.
+    assert_eq!(attribute(group, "id"), Some("Lines__x26__points"));
     assert_eq!(opacity_and_blend(group), screened, "{group}");
     for name in ["roads", "points"] {
         let [(parent, layer), (labels_parent, labels)] = named(name)[..] else {
