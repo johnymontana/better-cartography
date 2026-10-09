@@ -7,7 +7,7 @@
 //! output pixels. [`LabelPass::finish`] then measures every text, generates
 //! candidates in layer order (`carto_labels::candidates`), seeds the placer
 //! with obstacles taken from the drawn display list (every marker, and the
-//! strokes of layers whose style is an
+//! strokes and filled polygons of layers whose style is an
 //! [`obstacle`](carto_core::VectorStyle::obstacle)), places them
 //! (`carto_labels::place_with`) and returns the placed labels as one
 //! `labels` group, drawn above all layers, holding one group of
@@ -21,12 +21,15 @@ use carto_core::display_list::{
     BlendMode, FeatureRef, FontSpec, Group, Halo, Item, Path, PathCmd, PathItem, Stroke, TextAlign,
     TextItem,
 };
-use carto_core::{Color, Expr, LabelSymbol, Layer, LayerId, Placement, Symbol, SymbolLayer};
+use carto_core::{
+    Color, Expr, LabelHalo, LabelObstacle, LabelSymbol, Layer, LayerId, Placement, Symbol,
+    SymbolLayer,
+};
 use carto_data::style_query::{Property, Slot, SlotValue};
 use carto_labels::{
     Budget, Candidate, LineOptions, Obstacle, PointOptions, PolygonOptions, Position,
-    clip_polyline, clip_ring, line_candidates, place_with, point_candidates, polygon_candidates,
-    stroke_obstacles,
+    clip_polyline, clip_ring, fill_obstacles, line_candidates, place_with, point_candidates,
+    polygon_candidates, stroke_obstacles,
 };
 use geo_types::{Coord, Geometry};
 
@@ -37,9 +40,9 @@ use crate::text;
 const DEFAULT_LABEL_SIZE: f64 = 10.0;
 const DEFAULT_LABEL_COLOR: Color = Color::BLACK;
 const DEFAULT_LABEL_PRIORITY: f64 = 0.0;
-/// Width of leader lines, in points.
-const LEADER_WIDTH: f32 = 0.75;
-/// Length of the pieces stroke obstacles are cut into, in points.
+const DEFAULT_HALO_COLOR: Color = Color::WHITE;
+/// Length of the pieces stroke obstacles are cut into, and height of the
+/// bands fill obstacles are cut into, in points.
 const OBSTACLE_STEP: f32 = 8.0;
 
 /// A feature's label, resolved, waiting for the placement pass.
@@ -57,6 +60,22 @@ pub(crate) struct LabelRequest {
     pub placement: Option<Placement>,
     pub priority: f32,
     pub geometry: LabelGeometry,
+}
+
+impl LabelRequest {
+    /// The stroke of the label's leader line: the placement's colour and
+    /// width, its colour the text's unless it says.
+    fn leader_stroke(&self) -> Stroke {
+        let (color, width) = match self.placement {
+            Some(Placement::Point {
+                leader_color,
+                leader_width,
+                ..
+            }) => (leader_color.unwrap_or(self.color), leader_width),
+            _ => (self.color, Placement::DEFAULT_LEADER_WIDTH),
+        };
+        Stroke::new(color, width as f32)
+    }
 }
 
 /// A feature's geometry in output pixels.
@@ -131,8 +150,8 @@ impl LabelGeometry {
 struct PassLayer {
     id: LayerId,
     name: String,
-    /// Its strokes are obstacles to other layers' labels.
-    obstacle: bool,
+    /// Which of its symbols are obstacles to other layers' labels.
+    obstacle: LabelObstacle,
     /// What its labels' group composites with: the layer's opacity times
     /// that of every group layer it is in, and its blend mode (or, when
     /// that is normal, the innermost group's that is not).
@@ -185,7 +204,7 @@ impl LabelPass {
 
     /// Register a vector layer being built: its index for
     /// [`template`](Self::template).
-    pub(crate) fn layer(&mut self, layer: &Layer, obstacle: bool) -> usize {
+    pub(crate) fn layer(&mut self, layer: &Layer, obstacle: LabelObstacle) -> usize {
         let opacity = self.groups.iter().map(|g| g.0).product::<f32>() * layer.opacity;
         let blend = std::iter::once(layer.blend)
             .chain(self.groups.iter().rev().map(|g| g.1))
@@ -308,11 +327,14 @@ impl LabelPass {
             let request = &self.requests[owners[p.label_id as usize]];
             placed_per_layer[request.layer] += 1;
             let position = &candidates[p.candidate_index].position;
-            if let Some(leader) = position.leader {
+            let stroke = request.leader_stroke();
+            if let Some(leader) = position.leader
+                && stroke.is_drawn()
+            {
                 layer_groups[request.layer].push(Item::Path(PathItem {
                     path: Path::polyline(&leader),
                     fill: None,
-                    stroke: Some(Stroke::new(request.color, LEADER_WIDTH)),
+                    stroke: Some(stroke),
                     feature: Some(request.feature),
                 }));
             }
@@ -351,14 +373,17 @@ impl LabelPass {
     }
 
     /// Markers (the paths of point features) block every label; the
-    /// strokes of obstacle layers block other layers' labels. Also records
-    /// each marked feature's radius, for its own point label's offset.
+    /// strokes of obstacle layers, and their filled polygons unless the
+    /// layer is an obstacle by its outline only, block other layers'
+    /// labels. Also records each marked feature's radius, for its own point
+    /// label's offset.
     ///
     /// Every candidate lies within `view`, so only what reaches into it
-    /// becomes an obstacle: markers whose box meets it, and the parts of
-    /// strokes inside it grown by half the stroke width. The scene holds
-    /// every feature however far out of view, so without this the number
-    /// of stroke boxes would grow without bound as the map zooms in.
+    /// becomes an obstacle: markers whose box meets it, the parts of
+    /// strokes inside it grown by half the stroke width, and the parts of
+    /// filled polygons inside it, covered with bands of boxes. The scene
+    /// holds every feature however far out of view, so without this the
+    /// number of boxes would grow without bound as the map zooms in.
     fn collect_obstacles(
         &self,
         group: &Group,
@@ -402,21 +427,39 @@ impl LabelPass {
                 let r = markers.entry(feature).or_insert(0.0);
                 *r = r.max(radius);
             }
-            if let Some(&layer) = layer_index.get(&feature.layer)
-                && self.layers[layer].obstacle
-                && meets(&bounds, view)
-            {
-                let width = p.stroke.as_ref().map_or(0.0, |s| s.width);
-                let clip = grown(*view);
-                for line in polylines(&p.path) {
-                    for run in clip_polyline(&line, &clip) {
-                        obstacles.extend(stroke_obstacles(
-                            &run,
-                            width,
-                            OBSTACLE_STEP,
-                            Some(layer as u32),
-                        ));
-                    }
+            let Some(&layer) = layer_index.get(&feature.layer) else {
+                continue;
+            };
+            let obstacle = self.layers[layer].obstacle;
+            if obstacle.is_off() || !meets(&bounds, view) {
+                continue;
+            }
+            let subpaths = polylines(&p.path);
+            let filled =
+                obstacle.blocks_fills() && p.fill.is_some() && !self.points.contains(&feature);
+            if filled {
+                // Its edges too: an unstroked fill needs no outline boxes.
+                let rings: Vec<Vec<[f32; 2]>> = subpaths
+                    .iter()
+                    .map(|ring| clip_ring(ring, view))
+                    .filter(|ring| ring.len() >= 3)
+                    .collect();
+                obstacles.extend(fill_obstacles(&rings, OBSTACLE_STEP, Some(layer as u32)));
+            }
+            if filled && p.stroke.is_none() {
+                continue;
+            }
+            // The path's outline, as wide as its stroke (a line without one).
+            let width = p.stroke.as_ref().map_or(0.0, |s| s.width);
+            let clip = grown(*view);
+            for line in &subpaths {
+                for run in clip_polyline(line, &clip) {
+                    obstacles.extend(stroke_obstacles(
+                        &run,
+                        width,
+                        OBSTACLE_STEP,
+                        Some(layer as u32),
+                    ));
                 }
             }
         }
@@ -494,15 +537,20 @@ fn positions(
 ) -> Vec<Vec<Position>> {
     let g = &r.geometry;
     let point_options = |radius: f32| match r.placement {
-        Some(Placement::Point { offset, leader }) => PointOptions {
+        Some(Placement::Point {
+            offset,
+            leader,
+            leader_width,
+            ..
+        }) => PointOptions {
             radius,
             offset: offset as f32,
             leader: leader.map(|l| l as f32),
+            leader_width: leader_width as f32,
         },
         _ => PointOptions {
             radius,
-            offset: 2.0,
-            leader: None,
+            ..PointOptions::default()
         },
     };
     let line_options = match r.placement {
@@ -704,6 +752,13 @@ fn resolve(
         .copied()
         .unwrap_or(DEFAULT_LABEL_COLOR);
     let mut priority = constant_or(&symbol.priority, DEFAULT_LABEL_PRIORITY);
+    let (mut halo_color, mut halo_width) = match &symbol.halo {
+        Some(h) => (
+            h.color.constant().copied().unwrap_or(DEFAULT_HALO_COLOR),
+            constant_or(&h.width, LabelHalo::DEFAULT_WIDTH),
+        ),
+        None => (DEFAULT_HALO_COLOR, 0.0),
+    };
     for (k, (i, slot)) in label.slots.iter().enumerate() {
         let value = values.get(*i).and_then(Option::as_ref);
         let usable = match (slot.property, value) {
@@ -730,6 +785,19 @@ fn resolve(
                 priority = *n;
                 true
             }
+            (Property::LabelHaloColor, Some(SlotValue::Text(s))) => match Color::from_hex(s) {
+                Ok(c) => {
+                    halo_color = c;
+                    true
+                }
+                Err(_) => false,
+            },
+            (Property::LabelHaloWidth, Some(SlotValue::Number(n)))
+                if n.is_finite() && *n >= 0.0 =>
+            {
+                halo_width = *n;
+                true
+            }
             _ => false,
         };
         if !usable {
@@ -745,9 +813,10 @@ fn resolve(
         }
     }
     let text = text.filter(|t| !t.trim().is_empty())?;
-    let halo = symbol.halo.filter(|h| h.width > 0.0).map(|h| Halo {
-        color: h.color,
-        width: h.width as f32,
+    // No halo, or one of no width, draws none.
+    let halo = (symbol.halo.is_some() && halo_width > 0.0).then_some(Halo {
+        color: halo_color,
+        width: halo_width as f32,
     });
     Some(LabelRequest {
         layer: 0,
@@ -837,7 +906,7 @@ mod tests {
     fn obstacles_are_cut_only_in_the_view() {
         let layer = named_layer("coast");
         let mut pass = LabelPass::default();
-        pass.layer(&layer, true);
+        pass.layer(&layer, LabelObstacle::Full);
         let coast = FeatureRef {
             layer: layer.id,
             feature_id: 1,
@@ -870,7 +939,7 @@ mod tests {
         // Markers out of view are no obstacles; those in view are.
         let mut pass = LabelPass::default();
         let dots = named_layer("dots");
-        pass.layer(&dots, false);
+        pass.layer(&dots, LabelObstacle::Off);
         let mut dot = |id: i64, at: [f32; 2]| {
             let feature = FeatureRef {
                 layer: dots.id,
@@ -884,6 +953,167 @@ mod tests {
         assert_eq!(markers.len(), 1);
         assert_eq!(markers[0].bbox, [99.5, 19.5, 104.5, 24.5]);
         assert_eq!(markers[0].layer, None);
+    }
+
+    fn filled(rings: &[&[[f32; 2]]], stroke: Option<f32>, feature: FeatureRef) -> Item {
+        let mut path = Path::new();
+        for ring in rings {
+            path.add_ring(ring);
+        }
+        path.fill_rule = carto_core::display_list::FillRule::EvenOdd;
+        Item::Path(PathItem {
+            path,
+            fill: Some(Color::rgb(0x90, 0xca, 0xf9).into()),
+            stroke: stroke.map(|w| Stroke::new(Color::BLACK, w)),
+            feature: Some(feature),
+        })
+    }
+
+    fn inside(p: [f32; 2], obstacles: &[Obstacle]) -> bool {
+        obstacles.iter().any(|o| {
+            let b = o.bbox;
+            p[0] > b[0] && p[0] < b[2] && p[1] > b[1] && p[1] < b[3]
+        })
+    }
+
+    /// A filled polygon of an obstacle layer blocks over its interior,
+    /// holes left free, clipped to the view; `"outline"` blocks only along
+    /// its edges, as before #106.
+    #[test]
+    fn filled_obstacles_block_their_interior_unless_outline_only() {
+        let lake = named_layer("lakes");
+        let feature = FeatureRef {
+            layer: lake.id,
+            feature_id: 7,
+        };
+        // A 100 × 80 lake with a 20 × 20 island, reaching out of the view
+        // on the left.
+        let shore: &[[f32; 2]] = &[[-50.0, 50.0], [50.0, 50.0], [50.0, 130.0], [-50.0, 130.0]];
+        let island: &[[f32; 2]] = &[[10.0, 80.0], [30.0, 80.0], [30.0, 100.0], [10.0, 100.0]];
+        let item = || filled(&[shore, island], Some(1.0), feature);
+
+        let mut full = LabelPass::default();
+        full.layer(&lake, LabelObstacle::Full);
+        let obstacles = obstacles_in(&full, vec![item()]);
+        assert!(inside([1.0, 60.0], &obstacles), "the lake's interior");
+        assert!(inside([45.0, 120.0], &obstacles));
+        assert!(!inside([20.0, 90.0], &obstacles), "the island is free");
+        assert!(!inside([80.0, 90.0], &obstacles), "beyond the shore");
+        // Nothing left of the view: the fill is clipped to it, its outline
+        // to the view grown by half the stroke (then grown by that again).
+        assert!(obstacles.iter().all(|o| o.bbox[0] >= -1.0), "{obstacles:?}");
+        assert!(
+            obstacles
+                .iter()
+                .any(|o| o.bbox[0] == 0.0 && o.bbox[2] == 50.0)
+        );
+        assert!(obstacles.iter().all(|o| o.layer == Some(0)));
+
+        let mut outline = LabelPass::default();
+        outline.layer(&lake, LabelObstacle::Outline);
+        let edges = obstacles_in(&outline, vec![item()]);
+        assert!(!inside([1.0, 60.0], &edges) && !inside([45.0, 120.0], &edges));
+        assert!(inside([50.0, 90.0], &edges), "the shore still blocks");
+        assert!(inside([20.0, 80.0], &edges), "and the island's");
+
+        // Unstroked, the fill covers its edges by itself.
+        let bare = obstacles_in(&full, vec![filled(&[shore, island], None, feature)]);
+        assert!(inside([1.0, 60.0], &bare) && inside([49.9, 93.0], &bare));
+        assert!(!inside([20.0, 90.0], &bare) && !inside([50.5, 93.0], &bare));
+
+        // A filled marker is a marker: one box, no bands.
+        let mut points = LabelPass::default();
+        points.layer(&lake, LabelObstacle::Full);
+        points.points.insert(feature);
+        let marker = obstacles_in(&points, vec![item()]);
+        assert_eq!(marker[0].bbox, [-50.5, 49.5, 50.5, 130.5]);
+        assert_eq!(marker[0].layer, None);
+        assert!(marker[1..].iter().all(|o| o.layer == Some(0)));
+        assert!(!inside([1.0, 65.0], &marker[1..]), "only its outline");
+    }
+
+    /// Leader lines take the placement's colour and width, else the text's
+    /// colour, 0.75 pt wide.
+    #[test]
+    fn leaders_take_their_style_from_the_placement() {
+        let mut r = request(0, "Linz", [0.0, 0.0]);
+        r.color = Color::rgb(0x22, 0x22, 0x22);
+        assert_eq!(r.leader_stroke(), Stroke::new(r.color, 0.75));
+        r.placement = Some(Placement::point());
+        assert_eq!(r.leader_stroke(), Stroke::new(r.color, 0.75));
+        r.placement = Some(Placement::Point {
+            offset: 2.0,
+            leader: Some(20.0),
+            leader_color: Some(Color::rgb(0x90, 0xa4, 0xae)),
+            leader_width: 1.5,
+        });
+        assert_eq!(
+            r.leader_stroke(),
+            Stroke::new(Color::rgb(0x90, 0xa4, 0xae), 1.5)
+        );
+    }
+
+    /// The halo's colour and width come from the style's SQL per feature,
+    /// with the defaults (white, 1 pt) and a count of the feature for an
+    /// unusable value; a halo of no width is none.
+    #[test]
+    fn halos_resolve_from_sql() {
+        let mut symbol = LabelSymbol::new(Expr::Constant("Graz".into()));
+        symbol.halo = Some(LabelHalo {
+            color: Expr::Sql { sql: "c".into() },
+            width: Expr::Sql { sql: "w".into() },
+        });
+        let slots = [
+            Slot {
+                layer: 0,
+                property: Property::LabelHaloColor,
+                sql: "c".into(),
+            },
+            Slot {
+                layer: 0,
+                property: Property::LabelHaloWidth,
+                sql: "w".into(),
+            },
+        ];
+        let mut label = LabelLayer {
+            symbol: &symbol,
+            slots: slots.iter().enumerate().collect(),
+            invalid: vec![(0, String::new()); 2],
+        };
+        let feature = FeatureRef {
+            layer: LayerId::new(),
+            feature_id: 1,
+        };
+        let mut halo = |values: [Option<SlotValue>; 2]| {
+            resolve(&mut label, feature, &values).expect("a label").halo
+        };
+        let yellow = Color::rgb(0xff, 0xeb, 0x3b);
+        assert_eq!(
+            halo([
+                Some(SlotValue::Text("#ffeb3b".into())),
+                Some(SlotValue::Number(2.5))
+            ]),
+            Some(Halo {
+                color: yellow,
+                width: 2.5
+            })
+        );
+        assert_eq!(
+            halo([Some(SlotValue::Text("yellow".into())), None]),
+            Some(Halo {
+                color: Color::WHITE,
+                width: 1.0
+            })
+        );
+        assert_eq!(
+            halo([
+                Some(SlotValue::Text("#000".into())),
+                Some(SlotValue::Number(0.0))
+            ]),
+            None
+        );
+        assert_eq!(label.invalid[0], (1, "“yellow”".to_string()));
+        assert_eq!(label.invalid[1], (1, "NULL".to_string()));
     }
 
     /// A layer's labels composite like the layer: its opacity times that of
@@ -904,11 +1134,11 @@ mod tests {
 
         pass.enter_group(&outer);
         pass.enter_group(&inner);
-        let a = pass.layer(&plain, false);
-        let b = pass.layer(&screen, false);
+        let a = pass.layer(&plain, LabelObstacle::Off);
+        let b = pass.layer(&screen, LabelObstacle::Off);
         pass.leave_group();
         pass.leave_group();
-        let c = pass.layer(&plain, false);
+        let c = pass.layer(&plain, LabelObstacle::Off);
         let composite = |i: usize| (pass.layers[i].opacity, pass.layers[i].blend);
         assert_eq!(composite(a), (0.2, BlendMode::Multiply));
         assert_eq!(composite(b), (0.25, BlendMode::Screen));
@@ -947,8 +1177,11 @@ mod tests {
         cities.blend = BlendMode::Multiply;
         let rivers = named_layer("rivers");
         let empty = named_layer("empty");
-        let (c, r) = (pass.layer(&cities, false), pass.layer(&rivers, false));
-        pass.layer(&empty, false);
+        let (c, r) = (
+            pass.layer(&cities, LabelObstacle::Off),
+            pass.layer(&rivers, LabelObstacle::Off),
+        );
+        pass.layer(&empty, LabelObstacle::Off);
         pass.requests = vec![
             request(r, "Danube", [100.0, 100.0]),
             request(c, "Vienna", [300.0, 100.0]),

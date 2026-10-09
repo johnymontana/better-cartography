@@ -18,6 +18,7 @@ pub use project::{
     Layer, LayerId, LayerKind, Project, RasterSource, SCHEMA_VERSION, VectorSource, View,
 };
 pub use style::{
-    Color, Expr, FillSymbol, LabelFont, LabelHalo, LabelSymbol, MarkerShape, MarkerSymbol,
-    Placement, Rule, SimpleStyle, StrokeSymbol, StyleError, Symbol, SymbolLayer, VectorStyle,
+    Color, Expr, FillSymbol, LabelFont, LabelHalo, LabelObstacle, LabelSymbol, MarkerShape,
+    MarkerSymbol, Placement, Rule, SimpleStyle, StrokeSymbol, StyleError, Symbol, SymbolLayer,
+    VectorStyle,
 };

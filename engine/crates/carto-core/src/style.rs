@@ -140,11 +140,87 @@ pub struct VectorStyle {
     /// casing drawn later cuts across a fill drawn earlier.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub symbol_levels: bool,
-    /// The layer's symbols block other layers' labels: no label is placed
-    /// over its strokes (lines and polygon outlines). Markers block labels
-    /// whatever this says.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub obstacle: bool,
+    /// The layer's symbols block other layers' labels: `true` keeps labels
+    /// off its fills and strokes (out of a lake, not only off its shore),
+    /// `"outline"` off its strokes only (lines and polygon outlines).
+    /// Markers block labels whatever this says.
+    #[serde(default, skip_serializing_if = "LabelObstacle::is_off")]
+    pub obstacle: LabelObstacle,
+}
+
+/// Which of a layer's symbols keep other layers' labels off them: the
+/// `obstacle` of a [`VectorStyle`], written `false` (the default), `true`
+/// or `"outline"`. A layer's symbols never block its own labels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LabelObstacle {
+    /// `false`: labels may go over the layer.
+    #[default]
+    Off,
+    /// `true`: no label goes over the layer's strokes or inside its filled
+    /// polygons.
+    Full,
+    /// `"outline"`: no label goes over the layer's strokes (lines and
+    /// polygon outlines), but labels may sit inside its polygons, clear of
+    /// their edges.
+    Outline,
+}
+
+impl LabelObstacle {
+    pub fn is_off(&self) -> bool {
+        *self == LabelObstacle::Off
+    }
+
+    /// Whether the interiors of the layer's filled polygons block labels.
+    pub fn blocks_fills(self) -> bool {
+        self == LabelObstacle::Full
+    }
+
+    /// Whether the layer's strokes block labels.
+    pub fn blocks_strokes(self) -> bool {
+        self != LabelObstacle::Off
+    }
+}
+
+impl From<bool> for LabelObstacle {
+    fn from(value: bool) -> Self {
+        if value {
+            LabelObstacle::Full
+        } else {
+            LabelObstacle::Off
+        }
+    }
+}
+
+impl Serialize for LabelObstacle {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            LabelObstacle::Off => serializer.serialize_bool(false),
+            LabelObstacle::Full => serializer.serialize_bool(true),
+            LabelObstacle::Outline => serializer.serialize_str("outline"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for LabelObstacle {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = LabelObstacle;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str(r#"true, false or "outline""#)
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<LabelObstacle, E> {
+                Ok(v.into())
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<LabelObstacle, E> {
+                match v {
+                    "outline" => Ok(LabelObstacle::Outline),
+                    _ => Err(E::invalid_value(serde::de::Unexpected::Str(v), &self)),
+                }
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
 }
 
 impl VectorStyle {
@@ -593,14 +669,21 @@ impl LabelSymbol {
             }
         };
         if let Some(halo) = &self.halo {
-            distance("halo width", halo.width)?;
+            check_sql(rule, "halo color", &halo.color)?;
+            check_length(rule, "halo width", &halo.width)?;
         }
         match self.placement {
-            Some(Placement::Point { offset, leader }) => {
+            Some(Placement::Point {
+                offset,
+                leader,
+                leader_width,
+                ..
+            }) => {
                 distance("label offset", offset)?;
                 if let Some(leader) = leader {
                     distance("leader length", leader)?;
                 }
+                distance("leader width", leader_width)?;
             }
             Some(Placement::Line {
                 repeat: Some(repeat),
@@ -641,18 +724,31 @@ impl LabelFont {
     }
 }
 
-/// An outline around the glyphs that lifts them off the map.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// An outline around the glyphs that lifts them off the map. Its colour
+/// and width are constants or SQL, like the label's own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LabelHalo {
-    pub color: Color,
-    /// How far it reaches beyond the glyphs, in points.
+    pub color: Expr<Color>,
+    /// How far it reaches beyond the glyphs, in points. Zero draws none.
     #[serde(default = "LabelHalo::default_width")]
-    pub width: f64,
+    pub width: Expr<f64>,
 }
 
 impl LabelHalo {
-    fn default_width() -> f64 {
-        1.0
+    /// The width of a halo that does not say, and of one whose width SQL
+    /// gives nothing usable for a feature.
+    pub const DEFAULT_WIDTH: f64 = 1.0;
+
+    fn default_width() -> Expr<f64> {
+        Expr::Constant(Self::DEFAULT_WIDTH)
+    }
+
+    /// A constant halo.
+    pub fn new(color: Color, width: f64) -> Self {
+        LabelHalo {
+            color: color.into(),
+            width: width.into(),
+        }
     }
 }
 
@@ -676,6 +772,17 @@ pub enum Placement {
         /// point by a thin line.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         leader: Option<f64>,
+        /// Colour of the leader lines; `None` draws them in the text's
+        /// colour.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leader_color: Option<Color>,
+        /// Width of the leader lines in points; other labels keep clear of
+        /// a band at least this wide around them.
+        #[serde(
+            default = "Placement::default_leader_width",
+            skip_serializing_if = "Placement::is_default_leader_width"
+        )]
+        leader_width: f64,
     },
     /// Along the line, curved with it, avoiding sharp bends.
     Line {
@@ -691,16 +798,43 @@ pub enum Placement {
     /// Inside the polygon, centred on its pole of inaccessibility (the
     /// interior point farthest from the edges), in its largest part.
     Polygon {
-        /// Run the text along the polygon's longest chord through that
-        /// point, up to 60° from horizontal, when it fits there.
+        /// Run the text along the shape of a polygon at least twice as long
+        /// as it is wide (by the spread of its area along and across its
+        /// principal axis): curved along the centreline of its largest
+        /// part, when the text fits there without bending too sharply; else
+        /// straight along its longest chord through the pole, up to 60°
+        /// from horizontal; else at the pole. A more compact polygon has no
+        /// direction to follow and is labelled at its pole.
         #[serde(default)]
         follow_shape: bool,
     },
 }
 
 impl Placement {
+    /// The width of leader lines that do not say, in points.
+    pub const DEFAULT_LEADER_WIDTH: f64 = 0.75;
+
+    /// Point placement with the defaults: 2 points from the marker, no
+    /// leaders.
+    pub fn point() -> Self {
+        Placement::Point {
+            offset: Self::default_offset(),
+            leader: None,
+            leader_color: None,
+            leader_width: Self::DEFAULT_LEADER_WIDTH,
+        }
+    }
+
     fn default_offset() -> f64 {
         2.0
+    }
+
+    fn default_leader_width() -> f64 {
+        Self::DEFAULT_LEADER_WIDTH
+    }
+
+    fn is_default_leader_width(width: &f64) -> bool {
+        *width == Self::DEFAULT_LEADER_WIDTH
     }
 
     fn default_upright() -> bool {
@@ -995,29 +1129,113 @@ mod tests {
                 italic: false
             }
         );
-        assert_eq!(
-            label.halo,
-            Some(LabelHalo {
-                color: Color::WHITE,
-                width: 1.5
-            })
-        );
+        assert_eq!(label.halo, Some(LabelHalo::new(Color::WHITE, 1.5)));
         assert_eq!(
             label.placement,
             Some(Placement::Point {
                 offset: 3.0,
-                leader: Some(12.0)
+                leader: Some(12.0),
+                leader_color: None,
+                leader_width: Placement::DEFAULT_LEADER_WIDTH,
             })
         );
         assert_eq!(label.priority.sql(), Some("POP_MAX"));
-        assert!(!style.obstacle);
+        assert!(style.obstacle.is_off());
+        let json = style.to_json().unwrap();
+        assert_eq!(VectorStyle::from_json(&json).unwrap(), style);
+        // Written as before: constants bare, the default leader left out.
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let label_json = &value["rules"][0]["symbol"]["layers"][1];
         assert_eq!(
-            VectorStyle::from_json(&style.to_json().unwrap()).unwrap(),
-            style
+            label_json["halo"],
+            serde_json::json!({"color": "#ffffff", "width": 1.5})
+        );
+        assert_eq!(
+            label_json["placement"],
+            serde_json::json!({"type": "point", "offset": 3.0, "leader": 12.0})
         );
         // The simple style is the marker's; the label is not part of it.
         let simple = style.simple_style().unwrap();
         assert_eq!(simple.fill, Some(Color::rgb(0x33, 0x33, 0x33)));
+    }
+
+    /// The halo takes SQL like the label's other properties (#106); leader
+    /// lines take a colour and width of their own.
+    #[test]
+    fn halos_take_sql_and_leaders_a_style() {
+        let style = VectorStyle::from_json(
+            r##"{"rules": [{"name": "r", "symbol": {"layers": [
+                {"type": "label", "text": {"sql": "NAME"},
+                 "halo": {"color": {"sql": "CASE WHEN CAPITAL THEN '#fff59d' ELSE '#ffffff' END"},
+                          "width": {"sql": "POP_MAX / 1e7"}},
+                 "placement": {"type": "point", "leader": 20, "leader_color": "#90a4ae",
+                               "leader_width": 1.5}}]}}]}"##,
+        )
+        .unwrap();
+        let SymbolLayer::Label(label) = &style.rules[0].symbol.layers[0] else {
+            panic!("a label layer");
+        };
+        let halo = label.halo.as_ref().unwrap();
+        assert!(halo.color.sql().unwrap().starts_with("CASE WHEN CAPITAL"));
+        assert_eq!(halo.width.sql(), Some("POP_MAX / 1e7"));
+        assert_eq!(
+            label.placement,
+            Some(Placement::Point {
+                offset: 2.0,
+                leader: Some(20.0),
+                leader_color: Some(Color::rgb(0x90, 0xa4, 0xae)),
+                leader_width: 1.5,
+            })
+        );
+        assert_eq!(
+            VectorStyle::from_json(&style.to_json().unwrap()).unwrap(),
+            style
+        );
+        // A halo without a width is 1 point wide.
+        let halo: LabelHalo = serde_json::from_str(r##"{"color": "#000"}"##).unwrap();
+        assert_eq!(halo, LabelHalo::new(Color::BLACK, LabelHalo::DEFAULT_WIDTH));
+        let point: Placement = serde_json::from_str(r#"{"type": "point"}"#).unwrap();
+        assert_eq!(point, Placement::point());
+    }
+
+    /// `obstacle` is `true` (fills and strokes), `"outline"` (strokes
+    /// only) or `false`, the default, which is left out of the JSON.
+    #[test]
+    fn obstacles_block_fills_or_only_outlines() {
+        let parse = |value: &str| {
+            VectorStyle::from_json(&format!(r#"{{"rules": [], "obstacle": {value}}}"#))
+                .map(|s| s.obstacle)
+        };
+        assert_eq!(parse("true").unwrap(), LabelObstacle::Full);
+        assert_eq!(parse(r#""outline""#).unwrap(), LabelObstacle::Outline);
+        assert_eq!(parse("false").unwrap(), LabelObstacle::Off);
+        for bad in [r#""fill""#, "1", "null"] {
+            let error = parse(bad).unwrap_err().to_string();
+            assert!(
+                error.starts_with("invalid style JSON") && error.contains("outline"),
+                "{bad}: {error}"
+            );
+        }
+        let full = LabelObstacle::Full;
+        let outline = LabelObstacle::Outline;
+        assert!(full.blocks_fills() && full.blocks_strokes());
+        assert!(!outline.blocks_fills() && outline.blocks_strokes());
+        assert!(!LabelObstacle::Off.blocks_strokes());
+        for obstacle in [LabelObstacle::Off, full, outline] {
+            let style = VectorStyle {
+                obstacle,
+                ..VectorStyle::default_polygon()
+            };
+            let json = style.to_json().unwrap();
+            assert_eq!(VectorStyle::from_json(&json).unwrap(), style);
+            let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let expected = match obstacle {
+                LabelObstacle::Off => serde_json::Value::Null,
+                LabelObstacle::Full => true.into(),
+                LabelObstacle::Outline => "outline".into(),
+            };
+            assert_eq!(value["obstacle"], expected);
+        }
     }
 
     #[test]
@@ -1027,7 +1245,7 @@ mod tests {
                 {"type": "label", "text": "Atlantic Ocean"}]}}], "obstacle": true}"#,
         )
         .unwrap();
-        assert!(style.obstacle);
+        assert_eq!(style.obstacle, LabelObstacle::Full);
         let SymbolLayer::Label(label) = &style.rules[0].symbol.layers[0] else {
             panic!("a label layer");
         };
@@ -1090,8 +1308,20 @@ mod tests {
                 "halo width",
             ),
             (
+                r#"{"type": "label", "text": "x", "halo": {"color": {"sql": ""}}}"#,
+                "halo color",
+            ),
+            (
+                r##"{"type": "label", "text": "x", "halo": {"color": "#fff", "width": {"sql": " "}}}"##,
+                "halo width",
+            ),
+            (
                 r#"{"type": "label", "text": "x", "placement": {"type": "point", "offset": -1}}"#,
                 "label offset",
+            ),
+            (
+                r#"{"type": "label", "text": "x", "placement": {"type": "point", "leader_width": -1}}"#,
+                "leader width",
             ),
             (
                 r#"{"type": "label", "text": "x", "placement": {"type": "line", "repeat": -5}}"#,

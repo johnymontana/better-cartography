@@ -148,28 +148,29 @@ query runs inside DuckDB's `query()` table function, so it is always exactly one
 ## Labels
 
 A `label` symbol layer gives each feature a text. Its `text`, `size` (points),
-`color` and `priority` are constants or SQL like any other property (the text is
-read as text, so `NAME`, `upper(NAME)` or `NAME || ' ' || POP_MAX` all work; a
-`NULL` or blank text means no label for that feature):
+`color`, `priority` and its halo's `color` and `width` are constants or SQL like any
+other property (the text is read as text, so `NAME`, `upper(NAME)` or `NAME || ' ' ||
+POP_MAX` all work; a `NULL` or blank text means no label for that feature; where SQL
+gives a halo colour or width that cannot be used, the halo is white or 1 point wide,
+with a warning):
 
 | Property | Default | Meaning |
 |----------|---------|---------|
 | `text` | required | The label's text |
 | `size`, `color` | `10`, `#000000` | Font size in points, fill colour |
 | `font` | system font | `{"family": "Helvetica", "weight": 600, "italic": false}` |
-| `halo` | none | `{"color": "#ffffff", "width": 1.5}`: outline width in points |
-| `placement` | by geometry | `{"type": "point", "offset": 2, "leader": 12}`, `{"type": "line", "repeat": 200, "upright": true}` or `{"type": "polygon", "follow_shape": false}` |
+| `halo` | none | `{"color": "#ffffff", "width": 1.5}`: outline colour and width in points (width `1` when left out, none when `0`) |
+| `placement` | by geometry | `{"type": "point", "offset": 2, "leader": 12, "leader_color": "#90a4ae", "leader_width": 0.75}`, `{"type": "line", "repeat": 200, "upright": true}` or `{"type": "polygon", "follow_shape": false}` |
 | `priority` | `0` | Higher places first, across all layers, e.g. `{"sql": "POP_MAX"}` |
 
 Labels are not drawn with their layer. `build_scene` collects every layer's labels,
 measures their text, generates candidates (`carto-labels`: eight positions around a
-point, with leader lines farther out when `leader` is set; positions curved along a
-line, repeated every `repeat` points (at most once per label width), avoiding sharp
-bends and kept reading left to right; the pole of inaccessibility of a polygon's
-largest part, or its longest chord with `follow_shape`), and places them in one pass, by priority, so that none overlaps
-another, a marker, or the strokes of a layer whose style has `"obstacle": true`
-(a layer's own strokes do not block its own labels; only the parts of strokes in view
-are obstacles, so their number does not grow as the map zooms in). Placement is greedy
+point, with leader lines farther out when `leader` is set, drawn `leader_width` points
+wide in `leader_color`, the text's colour by default; positions curved along a line,
+repeated every `repeat` points (at most once per label width), avoiding sharp bends
+and kept reading left to right; the pole of inaccessibility of a polygon's largest
+part), and places them in one pass, by priority, so that none overlaps another, a
+marker, or the symbols of a layer whose style is an obstacle. Placement is greedy
 with an R-tree, then refined within a fixed budget (moving placed labels to make room,
 annealing moves from a fixed seed), and deterministic. The placed labels form a
 `labels` group drawn above all layers, with one group per layer inside it that carries
@@ -177,21 +178,54 @@ the layer's opacity times its group layers' and its blend mode (a group's, when 
 is normal); labels that do not fit, or would leave the view, are dropped with one
 warning per layer.
 
+**Obstacles.** A vector style's `"obstacle"` says which of its layer's symbols keep
+other layers' labels off: `true` its strokes and the interiors of its filled polygons
+(no city label inside a lake), `"outline"` its strokes only (lines and polygon
+outlines: labels may sit inside the polygons, clear of their edges), `false` (the
+default) none. A layer's symbols never block its own labels, and markers block every
+label whatever the flag says. Only the parts of obstacles in view count, so their
+number does not grow as the map zooms in: strokes are cut into boxes along them, and
+fills are clipped to the view and covered by one box per stretch of each 8-point band
+the polygon reaches (`carto_labels::fill_obstacles`; holes stay free, a box reaches
+past the polygon by less than a band).
+
+**Follow shape.** `{"type": "polygon", "follow_shape": true}` runs the text along a
+polygon at least twice as long as it is wide (by the spread of its area along and
+across its principal axis: Chile, Italy, Malawi, a crescent lake; not Brazil or
+Tanzania, which are labelled at their pole as without the flag). The text curves along
+the centreline of the polygon's largest part, the smoothed middle of cuts across its
+axis wherever the polygon is at least 1.25 text heights across, as a line label does
+(upright, within the bend limit, its baseline inside the polygon); where it does not
+fit there, it runs straight along the longest chord through the pole within 60° of
+horizontal, and then sits at the pole.
+
 The plan budgets the label pass at 100 ms for 5 000 candidates. `cargo bench -p
 carto-labels` times and asserts the placement step alone (5 000 point candidates in
-4–6 ms on an M3 Max); CI runs it with `-- --test`. `cargo run -p carto-session
---example label_pass_time` times the whole pass, text shaping and candidate generation
-included, on Natural Earth countries, rivers and places (2 565 candidates at the world
-view, 1280×800 pt): about 15 ms in the debug engine `make app` builds (`carto-labels`
-is optimized in dev builds; unoptimized it took 136 ms), 3–4 ms over Europe.
+4–6 ms on an M3 Max); CI runs it with `-- --test`. It is also a regression gate against
+a stored baseline (PLAN §7) on one machine: `make bench-labels-baseline` saves
+criterion's timings as the baseline `main` (`BASELINE=name` for another), and `make
+bench-labels` after a change compares with it and fails when a benchmark's median is
+more than 20 % slower (`TOLERANCE` in `benches/place.rs`). CI keeps to the absolute
+budget: hosted runners vary from run to run by more than that. `cargo run -p
+carto-session --example label_pass_time` times the whole pass, text shaping and
+candidate generation included, on Natural Earth countries, rivers and places (2 565
+candidates at the world view, 1280×800 pt): about 15 ms in the debug engine `make app`
+builds (`carto-labels` is optimized in dev builds; unoptimized it took 136 ms), 3–4 ms
+over Europe.
 
 ```sh
 carto style set map.bcarto <places-layer> --json - <<'EOF'
 {"rules": [{"name": "places", "symbol": {"layers": [
   {"type": "marker", "shape": "circle", "size": 4, "fill": "#e53935"},
   {"type": "label", "text": {"sql": "NAME"}, "size": 11, "color": "#222222",
-   "halo": {"color": "#ffffff", "width": 1.5}, "placement": {"type": "point"},
+   "halo": {"color": {"sql": "CASE WHEN ADM0CAP = 1 THEN '#fff59d' ELSE '#ffffff' END"},
+            "width": 1.5},
+   "placement": {"type": "point", "leader": 14, "leader_color": "#e53935"},
    "priority": {"sql": "POP_MAX"}}]}}]}
+EOF
+carto style set map.bcarto <lakes-layer> --json - <<'EOF'
+{"obstacle": true, "rules": [{"name": "lakes", "symbol": {"layers": [
+  {"type": "fill", "color": "#90caf9"}]}}]}
 EOF
 ```
 
@@ -200,7 +234,9 @@ EOF
 `carto-render/tests/golden.rs` renders small inline fixtures (polygons with a hole,
 solid and dashed lines, point markers, districts styled by a SQL colour ramp and
 filter, a road network styled by scale-ranged rules with symbol levels at three
-zooms, point, line and polygon labels in Helvetica; Web Mercator and Equal Earth) and the
+zooms, point, line and polygon labels in Helvetica, town labels kept off polygons flagged
+as obstacles with halos from SQL, a crescent lake's name curved along it with
+`follow_shape`; Web Mercator and Equal Earth) and the
 projection corpus (Natural Earth's countries and rivers in six projections, below; skipped
 without `make fixtures`) at 320×200 and compares them with the PNGs in
 `carto-render/tests/golden/` through `carto_testkit::golden::assert_png`. The score is a

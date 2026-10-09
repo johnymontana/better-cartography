@@ -2923,12 +2923,47 @@ mod tests {
             crowd.name.as_deref(),
             Some(s.project().layers[0].name.as_str())
         );
-        let leaders = crowd
+        let leaders: Vec<_> = crowd
             .items
             .iter()
-            .filter(|i| matches!(i, Item::Path(_)))
-            .count();
-        assert!(leaders >= 1, "some labels hang off leader lines");
+            .filter_map(|i| match i {
+                Item::Path(p) => p.stroke.as_ref(),
+                _ => None,
+            })
+            .collect();
+        assert!(!leaders.is_empty(), "some labels hang off leader lines");
+        // In the text's colour (black by default), 0.75 pt wide.
+        assert!(
+            leaders
+                .iter()
+                .all(|s| s.paint.color == carto_core::Color::BLACK && s.width == 0.75)
+        );
+
+        // A leader colour and width of their own (#106).
+        let mut styled: serde_json::Value = serde_json::from_str(&style(Some(24.0))).unwrap();
+        let placement = &mut styled["rules"][0]["symbol"]["layers"][1]["placement"];
+        placement["leader_color"] = "#90a4ae".into();
+        placement["leader_width"] = 1.5.into();
+        s.set_style_json(&ids[0], &styled.to_string()).unwrap();
+        let dl = build_scene(s.database().unwrap(), s.project(), &vp).unwrap();
+        let Item::Group(labels) = dl.root.items.last().unwrap() else {
+            panic!("a labels group");
+        };
+        let [Item::Group(crowd)] = labels.items.as_slice() else {
+            panic!("one group for the one layer: {:?}", labels.items);
+        };
+        let leaders: Vec<_> = crowd
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Path(p) => p.stroke.as_ref(),
+                _ => None,
+            })
+            .collect();
+        assert!(!leaders.is_empty());
+        assert!(leaders.iter().all(|s| {
+            s.paint.color == carto_core::Color::rgb(0x90, 0xa4, 0xae) && s.width == 1.5
+        }));
     }
 
     /// The acceptance case of #20, when the fixtures are there (`make
@@ -3016,5 +3051,209 @@ mod tests {
                 texts.iter().map(|t| &t.text).collect::<Vec<_>>()
             );
         }
+    }
+
+    /// Even–odd point in polygon.
+    fn in_rings(p: [f32; 2], rings: &[Vec<[f32; 2]>]) -> bool {
+        let mut inside = false;
+        for ring in rings {
+            for i in 0..ring.len() {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                if (a[1] > p[1]) != (b[1] > p[1])
+                    && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+                {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    }
+
+    /// Whether a glyph quad, shrunk by a quarter point so that touching
+    /// does not count, shares any point with the polygon `rings`: a corner
+    /// inside it, a vertex of it inside the quad, or crossing edges.
+    fn quad_meets_rings(quad: &[[f32; 2]; 4], rings: &[Vec<[f32; 2]>]) -> bool {
+        let c = [
+            quad.iter().map(|p| p[0]).sum::<f32>() / 4.0,
+            quad.iter().map(|p| p[1]).sum::<f32>() / 4.0,
+        ];
+        let q: Vec<[f32; 2]> = quad
+            .iter()
+            .map(|p| {
+                let d = [p[0] - c[0], p[1] - c[1]];
+                let len = d[0].hypot(d[1]).max(1e-6);
+                let k = (len - 0.25).max(0.0) / len;
+                [c[0] + d[0] * k, c[1] + d[1] * k]
+            })
+            .collect();
+        if q.iter().chain([&c]).any(|p| in_rings(*p, rings)) {
+            return true;
+        }
+        let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| {
+            (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+        };
+        let in_quad = |p: [f32; 2]| {
+            let s: Vec<f32> = (0..4).map(|i| cross(q[i], q[(i + 1) % 4], p)).collect();
+            s.iter().all(|v| *v > 0.0) || s.iter().all(|v| *v < 0.0)
+        };
+        rings.iter().any(|ring| {
+            (0..ring.len()).any(|i| {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                in_quad(a)
+                    || (0..4).any(|j| {
+                        let (p, r) = (q[j], q[(j + 1) % 4]);
+                        cross(a, b, p) * cross(a, b, r) < 0.0
+                            && cross(p, r, a) * cross(p, r, b) < 0.0
+                    })
+            })
+        })
+    }
+
+    /// The acceptance case of #106, when the fixtures are there: with
+    /// Natural Earth's lakes flagged as obstacles no place's label lies over
+    /// a lake, where without the flag some do; and countries labelled with
+    /// `follow_shape` read along their shape when they are long (Chile,
+    /// Argentina) and straight when they are compact (Brazil).
+    #[test]
+    fn natural_earth_lakes_block_labels_and_countries_follow_their_shape() {
+        use carto_core::display_list::{Group, Item, PathCmd};
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth");
+        let file = |name: &str| dir.join(format!("{name}.geojson"));
+        let names = [
+            "ne_110m_admin_0_countries",
+            "ne_110m_lakes",
+            "ne_110m_populated_places",
+        ];
+        if names.iter().any(|n| !file(n).exists()) || !spatial_available() {
+            eprintln!("skipped natural_earth_lakes_block_labels: run `make fixtures`");
+            return;
+        }
+        let mut s = Session::new("lakes");
+        let ids: Vec<String> = names
+            .iter()
+            .map(|n| s.import_vector(&file(n), None).unwrap().id)
+            .collect();
+        s.set_crs("EPSG:8857").unwrap();
+        let countries = with_label(
+            VectorStyle::default_polygon(),
+            serde_json::json!({"type": "label", "text": {"sql": "upper(NAME)"}, "size": 9,
+                "font": {"weight": 600}, "placement": {"type": "polygon", "follow_shape": true},
+                "priority": {"sql": "POP_EST / 20"}}),
+        );
+        let lakes = |obstacle: bool| {
+            let mut style = serde_json::to_value(VectorStyle::default_polygon()).unwrap();
+            style["obstacle"] = obstacle.into();
+            style.to_string()
+        };
+        let places = with_label(
+            VectorStyle::default_point(),
+            serde_json::json!({"type": "label", "text": {"sql": "NAME"}, "size": 11,
+                "halo": {"color": "#ffffff", "width": 1.25}, "priority": {"sql": "POP_MAX"}}),
+        );
+        s.set_style_json(&ids[0], &countries).unwrap();
+        s.set_style_json(&ids[1], &lakes(true)).unwrap();
+        s.set_style_json(&ids[2], &places).unwrap();
+
+        // Equal Earth extents: the world, the Great Lakes, East Africa's lakes.
+        let world = s.view_extent();
+        let views = [
+            (world, 1600, 1000),
+            (Bbox::new(-8.6e6, 4.3e6, -6.6e6, 5.9e6), 1200, 800),
+            (Bbox::new(2.4e6, -2.0e6, 4.4e6, 0.5e6), 1200, 800),
+        ];
+        // The places whose label lies over a lake, per view.
+        let over_lakes = |s: &Session| -> Vec<Vec<String>> {
+            views
+                .iter()
+                .map(|&(extent, w, h)| {
+                    let vp = Viewport::fit(extent, w, h);
+                    let dl = build_scene(s.database().unwrap(), s.project(), &vp).unwrap();
+                    let group = |id: &str| {
+                        dl.root.items.iter().find_map(|i| match i {
+                            Item::Group(g) if g.id.as_deref() == Some(id) => Some(g),
+                            _ => None,
+                        })
+                    };
+                    let lakes: Vec<Vec<Vec<[f32; 2]>>> = group(&ids[1])
+                        .expect("the lakes are drawn")
+                        .items
+                        .iter()
+                        .filter_map(|i| match i {
+                            Item::Path(p) => Some(p),
+                            _ => None,
+                        })
+                        .map(|p| {
+                            let mut rings: Vec<Vec<[f32; 2]>> = Vec::new();
+                            for c in &p.path.commands {
+                                match *c {
+                                    PathCmd::MoveTo(q) => rings.push(vec![q]),
+                                    PathCmd::LineTo(q) => rings.last_mut().unwrap().push(q),
+                                    _ => {}
+                                }
+                            }
+                            rings
+                        })
+                        .collect();
+                    let Some(Item::Group(labels)) = dl.root.items.last() else {
+                        panic!("a labels group");
+                    };
+                    let places = labels.items.iter().find_map(|i| match i {
+                        Item::Group(g) if g.id == Some(format!("{}-labels", ids[2])) => Some(g),
+                        _ => None,
+                    });
+                    places
+                        .map(|g: &Group| g.items.as_slice())
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|i| match i {
+                            Item::Text(t) => Some(t),
+                            _ => None,
+                        })
+                        .filter(|t| {
+                            carto_render::text_quads(t)
+                                .iter()
+                                .any(|q| lakes.iter().any(|rings| quad_meets_rings(q, rings)))
+                        })
+                        .map(|t| t.text.clone())
+                        .collect()
+                })
+                .collect()
+        };
+        let blocked = over_lakes(&s);
+        assert!(blocked.iter().all(Vec::is_empty), "{blocked:?}");
+        s.set_style_json(&ids[1], &lakes(false)).unwrap();
+        let free = over_lakes(&s);
+        assert!(
+            free.iter().any(|v| !v.is_empty()),
+            "without the flag some label lies over a lake"
+        );
+
+        // South America: Chile and Argentina along their length, Brazil
+        // straight.
+        s.set_view_extent(Bbox::new(-7.6e6, -6.5e6, -3.0e6, 1.4e6))
+            .unwrap();
+        let (texts, _, _) = labels_of(&s, 800, 1000);
+        let label = |name: &str| {
+            texts
+                .iter()
+                .find(|t| t.text == name)
+                .unwrap_or_else(|| panic!("{name} is labelled"))
+        };
+        for name in ["CHILE", "ARGENTINA"] {
+            let path = label(name).path.as_ref().expect("along the country");
+            let points: Vec<[f32; 2]> = path
+                .commands
+                .iter()
+                .filter_map(|c| match *c {
+                    PathCmd::MoveTo(p) | PathCmd::LineTo(p) => Some(p),
+                    _ => None,
+                })
+                .collect();
+            assert!(points.len() >= 3, "{name}: {points:?}");
+            let (a, b) = (points[0], points[points.len() - 1]);
+            let steep = (b[1] - a[1]).abs() > (b[0] - a[0]).abs();
+            assert!(steep, "{name} runs north–south: {points:?}");
+        }
+        assert!(label("BRAZIL").path.is_none(), "Brazil is compact");
     }
 }

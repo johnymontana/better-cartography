@@ -4,8 +4,10 @@
 //! Each scene imports small inline GeoJSON into an in-memory database,
 //! styles it with the default symbols (the ramp scene with style SQL that
 //! DuckDB evaluates per feature, the rules scene with scale-ranged rules and
-//! symbol levels, at three zooms, the labels scene with label layers in
-//! Helvetica), renders 320×200 pixels on white and compares the result with
+//! symbol levels, at three zooms, the labels scenes with label layers in
+//! Helvetica: point, line and polygon placement, labels kept off filled
+//! obstacle polygons, a polygon's name curved along it), renders 320×200
+//! pixels on white and compares the result with
 //! `tests/golden/<scene>.png` through `carto-testkit`. The SVG writer's
 //! output for the same display list is compared, normalized, with
 //! `tests/golden/<scene>.svg`. Rewrite the references with
@@ -21,10 +23,10 @@
 
 use std::path::{Path, PathBuf};
 
-use carto_core::display_list::{BlendMode, DisplayList, Group, Item, TextItem};
+use carto_core::display_list::{BlendMode, DisplayList, Group, Item, PathCmd, TextItem};
 use carto_core::{
-    Bbox, Color, Crs, Expr, Layer, LayerKind, Project, StrokeSymbol, SymbolLayer, VectorSource,
-    VectorStyle,
+    Bbox, Color, Crs, Expr, LabelObstacle, Layer, LayerKind, Project, StrokeSymbol, SymbolLayer,
+    VectorSource, VectorStyle,
 };
 use carto_data::Database;
 use carto_render::{SvgOptions, Viewport, build_scene, render_rgba, text_quads, write_svg};
@@ -116,6 +118,49 @@ const RULES_STYLE: &str = r##"{"symbol_levels": true, "rules": [
      {"type": "stroke", "color": "#bf360c", "width": 9},
      {"type": "stroke", "color": "#ffb74d", "width": 6}]}}]}"##;
 
+/// Towns around the polygons for the obstacles scene (#106): one in the
+/// ring's hole, the others just off the shores, where their first choice
+/// of label position (north-east) would lie over a polygon.
+const TOWNS: &str = r#"{"type":"FeatureCollection","features":[
+  {"type":"Feature","properties":{"name":"Hole"},"geometry":{"type":"Point","coordinates":[10,10]}},
+  {"type":"Feature","properties":{"name":"Shore"},"geometry":{"type":"Point","coordinates":[21.5,3.5]}},
+  {"type":"Feature","properties":{"name":"Bay"},"geometry":{"type":"Point","coordinates":[23,17.5]}},
+  {"type":"Feature","properties":{"name":"Cape"},"geometry":{"type":"Point","coordinates":[36.5,11]}}
+]}"#;
+
+/// The towns' style in the obstacles scene: markers, and 11 pt labels whose
+/// halo takes its colour and width from SQL (#106).
+const TOWNS_STYLE: &str = r##"{"rules": [{"name": "towns", "symbol": {"layers": [
+  {"type": "marker", "shape": "circle", "size": 6, "fill": "#e53935",
+   "stroke": {"color": "#ffffff", "width": 1}},
+  {"type": "label", "text": {"sql": "name"}, "size": 11, "color": "#1a237e",
+   "font": {"family": "Helvetica"},
+   "halo": {"color": {"sql": "CASE WHEN name = 'Hole' THEN '#fff59d' ELSE '#ffffff' END"},
+            "width": {"sql": "CASE WHEN name = 'Hole' THEN 2.5 ELSE 1.5 END"}},
+   "placement": {"type": "point"}}]}}]}"##;
+
+/// A crescent lake for the follow-shape scene (#106): an arch between radii
+/// of 14° and 20° around (20° E, 2° S), from 20° to 160°.
+fn crescent() -> String {
+    let arc = |r: f64, from: f64, to: f64| -> Vec<String> {
+        (0..=28)
+            .map(|i| {
+                let a = (from + (to - from) * f64::from(i) / 28.0).to_radians();
+                format!("[{:.4},{:.4}]", 20.0 + r * a.cos(), -2.0 + r * a.sin())
+            })
+            .collect()
+    };
+    let mut ring = arc(20.0, 20.0, 160.0);
+    ring.extend(arc(14.0, 160.0, 20.0));
+    ring.push(ring[0].clone());
+    format!(
+        r#"{{"type":"FeatureCollection","features":[{{"type":"Feature",
+        "properties":{{"name":"Crescent Lake"}},
+        "geometry":{{"type":"Polygon","coordinates":[[{}]]}}}}]}}"#,
+        ring.join(",")
+    )
+}
+
 /// The labels scene's label layer for `placement`: `name` in 14 pt
 /// Helvetica, which every Mac has (CI's runner included), with a white halo.
 fn label_style(base: VectorStyle, placement: &str) -> VectorStyle {
@@ -136,7 +181,7 @@ fn label_style(base: VectorStyle, placement: &str) -> VectorStyle {
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 13] = [
+const SCENES: [&str; 15] = [
     "polygons-3857",
     "lines-3857",
     "points-3857",
@@ -144,6 +189,8 @@ const SCENES: [&str; 13] = [
     "ramp-8857",
     "rules-3857",
     "labels-8857",
+    "labels-8857-obstacles",
+    "labels-8857-follow-shape",
     "world-3857",
     "world-8857",
     "world-3035",
@@ -167,6 +214,7 @@ fn database(test: &str) -> Option<Database> {
         }
     };
     let dir = tempfile::tempdir().unwrap();
+    let crescent = crescent();
     for (table, geojson) in [
         ("polygons", POLYGONS),
         ("roads", ROADS),
@@ -174,6 +222,8 @@ fn database(test: &str) -> Option<Database> {
         ("points", POINTS),
         ("districts", DISTRICTS),
         ("streets", STREETS),
+        ("towns", TOWNS),
+        ("crescent", crescent.as_str()),
     ] {
         let path = dir.path().join(format!("{table}.geojson"));
         std::fs::write(&path, geojson).unwrap();
@@ -240,6 +290,38 @@ fn scene(name: &str) -> Project {
                 ),
             ],
         ),
+        // Obstacle fills (#106): the polygons block the towns' labels over
+        // their interiors, not only along their outlines; the town in the
+        // ring's hole is labelled inside the hole.
+        "labels-8857-obstacles" => (
+            EQUAL_EARTH,
+            vec![
+                layer(
+                    "polygons",
+                    VectorStyle {
+                        obstacle: LabelObstacle::Full,
+                        ..VectorStyle::default_polygon()
+                    },
+                ),
+                layer("towns", VectorStyle::from_json(TOWNS_STYLE).unwrap()),
+            ],
+        ),
+        // Curved follow-shape (#106): the lake's name bends along its arc.
+        // In 12 pt rather than 14: shifted by 0.3 px, glyphs rotated along a
+        // curve change their anti-aliasing more than straight ones, by a
+        // score that depends on the size (0.015 at 12 pt, 0.021 at 14 pt
+        // against the threshold of 0.02; straight 14 pt text scores 0.013),
+        // and `sub_pixel_jitter_passes` holds every scene to the threshold.
+        "labels-8857-follow-shape" => {
+            let mut style = label_style(
+                VectorStyle::default_polygon(),
+                r#"{"type": "polygon", "follow_shape": true}"#,
+            );
+            if let Some(SymbolLayer::Label(label)) = style.rules[0].symbol.layers.last_mut() {
+                label.size = 12.0.into();
+            }
+            (EQUAL_EARTH, vec![layer("crescent", style)])
+        }
         world if world.starts_with(WORLD) => (world_crs(world), world_layers()),
         _ => panic!("no scene {name}"),
     };
@@ -547,6 +629,202 @@ fn labels_8857() {
             }
         }
     }
+}
+
+/// Obstacle fills (#106): with the polygons flagged `"obstacle": true`
+/// every town is labelled and no glyph lies over a polygon, the town in the
+/// ring's hole labelled inside the hole; without the flag a label does. The
+/// towns' halos come from SQL.
+#[test]
+fn labels_8857_obstacles() {
+    let name = "labels-8857-obstacles";
+    assert_scene(name);
+    let Some(db) = database("labels_8857_obstacles") else {
+        return;
+    };
+    let mut project = scene(name);
+    let vp = viewport(&db, &project);
+    // The towns labelled, and those with a glyph over a polygon.
+    let labelled = |project: &Project| {
+        let dl = display_list(&db, project, &vp);
+        let polygons = filled_rings(&dl.root, &project.layers[0]);
+        assert_eq!(polygons.len(), 2, "the ring and the islands");
+        let mut texts: Vec<TextItem> = all_texts(&dl.root).into_iter().cloned().collect();
+        texts.sort_by_key(|t| t.text.clone());
+        let over: Vec<String> = texts
+            .iter()
+            .filter(|t| {
+                text_quads(t)
+                    .iter()
+                    .any(|q| polygons.iter().any(|rings| quad_meets_rings(q, rings)))
+            })
+            .map(|t| t.text.clone())
+            .collect();
+        (texts, over, polygons)
+    };
+    let (texts, over, polygons) = labelled(&project);
+    let names: Vec<&str> = texts.iter().map(|t| t.text.as_str()).collect();
+    assert_eq!(names, ["Bay", "Cape", "Hole", "Shore"]);
+    assert!(over.is_empty(), "labels over the polygons: {over:?}");
+    // In the hole: every glyph inside the ring's outline.
+    let hole = &texts[2];
+    for q in text_quads(hole) {
+        for corner in q {
+            assert!(
+                in_rings(corner, &polygons[0][..1]),
+                "“Hole” leaves the hole at {corner:?}"
+            );
+        }
+    }
+    let halo = |t: &TextItem| t.halo.as_ref().map(|h| (h.color, h.width));
+    assert_eq!(halo(hole), Some((Color::rgb(0xff, 0xf5, 0x9d), 2.5)));
+    assert_eq!(halo(&texts[0]), Some((Color::WHITE, 1.5)));
+
+    let LayerKind::Vector { style, .. } = &mut project.layers[0].kind else {
+        unreachable!("the polygons are a vector layer")
+    };
+    style.obstacle = LabelObstacle::Off;
+    let (texts, over, _) = labelled(&project);
+    assert_eq!(texts.len(), 4);
+    assert!(
+        !over.is_empty(),
+        "without the flag some label lies over a polygon"
+    );
+}
+
+/// Curved follow-shape (#106): the crescent lake's name runs along its arc,
+/// bending with it, every glyph inside the lake.
+#[test]
+fn labels_8857_follow_shape() {
+    let name = "labels-8857-follow-shape";
+    assert_scene(name);
+    let Some(db) = database("labels_8857_follow_shape") else {
+        return;
+    };
+    let project = scene(name);
+    let dl = display_list(&db, &project, &viewport(&db, &project));
+    let texts = all_texts(&dl.root);
+    let [lake] = texts[..] else {
+        panic!("one label: {texts:?}");
+    };
+    assert_eq!(lake.text, "Crescent Lake");
+    let path = lake.path.as_ref().expect("the label follows a path");
+    let points: Vec<[f32; 2]> = path
+        .commands
+        .iter()
+        .filter_map(|c| match *c {
+            PathCmd::MoveTo(p) | PathCmd::LineTo(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert!(points.len() >= 3, "{points:?}");
+    let heading = |a: [f32; 2], b: [f32; 2]| (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees();
+    let n = points.len();
+    let turn = heading(points[n - 2], points[n - 1]) - heading(points[0], points[1]);
+    assert!(turn > 20.0, "bends {turn}° along the arc: {points:?}");
+    assert!(points[0][0] < points[n - 1][0], "reads left to right");
+    let rings = filled_rings(&dl.root, &project.layers[0]);
+    for q in text_quads(lake) {
+        for corner in q {
+            assert!(
+                in_rings(corner, &rings[0]),
+                "a glyph leaves the lake at {corner:?}"
+            );
+        }
+    }
+}
+
+/// The rings of each filled path of `layer` in `root`, in pixels.
+fn filled_rings(root: &Group, layer: &Layer) -> Vec<Vec<Vec<[f32; 2]>>> {
+    fn find<'a>(g: &'a Group, id: &str) -> Option<&'a Group> {
+        if g.id.as_deref() == Some(id) {
+            return Some(g);
+        }
+        g.items.iter().find_map(|item| match item {
+            Item::Group(child) => find(child, id),
+            _ => None,
+        })
+    }
+    let group = find(root, &layer.id.to_string()).expect("the layer's group");
+    group
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Path(p) if p.fill.is_some() => {
+                let mut rings: Vec<Vec<[f32; 2]>> = Vec::new();
+                for c in &p.path.commands {
+                    match *c {
+                        PathCmd::MoveTo(q) => rings.push(vec![q]),
+                        PathCmd::LineTo(q) => rings.last_mut()?.push(q),
+                        _ => {}
+                    }
+                }
+                Some(rings)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Even–odd point in polygon.
+fn in_rings(p: [f32; 2], rings: &[Vec<[f32; 2]>]) -> bool {
+    let mut inside = false;
+    for ring in rings {
+        for i in 0..ring.len() {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            if (a[1] > p[1]) != (b[1] > p[1])
+                && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+            {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+/// Whether a convex quad, shrunk by a quarter pixel so that touching does
+/// not count, shares any point with the polygon `rings` (even–odd).
+fn quad_meets_rings(quad: &[[f32; 2]; 4], rings: &[Vec<[f32; 2]>]) -> bool {
+    let c = [
+        quad.iter().map(|p| p[0]).sum::<f32>() / 4.0,
+        quad.iter().map(|p| p[1]).sum::<f32>() / 4.0,
+    ];
+    let q: Vec<[f32; 2]> = quad
+        .iter()
+        .map(|p| {
+            let d = [p[0] - c[0], p[1] - c[1]];
+            let len = d[0].hypot(d[1]).max(1e-6);
+            let k = (len - 0.25).max(0.0) / len;
+            [c[0] + d[0] * k, c[1] + d[1] * k]
+        })
+        .collect();
+    if q.iter().chain([&c]).any(|p| in_rings(*p, rings)) {
+        return true;
+    }
+    let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| {
+        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    };
+    let in_quad = |p: [f32; 2]| {
+        let signs: Vec<f32> = (0..4).map(|i| cross(q[i], q[(i + 1) % 4], p)).collect();
+        signs.iter().all(|s| *s > 0.0) || signs.iter().all(|s| *s < 0.0)
+    };
+    for ring in rings {
+        for i in 0..ring.len() {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            if in_quad(a) {
+                return true;
+            }
+            for j in 0..4 {
+                let (p, r) = (q[j], q[(j + 1) % 4]);
+                let (d1, d2) = (cross(a, b, p), cross(a, b, r));
+                let (d3, d4) = (cross(p, r, a), cross(p, r, b));
+                if d1 * d2 < 0.0 && d3 * d4 < 0.0 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// The labels scene with the layer tree (#15) written as SVG: the polygons
