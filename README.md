@@ -23,8 +23,10 @@ read [AGENTS.md](AGENTS.md) first.
 | `schemas/` | JSON schemas for the project and style documents | Apache-2.0 |
 | `testdata/` | Small fixtures; large ones fetched by `testdata/fetch.sh` | per dataset |
 | `docs/` | ADRs and documentation | Apache-2.0 |
+| `vendor/` | Third-party crates patched for the engine (`skia-bindings`, #95), each with a `PATCH.md` | upstream's (MIT) |
 
-The root `LICENSE` (Apache-2.0) applies to every directory except `app/`.
+The root `LICENSE` (Apache-2.0) applies to every directory except `app/` and the
+third-party code in `vendor/`.
 
 ## Building
 

@@ -88,6 +88,11 @@ jobs:
           done
           "$carto" layers "$pkg"
           "$carto" render "$pkg" -o "$RUNNER_TEMP/demo.png" --width 1600 --height 1000
+          # #95: DuckDB's own error message reaches the CLI (it used to read "Unhandled
+          # exception in ExecuteTaskInternal" in every binary that links Skia).
+          out=$("$carto" sql --db "$pkg/data.duckdb" "SELECT CAST('abc' AS INTEGER)" 2>&1 || true)
+          echo "$out"
+          echo "$out" | grep -q 'Conversion Error'
       # The acceptance case of #8 through the CLI: a data-driven fill evaluated by DuckDB.
       # Style SQL that DuckDB rejects still renders, with a warning on stderr, so fail on
       # any warning.

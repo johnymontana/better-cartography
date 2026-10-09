@@ -1,6 +1,9 @@
 use std::{
+    collections::HashSet,
+    ffi::OsStr,
     fs, io,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 use super::platform;
@@ -127,6 +130,9 @@ impl BinariesConfiguration {
     /// Inform cargo that the library files of the given configuration are available and
     /// can be used as dependencies.
     pub fn commit_to_cargo(&self) {
+        // Better Cartography patch (#95), see PATCH.md.
+        localize_private_externs(&self.output_directory, &cargo::target());
+
         cargo::add_link_search(self.output_directory.to_str().unwrap());
 
         let target = cargo::target();
@@ -208,4 +214,116 @@ impl BinariesConfiguration {
             })
         }
     }
+}
+
+// Better Cartography patch (#95), see PATCH.md. Everything below this line is not upstream.
+
+/// Turns the private external (hidden) symbols of `libskia-bindings.a` into local symbols.
+///
+/// The glue in this archive is compiled with `-fno-rtti`, so clang gives each object its own weak
+/// hidden copy of the typeinfo for the libc++ exceptions its inline code throws: `std::exception`,
+/// `logic_error`, `length_error`, `bad_alloc` and `bad_array_new_length`. ld64 prefers a
+/// definition from an object file over the one in libc++abi.dylib, so every other C++ library in
+/// the same binary then uses this copy too. DuckDB's `catch (std::exception &)` sites compare
+/// against it and no longer match the exceptions DuckDB throws, whose base classes come from
+/// libc++abi: errors lose their message, and a parser error aborts the process.
+///
+/// `ld -r` makes private externals local unless it is given `-keep_private_externs`, so after
+/// relinking each object on its own, its copies are visible only to itself and the rest of the
+/// binary resolves to libc++abi. The `C_*` entry points are plain externals and stay exported.
+///
+/// Runs on a macOS host for macOS targets only, and leaves an archive that defines no private
+/// externals alone, so running it twice is harmless.
+fn localize_private_externs(output_directory: &Path, target: &cargo::Target) {
+    if !cfg!(target_os = "macos") || target.system != "darwin" {
+        return;
+    }
+    let archive = output_directory.join(target.library_to_filename(lib::SKIA_BINDINGS));
+    if !defines_private_externs(&archive) {
+        return;
+    }
+    println!("LOCALIZING PRIVATE EXTERNS IN: {}", archive.display());
+
+    let work_dir = output_directory.join("skia-bindings-localize");
+    if work_dir.exists() {
+        fs::remove_dir_all(&work_dir).expect("failed to remove skia-bindings-localize/");
+    }
+    fs::create_dir_all(&work_dir).expect("failed to create skia-bindings-localize/");
+
+    let listing = xcrun(&work_dir, "ar", &[OsStr::new("t"), archive.as_os_str()]);
+    let members: Vec<String> = String::from_utf8_lossy(&listing)
+        .lines()
+        .filter(|member| !member.starts_with("__.SYMDEF"))
+        .map(String::from)
+        .collect();
+    let unique: HashSet<&String> = members.iter().collect();
+    assert!(
+        !members.is_empty() && unique.len() == members.len(),
+        "{} has no members or duplicate member names, which `ar x` cannot extract: {members:?}",
+        archive.display()
+    );
+    xcrun(&work_dir, "ar", &[OsStr::new("x"), archive.as_os_str()]);
+
+    for member in &members {
+        let relinked = format!("{member}.relinked");
+        xcrun(
+            &work_dir,
+            "ld",
+            &[
+                OsStr::new("-r"),
+                OsStr::new(member),
+                OsStr::new("-o"),
+                OsStr::new(&relinked),
+            ],
+        );
+        fs::rename(work_dir.join(&relinked), work_dir.join(member))
+            .expect("failed to replace an archive member with its relinked object");
+    }
+
+    let repacked = work_dir.join(target.library_to_filename(lib::SKIA_BINDINGS));
+    let mut libtool_args = vec![
+        OsStr::new("-static"),
+        OsStr::new("-o"),
+        repacked.as_os_str(),
+    ];
+    libtool_args.extend(members.iter().map(OsStr::new));
+    xcrun(&work_dir, "libtool", &libtool_args);
+    assert!(
+        !defines_private_externs(&repacked),
+        "{} still defines private externs after `ld -r`",
+        repacked.display()
+    );
+
+    fs::rename(&repacked, &archive).expect("failed to replace libskia-bindings.a");
+    fs::remove_dir_all(&work_dir).expect("failed to remove skia-bindings-localize/");
+}
+
+/// Whether any member of `archive` defines a private external symbol (`nm -m` prints
+/// `private external` for those, and `non-external (was a private external)` once localized).
+fn defines_private_externs(archive: &Path) -> bool {
+    let dir = archive.parent().expect("archive path has no parent");
+    let symbols = xcrun(dir, "nm", &[OsStr::new("-m"), archive.as_os_str()]);
+    String::from_utf8_lossy(&symbols)
+        .lines()
+        .any(|line| line.contains("private external") && !line.contains("was a private external"))
+}
+
+/// Runs a developer tool through `xcrun`, so the Xcode toolchain's `ar`, `ld`, `nm` and `libtool`
+/// are used even when other versions come first in `PATH`, and returns its standard output.
+/// Panics if the tool fails: an unpatched archive would build but break C++ exception handling.
+fn xcrun(dir: &Path, tool: &str, args: &[&OsStr]) -> Vec<u8> {
+    let output = Command::new("xcrun")
+        .arg(tool)
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("failed to run `xcrun {tool}`: {e}"));
+    if !output.status.success() {
+        panic!(
+            "`xcrun {tool} {args:?}` failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    output.stdout
 }
