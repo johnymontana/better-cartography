@@ -17,9 +17,11 @@ enum CanvasGPU {
 /// drawable is then presented from a command buffer on the same queue, so it
 /// goes on screen after the drawing. While a gesture or a resize is under
 /// way, frames are live: the engine redraws its cached scene under a
-/// transform (sharp vectors, no bitmap scaling) instead of rebuilding it on
-/// the main thread. The first frame after the view comes to rest is settled
-/// and rebuilds the scene for the final extent and size.
+/// transform (sharp vectors, no bitmap scaling). The first frame after the
+/// view comes to rest is settled: it asks the engine's render thread for a
+/// scene built for the final extent and size, and draws the cached one moved
+/// into place meanwhile, so no frame waits for the database. When the scene
+/// is ready the engine tells `SceneReadyRelay`, which asks for another frame.
 @MainActor
 final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     /// The extent to draw. The controller moves it during gestures, ahead of
@@ -49,6 +51,14 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
         self.engine = engine
         self.queue = queue
         self.extent = extent
+    }
+
+    /// Redraw `view` whenever the engine's render thread has built a scene
+    /// it asked for (a settled frame drew the previous one meanwhile).
+    func redrawWhenScenesAreReady(in view: MTKView) {
+        engine.setSceneObserver(observer: SceneReadyRelay { [weak view] in
+            Task { @MainActor in view?.needsDisplay = true }
+        })
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -103,6 +113,22 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     /// keeps the object alive for the call.
     private static func handle(_ object: AnyObject) -> UInt64 {
         UInt64(UInt(bitPattern: Unmanaged.passUnretained(object).toOpaque()))
+    }
+}
+
+/// The engine's scene observer: called on its render thread when a scene is
+/// built, it hands the news to the main actor through `onReady`. It holds
+/// nothing but that closure, which holds the view weakly, so the engine
+/// keeping its observer keeps no canvas alive.
+final class SceneReadyRelay: SceneObserver {
+    private let onReady: @Sendable () -> Void
+
+    init(onReady: @escaping @Sendable () -> Void) {
+        self.onReady = onReady
+    }
+
+    func sceneReady() {
+        onReady()
     }
 }
 
