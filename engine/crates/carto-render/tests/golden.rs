@@ -2,7 +2,8 @@
 //! backend since they all draw the same display list (ADR 0002).
 //!
 //! Each scene imports small inline GeoJSON into an in-memory database,
-//! styles it with the default symbols, renders 320×200 pixels on white and
+//! styles it with the default symbols (the ramp scene with style SQL that
+//! DuckDB evaluates per feature), renders 320×200 pixels on white and
 //! compares the result with `tests/golden/<scene>.png` through
 //! `carto-testkit`. Rewrite the references with
 //! `UPDATE_GOLDEN=1 cargo test -p carto-render --test golden`, and look at
@@ -55,10 +56,37 @@ const POINTS: &str = r#"{"type":"FeatureCollection","features":[
   {"type":"Feature","properties":{"name":"c"},"geometry":{"type":"Point","coordinates":[30,17]}}
 ]}"#;
 
+/// Six districts with a `pop` of 0 to 100 in a 3 × 2 grid, and one with no
+/// `pop` over the middle of the grid, which the ramp scene's filter drops.
+const DISTRICTS: &str = r#"{"type":"FeatureCollection","features":[
+  {"type":"Feature","properties":{"pop":0},"geometry":{"type":"Polygon","coordinates":[[[0,0],[12,0],[12,10],[0,10],[0,0]]]}},
+  {"type":"Feature","properties":{"pop":20},"geometry":{"type":"Polygon","coordinates":[[[14,0],[26,0],[26,10],[14,10],[14,0]]]}},
+  {"type":"Feature","properties":{"pop":40},"geometry":{"type":"Polygon","coordinates":[[[28,0],[40,0],[40,10],[28,10],[28,0]]]}},
+  {"type":"Feature","properties":{"pop":60},"geometry":{"type":"Polygon","coordinates":[[[0,12],[12,12],[12,22],[0,22],[0,12]]]}},
+  {"type":"Feature","properties":{"pop":80},"geometry":{"type":"Polygon","coordinates":[[[14,12],[26,12],[26,22],[14,22],[14,12]]]}},
+  {"type":"Feature","properties":{"pop":100},"geometry":{"type":"Polygon","coordinates":[[[28,12],[40,12],[40,22],[28,22],[28,12]]]}},
+  {"type":"Feature","properties":{"pop":null},"geometry":{"type":"Polygon","coordinates":[[[16,6],[24,6],[24,16],[16,16],[16,6]]]}}
+]}"#;
+
+/// The ramp scene's style, every property and the filter SQL (#8): a
+/// viridis fill by `pop`, a stroke whose colour steps from white to black
+/// at 50 and whose width grows from 0.5 to 3 points.
+const RAMP_STYLE: &str = r##"{"rules": [{"name": "pop", "filter": "pop IS NOT NULL",
+  "symbol": {"layers": [
+    {"type": "fill", "color": {"sql": "color_ramp('viridis', pop / 100)"}},
+    {"type": "stroke", "color": {"sql": "step(pop, '#ffffff', 50, '#000000')"},
+     "width": {"sql": "interpolate_linear(pop, 0, 0.5, 100, 3)"}}]}}]}"##;
+
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 4] = ["polygons-3857", "lines-3857", "points-3857", "all-8857"];
+const SCENES: [&str; 5] = [
+    "polygons-3857",
+    "lines-3857",
+    "points-3857",
+    "all-8857",
+    "ramp-8857",
+];
 
 fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
@@ -80,6 +108,7 @@ fn database(test: &str) -> Option<Database> {
         ("roads", ROADS),
         ("trails", TRAILS),
         ("points", POINTS),
+        ("districts", DISTRICTS),
     ] {
         let path = dir.path().join(format!("{table}.geojson"));
         std::fs::write(&path, geojson).unwrap();
@@ -112,11 +141,13 @@ fn scene(name: &str) -> Project {
     let roads = || layer("roads", VectorStyle::default_line());
     let trails = || layer("trails", dashed_line());
     let points = || layer("points", VectorStyle::default_point());
+    let districts = || layer("districts", VectorStyle::from_json(RAMP_STYLE).unwrap());
     let (crs, layers) = match name {
         "polygons-3857" => (Crs::WEB_MERCATOR, vec![polygons()]),
         "lines-3857" => (Crs::WEB_MERCATOR, vec![roads(), trails()]),
         "points-3857" => (Crs::WEB_MERCATOR, vec![points()]),
         "all-8857" => (EQUAL_EARTH, vec![polygons(), roads(), trails(), points()]),
+        "ramp-8857" => (EQUAL_EARTH, vec![districts()]),
         _ => panic!("no scene {name}"),
     };
     let mut project = Project::new(name);
@@ -156,6 +187,8 @@ fn viewport(db: &Database, project: &Project) -> Viewport {
 
 fn render(db: &Database, project: &Project, vp: &Viewport) -> Vec<u8> {
     let dl = build_scene(db, project, vp).unwrap();
+    // A style DuckDB rejects still renders, with defaults and a warning.
+    assert!(dl.warnings.is_empty(), "{:?}", dl.warnings);
     render_rgba(&dl, vp.width_px, vp.height_px, Some(Color::WHITE)).unwrap()
 }
 
@@ -189,6 +222,13 @@ fn points_3857() {
 #[test]
 fn all_8857() {
     assert_scene("all-8857");
+}
+
+/// Data-driven styling (#8): fill colour, stroke colour and stroke width
+/// evaluated per feature by DuckDB, and a filter.
+#[test]
+fn ramp_8857() {
+    assert_scene("ramp-8857");
 }
 
 // Calibration -------------------------------------------------------------

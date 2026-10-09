@@ -80,12 +80,13 @@ query runs inside DuckDB's `query()` table function, so it is always exactly one
 ## Golden images and SVG snapshots
 
 `carto-render/tests/golden.rs` renders small inline fixtures (polygons with a hole,
-solid and dashed lines, point markers; Web Mercator and Equal Earth) at 320×200 and
-compares them with the PNGs in `carto-render/tests/golden/` through
-`carto_testkit::golden::assert_png`. The score is a perceptual DSSIM (multi-scale SSIM
-per 64×64 tile, worst tile wins) and fails above `golden::THRESHOLD` (0.02): a stroke one
-pixel wider or a missing marker fails, anti-aliasing noise passes, and calibration tests
-in the same file hold the threshold to that. SVG writer output is compared after
+solid and dashed lines, point markers, districts styled by a SQL colour ramp and
+filter; Web Mercator and Equal Earth) at 320×200 and compares them with the PNGs in
+`carto-render/tests/golden/` through `carto_testkit::golden::assert_png`. The score is a
+perceptual DSSIM (multi-scale SSIM per 64×64 tile, worst tile wins) and fails above
+`golden::THRESHOLD` (0.02): a stroke one pixel wider or a missing marker fails,
+anti-aliasing noise passes, and calibration tests in the same file hold the threshold
+to that. SVG writer output is compared after
 `carto_testkit::svg::normalize` with `svg::assert_snapshot`.
 
 ```sh
