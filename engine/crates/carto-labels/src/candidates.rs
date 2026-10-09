@@ -65,6 +65,21 @@ pub struct PointOptions {
     /// Leader length: eight more positions this much farther out, each
     /// joined to the point by a leader line.
     pub leader: Option<f32>,
+    /// Width of the leader lines: other labels keep clear of a band
+    /// [`LEADER_CLEARANCE`] wide around them, or wider for a wide line.
+    pub leader_width: f32,
+}
+
+impl Default for PointOptions {
+    /// No symbol, 2 px from the point, no leaders (0.75 px wide if any).
+    fn default() -> Self {
+        PointOptions {
+            radius: 0.0,
+            offset: 2.0,
+            leader: None,
+            leader_width: 0.75,
+        }
+    }
 }
 
 /// The eight positions around a point, in order of preference (Imhof):
@@ -81,8 +96,10 @@ pub const POINT_DIRECTIONS: [(i8, i8); 8] = [
     (0, 1),
 ];
 
-/// Width of the band around a leader line that other labels keep clear of.
-const LEADER_CLEARANCE: f32 = 2.0;
+/// Width of the band around a leader line that other labels keep clear of,
+/// for a line up to a point narrower than this; a wider line gets a band a
+/// point wider than itself.
+pub const LEADER_CLEARANCE: f32 = 2.0;
 /// Length of the boxes a leader's band is cut into.
 const LEADER_STEP: f32 = 8.0;
 
@@ -100,6 +117,7 @@ pub fn point_candidates(extent: Box2, point: [f32; 2], options: PointOptions) ->
     }
     let radius = finite_or_zero(options.radius);
     let d = radius + finite_or_zero(options.offset);
+    let band = LEADER_CLEARANCE.max(finite_or_zero(options.leader_width) + 1.0);
     let ring = |d: f32, base: f32, leader: bool| {
         POINT_DIRECTIONS
             .iter()
@@ -125,16 +143,11 @@ pub fn point_candidates(extent: Box2, point: [f32; 2], options: PointOptions) ->
                     // The leader collides too, its band starting just clear
                     // of the symbol's box (whose corner is `radius * len`
                     // away along a diagonal).
-                    let clear = len * (radius + LEADER_CLEARANCE / 2.0) + 0.5;
+                    let clear = len * (radius + band / 2.0) + 0.5;
                     boxes.extend(
-                        crate::stroke_obstacles(
-                            &[at(clear), to],
-                            LEADER_CLEARANCE,
-                            LEADER_STEP,
-                            None,
-                        )
-                        .into_iter()
-                        .map(|o| o.bbox),
+                        crate::stroke_obstacles(&[at(clear), to], band, LEADER_STEP, None)
+                            .into_iter()
+                            .map(|o| o.bbox),
                     );
                     [at(radius), to]
                 });
@@ -321,8 +334,11 @@ pub fn band_boxes(line: &Polyline, h: f32) -> Vec<Box2> {
 /// Polygon label options.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PolygonOptions {
-    /// Also try the text straight along the polygon's longest interior
-    /// chord through its pole of inaccessibility, preferred when it fits.
+    /// Also try the text along the shape of a polygon at least twice as
+    /// long as it is wide, preferred when it fits: curved along the
+    /// centreline of its largest part, then straight along its longest
+    /// interior chord through its pole of inaccessibility (see
+    /// [`polygon_candidates`]).
     pub follow_shape: bool,
 }
 
@@ -342,12 +358,37 @@ const POLYGON_SHIFTS: [(f32, f32); 7] = [
 const CHORD_MAX_DEGREES: i32 = 60;
 const CHORD_STEP_DEGREES: i32 = 5;
 
+/// Samples of a polygon's centreline per text height.
+const CENTRELINE_SAMPLES_PER_HEIGHT: f32 = 2.0;
+/// At most this many samples along a polygon's centreline, however long.
+const CENTRELINE_MAX_SAMPLES: usize = 256;
+/// The centreline runs where the polygon is at least this many text heights
+/// across, so that the text keeps clear of its edges.
+const CENTRELINE_FIT: f32 = 1.25;
+/// The moving average that smooths the centreline: this many samples either
+/// side of each.
+const CENTRELINE_SMOOTHING: usize = 2;
+/// `follow_shape` applies to polygons at least this elongated (see
+/// `Axis::elongation`): twice as long as they are wide (Chile, Italy,
+/// Malawi). A more compact shape (a square, Brazil at 1.4, Tanzania at 1.5)
+/// has no direction to follow and is labelled at its pole.
+const FOLLOW_SHAPE_MIN_ELONGATION: f64 = 2.0;
+
 /// Labels inside the largest part of a (multi)polygon, each part given as
 /// its exterior ring then its holes: the text centred on the part's pole of
 /// inaccessibility (`polylabel`), then shifted a little up, down and
 /// sideways. Centres outside the polygon are left out; a box reaching out of
-/// it costs more. With `follow_shape`, the text along the longest chord
-/// through the pole within 60° of horizontal comes first when it fits.
+/// it costs more.
+///
+/// With `follow_shape`, when the part is at least twice as long as it is
+/// wide, the text along its shape comes first: curved along its centreline
+/// (a smoothed line through the middle of the part along its principal
+/// axis, where the text fits across it) as a line label is
+/// ([`line_candidates`], upright, within the bend limit), at the positions
+/// whose baseline stays inside the part; then straight along the longest
+/// chord through the pole within 60° of horizontal, when the text fits on
+/// it; then the positions at the pole. A more compact part gets only the
+/// positions at the pole, as without `follow_shape`.
 pub fn polygon_candidates(
     extent: Box2,
     parts: &[Vec<Vec<[f32; 2]>>],
@@ -373,12 +414,41 @@ pub fn polygon_candidates(
     };
     let centre = [(extent[0] + extent[2]) / 2.0, (extent[1] + extent[3]) / 2.0];
     let mut out = Vec::new();
-    if options.follow_shape
-        && let Some(p) = along_chord(pole, rings, extent, w, h)
-    {
-        out.push(p);
+    // Each kind of position costs more than every one before it.
+    let next_tier = |out: &[Position]| {
+        out.iter()
+            .map(|p| p.cost.floor() + 1.0)
+            .fold(0.0f32, f32::max)
+    };
+    // A compact shape has no direction to follow.
+    let axis = options
+        .follow_shape
+        .then(|| principal_axis(rings, pole))
+        .flatten()
+        .filter(|axis| axis.elongation >= FOLLOW_SHAPE_MIN_ELONGATION);
+    if let Some(axis) = axis {
+        if let Some(line) = centreline(pole, rings, h, &axis) {
+            let options = LineOptions {
+                upright: true,
+                ..LineOptions::default()
+            };
+            out.extend(
+                line_candidates(extent, &line, options)
+                    .into_iter()
+                    .flatten()
+                    .filter(|p| {
+                        p.path.as_ref().is_some_and(|path| {
+                            path.iter().all(|q| geom::point_in_rings(*q, rings))
+                        })
+                    }),
+            );
+        }
+        if let Some(mut p) = along_chord(pole, rings, extent, w, h) {
+            p.cost = next_tier(&out);
+            out.push(p);
+        }
     }
-    let base = out.len() as f32;
+    let base = next_tier(&out);
     for (i, (sx, sy)) in POLYGON_SHIFTS.iter().enumerate() {
         let c = [pole[0] + sx * w, pole[1] + sy * h];
         if !geom::point_in_rings(c, rings) {
@@ -435,8 +505,183 @@ fn pole(rings: &[Vec<[f32; 2]>]) -> Option<[f32; 2]> {
     geom::point_in_rings(p, rings).then_some(p)
 }
 
-/// Straight text along the longest chord through `pole`, centred on the
-/// chord, if the text fits on it.
+/// A polygon's principal axis: the direction in which its area spreads the
+/// most.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Axis {
+    /// Unit vector along it.
+    direction: [f32; 2],
+    centroid: [f32; 2],
+    /// How much farther the area spreads along the axis than across it: the
+    /// ratio of the standard deviations, 1 for a disc or a square, 2 for a
+    /// rectangle twice as long as it is wide.
+    elongation: f64,
+}
+
+/// The principal axis of the polygon `rings` (an exterior ring and its
+/// holes), from its second moments of area, or `None` for a polygon without
+/// area. `origin` is any point near the polygon, for precision.
+fn principal_axis(rings: &[Vec<[f32; 2]>], origin: [f32; 2]) -> Option<Axis> {
+    // Area, first and second moments (∫1, ∫x, ∫y, ∫x², ∫y², ∫xy), each
+    // ring's taken positive and the holes' subtracted.
+    let mut m = [0.0f64; 6];
+    for (i, ring) in rings.iter().enumerate() {
+        let n = ring.len();
+        let mut r = [0.0f64; 6];
+        for k in 0..n {
+            let (a, b) = (ring[k], ring[(k + 1) % n]);
+            let (x0, y0) = (f64::from(a[0] - origin[0]), f64::from(a[1] - origin[1]));
+            let (x1, y1) = (f64::from(b[0] - origin[0]), f64::from(b[1] - origin[1]));
+            let c = x0 * y1 - x1 * y0;
+            r[0] += c / 2.0;
+            r[1] += (x0 + x1) * c / 6.0;
+            r[2] += (y0 + y1) * c / 6.0;
+            r[3] += (x0 * x0 + x0 * x1 + x1 * x1) * c / 12.0;
+            r[4] += (y0 * y0 + y0 * y1 + y1 * y1) * c / 12.0;
+            r[5] += (x0 * y1 + 2.0 * x0 * y0 + 2.0 * x1 * y1 + x1 * y0) * c / 24.0;
+        }
+        let sign = r[0].signum() * if i == 0 { 1.0 } else { -1.0 };
+        for (total, v) in m.iter_mut().zip(r) {
+            *total += sign * v;
+        }
+    }
+    let area = m[0];
+    if !area.is_finite() || area <= 0.0 {
+        return None;
+    }
+    let (cx, cy) = (m[1] / area, m[2] / area);
+    let xx = m[3] / area - cx * cx;
+    let yy = m[4] / area - cy * cy;
+    let xy = m[5] / area - cx * cy;
+    // The variances along and across the axis: the covariance matrix's
+    // eigenvalues.
+    let half_gap = ((xx - yy) / 2.0).hypot(xy);
+    let (along, across) = ((xx + yy) / 2.0 + half_gap, (xx + yy) / 2.0 - half_gap);
+    let elongation = if across > 0.0 {
+        (along / across).sqrt()
+    } else {
+        f64::INFINITY
+    };
+    let angle = 0.5 * (2.0 * xy).atan2(xx - yy);
+    Some(Axis {
+        direction: [angle.cos() as f32, angle.sin() as f32],
+        centroid: [origin[0] + cx as f32, origin[1] + cy as f32],
+        elongation,
+    })
+}
+
+/// The centreline of the polygon `rings` (an exterior ring and its holes)
+/// for text `h` high: a line through the middle of the part of the polygon
+/// around `pole` that is at least [`CENTRELINE_FIT`] text heights across.
+///
+/// The polygon is cut by lines across its [principal axis](principal_axis)
+/// `axis` every half text height. Starting from the span of the cut nearest
+/// the pole that holds it, the line steps along the axis both ways to the
+/// span of the next cut that overlaps the last one most, while the text
+/// fits across it; the midpoints of those spans, smoothed by a moving
+/// average, are the centreline. It bends with the polygon (a crescent's
+/// arc, a country along a coast) as long as the polygon turns less than
+/// about 60° from the axis, and stops where the polygon gets too thin or
+/// forks. `None` when the text does not fit across it at the pole.
+fn centreline(
+    pole: [f32; 2],
+    rings: &[Vec<[f32; 2]>],
+    h: f32,
+    axis: &Axis,
+) -> Option<Vec<[f32; 2]>> {
+    let u = axis.direction;
+    // The cuts are laid out from the centroid, which moves exactly with the
+    // polygon (the pole, found to half a pixel, may not), so that the line
+    // moves with it as the map pans.
+    let origin = axis.centroid;
+    let across = [-u[1], u[0]];
+    // The rings in the axis' frame: x across the axis, y along it, from the
+    // origin; so the cuts are the horizontal lines of `geom::bands`.
+    let to_frame = |p: &[f32; 2]| {
+        let d = [p[0] - origin[0], p[1] - origin[1]];
+        [
+            d[0] * across[0] + d[1] * across[1],
+            d[0] * u[0] + d[1] * u[1],
+        ]
+    };
+    let at_pole = to_frame(&pole);
+    let frame: Vec<Vec<[f32; 2]>> = rings
+        .iter()
+        .map(|r| r.iter().map(to_frame).collect())
+        .collect();
+    let (lo, hi) = frame[0]
+        .iter()
+        .filter(|p| p[1].is_finite())
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p[1]), hi.max(p[1]))
+        });
+    if lo >= hi {
+        return None;
+    }
+    let step = (h / CENTRELINE_SAMPLES_PER_HEIGHT).max((hi - lo) / CENTRELINE_MAX_SAMPLES as f32);
+    let count = (((hi - lo) / step).ceil() as usize).max(1);
+    let bands = geom::bands(&frame, lo, step, count);
+    // Each cut is through the middle of its band.
+    let cut = |k: usize| geom::band_top(lo, step, k) + step / 2.0;
+    let fits = |s: &[f32; 2]| s[1] - s[0] >= h * CENTRELINE_FIT;
+    let from_pole = |s: &[f32; 2]| {
+        if s[0] <= at_pole[0] && s[1] >= at_pole[0] {
+            0.0
+        } else {
+            (s[0] - at_pole[0]).abs().min((s[1] - at_pole[0]).abs())
+        }
+    };
+    let k0 = (((at_pole[1] - lo) / step).floor().max(0.0) as usize).min(count - 1);
+    let start = geom::spans(&bands[k0], cut(k0))
+        .into_iter()
+        .min_by(|a, b| from_pole(a).total_cmp(&from_pole(b)))
+        .filter(fits)?;
+    let overlap = |a: &[f32; 2], b: &[f32; 2]| a[1].min(b[1]) - a[0].max(b[0]);
+    let walk = |ks: &mut dyn Iterator<Item = usize>| {
+        let mut out = Vec::new();
+        let mut last = start;
+        for k in ks {
+            let next = geom::spans(&bands[k], cut(k))
+                .into_iter()
+                .filter(|s| overlap(s, &last) > 0.0)
+                .max_by(|a, b| overlap(a, &last).total_cmp(&overlap(b, &last)));
+            match next {
+                Some(s) if fits(&s) => {
+                    out.push((k, s));
+                    last = s;
+                }
+                _ => break,
+            }
+        }
+        out
+    };
+    let mut run = walk(&mut (0..k0).rev());
+    run.reverse();
+    run.push((k0, start));
+    run.extend(walk(&mut (k0 + 1..count)));
+    if run.len() < 2 {
+        return None;
+    }
+    let mids: Vec<f32> = run.iter().map(|(_, s)| (s[0] + s[1]) / 2.0).collect();
+    let line = run
+        .iter()
+        .enumerate()
+        .map(|(i, (k, _))| {
+            let window = &mids[i.saturating_sub(CENTRELINE_SMOOTHING)
+                ..(i + CENTRELINE_SMOOTHING + 1).min(mids.len())];
+            let x = window.iter().sum::<f32>() / window.len() as f32;
+            let y = cut(*k);
+            [
+                origin[0] + x * across[0] + y * u[0],
+                origin[1] + x * across[1] + y * u[1],
+            ]
+        })
+        .collect();
+    Some(line)
+}
+
+/// Straight text along the longest chord through `pole` within 60° of
+/// horizontal, centred on the chord, if the text fits on it.
 fn along_chord(
     pole: [f32; 2],
     rings: &[Vec<[f32; 2]>],
@@ -490,8 +735,7 @@ mod tests {
     fn options() -> PointOptions {
         PointOptions {
             radius: 3.0,
-            offset: 2.0,
-            leader: None,
+            ..PointOptions::default()
         }
     }
 
@@ -550,6 +794,23 @@ mod tests {
             ps[..8]
                 .iter()
                 .all(|p| p.leader.is_none() && p.boxes.len() == 1)
+        );
+
+        // A 3 px leader gets a 4 px band, starting farther from the symbol.
+        let wide = point_candidates(
+            EXTENT,
+            [100.0, 100.0],
+            PointOptions {
+                leader: Some(10.0),
+                leader_width: 3.0,
+                ..options()
+            },
+        );
+        let east = &wide[12];
+        assert_eq!(east.leader, Some([[103.0, 100.0], [115.0, 100.0]]));
+        assert_eq!(
+            east.boxes[1..],
+            [[103.5, 98.0, 112.25, 102.0], [108.25, 98.0, 117.0, 102.0]]
         );
     }
 
@@ -703,8 +964,16 @@ mod tests {
         assert!(polygon_candidates(EXTENT, &[], PolygonOptions::default()).is_empty());
     }
 
+    const FOLLOW: PolygonOptions = PolygonOptions { follow_shape: true };
+
+    /// The direction of `path` from its first point to its last, in degrees.
+    fn heading(path: &[[f32; 2]]) -> f32 {
+        let (a, b) = (path[0], path[path.len() - 1]);
+        (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees()
+    }
+
     #[test]
-    fn follow_shape_runs_along_the_longest_chord() {
+    fn follow_shape_runs_along_a_straight_strip() {
         // A parallelogram leaning at 45°, long and thin.
         let lean = vec![vec![vec![
             [0.0, 200.0],
@@ -712,17 +981,170 @@ mod tests {
             [230.0, 0.0],
             [30.0, 200.0],
         ]]];
-        let ps = polygon_candidates(EXTENT, &lean, PolygonOptions { follow_shape: true });
+        let ps = polygon_candidates(EXTENT, &lean, FOLLOW);
         let first = &ps[0];
-        let path = first.path.as_ref().expect("along the chord");
-        let angle = (path[1][1] - path[0][1]).atan2(path[1][0] - path[0][0]);
-        assert!(
-            (angle.to_degrees() + 45.0).abs() < 1e-3,
-            "{}",
-            angle.to_degrees()
-        );
+        let path = first.path.as_ref().expect("along the strip");
+        assert!((heading(path) + 45.0).abs() < 0.5, "{}", heading(path));
         assert!(path[0][0] < path[1][0], "reads left to right");
-        assert_eq!(first.cost, 0.0);
-        assert!(ps.len() > 1, "straight positions remain as fallbacks");
+        assert!(first.cost < 0.01, "{}", first.cost);
+        // Along the strip, then along the chord, then at the pole.
+        let chord = ps
+            .iter()
+            .position(|p| p.path.as_ref().is_some_and(|path| path.len() == 2) && p.cost == 1.0)
+            .expect("the chord");
+        assert!(ps[..chord].iter().all(|p| p.cost < 1.0 && p.path.is_some()));
+        assert!(
+            ps[chord + 1..]
+                .iter()
+                .all(|p| p.cost >= 2.0 && p.path.is_none())
+        );
+        assert!(
+            ps.len() > chord + 1,
+            "straight positions remain as fallbacks"
+        );
+    }
+
+    /// A crescent: the label bends along the arc, every point of its
+    /// baseline inside the crescent, and reads left to right.
+    #[test]
+    fn follow_shape_curves_along_a_banana() {
+        // An annulus sector arching over (200, 300): radii 150 and 200, from
+        // 200° to 340° (y down, so the arch is above its centre).
+        let arc = |r: f32, from: f32, to: f32| -> Vec<[f32; 2]> {
+            (0..=28)
+                .map(|i| {
+                    let a = (from + (to - from) * i as f32 / 28.0).to_radians();
+                    [200.0 + r * a.cos(), 300.0 + r * a.sin()]
+                })
+                .collect()
+        };
+        let mut ring = arc(200.0, 200.0, 340.0);
+        ring.extend(arc(150.0, 340.0, 200.0));
+        let parts = vec![vec![ring]];
+        // 120 px of text, 12 px high: about 41° of the arc at its middle.
+        let extent = [-60.0, -9.0, 60.0, 3.0];
+        let ps = polygon_candidates(extent, &parts, FOLLOW);
+        let first = &ps[0];
+        let path = first.path.as_ref().expect("along the arc");
+        assert!(path.len() >= 3, "{path:?}");
+        for p in path {
+            assert!(geom::point_in_rings(*p, &parts[0]), "{p:?} outside");
+            // Near the middle of the crescent, 175 px from its centre.
+            let r = (p[0] - 200.0).hypot(p[1] - 300.0);
+            assert!((r - 175.0).abs() < 8.0, "{p:?} is {r} from the centre");
+        }
+        // It bends: the ends' headings differ by the arc it spans.
+        let (n, len) = (path.len(), Polyline::new(path).length());
+        assert!((len - 120.0).abs() < 1.0, "{len}");
+        let turn = heading(&path[n - 2..]) - heading(&path[..2]);
+        assert!(turn > 25.0, "turns {turn}°: {path:?}");
+        assert!(path[0][0] < path[n - 1][0], "reads left to right");
+        // The anchor is the start of the path; the text centred on it.
+        assert_eq!(first.anchor, [60.0, 3.0]);
+    }
+
+    /// The principal axis is the direction a polygon is longest in, holes
+    /// and ring orientation aside, with how much longer it is.
+    #[test]
+    fn principal_axes() {
+        // The axis's angle, folded into -90°..90° (an axis has no
+        // direction), and the elongation.
+        let axis = |rings: &[Vec<[f32; 2]>]| {
+            let a = principal_axis(rings, [0.0, 0.0]).expect("an axis");
+            let mut d = a.direction[1].atan2(a.direction[0]).to_degrees();
+            if d > 90.0 {
+                d -= 180.0;
+            } else if d <= -90.0 {
+                d += 180.0;
+            }
+            (d, a.elongation)
+        };
+        let wide = vec![vec![[0.0, 0.0], [100.0, 0.0], [100.0, 20.0], [0.0, 20.0]]];
+        let (angle, elongation) = axis(&wide);
+        assert!(angle.abs() < 1e-3 && (elongation - 5.0).abs() < 1e-3);
+        let centroid = principal_axis(&wide, [3.0, 4.0]).unwrap().centroid;
+        assert_eq!(centroid, [50.0, 10.0]);
+        let mut clockwise = wide.clone();
+        clockwise[0].reverse();
+        assert_eq!(axis(&clockwise), axis(&wide));
+        let tall = vec![vec![[0.0, 0.0], [20.0, 0.0], [20.0, 100.0], [0.0, 100.0]]];
+        assert!((axis(&tall).0.abs() - 90.0).abs() < 1e-3);
+        let lean = vec![vec![
+            [0.0, 200.0],
+            [200.0, 0.0],
+            [230.0, 0.0],
+            [30.0, 200.0],
+        ]];
+        assert!((axis(&lean).0 + 45.0).abs() < 1.0);
+        // A square is as long every way.
+        assert!((axis(&[square(0.0, 0.0, 10.0)]).1 - 1.0).abs() < 1e-6);
+        // A wide frame around a tall hole is still wide.
+        let framed = vec![
+            vec![[0.0, 0.0], [100.0, 0.0], [100.0, 60.0], [0.0, 60.0]],
+            vec![[40.0, 5.0], [60.0, 5.0], [60.0, 55.0], [40.0, 55.0]],
+        ];
+        assert!(axis(&framed).0.abs() < 1e-3);
+        assert_eq!(
+            principal_axis(&[vec![[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]]], [0.0; 2]),
+            None
+        );
+    }
+
+    /// A compact polygon has no shape to follow: its pole, as without
+    /// `follow_shape`, not a diagonal chord.
+    #[test]
+    fn compact_polygons_are_labelled_at_their_pole() {
+        // 1.5 times as wide as it is tall, its longest chord a diagonal.
+        let compact = vec![vec![vec![
+            [0.0, 0.0],
+            [150.0, 0.0],
+            [150.0, 100.0],
+            [0.0, 100.0],
+        ]]];
+        let ps = polygon_candidates(EXTENT, &compact, FOLLOW);
+        assert!(!ps.is_empty() && ps.iter().all(|p| p.path.is_none()));
+        assert_eq!(
+            ps,
+            polygon_candidates(EXTENT, &compact, PolygonOptions::default())
+        );
+        // Twice as wide: along it.
+        let long = vec![vec![vec![
+            [0.0, 0.0],
+            [200.0, 0.0],
+            [200.0, 100.0],
+            [0.0, 100.0],
+        ]]];
+        let ps = polygon_candidates(EXTENT, &long, FOLLOW);
+        let path = ps[0].path.as_ref().expect("along the shape");
+        assert!(heading(path).abs() < 0.5, "{path:?}");
+    }
+
+    /// Too thin a polygon for the text to run along it with room to spare,
+    /// or too sharp a bend: the straight chord, then the pole.
+    #[test]
+    fn follow_shape_falls_back_to_the_chord_then_the_pole() {
+        // 14 px across: the text fits, but not with a quarter of its height
+        // to spare.
+        let thin = vec![vec![vec![
+            [0.0, 0.0],
+            [300.0, 0.0],
+            [300.0, 14.0],
+            [0.0, 14.0],
+        ]]];
+        let ps = polygon_candidates(EXTENT, &thin, FOLLOW);
+        let path = ps[0].path.as_ref().expect("along the chord");
+        assert_eq!(path.len(), 2);
+        assert_eq!(ps[0].cost, 0.0);
+        assert!(ps[1..].iter().all(|p| p.path.is_none()));
+
+        // Chords too short for the text, the diagonal included: only the
+        // pole positions.
+        let small = vec![vec![square(0.0, 0.0, 25.0)]];
+        let ps = polygon_candidates(EXTENT, &small, FOLLOW);
+        assert!(!ps.is_empty() && ps.iter().all(|p| p.path.is_none()));
+        assert_eq!(
+            ps,
+            polygon_candidates(EXTENT, &small, PolygonOptions::default())
+        );
     }
 }

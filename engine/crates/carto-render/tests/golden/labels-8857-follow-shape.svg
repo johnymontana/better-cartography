@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <defs>
+    <path d="M122.21 63.19L123.92 62.4L131.43 59.67L138.95 57.65L146.46 56.33L153.96 55.65L161.46 55.61L168.96 56.22L176.45 57.46L183.94 59.37L191.42 61.94L198.9 65.22L199.9 65.76" id="text-path-1"/>
+  </defs>
+  <rect fill="#ffffff" height="200" id="background" width="320"/>
+  <g data-layer="crescent" id="crescent">
+    <path d="M297.93 154.05L292.66 138.19L286.32 123L278.96 108.57L270.68 95.03L261.55 82.48L251.67 71L241.14 60.68L230.04 51.59L218.48 43.8L206.54 37.35L194.31 32.3L181.9 28.66L169.37 26.47L156.83 25.74L144.34 26.47L131.98 28.66L119.85 32.3L108 37.35L96.52 43.8L85.49 51.59L74.98 60.68L65.07 71L55.82 82.48L47.32 95.03L39.64 108.57L32.82 123L26.95 138.19L22.07 154.05L63.51 174.26L66.91 163.14L71.01 152.48L75.78 142.35L81.17 132.82L87.14 123.98L93.65 115.89L100.65 108.6L108.08 102.18L115.9 96.67L124.04 92.1L132.46 88.51L141.08 85.94L149.86 84.38L158.72 83.86L167.62 84.38L176.47 85.94L185.23 88.51L193.82 92.1L202.18 96.67L210.24 102.18L217.95 108.6L225.24 115.89L232.04 123.98L238.29 132.82L243.95 142.35L248.96 152.48L253.26 163.14L256.83 174.26L297.93 154.05Z" data-id="0" fill="#cfd8dc" fill-rule="evenodd" id="crescent.0" stroke="#455a64" stroke-linecap="round" stroke-linejoin="round" stroke-width="0.6"/>
+  </g>
+  <g data-layer="labels" id="labels">
+    <g data-layer="crescent" data-name="crescent" id="crescent-2">
+      <g>
+        <text fill="none" font-family="'Helvetica'" font-size="12" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" xml:space="preserve">
+          <textPath startOffset="40.19" xlink:href="#text-path-1">
+            <tspan dy="3.24">
+              Crescent Lake
+            </tspan>
+          </textPath>
+        </text>
+        <text fill="#1a237e" font-family="'Helvetica'" font-size="12" text-anchor="middle" xml:space="preserve">
+          <textPath startOffset="40.19" xlink:href="#text-path-1">
+            <tspan dy="3.24">
+              Crescent Lake
+            </tspan>
+          </textPath>
+        </text>
+      </g>
+    </g>
+  </g>
+</svg>

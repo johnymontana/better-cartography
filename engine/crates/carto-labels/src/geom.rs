@@ -300,6 +300,74 @@ pub fn point_in_rings(p: [f32; 2], rings: &[Vec<[f32; 2]>]) -> bool {
     inside
 }
 
+/// An edge of a ring: from, to.
+pub type Edge = ([f32; 2], [f32; 2]);
+
+/// Horizontal bands over the rings: for each `k` in `0..n`, the edges
+/// (each ring closed, non-finite points skipped, rings of fewer than three
+/// points left out) that reach into band `k`,
+/// from [`band_top`]`(y0, step, k)` to `band_top(y0, step, k + 1)`, edges
+/// included. An edge that crosses several bands is in each of them, so
+/// band `k`'s edges hold every edge that [`crossings`] at its top would
+/// count.
+pub fn bands(rings: &[Vec<[f32; 2]>], y0: f32, step: f32, n: usize) -> Vec<Vec<Edge>> {
+    let mut out: Vec<Vec<Edge>> = vec![Vec::new(); n];
+    if n == 0 || step.is_nan() || step <= 0.0 {
+        return out;
+    }
+    let last = (n - 1) as f32;
+    let band = |y: f32| ((y - y0) / step).floor().clamp(0.0, last) as usize;
+    for ring in rings {
+        let points: Vec<[f32; 2]> = ring.iter().copied().filter(finite).collect();
+        let m = points.len();
+        if m < 3 {
+            continue;
+        }
+        for i in 0..m {
+            let (a, b) = (points[i], points[(i + 1) % m]);
+            let (lo, hi) = (a[1].min(b[1]), a[1].max(b[1]));
+            // Rounding may put an end a band off: widen by one, then test
+            // against the bands' edges as `band_top` computes them.
+            let first = band(lo).saturating_sub(1);
+            let end = (band(hi) + 1).min(n - 1);
+            for (k, edges) in out.iter_mut().enumerate().take(end + 1).skip(first) {
+                if lo <= band_top(y0, step, k + 1) && hi >= band_top(y0, step, k) {
+                    edges.push((a, b));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The top of band `k` of [`bands`].
+pub fn band_top(y0: f32, step: f32, k: usize) -> f32 {
+    y0 + k as f32 * step
+}
+
+/// Where `edges` cross the horizontal line at `y`, sorted: by the even–odd
+/// rule the line is inside between the first and second, the third and
+/// fourth, and so on. An edge counts when one end is below the line and the
+/// other on or above it, so a vertex on the line counts once.
+pub fn crossings(edges: &[Edge], y: f32) -> Vec<f32> {
+    let mut xs: Vec<f32> = edges
+        .iter()
+        .filter(|(a, b)| (a[1] > y) != (b[1] > y))
+        .map(|(a, b)| a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]))
+        .collect();
+    xs.sort_by(f32::total_cmp);
+    xs
+}
+
+/// The spans of the line at `y` inside the rings `edges` belong to (even–odd).
+pub fn spans(edges: &[Edge], y: f32) -> Vec<[f32; 2]> {
+    crossings(edges, y)
+        .chunks_exact(2)
+        .map(|c| [c[0], c[1]])
+        .filter(|s| s[1] > s[0])
+        .collect()
+}
+
 /// Where the line through `p` along unit direction `u` crosses the rings:
 /// the nearest crossing behind `p` and ahead of it, as distances along `u`
 /// (`(-a, b)` with `a, b > 0`), or `None` when it is not enclosed.
@@ -372,6 +440,28 @@ mod tests {
         let clipped = clip_ring(&square, &[0.0, 0.0, 10.0, 10.0]);
         assert_eq!(ring_area(&clipped), 25.0);
         assert!(clip_ring(&square, &[20.0, 20.0, 30.0, 30.0]).is_empty());
+    }
+
+    /// A square with a square hole, cut into 4 px bands: the edges of each
+    /// band, and the spans inside at its top.
+    #[test]
+    fn bands_hold_their_edges_and_spans_skip_holes() {
+        let rings = vec![
+            vec![[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]],
+            vec![[5.0, 5.0], [15.0, 5.0], [15.0, 15.0], [5.0, 15.0]],
+        ];
+        let bands = bands(&rings, 0.0, 4.0, 5);
+        assert_eq!(bands.len(), 5);
+        // Band 0 (y 0..4): the top edge and both sides of the outer ring.
+        assert_eq!(bands[0].len(), 3);
+        // Band 1 (y 4..8): the sides, and the hole's top edge and sides.
+        assert_eq!(bands[1].len(), 5);
+        assert_eq!(spans(&bands[0], 2.0), vec![[0.0, 20.0]]);
+        assert_eq!(spans(&bands[2], 10.0), vec![[0.0, 5.0], [15.0, 20.0]]);
+        // Crossing the hole's top edge: a vertex on the line counts once.
+        assert_eq!(spans(&bands[1], 5.0), vec![[0.0, 5.0], [15.0, 20.0]]);
+        assert!(spans(&bands[4], 30.0).is_empty());
+        assert!(super::bands(&rings, 0.0, 0.0, 3).iter().all(Vec::is_empty));
     }
 
     #[test]

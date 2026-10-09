@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <rect fill="#ffffff" height="200" id="background" width="320"/>
+  <g data-layer="polygons" id="polygons">
+    <path d="M47.07 180.94L144.9 172.74L154.95 66.91L94.08 26.97L40.87 83.04L47.07 180.94ZM77.51 139.98L77.14 91.13L113.41 91.13L114.09 139.98L77.51 139.98Z" data-id="0" fill="#cfd8dc" fill-rule="evenodd" id="polygons.0" stroke="#455a64" stroke-linecap="round" stroke-linejoin="round" stroke-width="0.6"/>
+    <path d="M181.51 164.54L230.57 180.94L254.08 131.81L216.49 99.24L181.51 164.54ZM191.34 74.96L239.93 83.04L254.72 34.91L206.12 19.06L191.34 74.96ZM267.27 180.94L279.13 156.34L260.63 148.16L267.27 180.94Z" data-id="1" fill="#cfd8dc" fill-rule="evenodd" id="polygons.1" stroke="#455a64" stroke-linecap="round" stroke-linejoin="round" stroke-width="0.6"/>
+  </g>
+  <g data-layer="towns" id="towns">
+    <path d="M98.58 115.5C98.58 117.15 97.24 118.5 95.58 118.5C93.92 118.5 92.58 117.15 92.58 115.5C92.58 113.84 93.92 112.5 95.58 112.5C97.24 112.5 98.58 113.84 98.58 115.5Z" data-id="0" fill="#e53935" id="towns.0" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+    <path d="M169.27 168.64C169.27 170.29 167.92 171.64 166.27 171.64C164.61 171.64 163.27 170.29 163.27 168.64C163.27 166.98 164.61 165.64 166.27 165.64C167.92 165.64 169.27 166.98 169.27 168.64Z" data-id="1" fill="#e53935" id="towns.1" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+    <path d="M175.46 54.87C175.46 56.52 174.12 57.87 172.46 57.87C170.81 57.87 169.46 56.52 169.46 54.87C169.46 53.21 170.81 51.87 172.46 51.87C174.12 51.87 175.46 53.21 175.46 54.87Z" data-id="2" fill="#e53935" id="towns.2" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+    <path d="M259.21 107.36C259.21 109.02 257.87 110.36 256.21 110.36C254.56 110.36 253.21 109.02 253.21 107.36C253.21 105.7 254.56 104.36 256.21 104.36C257.87 104.36 259.21 105.7 259.21 107.36Z" data-id="3" fill="#e53935" id="towns.3" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+  </g>
+  <g data-layer="labels" id="labels">
+    <g data-layer="towns" data-name="towns" id="towns-2">
+      <g>
+        <text fill="none" font-family="'Helvetica'" font-size="11" stroke="#fff59d" stroke-linejoin="round" stroke-width="5" text-anchor="middle" x="95.58" xml:space="preserve" y="131.97">
+          Hole
+        </text>
+        <text fill="#1a237e" font-family="'Helvetica'" font-size="11" text-anchor="middle" x="95.58" xml:space="preserve" y="131.97">
+          Hole
+        </text>
+      </g>
+      <g>
+        <text fill="none" font-family="'Helvetica'" font-size="11" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="166.27" xml:space="preserve" y="184.11">
+          Shore
+        </text>
+        <text fill="#1a237e" font-family="'Helvetica'" font-size="11" text-anchor="middle" x="166.27" xml:space="preserve" y="184.11">
+          Shore
+        </text>
+      </g>
+      <g>
+        <text fill="none" font-family="'Helvetica'" font-size="11" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="155.99" xml:space="preserve" y="45.34">
+          Bay
+        </text>
+        <text fill="#1a237e" font-family="'Helvetica'" font-size="11" text-anchor="middle" x="155.99" xml:space="preserve" y="45.34">
+          Bay
+        </text>
+      </g>
+      <g>
+        <text fill="none" font-family="'Helvetica'" font-size="11" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="276.36" xml:space="preserve" y="97.83">
+          Cape
+        </text>
+        <text fill="#1a237e" font-family="'Helvetica'" font-size="11" text-anchor="middle" x="276.36" xml:space="preserve" y="97.83">
+          Cape
+        </text>
+      </g>
+    </g>
+  </g>
+</svg>

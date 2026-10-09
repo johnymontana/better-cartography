@@ -111,6 +111,19 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   `carto export` (SVG, or PNG by extension; warnings on stderr). The inline golden scenes
   snapshot the SVG next to the PNG, and CI exports the Natural Earth demo with labelled
   places. The outlined-text option is #100.
+- Label engine follow-ups (#106): `follow_shape` curves a polygon's label along the
+  smoothed centreline of its largest part (cuts across its principal axis, as a line label
+  with the bend limit), then falls back to the straight chord and the pole; it applies to
+  polygons at least twice as long as they are wide, so compact ones keep horizontal text
+  at their pole. An `"obstacle": true` layer now keeps other layers' labels out of its
+  filled polygons too (`carto_labels::fill_obstacles` covers each polygon, clipped to the
+  view, with bands of boxes; holes stay free); `"obstacle": "outline"` blocks only along
+  strokes, as `true` did before. The halo's colour and width take style SQL like the
+  label's other properties, and point placement takes `leader_color` and `leader_width`
+  (the text's colour and 0.75 pt by default). `make bench-labels-baseline` and `make
+  bench-labels` gate the placement benchmark against a stored criterion baseline with a
+  20 % tolerance; CI keeps the absolute 100 ms budget. Golden scenes `labels-8857-obstacles`
+  and `labels-8857-follow-shape`.
 - Text that starts with a line break now starts a line below the anchor, as `TextItem`
   documents, instead of on its baseline.
 - A stroke of zero (or negative) width now draws nothing in every backend, as in SVG and

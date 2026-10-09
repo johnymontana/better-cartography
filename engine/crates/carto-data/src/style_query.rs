@@ -65,6 +65,8 @@ pub enum Property {
     LabelSize,
     LabelColor,
     LabelPriority,
+    LabelHaloColor,
+    LabelHaloWidth,
 }
 
 impl Property {
@@ -78,6 +80,7 @@ impl Property {
                 | Property::MarkerFill
                 | Property::MarkerStrokeColor
                 | Property::LabelColor
+                | Property::LabelHaloColor
         )
     }
 
@@ -101,6 +104,8 @@ impl Property {
             Property::LabelSize => "label size",
             Property::LabelColor => "label color",
             Property::LabelPriority => "label priority",
+            Property::LabelHaloColor => "label halo color",
+            Property::LabelHaloWidth => "label halo width",
         }
     }
 }
@@ -205,6 +210,10 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
                 add(i, Property::LabelSize, l.size.sql());
                 add(i, Property::LabelColor, l.color.sql());
                 add(i, Property::LabelPriority, l.priority.sql());
+                if let Some(halo) = &l.halo {
+                    add(i, Property::LabelHaloColor, halo.color.sql());
+                    add(i, Property::LabelHaloWidth, halo.width.sql());
+                }
             }
         }
     }
@@ -646,10 +655,42 @@ mod tests {
         assert!(Property::LabelColor.is_text() && Property::LabelColor.is_color());
         assert!(!Property::LabelSize.is_text() && !Property::LabelPriority.is_text());
 
+        // The halo's colour and width are columns too (#106).
+        label.halo = Some(carto_core::LabelHalo {
+            color: sql("CASE WHEN CAPITAL THEN '#ffff00' ELSE '#ffffff' END"),
+            width: sql("POP_MAX / 1e7"),
+        });
+        let q = compile(
+            &rule(
+                Symbol {
+                    layers: vec![SymbolLayer::Label(label.clone())],
+                },
+                None,
+            ),
+            &SOURCE,
+            &params(),
+        );
+        let found: Vec<_> = q.slots.iter().map(|s| s.property).collect();
+        assert_eq!(
+            found[3..],
+            [Property::LabelHaloColor, Property::LabelHaloWidth]
+        );
+        assert!(
+            q.sql.contains(
+                "CAST((CASE WHEN CAPITAL THEN '#ffff00' ELSE '#ffffff' END\n) AS VARCHAR) AS p3,\n  \
+                 TRY_CAST((POP_MAX / 1e7\n) AS DOUBLE) AS p4\nFROM"
+            ),
+            "{}",
+            q.sql
+        );
+        assert!(Property::LabelHaloColor.is_color() && !Property::LabelHaloWidth.is_text());
+        assert_eq!(Property::LabelHaloWidth.label(), "label halo width");
+
         // A constant text is used as it is: no column.
         label.text = Expr::Constant("Atlantic Ocean".into());
         label.color = Color::BLACK.into();
         label.priority = 1.0.into();
+        label.halo = Some(carto_core::LabelHalo::new(Color::WHITE, 1.5));
         let q = compile(
             &rule(
                 Symbol {

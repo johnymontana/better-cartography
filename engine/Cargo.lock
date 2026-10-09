@@ -541,6 +541,7 @@ dependencies = [
  "geo-types",
  "polylabel",
  "rstar 0.12.2",
+ "serde_json",
 ]
 
 [[package]]

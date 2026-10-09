@@ -13,6 +13,8 @@ rstar = "0.12"
 
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+# Reads criterion's estimates for the bench's baseline gate.
+serde_json = { workspace = true }
 
 [[bench]]
 name = "place"

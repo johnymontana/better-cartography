@@ -1,7 +1,7 @@
 //! Obstacles: map symbols labels must not cover, seeded into the placer's
 //! R-tree before any label.
 
-use crate::geom::Box2;
+use crate::geom::{self, Box2};
 
 /// A box no label may overlap.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,9 +73,171 @@ pub fn stroke_obstacles(
     out
 }
 
+/// Boxes covering a filled polygon, its interior and its edges: the rings
+/// (each closed, filled by the even–odd rule as the scene fills polygons)
+/// cut into horizontal bands `step` high from the polygon's top, each band
+/// covered by one box per stretch of its width that the polygon reaches
+/// into. Every point of the polygon is in a box (or on its edge), and a box
+/// reaches out of the polygon by less than a band's height, within the
+/// polygon's bounding box: a band is covered where the polygon enters it
+/// at all. Clip the rings to the view first, so that the number of boxes
+/// stays bounded by the view's height however far the polygon reaches.
+pub fn fill_obstacles(rings: &[Vec<[f32; 2]>], step: f32, layer: Option<u32>) -> Vec<Obstacle> {
+    let step = if step.is_finite() && step > 0.0 {
+        step
+    } else {
+        16.0
+    };
+    let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
+    for p in rings
+        .iter()
+        .filter(|r| r.len() >= 3)
+        .flatten()
+        .filter(|p| p[0].is_finite() && p[1].is_finite())
+    {
+        top = top.min(p[1]);
+        bottom = bottom.max(p[1]);
+    }
+    if top > bottom {
+        return Vec::new();
+    }
+    let n = (((bottom - top) / step).ceil() as usize).max(1);
+    let mut out = Vec::new();
+    for (k, edges) in geom::bands(rings, top, step, n).iter().enumerate() {
+        let y0 = geom::band_top(top, step, k);
+        let y1 = geom::band_top(top, step, k + 1).min(bottom);
+        // A point of the polygon in the band lies straight below a point
+        // inside the polygon on the band's top line, or below an edge in
+        // the band: the stretches are the spans inside at the top and the
+        // pieces of the edges in the band, merged.
+        let mut stretches = geom::spans(edges, y0);
+        stretches.extend(
+            edges
+                .iter()
+                .filter_map(|&(a, b)| piece_between(a, b, y0, y1)),
+        );
+        stretches.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut merged: Vec<[f32; 2]> = Vec::with_capacity(stretches.len());
+        for s in stretches {
+            match merged.last_mut() {
+                Some(m) if s[0] <= m[1] => m[1] = m[1].max(s[1]),
+                _ => merged.push(s),
+            }
+        }
+        out.extend(merged.into_iter().map(|s| Obstacle {
+            bbox: [s[0], y0, s[1], y1.max(y0)],
+            layer,
+        }));
+    }
+    out
+}
+
+/// The x extent of the part of edge `a`–`b` between `y0` and `y1`, or
+/// `None` when it has none, or only a point or a horizontal run on one of
+/// those lines: the band beside it covers that.
+fn piece_between(a: [f32; 2], b: [f32; 2], y0: f32, y1: f32) -> Option<[f32; 2]> {
+    let (lo, hi) = (a[1].min(b[1]).max(y0), a[1].max(b[1]).min(y1));
+    if lo > hi || (lo == hi && (lo == y0 || hi == y1)) {
+        return None;
+    }
+    if a[1] == b[1] {
+        return Some([a[0].min(b[0]), a[0].max(b[0])]);
+    }
+    let x_at = |y: f32| a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]);
+    let (p, q) = (x_at(lo), x_at(hi));
+    Some([p.min(q), p.max(q)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn boxes(obstacles: &[Obstacle]) -> Vec<Box2> {
+        obstacles.iter().map(|o| o.bbox).collect()
+    }
+
+    /// Whether `p` is in one of the boxes, edges included.
+    fn covered(p: [f32; 2], obstacles: &[Obstacle]) -> bool {
+        obstacles.iter().any(|o| {
+            p[0] >= o.bbox[0] && p[0] <= o.bbox[2] && p[1] >= o.bbox[1] && p[1] <= o.bbox[3]
+        })
+    }
+
+    #[test]
+    fn fills_become_bands_of_boxes() {
+        let rect = vec![vec![[10.0, 10.0], [50.0, 10.0], [50.0, 30.0], [10.0, 30.0]]];
+        let obstacles = fill_obstacles(&rect, 8.0, Some(2));
+        assert_eq!(
+            boxes(&obstacles),
+            [
+                [10.0, 10.0, 50.0, 18.0],
+                [10.0, 18.0, 50.0, 26.0],
+                [10.0, 26.0, 50.0, 30.0]
+            ]
+        );
+        assert!(obstacles.iter().all(|o| o.layer == Some(2)));
+
+        // A hole stays free, its edges on the bands' lines adding nothing.
+        let framed = vec![
+            vec![[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]],
+            vec![[10.0, 10.0], [30.0, 10.0], [30.0, 30.0], [10.0, 30.0]],
+        ];
+        let obstacles = fill_obstacles(&framed, 10.0, None);
+        assert_eq!(
+            boxes(&obstacles),
+            [
+                [0.0, 0.0, 40.0, 10.0],
+                [0.0, 10.0, 10.0, 20.0],
+                [30.0, 10.0, 40.0, 20.0],
+                [0.0, 20.0, 10.0, 30.0],
+                [30.0, 20.0, 40.0, 30.0],
+                [0.0, 30.0, 40.0, 40.0]
+            ]
+        );
+        assert!(fill_obstacles(&[], 8.0, None).is_empty());
+        assert!(fill_obstacles(&[vec![[0.0, 0.0], [1.0, 1.0]]], 8.0, None).is_empty());
+    }
+
+    /// Slanted edges and a notch: every point of the polygon is covered,
+    /// and nothing beyond a band's height outside it.
+    #[test]
+    fn fills_are_covered_with_little_to_spare() {
+        // A "V" opening upwards: two arms meeting at the bottom.
+        let v = vec![vec![
+            [0.0, 0.0],
+            [12.0, 0.0],
+            [25.0, 40.0],
+            [38.0, 0.0],
+            [50.0, 0.0],
+            [30.0, 60.0],
+            [20.0, 60.0],
+        ]];
+        let step = 8.0;
+        let obstacles = fill_obstacles(&v, step, None);
+        // Four bands with an arm each side, the band where the arms meet,
+        // three bands of the stem.
+        assert_eq!(obstacles.len(), 4 * 2 + 1 + 3);
+        for i in 0..=100 {
+            for j in 0..=120 {
+                let p = [i as f32 * 0.5, j as f32 * 0.5];
+                if geom::point_in_rings(p, &v) {
+                    assert!(covered(p, &obstacles), "{p:?} uncovered");
+                }
+                // Outside, a point is covered only within a band's height
+                // of the polygon (or its edge), straight up or down.
+                if covered(p, &obstacles) && !geom::point_in_rings(p, &v) {
+                    let near = (-9..=9).any(|d| {
+                        [-0.25, 0.0, 0.25]
+                            .iter()
+                            .any(|dx| geom::point_in_rings([p[0] + dx, p[1] + d as f32], &v))
+                    });
+                    assert!(near, "{p:?} covered far from the polygon");
+                }
+            }
+        }
+        // The notch between the arms is free a band below its top.
+        assert!(!covered([25.0, 20.0], &obstacles));
+    }
 
     #[test]
     fn strokes_become_boxes_along_them() {

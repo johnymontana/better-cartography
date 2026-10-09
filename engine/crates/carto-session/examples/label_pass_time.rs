@@ -1,8 +1,9 @@
 //! Cost of the whole label pass (PLAN §4.7 step 3) on the acceptance scene
 //! of #20: Natural Earth countries, rivers and populated places, each
 //! labelled, in Equal Earth, at the world view and over Europe; then over
-//! Vienna at about 1 : 10 000 with the countries flagged as obstacles,
-//! where every country outline in the scene is thousands of points long.
+//! Vienna at about 1 : 10 000 with the countries' outlines flagged as
+//! obstacles (`"obstacle": "outline"`), where every country outline in the
+//! scene is thousands of points long.
 //!
 //! Times `build_scene` as styled and again with every label symbol layer
 //! taken out; the difference is the label pass: resolving each feature's
@@ -28,7 +29,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use carto_core::display_list::{Group, Item};
-use carto_core::{LayerKind, Project, SymbolLayer, VectorStyle};
+use carto_core::{LabelObstacle, LayerKind, Project, SymbolLayer, VectorStyle};
 use carto_render::{Viewport, build_scene};
 use carto_session::{Bbox, Session};
 use serde_json::json;
@@ -115,7 +116,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         if let LayerKind::Vector { style, .. } = &mut layer.kind
             && layer.name.contains("countries")
         {
-            style.obstacle = true;
+            style.obstacle = LabelObstacle::Outline;
         }
     }
     println!(

@@ -2,8 +2,10 @@
 //!
 //! [`candidates`] generates the positions a label can take: eight around a
 //! point (with optional leader lines), curved along a line with repeats, at
-//! a polygon's pole of inaccessibility or along its longest chord.
-//! [`obstacles`] turns symbols labels must not cover into boxes. The placer,
+//! a polygon's pole of inaccessibility, or curved along its centreline or
+//! straight along its longest chord.
+//! [`obstacles`] turns symbols labels must not cover into boxes: along
+//! strokes, and over the interiors of fills. The placer,
 //! [`place_with`], seeds an R-tree with the obstacles, places labels greedily
 //! by priority, each at its cheapest candidate that collides with nothing,
 //! then refines the result within an iteration [`Budget`]:
@@ -33,7 +35,7 @@ pub use candidates::{
     polygon_candidates,
 };
 pub use geom::{clip_polyline, clip_ring};
-pub use obstacles::{Obstacle, stroke_obstacles};
+pub use obstacles::{Obstacle, fill_obstacles, stroke_obstacles};
 
 use geom::{Box2, overlaps};
 use rstar::{AABB, RTree, RTreeObject};

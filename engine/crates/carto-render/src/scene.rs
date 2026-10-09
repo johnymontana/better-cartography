@@ -464,7 +464,9 @@ fn has_property(layer: &SymbolLayer, property: Property) -> bool {
         Property::LabelText
         | Property::LabelSize
         | Property::LabelColor
-        | Property::LabelPriority => false,
+        | Property::LabelPriority
+        | Property::LabelHaloColor
+        | Property::LabelHaloWidth => false,
     }
 }
 
