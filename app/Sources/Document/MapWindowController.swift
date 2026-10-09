@@ -18,6 +18,7 @@ final class MapWindowController: NSWindowController {
         let split = NSSplitViewController()
         let layers = NSHostingController(rootView: VStack(spacing: 0) {
             LayerListView(state: document.state, document: document)
+            LayerInspectorView(state: document.state, document: document)
             StyleInspectorView(state: document.state, document: document)
         })
         let sidebar = NSSplitViewItem(sidebarWithViewController: layers)

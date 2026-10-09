@@ -19,6 +19,8 @@ struct StyleInspectorView: View {
                 SimpleStyleEditor(layerID: id, revision: state.revision, document: document)
                     .id(id)
                     .padding(12)
+                    // The engine refuses style edits to locked layers.
+                    .disabled(state.isLocked(id))
             }
         }
     }

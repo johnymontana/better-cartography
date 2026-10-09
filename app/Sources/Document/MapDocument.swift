@@ -142,6 +142,24 @@ final class MapDocument: NSDocument {
         state.refresh(from: engine)
     }
 
+    /// Run one engine edit from the UI: `edit` returns whether it changed the
+    /// project (the engine's `false` means no undo step was recorded). A
+    /// change is mirrored into the undo manager as `actionName` and the UI
+    /// refreshed; an engine error (e.g. “layer “Rivers” is locked”) is shown
+    /// as a sheet. Returns whether the project changed.
+    @discardableResult
+    func performEngineEdit(_ actionName: String, _ edit: (Engine) throws -> Bool) -> Bool {
+        do {
+            guard try edit(engine) else { return false }
+            registerEngineUndo(actionName: actionName)
+            changed()
+            return true
+        } catch {
+            presentEngineError(error, title: "“\(actionName)” couldn’t be done.")
+            return false
+        }
+    }
+
     // MARK: - Projection
 
     /// Map › Projection. Presets carry their CRS in `representedObject`;
