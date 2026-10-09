@@ -216,5 +216,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   is refused before anything runs ("Multiple statements provided"), with a warning, as
   before. Preparing the query is not that check, since `duckdb::Connection::prepare` runs
   every statement but the last. The scene builder runs a failed style query once, no
-  longer twice (the #95 retry), and style SQL warnings end with the first line of DuckDB's
-  message only, so every `Session::last_render_warnings` entry is one line.
+  longer twice (the #95 retry). Every `Session::last_render_warnings` entry is one line:
+  style SQL warnings end with the first line of DuckDB's message only, and the warnings
+  about features that got no usable value quote the property's SQL with each run of
+  whitespace collapsed to one space (style SQL written over several lines) and escape
+  control characters in the example value (`“Graz\n”`).

@@ -2008,6 +2008,40 @@ mod tests {
         assert_eq!(s.database().unwrap().row_count("pop_squares").unwrap(), 2);
     }
 
+    /// Style SQL written over several lines, here a `CASE` without `ELSE`
+    /// that gives `NULL` for square A, is quoted on one line in the warning
+    /// about the features it gave no usable value, for symbols and labels.
+    #[test]
+    fn multi_line_style_sql_warns_on_one_line() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, _tmp) = pop_session();
+        let case = |colour: &str| format!("CASE WHEN pop > 15\n     THEN '{colour}'\n END");
+        let style = serde_json::json!({"rules": [{
+            "name": "default",
+            "symbol": {"layers": [
+                {"type": "fill", "color": {"sql": case("#ff0000")}},
+                {"type": "label", "text": {"sql": "name"}, "size": 10,
+                 "color": {"sql": case("#000000")}}
+            ]}
+        }]});
+        s.set_style_json(&id, &style.to_string()).unwrap();
+        s.render_png(W, H).unwrap();
+        let warnings = s.last_render_warnings();
+        for (property, colour) in [("fill color", "#ff0000"), ("label color", "#000000")] {
+            let expected = format!(
+                "layer “pop_squares”: 1 of 2 features of rule “default” got no usable \
+                 {property} from `CASE WHEN pop > 15 THEN '{colour}' END` (e.g. NULL) and \
+                 use the default"
+            );
+            assert!(warnings.contains(&expected), "{expected}\n{warnings:?}");
+        }
+        for w in &warnings {
+            assert!(!w.contains('\n'), "{w}");
+        }
+    }
+
     // Style SQL. These run in the test binary that links the whole engine,
     // where DuckDB's own exception handling used to be broken (#95), so they
     // also check that bad style SQL neither crashes the process nor breaks

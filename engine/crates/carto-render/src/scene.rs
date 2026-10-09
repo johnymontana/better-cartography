@@ -725,6 +725,39 @@ fn first_line(error: &impl std::fmt::Display) -> String {
         .to_string()
 }
 
+/// A property's style SQL on one line, as a warning quotes it: every run of
+/// whitespace, line breaks included, becomes one space. Style SQL is often
+/// written over several lines (a `CASE` with a `WHEN` per line), and a
+/// warning is one line.
+pub(crate) fn sql_on_one_line(sql: &str) -> String {
+    sql.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A feature's unusable value, as a warning quotes it: `NULL`, the number,
+/// or the text in quotes. Control characters in the text (a line break in
+/// the data) and the Unicode line and paragraph separators are escaped
+/// (`\n`, `\u{2028}`), so the warning stays one line and still shows the
+/// value as it is.
+pub(crate) fn example_value(value: Option<&SlotValue>) -> String {
+    match value {
+        None => "NULL".to_string(),
+        Some(SlotValue::Text(s)) => {
+            let mut quoted = String::with_capacity(s.len() + 6);
+            quoted.push('“');
+            for c in s.chars() {
+                if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+                    quoted.extend(c.escape_default());
+                } else {
+                    quoted.push(c);
+                }
+            }
+            quoted.push('”');
+            quoted
+        }
+        Some(SlotValue::Number(n)) => n.to_string(),
+    }
+}
+
 /// What one feature is drawn with: its rule's symbol layers, bottom to top,
 /// with every property resolved to a value. `layers[i]` is the symbol's
 /// `layers[i]`, so a [`Slot::layer`] indexes both.
@@ -926,11 +959,7 @@ impl<'a> SymbolTemplate<'a> {
                 None => {
                     let (count, example) = &mut self.invalid[i];
                     if *count == 0 {
-                        *example = match value {
-                            None => "NULL".to_string(),
-                            Some(SlotValue::Text(s)) => format!("“{s}”"),
-                            Some(SlotValue::Number(n)) => n.to_string(),
-                        };
+                        *example = example_value(value);
                     }
                     *count += 1;
                 }
@@ -939,7 +968,8 @@ impl<'a> SymbolTemplate<'a> {
         Cow::Owned(symbol)
     }
 
-    /// One warning per property that had unusable values.
+    /// One warning per property that had unusable values, on one line
+    /// whatever lines its SQL and the example value span.
     fn report(&self, layer_name: &str, rule_name: &str, warnings: &mut Vec<String>) {
         for (slot, (count, example)) in self.slots.iter().zip(&self.invalid) {
             if *count > 0 {
@@ -948,7 +978,7 @@ impl<'a> SymbolTemplate<'a> {
                      usable {} from `{}` (e.g. {example}) and use the default",
                     self.resolved,
                     slot.property.label(),
-                    slot.sql.trim(),
+                    sql_on_one_line(&slot.sql),
                 ));
             }
         }
@@ -1222,6 +1252,53 @@ mod tests {
         let mut warnings = Vec::new();
         template.report("Places", "default", &mut warnings);
         assert!(warnings.is_empty());
+    }
+
+    /// A warning is one line even when the style's SQL spans several, as
+    /// a `CASE` often does, or the unusable value has a line break.
+    #[test]
+    fn unusable_value_warnings_are_one_line() {
+        let case = "CASE WHEN pop > 10 THEN '#ff0000'\n\
+                    \t WHEN pop > 5\r\n  THEN '#00ff00' END\n";
+        let symbol = Symbol {
+            layers: vec![
+                SymbolLayer::Fill(FillSymbol { color: sql(case) }),
+                SymbolLayer::Stroke(StrokeSymbol {
+                    color: sql("c"),
+                    width: 1.0.into(),
+                    dash: None,
+                }),
+            ],
+        };
+        let slots = [
+            Slot {
+                layer: 0,
+                property: Property::FillColor,
+                sql: case.into(),
+            },
+            Slot {
+                layer: 1,
+                property: Property::StrokeColor,
+                sql: "  name ||\n  '#'  ".into(),
+            },
+        ];
+        let mut template = SymbolTemplate::new(&symbol, &slots);
+        template.resolve(&[None, text("Graz\n#\u{2028}\u{7}")]);
+        let mut warnings = Vec::new();
+        template.report("Places", "default", &mut warnings);
+        assert_eq!(
+            warnings,
+            [
+                "layer “Places”: 1 of 1 features of rule “default” got no usable fill color \
+                 from `CASE WHEN pop > 10 THEN '#ff0000' WHEN pop > 5 THEN '#00ff00' END` \
+                 (e.g. NULL) and use the default",
+                "layer “Places”: 1 of 1 features of rule “default” got no usable stroke color \
+                 from `name || '#'` (e.g. “Graz\\n#\\u{2028}\\u{7}”) and use the default",
+            ]
+        );
+        for w in &warnings {
+            assert_eq!(w.lines().count(), 1, "{w}");
+        }
     }
 
     #[test]

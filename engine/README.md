@@ -147,7 +147,8 @@ reported as a one-line warning that ends with the first line of DuckDB's own mes
 e.g. `Binder Error: Referenced column "POP" not found in FROM clause!` (`carto render`
 prints it on stderr; `Session::last_render_warnings` and `Engine.lastRenderWarnings()`
 return it). The same happens when a value can't be used, such as a `NULL` or a malformed
-colour. `scale_denominator` and `view_bbox` are bound parameters of the query, and the
+colour; that warning quotes the property's SQL on one line, however many lines it was
+written over. `scale_denominator` and `view_bbox` are bound parameters of the query, and the
 query runs only if DuckDB's parser finds it to be exactly one `SELECT`: SQL that ends
 the statement and starts another (`true) ; DROP TABLE t; SELECT (1`) is refused before
 anything runs, with the warning `Multiple statements provided`.
