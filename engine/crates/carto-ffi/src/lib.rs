@@ -153,6 +153,132 @@ impl From<SimpleStyle> for carto_session::SimpleStyle {
     }
 }
 
+/// The unit of an SVG's `width` and `height`. The `viewBox` is always in
+/// scene units (points), so only the page size the file reports changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SvgUnit {
+    /// One scene unit per CSS pixel: a browser shows the SVG at the PNG's size.
+    Px,
+    /// One scene unit per point, the print size.
+    Pt,
+    /// The point size in millimetres.
+    Mm,
+}
+
+impl From<SvgUnit> for carto_session::SvgUnit {
+    fn from(u: SvgUnit) -> Self {
+        match u {
+            SvgUnit::Px => carto_session::SvgUnit::Px,
+            SvgUnit::Pt => carto_session::SvgUnit::Pt,
+            SvgUnit::Mm => carto_session::SvgUnit::Mm,
+        }
+    }
+}
+
+/// Options of `Engine.render_svg`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SvgOptions {
+    /// Decimal places of coordinates (the CLI's default is 2). Stroke
+    /// widths, dashes and font sizes keep at least 3.
+    pub precision: u8,
+    pub unit: SvgUnit,
+    /// Name groups and feature paths after layers and features, as
+    /// Illustrator's Layers panel shows them.
+    pub illustrator: bool,
+    /// `None` embeds images as base64 PNG. `Some(prefix)` links them as
+    /// `{prefix}{n}.png` and returns their bytes in
+    /// `SvgDocument.linked_images` for the caller to write next to the SVG.
+    pub link_prefix: Option<String>,
+}
+
+impl From<SvgOptions> for carto_session::SvgOptions {
+    fn from(o: SvgOptions) -> Self {
+        carto_session::SvgOptions {
+            precision: o.precision.into(),
+            unit: o.unit.into(),
+            illustrator: o.illustrator,
+            images: match o.link_prefix {
+                Some(prefix) => carto_session::SvgImages::Link { prefix },
+                None => carto_session::SvgImages::Embed,
+            },
+        }
+    }
+}
+
+/// An SVG and the PNGs it links to.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SvgDocument {
+    pub svg: String,
+    /// Empty when images are embedded.
+    pub linked_images: Vec<LinkedImage>,
+}
+
+/// A linked image: its file name relative to the SVG, and its PNG bytes.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinkedImage {
+    pub path: String,
+    pub png: Vec<u8>,
+}
+
+impl From<carto_session::SvgDocument> for SvgDocument {
+    fn from(d: carto_session::SvgDocument) -> Self {
+        SvgDocument {
+            svg: d.svg,
+            linked_images: d
+                .linked_images
+                .into_iter()
+                .map(|i| LinkedImage {
+                    path: i.path,
+                    png: i.png,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Options of `Engine.export_svg`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SvgExportOptions {
+    /// Decimal places of coordinates (the CLI's default is 2).
+    pub precision: u8,
+    pub unit: SvgUnit,
+    /// Name groups and feature paths after layers and features, as
+    /// Illustrator's Layers panel shows them.
+    pub illustrator: bool,
+    /// Write images as `<stem>-image-<n>.png` next to the SVG and link
+    /// them, instead of embedding them.
+    pub link_images: bool,
+}
+
+impl From<SvgExportOptions> for carto_session::SvgExportOptions {
+    fn from(o: SvgExportOptions) -> Self {
+        carto_session::SvgExportOptions {
+            precision: o.precision.into(),
+            unit: o.unit.into(),
+            illustrator: o.illustrator,
+            link_images: o.link_images,
+        }
+    }
+}
+
+/// The files `Engine.export_svg` wrote.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SvgExport {
+    pub svg: String,
+    /// The linked PNGs; empty when images are embedded.
+    pub images: Vec<String>,
+}
+
+impl From<carto_session::SvgExport> for SvgExport {
+    fn from(e: carto_session::SvgExport) -> Self {
+        let path = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
+        SvgExport {
+            svg: path(e.svg),
+            images: e.images.into_iter().map(path).collect(),
+        }
+    }
+}
+
 /// Whether the canvas view is moving; see `Engine.render_into_texture`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum CanvasFrame {
@@ -318,16 +444,44 @@ impl Engine {
         self.with(|s| s.render_png(width, height))
     }
 
-    /// Problems in the last scene drawn by `render_png` or
-    /// `render_into_texture` that did not stop it, one line each: e.g. a
-    /// layer whose style SQL DuckDB rejected (drawn with defaults instead),
-    /// or features whose SQL gave no usable colour. Empty after a clean
-    /// render.
+    /// Problems in the last scene drawn by `render_png`, `render_svg`,
+    /// `export_svg` or `render_into_texture` that did not stop it, one line
+    /// each: e.g. a layer whose style SQL DuckDB rejected (drawn with
+    /// defaults instead), or features whose SQL gave no usable colour. Empty
+    /// after a clean render.
     pub fn last_render_warnings(&self) -> Vec<String> {
         self.session
             .lock()
             .map(|s| s.last_render_warnings())
             .unwrap_or_default()
+    }
+
+    /// The current view as structured SVG on a `width`×`height` page of
+    /// scene units (points): one `<g>` per layer, a `data-id` per feature,
+    /// real `<text>`. For Copy as SVG; `export_svg` writes a file.
+    pub fn render_svg(
+        &self,
+        width: u32,
+        height: u32,
+        options: SvgOptions,
+    ) -> Result<SvgDocument, EngineError> {
+        self.with(|s| s.render_svg(width, height, &options.into()).map(Into::into))
+    }
+
+    /// Export the current view to an SVG file at `path`, and with
+    /// `link_images` its images next to it as `<stem>-image-<n>.png`.
+    /// Returns the paths written.
+    pub fn export_svg(
+        &self,
+        path: String,
+        width: u32,
+        height: u32,
+        options: SvgExportOptions,
+    ) -> Result<SvgExport, EngineError> {
+        self.with(|s| {
+            s.export_svg(Path::new(&path), width, height, &options.into())
+                .map(Into::into)
+        })
     }
 
     /// Draw the map at `extent` into a Metal texture, normally the current
@@ -626,6 +780,80 @@ mod tests {
         }
         let names: Vec<_> = engine.list_layers().into_iter().map(|l| l.name).collect();
         assert_eq!(names, ["Countries", "Rivers"]);
+    }
+
+    /// The export sheet's path (#24): the SVG in memory for Copy as SVG, and
+    /// written to a file.
+    #[test]
+    fn svg_render_and_export_through_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let geojson = dir.path().join("square.geojson");
+        std::fs::write(
+            &geojson,
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
+            "properties": {}, "geometry": {"type": "Polygon",
+            "coordinates": [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}}]}"#,
+        )
+        .unwrap();
+        let engine = Engine::new();
+        let layer = engine
+            .import_vector(geojson.to_string_lossy().into_owned(), None)
+            .unwrap();
+
+        let options = SvgOptions {
+            precision: 1,
+            unit: SvgUnit::Mm,
+            illustrator: false,
+            link_prefix: Some("map-image-".into()),
+        };
+        let doc = engine.render_svg(160, 100, options.clone()).unwrap();
+        assert!(
+            doc.svg.contains(&format!(
+                "<g id=\"layer-{}\" data-layer=\"square\">",
+                layer.id
+            )),
+            "{}",
+            doc.svg
+        );
+        assert!(doc.svg.contains("width=\"56.444mm\""), "{}", doc.svg);
+        assert!(doc.linked_images.is_empty(), "the scene has no images");
+
+        let path = dir.path().join("map.svg");
+        let export = SvgExportOptions {
+            precision: 2,
+            unit: SvgUnit::Px,
+            illustrator: true,
+            link_images: true,
+        };
+        let written = engine
+            .export_svg(path.to_string_lossy().into_owned(), 160, 100, export)
+            .unwrap();
+        assert_eq!(written.svg, path.to_string_lossy());
+        assert!(written.images.is_empty());
+        let svg = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            svg.contains("<g id=\"square\" data-layer=\"square\">"),
+            "{svg}"
+        );
+        assert!(engine.last_render_warnings().is_empty());
+
+        // The export sheet can show the scene's warnings, as after a PNG.
+        let bad = r#"{"rules": [{"name": "bad", "symbol": {"layers": [
+            {"type": "fill", "color": {"sql": "nope("}}]}}]}"#;
+        assert!(engine.set_style(layer.id.clone(), bad.into()).unwrap());
+        engine
+            .export_svg(path.to_string_lossy().into_owned(), 160, 100, export)
+            .unwrap();
+        let warnings = engine.last_render_warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("“bad”"), "{warnings:?}");
+
+        let embed = SvgOptions {
+            link_prefix: None,
+            ..options
+        };
+        let err = Engine::new().render_svg(160, 100, embed).unwrap_err();
+        assert_eq!(err.to_string(), "the project has no database yet");
     }
 
     /// The app's Map › Projection path: choosing the current CRS, however it

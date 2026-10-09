@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <rect fill="#ffffff" height="200" id="background" width="320"/>
+  <g data-layer="polygons" id="polygons">
+    <path d="M29.14 172.72L142.32 165.64L156.46 72.19L85.73 34.88L22.07 86.84L29.14 172.72ZM64.51 137.23L64.51 94.11L106.95 94.11L106.95 137.23L64.51 137.23Z" data-id="0" fill="#cfd8dc" fill-rule="evenodd" id="polygons.0" stroke="#455a64" stroke-linecap="round" stroke-linejoin="round" stroke-width="0.6"/>
+    <path d="M184.76 158.55L241.34 172.72L269.64 130.1L227.2 101.36L184.76 158.55ZM198.9 79.53L255.49 86.84L276.71 42.44L220.12 27.28L198.9 79.53ZM283.78 172.72L297.93 151.46L276.71 144.35L283.78 172.72Z" data-id="1" fill="#cfd8dc" fill-rule="evenodd" id="polygons.1" stroke="#455a64" stroke-linecap="round" stroke-linejoin="round" stroke-width="0.6"/>
+  </g>
+</svg>

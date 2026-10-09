@@ -46,14 +46,14 @@
 //! by depth, so a snapshot diff reads like a code diff, and snapshots are
 //! stored normalized.
 //!
-//! The SVG writer (#22) is snapshotted with the golden scenes: once it
-//! lands, `assert_scene` in `carto-render/tests/golden.rs` writes each
-//! scene's display list to SVG as well and compares it with
-//! `tests/golden/<scene>.svg`, next to the PNG of the same display list:
+//! The SVG writer is snapshotted with the golden scenes: `assert_scene` in
+//! `carto-render/tests/golden.rs` writes each scene's display list to SVG
+//! as well and compares it with `tests/golden/<scene>.svg`, next to the PNG
+//! of the same display list:
 //!
 //! ```ignore
-//! let svg = write_svg(&display_list, &options)?; // the writer's API, whatever #22 names it
-//! carto_testkit::svg::assert_snapshot(&golden_dir(), name, &svg);
+//! let svg = write_svg(&display_list, 320, 200, Some(Color::WHITE), &options)?;
+//! carto_testkit::svg::assert_snapshot(&golden_dir(), name, &svg.svg);
 //! ```
 //!
 //! # Updating references

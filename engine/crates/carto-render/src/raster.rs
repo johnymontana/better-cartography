@@ -5,9 +5,9 @@ use carto_core::display_list::{
 use carto_core::style::Color;
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::{
-    AlphaType, BlendMode as SkBlend, Canvas, Color as SkColor, ColorType, Data, EncodedImageFormat,
-    ImageInfo, Paint as SkPaint, PaintCap, PaintJoin, PaintStyle, Path as SkPath, PathBuilder,
-    PathEffect, PathFillType, Rect, Surface, images, surfaces,
+    AlphaType, BlendMode as SkBlend, Canvas, ClipOp, Color as SkColor, ColorType, Data,
+    EncodedImageFormat, Image, ImageInfo, Paint as SkPaint, PaintCap, PaintJoin, PaintStyle,
+    Path as SkPath, PathBuilder, PathEffect, PathFillType, Rect, Surface, images, surfaces,
 };
 
 use crate::{RenderError, text};
@@ -64,13 +64,18 @@ pub(crate) fn draw(canvas: &Canvas, dl: &DisplayList, background: Option<Color>)
 }
 
 fn draw_group(canvas: &Canvas, g: &Group) {
-    if g.opacity < 1.0 || g.blend != BlendMode::Normal {
+    let count = canvas.save();
+    // The clip applies to the group's composite, which also bounds the layer.
+    if let Some(clip) = &g.clip {
+        canvas.clip_path(&sk_path(clip), ClipOp::Intersect, true);
+    }
+    // An isolated group (see `Group::clip`) is drawn into a layer of its own,
+    // then composited with its opacity and blend mode.
+    if g.opacity < 1.0 || g.blend != BlendMode::Normal || g.clip.is_some() {
         let mut paint = SkPaint::default();
         paint.set_alpha_f(g.opacity.clamp(0.0, 1.0));
         paint.set_blend_mode(sk_blend(g.blend));
         canvas.save_layer(&SaveLayerRec::default().paint(&paint));
-    } else {
-        canvas.save();
     }
     for item in &g.items {
         match item {
@@ -80,7 +85,7 @@ fn draw_group(canvas: &Canvas, g: &Group) {
             Item::Image(i) => draw_image(canvas, i),
         }
     }
-    canvas.restore();
+    canvas.restore_to_count(count);
 }
 
 fn draw_path(canvas: &Canvas, item: &PathItem) {
@@ -92,7 +97,8 @@ fn draw_path(canvas: &Canvas, item: &PathItem) {
         paint.set_color(sk_color(fill.color));
         canvas.draw_path(&path, &paint);
     }
-    if let Some(stroke) = &item.stroke {
+    // A zero width would be Skia's hairline; the IR draws no line instead.
+    if let Some(stroke) = item.stroke.as_ref().filter(|s| s.is_drawn()) {
         let mut paint = SkPaint::default();
         paint.set_anti_alias(true);
         paint.set_style(PaintStyle::Stroke);
@@ -143,6 +149,16 @@ fn draw_text(canvas: &Canvas, t: &TextItem) {
 }
 
 fn draw_image(canvas: &Canvas, i: &ImageItem) {
+    if let Some(image) = sk_image(i) {
+        let dest = Rect::from_xywh(i.dest[0], i.dest[1], i.dest[2], i.dest[3]);
+        let paint = SkPaint::default();
+        canvas.draw_image_rect(&image, None, dest, &paint);
+    }
+}
+
+/// The item's pixels as a Skia image; `None` when they do not form one (an
+/// empty image, or fewer bytes than its size needs).
+pub(crate) fn sk_image(i: &ImageItem) -> Option<Image> {
     let info = ImageInfo::new(
         (i.width as i32, i.height as i32),
         ColorType::RGBA8888,
@@ -150,11 +166,7 @@ fn draw_image(canvas: &Canvas, i: &ImageItem) {
         None,
     );
     let data = Data::new_copy(&i.rgba);
-    if let Some(image) = images::raster_from_data(&info, data, (i.width * 4) as usize) {
-        let dest = Rect::from_xywh(i.dest[0], i.dest[1], i.dest[2], i.dest[3]);
-        let paint = SkPaint::default();
-        canvas.draw_image_rect(&image, None, dest, &paint);
-    }
+    images::raster_from_data(&info, data, (i.width * 4) as usize)
 }
 
 pub(crate) fn sk_path(path: &Path) -> SkPath {
@@ -316,6 +328,117 @@ mod tests {
         assert!(
             (120..=136).contains(&p[0]),
             "half-transparent black over white ≈ mid grey, got {p:?}"
+        );
+    }
+
+    /// A clip isolates its group, as SVG's `clip-path` does: a multiply
+    /// group inside blends with the clipped group's own items, not with what
+    /// is under it.
+    #[test]
+    fn a_clipped_group_is_isolated() {
+        let square = || Path::polygon(&[[0.0, 0.0], [16.0, 0.0], [16.0, 16.0], [0.0, 16.0]]);
+        let render = |clip: Option<Path>| {
+            let mut multiply = Group {
+                blend: BlendMode::Multiply,
+                ..Default::default()
+            };
+            multiply.push(Item::Path(PathItem {
+                path: square(),
+                fill: Some(GREY.into()),
+                stroke: None,
+                feature: None,
+            }));
+            let mut clipped = Group {
+                clip,
+                ..Default::default()
+            };
+            clipped.push(Item::Group(multiply));
+            let mut root = Group::default();
+            root.push(Item::Group(clipped));
+            let red = Color::rgb(255, 0, 0);
+            let buf = render_rgba(
+                &DisplayList {
+                    root,
+                    ..Default::default()
+                },
+                16,
+                16,
+                Some(red),
+            )
+            .unwrap();
+            pixel(&buf, 16, 8, 8)
+        };
+        let near =
+            |p: [u8; 4], expected: [u8; 4]| p.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1);
+        let unclipped = render(None);
+        assert!(
+            near(unclipped, [128, 0, 0, 255]),
+            "grey multiplies the red under it, got {unclipped:?}"
+        );
+        let clipped = render(Some(square()));
+        assert!(
+            near(clipped, [128, 128, 128, 255]),
+            "inside the clip the grey has nothing to multiply, got {clipped:?}"
+        );
+    }
+
+    #[test]
+    fn group_clip_limits_its_content() {
+        let mut g = Group {
+            clip: Some(Path::polygon(&[
+                [0.0, 0.0],
+                [8.0, 0.0],
+                [8.0, 16.0],
+                [0.0, 16.0],
+            ])),
+            ..Default::default()
+        };
+        g.push(Item::Path(PathItem {
+            path: Path::polygon(&[[0.0, 0.0], [16.0, 0.0], [16.0, 16.0], [0.0, 16.0]]),
+            fill: Some(Color::BLACK.into()),
+            stroke: None,
+            feature: None,
+        }));
+        let mut root = Group::default();
+        root.push(Item::Group(g));
+        let buf = render_rgba(
+            &DisplayList {
+                root,
+                ..Default::default()
+            },
+            16,
+            16,
+            Some(Color::WHITE),
+        )
+        .unwrap();
+        assert_eq!(pixel(&buf, 16, 4, 8), [0, 0, 0, 255], "inside the clip");
+        assert_eq!(pixel(&buf, 16, 12, 8), [255, 255, 255, 255], "clipped away");
+    }
+
+    #[test]
+    fn strokes_without_width_draw_nothing() {
+        let mut root = Group::default();
+        for (y, width) in [(4.0, 0.0), (8.0, -1.0), (12.0, f32::NAN)] {
+            root.push(Item::Path(PathItem {
+                path: Path::polyline(&[[0.0, y], [16.0, y]]),
+                fill: None,
+                stroke: Some(Stroke::new(Color::BLACK, width)),
+                feature: None,
+            }));
+        }
+        let buf = render_rgba(
+            &DisplayList {
+                root,
+                ..Default::default()
+            },
+            16,
+            16,
+            Some(Color::WHITE),
+        )
+        .unwrap();
+        assert!(
+            buf.chunks(4).all(|p| p == [255, 255, 255, 255]),
+            "no hairlines"
         );
     }
 

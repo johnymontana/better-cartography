@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <defs>
+    <path d="M172.24 133.5L193.08 110.53" id="text-path-1"/>
+  </defs>
+  <rect fill="#ffffff" height="200" id="background" width="320"/>
+  <g data-layer="polygons" id="polygons">
+    <path d="M51.52 173.81L145.49 165.93L155.15 64.27L96.68 25.91L45.56 79.77L51.52 173.81ZM80.76 134.46L80.41 87.54L115.24 87.54L115.9 134.46L80.76 134.46Z" data-id="0" fill="#cfd8dc" fill-rule="evenodd" id="polygons.0" stroke="#455a64" stroke-linecap="round" stroke-linejoin="round" stroke-width="0.6"/>
+    <path d="M180.66 158.05L227.79 173.81L250.38 126.61L214.26 95.33L180.66 158.05ZM190.11 72.01L236.78 79.77L250.99 33.53L204.3 18.31L190.11 72.01ZM263.04 173.81L274.44 150.18L256.67 142.32L263.04 173.81Z" data-id="1" fill="#cfd8dc" fill-rule="evenodd" id="polygons.1" stroke="#455a64" stroke-linecap="round" stroke-linejoin="round" stroke-width="0.6"/>
+  </g>
+  <g data-layer="roads" id="roads">
+    <path d="M45.64 181.69L98.2 118.77L157.1 150.18L213.94 87.54L268.18 134.46" data-id="0" fill="none" id="roads.0" stroke="#37474f" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+  </g>
+  <g data-layer="points" id="points">
+    <path d="M101.12 110.95C101.12 112.6 99.77 113.95 98.12 113.95C96.46 113.95 95.12 112.6 95.12 110.95C95.12 109.29 96.46 107.95 98.12 107.95C99.77 107.95 101.12 109.29 101.12 110.95Z" data-id="0" fill="#e53935" id="points.0" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+    <path d="M136.37 126.61C136.37 128.27 135.03 129.61 133.37 129.61C131.71 129.61 130.37 128.27 130.37 126.61C130.37 124.96 131.71 123.61 133.37 123.61C135.03 123.61 136.37 124.96 136.37 126.61Z" data-id="1" fill="#e53935" id="points.1" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+    <path d="M215.43 56.56C215.43 58.21 214.08 59.56 212.43 59.56C210.77 59.56 209.43 58.21 209.43 56.56C209.43 54.9 210.77 53.56 212.43 53.56C214.08 53.56 215.43 54.9 215.43 56.56Z" data-id="2" fill="#e53935" id="points.2" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+  </g>
+  <g data-layer="labels" id="labels">
+    <g data-layer="polygons" data-name="polygons" id="polygons-2">
+      <g>
+        <text fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="100.78" xml:space="preserve" y="64.36">
+          ring
+        </text>
+        <text fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="100.78" xml:space="preserve" y="64.36">
+          ring
+        </text>
+      </g>
+      <g>
+        <text fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="216.06" xml:space="preserve" y="146.49">
+          islands
+        </text>
+        <text fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="216.06" xml:space="preserve" y="146.49">
+          islands
+        </text>
+      </g>
+    </g>
+    <g data-layer="roads" data-name="roads" id="roads-2">
+      <g>
+        <text fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" xml:space="preserve">
+          <textPath startOffset="15.51" xlink:href="#text-path-1">
+            <tspan dy="3.78">
+              road
+            </tspan>
+          </textPath>
+        </text>
+        <text fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" xml:space="preserve">
+          <textPath startOffset="15.51" xlink:href="#text-path-1">
+            <tspan dy="3.78">
+              road
+            </tspan>
+          </textPath>
+        </text>
+      </g>
+    </g>
+    <g data-layer="points" data-name="points" id="points-2">
+      <g>
+        <text fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="109.01" xml:space="preserve" y="100.73">
+          a
+        </text>
+        <text fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="109.01" xml:space="preserve" y="100.73">
+          a
+        </text>
+      </g>
+      <g>
+        <text fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="144.26" xml:space="preserve" y="116.39">
+          b
+        </text>
+        <text fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="144.26" xml:space="preserve" y="116.39">
+          b
+        </text>
+      </g>
+      <g>
+        <text fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="222.93" xml:space="preserve" y="46.34">
+          c
+        </text>
+        <text fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="222.93" xml:space="preserve" y="46.34">
+          c
+        </text>
+      </g>
+    </g>
+  </g>
+</svg>

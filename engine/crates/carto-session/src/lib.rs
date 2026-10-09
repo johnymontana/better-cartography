@@ -17,13 +17,16 @@ use carto_core::package::{self, Manifest, PackageError};
 use carto_core::{Crs, Layer, LayerId, LayerKind, Project, VectorSource, VectorStyle, View};
 use carto_data::{DataError, Database, sanitize_table_name};
 use carto_render::metal::with_shared_renderer;
-use carto_render::{RenderError, SceneCache, ViewTransform, Viewport, build_scene, render_png};
+use carto_render::{
+    RenderError, SceneCache, ViewTransform, Viewport, build_scene, render_png, write_svg,
+};
 use serde::{Deserialize, Serialize};
 
 pub use carto_core::Bbox;
 pub use carto_core::{Color, SimpleStyle};
 pub use carto_render::FrameKind;
 pub use carto_render::metal::MetalTarget;
+pub use carto_render::svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -50,6 +53,13 @@ pub enum SessionError {
     /// The layer, or a group it is in, is locked; the message names it.
     #[error("{0}")]
     Locked(String),
+    /// The message carries the cause (the field is not a `source`), so the
+    /// app, which only sees the message, can tell the user why.
+    #[error("writing {}: {error}", path.display())]
+    Write {
+        path: PathBuf,
+        error: std::io::Error,
+    },
 }
 
 /// One row of the layer tree, as [`Session::list_layers`] lists it: depth
@@ -82,6 +92,89 @@ pub fn blend_modes() -> Vec<String> {
         .iter()
         .map(|b| b.name().to_string())
         .collect()
+}
+
+/// How [`Session::export_svg`] writes an SVG file: the [`SvgOptions`] a
+/// caller chooses, with images either embedded or written next to the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SvgExportOptions {
+    /// Decimal places of coordinates; see [`SvgOptions::precision`].
+    pub precision: usize,
+    pub unit: SvgUnit,
+    /// The Illustrator profile; see [`SvgOptions::illustrator`].
+    pub illustrator: bool,
+    /// Write each image as a PNG file next to the SVG,
+    /// `<stem>-image-<n>.png` after the SVG's own name, and link it, instead
+    /// of embedding it.
+    pub link_images: bool,
+}
+
+impl Default for SvgExportOptions {
+    fn default() -> Self {
+        let svg = SvgOptions::default();
+        SvgExportOptions {
+            precision: svg.precision,
+            unit: svg.unit,
+            illustrator: svg.illustrator,
+            link_images: false,
+        }
+    }
+}
+
+impl SvgExportOptions {
+    /// The writer's options for an SVG written to `path`.
+    fn writer_options(&self, path: &Path) -> SvgOptions {
+        let images = if self.link_images {
+            let stem = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "map".into());
+            SvgImages::Link {
+                prefix: format!("{stem}-image-"),
+            }
+        } else {
+            SvgImages::Embed
+        };
+        SvgOptions {
+            precision: self.precision,
+            unit: self.unit,
+            illustrator: self.illustrator,
+            images,
+        }
+    }
+}
+
+/// The files [`Session::export_svg`] wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SvgExport {
+    pub svg: PathBuf,
+    /// The linked PNGs, in the order the SVG references them; empty when
+    /// images are embedded.
+    pub images: Vec<PathBuf>,
+}
+
+/// Write `doc` to `path`, and its linked images next to it. The images go
+/// first, so the SVG never references a file that is not there yet.
+fn write_svg_files(path: &Path, doc: &SvgDocument) -> Result<SvgExport, SessionError> {
+    let write = |file: &Path, bytes: &[u8]| {
+        std::fs::write(file, bytes).map_err(|error| SessionError::Write {
+            path: file.to_path_buf(),
+            error,
+        })
+    };
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let mut images = Vec::with_capacity(doc.linked_images.len());
+    for image in &doc.linked_images {
+        let file = dir.join(&image.path);
+        write(&file, &image.png)?;
+        images.push(file);
+    }
+    write(path, doc.svg.as_bytes())?;
+    Ok(SvgExport {
+        svg: path.to_path_buf(),
+        images,
+    })
 }
 
 pub struct Session {
@@ -700,15 +793,54 @@ impl Session {
     /// do not stop the render, such as style SQL DuckDB rejects, are reported
     /// by [`last_render_warnings`](Self::last_render_warnings).
     pub fn render_png(&self, width: u32, height: u32) -> Result<Vec<u8>, SessionError> {
+        let dl = self.export_scene(width, height)?;
+        Ok(render_png(&dl, width, height, Some(Color::WHITE))?)
+    }
+
+    /// Export the current view as structured SVG: the scene
+    /// [`render_png`](Self::render_png) draws, on a `width`×`height` page of
+    /// scene units, with one `<g>` per layer. Its warnings are reported by
+    /// [`last_render_warnings`](Self::last_render_warnings), as for a PNG.
+    pub fn render_svg(
+        &self,
+        width: u32,
+        height: u32,
+        options: &SvgOptions,
+    ) -> Result<SvgDocument, SessionError> {
+        let dl = self.export_scene(width, height)?;
+        Ok(write_svg(&dl, width, height, Some(Color::WHITE), options)?)
+    }
+
+    /// Export the current view to an SVG file at `path`, as
+    /// [`render_svg`](Self::render_svg) writes it. With
+    /// [`link_images`](SvgExportOptions::link_images), the images are
+    /// written next to it as `<stem>-image-<n>.png`, replacing files of that
+    /// name. Returns the paths written.
+    pub fn export_svg(
+        &self,
+        path: &Path,
+        width: u32,
+        height: u32,
+        options: &SvgExportOptions,
+    ) -> Result<SvgExport, SessionError> {
+        let doc = self.render_svg(width, height, &options.writer_options(path))?;
+        write_svg_files(path, &doc)
+    }
+
+    /// The display list of the current view on a `width`×`height` page, for
+    /// every export format. Records its warnings for
+    /// [`last_render_warnings`](Self::last_render_warnings).
+    fn export_scene(&self, width: u32, height: u32) -> Result<DisplayList, SessionError> {
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         let vp = Viewport::fit(self.project.view.extent, width, height);
         let dl = build_scene(db, &self.project, &vp)?;
         self.last_warnings.replace(dl.warnings.clone());
-        Ok(render_png(&dl, width, height, Some(Color::WHITE))?)
+        Ok(dl)
     }
 
-    /// The warnings of the last scene drawn by [`render_png`](Self::render_png)
-    /// or [`render_into_texture`](Self::render_into_texture): one line per
+    /// The warnings of the last scene drawn by [`render_png`](Self::render_png),
+    /// [`render_svg`](Self::render_svg), [`export_svg`](Self::export_svg) or
+    /// [`render_into_texture`](Self::render_into_texture): one line per
     /// problem that did not stop the render, e.g. a layer whose style SQL
     /// DuckDB rejected and that was drawn with defaults instead, or features
     /// whose SQL gave no usable colour. Empty when the last render was clean.
@@ -1068,6 +1200,159 @@ mod tests {
             s.render_png_gpu(0, 100),
             Err(SessionError::Render(RenderError::Surface(0, 100)))
         ));
+    }
+
+    #[test]
+    fn svg_export_has_one_group_per_layer_and_feature_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, layer) = square_session(dir.path());
+        let doc = s.render_svg(160, 100, &SvgOptions::default()).unwrap();
+        let svg = &doc.svg;
+        assert!(svg.contains(&format!("<g id=\"layer-{layer}\" data-layer=\"square\">")));
+        assert_eq!(svg.matches(" data-id=").count(), 1, "{svg}");
+        assert!(doc.linked_images.is_empty());
+
+        let xml = roxmltree::Document::parse(svg).expect("well-formed XML");
+        let root = xml.root_element();
+        assert_eq!(root.tag_name().name(), "svg");
+        assert_eq!(root.attribute("viewBox"), Some("0 0 160 100"));
+        let groups: Vec<_> = root.children().filter(|n| n.has_tag_name("g")).collect();
+        assert_eq!(groups.len(), 1, "one top-level group per layer");
+        let paths: Vec<_> = groups[0]
+            .children()
+            .filter(|n| n.has_tag_name("path"))
+            .collect();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].attribute("fill"), Some("#cfd8dc"));
+
+        let illustrator = SvgOptions {
+            illustrator: true,
+            unit: SvgUnit::Mm,
+            ..Default::default()
+        };
+        let svg = s.render_svg(160, 100, &illustrator).unwrap().svg;
+        roxmltree::Document::parse(&svg).expect("well-formed XML");
+        assert!(
+            svg.contains("<g id=\"square\" data-layer=\"square\">"),
+            "{svg}"
+        );
+        assert!(
+            svg.contains("width=\"56.444mm\" height=\"35.278mm\""),
+            "{svg}"
+        );
+
+        let empty = Session::new("no data");
+        assert!(matches!(
+            empty.render_svg(160, 100, &SvgOptions::default()),
+            Err(SessionError::NoDatabase)
+        ));
+    }
+
+    #[test]
+    fn export_svg_writes_the_view_to_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, layer) = square_session(dir.path());
+        let path = dir.path().join("world map.svg");
+        let options = SvgExportOptions {
+            illustrator: true,
+            link_images: true,
+            ..Default::default()
+        };
+        let written = s.export_svg(&path, 160, 100, &options).unwrap();
+        assert_eq!(
+            written,
+            SvgExport {
+                svg: path.clone(),
+                images: vec![],
+            },
+            "the scene has no images to link"
+        );
+        let svg = std::fs::read_to_string(&path).unwrap();
+        roxmltree::Document::parse(&svg).expect("well-formed XML");
+        assert!(svg.contains("<g id=\"square\" data-layer=\"square\">"));
+        assert_eq!(
+            svg,
+            s.render_svg(160, 100, &options.writer_options(&path))
+                .unwrap()
+                .svg,
+            "the file is what render_svg writes"
+        );
+        assert!(!svg.contains(&layer), "Illustrator ids come from the name");
+
+        let missing = dir.path().join("no such dir").join("map.svg");
+        let err = s
+            .export_svg(&missing, 160, 100, &SvgExportOptions::default())
+            .unwrap_err();
+        assert!(
+            matches!(&err, SessionError::Write { path, .. } if *path == missing),
+            "{err}"
+        );
+        assert!(err.to_string().starts_with("writing "), "{err}");
+    }
+
+    /// The scene builder draws no images yet, so this exports a hand-built
+    /// display list through the same options and file writer.
+    #[test]
+    fn linked_images_are_named_after_the_svg_and_written_next_to_it() {
+        use carto_core::display_list::{Group, ImageItem, Item};
+
+        let embed = SvgExportOptions::default();
+        assert_eq!(
+            embed.writer_options(Path::new("out/map.svg")).images,
+            SvgImages::Embed
+        );
+        let link = SvgExportOptions {
+            link_images: true,
+            ..Default::default()
+        };
+        let prefix = |path: &str| match link.writer_options(Path::new(path)).images {
+            SvgImages::Link { prefix } => prefix,
+            SvgImages::Embed => panic!("embedded"),
+        };
+        assert_eq!(prefix("out/Europe 1914.svg"), "Europe 1914-image-");
+        assert_eq!(prefix("/"), "map-image-", "no file name");
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Europe 1914.svg");
+        let mut root = Group::named("relief");
+        for _ in 0..2 {
+            root.push(Item::Image(ImageItem {
+                width: 1,
+                height: 1,
+                rgba: std::sync::Arc::new(vec![255, 0, 0, 255]),
+                dest: [0.0, 0.0, 4.0, 4.0],
+            }));
+        }
+        let doc = write_svg(
+            &DisplayList {
+                root,
+                ..Default::default()
+            },
+            4,
+            4,
+            None,
+            &link.writer_options(&path),
+        )
+        .unwrap();
+        let written = write_svg_files(&path, &doc).unwrap();
+        let expected: Vec<PathBuf> = ["Europe 1914-image-1.png", "Europe 1914-image-2.png"]
+            .iter()
+            .map(|name| dir.path().join(name))
+            .collect();
+        assert_eq!(written.images, expected);
+        for image in &expected {
+            let png = std::fs::read(image).unwrap();
+            assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "{}", image.display());
+        }
+        let svg = std::fs::read_to_string(&written.svg).unwrap();
+        assert!(
+            svg.contains("xlink:href=\"Europe%201914-image-1.png\""),
+            "{svg}"
+        );
+        assert!(
+            svg.contains("xlink:href=\"Europe%201914-image-2.png\""),
+            "{svg}"
+        );
     }
 
     #[test]
@@ -1599,6 +1884,23 @@ mod tests {
         s.set_style_json(&id, &good).unwrap();
         assert_eq!(centres(&s), (rgb("#21908c"), rgb("#fde725")));
         assert!(s.last_render_warnings().is_empty());
+
+        // The SVG exports build the same scene and report its warnings too.
+        let bad = fill_style(serde_json::json!({"sql": "nope("}), None);
+        s.set_style_json(&id, &bad).unwrap();
+        s.render_svg(W, H, &SvgOptions::default()).unwrap();
+        assert_eq!(s.last_render_warnings().len(), 1);
+        s.set_style_json(&id, &good).unwrap();
+        s.render_svg(W, H, &SvgOptions::default()).unwrap();
+        assert!(s.last_render_warnings().is_empty());
+        s.set_style_json(&id, &bad).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let svg = dir.path().join("map.svg");
+        s.export_svg(&svg, W, H, &SvgExportOptions::default())
+            .unwrap();
+        let warnings = s.last_render_warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("the SQL of rule “default” failed"));
 
         // The canvas path reports warnings too.
         if let Some(gpu) = Offscreen::for_test("invalid_style_sql_warns_and_draws_defaults") {

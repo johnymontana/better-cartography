@@ -6,13 +6,18 @@
 //! them. The shaped glyphs are then placed either on a straight baseline or
 //! along the item's path, and returned as one [`TextBlob`] that the backend
 //! draws with any paint; the halo is that blob stroked before it is filled.
+//! The SVG writer sets the same text as `<text>` from the same layout
+//! ([`lines`], [`family`]), so a viewer draws it where the raster does.
+
+use std::ops::Range;
 
 use carto_core::display_list::{FontSpec, TextAlign, TextItem};
 use skia_safe::font_arguments::VariationPosition;
 use skia_safe::font_arguments::variation_position::Coordinate;
 use skia_safe::font_style::{Slant, Weight, Width};
 use skia_safe::textlayout::{
-    FontCollection, ParagraphBuilder, ParagraphStyle, TextAlign as SkTextAlign, TextStyle,
+    FontCollection, Paragraph, ParagraphBuilder, ParagraphStyle, TextAlign as SkTextAlign,
+    TextStyle,
 };
 use skia_safe::{
     ContourMeasure, ContourMeasureIter, Font, FontArguments, FontMgr, FontStyle, FourByteTag,
@@ -50,10 +55,12 @@ pub(crate) fn text_blob(t: &TextItem) -> Option<TextBlob> {
     }
 }
 
-/// Shape `t` into glyph runs aligned on its anchor (see [`GlyphRun`]).
-pub(crate) fn shape(t: &TextItem) -> Vec<GlyphRun> {
+/// `t` laid out as one paragraph line per hard break, never wrapped, or
+/// `None` when there is nothing to lay out (empty text, a size that is not
+/// positive and finite).
+fn paragraph(t: &TextItem) -> Option<Paragraph> {
     if t.text.is_empty() || !(t.size.is_finite() && t.size > 0.0) {
-        return Vec::new();
+        return None;
     }
     let style = text_style(t);
     let mut paragraph_style = ParagraphStyle::new();
@@ -73,20 +80,85 @@ pub(crate) fn shape(t: &TextItem) -> Vec<GlyphRun> {
     });
     // One line per hard break: never wrap.
     paragraph.layout(f32::INFINITY);
+    Some(paragraph)
+}
 
+/// Shape `t` into glyph runs aligned on its anchor (see [`GlyphRun`]).
+pub(crate) fn shape(t: &TextItem) -> Vec<GlyphRun> {
+    layout(t).runs
+}
+
+/// One line of a laid-out [`TextItem`], for writers that set text rather
+/// than draw glyphs (SVG).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Line<'a> {
+    /// What the line shows: its text without the line break and without
+    /// trailing whitespace, which takes no part in alignment. Empty for a
+    /// blank line.
+    pub text: &'a str,
+    /// The line's baseline below the first line's, in output units: where
+    /// [`shape`] puts the line's first glyph run.
+    pub baseline: f32,
+}
+
+/// The lines `t` is laid out in, top to bottom: broken where the raster
+/// backend breaks them (`\n`, `\r\n` and Unicode's other hard breaks) and
+/// spaced as it spaces them. Empty when nothing would be drawn.
+pub(crate) fn lines(t: &TextItem) -> Vec<Line<'_>> {
+    layout(t)
+        .lines
+        .into_iter()
+        .map(|(range, baseline)| Line {
+            text: &t.text[range],
+            baseline,
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct Layout {
+    runs: Vec<GlyphRun>,
+    /// Each line's byte range in the text (see [`Line::text`]) and baseline.
+    lines: Vec<(Range<usize>, f32)>,
+}
+
+fn layout(t: &TextItem) -> Layout {
+    let Some(mut paragraph) = paragraph(t) else {
+        return Layout::default();
+    };
     let anchor = match t.align {
         TextAlign::Start => 0.0,
         TextAlign::Center => 0.5,
         TextAlign::End => 1.0,
     };
-    let shifts: Vec<f32> = paragraph
+    // Line metrics count UTF-16 code units; map them to byte offsets.
+    let mut offsets = Vec::with_capacity(t.text.len() + 1);
+    for (i, c) in t.text.char_indices() {
+        offsets.extend(std::iter::repeat_n(i, c.len_utf16()));
+    }
+    offsets.push(t.text.len());
+    let byte = |unit: usize| offsets.get(unit).copied().unwrap_or(t.text.len());
+    let metrics: Vec<(f32, f32, Range<usize>)> = paragraph
         .get_line_metrics()
         .iter()
-        .map(|line| -(line.left + line.width * anchor) as f32)
+        .map(|line| {
+            let start = byte(line.start_index);
+            let end = byte(line.end_excluding_whitespaces).max(start);
+            (
+                -(line.left + line.width * anchor) as f32,
+                line.baseline as f32,
+                start..end,
+            )
+        })
         .collect();
+    // How far `line`'s baseline is below the first line's, by the metrics.
+    let line_offset = |line: usize| metrics.get(line).map_or(0.0, |m| m.1 - metrics[0].1);
 
     let mut runs = Vec::new();
     let mut first_baseline = None;
+    // Where each line's first run sits. A run in a fallback font can sit a
+    // fraction of a pixel off the line's metric baseline.
+    let mut run_baselines = vec![None; metrics.len()];
     paragraph.visit(|line, info| {
         let Some(info) = info else {
             return; // end of a line
@@ -95,10 +167,11 @@ pub(crate) fn shape(t: &TextItem) -> Vec<GlyphRun> {
             return;
         }
         // Positions are relative to the run's origin, which sits on its
-        // line's baseline.
+        // line's baseline. The first line's baseline is found from the first
+        // run, which is on a later line when the text starts with a break.
         let origin = info.origin();
-        let baseline = *first_baseline.get_or_insert(origin.y);
-        let dx = origin.x + shifts.get(line).copied().unwrap_or(0.0);
+        let baseline = *first_baseline.get_or_insert(origin.y - line_offset(line));
+        let dx = origin.x + metrics.get(line).map_or(0.0, |m| m.0);
         let dy = origin.y - baseline;
         let mut font = info.font().clone();
         // Fractional baselines, not snapped to whole pixels: map labels sit
@@ -106,6 +179,9 @@ pub(crate) fn shape(t: &TextItem) -> Vec<GlyphRun> {
         // pixel as the view moved a fraction of one would make text twitch
         // while panning.
         font.set_baseline_snap(false);
+        if let Some(slot) = run_baselines.get_mut(line) {
+            slot.get_or_insert(dy);
+        }
         runs.push(GlyphRun {
             font,
             glyphs: info.glyphs().to_vec(),
@@ -116,7 +192,30 @@ pub(crate) fn shape(t: &TextItem) -> Vec<GlyphRun> {
                 .collect(),
         });
     });
-    runs
+    let lines = metrics
+        .iter()
+        .zip(run_baselines)
+        .enumerate()
+        .map(|(i, ((_, _, range), run))| (range.clone(), run.unwrap_or_else(|| line_offset(i))))
+        .collect();
+    Layout { runs, lines }
+}
+
+/// The family `t` is set in: [`FontSpec::family`] when it is installed,
+/// otherwise the system default that the raster backend falls back to.
+/// (Characters that face lacks are drawn from another font.)
+pub(crate) fn family(t: &TextItem) -> Option<String> {
+    let style = text_style(t);
+    let families = style.font_families();
+    let families: Vec<&str> = families.iter().collect();
+    FONTS.with(|fonts| {
+        fonts
+            .clone()
+            .find_typefaces(&families, style.font_style())
+            .first()
+            .map(|typeface| typeface.family_name())
+            .filter(|family| !family.is_empty())
+    })
 }
 
 /// Each glyph's advance and its font's ascent and descent (negative above
@@ -553,6 +652,75 @@ mod tests {
         let last = lines[lines.len() - 1];
         assert!(last.0 > 20.0, "the second line is below, got {last:?}");
         assert!(lines[0].1 < last.1, "the shorter line starts further right");
+    }
+
+    #[test]
+    fn lines_are_broken_and_spaced_as_the_glyphs_are() {
+        // CRLF, a blank line, a Unicode line separator, non-ASCII text (the
+        // metrics count UTF-16 units, the emoji two of them) and trailing
+        // spaces.
+        let t = TextItem {
+            align: TextAlign::Center,
+            ..item("Zürich\r\nGenève  \n\n日本 😀\u{2028}Sea")
+        };
+        let laid_out = lines(&t);
+        let texts: Vec<&str> = laid_out.iter().map(|l| l.text).collect();
+        assert_eq!(texts, ["Zürich", "Genève", "", "日本 😀", "Sea"]);
+        assert_eq!(laid_out[0].baseline, 0.0);
+        assert!(
+            laid_out
+                .windows(2)
+                .all(|w| w[1].baseline > w[0].baseline + 20.0),
+            "{laid_out:?}"
+        );
+        // Each line's first run is on its baseline; the runs after it (the
+        // emoji) within a fraction of a pixel.
+        let runs = shape(&t);
+        for line in laid_out.iter().filter(|l| !l.text.is_empty()) {
+            let first = runs
+                .iter()
+                .find(|r| (r.positions[0].y - line.baseline).abs() < 0.5);
+            assert!(
+                first.is_some_and(|r| r.positions[0].y == line.baseline),
+                "no run on {line:?}"
+            );
+        }
+        // Trailing spaces take no part in alignment, which is why `lines`
+        // leaves them out.
+        let end = |text: &str| {
+            xs(&shape(&TextItem {
+                align: TextAlign::End,
+                ..item(text)
+            }))[0]
+        };
+        assert_eq!(end("Sea  "), end("Sea"));
+        assert!(lines(&item("")).is_empty());
+    }
+
+    #[test]
+    fn a_leading_break_starts_the_text_a_line_down() {
+        let t = item("\nSea");
+        let line = lines(&t)[1].baseline;
+        assert!(line > 20.0, "{line}");
+        let runs = shape(&t);
+        assert!(
+            runs.iter()
+                .flat_map(|r| &r.positions)
+                .all(|p| (p.y - line).abs() < 1e-3),
+            "on the second line"
+        );
+    }
+
+    #[test]
+    fn family_names_the_face_the_glyphs_are_in() {
+        let drawn = |t: &TextItem| shape(t)[0].font.typeface().family_name();
+        let plain = item(SEA);
+        assert_eq!(family(&plain), Some(drawn(&plain)));
+        let mut t = item(SEA);
+        t.font.family = Some("No Such Font Family 4c1d".into());
+        assert_eq!(family(&t), Some(drawn(&plain)), "the default");
+        t.font.family = Some("Georgia".into());
+        assert_eq!(family(&t), Some(drawn(&t)));
     }
 
     fn horizontal(x0: f32, x1: f32, y: f32) -> SkPath {

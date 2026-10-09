@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <rect fill="#ffffff" height="200" id="background" width="320"/>
+  <g data-layer="districts" id="districts">
+    <path d="M47.45 181.99L114.98 181.99L114.49 106.71L47.45 106.71L47.45 181.99Z" data-id="0" fill="#440154" fill-rule="evenodd" id="districts.0" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="0.5"/>
+    <path d="M126.23 181.99L193.77 181.99L192.71 106.71L125.67 106.71L126.23 181.99Z" data-id="1" fill="#404385" fill-rule="evenodd" id="districts.1" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+    <path d="M205.02 181.99L272.55 181.99L270.93 106.71L203.89 106.71L205.02 181.99Z" data-id="2" fill="#2a788e" fill-rule="evenodd" id="districts.2" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+    <path d="M47.45 91.75L114.28 91.75L112.64 18.01L47.45 18.01L47.45 91.75Z" data-id="3" fill="#26a783" fill-rule="evenodd" id="districts.3" stroke="#000000" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+    <path d="M125.42 91.75L192.25 91.75L188.69 18.01L123.5 18.01L125.42 91.75Z" data-id="4" fill="#7cd04f" fill-rule="evenodd" id="districts.4" stroke="#000000" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"/>
+    <path d="M203.39 91.75L270.22 91.75L264.74 18.01L199.55 18.01L203.39 91.75Z" data-id="5" fill="#fde725" fill-rule="evenodd" id="districts.5" stroke="#000000" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+  </g>
+</svg>

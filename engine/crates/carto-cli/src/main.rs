@@ -3,11 +3,11 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use carto_data::Database;
-use carto_session::{Bbox, Color, SimpleStyle};
+use carto_session::{Bbox, Color, SimpleStyle, SvgExportOptions, SvgUnit};
 use carto_session::{LayerSummary, Session};
-use clap::{ArgGroup, Args, Parser, Subcommand};
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(name = "carto", version, about = "Better Cartography engine CLI")]
@@ -89,6 +89,35 @@ enum Command {
     /// Change a layer (`carto layer <package> <layer> --opacity 0.5 …`), or
     /// move, group or ungroup layers, and save the package.
     Layer(LayerArgs),
+    /// Export a package's current view to SVG (one group per layer, feature
+    /// ids, real text) or PNG.
+    Export {
+        package: PathBuf,
+        #[arg(long, short)]
+        out: PathBuf,
+        /// Output format; by default taken from the extension of --out.
+        #[arg(long, value_enum)]
+        format: Option<ExportFormat>,
+        /// Page width in scene units: pixels for PNG, points (or CSS pixels) for SVG.
+        #[arg(long, default_value_t = 1600, value_parser = clap::value_parser!(u32).range(1..))]
+        width: u32,
+        #[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u32).range(1..))]
+        height: u32,
+        /// SVG: decimal places of coordinates.
+        #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u8).range(0..=6))]
+        precision: u8,
+        /// SVG: unit of the page size; the viewBox stays in scene units.
+        #[arg(long, value_enum, default_value_t = Unit::Px)]
+        unit: Unit,
+        /// SVG: Illustrator profile (ids named after layers, and
+        /// `<layer>.<feature id>`, which Illustrator shows in its Layers panel).
+        #[arg(long)]
+        illustrator: bool,
+        /// SVG: write images as PNG files next to the SVG and link them,
+        /// instead of embedding them.
+        #[arg(long)]
+        link_images: bool,
+    },
 }
 
 #[derive(Args)]
@@ -336,6 +365,47 @@ fn layer_action(action: LayerAction) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ExportFormat {
+    Svg,
+    Png,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Unit {
+    Px,
+    Pt,
+    Mm,
+}
+
+impl From<Unit> for SvgUnit {
+    fn from(unit: Unit) -> Self {
+        match unit {
+            Unit::Px => SvgUnit::Px,
+            Unit::Pt => SvgUnit::Pt,
+            Unit::Mm => SvgUnit::Mm,
+        }
+    }
+}
+
+/// `--format`, or the format the output's extension names.
+fn export_format(format: Option<ExportFormat>, out: &std::path::Path) -> Result<ExportFormat> {
+    if let Some(format) = format {
+        return Ok(format);
+    }
+    let ext = out
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("svg") => Ok(ExportFormat::Svg),
+        Some("png") => Ok(ExportFormat::Png),
+        _ => bail!(
+            "cannot tell the format of {} from its extension; pass --format svg or --format png",
+            out.display()
+        ),
+    }
 }
 
 #[derive(Subcommand)]
@@ -586,12 +656,60 @@ fn main() -> Result<()> {
             ..
         }) => layer_action(action)?,
         Command::Layer(LayerArgs { action: None, edit }) => edit_layer(edit)?,
+        Command::Export {
+            package,
+            out,
+            format,
+            width,
+            height,
+            precision,
+            unit,
+            illustrator,
+            link_images,
+        } => {
+            let s = Session::open_package(&package).context("opening package")?;
+            match export_format(format, &out)? {
+                ExportFormat::Png => {
+                    if illustrator || link_images {
+                        bail!("--illustrator and --link-images apply to SVG only");
+                    }
+                    let png = s.render_png(width, height).context("rendering")?;
+                    std::fs::write(&out, png)
+                        .with_context(|| format!("writing {}", out.display()))?;
+                    for warning in s.last_render_warnings() {
+                        eprintln!("warning: {warning}");
+                    }
+                    println!("wrote {} ({width}×{height} px)", out.display());
+                }
+                ExportFormat::Svg => {
+                    let options = SvgExportOptions {
+                        precision: precision.into(),
+                        unit: unit.into(),
+                        illustrator,
+                        link_images,
+                    };
+                    let written = s
+                        .export_svg(&out, width, height, &options)
+                        .context("exporting SVG")?;
+                    for warning in s.last_render_warnings() {
+                        eprintln!("warning: {warning}");
+                    }
+                    println!(
+                        "wrote {} ({width}×{height}, {} linked image(s))",
+                        written.svg.display(),
+                        written.images.len()
+                    );
+                }
+            }
+        }
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
@@ -699,5 +817,26 @@ mod tests {
         );
         assert_eq!(scale_range_text(Some(2500.5), None), "1:2500.5..");
         assert_eq!(scale_range_text(None, None), "none");
+    }
+
+    #[test]
+    fn export_format_comes_from_the_flag_or_the_extension() {
+        let format = |flag, out: &str| export_format(flag, Path::new(out));
+        assert_eq!(format(None, "map.svg").unwrap(), ExportFormat::Svg);
+        assert_eq!(format(None, "out/Map.SVG").unwrap(), ExportFormat::Svg);
+        assert_eq!(format(None, "map.Png").unwrap(), ExportFormat::Png);
+        assert_eq!(
+            format(Some(ExportFormat::Png), "map.svg").unwrap(),
+            ExportFormat::Png,
+            "--format wins over the extension"
+        );
+        assert_eq!(
+            format(Some(ExportFormat::Svg), "map").unwrap(),
+            ExportFormat::Svg
+        );
+        for out in ["map", "map.pdf", "map.svg.bak"] {
+            let err = format(None, out).unwrap_err().to_string();
+            assert!(err.contains("--format svg"), "{out}: {err}");
+        }
     }
 }

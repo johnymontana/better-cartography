@@ -13,3 +13,6 @@ crate-type = ["lib", "staticlib", "cdylib"]
 carto-session = { workspace = true }
 thiserror = { workspace = true }
 uniffi = "0.32"
+
+[dev-dependencies]
+tempfile = { workspace = true }

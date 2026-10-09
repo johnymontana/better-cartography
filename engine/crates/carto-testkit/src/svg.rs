@@ -21,7 +21,9 @@ const DIFF_SUFFIXES: &[&str] = &[".actual.svg"];
 /// - Every decimal number in an attribute value (`0.6`, `-12.345`, `.5`,
 ///   `1.5e-3`) is rounded to two decimals, without trailing zeros and with
 ///   `-0` written `0`. Numbers without a decimal point, and digits inside
-///   words, ids and colours (`layer2`, `#1e5aff`), are left alone.
+///   words, ids and colours (`layer2`, `roads.0`, `#1e5aff`), are left
+///   alone; only in path data (`d`) does a number start right after a
+///   letter, the path command (`l.5`).
 ///
 /// The output is still SVG and draws the same picture up to that rounding.
 /// Input is not validated; malformed markup comes through as well as it
@@ -236,7 +238,10 @@ fn start_tag(raw: &str) -> (String, bool) {
                 value
             }
         };
-        let value = round_numbers(&collapse(raw_value)).replace('"', "&quot;");
+        // Path data is the one value where a letter (a command) runs straight
+        // into a number.
+        let path_data = matches!(key, "d" | "path");
+        let value = round_numbers(&collapse(raw_value), path_data).replace('"', "&quot;");
         attributes.push((key, Some(value)));
     }
     attributes.sort_by(|a, b| a.0.cmp(b.0));
@@ -252,16 +257,21 @@ fn start_tag(raw: &str) -> (String, bool) {
     (tag, self_closing)
 }
 
-/// Round every decimal number in an attribute value to two decimals.
-fn round_numbers(value: &str) -> String {
+/// Round every decimal number in an attribute value to two decimals. In
+/// `path_data` (a `d` attribute) a number may follow a command letter
+/// directly (`l.5`); anywhere else a letter makes it part of a word (the
+/// `.0` of an id `roads.0`).
+fn round_numbers(value: &str, path_data: bool) -> String {
     let bytes = value.as_bytes();
     let mut out = String::with_capacity(value.len());
     let mut copied = 0;
     let mut after_number = false;
     let mut i = 0;
     while i < bytes.len() {
-        let at_boundary =
-            i == 0 || after_number || !is_word_byte(bytes[i - 1]) || is_path_command(bytes[i - 1]);
+        let at_boundary = i == 0
+            || after_number
+            || !is_word_byte(bytes[i - 1])
+            || (path_data && is_path_command(bytes[i - 1]));
         if at_boundary && let Some(len) = number_len(&bytes[i..]) {
             let token = &value[i..i + len];
             if token.contains('.')
@@ -386,8 +396,11 @@ mod tests {
 
     #[test]
     fn rounds_only_decimal_numbers() {
-        let r = |s: &str| round_numbers(s);
-        assert_eq!(r("M10.126,-3.25.5l.333-1e2"), "M10.13,-3.25 0.5l0.33-1e2");
+        let r = |s: &str| round_numbers(s, false);
+        assert_eq!(
+            round_numbers("M10.126,-3.25.5l.333-1e2", true),
+            "M10.13,-3.25 0.5l0.33-1e2"
+        );
         assert_eq!(r("-0.001"), "0");
         assert_eq!(
             r("translate(1.005, 2) scale(0.999)"),
@@ -404,9 +417,20 @@ mod tests {
             "-7",
             "a10-5",
             "v1",
+            // Ids of features, whose group ids end in a letter that is
+            // also a path command.
+            "roads.0",
+            "polygons.12",
+            "Rivers____lakes_.7-2",
         ] {
             assert_eq!(r(untouched), untouched);
         }
+        // In path data a command letter still starts a number.
+        assert_eq!(round_numbers("M0 0s.125 1 2 3", true), "M0 0s0.13 1 2 3");
+        assert_eq!(
+            normalize(r#"<path id="roads.0" d="M1 2s.125 1 2 3"/>"#),
+            "<path d=\"M1 2s0.13 1 2 3\" id=\"roads.0\"/>\n"
+        );
     }
 
     #[test]

@@ -22,5 +22,6 @@ offscreen = ["carto-render/offscreen"]
 
 [dev-dependencies]
 carto-render = { workspace = true, features = ["offscreen"] }
+roxmltree = "0.20"
 skia-safe = "0.153"
 tempfile = { workspace = true }

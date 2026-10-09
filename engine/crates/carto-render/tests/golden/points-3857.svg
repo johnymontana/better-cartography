@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <rect fill="#ffffff" height="200" id="background" width="320"/>
+  <g data-layer="points" id="points">
+    <path d="M25.07 135.72C25.07 137.37 23.73 138.72 22.07 138.72C20.41 138.72 19.07 137.37 19.07 135.72C19.07 134.06 20.41 132.72 22.07 132.72C23.73 132.72 25.07 134.06 25.07 135.72Z" data-id="0" fill="#e53935" id="points.0" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+    <path d="M107.83 163.65C107.83 165.3 106.48 166.65 104.83 166.65C103.17 166.65 101.83 165.3 101.83 163.65C101.83 161.99 103.17 160.65 104.83 160.65C106.48 160.65 107.83 161.99 107.83 163.65Z" data-id="1" fill="#e53935" id="points.1" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+    <path d="M300.93 36.35C300.93 38.01 299.59 39.35 297.93 39.35C296.27 39.35 294.93 38.01 294.93 36.35C294.93 34.7 296.27 33.35 297.93 33.35C299.59 33.35 300.93 34.7 300.93 36.35Z" data-id="2" fill="#e53935" id="points.2" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+  </g>
+</svg>
