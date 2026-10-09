@@ -43,3 +43,10 @@ debug = false
 # `debug = false` implies `strip = "debuginfo"`, and the strip tool shipped with Xcode 27
 # produces proc-macro dylibs dyld rejects ("mis-aligned LINKEDIT string pool").
 strip = "none"
+
+[profile.dev.package.carto-labels]
+# Label placement runs on every settled canvas rebuild, and its R-tree and polylabel code
+# is generic, so it compiles in this crate. Unoptimized, the label pass of the Natural Earth
+# world view takes ~136 ms in the app's debug engine; optimized, ~15 ms
+# (`cargo run -p carto-session --example label_pass_time`). Debug info stays.
+opt-level = 2

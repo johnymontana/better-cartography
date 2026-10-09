@@ -57,6 +57,12 @@ jobs:
       - name: Test
         working-directory: engine
         run: cargo test --workspace
+      # PLAN §4.7's label budget for its placement step: the bench asserts that 5 000
+      # candidates place in under 100 ms, then criterion runs each benchmark once
+      # (`--test`). Builds only carto-labels and its pure-Rust dependencies, optimized.
+      - name: Label placement budget
+        working-directory: engine
+        run: cargo bench -p carto-labels --bench place -- --test
       # A failing golden-image or SVG snapshot test (carto-testkit) leaves its actual output
       # and a diff image in engine/target/golden-diffs. Runs only when a step above failed.
       - name: Upload golden diffs

@@ -7,7 +7,7 @@ Rust workspace for the Better Cartography engine. Apache-2.0.
 | `carto-core` | Project, layer and style model; display-list IR; command/undo; `.bcarto` package I/O. No native deps. |
 | `carto-data` | DuckDB (+spatial) project database, the style-to-SQL compiler, GDAL raster/vector access, imports. |
 | `carto-render` | Scene building (DB → display list), the canvas scene cache and Skia backends (raster/PNG and Metal now; PDF, SVG later). |
-| `carto-labels` | Label candidate placement with R-tree collision. |
+| `carto-labels` | Label placement: point, line and polygon candidates, obstacles, R-tree collision, priorities and a bounded refinement. |
 | `carto-terrain` | DEM grids and CPU reference relief shading; Metal kernels arrive in M2. |
 | `carto-session` | One open project: project + history + database + render. Shared by the FFI and the CLI. |
 | `carto-ffi` | UniFFI bindings exposing `Engine` to Swift. |
@@ -117,14 +117,64 @@ same happens when a value can't be used, such as a `NULL` or a malformed colour.
 query runs inside DuckDB's `query()` table function, so it is always exactly one
 `SELECT`.
 
+## Labels
+
+A `label` symbol layer gives each feature a text. Its `text`, `size` (points),
+`color` and `priority` are constants or SQL like any other property (the text is
+read as text, so `NAME`, `upper(NAME)` or `NAME || ' ' || POP_MAX` all work; a
+`NULL` or blank text means no label for that feature):
+
+| Property | Default | Meaning |
+|----------|---------|---------|
+| `text` | required | The label's text |
+| `size`, `color` | `10`, `#000000` | Font size in points, fill colour |
+| `font` | system font | `{"family": "Helvetica", "weight": 600, "italic": false}` |
+| `halo` | none | `{"color": "#ffffff", "width": 1.5}`: outline width in points |
+| `placement` | by geometry | `{"type": "point", "offset": 2, "leader": 12}`, `{"type": "line", "repeat": 200, "upright": true}` or `{"type": "polygon", "follow_shape": false}` |
+| `priority` | `0` | Higher places first, across all layers, e.g. `{"sql": "POP_MAX"}` |
+
+Labels are not drawn with their layer. `build_scene` collects every layer's labels,
+measures their text, generates candidates (`carto-labels`: eight positions around a
+point, with leader lines farther out when `leader` is set; positions curved along a
+line, repeated every `repeat` points (at most once per label width), avoiding sharp
+bends and kept reading left to right; the pole of inaccessibility of a polygon's
+largest part, or its longest chord with `follow_shape`), and places them in one pass, by priority, so that none overlaps
+another, a marker, or the strokes of a layer whose style has `"obstacle": true`
+(a layer's own strokes do not block its own labels; only the parts of strokes in view
+are obstacles, so their number does not grow as the map zooms in). Placement is greedy
+with an R-tree, then refined within a fixed budget (moving placed labels to make room,
+annealing moves from a fixed seed), and deterministic. The placed labels form a
+`labels` group drawn above all layers, with one group per layer inside it that carries
+the layer's opacity times its group layers' and its blend mode (a group's, when its own
+is normal); labels that do not fit, or would leave the view, are dropped with one
+warning per layer.
+
+The plan budgets the label pass at 100 ms for 5 000 candidates. `cargo bench -p
+carto-labels` times and asserts the placement step alone (5 000 point candidates in
+4–6 ms on an M3 Max); CI runs it with `-- --test`. `cargo run -p carto-session
+--example label_pass_time` times the whole pass, text shaping and candidate generation
+included, on Natural Earth countries, rivers and places (2 565 candidates at the world
+view, 1280×800 pt): about 15 ms in the debug engine `make app` builds (`carto-labels`
+is optimized in dev builds; unoptimized it took 136 ms), 3–4 ms over Europe.
+
+```sh
+carto style set map.bcarto <places-layer> --json - <<'EOF'
+{"rules": [{"name": "places", "symbol": {"layers": [
+  {"type": "marker", "shape": "circle", "size": 4, "fill": "#e53935"},
+  {"type": "label", "text": {"sql": "NAME"}, "size": 11, "color": "#222222",
+   "halo": {"color": "#ffffff", "width": 1.5}, "placement": {"type": "point"},
+   "priority": {"sql": "POP_MAX"}}]}}]}
+EOF
+```
+
 ## Golden images and SVG snapshots
 
 `carto-render/tests/golden.rs` renders small inline fixtures (polygons with a hole,
 solid and dashed lines, point markers, districts styled by a SQL colour ramp and
 filter, a road network styled by scale-ranged rules with symbol levels at three
-zooms; Web Mercator and Equal Earth) and the projection corpus (Natural Earth's
-countries and rivers in six projections, below; skipped without `make fixtures`) at
-320×200 and compares them with the PNGs in
+zooms, point, line and polygon labels in Helvetica; Web Mercator and Equal Earth) and the
+projection corpus (Natural Earth's countries and rivers in six projections, below; skipped
+without `make fixtures`) at 320×200 and compares them with the PNGs in
 `carto-render/tests/golden/` through `carto_testkit::golden::assert_png`. The score is a
 perceptual DSSIM (multi-scale SSIM per 64×64 tile, worst tile wins) and fails above
 `golden::THRESHOLD` (0.02): a stroke one pixel wider or a missing marker fails,

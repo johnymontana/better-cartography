@@ -3,6 +3,7 @@
 //! draws the interactive canvas; the PDF and SVG writers follow in M1.
 
 pub mod cache;
+mod labels;
 pub mod metal;
 pub mod raster;
 pub mod scene;
@@ -11,6 +12,7 @@ mod text;
 pub use cache::{FrameKind, SceneCache};
 pub use raster::{render_png, render_rgba};
 pub use scene::{ViewTransform, Viewport, build_scene};
+pub use text::text_quads;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {

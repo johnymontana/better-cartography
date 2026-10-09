@@ -100,8 +100,14 @@ pub(crate) fn shape(t: &TextItem) -> Vec<GlyphRun> {
         let baseline = *first_baseline.get_or_insert(origin.y);
         let dx = origin.x + shifts.get(line).copied().unwrap_or(0.0);
         let dy = origin.y - baseline;
+        let mut font = info.font().clone();
+        // Fractional baselines, not snapped to whole pixels: map labels sit
+        // wherever their features put them, and a baseline that jumped a
+        // pixel as the view moved a fraction of one would make text twitch
+        // while panning.
+        font.set_baseline_snap(false);
         runs.push(GlyphRun {
-            font: info.font().clone(),
+            font,
             glyphs: info.glyphs().to_vec(),
             positions: info
                 .positions()
@@ -111,6 +117,87 @@ pub(crate) fn shape(t: &TextItem) -> Vec<GlyphRun> {
         });
     });
     runs
+}
+
+/// Each glyph's advance and its font's ascent and descent (negative above
+/// the baseline, positive below).
+fn glyph_metrics(run: &GlyphRun) -> (Vec<f32>, f32, f32) {
+    let mut widths = vec![0.0; run.glyphs.len()];
+    run.font.get_widths(&run.glyphs, &mut widths);
+    let (_, metrics) = run.font.metrics();
+    (widths, metrics.ascent, metrics.descent)
+}
+
+/// The box of `t` laid out as straight text around its anchor at the
+/// origin (`t.origin` and `t.path` are ignored): from the first glyph's
+/// origin to the end of the last glyph's advance, and from the font's
+/// ascent above the first baseline to its descent below the last.
+/// `[min_x, min_y, max_x, max_y]`, halo not included; `None` when nothing
+/// would be drawn.
+pub(crate) fn measure(t: &TextItem) -> Option<[f32; 4]> {
+    let mut extent: Option<[f32; 4]> = None;
+    for run in shape(t) {
+        let (widths, ascent, descent) = glyph_metrics(&run);
+        for (p, w) in run.positions.iter().zip(&widths) {
+            let g = [p.x, p.y + ascent, p.x + w, p.y + descent];
+            extent = Some(match extent {
+                None => g,
+                Some(e) => [
+                    e[0].min(g[0]),
+                    e[1].min(g[1]),
+                    e[2].max(g[2]),
+                    e[3].max(g[3]),
+                ],
+            });
+        }
+    }
+    extent.filter(|e| e.iter().all(|v| v.is_finite()))
+}
+
+/// Every glyph of `t` as drawn, straight or along its path: its advance
+/// times the font's ascent to descent, as four corners in output
+/// coordinates (clockwise from the top left of the glyph). The halo is not
+/// included. For hit testing and for checking label placement.
+pub fn text_quads(t: &TextItem) -> Vec<[[f32; 2]; 4]> {
+    let runs = shape(t);
+    let mut quads = Vec::new();
+    match &t.path {
+        None => {
+            let [ox, oy] = t.origin;
+            for run in &runs {
+                let (widths, ascent, descent) = glyph_metrics(run);
+                for (p, w) in run.positions.iter().zip(&widths) {
+                    let (x0, x1) = (ox + p.x, ox + p.x + w);
+                    let (y0, y1) = (oy + p.y + ascent, oy + p.y + descent);
+                    quads.push([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+                }
+            }
+        }
+        Some(path) => {
+            for run in on_path(&runs, &sk_path(path), t.origin) {
+                let mut widths = vec![0.0; run.glyphs.len()];
+                run.font.get_widths(&run.glyphs, &mut widths);
+                let (_, metrics) = run.font.metrics();
+                let (ascent, descent) = (metrics.ascent, metrics.descent);
+                for (x, w) in run.xforms.iter().zip(&widths) {
+                    // Glyph space to output, as Skia applies an RSXform.
+                    let map = |gx: f32, gy: f32| {
+                        [
+                            x.scos * gx - x.ssin * gy + x.tx,
+                            x.ssin * gx + x.scos * gy + x.ty,
+                        ]
+                    };
+                    quads.push([
+                        map(0.0, ascent),
+                        map(*w, ascent),
+                        map(*w, descent),
+                        map(0.0, descent),
+                    ]);
+                }
+            }
+        }
+    }
+    quads
 }
 
 fn text_style(t: &TextItem) -> TextStyle {
@@ -535,6 +622,61 @@ mod tests {
         );
 
         assert!(placed(&item(SEA), &SkPath::new()).is_empty(), "no path");
+    }
+
+    #[test]
+    fn measure_spans_the_advance_and_the_font_height() {
+        let centred = TextItem {
+            align: TextAlign::Center,
+            ..item(SEA)
+        };
+        let [x0, y0, x1, y1] = measure(&centred).unwrap();
+        let width = advance(&item(SEA));
+        assert!((x1 - x0 - width).abs() < 0.5, "{x0}..{x1} vs {width}");
+        assert!((x0 + x1).abs() < 0.5, "centred on the anchor: {x0}..{x1}");
+        assert!(y0 < -12.0 && y1 > 3.0, "24 px font: {y0}..{y1}");
+        assert!(y1 - y0 < 36.0, "one line: {y0}..{y1}");
+        let two_lines = measure(&TextItem {
+            align: TextAlign::Center,
+            ..item("Mediterranean\nSea")
+        })
+        .unwrap();
+        assert!(two_lines[3] > y1 + 20.0, "the second line adds height");
+        assert!(measure(&item("")).is_none());
+    }
+
+    #[test]
+    fn quads_cover_straight_and_curved_glyphs() {
+        let mut t = TextItem {
+            align: TextAlign::Center,
+            ..item(SEA)
+        };
+        t.origin = [200.0, 100.0];
+        let quads = text_quads(&t);
+        assert_eq!(quads.len(), SEA.chars().count());
+        let m = measure(&t).unwrap();
+        let (xs, ys): (Vec<f32>, Vec<f32>) = quads.iter().flatten().map(|p| (p[0], p[1])).unzip();
+        let min = |v: &[f32]| v.iter().copied().fold(f32::INFINITY, f32::min);
+        let max = |v: &[f32]| v.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!((min(&xs) - (200.0 + m[0])).abs() < 1e-3);
+        assert!((max(&xs) - (200.0 + m[2])).abs() < 1e-3);
+        assert!((min(&ys) - (100.0 + m[1])).abs() < 1e-3);
+        assert!((max(&ys) - (100.0 + m[3])).abs() < 1e-3);
+
+        // Down a vertical path the glyphs stack downwards, each as wide as
+        // the font is tall.
+        t.origin = [300.0, 0.0];
+        t.path = Some(Path::polyline(&[[50.0, 0.0], [50.0, 1000.0]]));
+        let quads = text_quads(&t);
+        assert_eq!(quads.len(), SEA.chars().count());
+        for q in &quads {
+            let width = (q[0][0] - q[3][0]).abs();
+            assert!((width - (m[3] - m[1])).abs() < 1e-3, "{q:?}");
+        }
+        assert!(
+            quads.windows(2).all(|w| w[1][0][1] > w[0][0][1]),
+            "top to bottom"
+        );
     }
 
     #[test]

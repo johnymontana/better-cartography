@@ -31,8 +31,10 @@
 //! `__carto_params.view_bbox` for the parameter.
 //!
 //! Colours are hex strings (`#rrggbb` or `#rrggbbaa`), lengths numbers in
-//! points. A value that cannot be used (`NULL`, a malformed colour) falls back
-//! to a default for that feature; the scene builder reports it.
+//! points, a label's text any value cast to text and its priority a number.
+//! A value that cannot be used (`NULL`, a malformed colour) falls back to a
+//! default for that feature; the scene builder reports it (a feature whose
+//! label text is `NULL` simply gets no label).
 
 use carto_core::{Bbox, Rule, SymbolLayer};
 
@@ -59,6 +61,10 @@ pub enum Property {
     MarkerFill,
     MarkerStrokeColor,
     MarkerStrokeWidth,
+    LabelText,
+    LabelSize,
+    LabelColor,
+    LabelPriority,
 }
 
 impl Property {
@@ -71,7 +77,14 @@ impl Property {
                 | Property::StrokeColor
                 | Property::MarkerFill
                 | Property::MarkerStrokeColor
+                | Property::LabelColor
         )
+    }
+
+    /// Whether the property is read as text (`VARCHAR`): a colour or a
+    /// label's text. Anything else is a number (`DOUBLE`).
+    pub fn is_text(self) -> bool {
+        self.is_color() || self == Property::LabelText
     }
 
     /// How warnings name the property, e.g. `fill color`.
@@ -84,6 +97,10 @@ impl Property {
             Property::MarkerFill => "marker fill",
             Property::MarkerStrokeColor => "marker stroke color",
             Property::MarkerStrokeWidth => "marker stroke width",
+            Property::LabelText => "label text",
+            Property::LabelSize => "label size",
+            Property::LabelColor => "label color",
+            Property::LabelPriority => "label priority",
         }
     }
 }
@@ -180,6 +197,12 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
                     add(i, Property::MarkerStrokeWidth, s.width.sql());
                 }
             }
+            SymbolLayer::Label(l) => {
+                add(i, Property::LabelText, l.text.sql());
+                add(i, Property::LabelSize, l.size.sql());
+                add(i, Property::LabelColor, l.color.sql());
+                add(i, Property::LabelPriority, l.priority.sql());
+            }
         }
     }
 
@@ -190,7 +213,7 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
     for (i, slot) in slots.iter().enumerate() {
         // The newline ends a trailing `--` comment in the expression before
         // the closing parenthesis.
-        let column = if slot.property.is_color() {
+        let column = if slot.property.is_text() {
             format!("CAST(({}\n) AS VARCHAR)", slot.sql)
         } else {
             format!("TRY_CAST(({}\n) AS DOUBLE)", slot.sql)
@@ -581,6 +604,59 @@ mod tests {
             q.sql
         );
         assert!(Property::MarkerFill.is_color() && !Property::MarkerSize.is_color());
+    }
+
+    #[test]
+    fn label_text_compiles_to_text_and_constants_to_nothing() {
+        let mut label = carto_core::LabelSymbol::new(sql("NAME"));
+        label.priority = sql("POP_MAX");
+        label.color = sql("'#222222'");
+        let q = compile(
+            &rule(
+                Symbol {
+                    layers: vec![SymbolLayer::Label(label.clone())],
+                },
+                None,
+            ),
+            &SOURCE,
+            &params(),
+        );
+        let found: Vec<_> = q.slots.iter().map(|s| s.property).collect();
+        assert_eq!(
+            found,
+            [
+                Property::LabelText,
+                Property::LabelColor,
+                Property::LabelPriority
+            ]
+        );
+        assert!(
+            q.sql.contains(
+                "CAST((NAME\n) AS VARCHAR) AS p0,\n  CAST(('#222222'\n) AS VARCHAR) AS p1,\n  \
+                 TRY_CAST((POP_MAX\n) AS DOUBLE) AS p2\nFROM"
+            ),
+            "{}",
+            q.sql
+        );
+        assert!(Property::LabelText.is_text() && !Property::LabelText.is_color());
+        assert!(Property::LabelColor.is_text() && Property::LabelColor.is_color());
+        assert!(!Property::LabelSize.is_text() && !Property::LabelPriority.is_text());
+
+        // A constant text is used as it is: no column.
+        label.text = Expr::Constant("Atlantic Ocean".into());
+        label.color = Color::BLACK.into();
+        label.priority = 1.0.into();
+        let q = compile(
+            &rule(
+                Symbol {
+                    layers: vec![SymbolLayer::Label(label)],
+                },
+                None,
+            ),
+            &SOURCE,
+            &params(),
+        );
+        assert!(q.slots.is_empty());
     }
 
     #[test]
