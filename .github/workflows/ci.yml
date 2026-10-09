@@ -21,7 +21,7 @@ jobs:
   engine:
     name: Engine (Rust)
     # macOS 26 image with Xcode 26.x: the engine needs no Xcode 27 SDK, and the GA image does
-    # not share the preview image's capacity limits. Cold about 15 min, from cache about 2.5.
+    # not share the preview image's capacity limits. Cold about 8.5 min, from cache about 2.
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -82,7 +82,8 @@ jobs:
     name: App (Xcode)
     # `macos-latest` (macOS 26) tops out at Xcode 26.6. Xcode 27 ships on the `xcode-27`
     # image (macOS 27, public preview: actions/runner-images#14404) with 27.0 as
-    # /Applications/Xcode_27.app plus 27.1 and a 27.2 beta.
+    # /Applications/Xcode_27.app plus 27.1 and a 27.2 beta. Cold about 12 min, from cache
+    # about 4.5 (2.5 of them installing GDAL and xcodegen with Homebrew).
     runs-on: xcode-27
     timeout-minutes: 60
     needs: engine
