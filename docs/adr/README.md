@@ -11,5 +11,5 @@ One file per decision, numbered, never deleted. Superseded ADRs get a
 | 0004 | Foundation Models framework as the agent runtime | accepted |
 | 0005 | Neural relief shading trained on an in-house dataset | accepted |
 | 0006 | macOS 27 and Apple silicon only | accepted |
-| 0007 | Monorepo with Apache-2.0 engine and proprietary app | accepted |
+| 0007 | Monorepo with Apache-2.0 engine and proprietary app | accepted; addendum 2026-10-09 (`vendor/`) |
 | 0008 | Direct distribution first, Mac App Store later | accepted |

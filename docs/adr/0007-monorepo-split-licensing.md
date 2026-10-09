@@ -31,3 +31,13 @@ visible but not open-source licensed (source-available).
 - Generated engine bindings under `app/Packages/CartoEngine` remain
   Apache-2.0; `app/LICENSE` says so.
 - Decide at M0 whether the repo is public; default is public.
+
+## Addendum 2026-10-09
+
+`vendor/` holds third-party crates the engine patches and substitutes for the
+crates.io release through `[patch.crates-io]`: first `skia-bindings` 0.153.3,
+whose build script is changed so that DuckDB's exception handling survives
+linking Skia (#95, `vendor/skia-bindings/PATCH.md`). That code stays under its
+upstream license (MIT for `skia-bindings`), kept next to it. The root `LICENSE`
+therefore covers every directory except `app/` and the third-party code in
+`vendor/`; `README.md` and `AGENTS.md` say so. The decision itself is unchanged.
