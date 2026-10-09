@@ -164,7 +164,9 @@ fn finite_or_zero(v: f32) -> f32 {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LineOptions {
     /// Distance between repeated labels along the line; `None` labels it
-    /// once, near its middle.
+    /// once, near its middle. A distance shorter than the label is taken
+    /// as the label's width: closer labels would only collide, and a tiny
+    /// distance would make millions of them.
     pub repeat: Option<f32>,
     /// Turn labels on stretches running right to left so they read left to
     /// right.
@@ -189,7 +191,8 @@ const LINE_POSITIONS: usize = 9;
 
 /// Labels along a polyline, curved with it: one group of positions per
 /// label. The line is cut into `repeat`-long stretches (one stretch without
-/// `repeat`) and each stretch gets a label centred near its middle, with
+/// `repeat`; never shorter than the label, so at most one label per label
+/// width of line) and each stretch gets a label centred near its middle, with
 /// alternatives sliding along it either way; a position whose text would
 /// bend more than `max_angle` is left out. Each position carries the piece
 /// of the line under the text as its baseline path, with the text centred
@@ -208,7 +211,7 @@ pub fn line_candidates(
         return Vec::new();
     }
     let stretches = match options.repeat {
-        Some(r) if r.is_finite() && r > 0.0 => ((total / r).floor() as usize).max(1),
+        Some(r) if r.is_finite() && r > 0.0 => ((total / r.max(w)).floor() as usize).max(1),
         _ => 1,
     };
     let stretch = total / stretches as f32;
@@ -596,6 +599,17 @@ mod tests {
             .collect();
         assert_eq!(centres, [50.0, 150.0, 250.0, 350.0]);
         assert!(line_candidates(EXTENT, &straight(0.0, 30.0, 0.0), repeat).is_empty());
+
+        // A repeat shorter than the 40 px label repeats it every 40 px: ten
+        // labels, not 400 000.
+        let tiny = LineOptions {
+            repeat: Some(0.001),
+            ..Default::default()
+        };
+        let groups = line_candidates(EXTENT, &line, tiny);
+        assert_eq!(groups.len(), 10);
+        let first = groups[0][0].path.as_ref().unwrap();
+        assert_eq!(first, &vec![[0.0, 50.0], [40.0, 50.0]]);
     }
 
     #[test]

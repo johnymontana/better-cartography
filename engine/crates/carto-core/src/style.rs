@@ -680,7 +680,8 @@ pub enum Placement {
     /// Along the line, curved with it, avoiding sharp bends.
     Line {
         /// Distance between repeated labels in points; `None` labels each
-        /// line once, near its middle.
+        /// line once, near its middle. Labels repeat at most once per their
+        /// own width, however small the distance.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repeat: Option<f64>,
         /// Keep text reading left to right whichever way the line runs.
