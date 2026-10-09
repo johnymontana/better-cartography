@@ -648,15 +648,12 @@ fn vertex_count(geom: &Geometry<f64>) -> usize {
 /// values belong to.
 ///
 /// SQL that DuckDB rejects does not fail the render. A failed query is
-/// first run once more: the failure may not be the style's but a statement
-/// that failed earlier on the connection, outside [`Database`]'s methods
-/// (which recover after their own failures), and left it failing its next
-/// statement (#95); the failed query recovered it. If it fails again, the
-/// query is retried without the SQL properties, which then take their
-/// defaults, and if that fails too, without the filter: when only the filter
-/// was at fault the rule draws nothing. Each case adds one warning. When
-/// even the bare geometry query fails the problem is not the style (a
-/// missing table, a CRS DuckDB cannot use) and the error is returned.
+/// retried without the SQL properties, which then take their defaults, and
+/// if that fails too, without the filter: when only the filter was at fault
+/// the rule draws nothing. Each case adds one warning, which ends with the
+/// [first line](first_line) of DuckDB's message. When even the bare
+/// geometry query fails the problem is not the style (a missing table, a
+/// CRS DuckDB cannot use) and the error is returned.
 fn query_rule(
     db: &Database,
     layer_name: &str,
@@ -666,11 +663,7 @@ fn query_rule(
     warnings: &mut Vec<String>,
 ) -> Result<(Vec<StyledRow>, Vec<Slot>), RenderError> {
     let compiled = style_query::compile(rule, source, params);
-    let result = match db.query_styled(&compiled) {
-        Err(DataError::Db(_)) => db.query_styled(&compiled),
-        other => other,
-    };
-    let mut error = match result {
+    let mut error = match db.query_styled(&compiled) {
         Ok(rows) => return Ok((rows, compiled.slots)),
         Err(DataError::Db(e)) => e,
         Err(e) => return Err(e.into()),
@@ -690,9 +683,10 @@ fn query_rule(
                 }
                 warnings.push(format!(
                     "layer “{layer_name}”: the SQL of rule “{}” failed, so it is drawn with the \
-                     default {}: {error}",
+                     default {}: {}",
                     rule.name,
-                    properties.join(", ")
+                    properties.join(", "),
+                    first_line(&error)
                 ));
                 return Ok((rows, Vec::new()));
             }
@@ -709,10 +703,26 @@ fn query_rule(
     };
     db.query_styled(&style_query::compile(&bare, source, params))?;
     warnings.push(format!(
-        "layer “{layer_name}”: the filter of rule “{}” failed, so the rule draws nothing: {error}",
-        rule.name
+        "layer “{layer_name}”: the filter of rule “{}” failed, so the rule draws nothing: {}",
+        rule.name,
+        first_line(&error)
     ));
     Ok((Vec::new(), Vec::new()))
+}
+
+/// The first line of a DuckDB error, its class and message (`Binder Error:
+/// Referenced column "x" not found in FROM clause!`): a render warning is
+/// one line, and the lines DuckDB adds below it (`LINE 1:` with the
+/// compiled query, a `^` under the error's position, candidate names) show
+/// the generated SQL rather than the style's.
+fn first_line(error: &impl std::fmt::Display) -> String {
+    let message = error.to_string();
+    message
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_string()
 }
 
 /// What one feature is drawn with: its rule's symbol layers, bottom to top,

@@ -1854,8 +1854,8 @@ mod tests {
         assert!(s.last_render_warnings().is_empty());
 
         // Through the raw connection, which does not recover: the failure no
-        // longer reaches the next statement (#95), and the render's retry
-        // would draw the ramp if it did.
+        // longer reaches the next statement (#95), so the render, which runs
+        // each styled query once, draws the ramp.
         let db = s.database().unwrap();
         assert!(db.conn().prepare("SELECT * FROM nope").is_err());
         assert_eq!(centres(&s), expected);
@@ -1965,8 +1965,9 @@ mod tests {
         );
     }
 
-    /// Style SQL that DuckDB rejects warns with DuckDB's own message, so the
-    /// app and `carto render` can say what is wrong with it.
+    /// Style SQL that DuckDB rejects warns with the first line of DuckDB's
+    /// own message, so the app and `carto render` can say what is wrong with
+    /// it, on one line.
     #[test]
     fn style_sql_warnings_carry_duckdbs_message() {
         if !spatial_available() {
@@ -1987,6 +1988,12 @@ mod tests {
                 "Conversion Error: Could not convert string",
             ),
             ("error('boom')", "Invalid Input Error: boom"),
+            // Refused before it runs: the query must stay one statement.
+            (
+                "'#ff0000') AS VARCHAR) AS p0 FROM pop_squares; DROP TABLE pop_squares; \
+                 SELECT CAST(('#ff0000'",
+                "Multiple statements provided",
+            ),
         ] {
             s.set_style_json(&id, &fill_style(serde_json::json!({"sql": bad}), None))
                 .unwrap();
@@ -1994,7 +2001,11 @@ mod tests {
             let warnings = s.last_render_warnings();
             assert_eq!(warnings.len(), 1, "{bad}: {warnings:?}");
             assert!(warnings[0].contains(expected), "{bad}: {}", warnings[0]);
+            // One line: not DuckDB's `LINE 1:` with the compiled query and
+            // the `^` under the error's position.
+            assert!(!warnings[0].contains('\n'), "{bad}: {}", warnings[0]);
         }
+        assert_eq!(s.database().unwrap().row_count("pop_squares").unwrap(), 2);
     }
 
     // Style SQL. These run in the test binary that links the whole engine,
@@ -2261,14 +2272,13 @@ mod tests {
             assert!(s.last_render_warnings().is_empty());
             statements
         };
-        let styled =
-            |table: &str| format!("SELECT * FROM query('SELECT \"{table}\".rowid, ST_AsGeoJSON(");
+        let styled = |table: &str| format!("SELECT \"{table}\".rowid, ST_AsGeoJSON(");
 
         let ran = statements(&s);
         assert_eq!(ran.len(), 2, "two visible layers: {ran:#?}");
         let pop_query = ran.iter().find(|q| q.starts_with(&styled("pop_squares")));
         assert!(
-            pop_query.is_some_and(|q| q.contains("color_ramp(''magma''")),
+            pop_query.is_some_and(|q| q.contains("color_ramp('magma'")),
             "{ran:#?}"
         );
         assert!(

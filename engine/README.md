@@ -143,12 +143,14 @@ carto render map.bcarto --out city.png --extent=1.9e6,1.0e6,2.6e6,1.5e6   # not 
 If DuckDB rejects the SQL, whether while preparing it (a syntax error, an unknown
 column) or while running it (a failed cast), the render still completes: the layer is
 drawn with default values (a failing filter draws nothing) and the problem is
-reported as a warning that ends with DuckDB's own message, e.g. `Binder Error:
-Referenced column "POP" not found …` (`carto render` prints it on stderr;
-`Session::last_render_warnings` and `Engine.lastRenderWarnings()` return it). The
-same happens when a value can't be used, such as a `NULL` or a malformed colour. The
-query runs inside DuckDB's `query()` table function, so it is always exactly one
-`SELECT`.
+reported as a one-line warning that ends with the first line of DuckDB's own message,
+e.g. `Binder Error: Referenced column "POP" not found in FROM clause!` (`carto render`
+prints it on stderr; `Session::last_render_warnings` and `Engine.lastRenderWarnings()`
+return it). The same happens when a value can't be used, such as a `NULL` or a malformed
+colour. `scale_denominator` and `view_bbox` are bound parameters of the query, and the
+query runs only if DuckDB's parser finds it to be exactly one `SELECT`: SQL that ends
+the statement and starts another (`true) ; DROP TABLE t; SELECT (1`) is refused before
+anything runs, with the warning `Multiple statements provided`.
 
 ## Labels
 
