@@ -211,13 +211,15 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   rule's SQL no longer changes with the scale or the view; the query window stays literal
   for the R-tree index. `query_styled` no longer runs the query inside DuckDB's `query()`
   table function, which cannot see bound parameters; DuckDB's parser
-  (`json_serialize_sql`, in a parse-only in-memory database) first checks that the whole
-  query is exactly one `SELECT`, and style SQL that ends the statement and starts another
-  is refused before anything runs ("Multiple statements provided"), with a warning, as
-  before. Preparing the query is not that check, since `duckdb::Connection::prepare` runs
-  every statement but the last. The scene builder runs a failed style query once, no
-  longer twice (the #95 retry). Every `Session::last_render_warnings` entry is one line:
-  style SQL warnings end with the first line of DuckDB's message only, and the warnings
-  about features that got no usable value quote the property's SQL with each run of
-  whitespace collapsed to one space (style SQL written over several lines) and escape
-  control characters in the example value (`“Graz\n”`).
+  (`json_serialize_sql`, in a parse-only in-memory database opened once per process, on
+  a connection of its own per `Database`, so that layers built in parallel check their
+  queries in parallel) first checks that the whole query is exactly one `SELECT`, and
+  style SQL that ends the statement and starts another is refused before anything runs
+  ("Multiple statements provided"), with a warning, as before. Preparing the query is not
+  that check, since `duckdb::Connection::prepare` runs every statement but the last. The
+  scene builder runs a failed style query once, no longer twice (the #95 retry). Every
+  `Session::last_render_warnings` entry is one line: style SQL warnings end with the
+  first line of DuckDB's message only, and the warnings about features that got no
+  usable value quote the property's SQL with each run of whitespace collapsed to one
+  space (style SQL written over several lines) and escape control characters in the
+  example value (`“Graz\n”`).
