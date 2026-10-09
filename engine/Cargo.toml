@@ -16,6 +16,8 @@ carto-render = { path = "crates/carto-render" }
 carto-labels = { path = "crates/carto-labels" }
 carto-terrain = { path = "crates/carto-terrain" }
 carto-session = { path = "crates/carto-session" }
+# Golden-image and SVG snapshot assertions; dev-dependency only.
+carto-testkit = { path = "crates/carto-testkit" }
 
 anyhow = "1"
 thiserror = "2"
