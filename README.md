@@ -4,8 +4,9 @@ A Mac-native application for end-to-end GIS and high-end cartography: data acqui
 vector styling, GPU relief shading from DEMs, Illustrator-style finishing, and SVG / PDF /
 high-resolution raster export — with an on-device LLM agent that drives the same tools.
 
-**Status:** M0 (foundations). See [PLAN.md](PLAN.md) for the product and engineering plan,
-`docs/adr/` for architecture decisions, and the GitHub milestones and issues for execution
+**Status:** M0 (foundations) awaits its hand check (#7); M1 (styling, labels, export v1) is
+under way. See [PLAN.md](PLAN.md) for the product and engineering plan, `docs/adr/` for
+architecture decisions, and the GitHub milestones and issues for execution
 (generated from the plan by `scripts/roadmap/generate_issues.py`). Agents and contributors:
 read [AGENTS.md](AGENTS.md) first.
 

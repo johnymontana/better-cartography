@@ -28,6 +28,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   PROJ, zooms to the data in it as one undo step and records nothing when the CRS is
   unchanged; a Map › Projection menu in the app with Web Mercator, Equal Earth, WGS 84,
   Robinson and a Custom… sheet.
+- Display-list text (#19): `TextItem` gains a font (`FontSpec`: family, weight, italic,
+  variation axes, OpenType features), tracking, a halo, alignment and an optional path; the
+  Skia backends shape it with SkParagraph against the system fonts and draw the halo first,
+  then the glyphs, on a straight baseline or along the path (`carto-render::text`;
+  `cargo run -p carto-render --example text_sample -- out.png` renders a sample sheet).
 - Golden-image and SVG snapshot harness (#25): `carto-testkit` (dev-only) compares renderings
   with reference PNGs by a perceptual DSSIM under a calibrated threshold and SVG text after
   normalization, rewrites references with `UPDATE_GOLDEN=1` and leaves actual and diff images
