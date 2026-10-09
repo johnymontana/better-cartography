@@ -6,11 +6,11 @@ use carto_core::style::Color;
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::{
     AlphaType, BlendMode as SkBlend, Canvas, Color as SkColor, ColorType, Data, EncodedImageFormat,
-    Font, FontMgr, FontStyle, ImageInfo, Paint as SkPaint, PaintCap, PaintJoin, PaintStyle,
-    Path as SkPath, PathBuilder, PathEffect, PathFillType, Rect, Surface, images, surfaces,
+    ImageInfo, Paint as SkPaint, PaintCap, PaintJoin, PaintStyle, Path as SkPath, PathBuilder,
+    PathEffect, PathFillType, Rect, Surface, images, surfaces,
 };
 
-use crate::RenderError;
+use crate::{RenderError, text};
 
 /// Render to PNG bytes.
 pub fn render_png(
@@ -117,15 +117,29 @@ fn draw_path(canvas: &Canvas, item: &PathItem) {
     }
 }
 
+/// Shaped text, straight or along its path: the halo as the glyphs stroked
+/// with round joins, then the fill on top.
 fn draw_text(canvas: &Canvas, t: &TextItem) {
-    let font = match FontMgr::new().legacy_make_typeface(None, FontStyle::default()) {
-        Some(typeface) => Font::from_typeface(typeface, t.size),
-        None => Font::default(),
+    let Some(blob) = text::text_blob(t) else {
+        return;
     };
+    if let Some(halo) = &t.halo
+        && halo.width.is_finite()
+        && halo.width > 0.0
+    {
+        let mut paint = SkPaint::default();
+        paint.set_anti_alias(true);
+        paint.set_style(PaintStyle::Stroke);
+        paint.set_stroke_width(2.0 * halo.width);
+        paint.set_stroke_join(PaintJoin::Round);
+        paint.set_color(sk_color(halo.color));
+        canvas.draw_text_blob(&blob, (0.0, 0.0), &paint);
+    }
     let mut paint = SkPaint::default();
     paint.set_anti_alias(true);
+    paint.set_style(PaintStyle::Fill);
     paint.set_color(sk_color(t.paint.color));
-    canvas.draw_str(&t.text, (t.origin[0], t.origin[1]), &font, &paint);
+    canvas.draw_text_blob(&blob, (0.0, 0.0), &paint);
 }
 
 fn draw_image(canvas: &Canvas, i: &ImageItem) {
@@ -143,7 +157,7 @@ fn draw_image(canvas: &Canvas, i: &ImageItem) {
     }
 }
 
-fn sk_path(path: &Path) -> SkPath {
+pub(crate) fn sk_path(path: &Path) -> SkPath {
     let mut sk = PathBuilder::new();
     sk.set_fill_type(match path.fill_rule {
         FillRule::NonZero => PathFillType::Winding,
@@ -188,10 +202,57 @@ fn sk_blend(b: BlendMode) -> SkBlend {
     }
 }
 
+/// Text scenes shared by the raster and Metal tests.
+#[cfg(test)]
+pub(crate) mod samples {
+    use carto_core::display_list::{DisplayList, Group, Halo, Item, Path, TextAlign, TextItem};
+    use carto_core::style::Color;
+
+    pub const SEA: &str = "Mediterranean Sea";
+
+    /// The upper half of the circle around `c`, left to right over the top.
+    pub fn upper_semicircle(c: [f32; 2], r: f32) -> Path {
+        const K: f32 = 0.552_284_8;
+        let k = K * r;
+        let [x, y] = c;
+        let mut p = Path::new();
+        p.move_to([x - r, y]);
+        p.cubic_to([x - r, y - k], [x - k, y - r], [x, y - r]);
+        p.cubic_to([x + k, y - r], [x + r, y - k], [x + r, y]);
+        p
+    }
+
+    /// Black 24 px "Mediterranean Sea" centred over the top of a semicircle
+    /// around `c`, with a 2 px white halo.
+    pub fn sea_on_arc(c: [f32; 2], r: f32) -> TextItem {
+        TextItem {
+            origin: [std::f32::consts::PI * r / 2.0, 0.0],
+            align: TextAlign::Center,
+            halo: Some(Halo {
+                color: Color::WHITE,
+                width: 2.0,
+            }),
+            path: Some(upper_semicircle(c, r)),
+            ..TextItem::new(SEA, [0.0, 0.0], 24.0, Color::BLACK)
+        }
+    }
+
+    pub fn scene(items: impl IntoIterator<Item = TextItem>) -> DisplayList {
+        let mut root = Group::default();
+        for t in items {
+            root.push(Item::Text(t));
+        }
+        DisplayList { root }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::samples::{SEA, scene, sea_on_arc};
     use super::*;
-    use carto_core::display_list::Stroke;
+    use carto_core::display_list::{Halo, Stroke, TextAlign};
+    use skia_safe::font_arguments::variation_position::Coordinate;
+    use skia_safe::{FontMgr, FontStyle};
 
     fn pixel(buf: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * width + x) * 4) as usize;
@@ -252,5 +313,182 @@ mod tests {
     fn png_encodes() {
         let png = render_png(&DisplayList::default(), 4, 4, Some(Color::WHITE)).unwrap();
         assert_eq!(&png[1..4], b"PNG");
+    }
+
+    // Text. These probe pixels; the golden-image harness (#25) should turn
+    // the halo, curved and variable-font scenes below into goldens.
+
+    const GREY: Color = Color::rgb(128, 128, 128);
+
+    /// Grey level of an opaque grey/black/white pixel.
+    fn level(buf: &[u8], width: u32, x: u32, y: u32) -> u8 {
+        pixel(buf, width, x, y)[0]
+    }
+
+    fn dark_pixels(buf: &[u8]) -> usize {
+        buf.chunks_exact(4).filter(|p| p[0] < 128).count()
+    }
+
+    /// Compare black text drawn over grey without and with a white halo:
+    /// every background pixel next to a glyph pixel turns white, and the
+    /// glyphs stay black on top. Returns how many edge pixels were checked.
+    fn assert_white_halo(plain: &[u8], haloed: &[u8], width: u32, height: u32) -> usize {
+        let mut edges = 0;
+        for y in 1..height - 1 {
+            for x in 1..width - 1 {
+                let v = level(plain, width, x, y);
+                // A glyph pixel at least 7/8 covered stays at least as dark
+                // over white (at most 255 / 8).
+                if v < 16 {
+                    let h = level(haloed, width, x, y);
+                    assert!(h < 40, "({x}, {y}) is ink, but {h} with a halo");
+                }
+                let next_to_ink = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                    .iter()
+                    .any(|&(x, y)| level(plain, width, x, y) < 64);
+                if v.abs_diff(128) <= 2 && next_to_ink {
+                    edges += 1;
+                    let h = level(haloed, width, x, y);
+                    assert!(h > 230, "({x}, {y}) just outside a glyph is {h}, not white");
+                }
+            }
+        }
+        edges
+    }
+
+    #[test]
+    fn halo_is_drawn_under_the_glyphs() {
+        let (w, h) = (240, 40);
+        let plain = TextItem::new(SEA, [8.0, 30.0], 24.0, Color::BLACK);
+        let haloed = TextItem {
+            halo: Some(Halo {
+                color: Color::WHITE,
+                width: 2.0,
+            }),
+            ..plain.clone()
+        };
+        let a = render_rgba(&scene([plain]), w, h, Some(GREY)).unwrap();
+        let b = render_rgba(&scene([haloed]), w, h, Some(GREY)).unwrap();
+        assert!(dark_pixels(&a) > 300, "the text is drawn");
+        let edges = assert_white_halo(&a, &b, w, h);
+        assert!(edges > 100, "only {edges} glyph edges found");
+        assert_eq!(level(&b, w, 2, 2), 128, "the background away from text");
+    }
+
+    #[test]
+    fn curved_text_follows_its_path() {
+        let (w, h) = (300, 180);
+        let (c, r) = ([150.0, 150.0], 120.0);
+        let curved = TextItem {
+            halo: None,
+            ..sea_on_arc(c, r)
+        };
+        let straight = TextItem {
+            origin: c,
+            path: None,
+            ..curved.clone()
+        };
+        let on_arc = render_rgba(&scene([curved]), w, h, Some(Color::WHITE)).unwrap();
+        let flat = render_rgba(&scene([straight]), w, h, Some(Color::WHITE)).unwrap();
+        let ink_near = |buf: &[u8], cx: u32, cy: u32| {
+            (cy - 6..=cy + 6).any(|y| (cx - 6..=cx + 6).any(|x| level(buf, w, x, y) < 128))
+        };
+        // The chord joins the arc's ends; its midpoint is the circle's centre.
+        assert!(
+            ink_near(&flat, 150, 142),
+            "straight text runs through the chord midpoint"
+        );
+        assert!(!ink_near(&on_arc, 150, 142), "curved text leaves it");
+
+        // Every inked pixel lies in a band over the arc (the baseline is on
+        // it, the caps reach outward), and the ink spreads along it.
+        let mut sectors = [false; 8];
+        for y in 0..h {
+            for x in 0..w {
+                if level(&on_arc, w, x, y) >= 128 {
+                    continue;
+                }
+                let (dx, dy) = (x as f32 + 0.5 - c[0], c[1] - (y as f32 + 0.5));
+                let d = dx.hypot(dy);
+                assert!(
+                    d > r - 4.0 && d < r + 22.0,
+                    "ink at ({x}, {y}) is {d} from the centre, off the arc"
+                );
+                let degrees = dy.atan2(dx).to_degrees();
+                if (50.0..130.0).contains(&degrees) {
+                    sectors[((degrees - 50.0) / 10.0) as usize] = true;
+                }
+            }
+        }
+        assert_eq!(sectors, [true; 8], "ink in every 10° from 50° to 130°");
+    }
+
+    /// The issue's acceptance scene: "Mediterranean Sea" curved along a
+    /// line, with a white halo, in a font the user chose.
+    #[test]
+    fn sea_curves_along_a_line_with_a_halo_in_a_chosen_font() {
+        let (w, h) = (300, 180);
+        let (c, r) = ([150.0, 150.0], 120.0);
+        let mut haloed = sea_on_arc(c, r);
+        haloed.font.family = Some("Georgia".into());
+        let used = text::shape(&haloed)[0].font.typeface().family_name();
+        if used != "Georgia" {
+            eprintln!("skipped: Georgia is not installed (got {used})");
+            return;
+        }
+        let plain = TextItem {
+            halo: None,
+            ..haloed.clone()
+        };
+        let a = render_rgba(&scene([plain]), w, h, Some(GREY)).unwrap();
+        let b = render_rgba(&scene([haloed]), w, h, Some(GREY)).unwrap();
+        assert!(dark_pixels(&a) > 300, "the text is drawn");
+        let edges = assert_white_halo(&a, &b, w, h);
+        assert!(edges > 100, "only {edges} glyph edges found");
+    }
+
+    #[test]
+    fn variable_font_weight_axis_changes_the_strokes() {
+        let Some(axis) = FontMgr::new()
+            .match_family_style("Skia", FontStyle::normal())
+            .and_then(|tf| tf.variation_design_parameters())
+            .and_then(|axes| axes.into_iter().find(|a| a.tag == Coordinate::wght))
+        else {
+            eprintln!("skipped: no Skia variable font with a wght axis");
+            return;
+        };
+        let ink = |wght: f32| {
+            let mut t = TextItem::new(SEA, [8.0, 40.0], 32.0, Color::BLACK);
+            t.font.family = Some("Skia".into());
+            t.font.variations = vec![("wght".into(), wght)];
+            let buf = render_rgba(&scene([t]), 420, 56, Some(Color::WHITE)).unwrap();
+            dark_pixels(&buf)
+        };
+        let (light, heavy) = (ink(axis.min), ink(axis.max));
+        assert!(
+            heavy as f32 > 1.5 * light as f32,
+            "wght {} covers {heavy} px, wght {} {light} px",
+            axis.max,
+            axis.min
+        );
+    }
+
+    #[test]
+    fn empty_text_draws_nothing() {
+        let t = TextItem {
+            halo: Some(Halo {
+                color: Color::WHITE,
+                width: 3.0,
+            }),
+            align: TextAlign::Center,
+            ..TextItem::new("", [16.0, 20.0], 24.0, Color::BLACK)
+        };
+        let off_path = TextItem {
+            path: Some(Path::polyline(&[[0.0, 0.0], [4.0, 0.0]])),
+            origin: [100.0, 0.0],
+            ..TextItem::new(SEA, [0.0, 0.0], 24.0, Color::BLACK)
+        };
+        let buf = render_rgba(&scene([t, off_path]), 32, 32, Some(GREY)).unwrap();
+        assert!(buf.chunks_exact(4).all(|p| p == [128, 128, 128, 255]));
     }
 }

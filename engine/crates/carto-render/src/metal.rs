@@ -231,7 +231,7 @@ pub unsafe fn with_shared_renderer<R>(
 mod tests {
     use super::offscreen::Offscreen;
     use super::*;
-    use crate::raster::render_rgba;
+    use crate::raster::{render_rgba, samples};
     use carto_core::display_list::{Group, Item, Path, PathItem, Stroke};
     use objc2::rc::Retained;
 
@@ -294,6 +294,39 @@ mod tests {
             "{differing} of {} pixels differ from the CPU raster",
             64 * 64
         );
+    }
+
+    /// The canvas draws text through the same code as the CPU raster: halo
+    /// and glyphs along a path come out alike, up to anti-aliasing.
+    #[test]
+    fn metal_draws_curved_haloed_text_like_the_cpu_raster() {
+        let Some(gpu) = Offscreen::for_test("metal_draws_curved_haloed_text_like_the_cpu_raster")
+        else {
+            return;
+        };
+        let grey = Color::rgb(128, 128, 128);
+        let dl = samples::scene([samples::sea_on_arc([150.0, 150.0], 120.0)]);
+        let tex = gpu.texture(300, 180);
+        let t = gpu.target(&tex);
+        let mut renderer = unsafe { MetalRenderer::new(t.device, t.queue) }.unwrap();
+        unsafe { renderer.render(&t, &dl, Some(grey), ViewTransform::IDENTITY) }.unwrap();
+        let on_gpu = gpu.read_rgba(&tex);
+        let on_cpu = render_rgba(&dl, 300, 180, Some(grey)).unwrap();
+
+        let count = |buf: &[u8], keep: fn(u8) -> bool| {
+            buf.chunks_exact(4).filter(|p| keep(p[0])).count() as f32
+        };
+        for (what, keep) in [
+            ("glyph", (|v| v < 64) as fn(u8) -> bool),
+            ("halo", |v| v > 230),
+        ] {
+            let (g, c) = (count(&on_gpu, keep), count(&on_cpu, keep));
+            assert!(c > 300.0, "{c} {what} pixels on the CPU");
+            assert!(
+                (g - c).abs() <= 0.1 * c,
+                "{g} {what} pixels on the GPU, {c} on the CPU"
+            );
+        }
     }
 
     #[test]

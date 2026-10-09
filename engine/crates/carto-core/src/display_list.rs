@@ -290,13 +290,129 @@ impl Path {
     }
 }
 
+/// A run of text. Each field maps 1:1 onto SVG (`<text>`, or `<textPath>`
+/// when [`path`](Self::path) is set), so the vector writers can emit real,
+/// selectable text that matches the raster backends.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextItem {
+    /// UTF-8 text. A `\n` starts a new line below the previous one, at the
+    /// font's natural line spacing; each line is aligned on its own.
     pub text: String,
-    /// Baseline origin.
+    /// Without [`path`](Self::path): the point on the first line's baseline
+    /// where the text is anchored (SVG `x`, `y`); [`align`](Self::align) says
+    /// which end of the text sits there.
+    ///
+    /// With a path: `origin[0]` is the distance along the path to the anchor
+    /// (SVG `startOffset`, in output units) and `origin[1]` moves the baseline
+    /// off the path, perpendicular to it (SVG `dy`): positive values move it
+    /// toward the bottom of the glyphs.
     pub origin: [f32; 2],
+    /// Font size (the em) in output pixels/points. SVG `font-size`.
     pub size: f32,
+    /// Glyph fill. SVG `fill`.
     pub paint: Paint,
+    /// Typeface and OpenType settings.
+    pub font: FontSpec,
+    /// Extra advance after each character (grapheme cluster), in output
+    /// units; negative values tighten. SVG `letter-spacing`.
+    pub tracking: f32,
+    /// Outline drawn under the glyphs to lift them off the map.
+    pub halo: Option<Halo>,
+    /// Which end of the text sits at the anchor. SVG `text-anchor`.
+    pub align: TextAlign,
+    /// Baseline path for text on a path (SVG `<textPath>`). Glyphs follow it
+    /// from the anchor at `origin[0]`; a glyph whose midpoint falls before the
+    /// start or past the end of the path is not drawn, as in SVG. Moves
+    /// between subpaths add no length.
+    pub path: Option<Path>,
+}
+
+impl TextItem {
+    /// Straight text in the default font, anchored at its start, with no
+    /// tracking and no halo.
+    pub fn new(text: impl Into<String>, origin: [f32; 2], size: f32, color: Color) -> Self {
+        TextItem {
+            text: text.into(),
+            origin,
+            size,
+            paint: color.into(),
+            ..Default::default()
+        }
+    }
+}
+
+impl Default for TextItem {
+    fn default() -> Self {
+        TextItem {
+            text: String::new(),
+            origin: [0.0, 0.0],
+            size: 12.0,
+            paint: Color::BLACK.into(),
+            font: FontSpec::default(),
+            tracking: 0.0,
+            halo: None,
+            align: TextAlign::default(),
+            path: None,
+        }
+    }
+}
+
+/// Typeface selection. Any font installed on the system can be named,
+/// variable fonts included; characters the face lacks fall back to a system
+/// font that has them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FontSpec {
+    /// Family name as the system knows it ("Avenir Next", "Skia"). `None`, or
+    /// a family that is not installed, uses the system default. SVG
+    /// `font-family`.
+    pub family: Option<String>,
+    /// CSS weight, 1–1000: 400 regular, 700 bold; the nearest installed face
+    /// is used. SVG `font-weight`.
+    pub weight: u16,
+    /// Italic (or oblique) face. SVG `font-style: italic`.
+    pub italic: bool,
+    /// Variable-font axis positions as (four-letter tag, value), e.g.
+    /// `("wght", 650.0)`. Axes the face does not have are ignored. SVG
+    /// `font-variation-settings`.
+    pub variations: Vec<(String, f32)>,
+    /// OpenType features as (four-letter tag, value), e.g. `("smcp", 1)` for
+    /// small caps or `("liga", 0)` to turn ligatures off. Tags that are not
+    /// four ASCII characters are ignored. SVG `font-feature-settings`.
+    pub features: Vec<(String, u32)>,
+}
+
+impl Default for FontSpec {
+    fn default() -> Self {
+        FontSpec {
+            family: None,
+            weight: 400,
+            italic: false,
+            variations: Vec::new(),
+            features: Vec::new(),
+        }
+    }
+}
+
+/// An outline around the glyphs, drawn first so the fill sits on top. SVG: a
+/// `stroke` of `2 × width` with `stroke-linejoin="round"` and
+/// `paint-order="stroke"`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Halo {
+    pub color: Color,
+    /// How far the halo reaches beyond the glyph outlines, in output units.
+    /// Zero or less draws no halo.
+    pub width: f32,
+}
+
+/// Which end of the text sits at the anchor (SVG `text-anchor`). The ends are
+/// those of the laid-out line, left and right, also for right-to-left text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAlign {
+    #[default]
+    Start,
+    Center,
+    End,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -332,12 +448,24 @@ mod tests {
         }));
         let mut root = Group::default();
         root.push(Item::Group(inner));
-        root.push(Item::Text(TextItem {
-            text: "x".into(),
-            origin: [0.0, 0.0],
-            size: 12.0,
-            paint: Color::BLACK.into(),
-        }));
+        root.push(Item::Text(TextItem::new(
+            "x",
+            [0.0, 0.0],
+            12.0,
+            Color::BLACK,
+        )));
         assert_eq!(root.leaf_count(), 2);
+    }
+
+    #[test]
+    fn new_text_is_plain_and_anchored_at_its_start() {
+        let t = TextItem::new("Mediterranean Sea", [10.0, 20.0], 24.0, Color::WHITE);
+        assert_eq!(t.paint.color, Color::WHITE);
+        assert_eq!((t.origin, t.size), ([10.0, 20.0], 24.0));
+        assert_eq!(t.font, FontSpec::default());
+        assert_eq!((t.font.weight, t.font.italic), (400, false));
+        assert_eq!(t.tracking, 0.0);
+        assert_eq!(t.align, TextAlign::Start);
+        assert!(t.halo.is_none() && t.path.is_none());
     }
 }

@@ -1,0 +1,553 @@
+//! Text layout for [`TextItem`]s: shaping and glyph placement.
+//!
+//! Text is shaped with Skia's `textlayout` module (SkParagraph over HarfBuzz)
+//! against the system font manager, so any installed font works, variable
+//! fonts included, and characters a face lacks fall back to one that has
+//! them. The shaped glyphs are then placed either on a straight baseline or
+//! along the item's path, and returned as one [`TextBlob`] that the backend
+//! draws with any paint; the halo is that blob stroked before it is filled.
+
+use carto_core::display_list::{FontSpec, TextAlign, TextItem};
+use skia_safe::font_arguments::VariationPosition;
+use skia_safe::font_arguments::variation_position::Coordinate;
+use skia_safe::font_style::{Slant, Weight, Width};
+use skia_safe::textlayout::{
+    FontCollection, ParagraphBuilder, ParagraphStyle, TextAlign as SkTextAlign, TextStyle,
+};
+use skia_safe::{
+    ContourMeasure, ContourMeasureIter, Font, FontArguments, FontMgr, FontStyle, FourByteTag,
+    GlyphId, Path as SkPath, Point, RSXform, TextBlob, TextBlobBuilder, Vector,
+};
+
+use crate::raster::sk_path;
+
+thread_local! {
+    /// Font matching and shaping results are cached in the collection, so
+    /// one per thread serves every frame drawn on it (the canvas draws on the
+    /// main thread; exports and tests on their own).
+    static FONTS: FontCollection = {
+        let mut fonts = FontCollection::new();
+        fonts.set_default_font_manager(FontMgr::new(), None);
+        fonts
+    };
+}
+
+/// Glyphs in one font, positioned relative to the anchor: `x` along the
+/// baseline, `y` below it (zero on the first line).
+pub(crate) struct GlyphRun {
+    pub font: Font,
+    pub glyphs: Vec<GlyphId>,
+    pub positions: Vec<Point>,
+}
+
+/// The item laid out in output coordinates, or `None` when nothing would be
+/// drawn (empty text, a non-positive size, every glyph off its path).
+pub(crate) fn text_blob(t: &TextItem) -> Option<TextBlob> {
+    let runs = shape(t);
+    match &t.path {
+        None => straight_blob(&runs, t.origin),
+        Some(path) => path_blob(&on_path(&runs, &sk_path(path), t.origin)),
+    }
+}
+
+/// Shape `t` into glyph runs aligned on its anchor (see [`GlyphRun`]).
+pub(crate) fn shape(t: &TextItem) -> Vec<GlyphRun> {
+    if t.text.is_empty() || !(t.size.is_finite() && t.size > 0.0) {
+        return Vec::new();
+    }
+    let style = text_style(t);
+    let mut paragraph_style = ParagraphStyle::new();
+    paragraph_style
+        .set_text_style(&style)
+        .set_text_align(SkTextAlign::Left)
+        // Exact advances, not widths rounded for Flutter's line breaking.
+        .set_apply_rounding_hack(false)
+        // Tracking after each character, as SVG's `letter-spacing` does,
+        // rather than split around it.
+        .set_letter_spacing_by_css_spec(true);
+    let mut paragraph = FONTS.with(|fonts| {
+        let mut builder = ParagraphBuilder::new(&paragraph_style, fonts.clone());
+        builder.push_style(&style);
+        builder.add_text(&t.text);
+        builder.build()
+    });
+    // One line per hard break: never wrap.
+    paragraph.layout(f32::INFINITY);
+
+    let anchor = match t.align {
+        TextAlign::Start => 0.0,
+        TextAlign::Center => 0.5,
+        TextAlign::End => 1.0,
+    };
+    let shifts: Vec<f32> = paragraph
+        .get_line_metrics()
+        .iter()
+        .map(|line| -(line.left + line.width * anchor) as f32)
+        .collect();
+
+    let mut runs = Vec::new();
+    let mut first_baseline = None;
+    paragraph.visit(|line, info| {
+        let Some(info) = info else {
+            return; // end of a line
+        };
+        if info.count() == 0 {
+            return;
+        }
+        // Positions are relative to the run's origin, which sits on its
+        // line's baseline.
+        let origin = info.origin();
+        let baseline = *first_baseline.get_or_insert(origin.y);
+        let dx = origin.x + shifts.get(line).copied().unwrap_or(0.0);
+        let dy = origin.y - baseline;
+        runs.push(GlyphRun {
+            font: info.font().clone(),
+            glyphs: info.glyphs().to_vec(),
+            positions: info
+                .positions()
+                .iter()
+                .map(|p| Point::new(p.x + dx, p.y + dy))
+                .collect(),
+        });
+    });
+    runs
+}
+
+fn text_style(t: &TextItem) -> TextStyle {
+    let FontSpec {
+        family,
+        weight,
+        italic,
+        variations,
+        features,
+    } = &t.font;
+    let mut style = TextStyle::new();
+    style.set_font_size(t.size);
+    // Glyph positions are kept fractional, so text placed along a path or
+    // drawn under a zoom transform does not snap to whole pixels.
+    style.set_subpixel(true);
+    style.set_letter_spacing(if t.tracking.is_finite() {
+        t.tracking
+    } else {
+        0.0
+    });
+    style.set_font_style(FontStyle::new(
+        Weight::from(i32::from((*weight).clamp(1, 1000))),
+        Width::NORMAL,
+        if *italic {
+            Slant::Italic
+        } else {
+            Slant::Upright
+        },
+    ));
+    if let Some(family) = family {
+        style.set_font_families(&[family]);
+    }
+    for (tag, value) in features {
+        if four_byte_tag(tag).is_some() {
+            style.add_font_feature(tag, i32::try_from(*value).unwrap_or(i32::MAX));
+        }
+    }
+    let coordinates: Vec<Coordinate> = variations
+        .iter()
+        .filter(|(_, value)| value.is_finite())
+        .filter_map(|(tag, value)| {
+            Some(Coordinate {
+                axis: four_byte_tag(tag)?,
+                value: *value,
+            })
+        })
+        .collect();
+    if !coordinates.is_empty() {
+        let arguments = FontArguments::new().set_variation_design_position(VariationPosition {
+            coordinates: &coordinates,
+        });
+        style.set_font_arguments(&arguments);
+    }
+    style
+}
+
+/// An OpenType tag from four ASCII characters.
+fn four_byte_tag(tag: &str) -> Option<FourByteTag> {
+    match tag.as_bytes() {
+        &[a, b, c, d] if tag.is_ascii() => Some(FourByteTag::from((
+            char::from(a),
+            char::from(b),
+            char::from(c),
+            char::from(d),
+        ))),
+        _ => None,
+    }
+}
+
+fn straight_blob(runs: &[GlyphRun], origin: [f32; 2]) -> Option<TextBlob> {
+    let mut builder = TextBlobBuilder::new();
+    for run in runs.iter().filter(|r| !r.glyphs.is_empty()) {
+        let (glyphs, points) = builder.alloc_run_pos(&run.font, run.glyphs.len(), None);
+        glyphs.copy_from_slice(&run.glyphs);
+        for (point, p) in points.iter_mut().zip(&run.positions) {
+            *point = Point::new(p.x + origin[0], p.y + origin[1]);
+        }
+    }
+    builder.make()
+}
+
+/// Glyphs in one font, each with its own rotation and translation.
+pub(crate) struct PlacedRun {
+    pub font: Font,
+    pub glyphs: Vec<GlyphId>,
+    pub xforms: Vec<RSXform>,
+}
+
+/// Place shaped glyphs along `path`: the anchor at distance `origin[0]`, the
+/// baseline `origin[1]` off the path. Each glyph is centred on the point
+/// its advance midpoint reaches and rotated to the tangent there; glyphs
+/// whose midpoint is off the path are dropped.
+pub(crate) fn on_path(runs: &[GlyphRun], path: &SkPath, origin: [f32; 2]) -> Vec<PlacedRun> {
+    let mut contours = Vec::new();
+    let mut length = 0.0;
+    for contour in ContourMeasureIter::new(path, false, None) {
+        let start = length;
+        length += contour.length();
+        contours.push((start, contour));
+    }
+    let mut placed = Vec::new();
+    for run in runs {
+        let mut widths = vec![0.0; run.glyphs.len()];
+        run.font.get_widths(&run.glyphs, &mut widths);
+        let mut glyphs = Vec::new();
+        let mut xforms = Vec::new();
+        for ((&glyph, p), half) in run
+            .glyphs
+            .iter()
+            .zip(&run.positions)
+            .zip(widths.iter().map(|w| w / 2.0))
+        {
+            let Some((at, tangent)) = pos_tan(&contours, origin[0] + p.x + half) else {
+                continue;
+            };
+            // Glyph space: x along the tangent, y (down) along its normal
+            // (-tangent.y, tangent.x), which is where y points when the
+            // path runs left to right.
+            let y = p.y + origin[1];
+            glyphs.push(glyph);
+            xforms.push(RSXform::new(
+                tangent.x,
+                tangent.y,
+                (
+                    at.x - half * tangent.x - y * tangent.y,
+                    at.y - half * tangent.y + y * tangent.x,
+                ),
+            ));
+        }
+        if !glyphs.is_empty() {
+            placed.push(PlacedRun {
+                font: run.font.clone(),
+                glyphs,
+                xforms,
+            });
+        }
+    }
+    placed
+}
+
+/// The point and unit tangent at `distance` along the joined contours.
+fn pos_tan(contours: &[(f32, ContourMeasure)], distance: f32) -> Option<(Point, Vector)> {
+    // Before the start, or NaN.
+    if distance.is_nan() || distance < 0.0 {
+        return None;
+    }
+    contours
+        .iter()
+        .find(|(start, contour)| distance - start <= contour.length())
+        .and_then(|(start, contour)| contour.pos_tan(distance - start))
+}
+
+fn path_blob(runs: &[PlacedRun]) -> Option<TextBlob> {
+    let mut builder = TextBlobBuilder::new();
+    for run in runs {
+        let (glyphs, xforms) = builder.alloc_run_rsxform(&run.font, run.glyphs.len());
+        glyphs.copy_from_slice(&run.glyphs);
+        xforms.copy_from_slice(&run.xforms);
+    }
+    builder.make()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use carto_core::display_list::Path;
+    use carto_core::style::Color;
+
+    const SEA: &str = "Mediterranean Sea";
+
+    fn item(text: &str) -> TextItem {
+        TextItem::new(text, [0.0, 0.0], 24.0, Color::BLACK)
+    }
+
+    fn xs(runs: &[GlyphRun]) -> Vec<f32> {
+        runs.iter()
+            .flat_map(|r| r.positions.iter().map(|p| p.x))
+            .collect()
+    }
+
+    fn glyph_count(runs: &[GlyphRun]) -> usize {
+        runs.iter().map(|r| r.glyphs.len()).sum()
+    }
+
+    /// Advance of the whole (single-line) text.
+    fn advance(t: &TextItem) -> f32 {
+        let end = TextItem {
+            align: TextAlign::End,
+            ..t.clone()
+        };
+        -xs(&shape(&end))[0]
+    }
+
+    #[test]
+    fn shapes_one_glyph_per_letter_on_the_baseline() {
+        let runs = shape(&item(SEA));
+        assert_eq!(glyph_count(&runs), SEA.chars().count());
+        let xs = xs(&runs);
+        assert!(xs[0].abs() < 1e-3, "starts at the anchor, got {}", xs[0]);
+        assert!(xs.windows(2).all(|w| w[1] > w[0]), "advances left to right");
+        assert!(
+            runs.iter().flat_map(|r| &r.positions).all(|p| p.y == 0.0),
+            "on the baseline"
+        );
+    }
+
+    #[test]
+    fn nothing_to_shape_is_not_an_error() {
+        assert!(shape(&item("")).is_empty());
+        assert!(text_blob(&item("")).is_none());
+        let no_size = TextItem {
+            size: f32::NAN,
+            ..item(SEA)
+        };
+        assert!(shape(&no_size).is_empty());
+    }
+
+    #[test]
+    fn an_unknown_family_falls_back_to_the_default() {
+        let mut t = item(SEA);
+        t.font.family = Some("No Such Font Family 4c1d".into());
+        assert_eq!(glyph_count(&shape(&t)), SEA.chars().count());
+        assert!(text_blob(&t).is_some());
+    }
+
+    #[test]
+    fn a_named_family_is_used() {
+        let mut t = item(SEA);
+        t.font.family = Some("Georgia".into());
+        let runs = shape(&t);
+        let family = runs[0].font.typeface().family_name();
+        if family != "Georgia" {
+            eprintln!("skipped: Georgia is not installed (got {family})");
+            return;
+        }
+        assert_ne!(
+            advance(&t),
+            advance(&item(SEA)),
+            "Georgia measures differently from the default"
+        );
+    }
+
+    #[test]
+    fn alignment_moves_the_text_onto_the_anchor() {
+        let start = item(SEA);
+        let width = advance(&start);
+        assert!(width > 100.0, "17 letters at 24 px, got {width}");
+        for (align, expected) in [
+            (TextAlign::Start, 0.0),
+            (TextAlign::Center, -width / 2.0),
+            (TextAlign::End, -width),
+        ] {
+            let t = TextItem {
+                align,
+                ..start.clone()
+            };
+            let first = xs(&shape(&t))[0];
+            assert!(
+                (first - expected).abs() < 1e-2,
+                "{align:?}: first glyph at {first}, expected {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn tracking_adds_space_after_each_character() {
+        let plain = item(SEA);
+        let tracked = TextItem {
+            tracking: 3.0,
+            ..plain.clone()
+        };
+        let (a, b) = (xs(&shape(&plain)), xs(&shape(&tracked)));
+        for (i, (a, b)) in a.iter().zip(&b).enumerate() {
+            let expected = a + 3.0 * i as f32;
+            assert!(
+                (b - expected).abs() < 1e-2,
+                "glyph {i} at {b}, expected {expected}"
+            );
+        }
+        let n = SEA.chars().count() as f32;
+        let grown = advance(&tracked) - advance(&plain);
+        assert!(
+            (grown - 3.0 * n).abs() < 1e-2,
+            "the advance grows by 3 px per character, got {grown}"
+        );
+    }
+
+    #[test]
+    fn opentype_features_reach_the_shaper() {
+        // Ligatures are on by default: "fi" is one glyph in a font with an
+        // fi ligature and two with `liga` off.
+        for family in ["Hoefler Text", "Baskerville", "Times New Roman", "Georgia"] {
+            let mut t = item("fifi");
+            t.font.family = Some(family.into());
+            let ligated = shape(&t);
+            if ligated[0].font.typeface().family_name() != family || glyph_count(&ligated) == 4 {
+                continue;
+            }
+            t.font.features = vec![("liga".into(), 0)];
+            assert_eq!(glyph_count(&shape(&t)), 4, "{family} with liga off");
+            // A malformed tag is ignored rather than passed on.
+            t.font.features = vec![("li".into(), 0)];
+            assert_eq!(glyph_count(&shape(&t)), glyph_count(&ligated));
+            return;
+        }
+        eprintln!("skipped: no installed font with an fi ligature");
+    }
+
+    #[test]
+    fn variation_axes_reach_the_typeface() {
+        let mut t = item(SEA);
+        t.font.family = Some("Skia".into());
+        let Some(axis) = FontMgr::new()
+            .match_family_style("Skia", FontStyle::normal())
+            .and_then(|tf| tf.variation_design_parameters())
+            .and_then(|axes| axes.into_iter().find(|a| a.tag == Coordinate::wght))
+        else {
+            eprintln!("skipped: no Skia variable font with a wght axis");
+            return;
+        };
+        t.font.variations = vec![("wght".into(), axis.max)];
+        let runs = shape(&t);
+        let position = runs[0]
+            .font
+            .typeface()
+            .variation_design_position()
+            .unwrap_or_default();
+        let wght = position.iter().find(|c| c.axis == Coordinate::wght);
+        // The face stores axis values as 16.16 fixed point.
+        assert!(
+            wght.is_some_and(|c| (c.value - axis.max).abs() < 1e-3),
+            "wght {wght:?}, expected {}",
+            axis.max
+        );
+    }
+
+    #[test]
+    fn line_breaks_stack_lines_each_aligned_on_the_anchor() {
+        let t = TextItem {
+            align: TextAlign::Center,
+            ..item("Mediterranean\nSea")
+        };
+        let runs = shape(&t);
+        let lines: Vec<(f32, f32, f32)> = runs
+            .iter()
+            .map(|r| {
+                let first = r.positions[0];
+                (first.y, first.x, r.positions.last().unwrap().x)
+            })
+            .collect();
+        assert!(lines.len() >= 2, "two lines, got {lines:?}");
+        assert_eq!(lines[0].0, 0.0, "the first line is on the baseline");
+        let last = lines[lines.len() - 1];
+        assert!(last.0 > 20.0, "the second line is below, got {last:?}");
+        assert!(lines[0].1 < last.1, "the shorter line starts further right");
+    }
+
+    fn horizontal(x0: f32, x1: f32, y: f32) -> SkPath {
+        sk_path(&Path::polyline(&[[x0, y], [x1, y]]))
+    }
+
+    #[test]
+    fn on_a_straight_path_glyphs_land_where_straight_text_would() {
+        let runs = shape(&item(SEA));
+        let placed = on_path(&runs, &horizontal(10.0, 1000.0, 50.0), [5.0, 0.0]);
+        let xforms: Vec<RSXform> = placed.iter().flat_map(|r| r.xforms.clone()).collect();
+        assert_eq!(xforms.len(), SEA.chars().count());
+        for (x, straight) in xforms.iter().zip(xs(&runs)) {
+            assert!(
+                (x.scos - 1.0).abs() < 1e-5 && x.ssin.abs() < 1e-5,
+                "unrotated"
+            );
+            assert!((x.tx - (15.0 + straight)).abs() < 1e-3, "x {x:?}");
+            assert!((x.ty - 50.0).abs() < 1e-3, "on the path, {x:?}");
+        }
+    }
+
+    #[test]
+    fn the_perpendicular_offset_follows_the_normal() {
+        // A path running downwards: the glyphs' "down" is the normal
+        // (-tangent.y, tangent.x) = (-1, 0), so a positive offset moves
+        // the baseline left.
+        let path = sk_path(&Path::polyline(&[[100.0, 0.0], [100.0, 1000.0]]));
+        let placed = on_path(&shape(&item("I")), &path, [0.0, 6.0]);
+        let x = placed[0].xforms[0];
+        assert!(x.scos.abs() < 1e-5 && (x.ssin - 1.0).abs() < 1e-5, "{x:?}");
+        assert!((x.tx - 94.0).abs() < 1e-3, "{x:?}");
+    }
+
+    #[test]
+    fn glyphs_off_either_end_of_the_path_are_dropped() {
+        let n = SEA.chars().count();
+        let placed = |t: &TextItem, path: &SkPath| -> Vec<RSXform> {
+            on_path(&shape(t), path, [0.0, 0.0])
+                .iter()
+                .flat_map(|r| r.xforms.clone())
+                .collect()
+        };
+        let past_end = placed(&item(SEA), &horizontal(0.0, 40.0, 50.0));
+        assert!(
+            !past_end.is_empty() && past_end.len() < n,
+            "{} glyphs fit in 40 px",
+            past_end.len()
+        );
+        assert!(past_end.iter().all(|x| x.tx < 40.0), "{past_end:?}");
+
+        // Centred on the start of a long path: the first half has nowhere
+        // to go.
+        let centred = TextItem {
+            align: TextAlign::Center,
+            ..item(SEA)
+        };
+        let before_start = placed(&centred, &horizontal(0.0, 1000.0, 50.0));
+        assert!(
+            !before_start.is_empty() && before_start.len() < n,
+            "{} glyphs after the start",
+            before_start.len()
+        );
+        assert!(
+            before_start.iter().all(|x| x.tx > -24.0),
+            "{before_start:?}"
+        );
+
+        assert!(placed(&item(SEA), &SkPath::new()).is_empty(), "no path");
+    }
+
+    #[test]
+    fn subpaths_join_end_to_end() {
+        let mut path = Path::polyline(&[[0.0, 10.0], [20.0, 10.0]]);
+        path.add_polyline(&[[0.0, 100.0], [1000.0, 100.0]]);
+        let placed = on_path(&shape(&item(SEA)), &sk_path(&path), [0.0, 0.0]);
+        let xforms: Vec<RSXform> = placed.iter().flat_map(|r| r.xforms.clone()).collect();
+        assert_eq!(xforms.len(), SEA.chars().count(), "nothing falls off");
+        assert!((xforms[0].ty - 10.0).abs() < 1e-3, "starts on the first");
+        assert!(
+            (xforms.last().unwrap().ty - 100.0).abs() < 1e-3,
+            "continues on the second"
+        );
+    }
+}
