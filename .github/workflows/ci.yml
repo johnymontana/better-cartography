@@ -50,6 +50,10 @@ jobs:
       - name: Clippy
         working-directory: engine
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # Before the tests: tests that need the fixtures (the Natural Earth POP_EST ramp of
+      # #8) print `skipped` and pass without them.
+      - name: Fetch Natural Earth fixtures
+        run: testdata/fetch.sh
       - name: Test
         working-directory: engine
         run: cargo test --workspace
@@ -62,8 +66,6 @@ jobs:
           name: golden-diffs
           path: engine/target/golden-diffs
           if-no-files-found: ignore
-      - name: Fetch Natural Earth fixtures
-        run: testdata/fetch.sh
       # `--workspace --bin carto` resolves dependency features exactly like `cargo test
       # --workspace`, so only the binary links here. `-p carto-cli` resolves features for
       # the CLI alone, rebuilds DuckDB, Skia and GDAL bindings, and rust-cache never saves
@@ -80,11 +82,30 @@ jobs:
           done
           "$carto" layers "$pkg"
           "$carto" render "$pkg" -o "$RUNNER_TEMP/demo.png" --width 1600 --height 1000
+      # The acceptance case of #8 through the CLI: a data-driven fill evaluated by DuckDB.
+      # Style SQL that DuckDB rejects still renders, with a warning on stderr, so fail on
+      # any warning.
+      - name: CLI smoke render, SQL style
+        working-directory: engine
+        run: |
+          carto=target/debug/carto
+          pkg="$RUNNER_TEMP/demo.bcarto"
+          countries=$("$carto" layers "$pkg" | awk '$2 == "ne_110m_admin_0_countries" { print $NF }')
+          "$carto" style set "$pkg" "$countries" --json - <<'EOF'
+          {"rules": [{"name": "population", "symbol": {"layers": [
+            {"type": "fill", "color": {"sql": "color_ramp('viridis', POP_EST / 1.4e9)"}},
+            {"type": "stroke", "color": "#ffffff", "width": 0.4}]}}]}
+          EOF
+          "$carto" render "$pkg" -o "$RUNNER_TEMP/ramp.png" --width 1600 --height 1000 2> "$RUNNER_TEMP/ramp.err"
+          cat "$RUNNER_TEMP/ramp.err"
+          if grep -q '^warning:' "$RUNNER_TEMP/ramp.err"; then exit 1; fi
       - name: Upload demo.png
         uses: actions/upload-artifact@v4
         with:
           name: demo-png
-          path: ${{ runner.temp }}/demo.png
+          path: |
+            ${{ runner.temp }}/demo.png
+            ${{ runner.temp }}/ramp.png
           if-no-files-found: error
 
   app:
