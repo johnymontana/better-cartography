@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use carto_data::Database;
 use carto_session::Session;
-use carto_session::{Color, SimpleStyle};
+use carto_session::{Bbox, Color, SimpleStyle};
 use clap::{ArgGroup, Parser, Subcommand};
 
 #[derive(Parser)]
@@ -56,6 +56,12 @@ enum Command {
         /// raster. Needs a Metal device.
         #[arg(long)]
         gpu: bool,
+        /// Render this extent instead of the package's view, in map CRS
+        /// units: minx,miny,maxx,maxy (e.g. --extent=-2e6,4e6,3e6,7e6 in Web
+        /// Mercator). It is widened to the image's aspect ratio; the package
+        /// is not changed.
+        #[arg(long, value_parser = parse_extent, allow_hyphen_values = true)]
+        extent: Option<Bbox>,
     },
     /// Describe a raster or vector file through GDAL.
     Info { file: PathBuf },
@@ -126,6 +132,28 @@ fn parse_color(s: &str) -> Result<Color, String> {
     Color::from_hex(&hex).map_err(|e| e.to_string())
 }
 
+/// `minx,miny,maxx,maxy`: four finite numbers, each maximum above its minimum.
+fn parse_extent(s: &str) -> Result<Bbox, String> {
+    let numbers = s
+        .split(',')
+        .map(|v| v.trim().parse::<f64>())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("expected minx,miny,maxx,maxy: {e}"))?;
+    let [min_x, min_y, max_x, max_y] = numbers[..] else {
+        return Err(format!(
+            "expected four numbers, minx,miny,maxx,maxy, got {}",
+            numbers.len()
+        ));
+    };
+    if numbers.iter().any(|v| !v.is_finite()) {
+        return Err("the extent must be finite".into());
+    }
+    if min_x >= max_x || min_y >= max_y {
+        return Err("each maximum must be larger than its minimum".into());
+    }
+    Ok(Bbox::new(min_x, min_y, max_x, max_y))
+}
+
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -184,8 +212,13 @@ fn main() -> Result<()> {
             width,
             height,
             gpu,
+            extent,
         } => {
             let mut s = Session::open_package(&package).context("opening package")?;
+            if let Some(extent) = extent {
+                // Only this render's view: the package is not saved.
+                s.set_view_extent(extent).context("setting the extent")?;
+            }
             let png = if gpu {
                 s.render_png_gpu(width, height)
                     .context("rendering with the GPU")?
@@ -300,4 +333,46 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extents_parse_from_four_numbers() {
+        assert_eq!(
+            parse_extent("-2e6, 4e6,3e6,7000000.5"),
+            Ok(Bbox::new(-2e6, 4e6, 3e6, 7_000_000.5))
+        );
+        for bad in [
+            "1,2,3",
+            "1,2,3,4,5",
+            "0,0,x,1",
+            "1,0,0,1",
+            "0,1,1,1",
+            "0,0,inf,1",
+            "",
+        ] {
+            assert!(parse_extent(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn render_takes_a_negative_extent_without_an_equals_sign() {
+        let cli = Cli::try_parse_from([
+            "carto",
+            "render",
+            "map.bcarto",
+            "--out",
+            "map.png",
+            "--extent",
+            "-180,-85,180,85",
+        ])
+        .unwrap();
+        let Command::Render { extent, .. } = cli.command else {
+            panic!("not a render command");
+        };
+        assert_eq!(extent, Some(Bbox::new(-180.0, -85.0, 180.0, 85.0)));
+    }
 }
