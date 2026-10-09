@@ -204,10 +204,12 @@ fn build_layer(
                 let (rows, slots) = query_rule(db, &layer.name, rule, &source, &params, warnings)?;
                 let mut template = SymbolTemplate::new(&rule.symbol, &slots);
                 for row in &rows {
-                    // Features that do not survive projection (e.g. the poles
-                    // in Web Mercator) come back with non-finite coordinates;
-                    // skip them rather than failing the whole layer. M1 clips
-                    // in geographic space before projecting.
+                    // Features that do not survive projection come back with
+                    // non-finite coordinates; skip them rather than failing
+                    // the whole layer. Geographic layers are clipped to the
+                    // map projection's domain first (#12), so this is for
+                    // projections without a known domain and projected
+                    // layers.
                     let geom: Option<Geometry<f64>> =
                         serde_json::from_str::<geojson::Geometry>(&row.geojson)
                             .ok()

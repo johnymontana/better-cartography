@@ -69,3 +69,12 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   ungroup, rename inline (or double-click), lock and set opacity and blend mode, and a layer
   inspector with an opacity slider, blend picker, lock and scale range. A layer's scale range
   hides the whole layer; a rule's (#9) selects rules within it.
+- Projection-domain clipping (#12): geographic layers are clipped to each map projection's
+  domain, read from the PROJ string GDAL's OSR exports for the CRS (`carto_data::domain`),
+  before `ST_Transform`, instead of to ±85.05° for Web Mercator only. Cylindrical,
+  pseudo-cylindrical and conic projections are split at `lon_0 ± 180°` (and Goode's
+  interruptions), with latitude limits where a pole is at infinity; azimuthal, transverse
+  and oblique projections are clipped to a spherical cap around their centre. Features
+  outside the domain are dropped from renders and extents. Golden images of Natural Earth
+  in Web Mercator, Equal Earth, LAEA Europe, north polar stereographic and Robinson
+  (centred on Greenwich and on 150° E).

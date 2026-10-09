@@ -1,0 +1,1082 @@
+//! Projection domains (#12, PLAN §3.2 and §8): the part of the globe a map
+//! projection can show, so that geographic data is clipped to it, and split
+//! where the projection cuts the globe open, before `ST_Transform`. Without
+//! this, Antarctica in Web Mercator reaches infinity, polygons that straddle
+//! a projection's edge streak across the map, and points near an azimuthal
+//! projection's antipode come back as non-finite coordinates.
+//!
+//! The domain follows from the CRS's projection method and parameters, read
+//! from the PROJ string GDAL's OSR exports for it:
+//!
+//! - Cylindrical, pseudo-cylindrical and conic projections (Mercator, Equal
+//!   Earth, Robinson, Albers, …) show the world on one sheet, cut open along
+//!   the meridian opposite their central meridian (`lon_0 ± 180°`), with a
+//!   latitude limit where a pole is at infinity (±85.0511° for Mercator, 30°
+//!   short of a Lambert conformal conic's far pole) and, for interrupted
+//!   projections (Goode's homolosine), more cuts in one hemisphere. Where a
+//!   conic draws a pole as an arc, the sheet stops a hair short of it, so
+//!   that a polygon's edge along the pole (Antarctica's) follows the arc
+//!   rather than a straight line across the map.
+//! - Azimuthal projections show a spherical cap around their centre
+//!   (`lat_0`, `lon_0`): the visible hemisphere for the orthographic, 60°
+//!   for the gnomonic and 142° for the stereographic (d3-geo's choices:
+//!   beyond them the scale runs away to infinity), and all but 10° around
+//!   the antipode, which they spread over the map's rim, for the equal-area
+//!   and equidistant ones. Transverse and oblique Mercator projections (UTM,
+//!   the Swiss oblique Mercator) are clipped like them, to the cap that
+//!   stays 10° from their two points at infinity.
+//!
+//! Other methods are not clipped. The CRS's area of use (EPSG's, from
+//! PROJ) never limits the domain, so Europe's equal-area projection
+//! (EPSG:3035) still shows the whole globe but the antipode: it only stands
+//! in for a centre the PROJ string leaves out.
+//!
+//! Clipping removes the region outside the domain with one `ST_Difference`,
+//! which keeps the geometry's dimension (polygons stay polygons, lines
+//! lines) and leaves an empty geometry for a feature wholly outside, which
+//! the queries then drop. A feature whose bounding box is safely inside
+//! skips it. The removed region's edges are densified so that clipped edges,
+//! once projected, follow the edge of the map. Data may use longitudes from
+//! −360° to 360° (0..360, or crossing ±180°).
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use carto_core::Bbox;
+
+use crate::vector::spatial_ref_without_io;
+
+/// A longitude and latitude, in degrees.
+type LonLat = (f64, f64);
+
+/// Half the width of the slit cut along a cut meridian, in degrees (about a
+/// centimetre). It keeps the two sides separate rings after the cut, and
+/// PROJ, which only wraps a longitude more than 1e-12 rad past ±180° from
+/// the central meridian, then puts each side on its own edge of the map. It
+/// is far above GEOS's snapping tolerance for the excluded region's extent
+/// (about 1e-12 of it), so a fallback to snap-rounding cannot close it.
+const GAP: f64 = 1e-7;
+
+/// Data longitudes handled, −LON_LIMIT..LON_LIMIT: −360..360 and a margin.
+const LON_LIMIT: f64 = 361.0;
+
+/// The latitude the excluded region reaches past the poles, so none of its
+/// edges runs along a pole, where polygons such as Antarctica have edges.
+const BEYOND_POLE: f64 = 91.0;
+
+/// The "everything" rectangle that the domain is cut out of, larger than
+/// every piece of the domain.
+const SHELL: Bbox = Bbox {
+    min_x: -800.0,
+    min_y: -92.0,
+    max_x: 800.0,
+    max_y: 92.0,
+};
+
+/// Latitude limit of the Mercator projections: Web Mercator's square.
+const MERCATOR_LAT: f64 = 85.0511;
+
+/// How far from a point at infinity (or, for the equal-area and equidistant
+/// azimuthals, the antipode, which they spread over the map's rim) a domain
+/// stops, in degrees: the scale there is already enormous.
+const SINGULAR_MARGIN: f64 = 10.0;
+
+/// The orthographic projection's cap: the visible hemisphere, a degree
+/// short of the horizon.
+const ORTHOGRAPHIC_RADIUS: f64 = 89.0;
+
+/// The gnomonic projection's cap, d3-geo's: the scale is 4× the centre's.
+const GNOMONIC_RADIUS: f64 = 60.0;
+
+/// The stereographic projection's cap, d3-geo's: the scale is 9× the
+/// centre's (263× at 170°), so a world layer in a polar stereographic CRS
+/// does not zoom out to a ring of Antarctica around a dot of Arctic.
+const STEREOGRAPHIC_RADIUS: f64 = 142.0;
+
+/// How far short of a pole a conic that draws it as an arc stops, in
+/// degrees: an edge there, unlike an edge along the pole, is densified.
+const POLE_MARGIN: f64 = 1e-6;
+
+/// How far short of its far pole, which is at infinity, a Lambert conformal
+/// conic stops, in degrees: the scale there grows fast (about 6× the
+/// equator's at 60° S on a cone for Canada, 50× at 80° S).
+const CONFORMAL_CONIC_MARGIN: f64 = 30.0;
+
+/// Vertices on a cap's boundary circle (one every 5° of azimuth).
+const CAP_VERTICES: usize = 72;
+
+/// Longitude step of a cap boundary that circles a pole, in degrees.
+const CURVE_STEP: f64 = 5.0;
+
+/// Latitude step of a clipped meridian edge, in degrees.
+const MERIDIAN_STEP: f64 = 2.0;
+
+/// Longitude step of a clipped parallel edge (a conic's latitude limit).
+const PARALLEL_STEP: f64 = 5.0;
+
+/// Where a map projection can show the globe; see the [module docs](self).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ProjectionDomain {
+    /// The PROJ method, e.g. `laea`.
+    method: String,
+    shape: Shape,
+    /// The region outside the domain, as WKT in longitude and latitude.
+    excluded_wkt: String,
+    /// When a geometry needs no clipping, by its bounding box; `None` when
+    /// every geometry is clipped.
+    safe: Option<SafeTest>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Shape {
+    /// The world on one sheet, cut along the meridian `lon_0 + 180°`.
+    Sheet {
+        /// Central meridian, in −180..180.
+        lon_0: f64,
+        /// The latitudes shown, south to north: −90..90 unless a pole is at
+        /// infinity.
+        lat_range: (f64, f64),
+        /// An interrupted projection's further cuts, each along a half
+        /// meridian from the equator to a pole: (longitude east of
+        /// `lon_0`, whether the cut is in the northern hemisphere).
+        interruptions: Vec<(f64, bool)>,
+        /// Whether meridians and parallels are straight lines, so clipped
+        /// edges need no densifying.
+        cylindrical: bool,
+    },
+    /// A spherical cap: the points within `radius` degrees of `center`.
+    Cap { center: LonLat, radius: f64 },
+}
+
+/// When a geometry needs no clipping: its bounding box lies within one of
+/// the longitude ranges (when there are any) and within the latitude range
+/// (when there is one), and overlaps none of the `disjoint_from` boxes.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct SafeTest {
+    lon_ranges: Vec<(f64, f64)>,
+    lat_range: Option<(f64, f64)>,
+    disjoint_from: Vec<Bbox>,
+}
+
+/// A polygon: a closed exterior ring and closed holes.
+#[derive(Debug, Clone, PartialEq)]
+struct Polygon {
+    exterior: Vec<LonLat>,
+    holes: Vec<Vec<LonLat>>,
+}
+
+impl Polygon {
+    fn bbox(&self) -> Bbox {
+        let mut b = Bbox::new(
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for &(x, y) in &self.exterior {
+            b.min_x = b.min_x.min(x);
+            b.min_y = b.min_y.min(y);
+            b.max_x = b.max_x.max(x);
+            b.max_y = b.max_y.max(y);
+        }
+        b
+    }
+}
+
+impl ProjectionDomain {
+    /// The domain of `crs` (anything [`validate_crs`](crate::validate_crs)
+    /// accepts), or `None` for a geographic CRS, a method without a known
+    /// domain, or a CRS GDAL cannot read. Domains are cached by definition,
+    /// since every render compiles one query per layer.
+    pub(crate) fn for_crs(crs: &str) -> Option<Arc<ProjectionDomain>> {
+        type Cache = Mutex<HashMap<String, Option<Arc<ProjectionDomain>>>>;
+        static CACHE: OnceLock<Cache> = OnceLock::new();
+        const MAX_ENTRIES: usize = 64;
+        let cache = CACHE.get_or_init(Cache::default);
+        let lock = || {
+            cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        };
+        if let Some(domain) = lock().get(crs) {
+            return domain.clone();
+        }
+        let domain = Self::from_definition(crs).map(Arc::new);
+        match &domain {
+            Some(d) => {
+                tracing::debug!(crs, method = %d.method, shape = ?d.shape, "projection domain")
+            }
+            None => tracing::debug!(crs, "no projection domain: geometry is not clipped"),
+        }
+        let mut cache = lock();
+        if cache.len() >= MAX_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(crs.to_string(), domain.clone());
+        domain
+    }
+
+    fn from_definition(crs: &str) -> Option<ProjectionDomain> {
+        let srs = spatial_ref_without_io(crs)?;
+        if !srs.is_projected() {
+            return None;
+        }
+        let proj4 = srs.to_proj4().ok()?;
+        let area_centre = srs.area_of_use().map(|a| {
+            // An area whose west bound is east of its east bound crosses
+            // ±180°.
+            let (west, east) = (a.west_lon_degree, a.east_lon_degree);
+            let width = if east >= west {
+                east - west
+            } else {
+                east - west + 360.0
+            };
+            (
+                normalize_lon(west + width / 2.0),
+                (a.south_lat_degree + a.north_lat_degree) / 2.0,
+            )
+        });
+        Self::from_proj4(&proj4, area_centre)
+    }
+
+    /// The domain of the projection a PROJ string describes. `area_centre`,
+    /// the centre of the CRS's area of use, stands in for `lon_0` or `lat_0`
+    /// when the string leaves them out.
+    fn from_proj4(proj4: &str, area_centre: Option<LonLat>) -> Option<ProjectionDomain> {
+        let params = ProjParams::parse(proj4);
+        let method = params.text("proj")?;
+        let prime_meridian = match params.text("pm") {
+            None => 0.0,
+            Some(pm) => prime_meridian(pm)?,
+        };
+        let utm_meridian = params
+            .number("zone")
+            .filter(|_| method == "utm")
+            .map(|zone| zone * 6.0 - 183.0);
+        let lon_0 = params
+            .number("lon_0")
+            .or(utm_meridian)
+            .or(area_centre.map(|c| c.0))
+            .unwrap_or(0.0);
+        let lon_0 = normalize_lon(lon_0 + prime_meridian);
+        let lat_0 = params
+            .number("lat_0")
+            .or(area_centre.map(|c| c.1))
+            .unwrap_or(0.0);
+        let centre = (lon_0, lat_0);
+        let interrupted = |interruptions: Vec<(f64, bool)>| Shape::Sheet {
+            lon_0,
+            lat_range: (-90.0, 90.0),
+            interruptions,
+            cylindrical: false,
+        };
+        let sheet = |lat_range: (f64, f64), cylindrical: bool| Shape::Sheet {
+            lon_0,
+            lat_range,
+            interruptions: Vec::new(),
+            cylindrical,
+        };
+        let cap = |center: LonLat, radius: f64| Shape::Cap { center, radius };
+        let shape = match method {
+            "merc" | "webmerc" | "tobmerc" => sheet((-MERCATOR_LAT, MERCATOR_LAT), true),
+            m if CYLINDRICAL.contains(&m) => sheet((-90.0, 90.0), true),
+            m if SHEETS.contains(&m) => sheet((-90.0, 90.0), false),
+            // Albers and the equidistant conic draw both poles as arcs.
+            "aea" | "eqdc" | "leac" => sheet((POLE_MARGIN - 90.0, 90.0 - POLE_MARGIN), false),
+            "lcc" => {
+                // The cone's apex is over one pole; the other is at infinity.
+                let lat_1 = params.number("lat_1").unwrap_or(lat_0);
+                let lat_2 = params.number("lat_2").unwrap_or(lat_1);
+                let limit = 90.0 - CONFORMAL_CONIC_MARGIN;
+                let lat_range = match (lat_1 + lat_2).partial_cmp(&0.0)? {
+                    std::cmp::Ordering::Greater => (-limit, 90.0),
+                    std::cmp::Ordering::Less => (-90.0, limit),
+                    // Both standard parallels mirror the equator: Mercator.
+                    std::cmp::Ordering::Equal => (-MERCATOR_LAT, MERCATOR_LAT),
+                };
+                sheet(lat_range, false)
+            }
+            "igh" | "imoll" => interrupted(vec![
+                (-40.0, true),
+                (-100.0, false),
+                (-20.0, false),
+                (80.0, false),
+            ]),
+            "igh_o" | "imoll_o" => interrupted(vec![
+                (-90.0, true),
+                (60.0, true),
+                (-60.0, false),
+                (90.0, false),
+            ]),
+            "laea" | "aeqd" => cap(centre, 180.0 - SINGULAR_MARGIN),
+            "stere" | "sterea" => cap(centre, STEREOGRAPHIC_RADIUS),
+            "ups" => {
+                let pole = if params.flag("south") { -90.0 } else { 90.0 };
+                cap((0.0, pole), STEREOGRAPHIC_RADIUS)
+            }
+            "ortho" => cap(centre, ORTHOGRAPHIC_RADIUS),
+            "gnom" => cap(centre, GNOMONIC_RADIUS),
+            "tmerc" | "etmerc" | "utm" | "somerc" => cap(centre, 90.0 - SINGULAR_MARGIN),
+            "nsper" | "geos" => {
+                // A view from `h` metres up: the cap within the horizon.
+                let h = params.number("h").filter(|h| *h > 0.0)?;
+                let a = params
+                    .number("a")
+                    .or(params.number("R"))
+                    .unwrap_or(6_378_137.0);
+                let center = if method == "geos" {
+                    (lon_0, 0.0)
+                } else {
+                    centre
+                };
+                cap(center, (a / (a + h)).acos().to_degrees() - 0.5)
+            }
+            _ => return None,
+        };
+        Some(ProjectionDomain::new(method, shape))
+    }
+
+    fn new(method: &str, shape: Shape) -> ProjectionDomain {
+        let (excluded, safe) = match &shape {
+            Shape::Sheet {
+                lon_0,
+                lat_range,
+                interruptions,
+                cylindrical,
+            } => sheet_clip(*lon_0, *lat_range, interruptions, !cylindrical),
+            Shape::Cap { center, radius } => cap_clip(*center, *radius),
+        };
+        ProjectionDomain {
+            method: method.to_string(),
+            shape,
+            excluded_wkt: wkt(&excluded),
+            safe,
+        }
+    }
+
+    /// SQL for `geom_sql`, a geometry in longitude and latitude, clipped to
+    /// the domain: the geometry itself when its bounding box is safely
+    /// inside, else the geometry minus the region outside, which is empty
+    /// when nothing of it is inside. The difference keeps only the parts of
+    /// the highest dimension: GEOS's overlay of an invalid polygon (Natural
+    /// Earth's United States, Sudan) can add a stray line.
+    pub(crate) fn clip_sql(&self, geom_sql: &str) -> String {
+        let difference = format!(
+            "ST_CollectionExtract(ST_Difference({geom_sql}, ST_GeomFromText('{}')))",
+            self.excluded_wkt
+        );
+        match self.safe_sql(geom_sql) {
+            Some(safe) => format!("CASE WHEN {safe} THEN {geom_sql} ELSE {difference} END"),
+            None => difference,
+        }
+    }
+
+    fn safe_sql(&self, g: &str) -> Option<String> {
+        let safe = self.safe.as_ref()?;
+        let mut conditions = Vec::new();
+        let lon_ranges: Vec<String> = safe
+            .lon_ranges
+            .iter()
+            .map(|(west, east)| {
+                format!(
+                    "ST_XMin({g}) >= {} AND ST_XMax({g}) <= {}",
+                    num(*west),
+                    num(*east)
+                )
+            })
+            .collect();
+        match lon_ranges.as_slice() {
+            [] => {}
+            [one] => conditions.push(one.clone()),
+            many => conditions.push(format!("(({}))", many.join(") OR ("))),
+        }
+        if let Some((south, north)) = safe.lat_range {
+            conditions.push(format!(
+                "ST_YMin({g}) >= {} AND ST_YMax({g}) <= {}",
+                num(south),
+                num(north)
+            ));
+        }
+        for b in &safe.disjoint_from {
+            conditions.push(format!(
+                "NOT (ST_XMax({g}) >= {} AND ST_XMin({g}) <= {} AND ST_YMax({g}) >= {} AND ST_YMin({g}) <= {})",
+                num(b.min_x),
+                num(b.max_x),
+                num(b.min_y),
+                num(b.max_y)
+            ));
+        }
+        (!conditions.is_empty()).then(|| conditions.join(" AND "))
+    }
+}
+
+/// Cylindrical projections: straight meridians and parallels, finite poles.
+const CYLINDRICAL: &[&str] = &["mill", "eqc", "cea", "gall", "comill", "patterson", "times"];
+
+/// Pseudo-cylindrical, pseudo-conic and other whole-world projections whose
+/// only cut is the meridian opposite `lon_0` and whose poles are finite
+/// points or straight lines.
+#[rustfmt::skip]
+const SHEETS: &[&str] = &[
+    "aitoff", "august", "boggs", "bonne", "collg", "crast", "denoy", "eck1", "eck2", "eck3",
+    "eck4", "eck5", "eck6", "eqearth", "fahey", "fouc", "fouc_s", "gins8", "gn_sinu", "goode",
+    "hammer", "hatano", "kav5", "kav7", "lagrng", "larr", "lask", "loxim", "mbt_fps", "mbt_s",
+    "mbtfpp", "mbtfpq", "mbtfps", "moll", "natearth", "natearth2", "nell", "nell_h", "poly",
+    "putp1", "putp2", "putp3", "putp3p", "putp4p", "putp5", "putp5p", "putp6", "putp6p",
+    "qua_aut", "robin", "sinu", "urm5", "urmfps", "vandg", "vandg2", "vandg3", "vandg4", "wag1",
+    "wag2", "wag3", "wag4", "wag5", "wag6", "wag7", "weren", "wink1", "wink2", "wintri",
+];
+
+/// The `+key=value` and `+flag` parameters of a PROJ string.
+struct ProjParams<'a>(Vec<(&'a str, Option<&'a str>)>);
+
+impl<'a> ProjParams<'a> {
+    fn parse(proj4: &'a str) -> Self {
+        ProjParams(
+            proj4
+                .split_whitespace()
+                .filter_map(|token| token.strip_prefix('+'))
+                .map(|token| match token.split_once('=') {
+                    Some((key, value)) => (key, Some(value)),
+                    None => (token, None),
+                })
+                .collect(),
+        )
+    }
+
+    fn text(&self, key: &str) -> Option<&'a str> {
+        self.0.iter().find(|(k, _)| *k == key).and_then(|(_, v)| *v)
+    }
+
+    fn number(&self, key: &str) -> Option<f64> {
+        self.text(key)?.parse().ok().filter(|v: &f64| v.is_finite())
+    }
+
+    fn flag(&self, key: &str) -> bool {
+        self.0.iter().any(|(k, _)| *k == key)
+    }
+}
+
+/// A `+pm` value in degrees east of Greenwich: a number or one of PROJ's
+/// named prime meridians.
+fn prime_meridian(pm: &str) -> Option<f64> {
+    if let Ok(degrees) = pm.parse::<f64>() {
+        return Some(degrees);
+    }
+    let named = [
+        ("greenwich", 0.0),
+        ("lisbon", -9.131906111),
+        ("paris", 2.337229167),
+        ("bogota", -74.080916667),
+        ("madrid", -3.687938889),
+        ("rome", 12.452333333),
+        ("bern", 7.439583333),
+        ("jakarta", 106.807719444),
+        ("ferro", -17.666666667),
+        ("brussels", 4.367975),
+        ("stockholm", 18.058277778),
+        ("athens", 23.7163375),
+        ("oslo", 10.722916667),
+        ("copenhagen", 12.57788),
+    ];
+    named
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(pm))
+        .map(|(_, degrees)| *degrees)
+}
+
+/// `lon` in −180..180.
+fn normalize_lon(lon: f64) -> f64 {
+    let l = (lon + 180.0).rem_euclid(360.0) - 180.0;
+    if l == -180.0 && lon > 0.0 { 180.0 } else { l }
+}
+
+/// Where PROJ puts longitude `lon` on a map centred on `lon_0`, in degrees
+/// east of it: it wraps the longitude into −180..180, subtracts `lon_0` and
+/// wraps again, each time leaving a value within 1e-12 rad of ±180° as it
+/// is (`adjlon`). So `lon_0 + 180°` lands on the east edge when it is a
+/// longitude of −180..180 and on the west edge when it is wrapped there.
+fn projected_lon(lon: f64, lon_0: f64) -> f64 {
+    const TOLERANCE: f64 = 1e-12 * 180.0 / std::f64::consts::PI;
+    let adjlon = |l: f64| {
+        if l.abs() < 180.0 + TOLERANCE {
+            l
+        } else {
+            (l + 180.0).rem_euclid(360.0) - 180.0
+        }
+    };
+    adjlon(adjlon(lon) - lon_0)
+}
+
+/// The region outside a sheet and when a geometry is safely inside it.
+///
+/// The sheet repeats every 360° of longitude, so the domain is one piece
+/// per copy between consecutive cuts (`lon_0 + 180° + k·360°`), each a slit
+/// narrower, minus the interruptions' slits, between the latitude limits.
+/// A geometry needs no clipping when it lies within one copy, between the
+/// limits, away from the interruptions. A copy's edge counts as inside
+/// where PROJ puts that cut meridian on the matching edge of the map
+/// ([`projected_lon`]): Fiji's, Russia's and Antarctica's vertices on ±180°
+/// need no clip on a map centred on Greenwich. Elsewhere the copy stops a
+/// slit short of the cut.
+fn sheet_clip(
+    lon_0: f64,
+    (south, north): (f64, f64),
+    interruptions: &[(f64, bool)],
+    densify: bool,
+) -> (Vec<Polygon>, Option<SafeTest>) {
+    // A latitude limit at a pole moves past it, where no data is.
+    let y0 = if south <= -90.0 { -BEYOND_POLE } else { south };
+    let y1 = if north >= 90.0 { BEYOND_POLE } else { north };
+    let mut pieces = Vec::new();
+    for k in -2..=1 {
+        let west = lon_0 + 180.0 + 360.0 * f64::from(k);
+        let east = west + 360.0;
+        if east <= -LON_LIMIT || west >= LON_LIMIT {
+            continue;
+        }
+        let centre = west + 180.0;
+        let x0 = (west + GAP).max(-LON_LIMIT);
+        let x1 = (east - GAP).min(LON_LIMIT);
+        let slits = |north_half: bool| {
+            let mut xs: Vec<f64> = interruptions
+                .iter()
+                .filter(|(_, n)| *n == north_half)
+                .map(|(offset, _)| centre + offset)
+                .filter(|x| *x - GAP > x0 && *x + GAP < x1)
+                .collect();
+            xs.sort_by(f64::total_cmp);
+            xs
+        };
+        // Corners, counter-clockwise from the south-west, with a notch
+        // down to the equator for each northern slit and up for each
+        // southern one.
+        let mut corners = vec![(x0, y0), (x0, y1)];
+        for x in slits(true) {
+            corners.extend([(x - GAP, y1), (x - GAP, 0.0), (x + GAP, 0.0), (x + GAP, y1)]);
+        }
+        corners.extend([(x1, y1), (x1, y0)]);
+        for x in slits(false).into_iter().rev() {
+            corners.extend([(x + GAP, y0), (x + GAP, 0.0), (x - GAP, 0.0), (x - GAP, y0)]);
+        }
+        corners.push((x0, y0));
+        pieces.push(densify_ring(&corners, densify));
+    }
+    let excluded = Polygon {
+        exterior: rectangle(SHELL),
+        holes: pieces,
+    };
+    // The copy centred on `lon_0` and its neighbours: −360..360 and more.
+    let copies = [0.0, -360.0, 360.0];
+    let lon_ranges = copies
+        .iter()
+        .map(|shift| {
+            let (west, east) = (lon_0 - 180.0 + shift, lon_0 + 180.0 + shift);
+            let inset = |lon: f64, edge: f64| {
+                let on_edge = (projected_lon(lon, lon_0) - edge).abs() < 1e-9;
+                if on_edge { 0.0 } else { GAP }
+            };
+            (west + inset(west, -180.0), east - inset(east, 180.0))
+        })
+        .collect();
+    let disjoint_from = copies
+        .iter()
+        .flat_map(|shift| {
+            interruptions.iter().map(move |&(offset, north_half)| {
+                let x = lon_0 + offset + shift;
+                let (lo, hi) = if north_half {
+                    (0.0, BEYOND_POLE)
+                } else {
+                    (-BEYOND_POLE, 0.0)
+                };
+                Bbox::new(x - GAP, lo, x + GAP, hi)
+            })
+        })
+        .collect();
+    let safe = SafeTest {
+        lon_ranges,
+        lat_range: (south > -90.0 || north < 90.0).then_some((south, north)),
+        disjoint_from,
+    };
+    (vec![excluded], Some(safe))
+}
+
+/// The region outside a cap and when a geometry is safely inside it.
+///
+/// A cap of up to 90° is convex: the region outside is everything but the
+/// cap's copies every 360° of longitude, or, when the cap holds a pole, the
+/// part of the globe beyond its boundary. A larger cap is the globe minus
+/// the small cap around the antipode, whose copies (or polar part) are the
+/// region outside; then a geometry whose bounding box misses them all needs
+/// no clipping.
+fn cap_clip(center: LonLat, radius: f64) -> (Vec<Polygon>, Option<SafeTest>) {
+    if radius <= 90.0 {
+        let excluded = match small_cap(center, radius) {
+            SmallCap::Rings(rings) => Polygon {
+                exterior: rectangle(SHELL),
+                holes: rings,
+            },
+            SmallCap::Polar { curve, north } => {
+                beyond_curve(curve, if north { -BEYOND_POLE } else { BEYOND_POLE })
+            }
+        };
+        return (vec![excluded], None);
+    }
+    let antipode = (normalize_lon(center.0 + 180.0), -center.1);
+    let excluded: Vec<Polygon> = match small_cap(antipode, 180.0 - radius) {
+        SmallCap::Rings(rings) => rings
+            .into_iter()
+            .map(|exterior| Polygon {
+                exterior,
+                holes: Vec::new(),
+            })
+            .collect(),
+        SmallCap::Polar { curve, north } => {
+            vec![beyond_curve(
+                curve,
+                if north { BEYOND_POLE } else { -BEYOND_POLE },
+            )]
+        }
+    };
+    let safe = SafeTest {
+        disjoint_from: excluded.iter().map(Polygon::bbox).collect(),
+        ..SafeTest::default()
+    };
+    (excluded, Some(safe))
+}
+
+/// A cap of at most 90° in longitude and latitude.
+enum SmallCap {
+    /// A cap clear of the poles: its boundary, as closed rings with
+    /// continuous longitudes, once per 360° copy that reaches the data.
+    Rings(Vec<Vec<LonLat>>),
+    /// A cap holding a pole: its boundary from west to east across every
+    /// copy, one latitude per longitude.
+    Polar { curve: Vec<LonLat>, north: bool },
+}
+
+fn small_cap(center: LonLat, radius: f64) -> SmallCap {
+    // A boundary through a pole has no longitude there; move it off.
+    let to_north = 90.0 - center.1;
+    let to_south = 90.0 + center.1;
+    let radius = if (to_north - radius).abs() < 1e-6 || (to_south - radius).abs() < 1e-6 {
+        radius - 1e-5
+    } else {
+        radius
+    };
+    let north = to_north < radius;
+    if north || to_south < radius {
+        // From west of −LON_LIMIT to east of LON_LIMIT, on whole steps.
+        let half = (LON_LIMIT / CURVE_STEP).ceil() as i32;
+        let curve = (-half..=half)
+            .map(|i| {
+                let lon = f64::from(i) * CURVE_STEP;
+                (lon, boundary_lat(center, radius, lon, north))
+            })
+            .collect();
+        return SmallCap::Polar { curve, north };
+    }
+    let mut ring = Vec::with_capacity(CAP_VERTICES + 1);
+    let mut previous = center.0;
+    for i in 0..CAP_VERTICES {
+        let azimuth = 360.0 * i as f64 / CAP_VERTICES as f64;
+        let (lon, lat) = destination(center, radius, azimuth);
+        // Continuous longitudes: no step between neighbours exceeds 180°.
+        let lon = previous + normalize_lon(lon - previous);
+        ring.push((lon, lat));
+        previous = lon;
+    }
+    ring.push(ring[0]);
+    let reaches_data =
+        |r: &Vec<LonLat>| r.iter().any(|p| p.0 > -LON_LIMIT) && r.iter().any(|p| p.0 < LON_LIMIT);
+    let rings = (-2..=2)
+        .map(|k| {
+            let shift = 360.0 * f64::from(k);
+            ring.iter().map(|&(x, y)| (x + shift, y)).collect()
+        })
+        .filter(reaches_data)
+        .collect();
+    SmallCap::Rings(rings)
+}
+
+/// The polygon between a west-to-east `curve` and the latitude `to`.
+fn beyond_curve(curve: Vec<LonLat>, to: f64) -> Polygon {
+    let (first, last) = (curve[0], curve[curve.len() - 1]);
+    let mut exterior = curve;
+    exterior.extend([(last.0, to), (first.0, to), first]);
+    Polygon {
+        exterior,
+        holes: Vec::new(),
+    }
+}
+
+/// The latitude at which the meridian `lon` crosses the boundary of the
+/// cap of `radius` around `center`, which holds the north pole (`north`)
+/// or the south pole and not the other: the meridian runs from inside the
+/// cap at that pole to outside at the other and crosses the boundary once.
+fn boundary_lat(center: LonLat, radius: f64, lon: f64, north: bool) -> f64 {
+    let (mut inside, mut outside) = if north { (90.0, -90.0) } else { (-90.0, 90.0) };
+    for _ in 0..64 {
+        let mid = (inside + outside) / 2.0;
+        if angular_distance((lon, mid), center) <= radius {
+            inside = mid;
+        } else {
+            outside = mid;
+        }
+    }
+    (inside + outside) / 2.0
+}
+
+/// The great-circle distance between two points, in degrees.
+fn angular_distance(a: LonLat, b: LonLat) -> f64 {
+    let (lat_a, lat_b) = (a.1.to_radians(), b.1.to_radians());
+    let half_dlat = (lat_b - lat_a) / 2.0;
+    let half_dlon = (b.0 - a.0).to_radians() / 2.0;
+    let h = half_dlat.sin().powi(2) + lat_a.cos() * lat_b.cos() * half_dlon.sin().powi(2);
+    (2.0 * h.sqrt().min(1.0).asin()).to_degrees()
+}
+
+/// The point `distance` degrees from `from` along `azimuth` (degrees
+/// clockwise from north), on the sphere.
+fn destination(from: LonLat, distance: f64, azimuth: f64) -> LonLat {
+    let (lat, lon) = (from.1.to_radians(), from.0.to_radians());
+    let (d, az) = (distance.to_radians(), azimuth.to_radians());
+    let sin_lat = (lat.sin() * d.cos() + lat.cos() * d.sin() * az.cos()).clamp(-1.0, 1.0);
+    let dlon = (az.sin() * d.sin() * lat.cos()).atan2(d.cos() - lat.sin() * sin_lat);
+    ((lon + dlon).to_degrees(), sin_lat.asin().to_degrees())
+}
+
+/// The closed ring around a rectangle.
+fn rectangle(b: Bbox) -> Vec<LonLat> {
+    vec![
+        (b.min_x, b.min_y),
+        (b.max_x, b.min_y),
+        (b.max_x, b.max_y),
+        (b.min_x, b.max_y),
+        (b.min_x, b.min_y),
+    ]
+}
+
+/// The closed ring through `corners` (axis-parallel edges), with points
+/// added along each edge that can border data when `densify`: meridian
+/// edges inside the handled longitudes, and parallel edges short of the
+/// poles. Projected, such an edge then follows the curved edge of the map.
+fn densify_ring(corners: &[LonLat], densify: bool) -> Vec<LonLat> {
+    let mut ring = vec![corners[0]];
+    for pair in corners.windows(2) {
+        let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+        let step = if !densify {
+            None
+        } else if x0 == x1 && x0.abs() < LON_LIMIT {
+            Some(MERIDIAN_STEP)
+        } else if y0 == y1 && y0.abs() < 90.0 {
+            Some(PARALLEL_STEP)
+        } else {
+            None
+        };
+        if let Some(step) = step {
+            let length = (x1 - x0).abs().max((y1 - y0).abs());
+            let n = (length / step).ceil() as usize;
+            for i in 1..n {
+                let t = i as f64 / n as f64;
+                ring.push((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
+            }
+        }
+        ring.push((x1, y1));
+    }
+    ring
+}
+
+/// `POLYGON` or `MULTIPOLYGON` WKT for `polygons`.
+fn wkt(polygons: &[Polygon]) -> String {
+    let polygon = |p: &Polygon| {
+        let mut out = String::from("(");
+        for (i, ring) in std::iter::once(&p.exterior).chain(&p.holes).enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            out.push('(');
+            for (j, &(x, y)) in ring.iter().enumerate() {
+                let sep = if j > 0 { ", " } else { "" };
+                let _ = write!(out, "{sep}{} {}", num(x), num(y));
+            }
+            out.push(')');
+        }
+        out.push(')');
+        out
+    };
+    match polygons {
+        [one] => format!("POLYGON {}", polygon(one)),
+        many => format!(
+            "MULTIPOLYGON ({})",
+            many.iter().map(polygon).collect::<Vec<_>>().join(", ")
+        ),
+    }
+}
+
+/// A coordinate for WKT and SQL: nine decimals (a hundredth of [`GAP`]),
+/// without trailing zeros.
+fn num(v: f64) -> String {
+    let s = format!("{v:.9}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" {
+        "0".to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn domain(crs: &str) -> Arc<ProjectionDomain> {
+        ProjectionDomain::for_crs(crs).unwrap_or_else(|| panic!("{crs} has no domain"))
+    }
+
+    fn sheet(d: &ProjectionDomain) -> (f64, (f64, f64), &[(f64, bool)]) {
+        match &d.shape {
+            Shape::Sheet {
+                lon_0,
+                lat_range,
+                interruptions,
+                ..
+            } => (*lon_0, *lat_range, interruptions),
+            other => panic!("{} is not a sheet: {other:?}", d.method),
+        }
+    }
+
+    fn cap(d: &ProjectionDomain) -> (LonLat, f64) {
+        match &d.shape {
+            Shape::Cap { center, radius } => (*center, *radius),
+            other => panic!("{} is not a cap: {other:?}", d.method),
+        }
+    }
+
+    /// The corpus of #12 and the method, centre and limits read for each.
+    #[test]
+    fn methods_and_parameters_come_from_proj() {
+        let mercator = domain("EPSG:3857");
+        assert_eq!(mercator.method, "merc");
+        assert_eq!(
+            sheet(&mercator),
+            (0.0, (-MERCATOR_LAT, MERCATOR_LAT), &[][..])
+        );
+        for (crs, method, lon_0) in [
+            ("EPSG:8857", "eqearth", 0.0),
+            ("ESRI:54030", "robin", 0.0),
+            ("+proj=robin +lon_0=150", "robin", 150.0),
+            ("+proj=moll +lon_0=-200", "moll", 160.0),
+        ] {
+            let d = domain(crs);
+            assert_eq!(d.method, method, "{crs}");
+            assert_eq!(sheet(&d), (lon_0, (-90.0, 90.0), &[][..]), "{crs}");
+        }
+        // EPSG:3832 (PDC Mercator) is centred on 150° E.
+        assert_eq!(sheet(&domain("EPSG:3832")).0, 150.0);
+        // Albers draws the poles as arcs: it stops just short of them.
+        let albers = domain("EPSG:5070");
+        assert_eq!(albers.method, "aea");
+        assert_eq!(
+            sheet(&albers),
+            (-96.0, (POLE_MARGIN - 90.0, 90.0 - POLE_MARGIN), &[][..])
+        );
+
+        // Europe's LAEA shows the globe but the antipode's surroundings,
+        // not its area of use.
+        let europe = domain("EPSG:3035");
+        assert_eq!(europe.method, "laea");
+        assert_eq!(cap(&europe), ((10.0, 52.0), 170.0));
+        let polar = domain("EPSG:3413");
+        assert_eq!(polar.method, "stere");
+        assert_eq!(cap(&polar), ((-45.0, 90.0), STEREOGRAPHIC_RADIUS));
+        assert_eq!(cap(&domain("+proj=ortho +lat_0=40 +lon_0=-100")).1, 89.0);
+        assert_eq!(cap(&domain("+proj=gnom +lat_0=90")).1, 60.0);
+
+        // UTM gives its zone rather than a central meridian.
+        let (center, radius) = cap(&domain("EPSG:32633"));
+        assert_eq!((center.0, radius), (15.0, 80.0));
+
+        // A conformal conic's far pole is at infinity.
+        assert_eq!(sheet(&domain("EPSG:3347")).1, (-60.0, 90.0));
+        assert_eq!(
+            sheet(&domain("+proj=lcc +lat_1=-30 +lat_2=-60")).1,
+            (-90.0, 60.0)
+        );
+        // Goode's homolosine is cut at one meridian in the north and three
+        // in the south.
+        assert_eq!(sheet(&domain("ESRI:54052")).2.len(), 4);
+        // A Paris-based CRS is centred on the Paris meridian.
+        let paris = sheet(&domain("EPSG:27572")).0;
+        assert!((paris - 2.337229167).abs() < 1e-9, "{paris}");
+
+        for none in [
+            "EPSG:4326",
+            "EPSG:4269",
+            "+proj=cass +lat_0=50",
+            "not a crs",
+        ] {
+            assert!(ProjectionDomain::for_crs(none).is_none(), "{none}");
+        }
+    }
+
+    #[test]
+    fn the_area_of_use_only_stands_in_for_a_missing_centre() {
+        let given =
+            ProjectionDomain::from_proj4("+proj=laea +lat_0=52 +lon_0=10", Some((100.0, -30.0)));
+        assert_eq!(cap(&given.unwrap()).0, (10.0, 52.0));
+        let missing = ProjectionDomain::from_proj4("+proj=laea", Some((100.0, -30.0))).unwrap();
+        assert_eq!(cap(&missing), ((100.0, -30.0), 170.0));
+        assert_eq!(
+            cap(&ProjectionDomain::from_proj4("+proj=laea", None).unwrap()).0,
+            (0.0, 0.0)
+        );
+        assert!(ProjectionDomain::from_proj4("+proj=longlat", None).is_none());
+        assert!(ProjectionDomain::from_proj4("+proj=robin +pm=nowhere", None).is_none());
+        assert!(ProjectionDomain::from_proj4("+no_defs", None).is_none());
+    }
+
+    /// The SQL each kind of domain clips with.
+    #[test]
+    fn clip_sql_per_crs() {
+        let g = "g";
+        let difference = "ST_CollectionExtract(ST_Difference(g, ST_GeomFromText('";
+        // Mercator: unclipped within a copy of the world between the
+        // latitude limits, else minus everything outside the copies.
+        let sql = domain("EPSG:3857").clip_sql(g);
+        let safe = "CASE WHEN ((ST_XMin(g) >= -180 AND ST_XMax(g) <= 180) \
+                    OR (ST_XMin(g) >= -540 AND ST_XMax(g) <= -180.0000001) \
+                    OR (ST_XMin(g) >= 180.0000001 AND ST_XMax(g) <= 539.9999999)) \
+                    AND ST_YMin(g) >= -85.0511 AND ST_YMax(g) <= 85.0511 THEN g ELSE ";
+        assert!(
+            sql.starts_with(&format!("{safe}{difference}POLYGON ((-800 -92, ")),
+            "{sql}"
+        );
+        assert!(
+            sql.contains(
+                "(-179.9999999 -85.0511, -179.9999999 85.0511, 179.9999999 85.0511, \
+                 179.9999999 -85.0511, -179.9999999 -85.0511)"
+            ),
+            "Mercator's straight edges need no densifying: {sql}"
+        );
+        assert!(sql.ends_with("'))) END"), "{sql}");
+
+        // Robinson centred on 150° E: no latitude limit, a cut at 30° W,
+        // densified because Robinson's edge is curved.
+        let sql = domain("+proj=robin +lon_0=150").clip_sql(g);
+        assert!(
+            sql.starts_with(
+                "CASE WHEN ((ST_XMin(g) >= -30 AND ST_XMax(g) <= 329.9999999) \
+                 OR (ST_XMin(g) >= -390 AND ST_XMax(g) <= -30.0000001) \
+                 OR (ST_XMin(g) >= 330 AND ST_XMax(g) <= 689.9999999)) THEN g ELSE "
+            ),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("(-29.9999999 -91, -29.9999999 -89, -29.9999999 -87"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("(-361 -91, -361 91, -30.0000001 91, -30.0000001 89, "),
+            "{sql}"
+        );
+
+        // Europe's LAEA: two copies of the disc around the antipode, which
+        // a geometry's bounding box must miss to skip the clip.
+        let sql = domain("EPSG:3035").clip_sql(g);
+        assert!(
+            sql.contains(&format!("{difference}MULTIPOLYGON (((-170 -42, ")),
+            "{sql}"
+        );
+        assert_eq!(sql.matches("NOT (ST_XMax").count(), 2, "{sql}");
+
+        // North polar stereographic: everything south of 52° S.
+        let sql = domain("EPSG:3413").clip_sql(g);
+        assert!(
+            sql.starts_with(
+                "CASE WHEN NOT (ST_XMax(g) >= -365 AND ST_XMin(g) <= 365 \
+                 AND ST_YMax(g) >= -91 AND ST_YMin(g) <= -52) THEN g ELSE "
+            ),
+            "{sql}"
+        );
+        // The orthographic shows less than a hemisphere, so every geometry
+        // is clipped: to the cap's copies, or beyond the curve of a cap
+        // around a pole.
+        let sql = domain("+proj=ortho").clip_sql(g);
+        assert!(
+            sql.starts_with(&format!("{difference}POLYGON ((-800 -92, ")),
+            "{sql}"
+        );
+        let sql = domain("+proj=ortho +lat_0=40 +lon_0=-100").clip_sql(g);
+        assert!(
+            sql.starts_with(&format!("{difference}POLYGON ((-365 ")),
+            "{sql}"
+        );
+        assert!(sql.contains(", 365 -91, -365 -91, -365 "), "{sql}");
+    }
+
+    #[test]
+    fn caps_and_their_boundaries() {
+        // A cap clear of the poles: every boundary vertex at the radius,
+        // longitudes continuous, one copy per 360° that reaches the data.
+        let SmallCap::Rings(rings) = small_cap((-170.0, -52.0), 10.0) else {
+            panic!("no pole in the cap");
+        };
+        assert_eq!(rings.len(), 2);
+        for ring in &rings {
+            assert_eq!(ring.len(), CAP_VERTICES + 1);
+            assert_eq!(ring[0], ring[CAP_VERTICES]);
+            for pair in ring.windows(2) {
+                assert!((pair[1].0 - pair[0].0).abs() < 10.0, "{pair:?}");
+            }
+        }
+        for &(lon, lat) in &rings[0] {
+            let d = angular_distance((lon, lat), (-170.0, -52.0));
+            assert!((d - 10.0).abs() < 1e-9, "{lon} {lat}: {d}");
+        }
+        let west = rings[0].iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+        assert!(west < -180.0, "the disc crosses the antimeridian: {west}");
+
+        // A cap around a pole: its boundary is a parallel.
+        let SmallCap::Polar { curve, north } = small_cap((135.0, -90.0), 10.0) else {
+            panic!("the cap holds the south pole");
+        };
+        assert!(!north);
+        assert!(curve.iter().all(|&(_, lat)| (lat + 80.0).abs() < 1e-9));
+        assert!(curve[0].0 < -LON_LIMIT && curve[curve.len() - 1].0 > LON_LIMIT);
+
+        // An off-centre cap holding the north pole: one crossing per
+        // meridian, at the radius.
+        let SmallCap::Polar { curve, north } = small_cap((-100.0, 40.0), 89.0) else {
+            panic!("the cap holds the north pole");
+        };
+        assert!(north);
+        for &(lon, lat) in &curve {
+            let d = angular_distance((lon, lat), (-100.0, 40.0));
+            assert!((d - 89.0).abs() < 1e-6, "{lon} {lat}: {d}");
+        }
+    }
+
+    #[test]
+    fn coordinates_and_longitudes() {
+        assert_eq!(num(-180.0 + GAP), "-179.9999999");
+        assert_eq!(num(85.0511), "85.0511");
+        assert_eq!(num(-0.0), "0");
+        assert_eq!(num(-1e-12), "0");
+        assert_eq!(normalize_lon(190.0), -170.0);
+        assert_eq!(normalize_lon(-200.0), 160.0);
+        assert_eq!(normalize_lon(180.0), 180.0);
+        assert_eq!(normalize_lon(-180.0), -180.0);
+        // PROJ keeps ±180° where it is, after wrapping the input.
+        assert_eq!(projected_lon(180.0, 0.0), 180.0);
+        assert_eq!(projected_lon(-180.0, 0.0), -180.0);
+        assert_eq!(projected_lon(190.0, 0.0), -170.0);
+        assert_eq!(projected_lon(-30.0, 150.0), -180.0);
+        assert_eq!(projected_lon(330.0, 150.0), -180.0);
+        assert_eq!(projected_lon(30.0, -150.0), 180.0);
+        let (lon, lat) = destination((0.0, 0.0), 90.0, 90.0);
+        assert!((lon - 90.0).abs() < 1e-9 && lat.abs() < 1e-9);
+        assert!((angular_distance((10.0, 52.0), (-170.0, -52.0)) - 180.0).abs() < 1e-9);
+    }
+}

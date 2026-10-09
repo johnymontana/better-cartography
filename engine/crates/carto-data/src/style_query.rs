@@ -20,7 +20,11 @@
 //!   covers everything: the whole world for a geographic layer.
 //!
 //! Expressions see the table's own columns, so `geom` is the untransformed
-//! geometry. The parameters live in a one-row subquery named
+//! geometry. The query returns it reprojected to the map CRS; a geographic
+//! layer's geometry is first clipped to the map projection's domain and
+//! split where the projection cuts the globe open (#12), and features with
+//! nothing inside the domain are left out. The parameters live in a
+//! one-row subquery named
 //! [`PARAMS_ALIAS`]. If the layer has a column called `scale_denominator` or
 //! `view_bbox`, the bare name is ambiguous and DuckDB rejects the
 //! expression: qualify it, as `"<table>".view_bbox` for the column or
@@ -32,7 +36,7 @@
 
 use carto_core::{Bbox, Rule, SymbolLayer};
 
-use crate::db::{is_geographic, transform_expr};
+use crate::db::{clip_expr, is_geographic, transform_expr};
 use crate::{quote_ident, quote_literal};
 
 /// Alias of the one-row subquery that holds the render parameters. Imported
@@ -199,6 +203,11 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
         double_literal(params.scale_denominator),
         view_bbox_sql(params.view_bbox, source.crs, params.target_crs),
     ));
+    // A feature wholly outside the map projection's domain clips to an
+    // empty geometry, which has nothing to draw.
+    if let Some(clipped) = clip_expr(&g, source.crs, params.target_crs) {
+        sql.push_str(&format!(" AND NOT ST_IsEmpty({clipped})"));
+    }
     if let Some(filter) = rule.filter.as_deref().filter(|f| !f.trim().is_empty()) {
         sql.push_str(&format!(" AND ({filter}\n)"));
     }
@@ -467,11 +476,13 @@ mod tests {
         let q = compile(&style.rules[0], &SOURCE, &params());
         assert!(q.slots.is_empty());
         assert!(!q.sql.contains(" AS p0"), "{}", q.sql);
+        // The geometry is clipped to Equal Earth's domain, then projected.
+        let clipped = clip_expr("\"countries\".\"geom\"", "EPSG:4326", "EPSG:8857").unwrap();
         assert!(
-            q.sql.starts_with(
-                "SELECT \"countries\".rowid, ST_AsGeoJSON(ST_Transform(\"countries\".\"geom\", \
+            q.sql.starts_with(&format!(
+                "SELECT \"countries\".rowid, ST_AsGeoJSON(ST_Transform({clipped}, \
                  'EPSG:4326', 'EPSG:8857', true)) AS geom"
-            ),
+            )),
             "{}",
             q.sql
         );
@@ -489,10 +500,12 @@ mod tests {
             "{}",
             q.sql
         );
+        // Features wholly outside the domain are left out.
         assert!(
-            q.sql.ends_with(
-                " AS view_bbox) AS __carto_params\nWHERE \"countries\".\"geom\" IS NOT NULL"
-            ),
+            q.sql.ends_with(&format!(
+                " AS view_bbox) AS __carto_params\nWHERE \"countries\".\"geom\" IS NOT NULL \
+                 AND NOT ST_IsEmpty({clipped})"
+            )),
             "{}",
             q.sql
         );
@@ -563,7 +576,7 @@ mod tests {
              CAST(('#000000'\n) AS VARCHAR) AS p3\nFROM"
         ));
         assert!(
-            q.sql.ends_with("IS NOT NULL AND (pop > 5 -- big ones\n)"),
+            q.sql.ends_with("END) AND (pop > 5 -- big ones\n)"),
             "{}",
             q.sql
         );

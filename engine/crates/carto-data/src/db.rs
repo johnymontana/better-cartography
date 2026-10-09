@@ -3,6 +3,7 @@ use std::path::Path;
 use carto_core::Bbox;
 use duckdb::Connection;
 
+use crate::domain::ProjectionDomain;
 use crate::style_query::{CompiledQuery, SlotValue, StyledRow, helper_macros_sql};
 use crate::{DataError, quote_ident, quote_literal};
 
@@ -223,7 +224,10 @@ impl Database {
             .map_err(|_| DataError::invalid_crs(crs, "DuckDB spatial cannot project into it"))
     }
 
-    /// Extent of a geometry column after reprojection to `target_crs`.
+    /// Extent of a geometry column after reprojection to `target_crs`: of
+    /// what the map shows, so a geographic layer is [clipped](clip_expr)
+    /// to the projection's domain first and features outside it count for
+    /// nothing.
     pub fn extent_transformed(
         &self,
         table: &str,
@@ -238,7 +242,7 @@ impl Database {
         let expr = transform_expr(&g, source_crs, target_crs);
         let sql = format!(
             "SELECT min(ST_XMin(g)), min(ST_YMin(g)), max(ST_XMax(g)), max(ST_YMax(g)) \
-             FROM (SELECT {expr} AS g FROM {t})"
+             FROM (SELECT {expr} AS g FROM {t}) WHERE NOT ST_IsEmpty(g)"
         );
         let r: (Option<f64>, Option<f64>, Option<f64>, Option<f64>) = self.run(|conn| {
             conn.query_row(&sql, [], |r| {
@@ -383,18 +387,16 @@ impl Database {
     }
 }
 
-/// Projections with a finite valid latitude range. Geographic sources are
-/// clipped to it before `ST_Transform`, otherwise polygons touching the poles
-/// project to enormous coordinates (Antarctica in Web Mercator). M1 replaces
-/// this with clipping to each projection's valid domain from PROJ metadata.
-fn clip_envelope(source_crs: &str, target_crs: &str) -> Option<[f64; 4]> {
-    const MERCATOR_LAT: f64 = 85.0511;
-    let geographic = is_geographic(source_crs);
-    let mercator = matches!(
-        target_crs.to_ascii_uppercase().as_str(),
-        "EPSG:3857" | "EPSG:900913" | "EPSG:3395"
-    );
-    (geographic && mercator).then_some([-180.0, -MERCATOR_LAT, 180.0, MERCATOR_LAT])
+/// SQL for `geom_sql` clipped to the domain of the projection `target_crs`
+/// (see [`crate::domain`]) and split where that projection cuts the globe,
+/// or `None` when nothing is clipped: the same CRS, a source that is not
+/// geographic, or a projection without a known domain. The result is
+/// empty for a geometry wholly outside the domain.
+pub(crate) fn clip_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> Option<String> {
+    if source_crs == target_crs || !is_geographic(source_crs) {
+        return None;
+    }
+    ProjectionDomain::for_crs(target_crs).map(|domain| domain.clip_sql(geom_sql))
 }
 
 /// Whether `crs` is one of the common geographic (longitude/latitude, in
@@ -407,18 +409,14 @@ pub fn is_geographic(crs: &str) -> bool {
     )
 }
 
-/// SQL that reprojects `geom_sql` from `source_crs` to `target_crs`, clipping
-/// first when the projection needs it.
+/// SQL that reprojects `geom_sql` from `source_crs` to `target_crs`, first
+/// [clipping](clip_expr) it to the projection's domain when it is
+/// geographic.
 pub(crate) fn transform_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> String {
     if source_crs == target_crs {
         return geom_sql.to_string();
     }
-    let clipped = match clip_envelope(source_crs, target_crs) {
-        Some([x0, y0, x1, y1]) => {
-            format!("ST_Intersection({geom_sql}, ST_MakeEnvelope({x0}, {y0}, {x1}, {y1}))")
-        }
-        None => geom_sql.to_string(),
-    };
+    let clipped = clip_expr(geom_sql, source_crs, target_crs).unwrap_or_else(|| geom_sql.into());
     format!(
         "ST_Transform({clipped}, {}, {}, true)",
         quote_literal(source_crs),
@@ -451,17 +449,48 @@ mod tests {
     use std::io::Write;
 
     #[test]
-    fn mercator_sources_are_clipped() {
-        assert!(clip_envelope("EPSG:4326", "EPSG:3857").is_some());
-        assert!(clip_envelope("EPSG:4326", "EPSG:8857").is_none());
-        assert!(clip_envelope("EPSG:2056", "EPSG:3857").is_none());
+    fn geographic_sources_are_clipped() {
+        for target in [
+            "EPSG:3857",
+            "EPSG:8857",
+            "EPSG:3035",
+            "+proj=robin +lon_0=150",
+        ] {
+            let clipped = clip_expr("\"geom\"", "EPSG:4326", target).unwrap();
+            assert!(
+                clipped.contains("ST_Difference(\"geom\", "),
+                "{target}: {clipped}"
+            );
+            assert_eq!(
+                transform_expr("\"geom\"", "EPSG:4326", target),
+                format!(
+                    "ST_Transform({clipped}, 'EPSG:4326', {}, true)",
+                    quote_literal(target)
+                )
+            );
+        }
+        // The same CRS, a projected source, a geographic target, or a
+        // projection without a known domain: no clip.
+        for (source, target) in [
+            ("EPSG:4326", "EPSG:4326"),
+            ("EPSG:2056", "EPSG:3857"),
+            ("EPSG:3857", "EPSG:4326"),
+            ("EPSG:4326", "EPSG:4269"),
+            ("EPSG:4326", "+proj=cass +lat_0=50"),
+        ] {
+            assert_eq!(
+                clip_expr("\"geom\"", source, target),
+                None,
+                "{source} → {target}"
+            );
+        }
         assert_eq!(
             transform_expr("\"geom\"", "EPSG:4326", "EPSG:4326"),
             "\"geom\""
         );
-        assert!(
-            transform_expr("\"geom\"", "EPSG:4326", "EPSG:3857")
-                .starts_with("ST_Transform(ST_Intersection(")
+        assert_eq!(
+            transform_expr("\"geom\"", "EPSG:2056", "EPSG:3857"),
+            "ST_Transform(\"geom\", 'EPSG:2056', 'EPSG:3857', true)"
         );
     }
 
@@ -954,6 +983,186 @@ mod tests {
             )
             .unwrap();
         assert_eq!(macros, 0);
+    }
+
+    /// The coordinates of every polygon in a GeoJSON geometry, one list per
+    /// polygon (rings concatenated). Fails on non-finite numbers, which are
+    /// not JSON.
+    fn polygon_coordinates(geojson: &str) -> Vec<Vec<[f64; 2]>> {
+        let v: serde_json::Value =
+            serde_json::from_str(geojson).unwrap_or_else(|e| panic!("{e}: {geojson}"));
+        let polygons = match v["type"].as_str() {
+            Some("Polygon") => vec![v["coordinates"].clone()],
+            Some("MultiPolygon") => v["coordinates"].as_array().unwrap().clone(),
+            other => panic!("{other:?}: {geojson}"),
+        };
+        polygons
+            .iter()
+            .map(|rings| {
+                let rings = rings.as_array().unwrap();
+                rings
+                    .iter()
+                    .flat_map(|ring| ring.as_array().unwrap())
+                    .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The projected GeoJSON of every feature of `table` that is not wholly
+    /// outside `target`'s domain, as a style query reads it.
+    fn projected(db: &Database, table: &str, target: &str) -> Vec<String> {
+        let g = "\"geom\"";
+        let clipped = clip_expr(g, "EPSG:4326", target).unwrap();
+        let sql = format!(
+            "SELECT ST_AsGeoJSON({}) AS g FROM {table} WHERE NOT ST_IsEmpty({clipped})",
+            transform_expr(g, "EPSG:4326", target)
+        );
+        db.query_json(&sql)
+            .unwrap_or_else(|e| panic!("{target}: {e}"))
+            .iter()
+            .map(|row| {
+                let v: serde_json::Value = serde_json::from_str(row).unwrap();
+                v["g"].to_string()
+            })
+            .collect()
+    }
+
+    /// The projected x of `(lon, 0)`.
+    fn x_of(db: &Database, lon: f64, target: &str) -> f64 {
+        let sql = format!(
+            "SELECT ST_X(ST_Transform(ST_Point({lon}, 0), 'EPSG:4326', {}, true)) AS x",
+            quote_literal(target)
+        );
+        let v: serde_json::Value = serde_json::from_str(&one(db, &sql)).unwrap();
+        v["x"].as_f64().unwrap()
+    }
+
+    /// A polygon across the antimeridian, from 170° E to 170° W (written
+    /// with longitudes past 180°, as data not split there is), projected
+    /// into world maps centred on Greenwich: two pieces, one at each edge of
+    /// the map, every coordinate finite and within the map's width. A map
+    /// centred on 150° E shows it whole, and cuts a polygon across 30° W
+    /// instead.
+    #[test]
+    fn polygons_across_the_cut_come_back_in_two_pieces() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        db.execute_batch(
+            "CREATE TABLE pacific AS SELECT ST_GeomFromText(\
+               'POLYGON ((170 -10, 190 -10, 190 10, 170 10, 170 -10))') AS geom; \
+             CREATE TABLE atlantic AS SELECT ST_GeomFromText(\
+               'POLYGON ((-40 -10, -20 -10, -20 10, -40 10, -40 -10))') AS geom;",
+        )
+        .unwrap();
+        for (table, target, lon_0) in [
+            ("pacific", "EPSG:8857", 0.0),
+            ("pacific", "ESRI:54030", 0.0),
+            ("pacific", "EPSG:3857", 0.0),
+            ("atlantic", "+proj=robin +lon_0=150", 150.0),
+        ] {
+            let half_width = x_of(&db, lon_0 + 180.0, target).abs();
+            let rows = projected(&db, table, target);
+            assert_eq!(rows.len(), 1, "{target}");
+            let pieces = polygon_coordinates(&rows[0]);
+            assert_eq!(pieces.len(), 2, "{target}: {}", rows[0]);
+            let mut sides = Vec::new();
+            for piece in &pieces {
+                assert!(
+                    piece
+                        .iter()
+                        .all(|p| p[0].abs() <= half_width * (1.0 + 1e-9)),
+                    "{target}: beyond ±{half_width}: {piece:?}"
+                );
+                // Each piece runs from its edge of the map inwards (to within
+                // the curve of the edge between 1° N and the equator).
+                let edge = piece
+                    .iter()
+                    .map(|p| p[0])
+                    .fold(0.0, |a: f64, x| if x.abs() > a.abs() { x } else { a });
+                assert!(
+                    (edge.abs() - half_width).abs() < half_width * 1e-3,
+                    "{target}: {edge}"
+                );
+                sides.push(edge.signum());
+            }
+            sides.sort_by(f64::total_cmp);
+            assert_eq!(sides, [-1.0, 1.0], "{target}: one piece per edge");
+        }
+        let whole = projected(&db, "pacific", "+proj=robin +lon_0=150");
+        assert_eq!(polygon_coordinates(&whole[0]).len(), 1);
+    }
+
+    /// Natural Earth's countries project to finite coordinates in the
+    /// corpus of #12 and every other kind of domain, and a feature outside
+    /// the domain is left out rather than drawn from nothing. Skipped
+    /// without the fixtures (`make fixtures`; CI fetches them).
+    #[test]
+    fn natural_earth_projects_to_finite_coordinates() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/natural-earth/ne_110m_admin_0_countries.geojson");
+        if !path.exists() {
+            eprintln!("skipped natural_earth_projects_to_finite_coordinates: run `make fixtures`");
+            return;
+        }
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        db.import_vector(&path, "countries").unwrap();
+        let all = db.row_count("countries").unwrap() as usize;
+        for (target, shown) in [
+            // The corpus: Mercator, Equal Earth, LAEA Europe, polar
+            // stereographic, Robinson (and on 150° E).
+            ("EPSG:3857", all),
+            ("EPSG:8857", all),
+            ("EPSG:3035", all),
+            ("EPSG:3413", all - 1), // not Antarctica, south of 52° S
+            ("ESRI:54030", all),
+            ("+proj=robin +lon_0=150", all),
+            // Other sheets, caps and cuts.
+            ("EPSG:3395", all),
+            ("EPSG:3832", all),
+            ("EPSG:5070", all),
+            ("EPSG:3347", all - 1), // not Antarctica, south of 60° S
+            ("EPSG:27572", all - 1),
+            ("ESRI:54009", all),
+            ("ESRI:54052", all),
+            ("+proj=igh_o +lon_0=-160", all),
+            // Not Greenland or Iceland, north of 60° N.
+            ("+proj=lcc +lat_1=-30 +lat_2=-60 +lon_0=120", all - 2),
+            // Not the nine countries north of 52° N, Iceland to Lithuania.
+            ("EPSG:3031", all - 9),
+            ("+proj=aeqd +lat_0=-30 +lon_0=170", all),
+            ("+proj=ortho +lat_0=40 +lon_0=-100", 0),
+            ("+proj=gnom +lat_0=90", 0),
+            ("+proj=geos +h=35785831 +lon_0=-75", 0),
+            ("EPSG:32633", 0),
+            ("EPSG:2056", 0),
+        ] {
+            let rows = projected(&db, "countries", target);
+            for row in &rows {
+                for piece in polygon_coordinates(row) {
+                    assert!(
+                        piece
+                            .iter()
+                            .flatten()
+                            .all(|v| v.is_finite() && v.abs() < 1e8),
+                        "{target}: {row}"
+                    );
+                }
+            }
+            if shown == 0 {
+                // Less than the world: some countries are outside.
+                assert!(
+                    rows.len() > 10 && rows.len() < all,
+                    "{target}: {}",
+                    rows.len()
+                );
+            } else {
+                assert_eq!(rows.len(), shown, "{target}");
+            }
+        }
     }
 
     #[test]

@@ -53,7 +53,7 @@ pub fn validate_crs(definition: &str) -> Result<(), DataError> {
 
 /// `OSRSetFromUserInputEx` with no file or network access. The `gdal` crate
 /// only wraps `OSRSetFromUserInput`, which allows both.
-fn spatial_ref_without_io(definition: &str) -> Option<SpatialRef> {
+pub(crate) fn spatial_ref_without_io(definition: &str) -> Option<SpatialRef> {
     let definition = CString::new(definition).ok()?;
     let options = CslStringList::from_iter(["ALLOW_NETWORK_ACCESS=NO", "ALLOW_FILE_ACCESS=NO"]);
     let srs = SpatialRef::new().ok()?;
