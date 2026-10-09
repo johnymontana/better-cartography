@@ -1,10 +1,10 @@
 # M0 kickoff — status
 
-Tracks the first-two-weeks list in `PLAN.md` §10. Updated 2026-10-08.
+Tracks the first-two-weeks list in `PLAN.md` §10. Updated 2026-10-09.
 
 | # | Item | Status | Notes |
 |---|------|--------|-------|
-| 1 | Identifiers, monorepo layout, licenses, CI skeleton | done | `com.bettercartography.*` org prefix is a placeholder to confirm; `.github/workflows/ci.yml` builds engine then app, green on the hosted runners since #6 (PR #96, run 37862271259). Engine job on `macos-latest` (macos-26-arm64): 8m32s cold, 1m58s from the rust-cache (869 MB), and it uploads the CLI-rendered `demo-png` artifact. App job on the `xcode-27` preview image (xcode-27-arm64, macOS 27, Xcode 27.0 pinned): 12m05s cold, 4m16s from its 1.75 GB release cache. The cache keys include the `[profile]` sections of `engine/Cargo.toml`, which rust-cache does not hash. One App job on `main` has failed since (46cd72c, run 37868168069): the restored release cache had been linked against Homebrew GDAL at `Cellar/gdal/3.13.3_3`, which the runner image no longer had, so the XCFramework link step stopped at `ld: library 'gdal' not found`; the next runs (1c8b51f, 4d37626) were green. Putting `brew list --versions gdal` into the cache keys would keep a stale cache from being restored |
+| 1 | Identifiers, monorepo layout, licenses, CI skeleton | done | `com.bettercartography.*` org prefix is a placeholder to confirm; `.github/workflows/ci.yml` builds engine then app, green on the hosted runners since #6 (PR #96, run 37862271259). Engine job on `macos-latest` (macos-26-arm64): 8m32s cold, 1m58s from the rust-cache (869 MB), and it uploads the CLI-rendered `demo-png` artifact. App job on the `xcode-27` preview image (xcode-27-arm64, macOS 27, Xcode 27.0 pinned): 12m05s cold, 4m16s from its 1.75 GB release cache. The cache keys include the `[profile]` sections of `engine/Cargo.toml`, which rust-cache does not hash. One App job on `main` has failed since (46cd72c, run 37868168069): the restored release cache had been linked against Homebrew GDAL at `Cellar/gdal/3.13.3_3`, which the runner image no longer had, so the XCFramework link step stopped at `ld: library 'gdal' not found`; the next runs (1c8b51f, 4d37626) were green. Putting `brew list --versions gdal` into the cache keys would keep a stale cache from being restored. The same stale cache failed the App job on `main` three more times on 2026-10-09 (ab16abe, be540a1 and 8e771f2: `ld: library 'gdal' not found`, search path `Cellar/gdal/3.13.3_3`); 3b433ce and cfc3e84 (run 37894682207) are green on both jobs, the latter from a cold cache since #20 changed the `[profile]` sections |
 | 2 | Native deps: Homebrew for dev, vcpkg static for packaging; DuckDB + spatial import; GDAL raster read | done | Homebrew GDAL 3.13.3 / PROJ 9.9 / GEOS 3.15 / DuckDB 1.5.6 for development; `deps/build-static.sh` produced static GDAL 3.12.4 + PROJ + GEOS in 9.6 min (130 MB); `gdal` crate pinned to a git revision until a crates.io release carries GDAL 3.13 bindings; `carto import` / `carto info` / `carto sql` work |
 | 3 | Skia Metal surface in an `MTKView` through UniFFI; draw projected Natural Earth; pan/zoom | done | The canvas is an `MTKView`; `Engine.render_into_texture` draws with Skia Ganesh/Metal straight into the drawable (`carto-render::metal`, same drawing code as the CPU raster; `carto render --gpu` runs the same path headlessly). Frames are live while a gesture or a window resize is under way: the scene of the last build is redrawn under a transform, also into a resized drawable, and rebuilt only beyond 2× zoom drift. The view commits once per gesture (a pinch, a trackpad scroll including its momentum, or a burst of mouse-wheel ticks) as one undoable step, and the next, settled frame rebuilds the scene; so does the first frame after a resize settles (#1). Gestures are measured against the extent as drawn (grown to the view's aspect, `fit_view_extent`), so the map tracks the fingers. Frame time, Natural Earth 110m (4 layers, Web Mercator), debug engine as `make app` builds it, M3 Max, macOS 27.0.1, 120 Hz display: in the app (`-CanvasBenchmark YES`, ≈1800×1200 px canvas, scripted pan + pinch) 480 gesture frames, `draw(in:)` mean 3.7 ms / p95 6.3 ms, frames presented every 8.3 ms (p95), one 41 ms frame where the 2× drift rebuilt the scene; first frame 223 ms (pipeline compile + scene build). The replay now sends its scrolls through `scrollWheel(with:)` as events with real phases (trackpad pan, then momentum, then a pinch, then a burst of 30 mouse-wheel ticks): 3 view commits for the 3 gestures, and the 239 pan-and-momentum frames peak at 6.1 ms, with no rebuild at finger lift; the rebuild after each commit takes 52–55 ms on the settled frame. Offscreen at 2560×1600 (`cargo run -p carto-session --example canvas_frame_time`): pan 6.0 ms engine / 7.6 ms until the GPU is done, pinch 7.5 / 9.2 ms, rebuild 36 / 38 ms; a live resize (a new drawable size every frame) costs what a pan frame does and builds no scene (measured alongside pan frames on a loaded machine: 11.5 vs 12.0 ms), and one rebuild follows when it settles. 60 fps still to be confirmed by eye on a real trackpad |
 | 4 | Project package save/load with `NSDocument` | done | `MapDocument` reads/writes `project.json`, `manifest.json`, `data.duckdb` (working-copy model, ADR 0003); the app opens a package produced by the CLI |
@@ -38,17 +38,36 @@ the issue carries `needs-human`. What M1 still needs from a person is on its epi
 opening an exported SVG in Illustrator, and the reference map, which waits on #20, #14,
 #15 and #24.
 
-Known issues: geographic sources are clipped to ±85.05° before projecting to
-Web Mercator (general projection-domain clipping comes in M1); style SQL
-expressions are evaluated per feature by DuckDB since #8 (one query per layer; an
-expression DuckDB rejects draws defaults and reports a warning, which `carto render`
-prints and the app does not show yet, #14), but only a layer's first rule and its filter
-apply until #9; during a gesture or a resize
+Round 3 of the roadmap loop (2026-10-09, M1): #9 every rule in its scale range, with
+symbol levels (be540a1), #15 the layer tree (3b433ce), #12 clipping to each projection's
+domain (8e771f2) and #20 the label engine v1 (cfc3e84) merged, each rebased onto main and
+checked with `cargo fmt`/`clippy`/`test` and a CLI round trip on Natural Earth; #15 also
+with `make bindings && make app`, since it changes `carto-ffi` and the app's sidebar. CI
+on main is green at cfc3e84 (run 37894682207; the App job failed on ab16abe, be540a1 and
+8e771f2 from the stale GDAL cache of row 1). Label work left over from #20 is #106. #22,
+the SVG writer, is still PR #98 with `needs-human`, and this round's merges touch the
+files it conflicts in (CHANGELOG, `engine/README.md`, `carto-session`, `carto-ffi`) once
+more. What M1 still needs from a person is on its epic #28: opening an exported SVG in
+Illustrator once #22 lands, and hand checks in the app of the layer tree (dragging rows,
+inline rename, ⌘Z after a drag), of rules switching with the zoom and of labels on the
+canvas.
+
+Known issues: geographic sources are clipped to each map projection's domain since #12
+(cut at `lon_0 ± 180°`, a cap for azimuthal, transverse and oblique projections; the
+methods outside the table in `engine/README.md`, layers stored in a projected CRS and
+long edges in the data are not clipped or densified, and Natural Earth's own ±180° seams
+stay stroked where the map is not cut there); style SQL expressions are evaluated per
+feature by DuckDB since #8, and every rule in its scale range draws since #9 (one query
+per rule in range, where `PLAN.md` §4.6 says one per layer; an expression DuckDB rejects
+draws defaults and reports a warning, which `carto render` prints and the app does not
+show yet; the app's inspector still edits only a layer's first rule, #14); labels are
+placed since #20, but the halo is constant-only, `follow_shape` is a straight chord and
+obstacle polygons block along their outlines only (#106); during a gesture or a resize
 the canvas redraws the last scene under a transform, so stroke widths and marker
-sizes grow with the zoom until the scene is rebuilt (the per-layer picture cache in
-M1 refines this); the canvas renders on the main thread, so a long engine call (the
-one scene rebuild after each gesture or resize, an autosave holding the engine)
-delays that frame; before #1, pan and zoom recorded engine `SetView` steps that
+sizes grow with the zoom, and the rules chosen for the previous scale stay on screen,
+until the scene is rebuilt (the per-layer picture cache in M1 refines this); the canvas
+renders on the main thread, so a long engine call (the one scene rebuild after each
+gesture or resize, an autosave holding the engine) delays that frame; before #1, pan and zoom recorded engine `SetView` steps that
 `NSUndoManager` never saw, so ⌘Z after a pan undid the wrong action (#94): the Metal
 canvas commits each gesture as one undo step mirrored into `NSUndoManager`, to be
 confirmed by hand before #94 closes; DuckDB errors reach the `carto` CLI and the

@@ -31,8 +31,10 @@ make fixtures    # Natural Earth test data into testdata/natural-earth
 ```
 
 Before opening a PR, from `engine/`: `cargo fmt --all --check`, `cargo clippy --workspace
---all-targets -- -D warnings`, `cargo test --workspace`. CI runs exactly these, then builds
-the app. `xcodebuild` prints harmless CoreSimulator noise on this toolchain; ignore it.
+--all-targets -- -D warnings`, `cargo test --workspace`. CI runs exactly these, then
+`cargo bench -p carto-labels --bench place -- --test` (the label placement budget) and two
+CLI smoke renders on Natural Earth, then builds the app. `xcodebuild` prints harmless
+CoreSimulator noise on this toolchain; ignore it.
 Metal tests print `skipped <test>: no Metal device` and pass where there is no GPU (some
 CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a failure.
 
@@ -49,8 +51,9 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   language.
 - Swift: main-actor UI, `nonisolated` for document read/write paths, no force-unwraps outside
   `loadView`. The engine object is `Sendable`; call it from any thread.
-- Tests: unit tests next to the code; golden-image tests for rendering; keep fixtures small or
-  fetched by `testdata/fetch.sh`.
+- Tests: unit tests next to the code; golden-image tests for rendering (committed PNGs under
+  `carto-render/tests/golden/`); keep fixtures small or fetched by `testdata/fetch.sh`, and
+  make tests that need fetched fixtures skip and pass when they are absent.
 - Decisions that change §4.2 of the plan get an ADR in `docs/adr/` (template there).
 - Commit messages: imperative subject, body explains why; reference the issue (`Closes #N`).
 - Do not commit anything under `app/build`, generated bindings, model weights or data; see
