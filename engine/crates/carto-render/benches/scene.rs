@@ -141,11 +141,14 @@ impl Gpu {
 
 /// A cold canvas frame: a new scene cache (and render thread) builds the
 /// scene, and with a GPU the Metal backend draws it, recording its
-/// pictures, at 2 px per point.
+/// pictures, at 2 px per point. Every run is cold: a new cache has a data
+/// version of its own, so no layer picture an earlier run recorded on this
+/// thread matches its keys.
 fn first_frame(db: &Database, project: &Project, vp: Viewport, gpu: Option<&mut Gpu>) {
     let mut cache = SceneCache::new();
     let frame = cache.settled_scene(db, project, vp).expect("scene");
     if let Some(gpu) = gpu {
+        let recorded = carto_render::picture::pictures_recorded();
         let target = gpu.offscreen.target(&gpu.texture);
         // SAFETY: the offscreen device, queue and texture outlive the call.
         unsafe {
@@ -159,6 +162,11 @@ fn first_frame(db: &Database, project: &Project, vp: Viewport, gpu: Option<&mut 
         }
         .expect("draw");
         gpu.offscreen.finish(&gpu.texture);
+        assert_eq!(
+            carto_render::picture::pictures_recorded() - recorded,
+            2,
+            "the frame recorded the points layer's picture and the scene's"
+        );
     }
 }
 

@@ -18,7 +18,8 @@
 //! - Any other frame (a settled frame of a moved view, an edited layer,
 //!   new data, a live frame beyond those bounds) asks the render thread for
 //!   the scene it wants and draws the cached one under its transform
-//!   meanwhile, or nothing yet: the frame is [stale](Frame::stale). When the
+//!   meanwhile, or nothing (before the first scene, and after a change of
+//!   map CRS): the frame is [stale](Frame::stale). When the
 //!   build is done the [observer](SceneCache::set_observer) is called, on
 //!   the render thread, and the next frame draws the new scene. Only the
 //!   newest request is built: one that is superseded while it waits is
@@ -29,13 +30,15 @@
 //! (`scene::Fragment`), and then assembled with the label pass, which needs
 //! them all. A layer's fragment is keyed by the layer (its name, source and
 //! style; opacity, blend mode, visibility and scale range apply at
-//! assembly), the map CRS, the exact viewport and the data version that
-//! [`invalidate`](SceneCache::invalidate) bumps: editing one layer's style
-//! rebuilds that layer only and assembles the rest from the cache. Fragments
-//! used by the last two scenes are kept, so an undo is assembled without a
-//! query too. The result is the display list
-//! [`build_scene`](crate::scene::build_scene) gives, which exports and the
-//! CLI keep building synchronously.
+//! assembly), the map CRS, the exact viewport and the data version, which
+//! [`invalidate`](SceneCache::invalidate) replaces and which no other cache in
+//! the process shares: editing one layer's style rebuilds that layer only and
+//! assembles the rest from the cache. Fragments used by the last two scenes
+//! are kept, so an undo is assembled without a query too. The result is the
+//! display list [`build_scene`](crate::scene::build_scene) gives, which
+//! exports and the CLI keep building synchronously, except that the canvas
+//! draws at most [`VERTEX_BUDGET`](crate::scene::VERTEX_BUDGET) coordinates
+//! per layer.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -52,7 +55,8 @@ use rayon::prelude::*;
 use crate::RenderError;
 use crate::picture::PictureKeys;
 use crate::scene::{
-    Fragment, ViewTransform, Viewport, assemble, build_fragment, drawn_vector_layers, query_rect,
+    Fragment, VERTEX_BUDGET, ViewTransform, Viewport, assemble, build_fragment,
+    drawn_vector_layers, query_rect,
 };
 
 /// How far the zoom may drift from the built scene, as a factor either way,
@@ -85,8 +89,8 @@ pub struct Frame<'a> {
     pub transform: ViewTransform,
     /// The frame does not show the scene it asked for, which the render
     /// thread is building: it shows an older scene moved into place (or
-    /// nothing, before the first scene), and the observer is called when
-    /// the new one is ready.
+    /// nothing, before the first scene and after a change of map CRS), and
+    /// the observer is called when the new one is ready.
     pub stale: bool,
     /// What the Skia backends may cache `list`'s pictures under
     /// (`crate::picture`); `None` for the empty list.
@@ -101,8 +105,12 @@ pub struct SceneCache {
     /// The newest request whose build failed, and why: frames asking for
     /// it fail too, rather than ask again.
     failed: Option<(Key, String)>,
-    /// Bumped by [`invalidate`](Self::invalidate) and when the database is
-    /// replaced.
+    /// Which data the scenes are built from: a new one from
+    /// [`next_data_version`] when the cache is made, by
+    /// [`invalidate`](Self::invalidate) and when the database is replaced.
+    /// It is unique in the process, so the layer pictures keyed by it
+    /// ([`PictureKeys::layers`]), which every cache drawing on a thread
+    /// shares, are never another cache's or older data's.
     data_version: u64,
     /// Of the newest scene asked for; a scene carries the generation of its
     /// request.
@@ -160,6 +168,18 @@ struct Entry {
 /// Numbers the scenes of every cache in the process, for [`PictureKeys`].
 static SCENES: AtomicU64 = AtomicU64::new(0);
 
+/// Numbers the data versions of every cache in the process.
+static DATA_VERSIONS: AtomicU64 = AtomicU64::new(0);
+
+/// A data version no cache in the process has used. Two documents can have
+/// the same layer (a duplicated package, a copy whose table was re-imported
+/// since) at the same view and window size: a version per cache would hash
+/// their layers alike, and the canvas would draw one document's layer
+/// picture in the other's window.
+fn next_data_version() -> u64 {
+    DATA_VERSIONS.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 impl Entry {
     /// The transform to draw this scene in `viewport` on a live frame, if
     /// it may be: the same project and data, a zoom within
@@ -204,7 +224,7 @@ impl SceneCache {
             current: None,
             requested: None,
             failed: None,
-            data_version: 0,
+            data_version: next_data_version(),
             generation: 0,
             worker: None,
             observer: None,
@@ -219,7 +239,7 @@ impl SceneCache {
     /// scene, rebuilding every layer, and draws the cached one until it is
     /// ready. A replaced database is noticed by itself ([`Database::id`]).
     pub fn invalidate(&mut self) {
-        self.data_version += 1;
+        self.data_version = next_data_version();
     }
 
     /// How many scenes have been built; for tests and diagnostics.
@@ -282,6 +302,12 @@ impl SceneCache {
                 self.request(project, viewport);
             }
             self.last_stale = live.is_none();
+            // A scene of another map CRS is in other units (degrees and
+            // metres, say): no transform puts it in place, so paper until the
+            // new scene is ready.
+            let movable = |e: &Entry| {
+                e.key.project.crs == project.crs && finite(&e.key.viewport.transform_to(&viewport))
+            };
             return Ok(match (&self.current, live) {
                 (Some(e), Some(t)) => Frame {
                     list: &e.list,
@@ -289,7 +315,7 @@ impl SceneCache {
                     stale: false,
                     pictures: Some(&e.pictures),
                 },
-                (Some(e), None) if finite(&e.key.viewport.transform_to(&viewport)) => Frame {
+                (Some(e), None) if movable(e) => Frame {
                     list: &e.list,
                     transform: e.key.viewport.transform_to(&viewport),
                     stale: true,
@@ -360,7 +386,7 @@ impl SceneCache {
             return Ok(());
         }
         if self.worker.is_some() {
-            self.data_version += 1;
+            self.data_version = next_data_version();
         }
         self.worker = None;
         self.requested = None;
@@ -678,6 +704,8 @@ struct FragmentKey {
     /// The viewport's extent (as bits) and size.
     extent: [u64; 4],
     size: (u32, u32),
+    /// Unique in the process ([`next_data_version`]), so the hash of a key
+    /// names a layer picture of this cache's data only.
     data_version: u64,
 }
 
@@ -706,7 +734,8 @@ struct LayerCache {
 
 impl LayerCache {
     /// Build the scene of `project` at `vp`: the fragments it lacks, in
-    /// parallel, then the assembly and label pass.
+    /// parallel and within the canvas's [`VERTEX_BUDGET`] each, then the
+    /// assembly and label pass.
     fn build(
         &mut self,
         connections: &Connections,
@@ -722,13 +751,19 @@ impl LayerCache {
             .iter()
             .map(|l| FragmentKey::new(l, project, vp, data_version))
             .collect();
-        let missing: Vec<usize> = (0..layers.len())
-            .filter(|&i| !self.fragments.contains_key(&keys[i]))
-            .collect();
+        let mut missing = Vec::new();
+        for (i, key) in keys.iter().enumerate() {
+            match self.fragments.get_mut(key) {
+                Some((_, used)) => *used = scene,
+                None => missing.push(i),
+            }
+        }
         layer_builds.fetch_add(missing.len() as u64, Ordering::Relaxed);
         let built: Vec<Result<Fragment, RenderError>> = missing
             .par_iter()
-            .map(|&i| connections.with(|db| build_fragment(db, project, layers[i], vp)))
+            .map(|&i| {
+                connections.with(|db| build_fragment(db, project, layers[i], vp, VERTEX_BUDGET))
+            })
             .collect();
         // Keep what was built; fail with the first error in drawing order.
         let mut error = None;
@@ -742,19 +777,21 @@ impl LayerCache {
                 }
             }
         }
+        // Keep what this scene and the one before used, whether or not it
+        // failed: while one layer keeps failing (a table that is gone),
+        // every pan would otherwise leave the other layers' fragments of
+        // its view behind.
+        self.fragments.retain(|_, (_, used)| *used + 1 >= scene);
         if let Some(e) = error {
             return Err(e);
         }
         let by_layer: HashMap<LayerId, &FragmentKey> =
             layers.iter().map(|l| l.id).zip(&keys).collect();
-        let fragments = &mut self.fragments;
+        let fragments = &self.fragments;
         let list = assemble(project, vp, &mut |layer| {
-            let (fragment, used) = fragments.get_mut(by_layer.get(&layer.id)?)?;
-            *used = scene;
+            let (fragment, _) = fragments.get(by_layer.get(&layer.id)?)?;
             Some(fragment.clone())
         });
-        // Keep what this scene and the one before used.
-        self.fragments.retain(|_, (_, used)| *used + 1 >= scene);
         let hashes = layers
             .iter()
             .zip(&keys)
@@ -1090,5 +1127,143 @@ mod tests {
         project.layers.clear();
         settle(&mut cache, &db, &project, view);
         assert_eq!(cache.builds(), 2);
+    }
+
+    /// While a layer keeps failing, the layers that build are kept for the
+    /// last two scenes only, as when every build succeeds.
+    #[test]
+    fn failing_builds_keep_the_fragments_of_two_scenes() {
+        let Some((db, mut project, _tmp)) = three_layers() else {
+            return;
+        };
+        project.layers.push(carto_core::Layer::vector(
+            "missing",
+            carto_core::VectorSource::Table {
+                table: "no_such_table".into(),
+                geometry_column: "geom".into(),
+                crs: carto_core::Crs::WGS84,
+            },
+            VectorStyle::default_polygon(),
+        ));
+        let connections = Connections::new(db.try_clone().unwrap());
+        let mut layers = LayerCache::default();
+        let built = AtomicU64::new(0);
+        let [x0, y0] = mercator(-2.0, -2.0);
+        let [x1, y1] = mercator(32.0, 32.0);
+        for i in 0..6 {
+            // A pan: every view is new.
+            let dx = i as f64 * 1e5;
+            let view = Viewport::fit(Bbox::new(x0 + dx, y0, x1 + dx, y1), 400, 300);
+            let err = layers.build(&connections, &project, &view, 1, &built);
+            assert!(err.is_err());
+            assert_eq!(built.load(Ordering::Relaxed), 4 * (i + 1));
+            assert!(
+                layers.fragments.len() <= 2 * 3,
+                "{} fragments after {} scenes",
+                layers.fragments.len(),
+                i + 1
+            );
+        }
+    }
+
+    /// After a change of map CRS the old scene is in other units, so a stale
+    /// frame draws paper rather than the old scene under a transform.
+    #[test]
+    fn stale_frames_of_another_crs_draw_paper() {
+        let Some((db, mut project, _tmp)) = three_layers() else {
+            return;
+        };
+        let [x0, y0] = mercator(-2.0, -2.0);
+        let [x1, y1] = mercator(32.0, 32.0);
+        let mut cache = SceneCache::new();
+        settle(
+            &mut cache,
+            &db,
+            &project,
+            Viewport::fit(Bbox::new(x0, y0, x1, y1), 400, 300),
+        );
+
+        // A new view in the same CRS: the old scene, moved into place.
+        let panned = Viewport::fit(Bbox::new(x0 + 1e5, y0, x1 + 1e5, y1), 400, 300);
+        project.view.extent = panned.extent;
+        let f = cache.frame(&db, &project, panned, Settled).unwrap();
+        assert!(f.stale && !f.list.root.is_empty(), "moved into place");
+        cache.wait();
+
+        // Change Projection: the view is now in degrees.
+        project.crs = carto_core::Crs::WGS84;
+        let degrees = Viewport::fit(Bbox::new(-2.0, -2.0, 32.0, 32.0), 400, 300);
+        project.view.extent = degrees.extent;
+        let f = cache.frame(&db, &project, degrees, Settled).unwrap();
+        assert!(f.stale);
+        assert!(f.list.root.is_empty(), "paper, not metres drawn as degrees");
+        assert!(f.pictures.is_none());
+        cache.wait();
+        assert!(!cache.frame(&db, &project, degrees, Settled).unwrap().stale);
+    }
+
+    /// Layer pictures are kept per thread, for every cache drawing there.
+    /// Two documents with the same layer and view (a duplicated package
+    /// whose table changed since) each draw their own data: their layers'
+    /// picture keys differ, and so do their pictures.
+    #[test]
+    fn caches_never_share_layer_pictures() {
+        let Some((db, project, _tmp)) = three_layers() else {
+            return;
+        };
+        // The same tables, the polygons moved.
+        let other = Database::open_in_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        for (name, json) in [
+            (
+                "polygons",
+                POLYGONS.replace("[20,", "[14,").replace("[30,", "[24,"),
+            ),
+            ("lines", LINES.into()),
+            ("points", POINTS.into()),
+        ] {
+            let path = tmp.path().join(format!("{name}.geojson"));
+            std::fs::write(&path, json).unwrap();
+            other.import_vector(&path, name).unwrap();
+        }
+        let [x0, y0] = mercator(-2.0, -2.0);
+        let [x1, y1] = mercator(32.0, 32.0);
+        let view = Viewport::fit(Bbox::new(x0, y0, x1, y1), 400, 300);
+        let (mut a, mut b) = (SceneCache::new(), SceneCache::new());
+        let fa = a.settled_scene(&db, &project, view).unwrap();
+        let (list_a, keys_a) = (fa.list.clone(), fa.pictures.unwrap().clone());
+        let fb = b.settled_scene(&other, &project, view).unwrap();
+        let (list_b, keys_b) = (fb.list.clone(), fb.pictures.unwrap().clone());
+        assert_ne!(list_a, list_b);
+        let polygons = project.layers[0].id.to_string();
+        assert_ne!(keys_a.layers[&polygons], keys_b.layers[&polygons]);
+
+        // Drawn on one thread, one after the other, as two windows are.
+        let rgba = |picture: &skia_safe::Picture| {
+            let mut surface = skia_safe::surfaces::raster_n32_premul((400, 300)).unwrap();
+            surface.canvas().clear(skia_safe::Color::WHITE);
+            surface.canvas().draw_picture(picture, None, None);
+            let info = skia_safe::ImageInfo::new(
+                (400, 300),
+                skia_safe::ColorType::RGBA8888,
+                skia_safe::AlphaType::Unpremul,
+                None,
+            );
+            let mut buf = vec![0u8; 400 * 300 * 4];
+            assert!(surface.read_pixels(&info, &mut buf, 400 * 4, (0, 0)));
+            buf
+        };
+        let picture_a = crate::picture::scene_picture(&list_a, &keys_a).unwrap();
+        let picture_b = crate::picture::scene_picture(&list_b, &keys_b).unwrap();
+        let white = Some(carto_core::Color::WHITE);
+        assert_eq!(
+            rgba(&picture_a),
+            crate::raster::render_rgba(&list_a, 400, 300, white).unwrap()
+        );
+        assert_eq!(
+            rgba(&picture_b),
+            crate::raster::render_rgba(&list_b, 400, 300, white).unwrap(),
+            "B's picture draws B's polygons"
+        );
     }
 }

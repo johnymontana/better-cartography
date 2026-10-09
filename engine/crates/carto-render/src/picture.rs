@@ -6,8 +6,9 @@
 //! for a path it has seen before. A picture holds the converted paths and
 //! shaped text, so replaying it costs neither, and Ganesh finds the same
 //! paths again on the next frame: on Natural Earth 1:10 m at 2560 × 1600 px
-//! the canvas went from ~250 ms to ~17 ms a frame (with the 4× MSAA of
-//! `crate::metal`, which lets Ganesh tessellate on the GPU).
+//! a pan frame went from ~250 ms to ~11 ms until the GPU is done, ~7 ms of
+//! it in the engine call (with the 4× MSAA of `crate::metal`, which lets
+//! Ganesh tessellate on the GPU).
 //!
 //! A scene is recorded under its [`PictureKeys`]: the scene's own number, and
 //! for each layer the render thread built on its own (`scene::Fragment`) the
@@ -38,7 +39,8 @@ pub struct PictureKeys {
     pub scene: u64,
     /// The id of each layer group built on its own, with the hash of what
     /// it was built from (the layer's source and style, the viewport, the
-    /// data version): a group under the same id and hash draws the same.
+    /// data version, which no two scene caches share): a group under the
+    /// same id and hash draws the same.
     pub layers: HashMap<String, u64>,
 }
 
