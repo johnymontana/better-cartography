@@ -1,12 +1,17 @@
-//! Data layer: the per-project DuckDB database (with the spatial extension)
-//! and GDAL access for rasters and for vector metadata.
+//! Data layer: the per-project DuckDB database (with the spatial extension),
+//! the style-to-SQL compiler and GDAL access for rasters and for vector
+//! metadata.
 
 pub mod db;
 pub mod raster;
+pub mod style_query;
 pub mod vector;
 
-pub use db::{ColumnInfo, Database, ImportSummary, TableInfo};
+pub use db::{ColumnInfo, Database, ImportSummary, TableInfo, is_geographic};
 pub use raster::{RasterInfo, raster_info};
+pub use style_query::{
+    CompiledQuery, Property, RenderParams, Slot, SlotValue, StyledRow, TableSource,
+};
 pub use vector::{VectorInfo, VectorLayerInfo, validate_crs, vector_crs, vector_info};
 
 #[derive(Debug, thiserror::Error)]

@@ -193,6 +193,9 @@ fn main() -> Result<()> {
                 s.render_png(width, height).context("rendering")?
             };
             std::fs::write(&out, png).with_context(|| format!("writing {}", out.display()))?;
+            for warning in s.last_render_warnings() {
+                eprintln!("warning: {warning}");
+            }
             println!("wrote {} ({width}×{height})", out.display());
         }
         Command::Info { file } => {

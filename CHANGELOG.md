@@ -33,3 +33,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   normalization, rewrites references with `UPDATE_GOLDEN=1` and leaves actual and diff images
   in `engine/target/golden-diffs`, which CI uploads on failure; golden scenes for the raster
   backend in `carto-render/tests/golden.rs`, with the Metal backend checked against them.
+- Data-driven styles (#8): a vector layer's rule compiles to one DuckDB query per render, with
+  a column per `{"sql": …}` property and the filter as `WHERE`
+  (`carto_data::style_query`); `color_ramp`, `interpolate_linear`, `step` and `size_by_scale`
+  macros; `scale_denominator` and `view_bbox` (in the layer's CRS) in every expression. Style
+  SQL DuckDB rejects, and values that can't be used, draw defaults and report warnings
+  (`Session::last_render_warnings`, `carto render` on stderr, `Engine.lastRenderWarnings()`).

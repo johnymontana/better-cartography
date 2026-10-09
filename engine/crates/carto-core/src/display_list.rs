@@ -14,6 +14,10 @@ use crate::style::Color;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DisplayList {
     pub root: Group,
+    /// Problems met while building the scene that did not stop it, e.g. a
+    /// style expression DuckDB rejected or features drawn with a default
+    /// colour. Backends ignore them; the session reports them.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

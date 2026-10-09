@@ -68,9 +68,17 @@ impl Color {
         }
     }
 
+    /// Parse `#rgb`, `#rrggbb` or `#rrggbbaa` (surrounding whitespace is
+    /// ignored). Anything else is an error, never a panic: this also parses
+    /// colours computed per feature by style SQL, i.e. arbitrary table data.
     pub fn from_hex(s: &str) -> Result<Color, ColorParseError> {
         let err = || ColorParseError(s.to_string());
         let hex = s.trim().strip_prefix('#').ok_or_else(err)?;
+        // Only ASCII hex digits: the slicing below is by byte, so a multibyte
+        // character would split, and `from_str_radix` would take a `+` sign.
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(err());
+        }
         let digit = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| err());
         match hex.len() {
             3 => {
@@ -469,6 +477,36 @@ mod tests {
         assert_eq!(Color::from_hex("#ff880080").unwrap().a, 128);
         assert_eq!(Color::rgba(1, 2, 3, 4).to_hex(), "#01020304");
         assert!(Color::from_hex("ff8800").is_err());
+    }
+
+    /// Malformed input is an error, never a panic: a multibyte character
+    /// where the byte-wise slicing would split it, a sign that
+    /// `from_str_radix` accepts, non-hex letters.
+    #[test]
+    fn malformed_colors_are_errors() {
+        for bad in [
+            "#éa",
+            "#aéaaa",
+            "#ö1",
+            "#négro",
+            "#aaaaaé",
+            "#+f+f+f",
+            "#+ff",
+            "#-1-1-1",
+            "#ggg",
+            "#12345",
+            "#",
+            "",
+            "#ff 00 0",
+            "#１２３",
+        ] {
+            assert_eq!(
+                Color::from_hex(bad),
+                Err(ColorParseError(bad.to_string())),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(Color::from_hex(" #F80 ").unwrap(), Color::rgb(255, 136, 0));
     }
 
     #[test]

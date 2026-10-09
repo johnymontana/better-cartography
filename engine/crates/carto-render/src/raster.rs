@@ -242,7 +242,10 @@ pub(crate) mod samples {
         for t in items {
             root.push(Item::Text(t));
         }
-        DisplayList { root }
+        DisplayList {
+            root,
+            ..Default::default()
+        }
     }
 }
 
@@ -268,7 +271,10 @@ mod tests {
             stroke: Some(Stroke::new(Color::rgb(0, 0, 255), 4.0)),
             feature: None,
         }));
-        let dl = DisplayList { root };
+        let dl = DisplayList {
+            root,
+            ..Default::default()
+        };
         let buf = render_rgba(&dl, 64, 64, Some(Color::WHITE)).unwrap();
         assert_eq!(
             pixel(&buf, 64, 32, 32),
@@ -301,7 +307,11 @@ mod tests {
         }));
         let mut root = Group::default();
         root.push(Item::Group(g));
-        let buf = render_rgba(&DisplayList { root }, 16, 16, Some(Color::WHITE)).unwrap();
+        let dl = DisplayList {
+            root,
+            ..Default::default()
+        };
+        let buf = render_rgba(&dl, 16, 16, Some(Color::WHITE)).unwrap();
         let p = pixel(&buf, 16, 8, 8);
         assert!(
             (120..=136).contains(&p[0]),

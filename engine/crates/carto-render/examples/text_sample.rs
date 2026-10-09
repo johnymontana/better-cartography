@@ -125,7 +125,11 @@ fn main() {
         root.push(Item::Text(t));
     }
 
-    let png = render_png(&DisplayList { root }, width, height, Some(SEA)).expect("render");
+    let dl = DisplayList {
+        root,
+        ..Default::default()
+    };
+    let png = render_png(&dl, width, height, Some(SEA)).expect("render");
     std::fs::write(&out, png).expect("write PNG");
     println!("{out}");
 }
