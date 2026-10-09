@@ -1,9 +1,17 @@
-//! `cargo bench -p carto-labels`: the label pass on 5 000 candidates.
+//! `cargo bench -p carto-labels`: placing 5 000 candidates.
 //!
-//! PLAN §4.7 sets the budget: placing 5 000 candidates takes under 100 ms.
-//! The bench asserts it (on the best of five runs, so a busy machine does
-//! not fail it) before handing over to criterion for the timings. It is not
-//! a `cargo test`, which builds without optimizations.
+//! PLAN §4.7 budgets the label pass at 100 ms for 5 000 candidates. This
+//! bench times its placement step alone (`place_with`: greedy placement
+//! and the bounded refinement) on 5 000 ready-made point candidates, and
+//! asserts the budget for that step (on the best of five runs, so a busy
+//! machine does not fail it) before handing over to criterion for the
+//! timings. It is not a `cargo test`, which builds without optimizations.
+//! CI runs it as `cargo bench -p carto-labels --bench place -- --test`: the
+//! assertion, then each benchmark once.
+//!
+//! The whole pass (resolving labels, shaping their text with SkParagraph,
+//! generating candidates, collecting obstacles, placing) is timed on
+//! Natural Earth by `cargo run -p carto-session --example label_pass_time`.
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};

@@ -136,16 +136,26 @@ read as text, so `NAME`, `upper(NAME)` or `NAME || ' ' || POP_MAX` all work; a
 Labels are not drawn with their layer. `build_scene` collects every layer's labels,
 measures their text, generates candidates (`carto-labels`: eight positions around a
 point, with leader lines farther out when `leader` is set; positions curved along a
-line, repeated every `repeat` points, avoiding sharp bends and kept reading left to
-right; the pole of inaccessibility of a polygon's largest part, or its longest chord
-with `follow_shape`), and places them in one pass, by priority, so that none overlaps
+line, repeated every `repeat` points (at most once per label width), avoiding sharp
+bends and kept reading left to right; the pole of inaccessibility of a polygon's
+largest part, or its longest chord with `follow_shape`), and places them in one pass, by priority, so that none overlaps
 another, a marker, or the strokes of a layer whose style has `"obstacle": true`
-(a layer's own strokes do not block its own labels). Placement is greedy with an
-R-tree, then refined within a fixed budget (moving placed labels to make room,
+(a layer's own strokes do not block its own labels; only the parts of strokes in view
+are obstacles, so their number does not grow as the map zooms in). Placement is greedy
+with an R-tree, then refined within a fixed budget (moving placed labels to make room,
 annealing moves from a fixed seed), and deterministic. The placed labels form a
-`labels` group drawn above all layers; labels that do not fit, or would leave the
-view, are dropped with one warning per layer. `cargo bench -p carto-labels` checks
-the plan's budget of 100 ms for 5 000 candidates (about 4 ms on an M-series Mac).
+`labels` group drawn above all layers, with one group per layer inside it that carries
+the layer's opacity times its group layers' and its blend mode (a group's, when its own
+is normal); labels that do not fit, or would leave the view, are dropped with one
+warning per layer.
+
+The plan budgets the label pass at 100 ms for 5 000 candidates. `cargo bench -p
+carto-labels` times and asserts the placement step alone (5 000 point candidates in
+4–6 ms on an M3 Max); CI runs it with `-- --test`. `cargo run -p carto-session
+--example label_pass_time` times the whole pass, text shaping and candidate generation
+included, on Natural Earth countries, rivers and places (2 565 candidates at the world
+view, 1280×800 pt): about 15 ms in the debug engine `make app` builds (`carto-labels`
+is optimized in dev builds; unoptimized it took 136 ms), 3–4 ms over Europe.
 
 ```sh
 carto style set map.bcarto <places-layer> --json - <<'EOF'
