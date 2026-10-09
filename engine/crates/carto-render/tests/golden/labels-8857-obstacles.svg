@@ -11,7 +11,7 @@
     <path d="M175.46 54.87C175.46 56.52 174.12 57.87 172.46 57.87C170.81 57.87 169.46 56.52 169.46 54.87C169.46 53.21 170.81 51.87 172.46 51.87C174.12 51.87 175.46 53.21 175.46 54.87Z" data-id="2" fill="#e53935" id="towns.2" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
     <path d="M259.21 107.36C259.21 109.02 257.87 110.36 256.21 110.36C254.56 110.36 253.21 109.02 253.21 107.36C253.21 105.7 254.56 104.36 256.21 104.36C257.87 104.36 259.21 105.7 259.21 107.36Z" data-id="3" fill="#e53935" id="towns.3" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
   </g>
-  <g data-layer="labels" id="labels">
+  <g id="labels">
     <g data-layer="towns" data-name="towns" id="towns-2">
       <g>
         <text fill="none" font-family="'Helvetica'" font-size="11" stroke="#fff59d" stroke-linejoin="round" stroke-width="5" text-anchor="middle" x="95.58" xml:space="preserve" y="131.97">
