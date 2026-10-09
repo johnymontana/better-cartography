@@ -36,14 +36,20 @@ jobs:
       # manifests, but not on the virtual root engine/Cargo.toml. A [profile] change there
       # would restore artifacts built with the old profile as a full match, rebuild every
       # dependency, and never save the result. Fold the profile sections into the key.
+      # The key also carries the Homebrew GDAL version: gdal-sys's build script bakes the
+      # Cellar path (/opt/homebrew/Cellar/gdal/<version>/lib) into the cached artifacts, and a
+      # cache built against one bottle revision fails to link ("library 'gdal' not found")
+      # once the runner image ships another.
       - name: Cargo profile key
         id: profile
-        run: echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
+          echo "gdal=$(brew list --versions gdal | tr ' ' '-')" >> "$GITHUB_OUTPUT"
       # Caches ~/.cargo and the dependency artifacts in engine/target.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
-          key: profile-${{ steps.profile.outputs.hash }}
+          key: profile-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
       - name: Format
         working-directory: engine
         run: cargo fmt --all --check
@@ -224,13 +230,15 @@ jobs:
         run: brew install gdal pkgconf xcodegen
       - name: Cargo profile key
         id: profile
-        run: echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
+          echo "gdal=$(brew list --versions gdal | tr ' ' '-')" >> "$GITHUB_OUTPUT"
       # Release artifacts on a different image: a cache of its own, never mixed with the
       # engine job's debug cache (the job id already separates them; the key names it).
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
-          key: release-${{ steps.profile.outputs.hash }}
+          key: release-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
       - name: Build engine XCFramework and Swift bindings
         run: scripts/build-engine.sh release
       - name: Generate and build the app
