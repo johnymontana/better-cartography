@@ -16,8 +16,9 @@ help:
 engine:
 	cd $(ROOT)engine && cargo build --workspace
 
+# A Mac has a GPU: fail rather than skip the Metal tests if none is found.
 test:
-	cd $(ROOT)engine && cargo test --workspace
+	cd $(ROOT)engine && CARTO_REQUIRE_GPU=1 cargo test --workspace
 
 fixtures:
 	$(ROOT)testdata/fetch.sh

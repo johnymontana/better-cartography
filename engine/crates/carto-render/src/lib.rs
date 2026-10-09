@@ -1,12 +1,15 @@
 //! Rendering: builds a display list from a project + database and draws it
-//! with Skia. M0 has the CPU raster backend (PNG); the Metal surface, PDF and
-//! SVG writers follow in M0/M1.
+//! with Skia. M0 has the CPU raster backend (PNG) and the Metal backend that
+//! draws the interactive canvas; the PDF and SVG writers follow in M1.
 
+pub mod cache;
+pub mod metal;
 pub mod raster;
 pub mod scene;
 
+pub use cache::{FrameKind, SceneCache};
 pub use raster::{render_png, render_rgba};
-pub use scene::{Viewport, build_scene};
+pub use scene::{ViewTransform, Viewport, build_scene};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
@@ -18,4 +21,6 @@ pub enum RenderError {
     Data(#[from] carto_data::DataError),
     #[error("bad geometry: {0}")]
     Geometry(String),
+    #[error("GPU: {0}")]
+    Gpu(String),
 }

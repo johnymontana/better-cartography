@@ -6,7 +6,7 @@ Rust workspace for the Better Cartography engine. Apache-2.0.
 |-------|------|
 | `carto-core` | Project, layer and style model; display-list IR; command/undo; `.bcarto` package I/O. No native deps. |
 | `carto-data` | DuckDB (+spatial) project database, GDAL raster/vector access, imports. |
-| `carto-render` | Scene building (DB → display list) and Skia backends (raster/PNG now; Metal, PDF, SVG later). |
+| `carto-render` | Scene building (DB → display list), the canvas scene cache and Skia backends (raster/PNG and Metal now; PDF, SVG later). |
 | `carto-labels` | Label candidate placement with R-tree collision. |
 | `carto-terrain` | DEM grids and CPU reference relief shading; Metal kernels arrive in M2. |
 | `carto-session` | One open project: project + history + database + render. Shared by the FFI and the CLI. |
@@ -18,3 +18,8 @@ Rust workspace for the Better Cartography engine. Apache-2.0.
 cargo build && cargo test
 cargo run -p carto-cli -- --help
 ```
+
+Tests that need a Metal device (`carto-render::metal`, the canvas tests in
+`carto-session`) print `skipped <test>: no Metal device` and pass on machines
+without one. `CARTO_REQUIRE_GPU=1` turns that skip into a failure; `make test`
+sets it, since development Macs have a GPU.

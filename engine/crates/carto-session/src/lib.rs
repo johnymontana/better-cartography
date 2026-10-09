@@ -9,14 +9,18 @@ use carto_core::command::SetStyle;
 use carto_core::command::{
     AddLayer, CommandError, History, RemoveLayer, SetLayerVisibility, SetView,
 };
+use carto_core::display_list::DisplayList;
 use carto_core::package::{self, Manifest, PackageError};
 use carto_core::{Crs, Layer, LayerId, LayerKind, Project, VectorSource, VectorStyle, View};
 use carto_data::{DataError, Database, sanitize_table_name};
-use carto_render::{RenderError, Viewport, build_scene, render_png};
+use carto_render::metal::with_shared_renderer;
+use carto_render::{RenderError, SceneCache, ViewTransform, Viewport, build_scene, render_png};
 use serde::{Deserialize, Serialize};
 
 pub use carto_core::Bbox;
 pub use carto_core::{Color, SimpleStyle};
+pub use carto_render::FrameKind;
+pub use carto_render::metal::MetalTarget;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -56,6 +60,8 @@ pub struct Session {
     history: History,
     db: Option<Database>,
     package_dir: Option<PathBuf>,
+    /// The canvas scene, reused across frames while only the view moves.
+    scene: SceneCache,
 }
 
 impl Session {
@@ -65,6 +71,7 @@ impl Session {
             history: History::new(),
             db: None,
             package_dir: None,
+            scene: SceneCache::new(),
         }
     }
 
@@ -86,6 +93,7 @@ impl Session {
             history: History::new(),
             db,
             package_dir: Some(dir.to_path_buf()),
+            scene: SceneCache::new(),
         })
     }
 
@@ -133,6 +141,7 @@ impl Session {
     /// Attach the package's database after the document knows where it lives.
     pub fn attach_database(&mut self, path: &Path) -> Result<(), SessionError> {
         self.db = Some(Database::open(path)?);
+        self.scene.invalidate();
         Ok(())
     }
 
@@ -188,6 +197,8 @@ impl Session {
         let target_crs = self.project.crs.to_auth_string();
         let db = self.db.as_ref().expect("database was just created");
         let summary = db.import_vector(path, &table)?;
+        // The table may replace one the cached scene was drawn from.
+        self.scene.invalidate();
         let crs = summary
             .crs
             .as_deref()
@@ -409,11 +420,316 @@ impl Session {
         style.set_simple_style(simple);
         self.set_style(id, style)
     }
+
+    /// Draw the map at `extent` into a Metal texture: the interactive canvas.
+    ///
+    /// `extent` is the view being shown, which during a pan or pinch runs
+    /// ahead of the committed project view; it is grown to the texture's
+    /// aspect as [`fit_extent`] describes. `scale` is texture pixels per
+    /// point: the scene is laid out in points (so stroke widths and marker
+    /// sizes are in points, as on paper) and drawn at full pixel resolution.
+    ///
+    /// `kind` says whether the view is moving. A [`FrameKind::Live`] frame
+    /// (mid-gesture, mid-resize) draws the cached scene under a transform
+    /// unless the project changed or the zoom drifted beyond 2×; a
+    /// [`FrameKind::Settled`] frame draws a scene built for exactly this
+    /// extent and size (see [`SceneCache`]). Any project or data change
+    /// rebuilds either way. A project without data draws the empty
+    /// background.
+    ///
+    /// # Safety
+    ///
+    /// The pointers in `target` must be live Metal objects as described on
+    /// [`MetalTarget`]; the device and queue are retained by the process-wide
+    /// renderer until a different pair is passed.
+    pub unsafe fn render_into_texture(
+        &mut self,
+        target: &MetalTarget,
+        scale: f64,
+        extent: Bbox,
+        kind: FrameKind,
+    ) -> Result<(), SessionError> {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        let points = |px: u32| ((px as f64 / scale).round() as u32).max(1);
+        let viewport = Viewport::fit(extent, points(target.width), points(target.height));
+        let empty = DisplayList::default();
+        let (list, transform) = match &self.db {
+            Some(db) => self.scene.scene(db, &self.project, viewport, kind)?,
+            None => (&empty, ViewTransform::IDENTITY),
+        };
+        let transform = transform.then_scale(scale);
+        // SAFETY: forwarded from the caller.
+        unsafe {
+            with_shared_renderer(target.device, target.queue, |renderer| {
+                renderer.render(target, list, Some(Color::WHITE), transform)
+            })
+        }?;
+        Ok(())
+    }
+
+    /// [`render_png`](Self::render_png) through the Metal backend: draws the
+    /// current view as the canvas does (a settled frame at one pixel per
+    /// point) into an offscreen texture of the system GPU and reads it back.
+    /// For exercising the GPU path headlessly (`carto render --gpu`); fails
+    /// on machines without a Metal device.
+    #[cfg(feature = "offscreen")]
+    pub fn render_png_gpu(&mut self, width: u32, height: u32) -> Result<Vec<u8>, SessionError> {
+        use carto_render::metal::offscreen::Offscreen;
+        if self.db.is_none() {
+            return Err(SessionError::NoDatabase);
+        }
+        if width == 0 || height == 0 {
+            return Err(RenderError::Surface(width, height).into());
+        }
+        let gpu = Offscreen::system_default()
+            .ok_or_else(|| RenderError::Gpu("no Metal device".into()))?;
+        let texture = gpu.texture(width, height);
+        let extent = self.project.view.extent;
+        // SAFETY: the offscreen device, queue and texture outlive the call.
+        unsafe {
+            self.render_into_texture(&gpu.target(&texture), 1.0, extent, FrameKind::Settled)
+        }?;
+        Ok(gpu.read_png(&texture)?)
+    }
+
+    /// Scenes built for the canvas so far; for tests and diagnostics.
+    pub fn scene_builds(&self) -> u64 {
+        self.scene.builds()
+    }
+}
+
+/// The extent a `width`×`height` canvas (in any unit, e.g. points) shows for
+/// `extent`: grown, never shrunk, to the canvas's aspect ratio around its
+/// centre, the same fit [`Session::render_into_texture`] and
+/// [`Session::render_png`] apply. Gesture code measures pans and zoom anchors
+/// against this rather than against `extent`. Returns `extent` unchanged for
+/// an empty canvas.
+pub fn fit_extent(extent: Bbox, width: f64, height: f64) -> Bbox {
+    let usable = |v: f64| v.is_finite() && v > 0.0;
+    if !(usable(width) && usable(height)) {
+        return extent;
+    }
+    extent.fit_aspect(width / height)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use carto_render::metal::offscreen::Offscreen;
+
+    const SQUARE: &str = r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
+        "properties": {}, "geometry": {"type": "Polygon",
+        "coordinates": [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}}]}"#;
+
+    fn pixel(buf: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * width + x) * 4) as usize;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    }
+
+    fn moved(b: Bbox, dx: f64, zoom: f64) -> Bbox {
+        let [cx, cy] = b.center();
+        let (hw, hh) = (b.width() / 2.0 / zoom, b.height() / 2.0 / zoom);
+        Bbox::new(cx + dx - hw, cy - hh, cx + dx + hw, cy + hh)
+    }
+
+    /// A session with the one-square layer, and the layer's id.
+    fn square_session(dir: &Path) -> (Session, String) {
+        let path = dir.join("square.geojson");
+        std::fs::write(&path, SQUARE).unwrap();
+        let mut s = Session::new("canvas");
+        let layer = s.import_vector(&path, None).unwrap();
+        (s, layer.id)
+    }
+
+    const FILL: [u8; 4] = [0xcf, 0xd8, 0xdc, 255];
+    const PAPER: [u8; 4] = [255, 255, 255, 255];
+
+    // Without a GPU the canvas tests report themselves skipped and return
+    // early (see `Offscreen::for_test`).
+    #[test]
+    fn canvas_reuses_the_scene_while_the_view_moves() {
+        let Some(gpu) = Offscreen::for_test("canvas_reuses_the_scene_while_the_view_moves") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, layer) = square_session(dir.path());
+        let tex = gpu.texture(400, 200);
+        let target = gpu.target(&tex);
+        use FrameKind::{Live, Settled};
+
+        let view = s.view_extent();
+        unsafe { s.render_into_texture(&target, 2.0, view, Settled) }.unwrap();
+        let px = gpu.read_rgba(&tex);
+        // The square spans x ≈ 110..290 of 400 px.
+        assert_eq!(
+            pixel(&px, 400, 200, 100),
+            FILL,
+            "the square fills the centre"
+        );
+        assert_eq!(pixel(&px, 400, 260, 100), FILL, "right part of the square");
+        assert_eq!(pixel(&px, 400, 100, 100), PAPER, "left of the square");
+        assert_eq!(pixel(&px, 400, 2, 2), PAPER, "the corner is paper");
+        assert_eq!(s.scene_builds(), 1);
+
+        // A gesture: pan, then zoom in 1.5×; drawn from the cached scene.
+        let width = view.width();
+        let panned = moved(view, width * 0.3, 1.0);
+        unsafe { s.render_into_texture(&target, 2.0, panned, Live) }.unwrap();
+        // Panning by 30 % of the view width moves the square ≈ 60 px left.
+        let px = gpu.read_rgba(&tex);
+        assert_eq!(pixel(&px, 400, 100, 100), FILL, "the square moved left");
+        assert_eq!(pixel(&px, 400, 260, 100), PAPER, "and uncovered paper");
+        let zoomed = moved(view, 0.0, 1.5);
+        unsafe { s.render_into_texture(&target, 2.0, zoomed, Live) }.unwrap();
+        assert_eq!(s.scene_builds(), 1, "the gesture reused the scene");
+
+        // Committing the view, or any project change, rebuilds.
+        s.set_view_extent(zoomed).unwrap();
+        unsafe { s.render_into_texture(&target, 2.0, zoomed, Settled) }.unwrap();
+        assert_eq!(s.scene_builds(), 2);
+        s.set_layer_visibility(&layer, false).unwrap();
+        unsafe { s.render_into_texture(&target, 2.0, zoomed, Live) }.unwrap();
+        assert_eq!(s.scene_builds(), 3, "even on a live frame");
+        let px = gpu.read_rgba(&tex);
+        assert_eq!(pixel(&px, 400, 200, 100), PAPER, "the hidden layer is gone");
+        s.undo().unwrap();
+        unsafe { s.render_into_texture(&target, 2.0, zoomed, Settled) }.unwrap();
+        assert_eq!(s.scene_builds(), 4, "undo rebuilds");
+    }
+
+    #[test]
+    fn canvas_reuses_the_scene_during_a_resize_and_rebuilds_once_it_settles() {
+        let Some(gpu) = Offscreen::for_test(
+            "canvas_reuses_the_scene_during_a_resize_and_rebuilds_once_it_settles",
+        ) else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, _) = square_session(dir.path());
+        let view = s.view_extent();
+        use FrameKind::{Live, Settled};
+        let small = gpu.texture(400, 200);
+        unsafe { s.render_into_texture(&gpu.target(&small), 2.0, view, Settled) }.unwrap();
+        assert_eq!(s.scene_builds(), 1);
+
+        // The window grows a little wider each frame of a live resize.
+        let mut last = None;
+        for width in [440, 480, 520, 560, 600] {
+            let tex = gpu.texture(width, 200);
+            unsafe { s.render_into_texture(&gpu.target(&tex), 2.0, view, Live) }.unwrap();
+            last = Some(tex);
+        }
+        assert_eq!(s.scene_builds(), 1, "live resize frames reuse the scene");
+        // At the same zoom the square stays centred, now at x = 300 of 600.
+        let wide = last.unwrap();
+        let px = gpu.read_rgba(&wide);
+        assert_eq!(pixel(&px, 600, 300, 100), FILL, "the square, centred");
+        assert_eq!(pixel(&px, 600, 150, 100), PAPER, "paper left of it");
+
+        // The size settles: one rebuild for it, then reuse.
+        let target = gpu.target(&wide);
+        unsafe { s.render_into_texture(&target, 2.0, view, Settled) }.unwrap();
+        assert_eq!(s.scene_builds(), 2, "the settled size rebuilds");
+        let rebuilt = gpu.read_rgba(&wide);
+        let differing = px
+            .chunks_exact(4)
+            .zip(rebuilt.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            differing <= 600 * 200 / 100,
+            "the rebuilt frame looks like the live one ({differing} pixels differ)"
+        );
+        unsafe { s.render_into_texture(&target, 2.0, view, Settled) }.unwrap();
+        assert_eq!(s.scene_builds(), 2);
+    }
+
+    #[test]
+    fn canvas_without_data_draws_paper() {
+        let Some(gpu) = Offscreen::for_test("canvas_without_data_draws_paper") else {
+            return;
+        };
+        let mut s = Session::new("empty");
+        let tex = gpu.texture(16, 16);
+        let view = s.view_extent();
+        unsafe { s.render_into_texture(&gpu.target(&tex), 1.0, view, FrameKind::Settled) }.unwrap();
+        let px = gpu.read_rgba(&tex);
+        assert!(px.chunks_exact(4).all(|p| p == PAPER));
+    }
+
+    /// `carto render --gpu`: the Metal path drawn offscreen gives the same
+    /// picture as `render_png`, up to anti-aliasing.
+    #[cfg(feature = "offscreen")]
+    #[test]
+    fn gpu_png_matches_the_cpu_png() {
+        if Offscreen::for_test("gpu_png_matches_the_cpu_png").is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, _) = square_session(dir.path());
+        let decode = |png: &[u8]| {
+            let image =
+                skia_safe::images::deferred_from_encoded_data(skia_safe::Data::new_copy(png), None)
+                    .expect("a PNG");
+            let info = skia_safe::ImageInfo::new(
+                image.dimensions(),
+                skia_safe::ColorType::RGBA8888,
+                skia_safe::AlphaType::Unpremul,
+                None,
+            );
+            let mut px = vec![0u8; info.compute_min_byte_size()];
+            assert!(image.read_pixels(
+                &info,
+                &mut px,
+                info.min_row_bytes(),
+                (0, 0),
+                skia_safe::image::CachingHint::Allow,
+            ));
+            (image.width(), px)
+        };
+        let (cpu_width, cpu) = decode(&s.render_png(160, 100).unwrap());
+        let (gpu_width, gpu) = decode(&s.render_png_gpu(160, 100).unwrap());
+        assert_eq!((cpu_width, gpu_width), (160, 160));
+        assert_eq!(pixel(&gpu, 160, 80, 50), FILL, "the square in the centre");
+        assert_eq!(pixel(&gpu, 160, 2, 2), PAPER, "paper in the corner");
+        let differing = cpu
+            .chunks_exact(4)
+            .zip(gpu.chunks_exact(4))
+            .filter(|(c, g)| c.iter().zip(g.iter()).any(|(a, b)| a.abs_diff(*b) > 8))
+            .count();
+        assert!(
+            differing <= 160 * 100 / 50,
+            "{differing} pixels differ from render_png"
+        );
+        assert!(matches!(
+            s.render_png_gpu(0, 100),
+            Err(SessionError::Render(RenderError::Surface(0, 100)))
+        ));
+    }
+
+    #[test]
+    fn fit_extent_is_the_fit_the_canvas_draws() {
+        let extent = Bbox::new(0.0, 0.0, 10.0, 10.0);
+        assert_eq!(
+            fit_extent(extent, 200.0, 100.0),
+            Bbox::new(-5.0, 0.0, 15.0, 10.0)
+        );
+        assert_eq!(
+            fit_extent(extent, 100.0, 200.0),
+            Bbox::new(0.0, -5.0, 10.0, 15.0)
+        );
+        assert_eq!(
+            fit_extent(extent, 400.0, 200.0),
+            Viewport::fit(extent, 400, 200).extent
+        );
+        for (w, h) in [(0.0, 100.0), (100.0, 0.0), (f64::NAN, 1.0), (-1.0, 1.0)] {
+            assert_eq!(fit_extent(extent, w, h), extent, "{w}×{h}");
+        }
+    }
 
     /// A session with one table-backed polygon layer and no database, which
     /// is all the style API needs.

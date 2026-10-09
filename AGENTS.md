@@ -33,6 +33,8 @@ make fixtures    # Natural Earth test data into testdata/natural-earth
 Before opening a PR, from `engine/`: `cargo fmt --all --check`, `cargo clippy --workspace
 --all-targets -- -D warnings`, `cargo test --workspace`. CI runs exactly these, then builds
 the app. `xcodebuild` prints harmless CoreSimulator noise on this toolchain; ignore it.
+Metal tests print `skipped <test>: no Metal device` and pass where there is no GPU (some
+CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a failure.
 
 ## Conventions
 
