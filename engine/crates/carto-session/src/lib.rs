@@ -1090,14 +1090,59 @@ mod tests {
         assert!(!s.can_undo());
         assert_eq!(s.crs(), "EPSG:3857");
 
-        // Not a style problem: rendering fails rather than warning.
-        assert!(
-            matches!(
-                s.render_png(40, 20),
-                Err(SessionError::Render(RenderError::Data(DataError::Db(_))))
-            ),
-            "a layer DuckDB cannot reproject fails the render"
+        // The connection is usable after the failed `set_crs`, so the render
+        // below fails because DuckDB cannot reproject the layer, not because
+        // a failure left the connection failing its next statement (#95).
+        let db = s.database().unwrap();
+        assert_eq!(db.row_count("strips").unwrap(), 2);
+
+        // Not a style problem: rendering fails rather than warning, every
+        // time.
+        for _ in 0..2 {
+            assert!(
+                matches!(
+                    s.render_png(40, 20),
+                    Err(SessionError::Render(RenderError::Data(DataError::Db(_))))
+                ),
+                "a layer DuckDB cannot reproject fails the render"
+            );
+            assert_eq!(db.row_count("strips").unwrap(), 2);
+        }
+    }
+
+    /// A statement that fails elsewhere on the connection must not change
+    /// the next render: in this binary (#95) it leaves the connection
+    /// failing its next statement, which used to be the render's styled
+    /// query, so a ramp was drawn in default grey with a warning blaming
+    /// its SQL (and cached so by the canvas).
+    #[test]
+    fn a_failed_statement_elsewhere_does_not_change_the_next_render() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, _tmp) = pop_session();
+        let ramp = fill_style(
+            serde_json::json!({"sql": "color_ramp('viridis', pop / 20)"}),
+            None,
         );
+        s.set_style_json(&id, &ramp).unwrap();
+        let expected = (rgb("#21908c"), rgb("#fde725"));
+
+        // Through `Database`, which recovers after its own failures: the
+        // next statement, whatever it is, succeeds.
+        let db = s.database().unwrap();
+        assert!(db.query_json("SELECT * FROM nope").is_err());
+        assert_eq!(db.row_count("pop_squares").unwrap(), 2);
+        assert!(db.query_json("SELECT * FROM nope").is_err());
+        assert_eq!(centres(&s), expected);
+        assert!(s.last_render_warnings().is_empty());
+
+        // Through the raw connection, which does not: the render's styled
+        // query fails once, and its retry draws the ramp.
+        let db = s.database().unwrap();
+        assert!(db.conn().prepare("SELECT * FROM nope").is_err());
+        assert_eq!(centres(&s), expected);
+        assert!(s.last_render_warnings().is_empty());
     }
 
     // Style SQL. These run in the test binary that links the whole engine,
@@ -1217,11 +1262,16 @@ mod tests {
         let (mut s, id, _tmp) = pop_session();
         // An unknown column, a syntax error (which DuckDB's parser would
         // otherwise throw straight through the C API, aborting the process),
-        // and a type error.
+        // and a type error, which fail while the query is prepared; then a
+        // failed cast of the text 'A' and `error()`, which fail while it
+        // runs, through the executor's error handling rather than the
+        // prepare path.
         for bad in [
             "color_ramp('viridis', no_such_column)",
             "color_ramp('viridis', pop / )",
             "color_ramp('viridis', name)",
+            "CASE WHEN CAST(name AS INTEGER) > 0 THEN '#ff0000' END",
+            "error('boom')",
         ] {
             s.set_style_json(&id, &fill_style(serde_json::json!({"sql": bad}), None))
                 .unwrap();
@@ -1258,6 +1308,20 @@ mod tests {
         assert!(warnings[0].contains("the filter of rule “default” failed"));
         assert_eq!(s.database().unwrap().row_count("pop_squares").unwrap(), 2);
 
+        // A filter that fails while it runs draws nothing too.
+        let failing = fill_style(
+            serde_json::json!("#ff0000"),
+            Some("CAST(name AS INTEGER) > 0"),
+        );
+        s.set_style_json(&id, &failing).unwrap();
+        assert_eq!(centres(&s), (PAPER, PAPER));
+        let warnings = s.last_render_warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("the filter of rule “default” failed"));
+        s.set_style_json(&id, &good).unwrap();
+        assert_eq!(centres(&s), (rgb("#21908c"), rgb("#fde725")));
+        assert!(s.last_render_warnings().is_empty());
+
         // The canvas path reports warnings too.
         if let Some(gpu) = Offscreen::for_test("invalid_style_sql_warns_and_draws_defaults") {
             s.set_style_json(&id, &good).unwrap();
@@ -1280,10 +1344,20 @@ mod tests {
             return;
         }
         let (mut s, id, _tmp) = pop_session();
-        // A gets NULL, B a colour; then A a malformed colour.
+        // A gets NULL, B a colour; then A a malformed colour. A non-ASCII
+        // character where `Color::from_hex` slices by byte must not panic
+        // (which would poison the app's engine lock) but count like any other.
         for (sql, example) in [
             ("CASE WHEN pop > 15 THEN '#ff0000' END", "NULL"),
             ("CASE WHEN pop > 15 THEN '#ff0000' ELSE 'red' END", "“red”"),
+            (
+                "CASE WHEN pop > 15 THEN '#ff0000' ELSE '#' || 'éa' END",
+                "“#éa”",
+            ),
+            (
+                "CASE WHEN pop > 15 THEN '#ff0000' ELSE '#aéaaa' END",
+                "“#aéaaa”",
+            ),
         ] {
             s.set_style_json(&id, &fill_style(serde_json::json!({"sql": sql}), None))
                 .unwrap();
@@ -1312,16 +1386,61 @@ mod tests {
             Some("pop > 0"),
         );
         s.set_style_json(&pop, &style).unwrap();
-        let queries = |s: &Session| s.database().unwrap().queries_run();
+        // Every statement DuckDB runs during a render, from its query log.
+        let statements = |s: &Session| {
+            let db = s.database().unwrap();
+            let (png, statements) = db.statements_run_by(|| s.render_png(W, H)).unwrap();
+            png.unwrap();
+            assert!(s.last_render_warnings().is_empty());
+            statements
+        };
+        let styled =
+            |table: &str| format!("SELECT * FROM query('SELECT \"{table}\".rowid, ST_AsGeoJSON(");
 
-        let before = queries(&s);
-        s.render_png(W, H).unwrap();
-        assert_eq!(queries(&s) - before, 2, "two visible layers");
+        let ran = statements(&s);
+        assert_eq!(ran.len(), 2, "two visible layers: {ran:#?}");
+        let pop_query = ran.iter().find(|q| q.starts_with(&styled("pop_squares")));
+        assert!(
+            pop_query.is_some_and(|q| q.contains("color_ramp(''magma''")),
+            "{ran:#?}"
+        );
+        assert!(
+            ran.iter().any(|q| q.starts_with(&styled("strips"))),
+            "{ran:#?}"
+        );
 
         s.set_layer_visibility(&strips, false).unwrap();
-        let before = queries(&s);
-        s.render_png(W, H).unwrap();
-        assert_eq!(queries(&s) - before, 1, "one visible layer");
+        let ran = statements(&s);
+        assert_eq!(ran.len(), 1, "one visible layer: {ran:#?}");
+        assert!(ran[0].starts_with(&styled("pop_squares")), "{}", ran[0]);
+    }
+
+    /// `view_bbox` is in the layer's CRS, like `geom`, so
+    /// `ST_Intersects(geom, view_bbox)` keeps what is in view on a
+    /// reprojected layer (degrees here, the map in Web Mercator metres).
+    #[test]
+    fn view_bbox_filters_a_reprojected_layer() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, _tmp) = pop_session();
+        // A view of most of square B (2..20 E, 10 S..10 N) at the canvas's 2:1, A
+        // outside it. In metres it does not contain B in degrees, so a view_bbox
+        // in map units would keep nothing.
+        let x = |lon: f64| lon * 20_037_508.342_789_244 / 180.0;
+        s.set_view_extent(Bbox::new(x(5.0), -x(10.0), x(45.0), x(10.0)))
+            .unwrap();
+        let in_view = fill_style(
+            serde_json::json!({"sql":
+                "CASE WHEN ST_Intersects(geom, view_bbox) THEN '#ff0000' ELSE '#0000ff' END"}),
+            Some("ST_Intersects(geom, view_bbox)"),
+        );
+        s.set_style_json(&id, &in_view).unwrap();
+        let (width, px) = decode_png(&s.render_png(W, H).unwrap());
+        assert_eq!(width, W as i32);
+        let vp = Viewport::fit(s.view_extent(), W, H);
+        let [bx, by] = vp.to_px(x(11.0), 0.0);
+        assert_eq!(pixel(&px, W, bx as u32, by as u32), rgb("#ff0000"));
         assert!(s.last_render_warnings().is_empty());
     }
 

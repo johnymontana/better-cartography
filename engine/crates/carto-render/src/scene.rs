@@ -228,12 +228,16 @@ fn build_layer(
 /// Run `rule`'s compiled query: the features to draw and the slots their
 /// values belong to.
 ///
-/// SQL that DuckDB rejects does not fail the render. The query is retried
-/// without the SQL properties, which then take their defaults, and if that
-/// fails too, without the filter: when only the filter was at fault the rule
-/// draws nothing. Each case adds one warning. When even the bare geometry
-/// query fails the problem is not the style (a missing table, a CRS DuckDB
-/// cannot use) and the error is returned.
+/// SQL that DuckDB rejects does not fail the render. A failed query is
+/// first run once more: the failure may not be the style's but a statement
+/// that failed earlier on the connection, outside [`Database`]'s methods
+/// (which recover after their own failures), and left it failing its next
+/// statement (#95); the failed query recovered it. If it fails again, the
+/// query is retried without the SQL properties, which then take their
+/// defaults, and if that fails too, without the filter: when only the filter
+/// was at fault the rule draws nothing. Each case adds one warning. When
+/// even the bare geometry query fails the problem is not the style (a
+/// missing table, a CRS DuckDB cannot use) and the error is returned.
 fn query_rule(
     db: &Database,
     layer_name: &str,
@@ -243,7 +247,11 @@ fn query_rule(
     warnings: &mut Vec<String>,
 ) -> Result<(Vec<StyledRow>, Vec<Slot>), RenderError> {
     let compiled = style_query::compile(rule, source, params);
-    let mut error = match db.query_styled(&compiled) {
+    let result = match db.query_styled(&compiled) {
+        Err(DataError::Db(_)) => db.query_styled(&compiled),
+        other => other,
+    };
+    let mut error = match result {
         Ok(rows) => return Ok((rows, compiled.slots)),
         Err(DataError::Db(e)) => e,
         Err(e) => return Err(e.into()),
@@ -696,15 +704,21 @@ mod tests {
             .into_owned();
         assert_eq!(c.fill, Some(Paint::from(DEFAULT_FILL)));
         template.resolve(&[text("#fff"), Some(SlotValue::Number(0.0))]);
+        // Table data, not just style JSON: a multibyte character where a
+        // byte-wise parser would split it is unusable, not a panic.
+        let d = template
+            .resolve(&[text("#aéaaa"), Some(SlotValue::Number(1.0))])
+            .into_owned();
+        assert_eq!(d.fill, Some(Paint::from(DEFAULT_FILL)));
 
         let mut warnings = Vec::new();
         template.report("Countries", &mut warnings);
         assert_eq!(
             warnings,
             [
-                "layer “Countries”: 2 of 4 features got no usable fill color from `x` \
+                "layer “Countries”: 3 of 5 features got no usable fill color from `x` \
                  (e.g. NULL) and use the default",
-                "layer “Countries”: 2 of 4 features got no usable stroke width from `x` \
+                "layer “Countries”: 2 of 5 features got no usable stroke width from `x` \
                  (e.g. -1) and use the default",
             ]
         );

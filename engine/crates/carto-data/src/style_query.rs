@@ -11,7 +11,20 @@
 //!
 //! - `scale_denominator` (`DOUBLE`): the map scale is 1 : `scale_denominator`
 //!   at the output size;
-//! - `view_bbox` (`GEOMETRY`): the visible extent, in map CRS units.
+//! - `view_bbox` (`GEOMETRY`): a rectangle covering the visible part of the
+//!   map, in the layer's CRS, the CRS of its geometry column, so that
+//!   `ST_Intersects(geom, view_bbox)` selects the features in view. When the
+//!   map CRS differs it is the bounding box of the view mapped into the
+//!   layer's CRS, padded slightly. When the view reaches beyond the map
+//!   projection's valid area (a whole-world view in Equal Earth, say), it
+//!   covers everything: the whole world for a geographic layer.
+//!
+//! Expressions see the table's own columns, so `geom` is the untransformed
+//! geometry. The parameters live in a one-row subquery named
+//! [`PARAMS_ALIAS`]. If the layer has a column called `scale_denominator` or
+//! `view_bbox`, the bare name is ambiguous and DuckDB rejects the
+//! expression: qualify it, as `"<table>".view_bbox` for the column or
+//! `__carto_params.view_bbox` for the parameter.
 //!
 //! Colours are hex strings (`#rrggbb` or `#rrggbbaa`), lengths numbers in
 //! points. A value that cannot be used (`NULL`, a malformed colour) falls back
@@ -19,8 +32,18 @@
 
 use carto_core::{Bbox, Rule, SymbolLayer};
 
-use crate::db::transform_expr;
+use crate::db::{is_geographic, transform_expr};
 use crate::{quote_ident, quote_literal};
+
+/// Alias of the one-row subquery that holds the render parameters. Imported
+/// tables are named by [`sanitize_table_name`](crate::sanitize_table_name),
+/// which never starts a name with an underscore, so a layer's table never
+/// shares it and `<table>.<column>` in an expression always means the
+/// layer's column. (DuckDB 1.5 accepts a table and a subquery with the same
+/// name, resolving `name.column` by which of them has the column, so with
+/// a plain `params` alias a `params` table would turn `params.view_bbox`
+/// into a lookup in two places.)
+pub const PARAMS_ALIAS: &str = "__carto_params";
 
 /// The properties of a symbol layer that can be SQL expressions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -96,7 +119,8 @@ pub struct RenderParams<'a> {
     /// The map CRS the geometry is projected into.
     pub target_crs: &'a str,
     pub scale_denominator: f64,
-    /// The visible extent in `target_crs` units.
+    /// The visible extent in `target_crs` units. Expressions see it in the
+    /// layer's CRS as `view_bbox` (see the [module docs](self)).
     pub view_bbox: Bbox,
 }
 
@@ -122,10 +146,10 @@ pub struct StyledRow {
 ///
 /// This is pure string building, so the SQL can be asserted in tests. The
 /// render parameters are written into the query as literals in a one-row
-/// `params` subquery rather than bound with `?`: bound parameters fail to
-/// prepare inside spatial functions in the binaries that link the whole
-/// engine (#95). Expressions refer to them by name either way. Scale ranges
-/// (`min_scale`, `max_scale`) are not applied here.
+/// [`PARAMS_ALIAS`] subquery rather than bound with `?`: bound parameters
+/// fail to prepare inside spatial functions in the binaries that link the
+/// whole engine (#95). Expressions refer to them by name either way. Scale
+/// ranges (`min_scale`, `max_scale`) are not applied here.
 pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> CompiledQuery {
     let mut slots = Vec::new();
     let mut add = |layer: usize, property: Property, sql: Option<&str>| {
@@ -169,20 +193,109 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
         };
         sql.push_str(&format!(",\n  {column} AS p{i}"));
     }
-    let b = params.view_bbox;
     sql.push_str(&format!(
-        "\nFROM {t}, (SELECT {} AS scale_denominator, ST_MakeEnvelope({}, {}, {}, {}) AS view_bbox) AS params\
+        "\nFROM {t}, (SELECT {} AS scale_denominator, {} AS view_bbox) AS {PARAMS_ALIAS}\
          \nWHERE {g} IS NOT NULL",
         double_literal(params.scale_denominator),
-        double_literal(b.min_x),
-        double_literal(b.min_y),
-        double_literal(b.max_x),
-        double_literal(b.max_y),
+        view_bbox_sql(params.view_bbox, source.crs, params.target_crs),
     ));
     if let Some(filter) = rule.filter.as_deref().filter(|f| !f.trim().is_empty()) {
         sql.push_str(&format!(" AND ({filter}\n)"));
     }
     CompiledQuery { sql, slots }
+}
+
+/// Grid segments per side when mapping the view into the layer's CRS.
+const VIEW_GRID: u32 = 16;
+
+/// The `view_bbox` parameter: `view` (in `target_crs`) as a rectangle in
+/// `source_crs`, the layer's CRS (see the [module docs](self)).
+///
+/// With one CRS this is the view itself. Otherwise a 17 × 17 grid over the
+/// view is mapped into the layer's CRS, and the rectangle is the samples'
+/// bounding box, padded by 1/32 of its size on each side for the curvature
+/// between samples. Each sample is projected back and must land where it
+/// started: outside a projection's valid area PROJ returns plausible but
+/// wrong coordinates rather than an error (inverse Equal Earth maps
+/// `(-2e7, 9e6)`, beyond the edge of the world, to about 7.6° E 89.99° N).
+/// If any sample fails that check the view shows the edge of the map
+/// projection and the rectangle covers everything. For a geographic layer
+/// it is also clamped to the world, and it reaches a pole and all
+/// longitudes when that pole is in view (as in a polar stereographic map,
+/// where no sample need land on the pole itself).
+fn view_bbox_sql(view: Bbox, source_crs: &str, target_crs: &str) -> String {
+    let d = double_literal;
+    if source_crs == target_crs {
+        return format!(
+            "ST_MakeEnvelope({}, {}, {}, {})",
+            d(view.min_x),
+            d(view.min_y),
+            d(view.max_x),
+            d(view.max_y)
+        );
+    }
+    let (src, tgt) = (quote_literal(source_crs), quote_literal(target_crs));
+    let n = VIEW_GRID;
+    let (dx, dy) = (view.width() / n as f64, view.height() / n as f64);
+    // How far a sample may move on the way back, in map units: the error of
+    // iterative inverses (Equal Earth, Robinson), not a different place.
+    let tolerance = view.width().max(view.height()) * 1e-3;
+    let geographic = is_geographic(source_crs);
+    // Everything: the world for a geographic layer, else a rectangle far
+    // larger than any projected CRS's extent but small enough that
+    // intersection tests stay exact in doubles.
+    let (lo_x, lo_y, hi_x, hi_y) = if geographic {
+        (-180.0, -90.0, 180.0, 90.0)
+    } else {
+        (-1e12, -1e12, 1e12, 1e12)
+    };
+    let everything = format!(
+        "ST_MakeEnvelope({}, {}, {}, {})",
+        d(lo_x),
+        d(lo_y),
+        d(hi_x),
+        d(hi_y)
+    );
+    // A pole in view adds its latitude at both ends of the longitude range.
+    let poles = if geographic {
+        let view_rect = format!(
+            "ST_MakeEnvelope({}, {}, {}, {})",
+            d(view.min_x),
+            d(view.min_y),
+            d(view.max_x),
+            d(view.max_y)
+        );
+        format!(
+            "\n      UNION ALL SELECT x, lat, true FROM (VALUES (90.0), (-90.0)) AS p(lat), \
+             (VALUES (-180.0), (180.0)) AS q(x) \
+             WHERE ST_Intersects({view_rect}, ST_Transform(ST_Point(0, lat), {src}, {tgt}, true))"
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "(SELECT CASE WHEN bool_and(ok) THEN ST_MakeEnvelope(\
+         \n      greatest(min(x) - (max(x) - min(x)) / 32, {lx0}), greatest(min(y) - (max(y) - min(y)) / 32, {ly0}),\
+         \n      least(max(x) + (max(x) - min(x)) / 32, {lx1}), least(max(y) + (max(y) - min(y)) / 32, {ly1}))\
+         \n    ELSE {everything} END\
+         \n  FROM (SELECT ST_X(s) AS x, ST_Y(s) AS y, coalesce(isfinite(ST_X(s)) AND isfinite(ST_Y(s)) \
+         AND abs(ST_X(b) - mx) <= {tol} AND abs(ST_Y(b) - my) <= {tol}, false) AS ok\
+         \n    FROM (SELECT mx, my, s, ST_Transform(s, {src}, {tgt}, true) AS b\
+         \n      FROM (SELECT mx, my, ST_Transform(ST_Point(mx, my), {tgt}, {src}, true) AS s\
+         \n        FROM (SELECT {x0} + i * {dx} AS mx, {y0} + j * {dy} AS my \
+         FROM range(0, {samples}) AS gi(i), range(0, {samples}) AS gj(j))))\
+         {poles}))",
+        lx0 = d(lo_x),
+        ly0 = d(lo_y),
+        lx1 = d(hi_x),
+        ly1 = d(hi_y),
+        tol = d(tolerance),
+        x0 = d(view.min_x),
+        y0 = d(view.min_y),
+        dx = d(dx),
+        dy = d(dy),
+        samples = n + 1,
+    )
 }
 
 /// A `DOUBLE` literal: scientific notation, which DuckDB reads as `DOUBLE`
@@ -362,19 +475,46 @@ mod tests {
             "{}",
             q.sql
         );
+        // The map CRS differs, so `view_bbox` is the view mapped into the
+        // layer's CRS (evaluated in the db tests).
         assert!(
-            q.sql.contains(
-                "FROM \"countries\", (SELECT 2.5e7 AS scale_denominator, \
-                 ST_MakeEnvelope(-1.5e0, -2e0, 3e0, 4.25e0) AS view_bbox) AS params"
+            q.sql
+                .contains("FROM \"countries\", (SELECT 2.5e7 AS scale_denominator, (SELECT CASE"),
+            "{}",
+            q.sql
+        );
+        assert!(
+            q.sql
+                .contains("ST_Transform(ST_Point(mx, my), 'EPSG:8857', 'EPSG:4326', true) AS s"),
+            "{}",
+            q.sql
+        );
+        assert!(
+            q.sql.ends_with(
+                " AS view_bbox) AS __carto_params\nWHERE \"countries\".\"geom\" IS NOT NULL"
             ),
             "{}",
             q.sql
         );
-        assert!(
-            q.sql.ends_with("WHERE \"countries\".\"geom\" IS NOT NULL"),
-            "{}",
-            q.sql
+    }
+
+    /// The parameters' alias is never the name of an imported table.
+    #[test]
+    fn the_parameter_alias_is_not_an_importable_table_name() {
+        for name in [PARAMS_ALIAS, "params", "Params", "_carto_params"] {
+            assert_ne!(crate::sanitize_table_name(name), PARAMS_ALIAS, "{name}");
+        }
+        let source = TableSource {
+            table: "params",
+            ..SOURCE
+        };
+        let q = compile(
+            &carto_core::VectorStyle::default_polygon().rules[0],
+            &source,
+            &params(),
         );
+        assert!(q.sql.contains("FROM \"params\", (SELECT"), "{}", q.sql);
+        assert!(!q.sql.contains("AS params"), "{}", q.sql);
     }
 
     #[test]
@@ -445,8 +585,12 @@ mod tests {
         );
         assert!(q.sql.contains("ST_AsGeoJSON(\"countries\".\"geom\")"));
         assert!(
+            q.sql.contains(
+                "(SELECT CAST(NULL AS DOUBLE) AS scale_denominator, \
+                 ST_MakeEnvelope(-1.5e0, -2e0, 3e0, 4.25e0) AS view_bbox) AS __carto_params"
+            ),
+            "one CRS: view_bbox is the view; {}",
             q.sql
-                .contains("(SELECT CAST(NULL AS DOUBLE) AS scale_denominator")
         );
         assert!(!q.sql.contains(" AND "));
     }

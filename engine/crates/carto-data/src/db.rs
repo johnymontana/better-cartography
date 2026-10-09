@@ -1,4 +1,3 @@
-use std::cell::Cell;
 use std::path::Path;
 
 use carto_core::Bbox;
@@ -10,10 +9,16 @@ use crate::{DataError, quote_ident, quote_literal};
 /// The project database: one DuckDB file inside the `.bcarto` package (or
 /// in memory for unsaved projects) with the spatial extension loaded and the
 /// style helper macros registered.
+///
+/// In the binaries that link the whole engine DuckDB's own exception
+/// handling is broken (#95): a statement that fails leaves its auto-commit
+/// transaction open, and the next statement on the connection fails too.
+/// Every method here therefore [recovers](Self::recover) after a failed
+/// statement, so one failure never becomes the next caller's (a failed
+/// `set_crs` or `query_json` used to make the following render draw its
+/// styles with defaults).
 pub struct Database {
     conn: Connection,
-    /// Style-compiled queries run so far; see [`queries_run`](Self::queries_run).
-    queries_run: Cell<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,42 +75,54 @@ impl Database {
                 ))
             })?;
         }
-        Ok(Database {
-            conn,
-            queries_run: Cell::new(0),
-        })
+        Ok(Database { conn })
     }
 
+    /// The raw connection. Unlike this type's methods it does not recover
+    /// after a failed statement (see [`Database`]).
     pub fn conn(&self) -> &Connection {
         &self.conn
     }
 
+    /// Run `f` on the connection and [recover](Self::recover) if it fails.
+    fn run<T>(&self, f: impl FnOnce(&Connection) -> duckdb::Result<T>) -> Result<T, DataError> {
+        let result = f(&self.conn);
+        if result.is_err() {
+            self.recover();
+        }
+        Ok(result?)
+    }
+
     pub fn list_tables(&self) -> Result<Vec<TableInfo>, DataError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT table_name, estimated_size FROM duckdb_tables() \
-             WHERE NOT internal AND database_name = current_database() ORDER BY table_name",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            Ok(TableInfo {
-                name: r.get(0)?,
-                estimated_rows: r.get(1)?,
-            })
-        })?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        self.run(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT table_name, estimated_size FROM duckdb_tables() \
+                 WHERE NOT internal AND database_name = current_database() ORDER BY table_name",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(TableInfo {
+                    name: r.get(0)?,
+                    estimated_rows: r.get(1)?,
+                })
+            })?;
+            rows.collect()
+        })
     }
 
     pub fn describe(&self, table: &str) -> Result<Vec<ColumnInfo>, DataError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT column_name, data_type FROM duckdb_columns() \
-             WHERE table_name = ? AND database_name = current_database() ORDER BY column_index",
-        )?;
-        let rows = stmt.query_map([table], |r| {
-            Ok(ColumnInfo {
-                name: r.get(0)?,
-                data_type: r.get(1)?,
-            })
-        })?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        self.run(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT column_name, data_type FROM duckdb_columns() \
+                 WHERE table_name = ? AND database_name = current_database() ORDER BY column_index",
+            )?;
+            let rows = stmt.query_map([table], |r| {
+                Ok(ColumnInfo {
+                    name: r.get(0)?,
+                    data_type: r.get(1)?,
+                })
+            })?;
+            rows.collect()
+        })
     }
 
     pub fn geometry_column(&self, table: &str) -> Result<Option<String>, DataError> {
@@ -132,7 +149,7 @@ impl Database {
 
     pub fn row_count(&self, table: &str) -> Result<i64, DataError> {
         let sql = format!("SELECT count(*) FROM {}", quote_ident(table));
-        Ok(self.conn.query_row(&sql, [], |r| r.get(0))?)
+        self.run(|conn| conn.query_row(&sql, [], |r| r.get(0)))
     }
 
     /// Import any OGR-readable vector file into `table` (replacing it) and
@@ -140,7 +157,7 @@ impl Database {
     pub fn import_vector(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
         let t = quote_ident(table);
         let p = quote_literal(&path.to_string_lossy());
-        self.conn.execute_batch(&format!(
+        self.execute_batch(&format!(
             "CREATE OR REPLACE TABLE {t} AS SELECT * FROM ST_Read({p});"
         ))?;
         let rows = self.row_count(table)?;
@@ -153,7 +170,7 @@ impl Database {
             Some(g) => {
                 let gq = quote_ident(g);
                 let idx = quote_ident(&format!("{table}_{g}_rtree"));
-                self.conn.execute_batch(&format!(
+                self.execute_batch(&format!(
                     "CREATE INDEX IF NOT EXISTS {idx} ON {t} USING RTREE ({gq});"
                 ))?;
                 (self.extent(table, g)?, self.geometry_type(table, g)?)
@@ -176,10 +193,11 @@ impl Database {
         let sql = format!(
             "SELECT min(ST_XMin({g})), min(ST_YMin({g})), max(ST_XMax({g})), max(ST_YMax({g})) FROM {t}"
         );
-        let r: (Option<f64>, Option<f64>, Option<f64>, Option<f64>) =
-            self.conn.query_row(&sql, [], |r| {
+        let r: (Option<f64>, Option<f64>, Option<f64>, Option<f64>) = self.run(|conn| {
+            conn.query_row(&sql, [], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })?;
+            })
+        })?;
         Ok(match r {
             (Some(a), Some(b), Some(c), Some(d)) => Some(Bbox::new(a, b, c, d)),
             _ => None,
@@ -201,8 +219,7 @@ impl Database {
             "SELECT ST_Transform(ST_GeomFromText('POINT EMPTY'), 'EPSG:4326', {}, true) IS NULL",
             quote_literal(crs)
         );
-        self.conn
-            .query_row(&sql, [], |_| Ok(()))
+        self.run(|conn| conn.query_row(&sql, [], |_| Ok(())))
             .map_err(|_| DataError::invalid_crs(crs, "DuckDB spatial cannot project into it"))
     }
 
@@ -223,10 +240,11 @@ impl Database {
             "SELECT min(ST_XMin(g)), min(ST_YMin(g)), max(ST_XMax(g)), max(ST_YMax(g)) \
              FROM (SELECT {expr} AS g FROM {t})"
         );
-        let r: (Option<f64>, Option<f64>, Option<f64>, Option<f64>) =
-            self.conn.query_row(&sql, [], |r| {
+        let r: (Option<f64>, Option<f64>, Option<f64>, Option<f64>) = self.run(|conn| {
+            conn.query_row(&sql, [], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })?;
+            })
+        })?;
         Ok(match r {
             (Some(a), Some(b), Some(c), Some(d)) if a.is_finite() && d.is_finite() => {
                 Some(Bbox::new(a, b, c, d))
@@ -244,11 +262,13 @@ impl Database {
         let sql = format!(
             "SELECT CAST(ST_GeometryType({g}) AS VARCHAR) FROM {t} WHERE {g} IS NOT NULL LIMIT 1"
         );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let mut rows = stmt.query([])?;
-        Ok(match rows.next()? {
-            Some(r) => Some(r.get::<_, String>(0)?),
-            None => None,
+        self.run(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query([])?;
+            Ok(match rows.next()? {
+                Some(r) => Some(r.get::<_, String>(0)?),
+                None => None,
+            })
         })
     }
 
@@ -256,14 +276,16 @@ impl Database {
     pub fn query_json(&self, sql: &str) -> Result<Vec<String>, DataError> {
         let inner = sql.trim().trim_end_matches(';');
         let wrapped = format!("SELECT to_json(q) FROM ({inner}) q");
-        let mut stmt = self.conn.prepare(&wrapped)?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        self.run(|conn| {
+            let mut stmt = conn.prepare(&wrapped)?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect()
+        })
     }
 
     /// Execute statements that return nothing (DDL, inserts).
     pub fn execute_batch(&self, sql: &str) -> Result<(), DataError> {
-        Ok(self.conn.execute_batch(sql)?)
+        self.run(|conn| conn.execute_batch(sql))
     }
 
     /// Run a [style-compiled query](crate::style_query::compile): one row per
@@ -275,47 +297,42 @@ impl Database {
     /// second statement), and a syntax error surfaces while the outer
     /// statement is prepared, where the C API catches every exception, rather
     /// than in statement extraction, where in the engine binaries (#95) it
-    /// would abort the process. After a failure a no-op statement clears the
-    /// transaction #95 leaves open, so the next query is unaffected.
+    /// would abort the process. Errors raised while the query runs (a failed
+    /// cast, `error()`) come back as errors too. Like every method here it
+    /// recovers after a failure, so the next query is unaffected.
     pub fn query_styled(&self, query: &CompiledQuery) -> Result<Vec<StyledRow>, DataError> {
-        self.queries_run.set(self.queries_run.get() + 1);
-        let result = self.run_styled(query);
-        if result.is_err() {
-            self.recover();
-        }
-        result
-    }
-
-    fn run_styled(&self, query: &CompiledQuery) -> Result<Vec<StyledRow>, DataError> {
         let sql = format!("SELECT * FROM query({})", quote_literal(&query.sql));
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map([], |r| {
-            let mut values = Vec::with_capacity(query.slots.len());
-            for (i, slot) in query.slots.iter().enumerate() {
-                let column = i + 2;
-                values.push(if slot.property.is_color() {
-                    r.get::<_, Option<String>>(column)?.map(SlotValue::Text)
-                } else {
-                    r.get::<_, Option<f64>>(column)?.map(SlotValue::Number)
-                });
-            }
-            Ok(StyledRow {
-                feature_id: r.get(0)?,
-                geojson: r.get(1)?,
-                values,
-            })
-        })?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        self.run(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map([], |r| {
+                let mut values = Vec::with_capacity(query.slots.len());
+                for (i, slot) in query.slots.iter().enumerate() {
+                    let column = i + 2;
+                    values.push(if slot.property.is_color() {
+                        r.get::<_, Option<String>>(column)?.map(SlotValue::Text)
+                    } else {
+                        r.get::<_, Option<f64>>(column)?.map(SlotValue::Number)
+                    });
+                }
+                Ok(StyledRow {
+                    feature_id: r.get(0)?,
+                    geojson: r.get(1)?,
+                    values,
+                })
+            })?;
+            rows.collect()
+        })
     }
 
     /// Bring the connection back to a clean state after a failed statement.
     ///
     /// In the binaries that link the whole engine, DuckDB's `catch
-    /// (std::exception &)` blocks miss (#95), so a statement that fails while
-    /// it is prepared leaves its auto-commit transaction open and the next
-    /// statement fails while DuckDB cleans that up. A no-op statement absorbs
-    /// that failure; where exceptions work it simply succeeds.
-    fn recover(&self) {
+    /// (std::exception &)` blocks miss (#95), so a statement that fails
+    /// leaves its auto-commit transaction open and the next statement fails
+    /// while DuckDB cleans that up. A no-op statement absorbs that failure;
+    /// where exceptions work it simply succeeds. Public for callers of
+    /// [`conn`](Self::conn).
+    pub fn recover(&self) {
         for _ in 0..2 {
             if self.conn.query_row("SELECT 1", [], |_| Ok(())).is_ok() {
                 return;
@@ -323,25 +340,46 @@ impl Database {
         }
     }
 
-    /// How many [`query_styled`](Self::query_styled) calls this connection
-    /// has made, failed ones included. A scene build makes one per visible
-    /// vector layer when its style's SQL is valid; tests check that here.
-    pub fn queries_run(&self) -> u64 {
-        self.queries_run.get()
+    /// Run `f` with DuckDB's query log on, and return its result with the
+    /// SQL of every statement DuckDB ran meanwhile, in order: what DuckDB
+    /// executed, whichever method or caller issued it. For tests and
+    /// diagnostics, e.g. checking that a render makes one query per layer.
+    /// The log is cleared before and after, and the logging statements
+    /// themselves are left out.
+    pub fn statements_run_by<T>(
+        &self,
+        f: impl FnOnce() -> T,
+    ) -> Result<(T, Vec<String>), DataError> {
+        const ON: &str = "CALL enable_logging('QueryLog')";
+        const OFF: &str = "CALL disable_logging()";
+        self.execute_batch(&format!("CALL truncate_duckdb_logs(); {ON};"))?;
+        let out = f();
+        self.execute_batch(&format!("{OFF};"))?;
+        let statements = self.run(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT message FROM duckdb_logs WHERE type = 'QueryLog' ORDER BY timestamp",
+            )?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect::<duckdb::Result<Vec<_>>>()
+        })?;
+        self.execute_batch("CALL truncate_duckdb_logs();")?;
+        let logging = |s: &String| [ON, OFF].contains(&s.trim().trim_end_matches(';'));
+        Ok((
+            out,
+            statements.into_iter().filter(|s| !logging(s)).collect(),
+        ))
     }
 
     /// Copy every table into a new database file (used when an in-memory
     /// project is saved into a package for the first time, or on Save As).
     pub fn copy_to_file(&self, path: &Path) -> Result<(), DataError> {
-        let current: String = self
-            .conn
-            .query_row("SELECT current_database()", [], |r| r.get(0))?;
+        let current: String =
+            self.run(|conn| conn.query_row("SELECT current_database()", [], |r| r.get(0)))?;
         let p = quote_literal(&path.to_string_lossy());
         let cur = quote_ident(&current);
-        self.conn.execute_batch(&format!(
+        self.execute_batch(&format!(
             "ATTACH {p} AS __copy_target; COPY FROM DATABASE {cur} TO __copy_target; DETACH __copy_target;"
-        ))?;
-        Ok(())
+        ))
     }
 }
 
@@ -481,13 +519,17 @@ mod tests {
         assert_eq!(json[0], r#"{"name":"A","pop":10}"#);
 
         let style = VectorStyle::default_polygon();
-        let feats = db
-            .query_styled(&compile(&style.rules[0], &SQUARES, &params("EPSG:3857")))
+        let (feats, statements) = db
+            .statements_run_by(|| {
+                db.query_styled(&compile(&style.rules[0], &SQUARES, &params("EPSG:3857")))
+            })
             .unwrap();
+        let feats = feats.unwrap();
         assert_eq!(feats.len(), 2);
         assert!(feats[0].geojson.starts_with(r#"{"type":"Polygon""#));
         assert!(feats[0].values.is_empty());
-        assert_eq!(db.queries_run(), 1);
+        assert_eq!(statements.len(), 1, "{statements:?}");
+        assert!(statements[0].starts_with("SELECT * FROM query('SELECT \"squares\".rowid"));
 
         let ext = db
             .extent_transformed("squares", "geom", "EPSG:4326", "EPSG:3857")
@@ -502,11 +544,35 @@ mod tests {
         crs: "EPSG:4326",
     };
 
+    /// Web Mercator coordinates of a longitude and latitude.
+    fn mercator(lon: f64, lat: f64) -> (f64, f64) {
+        const R: f64 = 6_378_137.0;
+        let y = (std::f64::consts::FRAC_PI_4 + lat.to_radians() / 2.0)
+            .tan()
+            .ln();
+        (lon.to_radians() * R, y * R)
+    }
+
+    /// A view of 0..30 E, 0..30 N in `target_crs` (EPSG:4326 or EPSG:3857).
     fn params(target_crs: &str) -> RenderParams<'_> {
+        view_of(target_crs, Bbox::new(0.0, 0.0, 30.0, 30.0))
+    }
+
+    /// A view of `degrees` (lon/lat) in `target_crs`, EPSG:4326 or EPSG:3857.
+    fn view_of(target_crs: &str, degrees: Bbox) -> RenderParams<'_> {
+        let view_bbox = match target_crs {
+            "EPSG:4326" => degrees,
+            "EPSG:3857" => {
+                let (x0, y0) = mercator(degrees.min_x, degrees.min_y);
+                let (x1, y1) = mercator(degrees.max_x, degrees.max_y);
+                Bbox::new(x0, y0, x1, y1)
+            }
+            other => panic!("no view for {other}"),
+        };
         RenderParams {
             target_crs,
             scale_denominator: 2e7,
-            view_bbox: Bbox::new(0.0, 0.0, 30.0, 30.0),
+            view_bbox,
         }
     }
 
@@ -624,14 +690,188 @@ mod tests {
         let rule = fill_rule(
             sql("CASE WHEN pop > 100 THEN '#ff0000' END"),
             sql("name"),
-            Some("pop > 15 AND ST_Intersects(view_bbox, ST_Point(1, 1))"),
+            Some("pop > 15 AND ST_Intersects(geom, view_bbox)"),
         );
         let rows = db
             .query_styled(&compile(&rule, &SQUARES, &params("EPSG:3857")))
             .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].values, [None, None]);
-        assert_eq!(db.queries_run(), 2);
+    }
+
+    /// `view_bbox` as the style sees it, read back through a colour slot:
+    /// the features for which `ST_Intersects(geom, view_bbox)` holds (by
+    /// `name`), and the rectangle.
+    fn view_bbox_in(
+        db: &Database,
+        source: &TableSource,
+        params: &RenderParams,
+    ) -> (Vec<String>, Bbox) {
+        let rule = fill_rule(
+            sql(
+                "printf('%.17g %.17g %.17g %.17g %s %s', ST_XMin(view_bbox), ST_YMin(view_bbox), \
+                 ST_XMax(view_bbox), ST_YMax(view_bbox), name, ST_Intersects(geom, view_bbox))",
+            ),
+            1.0.into(),
+            None,
+        );
+        let q = compile(&rule, source, params);
+        let rows = db
+            .query_styled(&q)
+            .unwrap_or_else(|e| panic!("{e}: {}", q.sql));
+        let mut names = Vec::new();
+        let mut bbox = None;
+        for row in rows {
+            let Some(SlotValue::Text(t)) = &row.values[0] else {
+                panic!("{:?}", row.values);
+            };
+            let parts: Vec<&str> = t.split(' ').collect();
+            let n: Vec<f64> = parts[..4].iter().map(|v| v.parse().unwrap()).collect();
+            bbox = Some(Bbox::new(n[0], n[1], n[2], n[3]));
+            if parts[5] == "true" {
+                names.push(parts[4].to_string());
+            }
+        }
+        names.sort();
+        (names, bbox.expect("the table has features"))
+    }
+
+    fn assert_near(actual: Bbox, expected: [f64; 4], tolerance: f64) {
+        let a = [actual.min_x, actual.min_y, actual.max_x, actual.max_y];
+        for (a, e) in a.iter().zip(expected) {
+            assert!((a - e).abs() <= tolerance, "{actual:?} vs {expected:?}");
+        }
+    }
+
+    /// `view_bbox` is in the layer's CRS, like `geom`, whatever the map
+    /// CRS, so `ST_Intersects(geom, view_bbox)` selects what is in view.
+    #[test]
+    fn view_bbox_is_in_the_layers_crs() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        // A (0..10) is in a view of 0..12 E/N, B (20..30) is not.
+        let near_a = Bbox::new(0.0, 0.0, 12.0, 12.0);
+
+        // One CRS: the view itself.
+        let (names, bbox) = view_bbox_in(&db, &SQUARES, &view_of("EPSG:4326", near_a));
+        assert_eq!(names, ["A"]);
+        assert_eq!(bbox, near_a);
+
+        // A Web Mercator map: the view in degrees, padded by 1/32 per side.
+        // (In map units, metres, the same filter compared degrees with
+        // metres and kept nothing.)
+        let (names, bbox) = view_bbox_in(&db, &SQUARES, &view_of("EPSG:3857", near_a));
+        assert_eq!(names, ["A"]);
+        assert_near(bbox, [-0.375, -0.375, 12.375, 12.375], 1e-6);
+
+        // A whole-world Equal Earth view reaches beyond the edge of the
+        // world, where inverse projection gives wrong coordinates: the
+        // whole world.
+        let world_ee = RenderParams {
+            target_crs: "EPSG:8857",
+            scale_denominator: 1e8,
+            view_bbox: Bbox::new(-2e7, -1e7, 2e7, 1e7),
+        };
+        let (names, bbox) = view_bbox_in(&db, &SQUARES, &world_ee);
+        assert_eq!(names, ["A", "B"]);
+        assert_eq!(bbox, Bbox::new(-180.0, -90.0, 180.0, 90.0));
+
+        // A polar stereographic view with the north pole off the sample
+        // grid still reaches the pole, at every longitude.
+        let polar = RenderParams {
+            target_crs: "EPSG:3413",
+            scale_denominator: 1e8,
+            view_bbox: Bbox::new(-2.9e6, -3.1e6, 3.3e6, 2.7e6),
+        };
+        let (names, bbox) = view_bbox_in(&db, &SQUARES, &polar);
+        assert!(names.is_empty(), "{names:?}");
+        assert_eq!(
+            (bbox.min_x, bbox.max_x, bbox.max_y),
+            (-180.0, 180.0, 90.0),
+            "{bbox:?}"
+        );
+        assert!(bbox.min_y > 40.0 && bbox.min_y < 60.0, "{bbox:?}");
+
+        // A projected layer (Web Mercator) on a geographic map: metres.
+        db.execute_batch(
+            "CREATE TABLE merc AS SELECT name, pop, \
+             ST_Transform(geom, 'EPSG:4326', 'EPSG:3857', true) AS geom FROM squares",
+        )
+        .unwrap();
+        let merc = TableSource {
+            table: "merc",
+            geometry_column: "geom",
+            crs: "EPSG:3857",
+        };
+        let (names, bbox) = view_bbox_in(&db, &merc, &view_of("EPSG:4326", near_a));
+        assert_eq!(names, ["A"]);
+        let (x1, y1) = mercator(12.0, 12.0);
+        assert_near(
+            bbox,
+            [-x1 / 32.0, -y1 / 32.0, x1 + x1 / 32.0, y1 + y1 / 32.0],
+            1e-3,
+        );
+        // ... and beyond the edge of an Equal Earth world: everything.
+        let (names, bbox) = view_bbox_in(&db, &merc, &world_ee);
+        assert_eq!(names, ["A", "B"]);
+        assert_eq!(bbox, Bbox::new(-1e12, -1e12, 1e12, 1e12));
+    }
+
+    /// A layer imported from `params.geojson` (table `params`, the
+    /// parameters' alias before `__carto_params`) renders, with and without
+    /// SQL that reads the parameters and the table's columns by table name.
+    #[test]
+    fn a_table_named_params_renders() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("params.geojson");
+        std::fs::write(&path, GEOJSON).unwrap();
+        let table = crate::sanitize_table_name("params");
+        db.import_vector(&path, &table).unwrap();
+        let source = TableSource {
+            table: &table,
+            ..SQUARES
+        };
+        for rule in [
+            VectorStyle::default_polygon().rules.remove(0),
+            fill_rule(
+                sql("step(scale_denominator, '#ff0000', 1e9, '#0000ff')"),
+                1.0.into(),
+                Some("ST_Intersects(geom, view_bbox) AND params.pop > 0"),
+            ),
+        ] {
+            let q = compile(&rule, &source, &params("EPSG:3857"));
+            let rows = db
+                .query_styled(&q)
+                .unwrap_or_else(|e| panic!("{e}: {}", q.sql));
+            assert_eq!(rows.len(), 2);
+        }
+
+        // A column named like a parameter makes the bare name ambiguous (an
+        // error, as the module docs say); qualified, both can be read.
+        db.execute_batch("CREATE TABLE amb AS SELECT 5.0 AS scale_denominator, geom FROM params")
+            .unwrap();
+        let amb = TableSource {
+            table: "amb",
+            ..SQUARES
+        };
+        let width = |expr: &str| {
+            let rule = fill_rule(Color::WHITE.into(), sql(expr), None);
+            db.query_styled(&compile(&rule, &amb, &params("EPSG:3857")))
+                .map(|rows| rows[0].values.clone())
+        };
+        assert!(matches!(width("scale_denominator"), Err(DataError::Db(_))));
+        assert_eq!(
+            width("amb.scale_denominator").unwrap(),
+            [Some(SlotValue::Number(5.0))]
+        );
+        assert_eq!(
+            width("__carto_params.scale_denominator").unwrap(),
+            [Some(SlotValue::Number(2e7))]
+        );
     }
 
     #[test]
@@ -656,16 +896,32 @@ mod tests {
                 1.0.into(),
                 None,
             ),
+            // Errors raised while the query runs, not while it is prepared.
+            fill_rule(
+                sql("CASE WHEN CAST(name AS INTEGER) > 0 THEN '#ff0000' END"),
+                1.0.into(),
+                None,
+            ),
+            fill_rule(
+                Color::WHITE.into(),
+                1.0.into(),
+                Some("CAST(name AS INTEGER) > 0"),
+            ),
+            fill_rule(sql("error('boom')"), 1.0.into(), None),
         ] {
             let q = compile(&rule, &SQUARES, &params("EPSG:3857"));
+            let (result, statements) = db.statements_run_by(|| db.query_styled(&q)).unwrap();
+            assert!(matches!(result, Err(DataError::Db(_))), "{}", q.sql);
+            // The style's query, then the no-op that recovers the connection
+            // (#95): no statement smuggled in by the style.
             assert!(
-                matches!(db.query_styled(&q), Err(DataError::Db(_))),
-                "{}",
-                q.sql
+                statements
+                    .iter()
+                    .all(|s| s.starts_with("SELECT * FROM query(") || s == "SELECT 1"),
+                "{statements:?}"
             );
+            assert_eq!(db.row_count("squares").unwrap(), 2);
         }
-        assert_eq!(db.row_count("squares").unwrap(), 2);
-        assert_eq!(db.queries_run(), 7);
     }
 
     #[test]

@@ -41,9 +41,18 @@ print `skipped: …` and pass where it is not installed; every Mac has them.
 A style property is a constant or `{"sql": "…"}`, and a rule's `filter` is a SQL
 `WHERE` fragment. `carto_data::style_query::compile` turns a layer's rule into one
 DuckDB query per render, with one column per SQL property. Expressions can use the
-layer's columns, any DuckDB function, the render parameters `scale_denominator`
-(1 : N at the output size, one point per pixel) and `view_bbox` (map CRS), and
-these macros, which every `Database` connection registers:
+layer's columns (`geom` is the geometry as stored, in the layer's CRS), any DuckDB
+function, the render parameters `scale_denominator` (1 : N at the output size, one
+point per pixel) and `view_bbox`, and these macros, which every `Database`
+connection registers.
+
+`view_bbox` is a rectangle in the layer's CRS, like `geom`, so
+`ST_Intersects(geom, view_bbox)` keeps the features in view whatever the map CRS.
+When the map CRS differs it is the view mapped into the layer's CRS (a bounding box,
+padded slightly), and when the view reaches beyond the map projection's valid area it
+covers everything. A layer column named `scale_denominator` or `view_bbox` makes the
+bare name ambiguous; write `"<table>".view_bbox` for the column and
+`__carto_params.view_bbox` for the parameter.
 
 | Macro | Result |
 |-------|--------|
@@ -59,12 +68,14 @@ carto style set map.bcarto <layer> --json - <<'EOF'
 EOF
 ```
 
-If DuckDB rejects the SQL, the render still completes: the layer is drawn with
-default values and the problem is reported as a warning (`carto render` prints it
-on stderr; `Session::last_render_warnings` and `Engine.lastRenderWarnings()` return
-it). The same happens when a value can't be used, such as a `NULL` or a malformed
-colour. The query runs inside DuckDB's `query()` table function, so it is always
-exactly one `SELECT`.
+If DuckDB rejects the SQL, whether while preparing it (a syntax error, an unknown
+column) or while running it (a failed cast), the render still completes: the layer is
+drawn with default values (a failing filter draws nothing) and the problem is
+reported as a warning (`carto render` prints it on stderr;
+`Session::last_render_warnings` and `Engine.lastRenderWarnings()` return it). The
+same happens when a value can't be used, such as a `NULL` or a malformed colour. The
+query runs inside DuckDB's `query()` table function, so it is always exactly one
+`SELECT`.
 
 ## Golden images and SVG snapshots
 
