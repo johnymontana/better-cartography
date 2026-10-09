@@ -3,6 +3,7 @@
 //! metadata.
 
 pub mod db;
+mod domain;
 pub mod raster;
 pub mod style_query;
 pub mod vector;

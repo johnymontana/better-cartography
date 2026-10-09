@@ -122,7 +122,9 @@ query runs inside DuckDB's `query()` table function, so it is always exactly one
 `carto-render/tests/golden.rs` renders small inline fixtures (polygons with a hole,
 solid and dashed lines, point markers, districts styled by a SQL colour ramp and
 filter, a road network styled by scale-ranged rules with symbol levels at three
-zooms; Web Mercator and Equal Earth) at 320×200 and compares them with the PNGs in
+zooms; Web Mercator and Equal Earth) and the projection corpus (Natural Earth's
+countries and rivers in six projections, below; skipped without `make fixtures`) at
+320×200 and compares them with the PNGs in
 `carto-render/tests/golden/` through `carto_testkit::golden::assert_png`. The score is a
 perceptual DSSIM (multi-scale SSIM per 64×64 tile, worst tile wins) and fails above
 `golden::THRESHOLD` (0.02): a stroke one pixel wider or a missing marker fails,
@@ -138,3 +140,43 @@ UPDATE_GOLDEN=1 cargo test -p carto-render --test golden   # rewrite the referen
 Look at rewritten references before committing them. A failure writes
 `<name>.actual.png` and `<name>.diff.png` (the reference dimmed, differing pixels in
 red) to `engine/target/golden-diffs/`, which CI uploads as the `golden-diffs` artifact.
+
+## Projection domains
+
+A geographic layer (WGS 84, NAD83, ETRS89, OGC:CRS84) is clipped to the map
+projection's domain before DuckDB projects it, and split where the projection cuts the
+globe open (`carto_data::domain`, #12), so nothing streaks across the map or runs off
+to infinity. A feature wholly outside the domain is left out of the render and of the
+extent the map zooms to.
+
+| Projection method (PROJ) | Domain |
+|--------------------------|--------|
+| Mercator (`merc`, `webmerc`) | ±85.0511°, cut at `lon_0 ± 180°` |
+| Other cylindrical, pseudo-cylindrical and pseudo-conic (Equal Earth, Robinson, Mollweide, …) | the globe, cut at `lon_0 ± 180°` |
+| Albers, equidistant conic | the same, stopping 1e-6° short of the poles, which they draw as arcs |
+| Lambert conformal conic | the same, stopping 30° short of the pole at infinity |
+| Interrupted Goode and Mollweide (`igh`, `igh_o`, `imoll`, `imoll_o`) | the same, also cut along their interruptions |
+| Lambert azimuthal equal-area, azimuthal equidistant | all but 10° around the antipode |
+| Stereographic (polar, oblique, UPS) | 142° around the centre |
+| Orthographic; gnomonic | 89°; 60° around the centre |
+| Near-sided perspective, geostationary | the visible cap, less 0.5° |
+| Transverse Mercator, UTM, Swiss oblique Mercator | 80° around the centre |
+
+The method and its centre come from the PROJ string GDAL exports for the CRS. The
+CRS's area of use only stands in for a centre the string leaves out; it never limits
+the domain, so Europe's LAEA (EPSG:3035) shows the whole globe but the antipode.
+Clipped edges are densified, so on the map they follow its curved edge.
+
+Known limitations:
+
+- Other methods (Cassini, oblique Mercator, rotated pole, …) are not clipped; a
+  feature PROJ cannot project there is skipped with an "unprojectable feature"
+  warning.
+- Layers stored in a projected CRS are not clipped.
+- Longitudes beyond ±360° are not supported.
+- Only the edges clipping adds are densified: a long edge in the data, such as a
+  border along a parallel with a vertex at each end, is still drawn straight where
+  the projection curves it.
+- Polygons the data itself splits at ±180° (Natural Earth's Fiji, Russia,
+  Antarctica) keep that seam, and it is stroked where the map is not cut there
+  (azimuthal projections, maps centred away from Greenwich).
