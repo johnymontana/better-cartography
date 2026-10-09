@@ -173,4 +173,5 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   `write_svg`, and with it `Session::render_svg`/`export_svg`, `Engine.render_svg`/
   `export_svg` and `carto export`, refuses a zero page width or height
   (`RenderError::Surface`, as `render_png` does) and a precision above 6
-  (`RenderError::SvgPrecision`).
+  (`RenderError::SvgPrecision`); `carto export` has no bounds of its own on these, so it
+  reports the engine's message.

@@ -99,12 +99,15 @@ enum Command {
         #[arg(long, value_enum)]
         format: Option<ExportFormat>,
         /// Page width in scene units: pixels for PNG, points (or CSS pixels) for SVG.
-        #[arg(long, default_value_t = 1600, value_parser = clap::value_parser!(u32).range(1..))]
+        /// The engine refuses a zero width or height, as `Engine.export_svg`
+        /// does, so the rule is not repeated here.
+        #[arg(long, default_value_t = 1600)]
         width: u32,
-        #[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u32).range(1..))]
+        #[arg(long, default_value_t = 1000)]
         height: u32,
-        /// SVG: decimal places of coordinates.
-        #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u8).range(0..=6))]
+        /// SVG: decimal places of coordinates, 0 to 6; the engine
+        /// (`SvgOptions::MAX_PRECISION`) refuses more.
+        #[arg(long, default_value_t = 2)]
         precision: u8,
         /// SVG: unit of the page size; the viewBox stays in scene units.
         #[arg(long, value_enum, default_value_t = Unit::Px)]
@@ -747,6 +750,32 @@ mod tests {
             panic!("not a render command");
         };
         assert_eq!(extent, Some(Bbox::new(-180.0, -85.0, 180.0, 85.0)));
+    }
+
+    /// The page size and precision rules live in the engine (`write_svg`),
+    /// so `carto export` reports exactly what `Engine.export_svg` does; clap
+    /// lets the values through.
+    #[test]
+    fn export_leaves_page_size_and_precision_to_the_engine() {
+        let cli = Cli::try_parse_from([
+            "carto",
+            "export",
+            "map.bcarto",
+            "-o",
+            "map.svg",
+            "--width",
+            "0",
+            "--precision",
+            "7",
+        ])
+        .unwrap();
+        let Command::Export {
+            width, precision, ..
+        } = cli.command
+        else {
+            panic!("not an export command");
+        };
+        assert_eq!((width, precision), (0, 7));
     }
 
     #[test]
