@@ -53,6 +53,15 @@ jobs:
       - name: Test
         working-directory: engine
         run: cargo test --workspace
+      # A failing golden-image or SVG snapshot test (carto-testkit) leaves its actual output
+      # and a diff image in engine/target/golden-diffs. Runs only when a step above failed.
+      - name: Upload golden diffs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-diffs
+          path: engine/target/golden-diffs
+          if-no-files-found: ignore
       - name: Fetch Natural Earth fixtures
         run: testdata/fetch.sh
       # `--workspace --bin carto` resolves dependency features exactly like `cargo test
