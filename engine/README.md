@@ -19,6 +19,10 @@ cargo build && cargo test
 cargo run -p carto-cli -- --help
 ```
 
+`carto render --gpu` draws the same PNG through the Metal backend into an offscreen
+texture; it needs the `offscreen` feature of `carto-render` and `carto-session`, which
+only the CLI enables (the app draws into its own `MTKView` textures).
+
 Tests that need a Metal device (`carto-render::metal`, the canvas tests in
 `carto-session`) print `skipped <test>: no Metal device` and pass on machines
 without one. `CARTO_REQUIRE_GPU=1` turns that skip into a failure; `make test`
