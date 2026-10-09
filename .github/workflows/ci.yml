@@ -5,23 +5,45 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# macOS arm64 runners queue, so a newer push to a pull request cancels the run it supersedes.
+# Runs on main always finish: every commit gets a result and the Rust caches get saved.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   engine:
     name: Engine (Rust)
+    # macOS 26 image with Xcode 26.x: the engine needs no Xcode 27 SDK, and the GA image does
+    # not share the preview image's capacity limits. Cold about 8.5 min, from cache about 2.
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # Installs stable for rustup; cargo then uses the toolchain pinned in rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - name: Native dependencies
         run: brew install gdal pkgconf
+      # rust-cache keys on the job, the installed rustc versions, Cargo.lock and the member
+      # manifests, but not on the virtual root engine/Cargo.toml. A [profile] change there
+      # would restore artifacts built with the old profile as a full match, rebuild every
+      # dependency, and never save the result. Fold the profile sections into the key.
+      - name: Cargo profile key
+        id: profile
+        run: echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
+      # Caches ~/.cargo and the dependency artifacts in engine/target.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
+          key: profile-${{ steps.profile.outputs.hash }}
       - name: Format
         working-directory: engine
         run: cargo fmt --all --check
@@ -31,21 +53,67 @@ jobs:
       - name: Test
         working-directory: engine
         run: cargo test --workspace
+      - name: Fetch Natural Earth fixtures
+        run: testdata/fetch.sh
+      # `--workspace --bin carto` resolves dependency features exactly like `cargo test
+      # --workspace`, so only the binary links here. `-p carto-cli` resolves features for
+      # the CLI alone, rebuilds DuckDB, Skia and GDAL bindings, and rust-cache never saves
+      # those artifacts because its key already matches.
+      - name: CLI smoke render
+        working-directory: engine
+        run: |
+          cargo build --workspace --bin carto
+          carto=target/debug/carto
+          pkg="$RUNNER_TEMP/demo.bcarto"
+          "$carto" new "$pkg" --name Demo --crs EPSG:8857
+          for f in ne_110m_admin_0_countries ne_110m_lakes ne_110m_rivers_lake_centerlines ne_110m_populated_places; do
+            "$carto" add "$pkg" "../testdata/natural-earth/$f.geojson"
+          done
+          "$carto" layers "$pkg"
+          "$carto" render "$pkg" -o "$RUNNER_TEMP/demo.png" --width 1600 --height 1000
+      - name: Upload demo.png
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-png
+          path: ${{ runner.temp }}/demo.png
+          if-no-files-found: error
 
   app:
     name: App (Xcode)
-    runs-on: macos-latest
+    # `macos-latest` (macOS 26) tops out at Xcode 26.6. Xcode 27 ships on the `xcode-27`
+    # image (macOS 27, public preview: actions/runner-images#14404) with 27.0 as
+    # /Applications/Xcode_27.app plus 27.1 and a 27.2 beta. Cold about 12 min, from cache
+    # about 4.5 (2.5 of them installing GDAL and xcodegen with Homebrew).
+    runs-on: xcode-27
+    timeout-minutes: 60
     needs: engine
     steps:
       - uses: actions/checkout@v4
+      # Pin Xcode 27.0, the version the dev Macs use, before anything compiles. If the image
+      # stops carrying Xcode_27.app (a relabel or a new layout), keep the image's default Xcode
+      # rather than the newest one, which is usually a beta, and flag it on the run.
+      - name: Select Xcode
+        run: |
+          echo "Installed Xcodes:"
+          ls -d /Applications/Xcode*.app || true
+          if [ -d /Applications/Xcode_27.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.app/Contents/Developer
+          else
+            echo "::warning title=Select Xcode::/Applications/Xcode_27.app is missing on $ImageOS; building with the image default $(xcode-select -p)"
+          fi
+          xcodebuild -version
       - uses: dtolnay/rust-toolchain@stable
       - name: Native dependencies
         run: brew install gdal pkgconf xcodegen
+      - name: Cargo profile key
+        id: profile
+        run: echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
+      # Release artifacts on a different image: a cache of its own, never mixed with the
+      # engine job's debug cache (the job id already separates them; the key names it).
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
-      - name: Select Xcode
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)/Contents/Developer"
+          key: release-${{ steps.profile.outputs.hash }}
       - name: Build engine XCFramework and Swift bindings
         run: scripts/build-engine.sh release
       - name: Generate and build the app
