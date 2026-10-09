@@ -5,9 +5,9 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use carto_data::Database;
-use carto_session::Session;
 use carto_session::{Bbox, Color, SimpleStyle};
-use clap::{ArgGroup, Parser, Subcommand};
+use carto_session::{LayerSummary, Session};
+use clap::{ArgGroup, Args, Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(name = "carto", version, about = "Better Cartography engine CLI")]
@@ -34,7 +34,9 @@ enum Command {
         #[arg(long)]
         name: Option<String>,
     },
-    /// List the layers of a package.
+    /// List the layer tree of a package in drawing order (first drawn first,
+    /// at the bottom), groups indented, with opacity, blend mode, lock and
+    /// scale range where they are not the defaults.
     Layers { package: PathBuf },
     /// Print a package's map CRS, or change it and zoom to the data.
     Crs {
@@ -84,6 +86,256 @@ enum Command {
         #[command(subcommand)]
         action: StyleAction,
     },
+    /// Change a layer (`carto layer <package> <layer> --opacity 0.5 …`), or
+    /// move, group or ungroup layers, and save the package.
+    Layer(LayerArgs),
+}
+
+#[derive(Args)]
+#[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+struct LayerArgs {
+    #[command(subcommand)]
+    action: Option<LayerAction>,
+    #[command(flatten)]
+    edit: LayerEdit,
+}
+
+/// `carto layer <package> <layer> [changes]`. A locked layer (or one in a
+/// locked group) takes only `--unlock`, which applies first; `--lock`
+/// applies last.
+#[derive(Args)]
+#[command(group(
+    ArgGroup::new("change")
+        .required(true)
+        .multiple(true)
+        .args([
+            "name", "show", "hide", "opacity", "blend", "lock", "unlock", "min_scale", "max_scale"
+        ])
+))]
+struct LayerEdit {
+    #[arg(required = true)]
+    package: Option<PathBuf>,
+    /// Layer id, as printed by `carto layers`.
+    #[arg(required = true)]
+    layer: Option<String>,
+    /// Rename the layer.
+    #[arg(long)]
+    name: Option<String>,
+    /// Show the layer (works on locked layers too).
+    #[arg(long, conflicts_with = "hide")]
+    show: bool,
+    /// Hide the layer (works on locked layers too).
+    #[arg(long)]
+    hide: bool,
+    /// Opacity from 0 (transparent) to 1; a group's applies to the group
+    /// drawn as a whole.
+    #[arg(long)]
+    opacity: Option<f32>,
+    /// Blend mode: normal, multiply, screen, overlay, darken, lighten,
+    /// soft_light or hard_light.
+    #[arg(long)]
+    blend: Option<String>,
+    /// Lock the layer: it can then only be shown, hidden and unlocked.
+    #[arg(long, conflicts_with = "unlock")]
+    lock: bool,
+    /// Unlock the layer before making the other changes.
+    #[arg(long)]
+    unlock: bool,
+    /// Hide the layer when zoomed in beyond 1 : N (N or 1:N; `none` clears it).
+    #[arg(long, value_name = "N", value_parser = parse_scale)]
+    min_scale: Option<ScaleArg>,
+    /// Hide the layer when zoomed out beyond 1 : N (N or 1:N; `none` clears it).
+    #[arg(long, value_name = "N", value_parser = parse_scale)]
+    max_scale: Option<ScaleArg>,
+}
+
+#[derive(Subcommand)]
+enum LayerAction {
+    /// Move a layer to a position at the top level or in a group.
+    Move {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+        /// The group to move into (a layer id); the top level when left out.
+        #[arg(long)]
+        parent: Option<String>,
+        /// Where the layer ends up among its new siblings: 0 is drawn first
+        /// (at the bottom); past the end is the end.
+        #[arg(long)]
+        index: usize,
+    },
+    /// Put layers into a new group, at the place of the first of them in
+    /// drawing order.
+    Group {
+        package: PathBuf,
+        /// Layer ids, as printed by `carto layers`.
+        #[arg(required = true)]
+        layers: Vec<String>,
+        #[arg(long, default_value = "Group")]
+        name: String,
+    },
+    /// Replace a group by its children, in its place.
+    Ungroup {
+        package: PathBuf,
+        /// The group's id, as printed by `carto layers`.
+        layer: String,
+    },
+}
+
+/// A scale denominator for `--min-scale`/`--max-scale`; `None` clears it.
+#[derive(Debug, Clone, Copy)]
+struct ScaleArg(Option<f64>);
+
+/// `250000`, `1:250000`, `1:250_000`, `2.5e5` or `none`.
+fn parse_scale(s: &str) -> Result<ScaleArg, String> {
+    let trimmed = s.trim();
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Ok(ScaleArg(None));
+    }
+    let n = trimmed.strip_prefix("1:").unwrap_or(trimmed).trim();
+    n.replace(['_', ','], "")
+        .parse::<f64>()
+        .map(|v| ScaleArg(Some(v)))
+        .map_err(|_| format!("expected N or 1:N (e.g. 250000 or 1:250000) or none, not “{s}”"))
+}
+
+/// A scale denominator without float noise: `250000`, `2500.5`.
+fn scale_text(n: f64) -> String {
+    if n.fract() == 0.0 && n.abs() < 1e15 {
+        format!("{n:.0}")
+    } else {
+        n.to_string()
+    }
+}
+
+/// One `carto layers` line: indent, visibility, name, kind, id, then the
+/// properties that differ from the defaults.
+fn layer_line(l: &LayerSummary) -> String {
+    let indent = "  ".repeat(l.depth as usize);
+    let vis = if l.visible { "●" } else { "○" };
+    let mut line = format!("{indent}{vis} {} [{}] {}", l.name, l.kind, l.id);
+    if l.opacity != 1.0 {
+        line += &format!(" opacity={}", l.opacity);
+    }
+    if l.blend != "normal" {
+        line += &format!(" blend={}", l.blend);
+    }
+    if l.locked {
+        line += " locked";
+    }
+    if l.min_scale.is_some() || l.max_scale.is_some() {
+        line += &format!(" scale={}", scale_range_text(l.min_scale, l.max_scale));
+    }
+    line
+}
+
+/// `1:250000..1:5000000`, an open end left empty; `none` for no range.
+fn scale_range_text(min: Option<f64>, max: Option<f64>) -> String {
+    if min.is_none() && max.is_none() {
+        return "none".into();
+    }
+    let end = |s: Option<f64>| {
+        s.map(|n| format!("1:{}", scale_text(n)))
+            .unwrap_or_default()
+    };
+    format!("{}..{}", end(min), end(max))
+}
+
+/// `carto layer <package> <layer> [changes]`: each change is one engine
+/// step; the package is saved once, only when all of them succeeded and
+/// something changed.
+fn edit_layer(edit: LayerEdit) -> Result<()> {
+    let (Some(package), Some(layer)) = (edit.package, edit.layer) else {
+        anyhow::bail!("give a package and a layer id");
+    };
+    let mut s = Session::open_package(&package).context("opening package")?;
+    let mut changes = Vec::new();
+    if edit.unlock && s.set_layer_locked(&layer, false).context("unlocking")? {
+        changes.push("unlocked".to_string());
+    }
+    if let Some(name) = &edit.name
+        && s.rename_layer(&layer, name).context("renaming")?
+    {
+        changes.push(format!("renamed to “{}”", name.trim()));
+    }
+    if (edit.show || edit.hide) && s.layer(&layer)?.visible != edit.show {
+        s.set_layer_visibility(&layer, edit.show)
+            .context("changing the visibility")?;
+        changes.push(if edit.show { "shown" } else { "hidden" }.to_string());
+    }
+    if let Some(opacity) = edit.opacity
+        && s.set_layer_opacity(&layer, opacity)
+            .context("setting the opacity")?
+    {
+        changes.push(format!("opacity {opacity}"));
+    }
+    if let Some(blend) = &edit.blend
+        && s.set_layer_blend(&layer, blend)
+            .context("setting the blend mode")?
+    {
+        changes.push(format!("blend mode {}", s.layer(&layer)?.blend));
+    }
+    if edit.min_scale.is_some() || edit.max_scale.is_some() {
+        let current = s.layer(&layer)?;
+        let min = edit.min_scale.map_or(current.min_scale, |arg| arg.0);
+        let max = edit.max_scale.map_or(current.max_scale, |arg| arg.0);
+        if s.set_layer_scale_range(&layer, min, max)
+            .context("setting the scale range")?
+        {
+            changes.push(format!("scale range {}", scale_range_text(min, max)));
+        }
+    }
+    if edit.lock && s.set_layer_locked(&layer, true).context("locking")? {
+        changes.push("locked".to_string());
+    }
+    let name = s.layer(&layer)?.name;
+    if changes.is_empty() {
+        println!("layer “{name}” is unchanged");
+    } else {
+        s.save_package(&package).context("saving package")?;
+        println!("updated layer “{name}”: {}", changes.join(", "));
+    }
+    Ok(())
+}
+
+fn layer_action(action: LayerAction) -> Result<()> {
+    match action {
+        LayerAction::Move {
+            package,
+            layer,
+            parent,
+            index,
+        } => {
+            let mut s = Session::open_package(&package).context("opening package")?;
+            let name = s.layer(&layer)?.name;
+            if s.move_layer(&layer, parent.as_deref(), index)
+                .context("moving the layer")?
+            {
+                s.save_package(&package).context("saving package")?;
+                println!("moved layer “{name}”");
+            } else {
+                println!("layer “{name}” is already there");
+            }
+        }
+        LayerAction::Group {
+            package,
+            layers,
+            name,
+        } => {
+            let mut s = Session::open_package(&package).context("opening package")?;
+            let group = s.group_layers(&layers, &name).context("grouping")?;
+            s.save_package(&package).context("saving package")?;
+            println!("added group “{}” id={}", group.name, group.id);
+        }
+        LayerAction::Ungroup { package, layer } => {
+            let mut s = Session::open_package(&package).context("opening package")?;
+            let name = s.layer(&layer)?.name;
+            s.ungroup_layer(&layer).context("ungrouping")?;
+            s.save_package(&package).context("saving package")?;
+            println!("ungrouped “{name}”");
+        }
+    }
+    Ok(())
 }
 
 #[derive(Subcommand)]
@@ -187,9 +439,7 @@ fn main() -> Result<()> {
         Command::Layers { package } => {
             let s = Session::open_package(&package).context("opening package")?;
             for l in s.list_layers() {
-                let indent = "  ".repeat(l.depth as usize);
-                let vis = if l.visible { "●" } else { "○" };
-                println!("{indent}{vis} {} [{}] {}", l.name, l.kind, l.id);
+                println!("{}", layer_line(&l));
             }
         }
         Command::Crs { package, crs } => {
@@ -331,6 +581,11 @@ fn main() -> Result<()> {
                 println!("the style of layer {layer} is unchanged");
             }
         }
+        Command::Layer(LayerArgs {
+            action: Some(action),
+            ..
+        }) => layer_action(action)?,
+        Command::Layer(LayerArgs { action: None, edit }) => edit_layer(edit)?,
     }
     Ok(())
 }
@@ -374,5 +629,75 @@ mod tests {
             panic!("not a render command");
         };
         assert_eq!(extent, Some(Bbox::new(-180.0, -85.0, 180.0, 85.0)));
+    }
+
+    #[test]
+    fn scales_parse_with_or_without_the_ratio() {
+        let parse = |s| parse_scale(s).map(|a| a.0);
+        assert_eq!(parse("250000"), Ok(Some(250_000.0)));
+        assert_eq!(parse("1:250_000"), Ok(Some(250_000.0)));
+        assert_eq!(parse(" 1: 2.5e5 "), Ok(Some(250_000.0)));
+        assert_eq!(parse("None"), Ok(None));
+        assert!(parse("1:").is_err() && parse("big").is_err());
+    }
+
+    /// `carto layer <package> <layer> …` and `carto layer move …` share the
+    /// `layer` command; a subcommand name in the package's place picks the
+    /// subcommand.
+    #[test]
+    fn layer_edits_and_subcommands_parse() {
+        let parse = |args: &[&str]| Cli::try_parse_from([&["carto", "layer"], args].concat());
+        let Command::Layer(edit) = parse(&["m.bcarto", "id", "--opacity", "0.5", "--lock"])
+            .unwrap()
+            .command
+        else {
+            panic!("not a layer command");
+        };
+        assert!(edit.action.is_none());
+        assert_eq!(edit.edit.opacity, Some(0.5));
+        assert!(edit.edit.lock);
+        let Command::Layer(group) = parse(&["group", "m.bcarto", "a", "b", "--name", "Water"])
+            .unwrap()
+            .command
+        else {
+            panic!("not a layer command");
+        };
+        assert!(matches!(
+            group.action,
+            Some(LayerAction::Group { layers, name, .. }) if layers == ["a", "b"] && name == "Water"
+        ));
+        assert!(parse(&["move", "m.bcarto", "id", "--index", "2"]).is_ok());
+        assert!(parse(&["m.bcarto", "id"]).is_err(), "nothing to change");
+        assert!(parse(&["m.bcarto", "id", "--lock", "--unlock"]).is_err());
+        assert!(parse(&["move", "m.bcarto", "id"]).is_err(), "no --index");
+    }
+
+    #[test]
+    fn layer_lines_show_what_is_not_the_default() {
+        let mut l = LayerSummary {
+            id: "id".into(),
+            name: "Lakes".into(),
+            kind: "vector".into(),
+            visible: true,
+            depth: 1,
+            parent_id: Some("g".into()),
+            opacity: 1.0,
+            blend: "normal".into(),
+            locked: false,
+            min_scale: None,
+            max_scale: None,
+        };
+        assert_eq!(layer_line(&l), "  ● Lakes [vector] id");
+        l.visible = false;
+        l.opacity = 0.5;
+        l.blend = "multiply".into();
+        l.locked = true;
+        l.max_scale = Some(5e7);
+        assert_eq!(
+            layer_line(&l),
+            "  ○ Lakes [vector] id opacity=0.5 blend=multiply locked scale=..1:50000000"
+        );
+        assert_eq!(scale_range_text(Some(2500.5), None), "1:2500.5..");
+        assert_eq!(scale_range_text(None, None), "none");
     }
 }

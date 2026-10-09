@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 use carto_core::StyleError;
 use carto_core::command::SetStyle;
 use carto_core::command::{
-    AddLayer, CommandError, History, RemoveLayer, SetCrs, SetLayerVisibility, SetView,
+    AddLayer, Command, CommandError, GroupLayers, History, MoveLayer, RemoveLayer, RenameLayer,
+    SetCrs, SetLayerBlend, SetLayerLocked, SetLayerOpacity, SetLayerScaleRange, SetLayerVisibility,
+    SetView, UngroupLayers,
 };
-use carto_core::display_list::DisplayList;
+use carto_core::display_list::{BlendMode, DisplayList};
 use carto_core::package::{self, Manifest, PackageError};
 use carto_core::{Crs, Layer, LayerId, LayerKind, Project, VectorSource, VectorStyle, View};
 use carto_data::{DataError, Database, sanitize_table_name};
@@ -45,8 +47,14 @@ pub enum SessionError {
     Style(#[from] StyleError),
     #[error("layer {0} is not a vector layer")]
     NotVectorLayer(String),
+    /// The layer, or a group it is in, is locked; the message names it.
+    #[error("{0}")]
+    Locked(String),
 }
 
+/// One row of the layer tree, as [`Session::list_layers`] lists it: depth
+/// first, in drawing order (first drawn first, at the bottom), each group
+/// followed by its children.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayerSummary {
     pub id: String,
@@ -54,6 +62,26 @@ pub struct LayerSummary {
     pub kind: String,
     pub visible: bool,
     pub depth: u32,
+    /// The group the layer is in; `None` at the top level.
+    pub parent_id: Option<String>,
+    pub opacity: f32,
+    /// Blend mode name, e.g. `normal`, `multiply` (see [`blend_modes`]).
+    pub blend: String,
+    /// Whether this layer itself is locked; anything in a locked group is
+    /// locked too.
+    pub locked: bool,
+    /// Scale range as scale denominators: the layer draws between 1 :
+    /// `min_scale` and 1 : `max_scale`; `None` leaves that end open.
+    pub min_scale: Option<f64>,
+    pub max_scale: Option<f64>,
+}
+
+/// The blend mode names [`Session::set_layer_blend`] takes, in picker order.
+pub fn blend_modes() -> Vec<String> {
+    BlendMode::ALL
+        .iter()
+        .map(|b| b.name().to_string())
+        .collect()
 }
 
 pub struct Session {
@@ -199,8 +227,15 @@ impl Session {
         self.db.as_ref()
     }
 
+    /// The layer tree, flattened depth first in drawing order; see
+    /// [`LayerSummary`].
     pub fn list_layers(&self) -> Vec<LayerSummary> {
-        fn walk(layers: &[Layer], depth: u32, out: &mut Vec<LayerSummary>) {
+        fn walk(
+            layers: &[Layer],
+            parent: Option<LayerId>,
+            depth: u32,
+            out: &mut Vec<LayerSummary>,
+        ) {
             for l in layers {
                 out.push(LayerSummary {
                     id: l.id.to_string(),
@@ -208,20 +243,260 @@ impl Session {
                     kind: l.kind.type_name().to_string(),
                     visible: l.visible,
                     depth,
+                    parent_id: parent.map(|p| p.to_string()),
+                    opacity: l.opacity,
+                    blend: l.blend.name().to_string(),
+                    locked: l.locked,
+                    min_scale: l.min_scale,
+                    max_scale: l.max_scale,
                 });
-                if let LayerKind::Group { children } = &l.kind {
-                    walk(children, depth + 1, out);
+                if let Some(children) = l.children() {
+                    walk(children, Some(l.id), depth + 1, out);
                 }
             }
         }
         let mut out = Vec::new();
-        walk(&self.project.layers, 0, &mut out);
+        walk(&self.project.layers, None, 0, &mut out);
         out
+    }
+
+    /// One layer's row of [`list_layers`](Self::list_layers).
+    pub fn layer(&self, id: &str) -> Result<LayerSummary, SessionError> {
+        self.layer_summary(self.existing_layer(id)?)
+    }
+
+    fn layer_summary(&self, id: LayerId) -> Result<LayerSummary, SessionError> {
+        let id = id.to_string();
+        self.list_layers()
+            .into_iter()
+            .find(|l| l.id == id)
+            .ok_or(SessionError::LayerNotFound(id))
     }
 
     fn parse_id(id: &str) -> Result<LayerId, SessionError> {
         id.parse()
             .map_err(|_| SessionError::LayerNotFound(id.to_string()))
+    }
+
+    /// The id of a layer in the project.
+    fn existing_layer(&self, id: &str) -> Result<LayerId, SessionError> {
+        let layer_id = Self::parse_id(id)?;
+        match self.project.layer(layer_id) {
+            Some(_) => Ok(layer_id),
+            None => Err(SessionError::LayerNotFound(id.to_string())),
+        }
+    }
+
+    /// Refuse to change a layer that is locked or in a locked group.
+    fn check_unlocked(&self, id: LayerId) -> Result<(), SessionError> {
+        let Some(holder) = self.project.lock_holder(id) else {
+            return Ok(());
+        };
+        Err(SessionError::Locked(if holder.id == id {
+            format!("layer “{}” is locked", holder.name)
+        } else {
+            let name = self.project.layer(id).map_or("", |l| l.name.as_str());
+            format!("layer “{name}” is in locked group “{}”", holder.name)
+        }))
+    }
+
+    /// [`check_unlocked`](Self::check_unlocked), and refuse a group with a
+    /// locked layer anywhere inside it: removing or ungrouping it would take
+    /// that layer with it.
+    fn check_unlocked_within(&self, id: LayerId) -> Result<(), SessionError> {
+        fn locked_inside(layer: &Layer) -> Option<&Layer> {
+            layer
+                .children()?
+                .iter()
+                .find_map(|c| if c.locked { Some(c) } else { locked_inside(c) })
+        }
+        self.check_unlocked(id)?;
+        match self.project.layer(id).and_then(locked_inside) {
+            Some(locked) => Err(SessionError::Locked(format!(
+                "layer “{}” is locked",
+                locked.name
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    /// One layer edit as one undo step: refuse a missing layer, and a locked
+    /// one when `respect_lock`, and record nothing (returning `false`) when
+    /// `unchanged` says the edit would change nothing.
+    fn edit_layer(
+        &mut self,
+        id: &str,
+        respect_lock: bool,
+        unchanged: impl FnOnce(&Layer) -> bool,
+        command: impl FnOnce(LayerId) -> Box<dyn Command>,
+    ) -> Result<bool, SessionError> {
+        let layer_id = self.existing_layer(id)?;
+        if respect_lock {
+            self.check_unlocked(layer_id)?;
+        }
+        if self.project.layer(layer_id).is_some_and(unchanged) {
+            return Ok(false);
+        }
+        self.history.execute(&mut self.project, command(layer_id))?;
+        Ok(true)
+    }
+
+    /// Rename a layer as one undo step. Leading and trailing spaces are
+    /// dropped; returns `false` when the name is unchanged.
+    pub fn rename_layer(&mut self, id: &str, name: &str) -> Result<bool, SessionError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(SessionError::Other("a layer name cannot be empty".into()));
+        }
+        self.edit_layer(
+            id,
+            true,
+            |l| l.name == name,
+            |id| Box::new(RenameLayer::new(id, name)),
+        )
+    }
+
+    /// Move a layer to `index` among the children of the group `parent`
+    /// (`None`: the top level), as one undo step. `index` is the position the
+    /// layer ends up at, counting its new siblings without it; it is clamped
+    /// to the end. Returns `false` when the layer is already there. Neither
+    /// the layer nor the destination may be locked, and a group cannot move
+    /// into itself.
+    pub fn move_layer(
+        &mut self,
+        id: &str,
+        parent: Option<&str>,
+        index: usize,
+    ) -> Result<bool, SessionError> {
+        let layer_id = self.existing_layer(id)?;
+        let parent = parent.map(|p| self.existing_layer(p)).transpose()?;
+        self.check_unlocked(layer_id)?;
+        if let Some(parent) = parent {
+            self.check_unlocked(parent)?;
+        }
+        if let Some((from_parent, from_index)) = self.project.locate(layer_id)
+            && from_parent == parent
+            && let Some(siblings) = self.project.children_of(parent)
+            && index.min(siblings.len() - 1) == from_index
+        {
+            return Ok(false);
+        }
+        self.history.execute(
+            &mut self.project,
+            Box::new(MoveLayer::new(layer_id, parent, index)),
+        )?;
+        Ok(true)
+    }
+
+    /// Put layers from anywhere in the tree into a new group named `name`,
+    /// as one undo step, and return the group. It takes the place of the
+    /// first of them in drawing order and they keep their order inside it;
+    /// a layer inside a group that is grouped too stays in its group.
+    pub fn group_layers(
+        &mut self,
+        ids: &[impl AsRef<str>],
+        name: &str,
+    ) -> Result<LayerSummary, SessionError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(SessionError::Other("a layer name cannot be empty".into()));
+        }
+        let ids = ids
+            .iter()
+            .map(|id| self.existing_layer(id.as_ref()))
+            .collect::<Result<Vec<_>, _>>()?;
+        for id in &ids {
+            self.check_unlocked(*id)?;
+        }
+        let command = GroupLayers::new(ids, name);
+        let group = command.group_id;
+        self.history.execute(&mut self.project, Box::new(command))?;
+        self.layer_summary(group)
+    }
+
+    /// Replace a group by its children, in its place, as one undo step.
+    pub fn ungroup_layer(&mut self, id: &str) -> Result<(), SessionError> {
+        let layer_id = self.existing_layer(id)?;
+        self.check_unlocked_within(layer_id)?;
+        self.history
+            .execute(&mut self.project, Box::new(UngroupLayers::new(layer_id)))?;
+        Ok(())
+    }
+
+    /// Set a layer's opacity, 0 (transparent) to 1, as one undo step; for a
+    /// group it applies to the group drawn as a whole. Returns `false` when
+    /// unchanged.
+    pub fn set_layer_opacity(&mut self, id: &str, opacity: f32) -> Result<bool, SessionError> {
+        if !(0.0..=1.0).contains(&opacity) {
+            return Err(SessionError::Other(format!(
+                "opacity must be between 0 and 1, not {opacity}"
+            )));
+        }
+        self.edit_layer(
+            id,
+            true,
+            |l| l.opacity == opacity,
+            |id| Box::new(SetLayerOpacity::new(id, opacity)),
+        )
+    }
+
+    /// Set how a layer (a group: the group drawn as a whole) composites onto
+    /// what is below it, by name (see [`blend_modes`]), as one undo step.
+    /// Returns `false` when unchanged.
+    pub fn set_layer_blend(&mut self, id: &str, blend: &str) -> Result<bool, SessionError> {
+        let blend: BlendMode = blend.parse().map_err(SessionError::Other)?;
+        self.edit_layer(
+            id,
+            true,
+            |l| l.blend == blend,
+            |id| Box::new(SetLayerBlend::new(id, blend)),
+        )
+    }
+
+    /// Set a layer's scale range as scale denominators, as one undo step:
+    /// it draws only between 1 : `min_scale` (zoomed in) and 1 :
+    /// `max_scale` (zoomed out); `None` leaves that end open. Returns
+    /// `false` when unchanged.
+    pub fn set_layer_scale_range(
+        &mut self,
+        id: &str,
+        min_scale: Option<f64>,
+        max_scale: Option<f64>,
+    ) -> Result<bool, SessionError> {
+        if let Some(bad) = [min_scale, max_scale]
+            .into_iter()
+            .flatten()
+            .find(|s| !(s.is_finite() && *s > 0.0))
+        {
+            return Err(SessionError::Other(format!(
+                "a scale is the N of 1 : N, a positive number, not {bad}"
+            )));
+        }
+        if let (Some(min), Some(max)) = (min_scale, max_scale)
+            && min > max
+        {
+            return Err(SessionError::Other(format!(
+                "the scale range 1 : {min} to 1 : {max} is empty; the minimum scale \
+                 denominator (zoomed in) comes first"
+            )));
+        }
+        self.edit_layer(
+            id,
+            true,
+            |l| l.min_scale == min_scale && l.max_scale == max_scale,
+            |id| Box::new(SetLayerScaleRange::new(id, min_scale, max_scale)),
+        )
+    }
+
+    /// Lock or unlock a layer, as one undo step. This always works, on a
+    /// locked layer too. Returns `false` when unchanged.
+    pub fn set_layer_locked(&mut self, id: &str, locked: bool) -> Result<bool, SessionError> {
+        self.edit_layer(
+            id,
+            false,
+            |l| l.locked == locked,
+            |id| Box::new(SetLayerLocked::new(id, locked)),
+        )
     }
 
     /// Import a vector file into the project database and add a layer for
@@ -298,11 +573,7 @@ impl Session {
         }
         self.history.end();
         tracing::info!(table = %id, rows = summary.rows, "imported vector layer");
-
-        self.list_layers()
-            .into_iter()
-            .find(|l| l.id == id.to_string())
-            .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))
+        self.layer_summary(id)
     }
 
     pub fn set_layer_visibility(&mut self, id: &str, visible: bool) -> Result<(), SessionError> {
@@ -314,8 +585,12 @@ impl Session {
         Ok(())
     }
 
+    /// Remove a layer, at any depth (a group with its children), as one undo
+    /// step. Refused when the layer, a group it is in or a layer inside it
+    /// is locked.
     pub fn remove_layer(&mut self, id: &str) -> Result<(), SessionError> {
-        let id = Self::parse_id(id)?;
+        let id = self.existing_layer(id)?;
+        self.check_unlocked_within(id)?;
         self.history
             .execute(&mut self.project, Box::new(RemoveLayer::new(id)))?;
         Ok(())
@@ -465,10 +740,13 @@ impl Session {
     }
 
     /// Replace a vector layer's style as one undo step. Returns `false`, and
-    /// records nothing, when the style is unchanged.
+    /// records nothing, when the style is unchanged. Refused when the layer
+    /// is locked.
     pub fn set_style(&mut self, id: &str, style: VectorStyle) -> Result<bool, SessionError> {
         style.validate()?;
-        if *self.vector_style(id)? == style {
+        let current = self.vector_style(id)?;
+        self.check_unlocked(Self::parse_id(id)?)?;
+        if *current == style {
             return Ok(false);
         }
         self.history.execute(
@@ -1493,5 +1771,414 @@ mod tests {
                 .any(|p| p == FILL || p == DEFAULT_SQL_FILL),
             "no country is drawn with a default fill"
         );
+    }
+
+    // The layer tree
+
+    /// A session over `layers` (no database), and their ids by name.
+    fn tree_session(layers: Vec<Layer>) -> (Session, std::collections::HashMap<String, String>) {
+        let mut project = Project::new("Tree");
+        project.layers = layers;
+        let mut s = Session::new("Tree");
+        s.load_project_json(&project.to_json().unwrap()).unwrap();
+        let ids = s
+            .list_layers()
+            .into_iter()
+            .map(|l| (l.name, l.id))
+            .collect();
+        (s, ids)
+    }
+
+    fn table_layer(name: &str) -> Layer {
+        Layer::vector(
+            name,
+            VectorSource::Table {
+                table: "t".into(),
+                geometry_column: "geom".into(),
+                crs: Crs::WGS84,
+            },
+            VectorStyle::default_polygon(),
+        )
+    }
+
+    /// `A G(B H(C D)) E`, as in the command tests.
+    fn nested_session() -> (Session, std::collections::HashMap<String, String>) {
+        tree_session(vec![
+            table_layer("A"),
+            Layer::group(
+                "G",
+                vec![
+                    table_layer("B"),
+                    Layer::group("H", vec![table_layer("C"), table_layer("D")]),
+                ],
+            ),
+            table_layer("E"),
+        ])
+    }
+
+    /// `list_layers` as text: each name with its parent's, in list order.
+    fn listed(s: &Session) -> String {
+        let layers = s.list_layers();
+        let name_of = |id: &str| layers.iter().find(|l| l.id == id).unwrap().name.clone();
+        layers
+            .iter()
+            .map(|l| match &l.parent_id {
+                Some(p) => format!("{}<{}", l.name, name_of(p)),
+                None => l.name.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn layer_tree_edits_are_listed_and_undoable() {
+        let (mut s, ids) = nested_session();
+        let original = "A G B<G H<G C<H D<H E";
+        assert_eq!(listed(&s), original);
+        let depths: Vec<u32> = s.list_layers().iter().map(|l| l.depth).collect();
+        assert_eq!(depths, [0, 0, 1, 1, 2, 2, 0]);
+
+        assert!(s.move_layer(&ids["E"], Some(&ids["H"]), 1).unwrap());
+        assert_eq!(listed(&s), "A G B<G H<G C<H E<H D<H");
+        let group = s.group_layers(&[&ids["D"], &ids["A"]], " Pair ").unwrap();
+        assert_eq!(
+            (group.name.as_str(), group.kind.as_str()),
+            ("Pair", "group")
+        );
+        assert_eq!(group.parent_id, None);
+        assert_eq!(listed(&s), "Pair A<Pair D<Pair G B<G H<G C<H E<H");
+        s.ungroup_layer(&ids["G"]).unwrap();
+        assert_eq!(listed(&s), "Pair A<Pair D<Pair B H C<H E<H");
+        assert!(s.rename_layer(&ids["H"], "Hydro").unwrap());
+        assert!(s.set_layer_opacity(&ids["H"], 0.4).unwrap());
+        assert!(s.set_layer_blend(&ids["H"], "multiply").unwrap());
+        assert!(s.set_layer_scale_range(&ids["H"], Some(1e5), None).unwrap());
+        assert!(s.set_layer_locked(&ids["H"], true).unwrap());
+        let hydro = s
+            .layer_summary(Session::parse_id(&ids["H"]).unwrap())
+            .unwrap();
+        assert_eq!(hydro.name, "Hydro");
+        assert_eq!(hydro.opacity, 0.4);
+        assert_eq!(hydro.blend, "multiply");
+        assert_eq!((hydro.min_scale, hydro.max_scale), (Some(1e5), None));
+        assert!(hydro.locked);
+
+        // It all survives a save, and each step undoes on its own.
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Tree.bcarto");
+        s.save_package(&dir).unwrap();
+        let reopened = Session::open_package(&dir).unwrap();
+        assert_eq!(reopened.list_layers(), s.list_layers());
+        let mut labels = Vec::new();
+        while let Some(label) = s.undo().unwrap() {
+            labels.push(label);
+        }
+        assert_eq!(
+            labels,
+            [
+                "Lock layer",
+                "Change scale range",
+                "Change blend mode",
+                "Change opacity",
+                "Rename layer",
+                "Ungroup layers",
+                "Group layers",
+                "Move layer",
+            ]
+        );
+        assert_eq!(listed(&s), original);
+        while s.redo().unwrap().is_some() {}
+        assert_eq!(reopened.list_layers(), s.list_layers());
+    }
+
+    #[test]
+    fn unchanged_layer_edits_record_nothing() {
+        let (mut s, ids) = nested_session();
+        let before = s.project_json().unwrap();
+        let c = &ids["C"];
+        assert!(!s.move_layer(c, Some(&ids["H"]), 0).unwrap());
+        // Past the end is the end, where D already is.
+        assert!(!s.move_layer(&ids["D"], Some(&ids["H"]), 7).unwrap());
+        assert!(!s.move_layer(&ids["E"], None, 2).unwrap());
+        assert!(!s.rename_layer(c, "  C ").unwrap());
+        assert!(!s.set_layer_opacity(c, 1.0).unwrap());
+        assert!(!s.set_layer_blend(c, "Normal").unwrap());
+        assert!(!s.set_layer_scale_range(c, None, None).unwrap());
+        assert!(!s.set_layer_locked(c, false).unwrap());
+        assert_eq!(s.project_json().unwrap(), before);
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn invalid_layer_edits_change_nothing() {
+        let (mut s, ids) = nested_session();
+        let before = s.project_json().unwrap();
+        let (c, g, h) = (&ids["C"], &ids["G"], &ids["H"]);
+        for opacity in [-0.1, 1.5, f32::NAN] {
+            assert!(s.set_layer_opacity(c, opacity).is_err(), "{opacity}");
+        }
+        let err = s.set_layer_blend(c, "dissolve").unwrap_err();
+        assert!(err.to_string().starts_with("unknown blend mode “dissolve”"));
+        for (min, max) in [
+            (Some(-1.0), None),
+            (None, Some(0.0)),
+            (Some(f64::INFINITY), None),
+        ] {
+            assert!(s.set_layer_scale_range(c, min, max).is_err());
+        }
+        let err = s
+            .set_layer_scale_range(c, Some(5e6), Some(1e6))
+            .unwrap_err();
+        assert!(err.to_string().contains("is empty"), "{err}");
+        assert!(s.rename_layer(c, "   ").is_err());
+        assert!(s.group_layers(&[c], "").is_err());
+        let empty: [&str; 0] = [];
+        assert!(s.group_layers(&empty, "G2").is_err());
+        let err = s.move_layer(g, Some(h), 0).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "cannot move group “G” into itself or a group inside it"
+        );
+        let err = s.move_layer(c, Some(&ids["A"]), 0).unwrap_err();
+        assert_eq!(err.to_string(), "layer “A” is not a group");
+        assert!(s.ungroup_layer(c).is_err());
+        assert!(matches!(
+            s.move_layer("nope", None, 0),
+            Err(SessionError::LayerNotFound(_))
+        ));
+        assert!(matches!(
+            s.move_layer(c, Some(&LayerId::new().to_string()), 0),
+            Err(SessionError::LayerNotFound(_))
+        ));
+        assert!(matches!(
+            s.set_layer_locked(&LayerId::new().to_string(), true),
+            Err(SessionError::LayerNotFound(_))
+        ));
+        assert_eq!(s.project_json().unwrap(), before);
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn locked_layers_can_be_shown_hidden_and_unlocked_only() {
+        let (mut s, ids) = nested_session();
+        let (a, c, g, h) = (&ids["A"], &ids["C"], &ids["G"], &ids["H"]);
+        assert!(s.set_layer_locked(c, true).unwrap());
+        let locked = |r: Result<bool, SessionError>| match r {
+            Err(SessionError::Locked(message)) => message,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(locked(s.rename_layer(c, "X")), "layer “C” is locked");
+        assert_eq!(
+            locked(s.set_simple_style(
+                c,
+                &SimpleStyle {
+                    fill: Some(RED),
+                    ..Default::default()
+                }
+            )),
+            "layer “C” is locked"
+        );
+        locked(s.move_layer(c, None, 0));
+        locked(s.set_layer_opacity(c, 0.5));
+        locked(s.set_layer_blend(c, "screen"));
+        locked(s.set_layer_scale_range(c, Some(1.0), None));
+        locked(s.group_layers(&[a, c], "N").map(|_| true));
+        locked(s.remove_layer(c).map(|_| true));
+        // The groups holding C would take it with them.
+        locked(s.remove_layer(g).map(|_| true));
+        locked(s.ungroup_layer(h).map(|_| true));
+        s.set_layer_visibility(c, false).unwrap();
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Hide layer"));
+        // Moving a group that holds a locked layer keeps it in the group.
+        assert!(s.move_layer(g, None, 0).unwrap());
+        s.undo().unwrap();
+        assert!(s.set_layer_locked(c, false).unwrap());
+        assert!(s.rename_layer(c, "X").unwrap());
+
+        // A locked group locks what is in it, including as a destination.
+        assert!(s.set_layer_locked(h, true).unwrap());
+        assert_eq!(
+            locked(s.set_layer_opacity(c, 0.5)),
+            "layer “X” is in locked group “H”"
+        );
+        assert_eq!(locked(s.move_layer(a, Some(h), 0)), "layer “H” is locked");
+        assert_eq!(
+            locked(s.move_layer(c, None, 0)),
+            "layer “X” is in locked group “H”"
+        );
+        assert!(s.move_layer(a, Some(g), 0).unwrap(), "G is not locked");
+        assert_eq!(listed(&s), "G A<G B<G H<G X<H D<H E");
+        assert!(s.set_layer_locked(h, false).unwrap());
+        assert!(s.set_layer_opacity(c, 0.5).unwrap());
+    }
+
+    /// `pop_session` with a second layer "top" over the same squares, A
+    /// filled red below and B filled blue on top, and both layers' ids.
+    fn stacked_session() -> (Session, String, String, tempfile::TempDir) {
+        let (mut s, bottom, tmp) = pop_session();
+        let top = s
+            .import_vector(&tmp.path().join("pop_squares.geojson"), Some("top"))
+            .unwrap()
+            .id;
+        let fill = |c| SimpleStyle {
+            fill: Some(c),
+            ..Default::default()
+        };
+        s.set_simple_style(&bottom, &fill(RED)).unwrap();
+        s.set_simple_style(&top, &fill(Color::rgb(0, 0, 255)))
+            .unwrap();
+        (s, bottom, top, tmp)
+    }
+
+    /// Opacity and blend apply to the layer drawn as a whole, on the CPU and
+    /// the canvas path alike.
+    #[test]
+    fn opacity_and_blend_composite_the_layer() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, bottom, top, _tmp) = stacked_session();
+        let blue = [0, 0, 255, 255];
+        assert_eq!(centres(&s).1, blue, "blue on top of red");
+        assert!(s.set_layer_blend(&top, "multiply").unwrap());
+        assert_eq!(centres(&s).1, [0, 0, 0, 255], "red × blue");
+        assert!(s.set_layer_blend(&top, "screen").unwrap());
+        assert_eq!(centres(&s).1, [255, 0, 255, 255], "red ⊕ blue");
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert!(s.set_layer_opacity(&top, 0.5).unwrap());
+        let [r, g, b, a] = centres(&s).1;
+        assert!(
+            r.abs_diff(128) <= 2 && g == 0 && b.abs_diff(128) <= 2 && a == 255,
+            "{r} {g} {b} {a}"
+        );
+        s.undo().unwrap();
+        assert_eq!(centres(&s).1, blue);
+
+        // A group's opacity applies to its children drawn together: at 50 %
+        // the group shows blue (the top child covers the bottom one) over
+        // paper, not blue over a half-visible red.
+        let group = s.group_layers(&[&bottom, &top], "both").unwrap();
+        assert!(s.set_layer_opacity(&group.id, 0.5).unwrap());
+        let [r, g, b, _] = centres(&s).1;
+        assert!(
+            r.abs_diff(127) <= 1 && g.abs_diff(127) <= 1 && b == 255,
+            "{r} {g} {b}"
+        );
+
+        if let Some(gpu) = Offscreen::for_test("opacity_and_blend_composite_the_layer") {
+            let tex = gpu.texture(W, H);
+            let view = s.view_extent();
+            unsafe { s.render_into_texture(&gpu.target(&tex), 1.0, view, FrameKind::Settled) }
+                .unwrap();
+            let vp = Viewport::fit(view, W, H);
+            let [x, y] = vp.to_px(11.0 * 20_037_508.342_789_244 / 180.0, 0.0);
+            let [r, g, b, _] = pixel(&gpu.read_rgba(&tex), W, x as u32, y as u32);
+            assert!(
+                r.abs_diff(127) <= 2 && g.abs_diff(127) <= 2 && b == 255,
+                "{r} {g} {b}"
+            );
+        }
+    }
+
+    #[test]
+    fn scale_range_hides_a_layer_outside_it() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, _bottom, top, _tmp) = stacked_session();
+        // The view is about 1 : 76 000 000 at W points across.
+        let blue = [0, 0, 255, 255];
+        let red = [255, 0, 0, 255];
+        assert!(s.set_layer_scale_range(&top, Some(1e7), Some(1e8)).unwrap());
+        assert_eq!(centres(&s).1, blue, "in range");
+        assert!(s.set_layer_scale_range(&top, None, Some(5e7)).unwrap());
+        assert_eq!(centres(&s).1, red, "zoomed out beyond 1 : 5e7");
+        assert!(s.set_layer_scale_range(&top, Some(1e8), None).unwrap());
+        assert_eq!(centres(&s).1, red, "zoomed in beyond 1 : 1e8");
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert_eq!(centres(&s).1, blue);
+    }
+
+    /// The acceptance case of #15 through the session: 20 imported layers
+    /// reordered and nested; after every step the tree `list_layers` reports
+    /// (what the sidebar and `carto layers` show) is the tree the scene draws.
+    #[test]
+    fn twenty_layers_stay_in_sync_with_the_scene() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, first, tmp) = pop_session();
+        let path = tmp.path().join("pop_squares.geojson");
+        let mut ids = vec![first];
+        for i in 1..20 {
+            ids.push(s.import_vector(&path, Some(&format!("L{i}"))).unwrap().id);
+        }
+        let scene_tree = |s: &Session| {
+            fn walk(g: &carto_core::display_list::Group, depth: u32, out: &mut Vec<(String, u32)>) {
+                for item in &g.items {
+                    if let carto_core::display_list::Item::Group(child) = item
+                        && let Some(id) = &child.id
+                    {
+                        out.push((id.clone(), depth));
+                        walk(child, depth + 1, out);
+                    }
+                }
+            }
+            let vp = Viewport::fit(s.view_extent(), W, H);
+            let dl = build_scene(s.database().unwrap(), s.project(), &vp).unwrap();
+            let mut out = Vec::new();
+            walk(&dl.root, 0, &mut out);
+            out
+        };
+        let listed_tree = |s: &Session| {
+            s.list_layers()
+                .into_iter()
+                .map(|l| (l.id, l.depth))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(scene_tree(&s), listed_tree(&s));
+        let g1 = s.group_layers(&ids[2..6], "G1").unwrap().id;
+        let g2 = s
+            .group_layers(&[&ids[10], &ids[1], &ids[15]], "G2")
+            .unwrap()
+            .id;
+        let g3 = s.group_layers(&[&ids[7], &g2], "G3").unwrap().id;
+        assert_eq!(scene_tree(&s), listed_tree(&s));
+        // L19, L16, … L1 to the top level, into G1 or into G3 in turn.
+        for (i, id) in ids.iter().enumerate().rev().step_by(3) {
+            let parent = [None, Some(g1.as_str()), Some(g3.as_str())][(i / 3) % 3];
+            s.move_layer(id, parent, i % 4).unwrap();
+            assert_eq!(scene_tree(&s), listed_tree(&s));
+        }
+        s.move_layer(&g3, Some(&g1), 0).unwrap();
+        s.ungroup_layer(&g2).unwrap();
+        s.move_layer(&ids[19], None, 0).unwrap();
+        assert_eq!(scene_tree(&s), listed_tree(&s));
+        let depth_of = |s: &Session, id: &str| {
+            s.list_layers()
+                .into_iter()
+                .find(|l| l.id == id)
+                .unwrap()
+                .depth
+        };
+        assert_eq!(depth_of(&s, &g3), 1, "G1 › G3");
+        assert_eq!(depth_of(&s, &ids[7]), 2, "G1 › G3 › L7");
+        assert_eq!(depth_of(&s, &ids[15]), 2, "G1 › G3 › L15, out of G2");
+        assert_eq!(s.list_layers().len(), 22, "20 layers, G1 and G3");
+
+        // Undo every step, then redo them all: the scene follows.
+        let end = listed_tree(&s);
+        while s.can_undo() {
+            s.undo().unwrap();
+            assert_eq!(scene_tree(&s), listed_tree(&s));
+        }
+        assert_eq!(s.list_layers().len(), 0, "back before the imports");
+        while s.can_redo() {
+            s.redo().unwrap();
+        }
+        assert_eq!(listed_tree(&s), end);
+        assert_eq!(scene_tree(&s), end);
     }
 }

@@ -84,6 +84,65 @@ pub enum BlendMode {
     HardLight,
 }
 
+impl BlendMode {
+    /// Every blend mode, in the order a picker lists them.
+    pub const ALL: [BlendMode; 8] = [
+        BlendMode::Normal,
+        BlendMode::Multiply,
+        BlendMode::Screen,
+        BlendMode::Overlay,
+        BlendMode::Darken,
+        BlendMode::Lighten,
+        BlendMode::SoftLight,
+        BlendMode::HardLight,
+    ];
+
+    /// The name used in `project.json`, the CLI and the FFI, e.g. `soft_light`.
+    pub fn name(self) -> &'static str {
+        match self {
+            BlendMode::Normal => "normal",
+            BlendMode::Multiply => "multiply",
+            BlendMode::Screen => "screen",
+            BlendMode::Overlay => "overlay",
+            BlendMode::Darken => "darken",
+            BlendMode::Lighten => "lighten",
+            BlendMode::SoftLight => "soft_light",
+            BlendMode::HardLight => "hard_light",
+        }
+    }
+
+    pub fn is_normal(&self) -> bool {
+        *self == BlendMode::Normal
+    }
+}
+
+impl std::fmt::Display for BlendMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Parses the names of [`BlendMode::name`], ignoring case and accepting `-`
+/// for `_` (`soft-light`); the error lists the names.
+impl std::str::FromStr for BlendMode {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let wanted = s.trim().to_ascii_lowercase().replace('-', "_");
+        BlendMode::ALL
+            .into_iter()
+            .find(|b| b.name() == wanted)
+            .ok_or_else(|| {
+                let names: Vec<&str> = BlendMode::ALL.iter().map(|b| b.name()).collect();
+                format!(
+                    "unknown blend mode “{}” (expected one of {})",
+                    s.trim(),
+                    names.join(", ")
+                )
+            })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     Group(Group),
@@ -471,5 +530,25 @@ mod tests {
         assert_eq!(t.tracking, 0.0);
         assert_eq!(t.align, TextAlign::Start);
         assert!(t.halo.is_none() && t.path.is_none());
+    }
+
+    #[test]
+    fn blend_mode_names_are_the_serde_names() {
+        for b in BlendMode::ALL {
+            assert_eq!(
+                serde_json::to_value(b).unwrap(),
+                serde_json::Value::from(b.name())
+            );
+            assert_eq!(b.name().parse::<BlendMode>(), Ok(b));
+            assert_eq!(b.to_string(), b.name());
+        }
+        assert_eq!(" Soft-Light ".parse(), Ok(BlendMode::SoftLight));
+        assert_eq!("MULTIPLY".parse(), Ok(BlendMode::Multiply));
+        let err = "dissolve".parse::<BlendMode>().unwrap_err();
+        assert_eq!(
+            err,
+            "unknown blend mode “dissolve” (expected one of normal, multiply, screen, overlay, \
+             darken, lighten, soft_light, hard_light)"
+        );
     }
 }
