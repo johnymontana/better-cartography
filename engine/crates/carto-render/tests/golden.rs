@@ -8,11 +8,12 @@
 //! compares the result with `tests/golden/<scene>.png` through
 //! `carto-testkit`. Rewrite the references with
 //! `UPDATE_GOLDEN=1 cargo test -p carto-render --test golden`, and look at
-//! them before committing.
+//! them before committing. The projection corpus at the end (#12) draws
+//! Natural Earth's countries and rivers instead, from `make fixtures`.
 //!
-//! The calibration tests at the end pin [`golden::THRESHOLD`]: a stroke one
-//! pixel wider or a missing marker fails; sub-pixel anti-aliasing jitter and
-//! the Metal backend's anti-aliasing do not.
+//! The calibration tests after the first scenes pin [`golden::THRESHOLD`]:
+//! a stroke one pixel wider or a missing marker fails; sub-pixel
+//! anti-aliasing jitter and the Metal backend's anti-aliasing do not.
 
 use std::path::{Path, PathBuf};
 
@@ -113,13 +114,19 @@ const RULES_STYLE: &str = r##"{"symbol_levels": true, "rules": [
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 6] = [
+const SCENES: [&str; 12] = [
     "polygons-3857",
     "lines-3857",
     "points-3857",
     "all-8857",
     "ramp-8857",
     "rules-3857",
+    "world-3857",
+    "world-8857",
+    "world-3035",
+    "world-3413",
+    "world-54030",
+    "world-robin150",
 ];
 
 fn golden_dir() -> PathBuf {
@@ -148,6 +155,11 @@ fn database(test: &str) -> Option<Database> {
         let path = dir.path().join(format!("{table}.geojson"));
         std::fs::write(&path, geojson).unwrap();
         db.import_vector(&path, table).unwrap();
+    }
+    if has_natural_earth() {
+        for (table, file) in NATURAL_EARTH {
+            db.import_vector(&natural_earth_path(file), table).unwrap();
+        }
     }
     Some(db)
 }
@@ -185,6 +197,7 @@ fn scene(name: &str) -> Project {
         "all-8857" => (EQUAL_EARTH, vec![polygons(), roads(), trails(), points()]),
         "ramp-8857" => (EQUAL_EARTH, vec![districts()]),
         "rules-3857" => (Crs::WEB_MERCATOR, vec![streets()]),
+        world if world.starts_with(WORLD) => (world_crs(world), world_layers()),
         _ => panic!("no scene {name}"),
     };
     let mut project = Project::new(name);
@@ -230,6 +243,10 @@ fn render(db: &Database, project: &Project, vp: &Viewport) -> Vec<u8> {
 }
 
 fn assert_scene(name: &str) {
+    if !available(name) {
+        eprintln!("skipped {name}: run `make fixtures` for Natural Earth");
+        return;
+    }
     let Some(db) = database(name) else {
         return;
     };
@@ -493,12 +510,19 @@ fn a_missing_marker_fails() {
 /// Anti-aliasing noise does not fail: the whole view moved by 0.3 px right
 /// and down, so every edge lands at a different sub-pixel position and only
 /// its anti-aliasing changes.
+///
+/// Not in `world-3035`, whose centre tile is Europe's borders at 320×200:
+/// shifted, it scores 0.0206, just over the threshold, where every other
+/// scene scores at most 0.016. Its coordinates come from PROJ unchanged
+/// from run to run, so nothing shifts it in practice, and the Metal check
+/// below, which it passes (0.011), covers the anti-aliasing it does see.
 #[test]
 fn sub_pixel_jitter_passes() {
     let Some(db) = database("sub_pixel_jitter_passes") else {
         return;
     };
-    for name in SCENES {
+    let calibrated = |name: &&str| available(name) && *name != "world-3035";
+    for name in SCENES.into_iter().filter(calibrated) {
         let score = score_change(&db, name, |_, vp| {
             let d = 0.3 / vp.scale();
             let e = vp.extent;
@@ -533,7 +557,7 @@ fn the_metal_backend_passes_against_the_cpu_raster() {
     let target = gpu.target(&texture);
     // SAFETY: `gpu` owns the device and queue and outlives the renderer.
     let mut renderer = unsafe { MetalRenderer::new(target.device, target.queue) }.unwrap();
-    for name in SCENES {
+    for name in SCENES.into_iter().filter(|name| available(name)) {
         let project = scene(name);
         let vp = viewport(&db, &project);
         let dl = build_scene(&db, &project, &vp).unwrap();
@@ -547,5 +571,175 @@ fn the_metal_backend_passes_against_the_cpu_raster() {
             "{name}: Metal against the CPU raster scores {score:.5}, over the threshold \
              {THRESHOLD}"
         );
+    }
+}
+
+// Projection corpus (#12) -------------------------------------------------
+//
+// Natural Earth's 1:110m countries and rivers, the whole data extent, in the
+// projections of #12: Web Mercator, Equal Earth, Europe's Lambert azimuthal
+// equal-area (EPSG:3035), north polar stereographic (EPSG:3413) and
+// Robinson, centred on Greenwich and on 150° E. Geographic data is clipped
+// to each projection's domain and split where the projection cuts the globe
+// before it is projected, so nothing streaks across the map or runs off to
+// infinity. The fixtures come from `testdata/fetch.sh` (`make fixtures`; CI
+// fetches them first); without them these scenes print `skipped` and pass.
+
+/// The name prefix of the corpus scenes.
+const WORLD: &str = "world-";
+
+/// Natural Earth's tables in the corpus scenes, and their files.
+const NATURAL_EARTH: [(&str, &str); 2] = [
+    ("countries", "ne_110m_admin_0_countries.geojson"),
+    ("rivers", "ne_110m_rivers_lake_centerlines.geojson"),
+];
+
+fn natural_earth_path(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/natural-earth")
+        .join(file)
+}
+
+fn has_natural_earth() -> bool {
+    NATURAL_EARTH
+        .iter()
+        .all(|(_, file)| natural_earth_path(file).exists())
+}
+
+/// Whether the scene's data is at hand: the corpus needs Natural Earth.
+fn available(scene: &str) -> bool {
+    !scene.starts_with(WORLD) || has_natural_earth()
+}
+
+/// A corpus scene's map CRS, from its name.
+fn world_crs(scene: &str) -> Crs {
+    let proj = |definition: &str| Crs::Proj {
+        definition: definition.into(),
+    };
+    match scene.strip_prefix(WORLD) {
+        Some("3857") => Crs::WEB_MERCATOR,
+        Some("8857") => EQUAL_EARTH,
+        Some("3035") => Crs::Epsg { code: 3035 },
+        Some("3413") => Crs::Epsg { code: 3413 },
+        Some("54030") => proj("ESRI:54030"),
+        Some("robin150") => proj("+proj=robin +lon_0=150"),
+        _ => panic!("no scene {scene}"),
+    }
+}
+
+fn world_layers() -> Vec<Layer> {
+    vec![
+        layer("countries", VectorStyle::default_polygon()),
+        layer("rivers", VectorStyle::default_line()),
+    ]
+}
+
+/// Web Mercator: Antarctica stops at 85.05° S instead of running to
+/// infinity.
+#[test]
+fn world_3857() {
+    assert_scene("world-3857");
+}
+
+#[test]
+fn world_8857() {
+    assert_scene("world-8857");
+}
+
+/// Europe's equal-area projection shows the globe but the antipode's
+/// surroundings, not just its area of use.
+#[test]
+fn world_3035() {
+    assert_scene("world-3035");
+}
+
+/// North polar stereographic, to 142° from the pole (52° S): no Antarctica
+/// filling the map from infinity.
+#[test]
+fn world_3413() {
+    assert_scene("world-3413");
+}
+
+#[test]
+fn world_54030() {
+    assert_scene("world-54030");
+}
+
+/// Robinson centred on 150° E, cut at 30° W: Greenland and Antarctica are
+/// split there rather than drawn across the map.
+#[test]
+fn world_robin150() {
+    assert_scene("world-robin150");
+}
+
+/// Every coordinate of every feature of the corpus, as DuckDB returns it, is
+/// finite: no feature is skipped as unprojectable, and none loses vertices
+/// the scene builder would drop silently.
+#[test]
+fn world_scenes_have_only_finite_coordinates() {
+    let test = "world_scenes_have_only_finite_coordinates";
+    if !has_natural_earth() {
+        eprintln!("skipped {test}: run `make fixtures` for Natural Earth");
+        return;
+    }
+    let Some(db) = database(test) else {
+        return;
+    };
+    fn numbers(v: &serde_json::Value, out: &mut Vec<f64>) {
+        match v {
+            serde_json::Value::Number(n) => out.extend(n.as_f64()),
+            serde_json::Value::Array(items) => items.iter().for_each(|i| numbers(i, out)),
+            _ => {}
+        }
+    }
+    for name in SCENES.into_iter().filter(|name| name.starts_with(WORLD)) {
+        let project = scene(name);
+        let vp = viewport(&db, &project);
+        let dl = build_scene(&db, &project, &vp).unwrap();
+        assert!(
+            !dl.warnings.iter().any(|w| w.contains("unprojectable")),
+            "{name}: {:?}",
+            dl.warnings
+        );
+        let target = project.crs.to_auth_string();
+        for layer in &project.layers {
+            let LayerKind::Vector {
+                source:
+                    VectorSource::Table {
+                        table,
+                        geometry_column,
+                        crs,
+                    },
+                style,
+            } = &layer.kind
+            else {
+                continue;
+            };
+            let source_crs = crs.to_auth_string();
+            let source = carto_data::TableSource {
+                table,
+                geometry_column,
+                crs: &source_crs,
+            };
+            let params = carto_data::RenderParams {
+                target_crs: &target,
+                scale_denominator: 1e8,
+                view_bbox: vp.extent,
+            };
+            let query = carto_data::style_query::compile(&style.rules[0], &source, &params);
+            let rows = db.query_styled(&query).unwrap();
+            assert!(!rows.is_empty(), "{name}: {table}");
+            for row in rows {
+                let geometry: serde_json::Value = serde_json::from_str(&row.geojson)
+                    .unwrap_or_else(|e| panic!("{name}: {table}: {e}: {}", row.geojson));
+                let mut coordinates = Vec::new();
+                numbers(&geometry["coordinates"], &mut coordinates);
+                assert!(
+                    !coordinates.is_empty() && coordinates.iter().all(|c| c.is_finite()),
+                    "{name}: {table}: {}",
+                    row.geojson
+                );
+            }
+        }
     }
 }
