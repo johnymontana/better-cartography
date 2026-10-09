@@ -856,6 +856,47 @@ mod tests {
         assert_eq!(err.to_string(), "the project has no database yet");
     }
 
+    /// The style inspector's path for SQL DuckDB rejects: the warning the app
+    /// shows carries DuckDB's own message (#95; this library links Skia,
+    /// which used to turn every DuckDB error into "Unhandled exception in
+    /// ExecuteTaskInternal" and some into "prepare is null").
+    #[test]
+    fn style_sql_warnings_carry_duckdbs_message_through_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let geojson = dir.path().join("named.geojson");
+        std::fs::write(
+            &geojson,
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
+            "properties": {"name": "A"}, "geometry": {"type": "Polygon",
+            "coordinates": [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}}]}"#,
+        )
+        .unwrap();
+        let engine = Engine::new();
+        let layer = engine
+            .import_vector(geojson.to_string_lossy().into_owned(), None)
+            .unwrap();
+        for (sql, expected) in [
+            (
+                "CAST(name AS INTEGER)",
+                "Conversion Error: Could not convert string 'A' to INT32",
+            ),
+            (
+                "no_such_column",
+                "Binder Error: Referenced column \"no_such_column\" not found",
+            ),
+        ] {
+            let style = format!(
+                r##"{{"rules": [{{"name": "bad", "symbol": {{"layers": [
+                {{"type": "stroke", "color": "#000000", "width": {{"sql": "{sql}"}}}}]}}}}]}}"##
+            );
+            engine.set_style(layer.id.clone(), style).unwrap();
+            engine.render_png(160, 100).unwrap();
+            let warnings = engine.last_render_warnings();
+            assert_eq!(warnings.len(), 1, "{sql}: {warnings:?}");
+            assert!(warnings[0].contains(expected), "{sql}: {}", warnings[0]);
+        }
+    }
+
     /// The app's Map › Projection path: choosing the current CRS, however it
     /// is spelled, is not an undo step, and an invalid CRS is an error whose
     /// message the app shows as is.

@@ -167,10 +167,13 @@ pub struct StyledRow {
 ///
 /// This is pure string building, so the SQL can be asserted in tests. The
 /// render parameters are written into the query as literals in a one-row
-/// [`PARAMS_ALIAS`] subquery rather than bound with `?`: bound parameters
-/// fail to prepare inside spatial functions in the binaries that link the
-/// whole engine (#95). Expressions refer to them by name either way. Scale
-/// ranges (`min_scale`, `max_scale`) are not applied here.
+/// [`PARAMS_ALIAS`] subquery rather than bound with `?`: the query runs
+/// inside DuckDB's `query()` table function
+/// ([`Database::query_styled`](crate::Database::query_styled)), which takes
+/// one string and binds no parameters, and until #95 was fixed bound
+/// parameters also failed to prepare inside spatial functions in the
+/// binaries that link Skia. Expressions refer to them by name either way.
+/// Scale ranges (`min_scale`, `max_scale`) are not applied here.
 pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> CompiledQuery {
     let mut slots = Vec::new();
     let mut add = |layer: usize, property: Property, sql: Option<&str>| {
@@ -397,8 +400,9 @@ pub const COLOR_RAMPS: &[(&str, [&str; RAMP_STOPS])] = &[
 /// implicitly while text needs an explicit cast. The parameters are typed
 /// (DuckDB 1.4+, allowed for `TEMP` macros) rather than untyped because
 /// DuckDB checks an untyped macro body by binding it and catching the
-/// "parameter not resolved" exception, a catch that misses in the binaries
-/// that link the whole engine (#95). `least` and `greatest` skip `NULL`s, so
+/// "parameter not resolved" exception, a catch that missed in the binaries
+/// that link Skia until #95 was fixed; typed parameters need no catch and
+/// stay as defence in depth. `least` and `greatest` skip `NULL`s, so
 /// `__carto_clamp01` passes `NULL` through explicitly: a missing value must
 /// not clamp to an end.
 pub(crate) fn helper_macros_sql() -> Vec<String> {

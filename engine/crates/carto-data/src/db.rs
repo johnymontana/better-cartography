@@ -11,13 +11,14 @@ use crate::{DataError, quote_ident, quote_literal};
 /// in memory for unsaved projects) with the spatial extension loaded and the
 /// style helper macros registered.
 ///
-/// In the binaries that link the whole engine DuckDB's own exception
-/// handling is broken (#95): a statement that fails leaves its auto-commit
-/// transaction open, and the next statement on the connection fails too.
-/// Every method here therefore [recovers](Self::recover) after a failed
-/// statement, so one failure never becomes the next caller's (a failed
-/// `set_crs` or `query_json` used to make the following render draw its
-/// styles with defaults).
+/// Every method here [recovers](Self::recover) after a failed statement, so
+/// one failure never becomes the next caller's. That guarded against #95:
+/// in the binaries that linked Skia, DuckDB's own exception handling was
+/// broken, a statement that failed left its auto-commit transaction open and
+/// the next statement on the connection failed too (a failed `set_crs` or
+/// `query_json` made the following render draw its styles with defaults).
+/// #95 is fixed by the patched skia-bindings in `vendor/`; the recovery
+/// stays as defence in depth and costs nothing after a success.
 pub struct Database {
     conn: Connection,
 }
@@ -213,9 +214,10 @@ impl Database {
     /// any coordinate falls.
     pub fn check_crs(&self, crs: &str) -> Result<(), DataError> {
         // A literal, like `transform_expr`, rather than a bound parameter or a
-        // `'POINT EMPTY'::GEOMETRY` cast: in the `carto-session` test binary
-        // DuckDB fails either of those inside `ST_Transform` with an unknown
-        // error, even for a valid CRS.
+        // `'POINT EMPTY'::GEOMETRY` cast: before #95 was fixed DuckDB failed
+        // either of those inside `ST_Transform` in the binaries that link
+        // Skia, even for a valid CRS. Both work now (`carto-session` tests
+        // them); the literal stays, as it needs neither.
         let sql = format!(
             "SELECT ST_Transform(ST_GeomFromText('POINT EMPTY'), 'EPSG:4326', {}, true) IS NULL",
             quote_literal(crs)
@@ -300,10 +302,11 @@ impl Database {
     /// (a filter such as `true) ; DROP TABLE t; SELECT (1` is an error, not a
     /// second statement), and a syntax error surfaces while the outer
     /// statement is prepared, where the C API catches every exception, rather
-    /// than in statement extraction, where in the engine binaries (#95) it
-    /// would abort the process. Errors raised while the query runs (a failed
-    /// cast, `error()`) come back as errors too. Like every method here it
-    /// recovers after a failure, so the next query is unaffected.
+    /// than in statement extraction, which catches only `std::exception` and
+    /// aborted the process in the engine binaries until #95 was fixed; the
+    /// wrapper keeps that defence. Errors raised while the query runs (a
+    /// failed cast, `error()`) come back as errors too. Like every method
+    /// here it recovers after a failure, so the next query is unaffected.
     pub fn query_styled(&self, query: &CompiledQuery) -> Result<Vec<StyledRow>, DataError> {
         let sql = format!("SELECT * FROM query({})", quote_literal(&query.sql));
         self.run(|conn| {
@@ -330,11 +333,12 @@ impl Database {
 
     /// Bring the connection back to a clean state after a failed statement.
     ///
-    /// In the binaries that link the whole engine, DuckDB's `catch
-    /// (std::exception &)` blocks miss (#95), so a statement that fails
-    /// leaves its auto-commit transaction open and the next statement fails
-    /// while DuckDB cleans that up. A no-op statement absorbs that failure;
-    /// where exceptions work it simply succeeds. Public for callers of
+    /// Until #95 was fixed, DuckDB's `catch (std::exception &)` blocks missed
+    /// in the binaries that link Skia, so a statement that failed left its
+    /// auto-commit transaction open and the next statement failed while
+    /// DuckDB cleaned that up. A no-op statement absorbs such a failure;
+    /// where exceptions work, as they now do in every engine binary, it
+    /// simply succeeds. Kept as defence in depth. Public for callers of
     /// [`conn`](Self::conn).
     pub fn recover(&self) {
         for _ in 0..2 {
@@ -996,7 +1000,7 @@ mod tests {
             let (result, statements) = db.statements_run_by(|| db.query_styled(&q)).unwrap();
             assert!(matches!(result, Err(DataError::Db(_))), "{}", q.sql);
             // The style's query, then the no-op that recovers the connection
-            // (#95): no statement smuggled in by the style.
+            // (defence against #95): no statement smuggled in by the style.
             assert!(
                 statements
                     .iter()

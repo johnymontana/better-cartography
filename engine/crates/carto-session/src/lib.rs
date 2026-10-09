@@ -1674,10 +1674,10 @@ mod tests {
     }
 
     /// A statement that fails elsewhere on the connection must not change
-    /// the next render: in this binary (#95) it leaves the connection
-    /// failing its next statement, which used to be the render's styled
-    /// query, so a ramp was drawn in default grey with a warning blaming
-    /// its SQL (and cached so by the canvas).
+    /// the next render: before #95 was fixed it left the connection failing
+    /// its next statement in this binary, which used to be the render's
+    /// styled query, so a ramp was drawn in default grey with a warning
+    /// blaming its SQL (and cached so by the canvas).
     #[test]
     fn a_failed_statement_elsewhere_does_not_change_the_next_render() {
         if !spatial_available() {
@@ -1700,18 +1700,154 @@ mod tests {
         assert_eq!(centres(&s), expected);
         assert!(s.last_render_warnings().is_empty());
 
-        // Through the raw connection, which does not: the render's styled
-        // query fails once, and its retry draws the ramp.
+        // Through the raw connection, which does not recover: the failure no
+        // longer reaches the next statement (#95), and the render's retry
+        // would draw the ramp if it did.
         let db = s.database().unwrap();
         assert!(db.conn().prepare("SELECT * FROM nope").is_err());
         assert_eq!(centres(&s), expected);
         assert!(s.last_render_warnings().is_empty());
     }
 
+    // DuckDB's exception handling (#95). This test binary links Skia, whose
+    // prebuilt `libskia-bindings.a` defines hidden copies of the typeinfo for
+    // `std::exception` and a few subclasses; the linker took them over
+    // libc++abi's, so DuckDB's `catch (std::exception &)` sites missed the
+    // exceptions DuckDB throws. The vendored skia-bindings makes those copies
+    // local (vendor/skia-bindings/PATCH.md). Without it every test
+    // below fails (and a syntax error aborts the whole test binary).
+
+    /// DuckDB's own message, not "Unhandled exception in
+    /// ExecuteTaskInternal", for an error raised while a query runs, one
+    /// from the spatial extension and a syntax error.
+    #[test]
+    fn duckdb_errors_keep_their_message() {
+        if !spatial_available() {
+            return;
+        }
+        let db = Database::open_in_memory().unwrap();
+        let message = |sql: &str| match db.query_json(sql) {
+            Ok(rows) => panic!("{sql} succeeded: {rows:?}"),
+            Err(e) => e.to_string(),
+        };
+        let cast = message("SELECT CAST('abc' AS INTEGER)");
+        assert!(
+            cast.contains("Conversion Error: Could not convert string 'abc' to INT32"),
+            "{cast}"
+        );
+        let projection =
+            message("SELECT ST_Transform(ST_Point(0, 0), 'EPSG:4326', 'EPSGA:4326', true) AS g");
+        assert!(
+            projection.contains("Could not create projection: EPSG:4326 -> EPSGA:4326"),
+            "{projection}"
+        );
+        // DuckDB's statement extraction catches only `std::exception &`, so
+        // this one used to escape into Rust and abort the process.
+        let syntax = message("SELECT FROM WHERE");
+        assert!(syntax.contains("Parser Error"), "{syntax}");
+    }
+
+    /// A failed statement leaves no transaction open behind it, even on the
+    /// raw connection, which does not [recover](Database::recover).
+    #[test]
+    fn a_failed_statement_does_not_fail_the_next_one() {
+        if !spatial_available() {
+            return;
+        }
+        let db = Database::open_in_memory().unwrap();
+        let conn = db.conn();
+        let answer = || conn.query_row("SELECT 42", [], |r| r.get::<_, i64>(0));
+        assert!(conn.prepare("SELECT * FROM nope").is_err());
+        assert_eq!(answer().unwrap(), 42);
+        assert!(
+            conn.query_row("SELECT CAST('abc' AS INTEGER)", [], |r| r.get::<_, i64>(0))
+                .is_err()
+        );
+        assert_eq!(answer().unwrap(), 42);
+    }
+
+    /// Bound parameters inside spatial functions, and the empty-point cast
+    /// that `Database::check_crs` avoids: DuckDB resolves both by catching
+    /// exceptions while it binds.
+    #[test]
+    fn bound_parameters_work_inside_spatial_functions() {
+        if !spatial_available() {
+            return;
+        }
+        let db = Database::open_in_memory().unwrap();
+        let mut point = db
+            .conn()
+            .prepare(
+                "SELECT ST_AsText(ST_Transform(ST_Point(?, ?), 'EPSG:4326', 'EPSG:8857', true))",
+            )
+            .unwrap();
+        let wkt: String = point.query_row([0.0, 0.0], |r| r.get(0)).unwrap();
+        assert_eq!(wkt, "POINT (0 0)");
+        let mut empty = db
+            .conn()
+            .prepare(
+                "SELECT ST_IsEmpty(ST_Transform('POINT EMPTY'::GEOMETRY, 'EPSG:4326', ?, true))",
+            )
+            .unwrap();
+        assert!(
+            empty
+                .query_row(["EPSG:8857"], |r| r.get::<_, bool>(0))
+                .unwrap()
+        );
+    }
+
+    /// DuckDB checks the body of a macro with untyped parameters by binding
+    /// it and catching the "parameter not resolved" exception.
+    #[test]
+    fn macros_with_untyped_parameters_can_be_created() {
+        if !spatial_available() {
+            return;
+        }
+        let db = Database::open_in_memory().unwrap();
+        db.execute_batch("CREATE TEMP MACRO plus_one(x) AS x + 1")
+            .unwrap();
+        assert_eq!(
+            db.query_json("SELECT plus_one(41) AS v").unwrap(),
+            [r#"{"v":42}"#]
+        );
+    }
+
+    /// Style SQL that DuckDB rejects warns with DuckDB's own message, so the
+    /// app and `carto render` can say what is wrong with it.
+    #[test]
+    fn style_sql_warnings_carry_duckdbs_message() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, _tmp) = pop_session();
+        for (bad, expected) in [
+            (
+                "color_ramp('viridis', no_such_column)",
+                "Binder Error: Referenced column \"no_such_column\" not found",
+            ),
+            (
+                "color_ramp('viridis', pop / )",
+                "Parser Error: syntax error",
+            ),
+            (
+                "CASE WHEN CAST(name AS INTEGER) > 0 THEN '#ff0000' END",
+                "Conversion Error: Could not convert string",
+            ),
+            ("error('boom')", "Invalid Input Error: boom"),
+        ] {
+            s.set_style_json(&id, &fill_style(serde_json::json!({"sql": bad}), None))
+                .unwrap();
+            s.render_png(W, H).unwrap();
+            let warnings = s.last_render_warnings();
+            assert_eq!(warnings.len(), 1, "{bad}: {warnings:?}");
+            assert!(warnings[0].contains(expected), "{bad}: {}", warnings[0]);
+        }
+    }
+
     // Style SQL. These run in the test binary that links the whole engine,
-    // where DuckDB's own exception handling is broken (#95), so they also
-    // check that bad style SQL neither crashes the process nor breaks the
-    // connection for the next query.
+    // where DuckDB's own exception handling used to be broken (#95), so they
+    // also check that bad style SQL neither crashes the process nor breaks
+    // the connection for the next query.
 
     /// Two squares with a `pop` property, A (10) west of B (20) of the
     /// meridian, each 18° wide and 20° tall.

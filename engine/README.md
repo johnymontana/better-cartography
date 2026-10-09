@@ -20,6 +20,18 @@ cargo build && cargo test
 cargo run -p carto-cli -- --help
 ```
 
+`../vendor/skia-bindings` is skia-bindings 0.153.3 with one change to its build script,
+substituted for the crates.io crate through `[patch.crates-io]` (#95). The prebuilt
+`libskia-bindings.a` defines hidden copies of the typeinfo for `std::exception` and a few
+subclasses, which the linker took over libc++abi's in every binary that links Skia, so
+DuckDB's `catch (std::exception &)` missed its own exceptions: errors arrived as "Unhandled
+exception in ExecuteTaskInternal", bound parameters failed inside spatial functions and a
+syntax error aborted the process. The build script now relinks each object of that archive
+with `ld -r`, which makes those symbols local. Upgrading `skia-safe` means re-vendoring the
+matching skia-bindings and re-applying the change (`../vendor/skia-bindings/PATCH.md`); the
+`carto-session` tests `duckdb_errors_keep_their_message` and its neighbours fail if it is
+lost.
+
 `carto export demo.bcarto -o demo.svg` writes the current view as SVG with one `<g>` per
 layer (`id="layer-<uuid>"`, `data-layer="<name>"`), a `data-id` on every feature path and
 real `<text>`; `--illustrator` names groups and paths after layers and features, as
@@ -126,7 +138,8 @@ carto render map.bcarto --out city.png --extent=1.9e6,1.0e6,2.6e6,1.5e6   # not 
 If DuckDB rejects the SQL, whether while preparing it (a syntax error, an unknown
 column) or while running it (a failed cast), the render still completes: the layer is
 drawn with default values (a failing filter draws nothing) and the problem is
-reported as a warning (`carto render` prints it on stderr;
+reported as a warning that ends with DuckDB's own message, e.g. `Binder Error:
+Referenced column "POP" not found …` (`carto render` prints it on stderr;
 `Session::last_render_warnings` and `Engine.lastRenderWarnings()` return it). The
 same happens when a value can't be used, such as a `NULL` or a malformed colour. The
 query runs inside DuckDB's `query()` table function, so it is always exactly one

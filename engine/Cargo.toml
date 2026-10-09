@@ -28,6 +28,14 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tempfile = "3"
 
+[patch.crates-io]
+# skia-bindings 0.153.3 with one change to its build script (#95): it localizes the hidden
+# std::exception typeinfo that the prebuilt libskia-bindings.a defines, which otherwise
+# replaces libc++abi's in every binary linking Skia and breaks DuckDB's exception handling.
+# See ../vendor/skia-bindings/PATCH.md; a skia-safe upgrade has to re-vendor and re-apply it.
+# Outside this directory, so it is no workspace member and CI's rust-cache keeps its build.
+skia-bindings = { path = "../vendor/skia-bindings" }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

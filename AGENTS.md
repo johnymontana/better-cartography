@@ -18,6 +18,7 @@ the issues it depends on. Pick issues labelled `agent-ready` in the earliest ope
 | `ml/` | Python | Relief-shading model. |
 | `skills/`, `evals/` | Markdown, YAML | Agent playbooks and eval tasks. |
 | `deps/`, `scripts/` | shell | Native dependency builds and the engine packaging script. |
+| `vendor/` | Rust | Patched third-party crates, under their own licenses; see each `PATCH.md`. |
 
 ## Build and test
 
@@ -65,6 +66,9 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   Foundation Models work starts; raise `MACOSX_DEPLOYMENT_TARGET` in `app/project.yml` and
   `engine/.cargo/config.toml` together.
 - The `gdal` crate is pinned to a git revision until a crates.io release supports GDAL 3.13.
+- `skia-bindings` is vendored in `vendor/` with a build-script patch that keeps Skia's
+  hidden `std::exception` typeinfo from breaking DuckDB's error handling (#95); a `skia-safe`
+  upgrade must re-vendor and re-apply it (`vendor/skia-bindings/PATCH.md`).
 - DuckDB spatial types geometry columns as `GEOMETRY('EPSG:4326')`; read the CRS from the type.
 - `NSDocument` writes packages atomically, so the database works on a per-document copy and is
   exported into the package on save (ADR 0003).

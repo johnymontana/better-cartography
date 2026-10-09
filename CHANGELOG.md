@@ -115,3 +115,12 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   documents, instead of on its baseline.
 - A stroke of zero (or negative) width now draws nothing in every backend, as in SVG and
   Illustrator, instead of Skia's one-pixel hairline.
+- DuckDB errors keep their message in every binary that links Skia (#95): `carto sql`, style
+  SQL warnings in `carto render` and the app, and `Engine` errors say e.g. "Conversion Error:
+  Could not convert string 'abc' to INT32" instead of "Unhandled exception in
+  ExecuteTaskInternal" or "prepare is null". Bound parameters work inside spatial functions,
+  a failed statement no longer fails the next one, macros with untyped parameters can be
+  created, and `carto sql "SELECT FROM WHERE"` reports a parser error instead of aborting.
+  The cause was hidden `std::exception` typeinfo in Skia's prebuilt `libskia-bindings.a`;
+  `skia-bindings` is now vendored in `vendor/` with a build-script patch that makes
+  those symbols local (`vendor/skia-bindings/PATCH.md`).
