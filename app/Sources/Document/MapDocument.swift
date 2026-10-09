@@ -142,6 +142,85 @@ final class MapDocument: NSDocument {
         state.refresh(from: engine)
     }
 
+    // MARK: - Projection
+
+    /// Map › Projection. Presets carry their CRS in `representedObject`;
+    /// “Custom…” carries none and asks for one.
+    @IBAction func setProjection(_ sender: Any?) {
+        if let crs = (sender as? NSMenuItem)?.representedObject as? String {
+            applyProjection(crs)
+        } else {
+            askForCustomProjection()
+        }
+    }
+
+    /// The engine validates the CRS and zooms to the data in one undo step.
+    /// It returns `false`, with no undo step, when the map is already in that
+    /// CRS (however it is spelled); on error nothing has changed and the
+    /// message is shown as a sheet.
+    private func applyProjection(_ crs: String) {
+        do {
+            guard try engine.setCrs(crs: crs) else { return }
+            registerEngineUndo(actionName: "Change Projection")
+            changed()
+        } catch {
+            presentEngineError(error, title: "The projection couldn’t be changed.")
+        }
+    }
+
+    private func askForCustomProjection() {
+        let alert = NSAlert()
+        alert.messageText = "Custom Projection"
+        alert.informativeText = "Enter an EPSG code (3035 or EPSG:3035), another authority code "
+            + "(ESRI:54009), a PROJ string (+proj=…) or WKT."
+        let field = NSTextField(string: state.crs)
+        field.placeholderString = "EPSG:3035"
+        field.frame = NSRect(x: 0, y: 0, width: 340, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Apply")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard let window = windowForSheet else {
+            if alert.runModal() == .alertFirstButtonReturn { applyProjection(field.stringValue) }
+            return
+        }
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            self?.applyProjection(field.stringValue)
+        }
+    }
+
+    /// Present an engine error as a sheet on the document window, with the
+    /// engine's message as the explanation.
+    private func presentEngineError(_ error: Error, title: String) {
+        let message = if case let EngineError.Failed(text) = error { text } else { error.localizedDescription }
+        let presentable = NSError(domain: "com.bettercartography.engine", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: title,
+            NSLocalizedRecoverySuggestionErrorKey: message,
+        ])
+        if let window = windowForSheet {
+            presentError(presentable, modalFor: window, delegate: nil, didPresent: nil, contextInfo: nil)
+        } else {
+            presentError(presentable)
+        }
+    }
+
+    /// Ticks the active projection in Map › Projection (“Custom…” when no
+    /// preset matches).
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard menuItem.action == #selector(setProjection(_:)) else {
+            return super.validateMenuItem(menuItem)
+        }
+        let current = state.crs
+        if let crs = menuItem.representedObject as? String {
+            menuItem.state = crs == current ? .on : .off
+        } else {
+            let isPreset = menuItem.menu?.items.contains { ($0.representedObject as? String) == current } ?? false
+            menuItem.state = isPreset ? .off : .on
+        }
+        return true
+    }
+
     private static let importableTypes: [UTType] = [
         .json, .commaSeparatedText,
         UTType(filenameExtension: "geojson"), UTType(filenameExtension: "gpkg"),

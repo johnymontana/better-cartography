@@ -11,7 +11,7 @@ Rust workspace for the Better Cartography engine. Apache-2.0.
 | `carto-terrain` | DEM grids and CPU reference relief shading; Metal kernels arrive in M2. |
 | `carto-session` | One open project: project + history + database + render. Shared by the FFI and the CLI. |
 | `carto-ffi` | UniFFI bindings exposing `Engine` to Swift. |
-| `carto-cli` | `carto` command line: new/add/layers/style/import/sql/info/render. |
+| `carto-cli` | `carto` command line: new/add/layers/style/crs/import/sql/info/render. |
 | `uniffi-bindgen` | Binary used by `scripts/build-engine.sh` to generate Swift bindings. |
 
 ```sh

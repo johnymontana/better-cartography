@@ -23,3 +23,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   under a transform during pan, pinch and window resizes, and rebuilt once the view settles. Each
   gesture commits the view once, as an undoable step. `carto render --gpu` draws through the same
   Metal path headlessly (#1).
+- Projection menu (#2): undoable `SetCrs` command; `set_crs` in `carto-session`, `carto-ffi`
+  and `carto crs` validates the CRS with GDAL (no file or network access) and with DuckDB's
+  PROJ, zooms to the data in it as one undo step and records nothing when the CRS is
+  unchanged; a Map › Projection menu in the app with Web Mercator, Equal Earth, WGS 84,
+  Robinson and a Custom… sheet.

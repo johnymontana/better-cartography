@@ -361,6 +361,19 @@ impl Engine {
     ) -> Result<bool, EngineError> {
         self.with(|s| s.set_simple_style(&layer_id, &style.into()))
     }
+
+    /// Change the map CRS (`EPSG:8857`, `ESRI:54030`, a PROJ string, WKT) and
+    /// zoom to the data in it, as one undo step. Returns `false` when the
+    /// project is already in that CRS (no undo step); invalid input changes
+    /// nothing.
+    pub fn set_crs(&self, crs: String) -> Result<bool, EngineError> {
+        self.with(|s| s.set_crs(&crs))
+    }
+
+    /// The map CRS, e.g. `EPSG:3857`.
+    pub fn crs(&self) -> String {
+        self.session.lock().map(|s| s.crs()).unwrap_or_default()
+    }
 }
 
 #[cfg(test)]
@@ -442,5 +455,25 @@ mod tests {
             .set_style(LAYER.into(), "{\"rules\": 1}".into())
             .unwrap_err();
         assert!(err.to_string().starts_with("invalid style JSON"));
+    }
+
+    /// The app's Map › Projection path: choosing the current CRS, however it
+    /// is spelled, is not an undo step, and an invalid CRS is an error whose
+    /// message the app shows as is.
+    #[test]
+    fn set_crs_reports_unchanged_and_invalid() {
+        let engine = Engine::new();
+        assert_eq!(engine.crs(), "EPSG:3857");
+        for same in ["EPSG:3857", "3857", "epsg:3857"] {
+            assert!(!engine.set_crs(same.into()).unwrap(), "{same}");
+        }
+        assert!(!engine.can_undo());
+        let err = engine.set_crs("EPSG:999999".into()).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "“EPSG:999999” is not a usable map projection: PROJ does not recognise it"
+        );
+        assert_eq!(engine.crs(), "EPSG:3857");
+        assert!(!engine.can_undo());
     }
 }

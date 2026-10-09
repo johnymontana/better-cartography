@@ -7,7 +7,7 @@ pub mod vector;
 
 pub use db::{ColumnInfo, Database, ImportSummary, TableInfo};
 pub use raster::{RasterInfo, raster_info};
-pub use vector::{VectorInfo, VectorLayerInfo, vector_crs, vector_info};
+pub use vector::{VectorInfo, VectorLayerInfo, validate_crs, vector_crs, vector_info};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DataError {
@@ -15,8 +15,27 @@ pub enum DataError {
     Db(#[from] duckdb::Error),
     #[error("GDAL error: {0}")]
     Gdal(#[from] gdal::errors::GdalError),
+    #[error("“{definition}” is not a usable map projection: {reason}")]
+    InvalidCrs { definition: String, reason: String },
     #[error("{0}")]
     Other(String),
+}
+
+impl DataError {
+    /// [`DataError::InvalidCrs`], with long definitions (WKT) shortened so
+    /// the message fits an alert.
+    pub(crate) fn invalid_crs(definition: &str, reason: &str) -> Self {
+        const MAX: usize = 60;
+        let definition = if definition.chars().count() > MAX {
+            format!("{}…", definition.chars().take(MAX - 1).collect::<String>())
+        } else {
+            definition.to_string()
+        };
+        DataError::InvalidCrs {
+            definition,
+            reason: reason.to_string(),
+        }
+    }
 }
 
 pub(crate) fn quote_ident(s: &str) -> String {
