@@ -1365,8 +1365,8 @@ mod tests {
             assert_eq!(
                 s.last_render_warnings(),
                 [format!(
-                    "layer “pop_squares”: 1 of 2 features got no usable fill color from `{sql}` \
-                     (e.g. {example}) and use the default"
+                    "layer “pop_squares”: 1 of 2 features of rule “default” got no usable fill \
+                     color from `{sql}` (e.g. {example}) and use the default"
                 )]
             );
         }
