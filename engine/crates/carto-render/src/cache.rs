@@ -1,130 +1,807 @@
-//! The scene of the last built view, reused while the view moves.
+//! The canvas's scenes: built on a render thread, kept per layer, and drawn
+//! stale under a transform while a fresh one is built (PLAN §4.7).
 //!
-//! Building a scene queries the database and converts every feature, which is
-//! far too slow to repeat on each frame of a pan, a pinch or a window resize.
-//! The cache keeps the display list of the last build and, on a
-//! [`FrameKind::Live`] frame, hands it back with the [`ViewTransform`] that
-//! places it in the new viewport, whatever its pixel size (M0 scenes hold
-//! every feature, so a larger viewport still shows the whole map). The
-//! backend redraws the vectors under that transform, so they stay sharp (no
-//! bitmap scaling); only stroke widths and marker sizes scale with the zoom
-//! until the next rebuild. A [`FrameKind::Settled`] frame, drawn once the view
-//! is at rest, always gets a scene built for exactly its viewport. This is the
-//! "stale pictures are shown scaled" step of PLAN §4.7 for the whole map; the
-//! per-layer picture cache in M1 refines it.
+//! Building a scene queries the database and converts every feature, which
+//! is far too slow for the frame that asks for it. A [`SceneCache`] keeps the
+//! scene it drew last and builds new ones on a render thread of its own, with
+//! its own connections to the project database ([`Database::try_clone`]), so
+//! the caller never waits for DuckDB:
+//!
+//! - A frame whose scene is built draws it.
+//! - A [`FrameKind::Live`] frame (mid-gesture, mid-resize) draws the cached
+//!   scene with the [`ViewTransform`] that places it in the new viewport,
+//!   whatever its pixel size, while the project is unchanged, the zoom has
+//!   drifted at most [`MAX_ZOOM_DRIFT`] and the view stays within the area
+//!   the scene read ([`query_rect`]). The backend redraws the vectors under
+//!   that transform, so they stay sharp (no bitmap scaling); only stroke
+//!   widths and marker sizes scale with the zoom.
+//! - Any other frame (a settled frame of a moved view, an edited layer,
+//!   new data, a live frame beyond those bounds) asks the render thread for
+//!   the scene it wants and draws the cached one under its transform
+//!   meanwhile, or nothing (before the first scene, and after a change of
+//!   map CRS): the frame is [stale](Frame::stale). When the
+//!   build is done the [observer](SceneCache::set_observer) is called, on
+//!   the render thread, and the next frame draws the new scene. Only the
+//!   newest request is built: one that is superseded while it waits is
+//!   dropped, and a scene older than the one drawn is never swapped in.
+//!
+//! On the render thread the layers missing from the per-layer cache are built
+//! in parallel (rayon), each table-backed vector layer on its own
+//! (`scene::Fragment`), and then assembled with the label pass, which needs
+//! them all. A layer's fragment is keyed by the layer (its name, source and
+//! style; opacity, blend mode, visibility and scale range apply at
+//! assembly), the map CRS, the exact viewport and the data version, which
+//! [`invalidate`](SceneCache::invalidate) replaces and which no other cache in
+//! the process shares: editing one layer's style rebuilds that layer only and
+//! assembles the rest from the cache. Fragments used by the last two scenes
+//! are kept, so an undo is assembled without a query too. The result is the
+//! display list [`build_scene`](crate::scene::build_scene) gives, which
+//! exports and the CLI keep building synchronously, except that the canvas
+//! draws at most [`VERTEX_BUDGET`](crate::scene::VERTEX_BUDGET) coordinates
+//! per layer.
 
-use carto_core::Project;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
 use carto_core::display_list::DisplayList;
+use carto_core::{Layer, LayerId, Project};
 use carto_data::Database;
+use rayon::prelude::*;
 
 use crate::RenderError;
-use crate::scene::{ViewTransform, Viewport, build_scene};
+use crate::picture::PictureKeys;
+use crate::scene::{
+    Fragment, VERTEX_BUDGET, ViewTransform, Viewport, assemble, build_fragment,
+    drawn_vector_layers, query_rect,
+};
 
 /// How far the zoom may drift from the built scene, as a factor either way,
-/// before a live frame rebuilds the scene instead of scaling it.
+/// before a live frame asks for a new scene instead of only scaling it.
 pub const MAX_ZOOM_DRIFT: f64 = 2.0;
 
 /// Whether the view is moving, which decides how stale a scene may be drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameKind {
     /// Mid-gesture or mid-resize: draw the cached scene under a transform if
-    /// the project is unchanged and the zoom drifted at most
-    /// [`MAX_ZOOM_DRIFT`], even at another pixel size.
+    /// the project is unchanged, the zoom drifted at most
+    /// [`MAX_ZOOM_DRIFT`] and the view is within what the scene read, even
+    /// at another pixel size.
     Live,
-    /// The view at rest: draw a scene built for exactly this viewport,
-    /// rebuilding the cached one if the extent or the pixel size changed.
+    /// The view at rest: draw a scene built for exactly this viewport, once
+    /// the render thread has built it if the extent or the pixel size
+    /// changed.
     Settled,
 }
 
-#[derive(Debug, Default)]
+/// Called on the render thread each time it has built a scene; the next
+/// frame draws it. Ask for a frame from here (and return quickly).
+pub type SceneObserver = Arc<dyn Fn() + Send + Sync>;
+
+/// What a frame draws: `list` moved into the frame's viewport by
+/// `transform`.
+#[derive(Debug, Clone, Copy)]
+pub struct Frame<'a> {
+    pub list: &'a DisplayList,
+    pub transform: ViewTransform,
+    /// The frame does not show the scene it asked for, which the render
+    /// thread is building: it shows an older scene moved into place (or
+    /// nothing, before the first scene and after a change of map CRS), and
+    /// the observer is called when the new one is ready.
+    pub stale: bool,
+    /// What the Skia backends may cache `list`'s pictures under
+    /// (`crate::picture`); `None` for the empty list.
+    pub pictures: Option<&'a PictureKeys>,
+}
+
 pub struct SceneCache {
-    entry: Option<Entry>,
-    builds: u64,
+    /// The scene drawn last.
+    current: Option<Entry>,
+    /// The newest scene asked of the render thread.
+    requested: Option<Key>,
+    /// The newest request whose build failed, and why: frames asking for
+    /// it fail too, rather than ask again.
+    failed: Option<(Key, String)>,
+    /// Which data the scenes are built from: a new one from
+    /// [`next_data_version`] when the cache is made, by
+    /// [`invalidate`](Self::invalidate) and when the database is replaced.
+    /// It is unique in the process, so the layer pictures keyed by it
+    /// ([`PictureKeys::layers`]), which every cache drawing on a thread
+    /// shares, are never another cache's or older data's.
+    data_version: u64,
+    /// Of the newest scene asked for; a scene carries the generation of its
+    /// request.
+    generation: u64,
+    worker: Option<Worker>,
+    observer: Option<SceneObserver>,
+    /// Scenes built, and layer fragments built for them.
+    builds: Arc<Counters>,
+    last_stale: bool,
+    /// Drawn before the first scene is built.
+    empty: DisplayList,
+}
+
+impl std::fmt::Debug for SceneCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SceneCache")
+            .field("generation", &self.generation)
+            .field("data_version", &self.data_version)
+            .field("builds", &self.builds())
+            .field("last_stale", &self.last_stale)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for SceneCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// What a scene is built from.
+#[derive(Debug, Clone, PartialEq)]
+struct Key {
+    /// The project, view included: committing a new view, editing a layer,
+    /// undo and redo all ask for a new scene.
+    project: Project,
+    viewport: Viewport,
+    data_version: u64,
+}
+
+impl Key {
+    fn is(&self, project: &Project, viewport: &Viewport, data_version: u64) -> bool {
+        self.data_version == data_version && self.viewport == *viewport && self.project == *project
+    }
 }
 
 #[derive(Debug)]
 struct Entry {
-    /// The project the scene was built from, view included: committing a new
-    /// view, editing a layer, undo and redo all rebuild.
-    project: Project,
-    viewport: Viewport,
+    generation: u64,
+    key: Key,
     list: DisplayList,
+    pictures: PictureKeys,
+}
+
+/// Numbers the scenes of every cache in the process, for [`PictureKeys`].
+static SCENES: AtomicU64 = AtomicU64::new(0);
+
+/// Numbers the data versions of every cache in the process.
+static DATA_VERSIONS: AtomicU64 = AtomicU64::new(0);
+
+/// A data version no cache in the process has used. Two documents can have
+/// the same layer (a duplicated package, a copy whose table was re-imported
+/// since) at the same view and window size: a version per cache would hash
+/// their layers alike, and the canvas would draw one document's layer
+/// picture in the other's window.
+fn next_data_version() -> u64 {
+    DATA_VERSIONS.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 impl Entry {
-    /// The transform to reuse this scene for `viewport`, if it may be reused.
-    fn reuse(
+    /// The transform to draw this scene in `viewport` on a live frame, if
+    /// it may be: the same project and data, a zoom within
+    /// [`MAX_ZOOM_DRIFT`], and a view within what the scene's layers read.
+    fn live_transform(
         &self,
         project: &Project,
         viewport: &Viewport,
-        kind: FrameKind,
+        data_version: u64,
     ) -> Option<ViewTransform> {
-        if self.project != *project {
-            return None;
-        }
-        if self.viewport == *viewport {
-            return Some(ViewTransform::IDENTITY);
-        }
-        if kind == FrameKind::Settled {
+        if self.key.data_version != data_version || self.key.project != *project {
             return None;
         }
         // `transform_to` holds across pixel sizes: its scale is the ratio of
         // the two viewports' pixels per map unit.
-        let t = self.viewport.transform_to(viewport);
-        let drift_ok = t.scale.is_finite()
-            && t.translate.iter().all(|v| v.is_finite())
-            && (1.0 / MAX_ZOOM_DRIFT..=MAX_ZOOM_DRIFT).contains(&t.scale);
-        drift_ok.then_some(t)
+        let t = self.key.viewport.transform_to(viewport);
+        let read = query_rect(&self.key.viewport.extent);
+        let e = &viewport.extent;
+        let within = e.min_x >= read.min_x
+            && e.max_x <= read.max_x
+            && e.min_y >= read.min_y
+            && e.max_y <= read.max_y;
+        let drift_ok = finite(&t) && (1.0 / MAX_ZOOM_DRIFT..=MAX_ZOOM_DRIFT).contains(&t.scale);
+        (drift_ok && within).then_some(t)
     }
+}
+
+/// What the render thread has built.
+#[derive(Debug, Default)]
+struct Counters {
+    scenes: AtomicU64,
+    layers: AtomicU64,
+}
+
+fn finite(t: &ViewTransform) -> bool {
+    t.scale.is_finite() && t.scale > 0.0 && t.translate.iter().all(|v| v.is_finite())
 }
 
 impl SceneCache {
     pub fn new() -> Self {
-        Self::default()
+        SceneCache {
+            current: None,
+            requested: None,
+            failed: None,
+            data_version: next_data_version(),
+            generation: 0,
+            worker: None,
+            observer: None,
+            builds: Arc::default(),
+            last_stale: false,
+            empty: DisplayList::default(),
+        }
     }
 
-    /// Forget the cached scene. Call when the data behind the project changes
-    /// without the project itself changing (e.g. a database is attached).
+    /// The data behind the project changed without the project changing
+    /// (a table was imported or replaced): the next frame asks for a new
+    /// scene, rebuilding every layer, and draws the cached one until it is
+    /// ready. A replaced database is noticed by itself ([`Database::id`]).
     pub fn invalidate(&mut self) {
-        self.entry = None;
+        self.data_version = next_data_version();
     }
 
     /// How many scenes have been built; for tests and diagnostics.
     pub fn builds(&self) -> u64 {
-        self.builds
+        self.builds.scenes.load(Ordering::Relaxed)
     }
 
-    /// The scene to draw for `viewport`, and the transform to draw it with.
-    /// Rebuilds when the project changed since the last build, and otherwise
-    /// as `kind` says: a live frame when the zoom drifted beyond
-    /// [`MAX_ZOOM_DRIFT`], a settled frame whenever the viewport (extent or
-    /// pixel size) differs. Otherwise returns the cached scene moved into
-    /// `viewport`.
-    pub fn scene(
+    /// How many layers have been built for those scenes, each one query
+    /// per rule in its scale range: a scene assembled from the per-layer
+    /// cache builds none. For tests and diagnostics.
+    pub fn layer_builds(&self) -> u64 {
+        self.builds.layers.load(Ordering::Relaxed)
+    }
+
+    /// Whether the last [`frame`](Self::frame) was [stale](Frame::stale).
+    pub fn last_frame_was_stale(&self) -> bool {
+        self.last_stale
+    }
+
+    /// Call `observer` on the render thread whenever it has built a scene
+    /// (`None` stops it). The app asks for a frame from it.
+    pub fn set_observer(&mut self, observer: Option<SceneObserver>) {
+        if let Some(worker) = &self.worker {
+            *lock(&worker.shared.observer) = observer.clone();
+        }
+        self.observer = observer;
+    }
+
+    /// The scene to draw for `viewport`, and the transform to draw it with;
+    /// see the [module docs](self). Never waits for a build: a frame whose
+    /// scene is not built yet asks the render thread for it and is
+    /// [stale](Frame::stale). Fails when the build of this very scene
+    /// failed (a table the project names is missing, say), with its error.
+    pub fn frame(
         &mut self,
         db: &Database,
         project: &Project,
         viewport: Viewport,
         kind: FrameKind,
-    ) -> Result<(&DisplayList, ViewTransform), RenderError> {
-        let reuse = self
-            .entry
+    ) -> Result<Frame<'_>, RenderError> {
+        self.ensure_worker(db)?;
+        self.collect();
+        let dv = self.data_version;
+        let fresh = self
+            .current
             .as_ref()
-            .and_then(|e| e.reuse(project, &viewport, kind));
-        let (entry, transform) = match (reuse, &mut self.entry) {
-            (Some(t), Some(entry)) => (entry, t),
-            (_, slot) => {
-                let list = build_scene(db, project, &viewport)?;
-                self.builds += 1;
-                let entry = slot.insert(Entry {
-                    project: project.clone(),
-                    viewport,
+            .is_some_and(|e| e.key.is(project, &viewport, dv));
+        if !fresh {
+            if let Some((key, error)) = &self.failed
+                && key.is(project, &viewport, dv)
+            {
+                self.last_stale = false;
+                return Err(RenderError::Build(error.clone()));
+            }
+            let live = match (&self.current, kind) {
+                (Some(e), FrameKind::Live) => e.live_transform(project, &viewport, dv),
+                _ => None,
+            };
+            if live.is_none() {
+                self.request(project, viewport);
+            }
+            self.last_stale = live.is_none();
+            // A scene of another map CRS is in other units (degrees and
+            // metres, say): no transform puts it in place, so paper until the
+            // new scene is ready.
+            let movable = |e: &Entry| {
+                e.key.project.crs == project.crs && finite(&e.key.viewport.transform_to(&viewport))
+            };
+            return Ok(match (&self.current, live) {
+                (Some(e), Some(t)) => Frame {
+                    list: &e.list,
+                    transform: t,
+                    stale: false,
+                    pictures: Some(&e.pictures),
+                },
+                (Some(e), None) if movable(e) => Frame {
+                    list: &e.list,
+                    transform: e.key.viewport.transform_to(&viewport),
+                    stale: true,
+                    pictures: Some(&e.pictures),
+                },
+                _ => Frame {
+                    list: &self.empty,
+                    transform: ViewTransform::IDENTITY,
+                    stale: true,
+                    pictures: None,
+                },
+            });
+        }
+        self.last_stale = false;
+        let e = self.current.as_ref().expect("fresh means current");
+        Ok(Frame {
+            list: &e.list,
+            transform: ViewTransform::IDENTITY,
+            stale: false,
+            pictures: Some(&e.pictures),
+        })
+    }
+
+    /// The scene for exactly `viewport`, waiting for the render thread if
+    /// it has to build it: for offscreen renders that are read back (`carto
+    /// render --gpu`), tests and benchmarks.
+    pub fn settled_scene(
+        &mut self,
+        db: &Database,
+        project: &Project,
+        viewport: Viewport,
+    ) -> Result<Frame<'_>, RenderError> {
+        if self.frame(db, project, viewport, FrameKind::Settled)?.stale {
+            self.wait();
+        }
+        let frame = self.frame(db, project, viewport, FrameKind::Settled)?;
+        if frame.stale {
+            return Err(RenderError::Build(
+                "the render thread did not build the scene".into(),
+            ));
+        }
+        Ok(frame)
+    }
+
+    /// Block until the render thread has built every scene asked of it, and
+    /// take the newest, which the next frame draws. Returns how long it
+    /// waited.
+    pub fn wait(&mut self) -> Duration {
+        let start = Instant::now();
+        if let Some(worker) = &self.worker {
+            let shared = &worker.shared;
+            let mut state = lock(&shared.state);
+            while state.job.is_some() || state.building {
+                state = shared
+                    .idle
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        }
+        self.collect();
+        start.elapsed()
+    }
+
+    /// Start the render thread on `db`, or restart it when `db` is another
+    /// database than the one it reads (the scene is then rebuilt).
+    fn ensure_worker(&mut self, db: &Database) -> Result<(), RenderError> {
+        if self.worker.as_ref().is_some_and(|w| w.database == db.id()) {
+            return Ok(());
+        }
+        if self.worker.is_some() {
+            self.data_version = next_data_version();
+        }
+        self.worker = None;
+        self.requested = None;
+        self.failed = None;
+        self.worker = Some(Worker::start(
+            db.try_clone()?,
+            self.observer.clone(),
+            self.builds.clone(),
+        )?);
+        Ok(())
+    }
+
+    /// Ask the render thread for the scene of `viewport`, unless that is
+    /// the newest scene asked for already.
+    fn request(&mut self, project: &Project, viewport: Viewport) {
+        let dv = self.data_version;
+        if self
+            .requested
+            .as_ref()
+            .is_some_and(|k| k.is(project, &viewport, dv))
+        {
+            return;
+        }
+        let Some(worker) = &self.worker else { return };
+        self.generation += 1;
+        let key = Key {
+            project: project.clone(),
+            viewport,
+            data_version: dv,
+        };
+        self.requested = Some(key.clone());
+        let mut state = lock(&worker.shared.state);
+        // A request still waiting is superseded.
+        state.job = Some(Job {
+            generation: self.generation,
+            key,
+        });
+        worker.shared.wake.notify_all();
+    }
+
+    /// Take the render thread's newest scene, if it is newer than the one
+    /// drawn.
+    fn collect(&mut self) {
+        let Some(worker) = &self.worker else { return };
+        let Some(built) = lock(&worker.shared.state).done.take() else {
+            return;
+        };
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|e| e.generation >= built.generation)
+        {
+            return;
+        }
+        match built.result {
+            Ok((list, layers)) => {
+                self.current = Some(Entry {
+                    generation: built.generation,
+                    key: built.key,
                     list,
+                    pictures: PictureKeys {
+                        scene: SCENES.fetch_add(1, Ordering::Relaxed) + 1,
+                        layers,
+                    },
                 });
-                (entry, ViewTransform::IDENTITY)
+            }
+            Err(error) => self.failed = Some((built.key, error)),
+        }
+    }
+}
+
+/// The render thread: waits for a [`Job`], builds it, publishes the
+/// result as `done` and calls the observer.
+struct Worker {
+    shared: Arc<Shared>,
+    /// [`Database::id`] of the database it reads.
+    database: u64,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    /// A job arrived, or the worker should stop.
+    wake: Condvar,
+    /// A build finished.
+    idle: Condvar,
+    observer: Mutex<Option<SceneObserver>>,
+}
+
+#[derive(Default)]
+struct State {
+    /// The newest request not started yet.
+    job: Option<Job>,
+    building: bool,
+    /// The newest scene built and not collected yet.
+    done: Option<Built>,
+    stop: bool,
+}
+
+struct Job {
+    generation: u64,
+    key: Key,
+}
+
+struct Built {
+    generation: u64,
+    key: Key,
+    /// The scene, with the hash of each layer group's fragment key.
+    result: Result<(DisplayList, HashMap<String, u64>), String>,
+}
+
+impl Worker {
+    fn start(
+        db: Database,
+        observer: Option<SceneObserver>,
+        builds: Arc<Counters>,
+    ) -> Result<Worker, RenderError> {
+        let database = db.id();
+        EXIT_HOOK.call_once(|| {
+            // SAFETY: registers a plain function; it only locks and waits.
+            unsafe { atexit(wait_for_builds_at_exit) };
+        });
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State::default()),
+            wake: Condvar::new(),
+            idle: Condvar::new(),
+            observer: Mutex::new(observer),
+        });
+        let thread_shared = shared.clone();
+        std::thread::Builder::new()
+            .name("carto-scene".into())
+            .spawn(move || run(&thread_shared, db, &builds))
+            .map_err(|e| RenderError::Build(format!("could not start the render thread: {e}")))?;
+        Ok(Worker { shared, database })
+    }
+}
+
+impl Drop for Worker {
+    /// Stop the thread once its current build (if any) is done. It is not
+    /// joined: the frame that replaced the database should not wait for it.
+    fn drop(&mut self) {
+        lock(&self.shared.state).stop = true;
+        self.shared.wake.notify_all();
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Scene builds running in this process, and whether it is exiting.
+///
+/// Render threads are not joined, so one can still be querying when the
+/// process exits. `exit` then tears down C and C++ state that the query
+/// uses (the allocator libarrow, through GDAL, installs; DuckDB's statics),
+/// and the process crashes on its way out. An `atexit` hook, registered when
+/// the first render thread starts and so run before those teardowns, stops
+/// new builds and waits for the running ones.
+struct Running {
+    builds: usize,
+    exiting: bool,
+}
+
+static RUNNING: Mutex<Running> = Mutex::new(Running {
+    builds: 0,
+    exiting: false,
+});
+static BUILD_ENDED: Condvar = Condvar::new();
+static EXIT_HOOK: std::sync::Once = std::sync::Once::new();
+
+/// Longest the exit hook waits for running builds.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
+
+unsafe extern "C" {
+    fn atexit(callback: extern "C" fn()) -> std::ffi::c_int;
+}
+
+extern "C" fn wait_for_builds_at_exit() {
+    let deadline = Instant::now() + EXIT_WAIT;
+    let mut running = lock(&RUNNING);
+    running.exiting = true;
+    while running.builds > 0 {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        running = BUILD_ENDED
+            .wait_timeout(running, left)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+    }
+}
+
+/// Counts a build as running while it lives; `None` once the process is
+/// exiting.
+struct BuildGuard;
+
+impl BuildGuard {
+    fn begin() -> Option<BuildGuard> {
+        let mut running = lock(&RUNNING);
+        if running.exiting {
+            return None;
+        }
+        running.builds += 1;
+        Some(BuildGuard)
+    }
+}
+
+impl Drop for BuildGuard {
+    fn drop(&mut self) {
+        lock(&RUNNING).builds -= 1;
+        BUILD_ENDED.notify_all();
+    }
+}
+
+fn exiting() -> bool {
+    lock(&RUNNING).exiting
+}
+
+fn run(shared: &Shared, db: Database, builds: &Counters) {
+    let connections = Connections::new(db);
+    let mut layers = LayerCache::default();
+    loop {
+        let (job, _running) = {
+            let mut state = lock(&shared.state);
+            loop {
+                if state.stop {
+                    return;
+                }
+                if state.job.is_some() {
+                    let Some(running) = BuildGuard::begin() else {
+                        return;
+                    };
+                    state.building = true;
+                    break (state.job.take().expect("checked"), running);
+                }
+                state = shared
+                    .wake
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner);
             }
         };
-        Ok((&entry.list, transform))
+        let Key {
+            project,
+            viewport,
+            data_version,
+        } = &job.key;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            layers.build(
+                &connections,
+                project,
+                viewport,
+                *data_version,
+                &builds.layers,
+            )
+        }))
+        .unwrap_or_else(|_| Err(RenderError::Build("building the scene panicked".into())))
+        .map_err(|e| e.to_string());
+        builds.scenes.fetch_add(1, Ordering::Relaxed);
+        lock(&shared.state).done = Some(Built {
+            generation: job.generation,
+            key: job.key,
+            result,
+        });
+        // Still building until the observer has heard of it, so that
+        // `SceneCache::wait` returns after it.
+        let observer = lock(&shared.observer).clone();
+        if let Some(observer) = observer {
+            let _ = catch_unwind(AssertUnwindSafe(|| observer()));
+        }
+        lock(&shared.state).building = false;
+        shared.idle.notify_all();
+    }
+}
+
+/// Connections to the project database for the layers built in parallel:
+/// one per layer being built, made as needed and kept.
+struct Connections {
+    base: Mutex<Database>,
+    free: Mutex<Vec<Database>>,
+}
+
+impl Connections {
+    fn new(db: Database) -> Self {
+        Connections {
+            base: Mutex::new(db),
+            free: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn with<T>(
+        &self,
+        f: impl FnOnce(&Database) -> Result<T, RenderError>,
+    ) -> Result<T, RenderError> {
+        if exiting() {
+            return Err(RenderError::Build("the process is exiting".into()));
+        }
+        let free = lock(&self.free).pop();
+        let db = match free {
+            Some(db) => db,
+            None => lock(&self.base).try_clone()?,
+        };
+        let out = f(&db);
+        lock(&self.free).push(db);
+        out
+    }
+}
+
+/// What a layer's [`Fragment`] depends on, beyond the database.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct FragmentKey {
+    layer: LayerId,
+    /// The layer's name (in its warnings), source and style, as JSON.
+    content: String,
+    crs: String,
+    /// The viewport's extent (as bits) and size.
+    extent: [u64; 4],
+    size: (u32, u32),
+    /// Unique in the process ([`next_data_version`]), so the hash of a key
+    /// names a layer picture of this cache's data only.
+    data_version: u64,
+}
+
+impl FragmentKey {
+    fn new(layer: &Layer, project: &Project, vp: &Viewport, data_version: u64) -> Self {
+        let content = serde_json::to_string(&(&layer.name, &layer.kind)).unwrap_or_default();
+        let e = &vp.extent;
+        FragmentKey {
+            layer: layer.id,
+            content,
+            crs: project.crs.to_auth_string(),
+            extent: [e.min_x, e.min_y, e.max_x, e.max_y].map(f64::to_bits),
+            size: (vp.width_px, vp.height_px),
+            data_version,
+        }
+    }
+}
+
+/// The render thread's layer fragments, with the number of the last scene
+/// that used each.
+#[derive(Default)]
+struct LayerCache {
+    fragments: HashMap<FragmentKey, (Fragment, u64)>,
+    scenes: u64,
+}
+
+impl LayerCache {
+    /// Build the scene of `project` at `vp`: the fragments it lacks, in
+    /// parallel and within the canvas's [`VERTEX_BUDGET`] each, then the
+    /// assembly and label pass.
+    fn build(
+        &mut self,
+        connections: &Connections,
+        project: &Project,
+        vp: &Viewport,
+        data_version: u64,
+        layer_builds: &AtomicU64,
+    ) -> Result<(DisplayList, HashMap<String, u64>), RenderError> {
+        self.scenes += 1;
+        let scene = self.scenes;
+        let layers = drawn_vector_layers(project, vp);
+        let keys: Vec<FragmentKey> = layers
+            .iter()
+            .map(|l| FragmentKey::new(l, project, vp, data_version))
+            .collect();
+        let mut missing = Vec::new();
+        for (i, key) in keys.iter().enumerate() {
+            match self.fragments.get_mut(key) {
+                Some((_, used)) => *used = scene,
+                None => missing.push(i),
+            }
+        }
+        layer_builds.fetch_add(missing.len() as u64, Ordering::Relaxed);
+        let built: Vec<Result<Fragment, RenderError>> = missing
+            .par_iter()
+            .map(|&i| {
+                connections.with(|db| build_fragment(db, project, layers[i], vp, VERTEX_BUDGET))
+            })
+            .collect();
+        // Keep what was built; fail with the first error in drawing order.
+        let mut error = None;
+        for (i, result) in missing.into_iter().zip(built) {
+            match result {
+                Ok(fragment) => {
+                    self.fragments.insert(keys[i].clone(), (fragment, scene));
+                }
+                Err(e) => {
+                    error.get_or_insert(e);
+                }
+            }
+        }
+        // Keep what this scene and the one before used, whether or not it
+        // failed: while one layer keeps failing (a table that is gone),
+        // every pan would otherwise leave the other layers' fragments of
+        // its view behind.
+        self.fragments.retain(|_, (_, used)| *used + 1 >= scene);
+        if let Some(e) = error {
+            return Err(e);
+        }
+        let by_layer: HashMap<LayerId, &FragmentKey> =
+            layers.iter().map(|l| l.id).zip(&keys).collect();
+        let fragments = &self.fragments;
+        let list = assemble(project, vp, &mut |layer| {
+            let (fragment, _) = fragments.get(by_layer.get(&layer.id)?)?;
+            Some(fragment.clone())
+        });
+        let hashes = layers
+            .iter()
+            .zip(&keys)
+            .map(|(l, k)| {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                k.hash(&mut h);
+                (l.id.to_string(), h.finish())
+            })
+            .collect();
+        Ok((list, hashes))
     }
 }
 
@@ -132,10 +809,58 @@ impl SceneCache {
 mod tests {
     use super::FrameKind::{Live, Settled};
     use super::*;
-    use carto_core::Bbox;
+    use crate::scene::build_scene;
+    use carto_core::{Bbox, VectorStyle};
 
     fn vp(extent: Bbox) -> Viewport {
         Viewport::fit(extent, 400, 200)
+    }
+
+    /// A frame for `viewport` once the render thread has built its scene:
+    /// the first asks for it (stale), the second draws it.
+    fn settle(cache: &mut SceneCache, db: &Database, project: &Project, viewport: Viewport) {
+        cache.settled_scene(db, project, viewport).unwrap();
+        let f = cache.frame(db, project, viewport, Settled).unwrap();
+        assert!(!f.stale);
+        assert_eq!(f.transform, ViewTransform::IDENTITY);
+    }
+
+    #[test]
+    fn frames_never_wait_for_a_build() {
+        let db = Database::open_in_memory().unwrap();
+        let project = Project::new("cache");
+        let mut cache = SceneCache::new();
+        let calls = Arc::new(AtomicU64::new(0));
+        let counter = calls.clone();
+        cache.set_observer(Some(Arc::new(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        })));
+        let start = vp(Bbox::new(0.0, 0.0, 100.0, 50.0));
+
+        // Nothing built yet: an empty, stale frame that asks for the scene.
+        let f = cache.frame(&db, &project, start, Settled).unwrap();
+        assert!(f.stale && f.list.root.is_empty());
+        assert!(cache.last_frame_was_stale());
+        cache.wait();
+        assert_eq!(cache.builds(), 1);
+        assert_eq!(calls.load(Ordering::Relaxed), 1, "the observer was called");
+        let f = cache.frame(&db, &project, start, Settled).unwrap();
+        assert!(!f.stale);
+        assert!(!cache.last_frame_was_stale());
+
+        // A settled frame of a moved view draws the old scene moved into
+        // place until the new one is built.
+        let panned = vp(Bbox::new(20.0, -10.0, 120.0, 40.0));
+        let f = cache.frame(&db, &project, panned, Settled).unwrap();
+        assert!(f.stale);
+        assert_eq!(f.transform.translate, [-80.0, -40.0]);
+        // Asking again does not ask the render thread again.
+        cache.frame(&db, &project, panned, Settled).unwrap();
+        cache.wait();
+        assert_eq!(cache.builds(), 2);
+        let f = cache.frame(&db, &project, panned, Settled).unwrap();
+        assert!(!f.stale);
+        assert_eq!(f.transform, ViewTransform::IDENTITY);
     }
 
     #[test]
@@ -144,29 +869,34 @@ mod tests {
         let project = Project::new("cache");
         let mut cache = SceneCache::new();
         let start = vp(Bbox::new(0.0, 0.0, 100.0, 50.0));
-
-        let (_, t) = cache.scene(&db, &project, start, Settled).unwrap();
-        assert_eq!(t, ViewTransform::IDENTITY);
+        settle(&mut cache, &db, &project, start);
         assert_eq!(cache.builds(), 1);
 
-        for kind in [Live, Settled] {
-            let (_, t) = cache.scene(&db, &project, start, kind).unwrap();
-            assert_eq!(t, ViewTransform::IDENTITY, "same view, same scene");
-        }
-
         let panned = vp(Bbox::new(20.0, -10.0, 120.0, 40.0));
-        let (_, t) = cache.scene(&db, &project, panned, Live).unwrap();
-        assert_eq!(t.scale, 1.0);
-        assert_eq!(t.translate, [-80.0, -40.0]);
+        let f = cache.frame(&db, &project, panned, Live).unwrap();
+        assert!(!f.stale, "a live pan draws the cached scene");
+        assert_eq!(f.transform.scale, 1.0);
+        assert_eq!(f.transform.translate, [-80.0, -40.0]);
 
         let zoomed = vp(Bbox::new(25.0, 12.5, 75.0, 37.5));
-        let (_, t) = cache.scene(&db, &project, zoomed, Live).unwrap();
-        assert_eq!(t.scale, 2.0);
+        let f = cache.frame(&db, &project, zoomed, Live).unwrap();
+        assert_eq!(f.transform.scale, 2.0);
+        cache.wait();
         assert_eq!(
             cache.builds(),
             1,
             "pan and 2× zoom are drawn from the cache"
         );
+
+        // Beyond what the scene read (one view size around it), a live pan
+        // asks for a new scene, and draws the old one meanwhile.
+        let far = vp(Bbox::new(150.0, 0.0, 250.0, 50.0));
+        let f = cache.frame(&db, &project, far, Live).unwrap();
+        assert!(f.stale);
+        assert_eq!(f.transform.translate, [-600.0, 0.0]);
+        cache.wait();
+        assert_eq!(cache.builds(), 2);
+        assert!(!cache.frame(&db, &project, far, Live).unwrap().stale);
     }
 
     #[test]
@@ -175,61 +905,365 @@ mod tests {
         let project = Project::new("cache");
         let mut cache = SceneCache::new();
         let extent = Bbox::new(0.0, 0.0, 100.0, 50.0);
-        cache.scene(&db, &project, vp(extent), Settled).unwrap();
+        settle(&mut cache, &db, &project, vp(extent));
 
         // A wider window shows more map at the same zoom; a larger one at the
         // same aspect zooms in. Live frames draw both from the cache.
         let wider = Viewport::fit(extent, 600, 200);
-        let (_, t) = cache.scene(&db, &project, wider, Live).unwrap();
-        assert_eq!(t.scale, 1.0);
-        assert_eq!(t.translate, [100.0, 0.0], "centred in the wider view");
+        let f = cache.frame(&db, &project, wider, Live).unwrap();
+        assert_eq!(f.transform.scale, 1.0);
+        assert_eq!(
+            f.transform.translate,
+            [100.0, 0.0],
+            "centred in the wider view"
+        );
         let larger = Viewport::fit(extent, 600, 300);
-        let (_, t) = cache.scene(&db, &project, larger, Live).unwrap();
-        assert_eq!(t.scale, 1.5);
+        let f = cache.frame(&db, &project, larger, Live).unwrap();
+        assert_eq!(f.transform.scale, 1.5);
+        cache.wait();
         assert_eq!(cache.builds(), 1, "live resizes are drawn from the cache");
 
-        // Beyond the drift bound a live resize rebuilds too.
+        // Beyond the drift bound a live resize asks for a scene too.
         let huge = Viewport::fit(extent, 1000, 500);
-        let (_, t) = cache.scene(&db, &project, huge, Live).unwrap();
-        assert_eq!(t, ViewTransform::IDENTITY);
+        assert!(cache.frame(&db, &project, huge, Live).unwrap().stale);
+        cache.wait();
         assert_eq!(cache.builds(), 2, "a 2.5× larger view rebuilds");
 
         // Once the size settles, the scene is built for it exactly, once.
-        cache.scene(&db, &project, larger, Settled).unwrap();
+        settle(&mut cache, &db, &project, larger);
         assert_eq!(cache.builds(), 3, "the settled size rebuilds");
-        cache.scene(&db, &project, larger, Settled).unwrap();
+        settle(&mut cache, &db, &project, larger);
         assert_eq!(cache.builds(), 3, "and is then reused");
     }
 
     #[test]
-    fn zoom_drift_settling_and_project_changes_rebuild() {
+    fn project_and_data_changes_and_new_databases_rebuild() {
         let db = Database::open_in_memory().unwrap();
         let mut project = Project::new("cache");
         let mut cache = SceneCache::new();
-        let start = vp(Bbox::new(0.0, 0.0, 100.0, 50.0));
-        cache.scene(&db, &project, start, Settled).unwrap();
-
-        let far = vp(Bbox::new(40.0, 20.0, 60.0, 30.0));
-        let (_, t) = cache.scene(&db, &project, far, Live).unwrap();
-        assert_eq!(t, ViewTransform::IDENTITY, "5× zoom rebuilds");
-        assert_eq!(cache.builds(), 2);
-
-        let panned = vp(Bbox::new(41.0, 20.0, 61.0, 30.0));
-        cache.scene(&db, &project, panned, Live).unwrap();
-        assert_eq!(cache.builds(), 2, "a live pan reuses the scene");
-        cache.scene(&db, &project, panned, Settled).unwrap();
-        assert_eq!(
-            cache.builds(),
-            3,
-            "a settled frame of a moved view rebuilds"
-        );
+        let view = vp(Bbox::new(0.0, 0.0, 100.0, 50.0));
+        settle(&mut cache, &db, &project, view);
 
         project.view.extent = Bbox::new(1.0, 1.0, 2.0, 2.0);
-        cache.scene(&db, &project, panned, Live).unwrap();
-        assert_eq!(cache.builds(), 4, "a project change rebuilds");
+        let f = cache.frame(&db, &project, view, Live).unwrap();
+        assert!(f.stale, "a project change asks for a scene, even live");
+        assert_eq!(f.transform, ViewTransform::IDENTITY, "the old one drawn");
+        cache.wait();
+        assert_eq!(cache.builds(), 2);
 
         cache.invalidate();
-        cache.scene(&db, &project, panned, Live).unwrap();
-        assert_eq!(cache.builds(), 5, "invalidate rebuilds");
+        assert!(cache.frame(&db, &project, view, Settled).unwrap().stale);
+        cache.wait();
+        assert_eq!(cache.builds(), 3, "invalidate rebuilds");
+
+        // Another database (a Save As, a new package) restarts the render
+        // thread on it.
+        let other = Database::open_in_memory().unwrap();
+        assert!(cache.frame(&other, &project, view, Settled).unwrap().stale);
+        cache.wait();
+        assert_eq!(cache.builds(), 4);
+        assert!(!cache.frame(&other, &project, view, Settled).unwrap().stale);
+    }
+
+    const POLYGONS: &str = r#"{"type":"FeatureCollection","features":[
+      {"type":"Feature","properties":{"name":"A"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}},
+      {"type":"Feature","properties":{"name":"B"},"geometry":{"type":"Polygon","coordinates":[[[20,20],[30,20],[30,30],[20,30],[20,20]]]}}
+    ]}"#;
+    const LINES: &str = r#"{"type":"FeatureCollection","features":[
+      {"type":"Feature","properties":{"name":"road"},"geometry":{"type":"LineString","coordinates":[[1,1],[12,9],[28,24]]}}
+    ]}"#;
+    const POINTS: &str = r#"{"type":"FeatureCollection","features":[
+      {"type":"Feature","properties":{"name":"Alpha"},"geometry":{"type":"Point","coordinates":[5,5]}},
+      {"type":"Feature","properties":{"name":"Beta"},"geometry":{"type":"Point","coordinates":[25,25]}}
+    ]}"#;
+
+    /// Polygons, a line and labelled points in Web Mercator, one group
+    /// holding the line and the points.
+    fn three_layers() -> Option<(Database, Project, tempfile::TempDir)> {
+        let db = match Database::open_in_memory() {
+            Ok(db) => db,
+            Err(e) => {
+                eprintln!("skipped: spatial extension unavailable ({e})");
+                return None;
+            }
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let mut layers = Vec::new();
+        for (name, json, style) in [
+            ("polygons", POLYGONS, VectorStyle::default_polygon()),
+            ("lines", LINES, VectorStyle::default_line()),
+            ("points", POINTS, VectorStyle::default_point()),
+        ] {
+            let path = tmp.path().join(format!("{name}.geojson"));
+            std::fs::write(&path, json).unwrap();
+            db.import_vector(&path, name).unwrap();
+            let mut style = style;
+            if name == "points" {
+                style = VectorStyle::from_json(
+                    r##"{"rules": [{"name": "places", "symbol": {"layers": [
+                      {"type": "marker", "shape": "circle", "size": 6, "fill": "#e53935"},
+                      {"type": "label", "text": {"sql": "name"}, "size": 11}]}}]}"##,
+                )
+                .unwrap();
+            }
+            layers.push(carto_core::Layer::vector(
+                name,
+                carto_core::VectorSource::Table {
+                    table: name.into(),
+                    geometry_column: "geom".into(),
+                    crs: carto_core::Crs::WGS84,
+                },
+                style,
+            ));
+        }
+        let points = layers.pop().unwrap();
+        let lines = layers.pop().unwrap();
+        layers.push(carto_core::Layer::group("overlay", vec![lines, points]));
+        let mut project = Project::new("three");
+        project.crs = carto_core::Crs::WEB_MERCATOR;
+        project.layers = layers;
+        Some((db, project, tmp))
+    }
+
+    fn mercator(lon: f64, lat: f64) -> [f64; 2] {
+        const R: f64 = 6_378_137.0;
+        let y = (std::f64::consts::FRAC_PI_4 + lat.to_radians() / 2.0)
+            .tan()
+            .ln();
+        [lon.to_radians() * R, y * R]
+    }
+
+    /// The render thread builds the display list `build_scene` builds, its
+    /// layers in parallel; an edit of one layer's style rebuilds that layer
+    /// only, and undoing it rebuilds none.
+    #[test]
+    fn the_render_thread_builds_what_build_scene_builds_one_layer_at_a_time() {
+        let Some((db, mut project, _tmp)) = three_layers() else {
+            return;
+        };
+        let [x0, y0] = mercator(-2.0, -2.0);
+        let [x1, y1] = mercator(32.0, 32.0);
+        let view = Viewport::fit(Bbox::new(x0, y0, x1, y1), 400, 300);
+        let mut cache = SceneCache::new();
+
+        let built = cache
+            .settled_scene(&db, &project, view)
+            .unwrap()
+            .list
+            .clone();
+        let expected = build_scene(&db, &project, &view).unwrap();
+        assert_eq!(built, expected);
+        assert!(expected.root.leaf_count() > 5, "{expected:#?}");
+        assert_eq!(cache.layer_builds(), 3);
+
+        // Opacity is applied when the scene is assembled: no layer rebuilt.
+        let before = project.clone();
+        project.layers[0].opacity = 0.5;
+        let built = cache
+            .settled_scene(&db, &project, view)
+            .unwrap()
+            .list
+            .clone();
+        assert_eq!(built, build_scene(&db, &project, &view).unwrap());
+        assert_eq!(cache.layer_builds(), 3, "opacity rebuilds no layer");
+
+        // A new style rebuilds that layer; undoing it, none.
+        let carto_core::LayerKind::Vector { style, .. } = &mut project.layers[0].kind else {
+            unreachable!()
+        };
+        *style = VectorStyle::from_json(
+            r##"{"rules": [{"name": "r", "symbol": {"layers": [{"type": "fill", "color": "#ff0000"}]}}]}"##,
+        )
+        .unwrap();
+        let built = cache
+            .settled_scene(&db, &project, view)
+            .unwrap()
+            .list
+            .clone();
+        assert_eq!(built, build_scene(&db, &project, &view).unwrap());
+        assert_eq!(cache.layer_builds(), 4, "one layer rebuilt");
+        let built = cache
+            .settled_scene(&db, &before, view)
+            .unwrap()
+            .list
+            .clone();
+        assert_eq!(built, expected);
+        assert_eq!(cache.layer_builds(), 4, "undo is assembled from the cache");
+
+        // A new view rebuilds them all, and new data too.
+        let moved = Viewport::fit(Bbox::new(x0, y0, x1 * 0.8, y1 * 0.8), 400, 300);
+        cache.settled_scene(&db, &before, moved).unwrap();
+        assert_eq!(cache.layer_builds(), 7);
+        cache.invalidate();
+        cache.settled_scene(&db, &before, moved).unwrap();
+        assert_eq!(cache.layer_builds(), 10);
+    }
+
+    /// A failed build fails the frames that ask for that scene, once built,
+    /// without asking again; another request builds again.
+    #[test]
+    fn failed_builds_fail_their_frames() {
+        let db = Database::open_in_memory().unwrap();
+        let mut project = Project::new("cache");
+        project.layers.push(carto_core::Layer::vector(
+            "missing",
+            carto_core::VectorSource::Table {
+                table: "no_such_table".into(),
+                geometry_column: "geom".into(),
+                crs: carto_core::Crs::WGS84,
+            },
+            VectorStyle::default_polygon(),
+        ));
+        let mut cache = SceneCache::new();
+        let view = vp(Bbox::new(0.0, 0.0, 100.0, 50.0));
+        assert!(cache.frame(&db, &project, view, Settled).unwrap().stale);
+        cache.wait();
+        let err = cache.settled_scene(&db, &project, view).unwrap_err();
+        assert!(matches!(err, RenderError::Build(_)), "{err:?}");
+        assert!(err.to_string().contains("no_such_table"), "{err}");
+        assert!(cache.frame(&db, &project, view, Settled).is_err());
+        assert_eq!(cache.builds(), 1, "asked once");
+
+        project.layers.clear();
+        settle(&mut cache, &db, &project, view);
+        assert_eq!(cache.builds(), 2);
+    }
+
+    /// While a layer keeps failing, the layers that build are kept for the
+    /// last two scenes only, as when every build succeeds.
+    #[test]
+    fn failing_builds_keep_the_fragments_of_two_scenes() {
+        let Some((db, mut project, _tmp)) = three_layers() else {
+            return;
+        };
+        project.layers.push(carto_core::Layer::vector(
+            "missing",
+            carto_core::VectorSource::Table {
+                table: "no_such_table".into(),
+                geometry_column: "geom".into(),
+                crs: carto_core::Crs::WGS84,
+            },
+            VectorStyle::default_polygon(),
+        ));
+        let connections = Connections::new(db.try_clone().unwrap());
+        let mut layers = LayerCache::default();
+        let built = AtomicU64::new(0);
+        let [x0, y0] = mercator(-2.0, -2.0);
+        let [x1, y1] = mercator(32.0, 32.0);
+        for i in 0..6 {
+            // A pan: every view is new.
+            let dx = i as f64 * 1e5;
+            let view = Viewport::fit(Bbox::new(x0 + dx, y0, x1 + dx, y1), 400, 300);
+            let err = layers.build(&connections, &project, &view, 1, &built);
+            assert!(err.is_err());
+            assert_eq!(built.load(Ordering::Relaxed), 4 * (i + 1));
+            assert!(
+                layers.fragments.len() <= 2 * 3,
+                "{} fragments after {} scenes",
+                layers.fragments.len(),
+                i + 1
+            );
+        }
+    }
+
+    /// After a change of map CRS the old scene is in other units, so a stale
+    /// frame draws paper rather than the old scene under a transform.
+    #[test]
+    fn stale_frames_of_another_crs_draw_paper() {
+        let Some((db, mut project, _tmp)) = three_layers() else {
+            return;
+        };
+        let [x0, y0] = mercator(-2.0, -2.0);
+        let [x1, y1] = mercator(32.0, 32.0);
+        let mut cache = SceneCache::new();
+        settle(
+            &mut cache,
+            &db,
+            &project,
+            Viewport::fit(Bbox::new(x0, y0, x1, y1), 400, 300),
+        );
+
+        // A new view in the same CRS: the old scene, moved into place.
+        let panned = Viewport::fit(Bbox::new(x0 + 1e5, y0, x1 + 1e5, y1), 400, 300);
+        project.view.extent = panned.extent;
+        let f = cache.frame(&db, &project, panned, Settled).unwrap();
+        assert!(f.stale && !f.list.root.is_empty(), "moved into place");
+        cache.wait();
+
+        // Change Projection: the view is now in degrees.
+        project.crs = carto_core::Crs::WGS84;
+        let degrees = Viewport::fit(Bbox::new(-2.0, -2.0, 32.0, 32.0), 400, 300);
+        project.view.extent = degrees.extent;
+        let f = cache.frame(&db, &project, degrees, Settled).unwrap();
+        assert!(f.stale);
+        assert!(f.list.root.is_empty(), "paper, not metres drawn as degrees");
+        assert!(f.pictures.is_none());
+        cache.wait();
+        assert!(!cache.frame(&db, &project, degrees, Settled).unwrap().stale);
+    }
+
+    /// Layer pictures are kept per thread, for every cache drawing there.
+    /// Two documents with the same layer and view (a duplicated package
+    /// whose table changed since) each draw their own data: their layers'
+    /// picture keys differ, and so do their pictures.
+    #[test]
+    fn caches_never_share_layer_pictures() {
+        let Some((db, project, _tmp)) = three_layers() else {
+            return;
+        };
+        // The same tables, the polygons moved.
+        let other = Database::open_in_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        for (name, json) in [
+            (
+                "polygons",
+                POLYGONS.replace("[20,", "[14,").replace("[30,", "[24,"),
+            ),
+            ("lines", LINES.into()),
+            ("points", POINTS.into()),
+        ] {
+            let path = tmp.path().join(format!("{name}.geojson"));
+            std::fs::write(&path, json).unwrap();
+            other.import_vector(&path, name).unwrap();
+        }
+        let [x0, y0] = mercator(-2.0, -2.0);
+        let [x1, y1] = mercator(32.0, 32.0);
+        let view = Viewport::fit(Bbox::new(x0, y0, x1, y1), 400, 300);
+        let (mut a, mut b) = (SceneCache::new(), SceneCache::new());
+        let fa = a.settled_scene(&db, &project, view).unwrap();
+        let (list_a, keys_a) = (fa.list.clone(), fa.pictures.unwrap().clone());
+        let fb = b.settled_scene(&other, &project, view).unwrap();
+        let (list_b, keys_b) = (fb.list.clone(), fb.pictures.unwrap().clone());
+        assert_ne!(list_a, list_b);
+        let polygons = project.layers[0].id.to_string();
+        assert_ne!(keys_a.layers[&polygons], keys_b.layers[&polygons]);
+
+        // Drawn on one thread, one after the other, as two windows are.
+        let rgba = |picture: &skia_safe::Picture| {
+            let mut surface = skia_safe::surfaces::raster_n32_premul((400, 300)).unwrap();
+            surface.canvas().clear(skia_safe::Color::WHITE);
+            surface.canvas().draw_picture(picture, None, None);
+            let info = skia_safe::ImageInfo::new(
+                (400, 300),
+                skia_safe::ColorType::RGBA8888,
+                skia_safe::AlphaType::Unpremul,
+                None,
+            );
+            let mut buf = vec![0u8; 400 * 300 * 4];
+            assert!(surface.read_pixels(&info, &mut buf, 400 * 4, (0, 0)));
+            buf
+        };
+        let picture_a = crate::picture::scene_picture(&list_a, &keys_a).unwrap();
+        let picture_b = crate::picture::scene_picture(&list_b, &keys_b).unwrap();
+        let white = Some(carto_core::Color::WHITE);
+        assert_eq!(
+            rgba(&picture_a),
+            crate::raster::render_rgba(&list_a, 400, 300, white).unwrap()
+        );
+        assert_eq!(
+            rgba(&picture_b),
+            crate::raster::render_rgba(&list_b, 400, 300, white).unwrap(),
+            "B's picture draws B's polygons"
+        );
     }
 }

@@ -148,6 +148,11 @@ pub struct RenderParams<'a> {
     /// The visible extent in `target_crs` units. Expressions see it in the
     /// layer's CRS as `view_bbox` (see the [module docs](self)).
     pub view_bbox: Bbox,
+    /// The part of the layer to read, in the layer's CRS (see
+    /// [`layer_window`](crate::layer_window)): only features that intersect
+    /// it are queried, through the table's R-tree index. `None` reads the
+    /// whole table.
+    pub window: Option<Bbox>,
 }
 
 /// A value read from a slot column.
@@ -178,7 +183,9 @@ pub struct StyledRow {
 /// one string and binds no parameters, and until #95 was fixed bound
 /// parameters also failed to prepare inside spatial functions in the
 /// binaries that link Skia. Expressions refer to them by name either way.
-/// Scale ranges (`min_scale`, `max_scale`) are not applied here.
+/// Scale ranges (`min_scale`, `max_scale`) are not applied here. With a
+/// [`window`](RenderParams::window) only the features that intersect it are
+/// read, through the table's R-tree index.
 pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> CompiledQuery {
     let mut slots = Vec::new();
     let mut add = |layer: usize, property: Property, sql: Option<&str>| {
@@ -232,16 +239,44 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
         };
         sql.push_str(&format!(",\n  {column} AS p{i}"));
     }
+    // The window as literals, not as a column of the parameters: DuckDB
+    // answers `ST_Intersects` of an indexed column and a constant rectangle
+    // from the R-tree index. It also leaves out `NULL` geometries, and has
+    // to: with an `IS NOT NULL` on the column as well, DuckDB scans the
+    // whole table.
+    let selection = match params.window {
+        Some(w) => {
+            let d = double_literal;
+            format!(
+                "ST_Intersects({g}, ST_MakeEnvelope({}, {}, {}, {}))",
+                d(w.min_x),
+                d(w.min_y),
+                d(w.max_x),
+                d(w.max_y)
+            )
+        }
+        None => format!("{g} IS NOT NULL"),
+    };
     sql.push_str(&format!(
         "\nFROM {t}, (SELECT {} AS scale_denominator, {} AS view_bbox) AS {PARAMS_ALIAS}\
-         \nWHERE {g} IS NOT NULL",
+         \nWHERE {selection}",
         double_literal(params.scale_denominator),
         view_bbox_sql(params.view_bbox, source.crs, params.target_crs),
     ));
     // A feature wholly outside the map projection's domain clips to an
-    // empty geometry, which has nothing to draw.
+    // empty geometry, which has nothing to draw. With a window the test
+    // also refers to the parameters (`view_bbox` is never NULL, so this
+    // changes no result): a second test of the geometry column alone would
+    // be pushed into the table scan beside the window, and DuckDB 1.5 then
+    // scans the whole table instead of the index.
     if let Some(clipped) = clip_expr(&g, source.crs, params.target_crs) {
-        sql.push_str(&format!(" AND NOT ST_IsEmpty({clipped})"));
+        if params.window.is_some() {
+            sql.push_str(&format!(
+                " AND (NOT ST_IsEmpty({clipped}) OR {PARAMS_ALIAS}.view_bbox IS NULL)"
+            ));
+        } else {
+            sql.push_str(&format!(" AND NOT ST_IsEmpty({clipped})"));
+        }
     }
     if let Some(filter) = rule.filter.as_deref().filter(|f| !f.trim().is_empty()) {
         sql.push_str(&format!(" AND ({filter}\n)"));
@@ -493,6 +528,7 @@ mod tests {
             target_crs: "EPSG:8857",
             scale_denominator: 25_000_000.0,
             view_bbox: Bbox::new(-1.5, -2.0, 3.0, 4.25),
+            window: None,
         }
     }
 
@@ -727,6 +763,45 @@ mod tests {
             q.sql
         );
         assert!(!q.sql.contains(" AND "));
+    }
+
+    /// A window selects the features as an `ST_Intersects` of the column
+    /// and a literal rectangle, instead of `IS NOT NULL`, and the domain
+    /// test then also refers to the parameters, so that DuckDB can answer
+    /// the window from the R-tree index (`db::tests` checks the plan).
+    #[test]
+    fn windows_are_literal_rectangles() {
+        let style = carto_core::VectorStyle::default_polygon();
+        let windowed = RenderParams {
+            window: Some(Bbox::new(-10.0, 35.0, 30.0, 60.5)),
+            ..params()
+        };
+        let q = compile(
+            &rule(style.rules[0].symbol.clone(), None),
+            &SOURCE,
+            &windowed,
+        );
+        assert!(
+            q.sql.contains(
+                "\nWHERE ST_Intersects(\"countries\".\"geom\", \
+                 ST_MakeEnvelope(-1e1, 3.5e1, 3e1, 6.05e1)) AND (NOT ST_IsEmpty("
+            ),
+            "{}",
+            q.sql
+        );
+        assert!(q.sql.contains("OR __carto_params.view_bbox IS NULL)"));
+        assert!(!q.sql.contains("IS NOT NULL"));
+        let whole = compile(
+            &rule(style.rules[0].symbol.clone(), None),
+            &SOURCE,
+            &params(),
+        );
+        assert!(
+            whole
+                .sql
+                .contains("\nWHERE \"countries\".\"geom\" IS NOT NULL AND NOT ST_IsEmpty(")
+        );
+        assert!(!whole.sql.contains("ST_Intersects(\"countries\".\"geom\""));
     }
 
     #[test]

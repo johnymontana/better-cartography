@@ -12,6 +12,8 @@ carto-labels = { workspace = true }
 base64 = "0.22"
 geo-types = "0.7"
 geojson = "0.24"
+# The render thread builds a scene's layers in parallel (`cache`).
+rayon = "1"
 serde_json = { workspace = true }
 skia-safe = { version = "0.153", features = ["metal", "ganesh", "textlayout"] }
 thiserror = { workspace = true }
@@ -27,6 +29,15 @@ offscreen = ["dep:objc2", "dep:objc2-metal"]
 
 [dev-dependencies]
 carto-testkit = { workspace = true }
+criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 objc2 = "0.6"
 objc2-metal = "0.3"
 tempfile = { workspace = true }
+
+[[bench]]
+name = "scene"
+harness = false
+# Draws with offscreen Metal targets. `cargo bench --workspace` enables the
+# feature (through carto-session's dev-dependency); alone, pass
+# `--features offscreen`.
+required-features = ["offscreen"]

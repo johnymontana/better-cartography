@@ -6,8 +6,9 @@ use carto_core::style::Color;
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::{
     AlphaType, BlendMode as SkBlend, Canvas, ClipOp, Color as SkColor, ColorType, Data,
-    EncodedImageFormat, Image, ImageInfo, Paint as SkPaint, PaintCap, PaintJoin, PaintStyle,
-    Path as SkPath, PathBuilder, PathEffect, PathFillType, Rect, Surface, images, surfaces,
+    EncodedImageFormat, FilterMode, Image, ImageInfo, MipmapMode, Paint as SkPaint, PaintCap,
+    PaintJoin, PaintStyle, Path as SkPath, PathBuilder, PathEffect, PathFillType, Picture, RSXform,
+    Rect, SamplingOptions, Surface, images, surfaces,
 };
 
 use crate::{RenderError, text};
@@ -64,6 +65,18 @@ pub(crate) fn draw(canvas: &Canvas, dl: &DisplayList, background: Option<Color>)
 }
 
 fn draw_group(canvas: &Canvas, g: &Group) {
+    draw_group_with(canvas, g, Markers::AsPaths, &mut |_| None);
+}
+
+/// Draw `g`, with its items replaced by a picture wherever `picture` has one
+/// for a group (`crate::picture`); the group's clip, opacity and blend mode
+/// still apply around it.
+pub(crate) fn draw_group_with(
+    canvas: &Canvas,
+    g: &Group,
+    markers: Markers,
+    picture: &mut dyn FnMut(&Group) -> Option<Picture>,
+) {
     let count = canvas.save();
     // The clip applies to the group's composite, which also bounds the layer.
     if let Some(clip) = &g.clip {
@@ -77,15 +90,129 @@ fn draw_group(canvas: &Canvas, g: &Group) {
         paint.set_blend_mode(sk_blend(g.blend));
         canvas.save_layer(&SaveLayerRec::default().paint(&paint));
     }
-    for item in &g.items {
-        match item {
-            Item::Group(child) => draw_group(canvas, child),
+    match picture(g) {
+        Some(p) => {
+            canvas.draw_picture(&p, None, None);
+        }
+        None => draw_item_list(canvas, &g.items, markers, picture),
+    }
+    canvas.restore_to_count(count);
+}
+
+/// Draw a group's items, without the group's own clip, opacity and blend
+/// mode: what a picture of the group holds.
+pub(crate) fn draw_items(canvas: &Canvas, items: &[Item], markers: Markers) {
+    draw_item_list(canvas, items, markers, &mut |_| None);
+}
+
+fn draw_item_list(
+    canvas: &Canvas,
+    items: &[Item],
+    markers: Markers,
+    picture: &mut dyn FnMut(&Group) -> Option<Picture>,
+) {
+    let mut i = 0;
+    while i < items.len() {
+        if markers == Markers::Batched
+            && let Some(drawn) = draw_marker_run(canvas, &items[i..])
+        {
+            i += drawn;
+            continue;
+        }
+        match &items[i] {
+            Item::Group(child) => draw_group_with(canvas, child, markers, picture),
             Item::Path(p) => draw_path(canvas, p),
             Item::Text(t) => draw_text(canvas, t),
             Item::Image(i) => draw_image(canvas, i),
         }
+        i += 1;
     }
-    canvas.restore_to_count(count);
+}
+
+/// How markers are drawn. Exports draw every marker as the circle path the
+/// display list has ([`Path::circle`]). The canvas's pictures
+/// (`crate::picture`) draw a run of [`MIN_RUN`] or more consecutive
+/// markers of one size and paint as a sprite atlas: the marker rasterized
+/// once at [`SPRITE_SCALE`] pixels per point, drawn at each centre in one
+/// call, in order, so markers still overlap as they would. A million marker
+/// paths take Ganesh a second a frame; their atlas, about 12 ms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Markers {
+    AsPaths,
+    Batched,
+}
+
+/// Shortest run of markers drawn as an atlas.
+const MIN_RUN: usize = 16;
+/// Sprite pixels per point: the canvas draws at 2 pixels per point, and up
+/// to twice that zoomed during a gesture before the scene is rebuilt.
+const SPRITE_SCALE: f32 = 4.0;
+/// Largest sprite, in pixels; bigger markers are drawn as paths.
+const MAX_SPRITE: f32 = 256.0;
+
+/// If `items` starts with a run of [`MIN_RUN`] or more markers alike, draw
+/// it as an atlas and return how many items it drew.
+fn draw_marker_run(canvas: &Canvas, items: &[Item]) -> Option<usize> {
+    fn marker(item: &Item) -> Option<(&PathItem, [f32; 2], f32)> {
+        match item {
+            Item::Path(p) => circle_of(&p.path).map(|(centre, radius)| (p, centre, radius)),
+            _ => None,
+        }
+    }
+    let (first, _, radius) = marker(items.first()?)?;
+    let alike = |p: &PathItem, r: f32| {
+        (r - radius).abs() <= radius * 1e-4 && p.fill == first.fill && p.stroke == first.stroke
+    };
+    let mut centres = Vec::new();
+    for item in items {
+        match marker(item) {
+            Some((p, centre, r)) if alike(p, r) => centres.push(centre),
+            _ => break,
+        }
+    }
+    if centres.len() < MIN_RUN {
+        return None;
+    }
+    let stroke = first
+        .stroke
+        .as_ref()
+        .filter(|s| s.is_drawn())
+        .map_or(0.0, |s| s.width);
+    // Half the sprite, in points: the circle, its stroke and a pixel of
+    // anti-aliasing.
+    let half = radius + stroke / 2.0 + 1.0 / SPRITE_SCALE;
+    let size = (2.0 * half * SPRITE_SCALE).ceil();
+    if !size.is_finite() || size > MAX_SPRITE {
+        return None;
+    }
+    let mut surface = surfaces::raster_n32_premul((size as i32, size as i32))?;
+    let sprite = surface.canvas();
+    sprite.clear(SkColor::TRANSPARENT);
+    sprite.scale((SPRITE_SCALE, SPRITE_SCALE));
+    draw_path(
+        sprite,
+        &PathItem {
+            path: Path::circle(half, half, radius),
+            ..first.clone()
+        },
+    );
+    let image = surface.image_snapshot().with_default_mipmaps()?;
+    let xforms: Vec<RSXform> = centres
+        .iter()
+        .map(|c| RSXform::new(1.0 / SPRITE_SCALE, 0.0, (c[0] - half, c[1] - half)))
+        .collect();
+    let tex = vec![Rect::from_wh(size, size); centres.len()];
+    canvas.draw_atlas(
+        &image,
+        &xforms,
+        &tex,
+        None,
+        SkBlend::SrcOver,
+        SamplingOptions::new(FilterMode::Linear, MipmapMode::Linear),
+        None,
+        None,
+    );
+    Some(centres.len())
 }
 
 fn draw_path(canvas: &Canvas, item: &PathItem) {
@@ -121,6 +248,43 @@ fn draw_path(canvas: &Canvas, item: &PathItem) {
         }
         canvas.draw_path(&path, &paint);
     }
+}
+
+/// The centre and radius of a path that [`Path::circle`] made.
+fn circle_of(path: &Path) -> Option<([f32; 2], f32)> {
+    let [
+        PathCmd::MoveTo(start),
+        PathCmd::CubicTo(_, _, bottom),
+        PathCmd::CubicTo(..),
+        PathCmd::CubicTo(..),
+        PathCmd::CubicTo(..),
+        PathCmd::Close,
+    ] = path.commands.as_slice()
+    else {
+        return None;
+    };
+    let (cx, cy) = (bottom[0], start[1]);
+    let r = start[0] - cx;
+    if !(r.is_finite() && r > 0.0) {
+        return None;
+    }
+    let tolerance = r * 1e-3;
+    let near = |a: &[f32; 2], b: &[f32; 2]| {
+        (a[0] - b[0]).abs() <= tolerance && (a[1] - b[1]).abs() <= tolerance
+    };
+    let same = Path::circle(cx, cy, r)
+        .commands
+        .iter()
+        .zip(&path.commands)
+        .all(|pair| match pair {
+            (PathCmd::MoveTo(a), PathCmd::MoveTo(b)) => near(a, b),
+            (PathCmd::CubicTo(a1, a2, a3), PathCmd::CubicTo(b1, b2, b3)) => {
+                near(a1, b1) && near(a2, b2) && near(a3, b3)
+            }
+            (PathCmd::Close, PathCmd::Close) => true,
+            _ => false,
+        });
+    same.then_some(([cx, cy], r))
 }
 
 /// Shaped text, straight or along its path: the halo as the glyphs stroked
@@ -197,7 +361,7 @@ pub(crate) fn sk_path(path: &Path) -> SkPath {
     sk.detach()
 }
 
-fn sk_color(c: Color) -> SkColor {
+pub(crate) fn sk_color(c: Color) -> SkColor {
     SkColor::from_argb(c.a, c.r, c.g, c.b)
 }
 

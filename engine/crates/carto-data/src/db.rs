@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use carto_core::Bbox;
 use duckdb::Connection;
@@ -21,7 +22,13 @@ use crate::{DataError, quote_ident, quote_literal};
 /// stays as defence in depth and costs nothing after a success.
 pub struct Database {
     conn: Connection,
+    /// Identifies the database (not the connection) among those opened in
+    /// this process; [`try_clone`](Self::try_clone) keeps it.
+    id: u64,
 }
+
+/// Databases opened so far in this process, for [`Database::id`].
+static DATABASES_OPENED: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableInfo {
@@ -51,21 +58,44 @@ pub struct ImportSummary {
 impl Database {
     pub fn open_in_memory() -> Result<Self, DataError> {
         let conn = Connection::open_in_memory()?;
-        Self::init(conn)
+        conn.execute_batch("INSTALL spatial;")
+            .map_err(spatial_error)?;
+        Self::init(conn, DATABASES_OPENED.fetch_add(1, Ordering::Relaxed) + 1)
     }
 
     pub fn open(path: &Path) -> Result<Self, DataError> {
         let conn = Connection::open(path)?;
-        Self::init(conn)
+        conn.execute_batch("INSTALL spatial;")
+            .map_err(spatial_error)?;
+        Self::init(conn, DATABASES_OPENED.fetch_add(1, Ordering::Relaxed) + 1)
     }
 
-    fn init(conn: Connection) -> Result<Self, DataError> {
-        // INSTALL downloads the extension on first use (into ~/.duckdb). Packaged
-        // builds set `extension_directory` to the bundle before this runs.
-        conn.execute_batch("INSTALL spatial; LOAD spatial;")
-            .map_err(|e| {
-                DataError::Other(format!("could not load the DuckDB spatial extension: {e}"))
-            })?;
+    /// Another connection to the same database, for another thread.
+    ///
+    /// A DuckDB connection can move between threads but not be shared by
+    /// them, so the render thread (`carto_render::cache`) reads through
+    /// connections of its own. They see the same tables (an in-memory
+    /// database included), each statement a consistent snapshot of what
+    /// other connections committed, and have the helper macros registered:
+    /// those are `TEMP`, so they belong to a connection.
+    pub fn try_clone(&self) -> Result<Self, DataError> {
+        let conn = self.conn.try_clone()?;
+        Self::init(conn, self.id)
+    }
+
+    /// Identifies the database, not the connection: the same for every
+    /// [`try_clone`](Self::try_clone) of it, different for every other
+    /// database opened in this process. Lets a holder of a clone tell that
+    /// the database it was cloned from has been replaced.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    fn init(conn: Connection, id: u64) -> Result<Self, DataError> {
+        // INSTALL (in `open`) downloads the extension on first use (into
+        // ~/.duckdb). Packaged builds set `extension_directory` to the bundle
+        // before this runs. Loading it again on a clone is a no-op.
+        conn.execute_batch("LOAD spatial;").map_err(spatial_error)?;
         for statement in helper_macros_sql() {
             conn.execute_batch(&statement).map_err(|e| {
                 let name = statement
@@ -77,7 +107,7 @@ impl Database {
                 ))
             })?;
         }
-        Ok(Database { conn })
+        Ok(Database { conn, id })
     }
 
     /// The raw connection. Unlike this type's methods it does not recover
@@ -154,13 +184,20 @@ impl Database {
         self.run(|conn| conn.query_row(&sql, [], |r| r.get(0)))
     }
 
-    /// Import any OGR-readable vector file into `table` (replacing it) and
-    /// build an R-tree index on its geometry column.
+    /// Import any OGR-readable vector file, or a GeoParquet file
+    /// (`.parquet`, `.geoparquet`), into `table` (replacing it) and build an
+    /// R-tree index on its geometry column.
     pub fn import_vector(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
         let t = quote_ident(table);
         let p = quote_literal(&path.to_string_lossy());
+        // DuckDB spatial's GDAL has no Parquet driver; DuckDB reads GeoParquet
+        // itself, typing the geometry column with the file's CRS.
+        let parquet = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            e.eq_ignore_ascii_case("parquet") || e.eq_ignore_ascii_case("geoparquet")
+        });
+        let reader = if parquet { "read_parquet" } else { "ST_Read" };
         self.execute_batch(&format!(
-            "CREATE OR REPLACE TABLE {t} AS SELECT * FROM ST_Read({p});"
+            "CREATE OR REPLACE TABLE {t} AS SELECT * FROM {reader}({p});"
         ))?;
         let rows = self.row_count(table)?;
         let geometry_column = self.geometry_column(table)?;
@@ -307,9 +344,17 @@ impl Database {
     /// wrapper keeps that defence. Errors raised while the query runs (a
     /// failed cast, `error()`) come back as errors too. Like every method
     /// here it recovers after a failure, so the next query is unaffected.
+    ///
+    /// The rows come in table order (by `rowid`, the
+    /// [`feature_id`](StyledRow::feature_id)), the order features are drawn
+    /// in, later ones on top. A query with a
+    /// [window](crate::style_query::RenderParams::window) is answered from
+    /// the R-tree index, which yields its rows in the order of the tree, so
+    /// they are sorted here: otherwise overlapping features would stack
+    /// differently in a view with a window than in one without.
     pub fn query_styled(&self, query: &CompiledQuery) -> Result<Vec<StyledRow>, DataError> {
         let sql = format!("SELECT * FROM query({})", quote_literal(&query.sql));
-        self.run(|conn| {
+        let mut rows: Vec<StyledRow> = self.run(|conn| {
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map([], |r| {
                 let mut values = Vec::with_capacity(query.slots.len());
@@ -328,7 +373,12 @@ impl Database {
                 })
             })?;
             rows.collect()
-        })
+        })?;
+        // A table scan gives them in order already.
+        if !rows.is_sorted_by_key(|r| r.feature_id) {
+            rows.sort_unstable_by_key(|r| r.feature_id);
+        }
+        Ok(rows)
     }
 
     /// Bring the connection back to a clean state after a failed statement.
@@ -389,6 +439,10 @@ impl Database {
             "ATTACH {p} AS __copy_target; COPY FROM DATABASE {cur} TO __copy_target; DETACH __copy_target;"
         ))
     }
+}
+
+fn spatial_error(e: duckdb::Error) -> DataError {
+    DataError::Other(format!("could not load the DuckDB spatial extension: {e}"))
 }
 
 /// SQL for `geom_sql` clipped to the domain of the projection `target_crs`
@@ -606,6 +660,7 @@ mod tests {
             target_crs,
             scale_denominator: 2e7,
             view_bbox,
+            window: None,
         }
     }
 
@@ -859,6 +914,7 @@ mod tests {
             target_crs: "EPSG:8857",
             scale_denominator: 1e8,
             view_bbox: Bbox::new(-2e7, -1e7, 2e7, 1e7),
+            window: None,
         };
         let (names, bbox) = view_bbox_in(&db, &SQUARES, &world_ee);
         assert_eq!(names, ["A", "B"]);
@@ -870,6 +926,7 @@ mod tests {
             target_crs: "EPSG:3413",
             scale_denominator: 1e8,
             view_bbox: Bbox::new(-2.9e6, -3.1e6, 3.3e6, 2.7e6),
+            window: None,
         };
         let (names, bbox) = view_bbox_in(&db, &SQUARES, &polar);
         assert!(names.is_empty(), "{names:?}");
@@ -1241,5 +1298,169 @@ mod tests {
             db.check_crs("EPSG:999999"),
             Err(DataError::InvalidCrs { .. })
         ));
+    }
+
+    /// A clone is another connection to the same database: on another
+    /// thread it reads the same tables, in-memory ones included, with the
+    /// helper macros, and it carries the database's id.
+    #[test]
+    fn clones_read_the_same_database_on_another_thread() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        let clone = db.try_clone().unwrap();
+        assert_eq!(clone.id(), db.id());
+        let other = Database::open_in_memory().unwrap();
+        assert_ne!(other.id(), db.id());
+        let rows = std::thread::spawn(move || {
+            let rule = fill_rule(sql("color_ramp('viridis', pop / 20)"), 1.0.into(), None);
+            clone
+                .query_styled(&compile(&rule, &SQUARES, &params("EPSG:3857")))
+                .unwrap()
+        })
+        .join()
+        .unwrap();
+        let mut colours: Vec<_> = rows.into_iter().map(|r| r.values).collect();
+        colours.sort_by_key(|v| format!("{v:?}"));
+        assert_eq!(
+            colours,
+            [
+                vec![Some(SlotValue::Text("#21908c".into()))],
+                vec![Some(SlotValue::Text("#fde725".into()))]
+            ]
+        );
+        // What the first connection commits, a clone sees.
+        db.execute_batch("DELETE FROM squares WHERE name = 'A'")
+            .unwrap();
+        assert_eq!(db.try_clone().unwrap().row_count("squares").unwrap(), 1);
+    }
+
+    /// GeoParquet, which DuckDB writes for a geometry column, imports with
+    /// its CRS and an R-tree index.
+    #[test]
+    fn geoparquet_imports() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("points.parquet");
+        db.execute_batch(&format!(
+            "COPY (SELECT ST_Point(i % 360 - 180, i % 170 - 85) AS geom, i FROM range(1000) r(i)) \
+             TO {} (FORMAT parquet)",
+            quote_literal(&path.to_string_lossy())
+        ))
+        .unwrap();
+        let s = db.import_vector(&path, "points").unwrap();
+        assert_eq!(s.rows, 1000);
+        assert_eq!(s.geometry_column.as_deref(), Some("geom"));
+        assert_eq!(s.crs.as_deref(), Some("OGC:CRS84"));
+        assert_eq!(s.geometry_type.as_deref(), Some("POINT"));
+        assert_eq!(s.extent, Some(Bbox::new(-180.0, -85.0, 179.0, 84.0)));
+        let indexes = db
+            .query_json("SELECT index_name FROM duckdb_indexes() WHERE table_name = 'points'")
+            .unwrap();
+        assert_eq!(indexes, [r#"{"index_name":"points_geom_rtree"}"#]);
+    }
+
+    /// A query window reads only what intersects it, through the R-tree
+    /// index that the import built.
+    #[test]
+    fn windows_read_through_the_rtree_index() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        // The map CRS decides whether the geometry is clipped to a domain
+        // (Web Mercator, Equal Earth) as well; filters on other columns or on
+        // the geometry and the parameters come on top.
+        for (target, filter) in [
+            ("EPSG:4326", None),
+            ("EPSG:3857", None),
+            ("EPSG:8857", None),
+            ("EPSG:8857", Some("pop > 5")),
+            ("EPSG:8857", Some("ST_Intersects(geom, view_bbox)")),
+        ] {
+            let mut rule = VectorStyle::default_polygon().rules[0].clone();
+            rule.filter = filter.map(str::to_string);
+            // Around square A (0..10), in degrees whatever the map CRS.
+            let params = RenderParams {
+                target_crs: target,
+                scale_denominator: 2e7,
+                view_bbox: Bbox::new(-1e7, -1e7, 1e7, 1e7),
+                window: Some(Bbox::new(-1.0, -1.0, 12.0, 12.0)),
+            };
+            let query = compile(&rule, &SQUARES, &params);
+            let rows = db.query_styled(&query).unwrap();
+            assert_eq!(rows.len(), 1, "{target} {filter:?}: only square A");
+            // The plan of the statement `query_styled` runs.
+            let explain = format!("EXPLAIN SELECT * FROM query({})", quote_literal(&query.sql));
+            let mut stmt = db.conn().prepare(&explain).unwrap();
+            let plan: Vec<String> = stmt
+                .query_map([], |r| r.get::<_, String>(1))
+                .unwrap()
+                .collect::<duckdb::Result<_>>()
+                .unwrap();
+            let plan = plan.join("\n");
+            assert!(
+                plan.contains("RTREE_INDEX_SCAN"),
+                "{target} {filter:?}: {plan}"
+            );
+        }
+    }
+
+    /// Rows come back in table order with a window too, although the R-tree
+    /// scan yields them in the order of the tree: the order features are
+    /// drawn in must not change when the view gets a window.
+    #[test]
+    fn windowed_rows_come_in_table_order() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        // Points scattered so that the tree's order is not the table's.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("points.parquet");
+        db.execute_batch(&format!(
+            "COPY (SELECT ST_Point((i * 7919) % 1000 / 10.0, (i * 104729) % 997 / 20.0) AS geom, i \
+             FROM range(5000) r(i)) TO {} (FORMAT parquet)",
+            quote_literal(&path.to_string_lossy())
+        ))
+        .unwrap();
+        db.import_vector(&path, "points").unwrap();
+        let source = TableSource {
+            table: "points",
+            geometry_column: "geom",
+            crs: "EPSG:4326",
+        };
+        let rule = VectorStyle::default_point().rules[0].clone();
+        let everything = Bbox::new(-1.0, -1.0, 101.0, 51.0);
+        let mut tree_order = false;
+        for window in [
+            None,
+            Some(everything),
+            Some(Bbox::new(10.0, 10.0, 40.0, 30.0)),
+        ] {
+            let params = RenderParams {
+                target_crs: "EPSG:4326",
+                scale_denominator: 2e7,
+                view_bbox: everything,
+                window,
+            };
+            let query = compile(&rule, &source, &params);
+            let rows = db.query_styled(&query).unwrap();
+            let ids: Vec<i64> = rows.iter().map(|r| r.feature_id).collect();
+            assert!(!ids.is_empty() && ids.is_sorted(), "{window:?}");
+            // What DuckDB itself returns, for the record.
+            let mut stmt = db.conn().prepare(&query.sql).unwrap();
+            let raw: Vec<i64> = stmt
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<duckdb::Result<_>>()
+                .unwrap();
+            assert_eq!(raw.len(), rows.len());
+            tree_order |= !raw.is_sorted();
+        }
+        assert!(
+            tree_order,
+            "DuckDB now returns R-tree scans in table order; the sort in query_styled is moot"
+        );
     }
 }

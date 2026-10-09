@@ -6,14 +6,16 @@
 pub mod cache;
 mod labels;
 pub mod metal;
+pub mod picture;
 pub mod raster;
 pub mod scene;
 pub mod svg;
 mod text;
 
-pub use cache::{FrameKind, SceneCache};
+pub use cache::{Frame, FrameKind, SceneCache, SceneObserver};
+pub use picture::PictureKeys;
 pub use raster::{render_png, render_rgba};
-pub use scene::{ViewTransform, Viewport, build_scene};
+pub use scene::{VERTEX_BUDGET, ViewTransform, Viewport, build_scene, query_rect};
 pub use svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit, write_svg};
 pub use text::text_quads;
 
@@ -29,4 +31,8 @@ pub enum RenderError {
     Geometry(String),
     #[error("GPU: {0}")]
     Gpu(String),
+    /// A canvas scene the render thread could not build (`cache`): its
+    /// error, as text.
+    #[error("{0}")]
+    Build(String),
 }

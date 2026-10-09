@@ -172,6 +172,15 @@ pub(crate) struct LabelPass {
     groups: Vec<(f32, BlendMode)>,
 }
 
+/// What one layer gave the label pass while it was built on its own
+/// (`scene::Fragment`): its labels, and its features drawn as points.
+/// [`LabelPass::add_layer_labels`] adds them to a scene's pass.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LayerLabels {
+    requests: Vec<LabelRequest>,
+    points: HashSet<FeatureRef>,
+}
+
 /// A rule's labels prepared for per-feature resolution: every label layer
 /// of its symbol (each gives each feature a label, as every symbol layer
 /// draws) with the query columns that belong to it.
@@ -218,6 +227,26 @@ impl LabelPass {
             blend,
         });
         self.layers.len() - 1
+    }
+
+    /// What a pass of one layer collected, to add to a scene's pass.
+    pub(crate) fn into_layer_labels(self) -> LayerLabels {
+        LayerLabels {
+            requests: self.requests,
+            points: self.points,
+        }
+    }
+
+    /// Add what layer `index` (as [`layer`](Self::layer) registered it)
+    /// collected on its own, after the labels of the layers before it.
+    pub(crate) fn add_layer_labels(&mut self, index: usize, labels: LayerLabels) {
+        self.requests.extend(
+            labels
+                .requests
+                .into_iter()
+                .map(|r| LabelRequest { layer: index, ..r }),
+        );
+        self.points.extend(labels.points);
     }
 
     /// Prepare the label of one of layer `index`'s rules, whose `symbol`

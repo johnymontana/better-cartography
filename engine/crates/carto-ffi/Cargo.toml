@@ -15,4 +15,6 @@ thiserror = { workspace = true }
 uniffi = "0.32"
 
 [dev-dependencies]
+# Offscreen Metal targets for the canvas test.
+carto-render = { workspace = true, features = ["offscreen"] }
 tempfile = { workspace = true }

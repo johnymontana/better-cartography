@@ -18,15 +18,15 @@ use carto_core::{Crs, Layer, LayerId, LayerKind, Project, VectorSource, VectorSt
 use carto_data::{DataError, Database, sanitize_table_name};
 use carto_render::metal::with_shared_renderer;
 use carto_render::{
-    RenderError, SceneCache, ViewTransform, Viewport, build_scene, render_png, write_svg,
+    Frame, RenderError, SceneCache, ViewTransform, Viewport, build_scene, render_png, write_svg,
 };
 use serde::{Deserialize, Serialize};
 
 pub use carto_core::Bbox;
 pub use carto_core::{Color, SimpleStyle};
-pub use carto_render::FrameKind;
 pub use carto_render::metal::MetalTarget;
 pub use carto_render::svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit};
+pub use carto_render::{FrameKind, SceneObserver};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -915,13 +915,20 @@ impl Session {
     /// point: the scene is laid out in points (so stroke widths and marker
     /// sizes are in points, as on paper) and drawn at full pixel resolution.
     ///
-    /// `kind` says whether the view is moving. A [`FrameKind::Live`] frame
-    /// (mid-gesture, mid-resize) draws the cached scene under a transform
-    /// unless the project changed or the zoom drifted beyond 2×; a
-    /// [`FrameKind::Settled`] frame draws a scene built for exactly this
-    /// extent and size (see [`SceneCache`]). Any project or data change
-    /// rebuilds either way. A project without data draws the empty
-    /// background.
+    /// `kind` says whether the view is moving. Scenes are built on a render
+    /// thread, never during this call (see [`SceneCache`]): a frame whose
+    /// scene is built draws it; a [`FrameKind::Live`] frame (mid-gesture,
+    /// mid-resize) draws the cached scene under a transform while the
+    /// project is unchanged, the zoom has drifted at most 2× and the view
+    /// stays within what the scene read; any other frame (a
+    /// [`FrameKind::Settled`] frame of a moved view, an edited layer, new
+    /// data) asks the render thread for its scene and draws the cached one
+    /// moved into place meanwhile ([`last_frame_was_stale`] says so). The
+    /// [scene observer](Self::set_scene_observer) hears when the scene is
+    /// ready, and the next frame draws it. A project without data draws the
+    /// empty background.
+    ///
+    /// [`last_frame_was_stale`]: Self::last_frame_was_stale
     ///
     /// # Safety
     ///
@@ -935,6 +942,23 @@ impl Session {
         extent: Bbox,
         kind: FrameKind,
     ) -> Result<(), SessionError> {
+        // SAFETY: forwarded from the caller.
+        unsafe { self.draw_canvas(target, scale, extent, Some(kind)) }
+    }
+
+    /// Draw a canvas frame; `kind` `None` waits for the scene of exactly
+    /// this view (an offscreen render that is read back).
+    ///
+    /// # Safety
+    ///
+    /// As for [`render_into_texture`](Self::render_into_texture).
+    unsafe fn draw_canvas(
+        &mut self,
+        target: &MetalTarget,
+        scale: f64,
+        extent: Bbox,
+        kind: Option<FrameKind>,
+    ) -> Result<(), SessionError> {
         let scale = if scale.is_finite() && scale > 0.0 {
             scale
         } else {
@@ -943,28 +967,61 @@ impl Session {
         let points = |px: u32| ((px as f64 / scale).round() as u32).max(1);
         let viewport = Viewport::fit(extent, points(target.width), points(target.height));
         let empty = DisplayList::default();
-        let (list, transform) = match &self.db {
-            Some(db) => self.scene.scene(db, &self.project, viewport, kind)?,
-            None => (&empty, ViewTransform::IDENTITY),
+        let frame = match (&self.db, kind) {
+            (Some(db), Some(kind)) => self.scene.frame(db, &self.project, viewport, kind)?,
+            (Some(db), None) => self.scene.settled_scene(db, &self.project, viewport)?,
+            (None, _) => Frame {
+                list: &empty,
+                transform: ViewTransform::IDENTITY,
+                stale: false,
+                pictures: None,
+            },
         };
-        if *self.last_warnings.borrow() != list.warnings {
-            self.last_warnings.replace(list.warnings.clone());
+        if *self.last_warnings.borrow() != frame.list.warnings {
+            self.last_warnings.replace(frame.list.warnings.clone());
         }
-        let transform = transform.then_scale(scale);
+        let transform = frame.transform.then_scale(scale);
         // SAFETY: forwarded from the caller.
         unsafe {
             with_shared_renderer(target.device, target.queue, |renderer| {
-                renderer.render(target, list, Some(Color::WHITE), transform)
+                renderer.render_scene(
+                    target,
+                    frame.list,
+                    frame.pictures,
+                    Some(Color::WHITE),
+                    transform,
+                )
             })
         }?;
         Ok(())
     }
 
+    /// Whether the last [`render_into_texture`](Self::render_into_texture)
+    /// frame drew an older scene (or nothing yet) while the render thread
+    /// builds the one it asked for.
+    pub fn last_frame_was_stale(&self) -> bool {
+        self.scene.last_frame_was_stale()
+    }
+
+    /// Call `observer`, on the render thread, each time it has built a
+    /// canvas scene; the app asks for a frame from it, which then draws the
+    /// new scene. `None` stops the calls.
+    pub fn set_scene_observer(&mut self, observer: Option<SceneObserver>) {
+        self.scene.set_observer(observer);
+    }
+
+    /// Block until the render thread has built every canvas scene asked of
+    /// it; the next frame draws the newest. Returns how long it waited. For
+    /// tests, benchmarks and examples.
+    pub fn wait_for_scene(&mut self) -> std::time::Duration {
+        self.scene.wait()
+    }
+
     /// [`render_png`](Self::render_png) through the Metal backend: draws the
     /// current view as the canvas does (a settled frame at one pixel per
-    /// point) into an offscreen texture of the system GPU and reads it back.
-    /// For exercising the GPU path headlessly (`carto render --gpu`); fails
-    /// on machines without a Metal device.
+    /// point, waiting for its scene) into an offscreen texture of the system
+    /// GPU and reads it back. For exercising the GPU path headlessly (`carto
+    /// render --gpu`); fails on machines without a Metal device.
     #[cfg(feature = "offscreen")]
     pub fn render_png_gpu(&mut self, width: u32, height: u32) -> Result<Vec<u8>, SessionError> {
         use carto_render::metal::offscreen::Offscreen;
@@ -979,15 +1036,20 @@ impl Session {
         let texture = gpu.texture(width, height);
         let extent = self.project.view.extent;
         // SAFETY: the offscreen device, queue and texture outlive the call.
-        unsafe {
-            self.render_into_texture(&gpu.target(&texture), 1.0, extent, FrameKind::Settled)
-        }?;
+        unsafe { self.draw_canvas(&gpu.target(&texture), 1.0, extent, None) }?;
         Ok(gpu.read_png(&texture)?)
     }
 
     /// Scenes built for the canvas so far; for tests and diagnostics.
     pub fn scene_builds(&self) -> u64 {
         self.scene.builds()
+    }
+
+    /// Layers built for those scenes, one query per rule each: a scene
+    /// assembled from the render thread's per-layer cache builds none. For
+    /// tests and diagnostics.
+    pub fn layer_builds(&self) -> u64 {
+        self.scene.layer_builds()
     }
 }
 
@@ -1009,6 +1071,7 @@ pub fn fit_extent(extent: Bbox, width: f64, height: f64) -> Bbox {
 mod tests {
     use super::*;
     use carto_render::metal::offscreen::Offscreen;
+    use std::sync::Arc;
 
     const SQUARE: &str = r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
         "properties": {}, "geometry": {"type": "Polygon",
@@ -1061,6 +1124,25 @@ mod tests {
 
     // Without a GPU the canvas tests report themselves skipped and return
     // early (see `Offscreen::for_test`).
+
+    /// A settled frame of `extent` once the render thread has built its
+    /// scene: the first frame asks for it, the second draws it.
+    fn settled_frame(s: &mut Session, target: &MetalTarget, scale: f64, extent: Bbox) {
+        for _ in 0..2 {
+            // SAFETY: the tests' offscreen device, queue and texture outlive the call.
+            unsafe { s.render_into_texture(target, scale, extent, FrameKind::Settled) }.unwrap();
+            s.wait_for_scene();
+        }
+        assert!(!s.last_frame_was_stale());
+    }
+
+    /// Draw a frame of `extent`, and report whether it was stale.
+    fn draw(s: &mut Session, target: &MetalTarget, extent: Bbox, kind: FrameKind) -> bool {
+        // SAFETY: the tests' offscreen device, queue and texture outlive the call.
+        unsafe { s.render_into_texture(target, 2.0, extent, kind) }.unwrap();
+        s.last_frame_was_stale()
+    }
+
     #[test]
     fn canvas_reuses_the_scene_while_the_view_moves() {
         let Some(gpu) = Offscreen::for_test("canvas_reuses_the_scene_while_the_view_moves") else {
@@ -1071,9 +1153,20 @@ mod tests {
         let tex = gpu.texture(400, 200);
         let target = gpu.target(&tex);
         use FrameKind::{Live, Settled};
+        let ready = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let calls = ready.clone();
+        s.set_scene_observer(Some(Arc::new(move || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        })));
 
+        // The first frame has no scene to draw yet: paper, while the render
+        // thread builds it; the observer hears when it is ready.
         let view = s.view_extent();
-        unsafe { s.render_into_texture(&target, 2.0, view, Settled) }.unwrap();
+        assert!(draw(&mut s, &target, view, Settled), "stale");
+        assert_eq!(pixel(&gpu.read_rgba(&tex), 400, 200, 100), PAPER);
+        s.wait_for_scene();
+        assert_eq!(ready.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(!draw(&mut s, &target, view, Settled), "fresh");
         let px = gpu.read_rgba(&tex);
         // The square spans x ≈ 110..290 of 400 px.
         assert_eq!(
@@ -1089,27 +1182,40 @@ mod tests {
         // A gesture: pan, then zoom in 1.5×; drawn from the cached scene.
         let width = view.width();
         let panned = moved(view, width * 0.3, 1.0);
-        unsafe { s.render_into_texture(&target, 2.0, panned, Live) }.unwrap();
+        assert!(!draw(&mut s, &target, panned, Live));
         // Panning by 30 % of the view width moves the square ≈ 60 px left.
         let px = gpu.read_rgba(&tex);
         assert_eq!(pixel(&px, 400, 100, 100), FILL, "the square moved left");
         assert_eq!(pixel(&px, 400, 260, 100), PAPER, "and uncovered paper");
         let zoomed = moved(view, 0.0, 1.5);
-        unsafe { s.render_into_texture(&target, 2.0, zoomed, Live) }.unwrap();
+        assert!(!draw(&mut s, &target, zoomed, Live));
+        s.wait_for_scene();
         assert_eq!(s.scene_builds(), 1, "the gesture reused the scene");
 
-        // Committing the view, or any project change, rebuilds.
+        // Committing the view rebuilds, without waiting: the settled frame
+        // draws the cached scene zoomed meanwhile.
         s.set_view_extent(zoomed).unwrap();
-        unsafe { s.render_into_texture(&target, 2.0, zoomed, Settled) }.unwrap();
+        assert!(draw(&mut s, &target, zoomed, Settled), "stale");
+        assert_eq!(pixel(&gpu.read_rgba(&tex), 400, 200, 100), FILL);
+        s.wait_for_scene();
         assert_eq!(s.scene_builds(), 2);
+        assert!(!draw(&mut s, &target, zoomed, Settled));
+
+        // Any project change rebuilds, even on a live frame, which shows the
+        // old scene until the new one is ready.
         s.set_layer_visibility(&layer, false).unwrap();
-        unsafe { s.render_into_texture(&target, 2.0, zoomed, Live) }.unwrap();
-        assert_eq!(s.scene_builds(), 3, "even on a live frame");
+        assert!(draw(&mut s, &target, zoomed, Live));
+        assert_eq!(pixel(&gpu.read_rgba(&tex), 400, 200, 100), FILL);
+        s.wait_for_scene();
+        assert_eq!(s.scene_builds(), 3);
+        assert!(!draw(&mut s, &target, zoomed, Live));
         let px = gpu.read_rgba(&tex);
         assert_eq!(pixel(&px, 400, 200, 100), PAPER, "the hidden layer is gone");
         s.undo().unwrap();
-        unsafe { s.render_into_texture(&target, 2.0, zoomed, Settled) }.unwrap();
+        assert!(draw(&mut s, &target, zoomed, Settled));
+        s.wait_for_scene();
         assert_eq!(s.scene_builds(), 4, "undo rebuilds");
+        assert_eq!(ready.load(std::sync::atomic::Ordering::Relaxed), 4);
     }
 
     #[test]
@@ -1124,16 +1230,19 @@ mod tests {
         let view = s.view_extent();
         use FrameKind::{Live, Settled};
         let small = gpu.texture(400, 200);
-        unsafe { s.render_into_texture(&gpu.target(&small), 2.0, view, Settled) }.unwrap();
+        draw(&mut s, &gpu.target(&small), view, Settled);
+        s.wait_for_scene();
+        assert!(!draw(&mut s, &gpu.target(&small), view, Settled));
         assert_eq!(s.scene_builds(), 1);
 
         // The window grows a little wider each frame of a live resize.
         let mut last = None;
         for width in [440, 480, 520, 560, 600] {
             let tex = gpu.texture(width, 200);
-            unsafe { s.render_into_texture(&gpu.target(&tex), 2.0, view, Live) }.unwrap();
+            assert!(!draw(&mut s, &gpu.target(&tex), view, Live));
             last = Some(tex);
         }
+        s.wait_for_scene();
         assert_eq!(s.scene_builds(), 1, "live resize frames reuse the scene");
         // At the same zoom the square stays centred, now at x = 300 of 600.
         let wide = last.unwrap();
@@ -1143,7 +1252,9 @@ mod tests {
 
         // The size settles: one rebuild for it, then reuse.
         let target = gpu.target(&wide);
-        unsafe { s.render_into_texture(&target, 2.0, view, Settled) }.unwrap();
+        assert!(draw(&mut s, &target, view, Settled));
+        s.wait_for_scene();
+        assert!(!draw(&mut s, &target, view, Settled));
         assert_eq!(s.scene_builds(), 2, "the settled size rebuilds");
         let rebuilt = gpu.read_rgba(&wide);
         let differing = px
@@ -1155,7 +1266,7 @@ mod tests {
             differing <= 600 * 200 / 100,
             "the rebuilt frame looks like the live one ({differing} pixels differ)"
         );
-        unsafe { s.render_into_texture(&target, 2.0, view, Settled) }.unwrap();
+        assert!(!draw(&mut s, &target, view, Settled));
         assert_eq!(s.scene_builds(), 2);
     }
 
@@ -1187,10 +1298,13 @@ mod tests {
         assert_eq!((cpu_width, gpu_width), (160, 160));
         assert_eq!(pixel(&gpu, 160, 80, 50), FILL, "the square in the centre");
         assert_eq!(pixel(&gpu, 160, 2, 2), PAPER, "paper in the corner");
+        // The canvas anti-aliases with 4× MSAA, whose edge coverage comes in
+        // quarters, the CPU raster analytically: edge pixels differ by up to
+        // an eighth of the colours' difference, a wrong colour by far more.
         let differing = cpu
             .chunks_exact(4)
             .zip(gpu.chunks_exact(4))
-            .filter(|(c, g)| c.iter().zip(g.iter()).any(|(a, b)| a.abs_diff(*b) > 8))
+            .filter(|(c, g)| c.iter().zip(g.iter()).any(|(a, b)| a.abs_diff(*b) > 40))
             .count();
         assert!(
             differing <= 160 * 100 / 50,
@@ -2043,13 +2157,11 @@ mod tests {
             s.set_style_json(&id, &good).unwrap();
             let tex = gpu.texture(W, H);
             let view = s.view_extent();
-            unsafe { s.render_into_texture(&gpu.target(&tex), 1.0, view, FrameKind::Settled) }
-                .unwrap();
+            settled_frame(&mut s, &gpu.target(&tex), 1.0, view);
             assert!(s.last_render_warnings().is_empty());
             let bad = fill_style(serde_json::json!({"sql": "nope("}), None);
             s.set_style_json(&id, &bad).unwrap();
-            unsafe { s.render_into_texture(&gpu.target(&tex), 1.0, view, FrameKind::Settled) }
-                .unwrap();
+            settled_frame(&mut s, &gpu.target(&tex), 1.0, view);
             assert_eq!(s.last_render_warnings().len(), 1);
         }
     }
@@ -2507,8 +2619,7 @@ mod tests {
         if let Some(gpu) = Offscreen::for_test("opacity_and_blend_composite_the_layer") {
             let tex = gpu.texture(W, H);
             let view = s.view_extent();
-            unsafe { s.render_into_texture(&gpu.target(&tex), 1.0, view, FrameKind::Settled) }
-                .unwrap();
+            settled_frame(&mut s, &gpu.target(&tex), 1.0, view);
             let vp = Viewport::fit(view, W, H);
             let [x, y] = vp.to_px(11.0 * 20_037_508.342_789_244 / 180.0, 0.0);
             let [r, g, b, _] = pixel(&gpu.read_rgba(&tex), W, x as u32, y as u32);

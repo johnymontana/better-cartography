@@ -13,11 +13,20 @@
 //! drawn there: labels are collected while the layers are built and placed
 //! together at the end, in a `labels` group above every layer with one
 //! group per layer inside it, which carries the layer's opacity and blend
-//! mode (`crate::labels`). M1 adds bbox pushdown, generalization and raster
-//! layers.
+//! mode (`crate::labels`).
+//!
+//! A layer reads only the features that intersect [`query_rect`], the view
+//! grown by its own size on every side, mapped into the layer's CRS
+//! ([`carto_data::layer_window`]): DuckDB answers that from the table's
+//! R-tree index. On the canvas a layer draws at most [`VERTEX_BUDGET`]
+//! coordinates; exports draw everything. Each
+//! table-backed vector layer is built on its own (a [`Fragment`]) and the
+//! scene assembled from them, so the canvas's render thread can build layers
+//! in parallel and keep them between scenes (`crate::cache`). Generalization
+//! (#11) and raster layers follow.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use carto_core::display_list::{
     DisplayList, FeatureRef, FillRule, Group, Item, Paint, Path, PathItem, Stroke,
@@ -31,7 +40,7 @@ use carto_data::{DataError, Database, TableSource};
 use geo_types::{Coord, Geometry, LineString, Point, Polygon};
 
 use crate::RenderError;
-use crate::labels::{LabelPass, collect_label};
+use crate::labels::{LabelPass, LayerLabels, collect_label};
 
 /// Metres per point (1/72 in): scenes are laid out in points, one per
 /// viewport pixel.
@@ -132,19 +141,92 @@ impl ViewTransform {
     }
 }
 
+/// Most coordinates one layer draws in a canvas scene (`crate::cache`). A
+/// layer whose features in the query window hold more draws those in view
+/// first, then those around it, up to here, with a warning, so that one huge
+/// layer cannot stall the canvas (PLAN §4.7 targets 60 fps with about 2 M
+/// vertices in view). Exports ([`build_scene`]) draw every feature.
+pub const VERTEX_BUDGET: usize = 2_000_000;
+
 /// Build the display list of `project` for `vp`: one style-compiled query per
 /// visible vector layer. Problems that do not stop the build, such as style
 /// SQL that DuckDB rejects, are collected in [`DisplayList::warnings`].
+///
+/// The layers are built one after the other on the calling thread, which is
+/// what exports and the CLI want, and draw every feature they read. The
+/// canvas builds on a render thread with its layers in parallel and kept
+/// between scenes (`crate::cache`); both give the same display list, except
+/// that the canvas stops each layer at [`VERTEX_BUDGET`].
 pub fn build_scene(
     db: &Database,
     project: &Project,
     vp: &Viewport,
 ) -> Result<DisplayList, RenderError> {
+    let mut fragments = HashMap::new();
+    for layer in drawn_vector_layers(project, vp) {
+        fragments.insert(
+            layer.id,
+            build_fragment(db, project, layer, vp, usize::MAX)?,
+        );
+    }
+    Ok(assemble(project, vp, &mut |layer| {
+        fragments.remove(&layer.id)
+    }))
+}
+
+/// One table-backed vector layer drawn for a viewport on its own: what
+/// [`assemble`] puts into a scene for it. Building it needs nothing from any
+/// other layer, so layers can be built in parallel and kept between scenes,
+/// while everything that depends on the rest of the tree (the group's id,
+/// name, opacity and blend mode, the label pass) is left to assembly.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Fragment {
+    /// The items of the layer's group.
+    pub items: Vec<Item>,
+    /// The labels its features ask for, placed by the label pass.
+    pub labels: LayerLabels,
+    pub warnings: Vec<String>,
+}
+
+/// The table-backed vector layers a scene of `project` at `vp` draws: the
+/// visible ones within their scale range, in visible groups within theirs,
+/// in drawing order. Each needs a [`Fragment`].
+pub(crate) fn drawn_vector_layers<'a>(project: &'a Project, vp: &Viewport) -> Vec<&'a Layer> {
+    fn walk<'a>(layers: &'a [Layer], scale: f64, out: &mut Vec<&'a Layer>) {
+        for layer in layers {
+            if !layer.visible || !layer.shows_at_scale(scale) {
+                continue;
+            }
+            match &layer.kind {
+                LayerKind::Group { children } => walk(children, scale, out),
+                LayerKind::Vector {
+                    source: VectorSource::Table { .. },
+                    ..
+                } => out.push(layer),
+                _ => {}
+            }
+        }
+    }
+    let scale = vp.scale_denominator(carto_data::is_geographic(&project.crs.to_auth_string()));
+    let mut out = Vec::new();
+    walk(&project.layers, scale, &mut out);
+    out
+}
+
+/// Put a scene together from its layers' fragments: the layer tree as
+/// groups, each table-backed vector layer's from `fragment` (`None` draws
+/// it empty), then the label pass over every layer's labels.
+pub(crate) fn assemble(
+    project: &Project,
+    vp: &Viewport,
+    fragment: &mut dyn FnMut(&Layer) -> Option<Fragment>,
+) -> DisplayList {
     let mut root = Group::named("map");
     let mut warnings = Vec::new();
     let mut labels = LabelPass::default();
+    let scale = vp.scale_denominator(carto_data::is_geographic(&project.crs.to_auth_string()));
     for layer in &project.layers {
-        if let Some(g) = build_layer(db, project, layer, vp, &mut labels, &mut warnings)? {
+        if let Some(g) = assemble_layer(layer, scale, fragment, &mut labels, &mut warnings) {
             root.push(Item::Group(g));
         }
     }
@@ -152,20 +234,18 @@ pub fn build_scene(
     if let Some(g) = labels.finish(&root, vp, &mut warnings) {
         root.push(Item::Group(g));
     }
-    Ok(DisplayList { root, warnings })
+    DisplayList { root, warnings }
 }
 
-fn build_layer(
-    db: &Database,
-    project: &Project,
+fn assemble_layer(
     layer: &Layer,
-    vp: &Viewport,
+    scale: f64,
+    fragment: &mut dyn FnMut(&Layer) -> Option<Fragment>,
     labels: &mut LabelPass,
     warnings: &mut Vec<String>,
-) -> Result<Option<Group>, RenderError> {
-    let scale = vp.scale_denominator(carto_data::is_geographic(&project.crs.to_auth_string()));
+) -> Option<Group> {
     if !layer.visible || !layer.shows_at_scale(scale) {
-        return Ok(None);
+        return None;
     }
     let mut group = Group {
         id: Some(layer.id.to_string()),
@@ -179,99 +259,360 @@ fn build_layer(
             // Its opacity and blend mode apply to its layers' labels too.
             labels.enter_group(layer);
             for child in children {
-                if let Some(g) = build_layer(db, project, child, vp, labels, warnings)? {
+                if let Some(g) = assemble_layer(child, scale, fragment, labels, warnings) {
                     group.push(Item::Group(g));
                 }
             }
             labels.leave_group();
         }
         LayerKind::Vector {
-            source:
-                VectorSource::Table {
-                    table,
-                    geometry_column,
-                    crs,
-                },
+            source: VectorSource::Table { .. },
             style,
         } => {
-            let source_crs = crs.to_auth_string();
-            let target_crs = project.crs.to_auth_string();
-            let source = TableSource {
-                table,
-                geometry_column,
-                crs: &source_crs,
-            };
-            let params = RenderParams {
-                target_crs: &target_crs,
-                scale_denominator: vp.scale_denominator(carto_data::is_geographic(&target_crs)),
-                view_bbox: vp.extent,
-            };
-            // With symbol levels, level `i` collects the `i`-th symbol layer
-            // of every rule and feature, and the levels go into the layer's
-            // group bottom to top once every rule is drawn.
-            let mut levels: Vec<Group> = Vec::new();
-            let mut skipped = HashSet::new();
-            let label_layer = labels.layer(layer, style.obstacle);
-            // One query per rule in its scale range, in rule order, so later
-            // rules draw on top; none for the others.
-            let in_range = |rule: &&Rule| rule.applies_at(params.scale_denominator);
-            for rule in style.rules.iter().filter(in_range) {
-                let (rows, slots) = query_rule(db, &layer.name, rule, &source, &params, warnings)?;
-                let mut template = SymbolTemplate::new(&rule.symbol, &slots);
-                let mut label = labels.template(label_layer, &rule.symbol, &slots);
-                for row in &rows {
-                    // Features that do not survive projection come back with
-                    // non-finite coordinates; skip them rather than failing
-                    // the whole layer. Geographic layers are clipped to the
-                    // map projection's domain first (#12), so this is for
-                    // projections without a known domain and projected
-                    // layers.
-                    let geom: Option<Geometry<f64>> =
-                        serde_json::from_str::<geojson::Geometry>(&row.geojson)
-                            .ok()
-                            .and_then(|gj| gj.try_into().ok());
-                    let Some(geom) = geom else {
-                        skipped.insert(row.feature_id);
-                        continue;
-                    };
-                    let fref = FeatureRef {
-                        layer: layer.id,
-                        feature_id: row.feature_id,
-                    };
-                    let symbol = template.resolve(&row.values);
-                    if style.symbol_levels {
-                        if levels.len() < symbol.layers.len() {
-                            levels.resize_with(symbol.layers.len(), Group::default);
-                        }
-                        for (level, resolved) in levels.iter_mut().zip(&symbol.layers) {
-                            push_geometry(level, &geom, std::slice::from_ref(resolved), vp, fref);
-                        }
-                    } else {
-                        push_geometry(&mut group, &geom, &symbol.layers, vp, fref);
-                    }
-                    collect_label(labels, &mut label, fref, &geom, &row.values, vp);
-                }
-                template.report(&layer.name, &rule.name, warnings);
-                label.report(&layer.name, &rule.name, warnings);
-            }
-            for (i, mut level) in levels.into_iter().enumerate() {
-                if !level.is_empty() {
-                    level.name = Some(format!("symbol level {}", i + 1));
-                    group.push(Item::Group(level));
-                }
-            }
-            if !skipped.is_empty() {
-                warnings.push(format!(
-                    "layer “{}”: skipped {} unprojectable feature(s)",
-                    layer.name,
-                    skipped.len()
-                ));
+            let index = labels.layer(layer, style.obstacle);
+            if let Some(f) = fragment(layer) {
+                group.items = f.items;
+                labels.add_layer_labels(index, f.labels);
+                warnings.extend(f.warnings);
             }
         }
         // File-backed vectors (M1), rasters (M1) and terrain (M2) are not drawn yet.
         LayerKind::Vector { .. } | LayerKind::Raster { .. } | LayerKind::Terrain { .. } => {}
     }
-    Ok(Some(group))
+    Some(group)
+}
+
+/// The rectangle around `view` whose features a layer reads: the view grown
+/// by its own width and height on every side, so that a scene can be moved
+/// that far (a live pan, or zooming out up to 3×) before it shows blank
+/// edges.
+pub fn query_rect(view: &Bbox) -> Bbox {
+    let (w, h) = (view.width(), view.height());
+    Bbox::new(
+        view.min_x - w,
+        view.min_y - h,
+        view.max_x + w,
+        view.max_y + h,
+    )
+}
+
+/// Build one table-backed vector layer for `vp`; see [`Fragment`]. The
+/// query reads the [layer window](carto_data::layer_window) of
+/// [`query_rect`], through the table's R-tree index.
+///
+/// A layer whose features hold more than `budget` coordinates (the canvas
+/// passes [`VERTEX_BUDGET`], exports `usize::MAX`) draws those that meet the
+/// view first, in drawing order, until the next would take it over the
+/// budget; if they all fit, then the rest of the window (what a live pan
+/// uncovers before the next scene) the same way. What it draws stays in
+/// drawing order, and a warning says how many features it left out in view
+/// and around it.
+pub(crate) fn build_fragment(
+    db: &Database,
+    project: &Project,
+    layer: &Layer,
+    vp: &Viewport,
+    budget: usize,
+) -> Result<Fragment, RenderError> {
+    let LayerKind::Vector {
+        source:
+            VectorSource::Table {
+                table,
+                geometry_column,
+                crs,
+            },
+        style,
+    } = &layer.kind
+    else {
+        return Ok(Fragment::default());
+    };
+    let mut group = Group::default();
+    let mut warnings = Vec::new();
+    let source_crs = crs.to_auth_string();
+    let target_crs = project.crs.to_auth_string();
+    let source = TableSource {
+        table,
+        geometry_column,
+        crs: &source_crs,
+    };
+    let params = RenderParams {
+        target_crs: &target_crs,
+        scale_denominator: vp.scale_denominator(carto_data::is_geographic(&target_crs)),
+        view_bbox: vp.extent,
+        window: carto_data::layer_window(query_rect(&vp.extent), &source_crs, &target_crs),
+    };
+    // One query per rule in its scale range, in rule order, so later rules
+    // draw on top; none for the others. Every rule's features are read
+    // before any is drawn, so that the vertex budget goes to those in view
+    // first.
+    let mut skipped = HashSet::new();
+    let mut rules = Vec::new();
+    let in_range = |rule: &&Rule| rule.applies_at(params.scale_denominator);
+    for rule in style.rules.iter().filter(in_range) {
+        let (rows, slots) = query_rule(db, &layer.name, rule, &source, &params, &mut warnings)?;
+        let features = rows
+            .into_iter()
+            .filter_map(|row| {
+                // Features that do not survive projection come back with
+                // non-finite coordinates; skip them rather than failing
+                // the whole layer. Geographic layers are clipped to the
+                // map projection's domain first (#12), so this is for
+                // projections without a known domain and projected
+                // layers.
+                let geom: Option<Geometry<f64>> =
+                    serde_json::from_str::<geojson::Geometry>(&row.geojson)
+                        .ok()
+                        .and_then(|gj| gj.try_into().ok());
+                let Some(geom) = geom else {
+                    skipped.insert(row.feature_id);
+                    return None;
+                };
+                Some(ReadFeature {
+                    id: row.feature_id,
+                    values: row.values,
+                    vertices: vertex_count(&geom),
+                    geom,
+                    drawn: true,
+                })
+            })
+            .collect();
+        rules.push(RuleFeatures {
+            rule,
+            slots,
+            features,
+        });
+    }
+    let over_budget = apply_vertex_budget(&mut rules, budget, &vp.extent);
+
+    // With symbol levels, level `i` collects the `i`-th symbol layer
+    // of every rule and feature, and the levels go into the layer's
+    // group bottom to top once every rule is drawn.
+    let mut levels: Vec<Group> = Vec::new();
+    // The layer's labels, on their own: assembly adds them to the scene's
+    // label pass.
+    let mut labels = LabelPass::default();
+    let label_layer = labels.layer(layer, style.obstacle);
+    for RuleFeatures {
+        rule,
+        slots,
+        features,
+    } in &rules
+    {
+        let mut template = SymbolTemplate::new(&rule.symbol, slots);
+        let mut label = labels.template(label_layer, &rule.symbol, slots);
+        for feature in features.iter().filter(|f| f.drawn) {
+            let fref = FeatureRef {
+                layer: layer.id,
+                feature_id: feature.id,
+            };
+            let symbol = template.resolve(&feature.values);
+            if style.symbol_levels {
+                if levels.len() < symbol.layers.len() {
+                    levels.resize_with(symbol.layers.len(), Group::default);
+                }
+                for (level, resolved) in levels.iter_mut().zip(&symbol.layers) {
+                    push_geometry(
+                        level,
+                        &feature.geom,
+                        std::slice::from_ref(resolved),
+                        vp,
+                        fref,
+                    );
+                }
+            } else {
+                push_geometry(&mut group, &feature.geom, &symbol.layers, vp, fref);
+            }
+            collect_label(
+                &mut labels,
+                &mut label,
+                fref,
+                &feature.geom,
+                &feature.values,
+                vp,
+            );
+        }
+        template.report(&layer.name, &rule.name, &mut warnings);
+        label.report(&layer.name, &rule.name, &mut warnings);
+    }
+    for (i, mut level) in levels.into_iter().enumerate() {
+        if !level.is_empty() {
+            level.name = Some(format!("symbol level {}", i + 1));
+            group.push(Item::Group(level));
+        }
+    }
+    if !skipped.is_empty() {
+        warnings.push(format!(
+            "layer “{}”: skipped {} unprojectable feature(s)",
+            layer.name,
+            skipped.len()
+        ));
+    }
+    if let Some(over) = over_budget {
+        warnings.push(over.warning(&layer.name, budget));
+    }
+    Ok(Fragment {
+        items: group.items,
+        labels: labels.into_layer_labels(),
+        warnings,
+    })
+}
+
+/// A feature one rule's query read, ready to draw.
+struct ReadFeature {
+    id: i64,
+    values: Vec<Option<SlotValue>>,
+    geom: Geometry<f64>,
+    vertices: usize,
+    /// Cleared for a feature the vertex budget leaves out.
+    drawn: bool,
+}
+
+/// What one rule of a layer draws, in drawing order.
+struct RuleFeatures<'a> {
+    rule: &'a Rule,
+    slots: Vec<Slot>,
+    features: Vec<ReadFeature>,
+}
+
+/// What a layer over its vertex budget drew, and left out.
+#[derive(Debug, PartialEq)]
+struct OverBudget {
+    /// Coordinates drawn.
+    vertices: usize,
+    /// Features left out (each counted once, whatever rules draw it) that
+    /// meet the view, and that lie around it.
+    in_view: usize,
+    around: usize,
+}
+
+impl OverBudget {
+    fn warning(&self, layer: &str, budget: usize) -> String {
+        let OverBudget {
+            vertices,
+            in_view,
+            around,
+        } = self;
+        let drew = format!(
+            "layer “{layer}”: drew {vertices} vertices, the most a layer draws on the canvas is \
+             {budget}"
+        );
+        if *in_view > 0 {
+            format!(
+                "{drew}, and left out {in_view} feature(s) in view and {around} around it; zoom \
+                 in to see them (exports draw them all)"
+            )
+        } else {
+            format!("{drew}, and left out {around} feature(s) just outside the view")
+        }
+    }
+}
+
+/// Clear [`ReadFeature::drawn`] of the features beyond `budget` coordinates:
+/// those that meet `view` come first, in drawing order, until the next would
+/// take the layer over the budget; then, if they all fit, the others the
+/// same way. `None` when every feature fits.
+fn apply_vertex_budget(
+    rules: &mut [RuleFeatures],
+    budget: usize,
+    view: &Bbox,
+) -> Option<OverBudget> {
+    let total: usize = rules
+        .iter()
+        .flat_map(|r| &r.features)
+        .map(|f| f.vertices)
+        .sum();
+    if total <= budget {
+        return None;
+    }
+    let inside: Vec<Vec<bool>> = rules
+        .iter()
+        .map(|r| r.features.iter().map(|f| meets(&f.geom, view)).collect())
+        .collect();
+    let mut vertices = 0usize;
+    let mut full = false;
+    for in_view in [true, false] {
+        for (rule, inside) in rules.iter_mut().zip(&inside) {
+            for (feature, &meets_view) in rule.features.iter_mut().zip(inside) {
+                if meets_view != in_view {
+                    continue;
+                }
+                if full || vertices + feature.vertices > budget {
+                    full = true;
+                    feature.drawn = false;
+                } else {
+                    vertices += feature.vertices;
+                }
+            }
+        }
+    }
+    let mut left_out = [HashSet::new(), HashSet::new()];
+    for (rule, inside) in rules.iter().zip(&inside) {
+        for (feature, &meets_view) in rule.features.iter().zip(inside) {
+            if !feature.drawn {
+                left_out[usize::from(!meets_view)].insert(feature.id);
+            }
+        }
+    }
+    Some(OverBudget {
+        vertices,
+        in_view: left_out[0].len(),
+        around: left_out[1].len(),
+    })
+}
+
+/// Whether the bounding box of `geom` meets `view`.
+fn meets(geom: &Geometry<f64>, view: &Bbox) -> bool {
+    let (mut min, mut max) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    each_coord(geom, &mut |c| {
+        min = [min[0].min(c.x), min[1].min(c.y)];
+        max = [max[0].max(c.x), max[1].max(c.y)];
+    });
+    min[0] <= view.max_x && max[0] >= view.min_x && min[1] <= view.max_y && max[1] >= view.min_y
+}
+
+/// Call `f` with every coordinate that bounds `geom`: all but those of
+/// polygon holes.
+fn each_coord(geom: &Geometry<f64>, f: &mut dyn FnMut(Coord<f64>)) {
+    match geom {
+        Geometry::Point(p) => f(p.0),
+        Geometry::MultiPoint(mp) => mp.0.iter().for_each(|p| f(p.0)),
+        Geometry::Line(l) => {
+            f(l.start);
+            f(l.end);
+        }
+        Geometry::LineString(l) => l.0.iter().for_each(|c| f(*c)),
+        Geometry::MultiLineString(ml) => ml.0.iter().flat_map(|l| &l.0).for_each(|c| f(*c)),
+        Geometry::Polygon(p) => p.exterior().0.iter().for_each(|c| f(*c)),
+        Geometry::MultiPolygon(mp) => {
+            mp.0.iter()
+                .flat_map(|p| &p.exterior().0)
+                .for_each(|c| f(*c))
+        }
+        Geometry::Rect(r) => {
+            f(r.min());
+            f(r.max());
+        }
+        Geometry::Triangle(t) => t.to_array().into_iter().for_each(f),
+        Geometry::GeometryCollection(gc) => gc.0.iter().for_each(|g| each_coord(g, f)),
+    }
+}
+
+/// How many coordinates `geom` has: what a feature costs to draw.
+fn vertex_count(geom: &Geometry<f64>) -> usize {
+    let rings = |p: &Polygon<f64>| {
+        p.exterior().0.len() + p.interiors().iter().map(|r| r.0.len()).sum::<usize>()
+    };
+    match geom {
+        Geometry::Point(_) => 1,
+        Geometry::MultiPoint(mp) => mp.0.len(),
+        Geometry::Line(_) => 2,
+        Geometry::LineString(l) => l.0.len(),
+        Geometry::MultiLineString(ml) => ml.0.iter().map(|l| l.0.len()).sum(),
+        Geometry::Polygon(p) => rings(p),
+        Geometry::MultiPolygon(mp) => mp.0.iter().map(rings).sum(),
+        Geometry::Rect(_) | Geometry::Triangle(_) => 4,
+        Geometry::GeometryCollection(gc) => gc.0.iter().map(vertex_count).sum(),
+    }
 }
 
 /// Run `rule`'s compiled query: the features to draw and the slots their
@@ -1109,6 +1450,159 @@ mod tests {
             groups[1].items.is_empty(),
             "the child out of range is left out"
         );
+    }
+
+    fn test_db() -> Option<Database> {
+        match Database::open_in_memory() {
+            Ok(db) => Some(db),
+            Err(e) => {
+                eprintln!("skipped: spatial extension unavailable ({e})");
+                None
+            }
+        }
+    }
+
+    fn table_layer(table: &str, style: carto_core::VectorStyle) -> Layer {
+        Layer::vector(
+            table,
+            VectorSource::Table {
+                table: table.into(),
+                geometry_column: "geom".into(),
+                crs: carto_core::Crs::WGS84,
+            },
+            style,
+        )
+    }
+
+    /// The feature ids of a layer's items, in drawing order.
+    fn drawn_ids(items: &[Item]) -> Vec<i64> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Path(p) => p.feature.map(|f| f.feature_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A layer reads what lies within one view size around the view. Over
+    /// its vertex budget it draws the features in view first, then those
+    /// around it, each until the next would take it over the budget, in
+    /// drawing order, and warns with the features it left out of every rule.
+    #[test]
+    fn layers_read_around_the_view_and_spend_their_vertex_budget_on_it_first() {
+        let Some(db) = test_db() else {
+            return;
+        };
+        // 5-coordinate squares in table order: A just outside the view,
+        // within one view of it; B and C in view; D far beyond it.
+        let squares = r#"{"type":"FeatureCollection","features":[
+          {"type":"Feature","properties":{"name":"A"},"geometry":{"type":"Polygon","coordinates":[[[41,20],[51,20],[51,30],[41,30],[41,20]]]}},
+          {"type":"Feature","properties":{"name":"B"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}},
+          {"type":"Feature","properties":{"name":"C"},"geometry":{"type":"Polygon","coordinates":[[[20,20],[30,20],[30,30],[20,30],[20,20]]]}},
+          {"type":"Feature","properties":{"name":"D"},"geometry":{"type":"Polygon","coordinates":[[[150,0],[160,0],[160,10],[150,10],[150,0]]]}}
+        ]}"#;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("squares.geojson");
+        std::fs::write(&path, squares).unwrap();
+        db.import_vector(&path, "squares").unwrap();
+        // C is drawn by a second rule.
+        let mut style = carto_core::VectorStyle::default_polygon();
+        let mut second = style.rules[0].clone();
+        style.rules[0].filter = Some("name <> 'C'".into());
+        second.name = "second".into();
+        second.filter = Some("name = 'C'".into());
+        style.rules.push(second);
+        let mut project = Project::new("budget");
+        project.crs = carto_core::Crs::WGS84;
+        project.layers.push(table_layer("squares", style));
+        let vp = Viewport::fit(Bbox::new(0.0, 0.0, 40.0, 40.0), 400, 400);
+        let layer = &project.layers[0];
+        let fragment = |budget| build_fragment(&db, &project, layer, &vp, budget).unwrap();
+        let (a, b, c) = (0, 1, 2);
+
+        // The first rule's A and B, then the second rule's C; D is not read.
+        let all = fragment(usize::MAX);
+        assert_eq!(drawn_ids(&all.items), [a, b, c]);
+        assert!(all.warnings.is_empty(), "{:?}", all.warnings);
+        let fifteen = fragment(15);
+        assert_eq!(drawn_ids(&fifteen.items), [a, b, c]);
+        assert!(fifteen.warnings.is_empty());
+
+        // B and C in view fit; A around it does not.
+        let ten = fragment(10);
+        assert_eq!(drawn_ids(&ten.items), [b, c]);
+        assert_eq!(
+            ten.warnings,
+            [
+                "layer “squares”: drew 10 vertices, the most a layer draws on the canvas is 10, \
+                 and left out 1 feature(s) just outside the view"
+            ]
+        );
+        // Only B fits: C, of the second rule, and A are left out, although
+        // A comes first in the table.
+        let nine = fragment(9);
+        assert_eq!(drawn_ids(&nine.items), [b]);
+        assert_eq!(
+            nine.warnings,
+            [
+                "layer “squares”: drew 5 vertices, the most a layer draws on the canvas is 9, and \
+                 left out 1 feature(s) in view and 1 around it; zoom in to see them (exports \
+                 draw them all)"
+            ]
+        );
+    }
+
+    /// The vertex budget is the canvas's: exports draw every feature.
+    #[test]
+    fn exports_draw_layers_beyond_the_vertex_budget() {
+        let Some(db) = test_db() else {
+            return;
+        };
+        // One line one coordinate over the budget.
+        db.execute_batch(&format!(
+            "CREATE TABLE line AS SELECT ST_MakeLine(list(ST_Point(i / 1e5, i % 2 / 1e3) \
+             ORDER BY i)) AS geom FROM range({}) r(i)",
+            VERTEX_BUDGET + 1
+        ))
+        .unwrap();
+        let mut project = Project::new("dense");
+        project.crs = carto_core::Crs::WGS84;
+        project
+            .layers
+            .push(table_layer("line", carto_core::VectorStyle::default_line()));
+        let vp = Viewport::fit(Bbox::new(-1.0, -1.0, 21.0, 1.0), 400, 200);
+
+        let export = build_scene(&db, &project, &vp).unwrap();
+        assert!(export.warnings.is_empty(), "{:?}", export.warnings);
+        assert_eq!(export.root.leaf_count(), 1);
+        let canvas = build_fragment(&db, &project, &project.layers[0], &vp, VERTEX_BUDGET).unwrap();
+        assert!(canvas.items.is_empty());
+        assert_eq!(
+            canvas.warnings,
+            [format!(
+                "layer “line”: drew 0 vertices, the most a layer draws on the canvas is \
+                 {VERTEX_BUDGET}, and left out 1 feature(s) in view and 0 around it; zoom in to \
+                 see them (exports draw them all)"
+            )]
+        );
+    }
+
+    #[test]
+    fn vertex_counts() {
+        let square = Polygon::new(
+            LineString::from(vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0)]),
+            vec![LineString::from(vec![(0.2, 0.2), (0.4, 0.2), (0.2, 0.2)])],
+        );
+        assert_eq!(vertex_count(&Geometry::Polygon(square.clone())), 7);
+        let gc = Geometry::GeometryCollection(
+            vec![
+                Geometry::Point(Point::new(0.0, 0.0)),
+                Geometry::MultiPolygon(vec![square.clone(), square].into()),
+            ]
+            .into(),
+        );
+        assert_eq!(vertex_count(&gc), 15);
     }
 
     #[test]

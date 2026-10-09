@@ -1,0 +1,260 @@
+//! Query windows: the part of a layer's table a render reads (#10).
+//!
+//! A style query only needs the features that can reach into the view. The
+//! scene builder passes a rectangle around the view, in the map CRS, to
+//! [`layer_window`], which maps it into the layer's CRS; `compile` then adds
+//! `ST_Intersects(geom, ST_MakeEnvelope(…))` with that rectangle as literals,
+//! so DuckDB answers it from the R-tree index every import builds instead of
+//! scanning the table.
+//!
+//! The mapping follows the `view_bbox` render parameter
+//! (`style_query::view_bbox_sql`), but runs in Rust with GDAL's PROJ: the
+//! index scan needs a constant rectangle, not one DuckDB computes inside the
+//! query. A 17 × 17 grid over the rectangle is mapped into the layer's CRS and
+//! back, and every sample must land where it started; outside a projection's
+//! valid area PROJ returns plausible but wrong coordinates rather than an
+//! error, and a rectangle that reaches there reads the whole table (`None`).
+//! The samples' bounding box is padded by 1/32 of its size for the
+//! curvature between samples; for a geographic layer it is clamped to the
+//! world, and reaches a pole and every longitude when that pole is in the
+//! rectangle. GDAL's PROJ and the one inside DuckDB may differ in the last
+//! digits; callers pad the rectangle by far more than that.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use carto_core::Bbox;
+use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
+
+use crate::db::is_geographic;
+use crate::vector::spatial_ref_without_io;
+
+/// Grid segments per side, as for `view_bbox`.
+const GRID: usize = 16;
+
+/// The rectangle `rect` (in `target_crs`, the map CRS) covers in
+/// `source_crs`, the layer's CRS, or `None` when it reaches beyond the map
+/// projection's valid area (or either CRS cannot be used), in which case the
+/// whole table is read. See the [module docs](self).
+pub fn layer_window(rect: Bbox, source_crs: &str, target_crs: &str) -> Option<Bbox> {
+    let finite = [rect.min_x, rect.min_y, rect.max_x, rect.max_y]
+        .iter()
+        .all(|v| v.is_finite());
+    if !finite || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return None;
+    }
+    if source_crs == target_crs {
+        return Some(rect);
+    }
+    with_transforms(source_crs, target_crs, |to_source, to_target| {
+        map_rect(rect, to_source, to_target, is_geographic(source_crs))
+    })
+    .flatten()
+}
+
+fn map_rect(
+    rect: Bbox,
+    to_source: &CoordTransform,
+    to_target: &CoordTransform,
+    geographic: bool,
+) -> Option<Bbox> {
+    let n = GRID + 1;
+    let (dx, dy) = (rect.width() / GRID as f64, rect.height() / GRID as f64);
+    let mut mx = Vec::with_capacity(n * n);
+    let mut my = Vec::with_capacity(n * n);
+    for i in 0..n {
+        for j in 0..n {
+            mx.push(rect.min_x + i as f64 * dx);
+            my.push(rect.min_y + j as f64 * dy);
+        }
+    }
+    let (mut sx, mut sy) = (mx.clone(), my.clone());
+    transform(to_source, &mut sx, &mut sy)?;
+    let (mut bx, mut by) = (sx.clone(), sy.clone());
+    transform(to_target, &mut bx, &mut by)?;
+    // How far a sample may move on the way back, in map units: the error of
+    // iterative inverses (Equal Earth, Robinson), not a different place.
+    let tolerance = rect.width().max(rect.height()) * 1e-3;
+    for k in 0..mx.len() {
+        let ok = sx[k].is_finite()
+            && sy[k].is_finite()
+            && (bx[k] - mx[k]).abs() <= tolerance
+            && (by[k] - my[k]).abs() <= tolerance;
+        if !ok {
+            return None;
+        }
+    }
+    let fold = |v: &[f64]| {
+        v.iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+                (lo.min(*x), hi.max(*x))
+            })
+    };
+    let (mut x0, mut x1) = fold(&sx);
+    let (mut y0, mut y1) = fold(&sy);
+    let (pad_x, pad_y) = ((x1 - x0) / 32.0, (y1 - y0) / 32.0);
+    (x0, x1, y0, y1) = (x0 - pad_x, x1 + pad_x, y0 - pad_y, y1 + pad_y);
+    if geographic {
+        (x0, x1) = (x0.max(-180.0), x1.min(180.0));
+        (y0, y1) = (y0.max(-90.0), y1.min(90.0));
+        // A pole in the rectangle: every longitude, up to the pole. Mapping
+        // it fails where the projection cannot show it (Mercator).
+        for lat in [90.0, -90.0] {
+            let (mut px, mut py) = ([0.0], [lat]);
+            let shows_pole = transform(to_target, &mut px, &mut py).is_some()
+                && px[0] >= rect.min_x
+                && px[0] <= rect.max_x
+                && py[0] >= rect.min_y
+                && py[0] <= rect.max_y;
+            if shows_pole {
+                (x0, x1) = (-180.0, 180.0);
+                (y0, y1) = (y0.min(lat), y1.max(lat));
+            }
+        }
+    }
+    Some(Bbox::new(x0, y0, x1, y1))
+}
+
+/// Transform in place; `None` when any point fails. GDAL's error handler is
+/// silenced for the call: a point outside a projection's valid area is an
+/// expected answer here, not something to print.
+fn transform(t: &CoordTransform, x: &mut [f64], y: &mut [f64]) -> Option<()> {
+    // SAFETY: CPLQuietErrorHandler is a valid handler, and the push is
+    // popped on this thread right after the call (handlers are per thread).
+    unsafe { gdal_sys::CPLPushErrorHandler(Some(gdal_sys::CPLQuietErrorHandler)) };
+    let result = t.transform_coords(x, y, &mut []);
+    unsafe { gdal_sys::CPLPopErrorHandler() };
+    result.ok()?;
+    (x.iter().chain(y.iter()).all(|v| v.is_finite())).then_some(())
+}
+
+/// Transforms per (source, target) pair: `None` when either CRS cannot be
+/// used. Building one reads PROJ's database, so they are kept, per thread
+/// (GDAL transformation objects are not shared between threads).
+type Transforms = Option<(CoordTransform, CoordTransform)>;
+
+thread_local! {
+    static TRANSFORMS: RefCell<HashMap<(String, String), Transforms>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Most transform pairs kept per thread; a map has a CRS and its layers a
+/// handful more.
+const MAX_TRANSFORMS: usize = 32;
+
+fn with_transforms<T>(
+    source_crs: &str,
+    target_crs: &str,
+    f: impl FnOnce(&CoordTransform, &CoordTransform) -> T,
+) -> Option<T> {
+    TRANSFORMS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let key = (source_crs.to_string(), target_crs.to_string());
+        if !cache.contains_key(&key) {
+            if cache.len() >= MAX_TRANSFORMS {
+                cache.clear();
+            }
+            let pair = (|| {
+                let source = srs(source_crs)?;
+                let target = srs(target_crs)?;
+                Some((
+                    CoordTransform::new(&target, &source).ok()?,
+                    CoordTransform::new(&source, &target).ok()?,
+                ))
+            })();
+            cache.insert(key.clone(), pair);
+        }
+        let (to_source, to_target) = cache.get(&key)?.as_ref()?;
+        Some(f(to_source, to_target))
+    })
+}
+
+/// A CRS with x as easting or longitude, whatever its authority says.
+fn srs(definition: &str) -> Option<SpatialRef> {
+    // SAFETY: as in `transform`; an unknown CRS is an answer, not a message.
+    unsafe { gdal_sys::CPLPushErrorHandler(Some(gdal_sys::CPLQuietErrorHandler)) };
+    let srs = spatial_ref_without_io(definition);
+    unsafe { gdal_sys::CPLPopErrorHandler() };
+    let mut srs = srs?;
+    srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    Some(srs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Web Mercator coordinates of a longitude and latitude.
+    fn mercator(lon: f64, lat: f64) -> [f64; 2] {
+        const R: f64 = 6_378_137.0;
+        let y = (std::f64::consts::FRAC_PI_4 + lat.to_radians() / 2.0)
+            .tan()
+            .ln();
+        [lon.to_radians() * R, y * R]
+    }
+
+    fn close(a: Bbox, b: [f64; 4], tolerance: f64) -> bool {
+        [a.min_x, a.min_y, a.max_x, a.max_y]
+            .iter()
+            .zip(b)
+            .all(|(x, y)| (x - y).abs() <= tolerance)
+    }
+
+    #[test]
+    fn one_crs_is_the_rectangle_itself() {
+        let r = Bbox::new(1.0, 2.0, 3.0, 4.0);
+        assert_eq!(layer_window(r, "EPSG:3857", "EPSG:3857"), Some(r));
+        assert_eq!(
+            layer_window(Bbox::new(0.0, 0.0, f64::NAN, 1.0), "EPSG:3857", "EPSG:3857"),
+            None
+        );
+        assert_eq!(
+            layer_window(Bbox::new(0.0, 0.0, 0.0, 1.0), "EPSG:3857", "EPSG:3857"),
+            None,
+            "an empty rectangle"
+        );
+    }
+
+    /// 0..30 E, 0..30 N in Web Mercator is that rectangle in degrees, padded
+    /// by 1/32 for the curvature between samples.
+    #[test]
+    fn a_view_maps_into_the_layers_crs() {
+        let [x0, y0] = mercator(0.0, 0.0);
+        let [x1, y1] = mercator(30.0, 30.0);
+        let w = layer_window(Bbox::new(x0, y0, x1, y1), "EPSG:4326", "EPSG:3857").unwrap();
+        let pad = 30.0 / 32.0;
+        assert!(
+            close(w, [-pad, -pad, 30.0 + pad, 30.0 + pad], 1e-6),
+            "{w:?}"
+        );
+    }
+
+    /// The whole world in Equal Earth reaches beyond the projection's edge:
+    /// read everything. Europe does not.
+    #[test]
+    fn beyond_the_projection_edge_reads_everything() {
+        let world = Bbox::new(-2e7, -1e7, 2e7, 1e7);
+        assert_eq!(layer_window(world, "EPSG:4326", "EPSG:8857"), None);
+        let europe = Bbox::new(-1e6, 4e6, 3e6, 7e6);
+        let w = layer_window(europe, "EPSG:4326", "EPSG:8857").unwrap();
+        assert!(w.min_x > -30.0 && w.max_x < 50.0, "{w:?}");
+        assert!(w.min_y > 30.0 && w.max_y < 80.0, "{w:?}");
+    }
+
+    /// A polar stereographic view around the north pole covers every
+    /// longitude up to 90° N, though no sample lands on the pole.
+    #[test]
+    fn a_pole_in_view_takes_every_longitude() {
+        let polar = Bbox::new(-2.9e6, -3.1e6, 3.3e6, 2.7e6);
+        let w = layer_window(polar, "EPSG:4326", "EPSG:3413").unwrap();
+        assert_eq!((w.min_x, w.max_x, w.max_y), (-180.0, 180.0, 90.0), "{w:?}");
+        assert!(w.min_y > 40.0 && w.min_y < 60.0, "{w:?}");
+    }
+
+    #[test]
+    fn unusable_crss_read_everything() {
+        let r = Bbox::new(0.0, 0.0, 1.0, 1.0);
+        assert_eq!(layer_window(r, "EPSG:4326", "not a crs"), None);
+        assert_eq!(layer_window(r, "EPSG:999999", "EPSG:3857"), None);
+    }
+}

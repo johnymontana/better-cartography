@@ -1,13 +1,16 @@
 # Common tasks. Tabs are required by make.
 ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
-.PHONY: help engine test bench-labels bench-labels-baseline cli fixtures bindings app run deps-static duckdb clean
+.PHONY: help engine test bench-labels bench-labels-baseline bench-scene bench-scene-baseline bench-scene-ab cli fixtures bindings app run deps-static duckdb clean
 
 help:
 	@echo "engine      build the Rust workspace"
 	@echo "test        run engine tests"
 	@echo "bench-labels           compare label placement timings with the saved baseline"
 	@echo "bench-labels-baseline  save label placement timings as the baseline"
+	@echo "bench-scene            compare scene and canvas frame timings with the saved baseline"
+	@echo "bench-scene-baseline   save scene and canvas frame timings as the baseline"
+	@echo "bench-scene-ab         benchmark BASE (default origin/main), then HEAD, and compare"
 	@echo "fixtures    download Natural Earth test data"
 	@echo "bindings    build the engine XCFramework + Swift bindings"
 	@echo "app         generate and build the Xcode project"
@@ -33,6 +36,23 @@ bench-labels:
 
 bench-labels-baseline:
 	cd $(ROOT)engine && cargo bench -p carto-labels --bench place -- --save-baseline $(BASELINE)
+
+# Scene build and canvas frame benchmarks (#10), in the dev profile (optimized dependencies,
+# as the app's debug engine): the same gate on one machine, `make bench-scene-baseline` then
+# `make bench-scene` (TOLERANCE in engine/crates/carto-render/benches/scene.rs), or
+# `make bench-scene-ab BASE=<commit>`, which benchmarks BASE and then HEAD right after it
+# (scripts/bench-scene-ab.sh; a clean tree) and is what CI runs on pull requests. Needs
+# `make fixtures` for the Natural Earth benchmarks.
+BASE ?= origin/main
+
+bench-scene:
+	cd $(ROOT)engine && cargo bench --workspace --bench scene --profile dev -- --baseline $(BASELINE)
+
+bench-scene-baseline:
+	cd $(ROOT)engine && cargo bench --workspace --bench scene --profile dev -- --save-baseline $(BASELINE)
+
+bench-scene-ab:
+	$(ROOT)scripts/bench-scene-ab.sh $(BASE)
 
 fixtures:
 	$(ROOT)testdata/fetch.sh

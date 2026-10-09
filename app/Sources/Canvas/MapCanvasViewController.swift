@@ -7,7 +7,9 @@ import MetalKit
 /// Gestures move `extent` and ask for a frame; the engine draws the moving
 /// extent from its cached scene (live frames). When the view decides the
 /// gesture is over, the extent is committed to the project as one undo step
-/// and the next frame rebuilds the scene for it (a settled frame).
+/// and the next frame (a settled one) asks the engine's render thread for a
+/// scene built for it, drawing the cached one meanwhile; the renderer redraws
+/// when the new scene is ready.
 final class MapCanvasViewController: NSViewController {
     private let document: MapDocument
     private let renderer: MapCanvasRenderer
@@ -49,6 +51,7 @@ final class MapCanvasViewController: NSViewController {
     override func loadView() {
         let v = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), device: CanvasGPU.device)
         v.delegate = renderer
+        renderer.redrawWhenScenesAreReady(in: v)
         v.onPan = { [weak self] dx, dy in self?.pan(dx: dx, dy: dy) }
         v.onMagnify = { [weak self] delta, point in self?.magnify(by: delta, at: point) }
         v.onGestureEnd = { [weak self] in self?.commitExtent() }
@@ -153,7 +156,7 @@ final class MapCanvasViewController: NSViewController {
     }
 
     /// Push the on-screen extent into the project as one undo step; the next
-    /// frame rebuilds the scene for it.
+    /// frame asks for the scene of it, which the render thread builds.
     private func commitExtent(actionName: String = "Change View") {
         gestureActive = false
         if extent != committedExtent {

@@ -52,6 +52,15 @@ debug = false
 # produces proc-macro dylibs dyld rejects ("mis-aligned LINKEDIT string pool").
 strip = "none"
 
+[profile.dev.package.carto-render]
+# Scene building converts every feature on each canvas rebuild and its output is drawn every
+# frame (#10). Debug info stays.
+opt-level = 2
+
+[profile.dev.package.carto-data]
+# Reads every row of the style queries.
+opt-level = 2
+
 [profile.dev.package.carto-labels]
 # Label placement runs on every settled canvas rebuild, and its R-tree and polylabel code
 # is generic, so it compiles in this crate. Unoptimized, the label pass of the Natural Earth
