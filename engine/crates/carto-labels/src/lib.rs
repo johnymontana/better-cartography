@@ -34,7 +34,7 @@ pub use candidates::{
     LineOptions, PointOptions, PolygonOptions, Position, line_candidates, point_candidates, pole,
     polygon_candidates,
 };
-pub use geom::{clip_polyline, clip_ring};
+pub use geom::{clip_polyline, clip_ring, ring_area};
 pub use obstacles::{Obstacle, fill_obstacles, stroke_obstacles};
 
 use geom::{Box2, overlaps};

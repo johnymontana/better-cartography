@@ -412,13 +412,14 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - Markers (#206): `diamond`, `cross`, `x`, `star` and `bar` shapes beside `circle`, `square`
   and `triangle`, each inscribed in the circle of its size (`carto-render::markers`);
   `rotation` in degrees clockwise, a constant or SQL (`{"sql": "BEARING"}`, the
-  `Property::MarkerRotation` column); and `placement`: `point` (points; a line's midpoint, a
-  polygon's pole of inaccessibility), `vertices`, or `interval` (`spacing`, `align`,
-  `offset`) along lines and polygon rings, which draws a railway's ticks. Markers on lines and
-  polygons follow symbol levels and carry their feature. carto-ffi's `SymbolLayerSpec.marker`
+  `Property::MarkerRotation` column); and `placement`: `point` (points; a line's midpoint, the
+  pole of inaccessibility of the polygon clipped to the view, as labels), `vertices`, or
+  `interval` (`spacing`, `align`, `offset`) along lines and polygon rings, which draws a
+  railway's ticks. Markers on lines and polygons follow symbol levels and carry their
+  feature. carto-ffi's `SymbolLayerSpec.marker`
   gains `rotation` and `placement` (`MarkerPlacementSpec`) and `MarkerShapeSpec` the new
   shapes; the app's marker inspector offers every shape and keeps rotation and placement.
-  `carto_labels::pole` is public. Golden scene `markers-3857`.
+  `carto_labels::pole` and `ring_area` are public. Golden scene `markers-3857`.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

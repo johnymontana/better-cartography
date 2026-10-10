@@ -1333,7 +1333,7 @@ fn push_polygons(
             })
             .collect();
         let anchors = match marker.placement {
-            MarkerPlacement::Point => largest_part_pole(&parts).into_iter().collect(),
+            MarkerPlacement::Point => largest_part_pole(&parts, vp).into_iter().collect(),
             _ => line_anchors(parts.iter().flatten(), marker, vp),
         };
         push_markers(group, marker, &anchors, fref);
@@ -1454,25 +1454,39 @@ fn line_anchors<'a>(
 }
 
 /// The pole of inaccessibility of the largest of `parts` (each its exterior
-/// ring, then its holes), where a polygon's point-placed marker goes.
-fn largest_part_pole(parts: &[Vec<Vec<[f32; 2]>>]) -> Option<Anchor> {
-    fn area(ring: &[[f32; 2]]) -> f32 {
-        let twice: f32 = ring
-            .windows(2)
-            .map(|s| s[0][0] * s[1][1] - s[1][0] * s[0][1])
-            .sum();
-        (twice / 2.0).abs()
-    }
-    let part_area = |rings: &Vec<Vec<[f32; 2]>>| {
-        let mut rings = rings.iter().map(|r| area(r));
+/// ring, then its holes) within the view, where a polygon's point-placed
+/// marker goes, as the label pass places a polygon's label.
+///
+/// The rings are clipped to the view first: polylabel's cost grows with the
+/// polygon's size in pixels, and a country or a lake at street scale is
+/// 1e7 px across, which would take seconds on every scene build. Clipped,
+/// the pole also lands on the visible part rather than off screen.
+fn largest_part_pole(parts: &[Vec<Vec<[f32; 2]>>], vp: &Viewport) -> Option<Anchor> {
+    let view = [0.0, 0.0, vp.width_px as f32, vp.height_px as f32];
+    let area = |rings: &Vec<Vec<[f32; 2]>>| {
+        let mut rings = rings.iter().map(|r| carto_labels::ring_area(r));
         let outer = rings.next().unwrap_or(0.0);
         outer - rings.sum::<f32>()
     };
     let rings = parts
         .iter()
-        .filter(|p| p.first().is_some_and(|r| r.len() >= 3))
-        .max_by(|a, b| part_area(a).total_cmp(&part_area(b)))?;
-    let at = carto_labels::pole(rings)?;
+        .filter_map(|part| {
+            let (exterior, holes) = part.split_first()?;
+            let exterior = carto_labels::clip_ring(exterior, &view);
+            if exterior.len() < 3 {
+                return None;
+            }
+            let mut rings = vec![exterior];
+            rings.extend(
+                holes
+                    .iter()
+                    .map(|hole| carto_labels::clip_ring(hole, &view))
+                    .filter(|hole| hole.len() >= 3),
+            );
+            Some(rings)
+        })
+        .max_by(|a, b| area(a).total_cmp(&area(b)))?;
+    let at = carto_labels::pole(&rings)?;
     Some(Anchor { at, direction: 0.0 })
 }
 
@@ -1868,6 +1882,53 @@ mod tests {
 
     fn close(a: [f32; 2], b: [f32; 2]) -> bool {
         (a[0] - b[0]).abs() < 0.5 && (a[1] - b[1]).abs() < 0.5
+    }
+
+    /// A polygon's point-placed marker goes on its part in view, and a
+    /// polygon millions of pixels across (a country at street scale) costs
+    /// no more than one that fits: its rings are clipped to the view before
+    /// the pole is found, as the label pass does (unclipped, polylabel took
+    /// seconds here).
+    #[test]
+    fn polygon_markers_at_deep_zoom_go_on_the_part_in_view() {
+        // A 2000-gon of radius `r` map units round `centre`; the view is
+        // 0..100 × 0..50 units, 200 × 100 px.
+        let disc = |centre: (f64, f64), r: f64| {
+            let n = 2000;
+            let ring: Vec<(f64, f64)> = (0..=n)
+                .map(|i| {
+                    let a = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+                    (centre.0 + r * a.cos(), centre.1 + r * a.sin())
+                })
+                .collect();
+            Geometry::Polygon(Polygon::new(LineString::from(ring), vec![]))
+        };
+        let pole_of = |geom: &Geometry<f64>| {
+            let start = std::time::Instant::now();
+            let drawn = drawn_paths(geom, &[marker_layer(4.0)]);
+            let elapsed = start.elapsed();
+            assert!(elapsed.as_secs_f64() < 1.0, "took {elapsed:?}");
+            assert_eq!(drawn.len(), 1);
+            centre(&drawn[0])
+        };
+
+        // 2e7 px across, covering the view, its centre 1e7 px to the right:
+        // the marker is as far from the view's edges as can be (on its
+        // midline, any x from 50 to 150 px), not at the polygon's pole.
+        let c = pole_of(&disc((5e6, 25.0), 5e6));
+        assert!(
+            (49.5..=150.5).contains(&c[0]) && (c[1] - 50.0).abs() < 0.5,
+            "{c:?}"
+        );
+        // Its edge through the middle of the view: on the left half, in view.
+        let c = pole_of(&disc((-5e6, 25.0), 5e6 + 50.0));
+        assert!(
+            (0.0..100.0).contains(&c[0]) && (0.0..=100.0).contains(&c[1]),
+            "{c:?}"
+        );
+        // Wholly out of view: no marker.
+        let off = drawn_paths(&disc((5e6, 25.0), 1e3), &[marker_layer(4.0)]);
+        assert!(off.is_empty(), "{off:?}");
     }
 
     /// A marker's shape is drawn (a square was drawn as a circle), turned
