@@ -519,6 +519,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   The band popups come from `Engine.layer_raster_info`, read off the main actor.
 
 ### Changed
+- App: remove the unused monospaced and multiline options from `CommitTextField` (#249);
+  expression and label editing use the dedicated expression field.
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the
   macOS 27 image (#148). The app links mlx-swift-lm 3.32.3, swift-huggingface and
   swift-transformers; building it needs Xcode's Metal toolchain.
