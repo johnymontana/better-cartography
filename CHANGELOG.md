@@ -187,3 +187,22 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   clipping. A feature in view that alone holds more than the canvas's 2 M-vertex layer
   budget is drawn even so, and the warning names it. `canvas_frame_time` adds a pinch past
   2× and reports the frame on which its rebuild arrives mid-gesture.
+- Follow-shape labels keep their glyphs inside the polygon (#116): a position along the
+  centreline is kept only when the text's whole band (its height, halo included, around
+  the baseline) lies inside the part, not only the baseline's vertices
+  (`carto_labels::candidates::band_inside`). The test is exact: no edge or vertex of the
+  part, holes included, may pass through the band, so a small island, inlet or spike of
+  coast under the text is found wherever it falls. The straight chord fallback is held to
+  the same test, so where neither fits the text sits at the pole. The centreline's fit
+  test measures the polygon across the line rather than along each oblique cut: a span
+  passes when it is wide enough times the cosine of the line's angle to the principal axis,
+  or when a disc 1.25 text heights across fits on it (`carto_labels::geom::clear_on_span`),
+  so a thin crescent's steep ends no longer pass as wide enough, and a bay, bulge or island
+  on one side, which moves the cut's midpoint sideways, no longer stops the line. The text's
+  width was already measured along the curve. Over the Natural Earth world map, Pakistan's
+  label, which curved out of the country, and the chord labels of Somalia, Cuba, Italy,
+  Morocco and Paraguay (and Panama's over South America), which all crossed their borders,
+  now take the positions at the pole, as Oman's does; Chile and Argentina still curve
+  along their length. A session test checks every glyph of every follow-shape label along
+  a path against the country it names, its corners and the border's vertices and edges.
+  The `labels-8857-follow-shape` golden is unchanged.

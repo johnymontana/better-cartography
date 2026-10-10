@@ -368,6 +368,125 @@ pub fn spans(edges: &[Edge], y: f32) -> Vec<[f32; 2]> {
         .collect()
 }
 
+/// Where the horizontal line at `y` comes within `r` of the edge `e`: the
+/// interval of x (the line across the edge's capsule, which is convex), or
+/// `None` when it stays farther.
+fn near_edge(e: &Edge, y: f32, r: f32) -> Option<[f32; 2]> {
+    let (a, b) = *e;
+    let mut near = [f32::INFINITY, f32::NEG_INFINITY];
+    let mut add = |lo: f32, hi: f32| {
+        near = [near[0].min(lo), near[1].max(hi)];
+    };
+    // The discs round its ends.
+    for p in [a, b] {
+        let dy = y - p[1];
+        if dy.abs() <= r {
+            let dx = (r * r - dy * dy).sqrt();
+            add(p[0] - dx, p[0] + dx);
+        }
+    }
+    // The band `2r` wide along it, between its ends. `solve(c, lo, hi)`:
+    // the offsets `d` of x from `a[0]` where `d · c` lies in `lo..=hi`.
+    let e = [b[0] - a[0], b[1] - a[1]];
+    let len2 = e[0] * e[0] + e[1] * e[1];
+    if len2 > 0.0 {
+        let solve = |c: f32, lo: f32, hi: f32| {
+            if c == 0.0 {
+                (lo <= 0.0 && hi >= 0.0).then_some((f32::NEG_INFINITY, f32::INFINITY))
+            } else {
+                let (p, q) = (lo / c, hi / c);
+                Some((p.min(q), p.max(q)))
+            }
+        };
+        let (dy, rl) = (y - a[1], r * len2.sqrt());
+        // Between its ends, and at most `r` from its line.
+        let between = solve(e[0], -dy * e[1], len2 - dy * e[1]);
+        let beside = solve(e[1], dy * e[0] - rl, dy * e[0] + rl);
+        if let (Some(p), Some(q)) = (between, beside) {
+            let (lo, hi) = (p.0.max(q.0), p.1.min(q.1));
+            if lo <= hi {
+                add(a[0] + lo, a[0] + hi);
+            }
+        }
+    }
+    (near[0] <= near[1]).then_some(near)
+}
+
+/// Whether the span `s` of the horizontal line at `y` holds a point at
+/// least `r` from every edge in `edges` (the edges of every ring that come
+/// that near the line): a point where a disc `2r` across, centred on the
+/// span, fits between the edges, whichever way they run.
+pub fn clear_on_span<'a>(
+    edges: impl IntoIterator<Item = &'a Edge>,
+    y: f32,
+    s: [f32; 2],
+    r: f32,
+) -> bool {
+    let mut near: Vec<[f32; 2]> = edges
+        .into_iter()
+        .filter_map(|e| near_edge(e, y, r))
+        .filter(|n| n[1] > s[0] && n[0] < s[1])
+        .collect();
+    near.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    // Sweep from the span's start: a gap between the edges' intervals is
+    // clear.
+    let mut x = s[0];
+    for n in near {
+        if n[0] > x {
+            return true;
+        }
+        x = x.max(n[1]);
+        if x >= s[1] {
+            return false;
+        }
+    }
+    x < s[1]
+}
+
+/// The distance from `p` to the segment from `a` to `b`.
+pub fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let e = [b[0] - a[0], b[1] - a[1]];
+    let len2 = e[0] * e[0] + e[1] * e[1];
+    let t = if len2 > 0.0 {
+        (((p[0] - a[0]) * e[0] + (p[1] - a[1]) * e[1]) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    dist(p, [a[0] + e[0] * t, a[1] + e[1] * t])
+}
+
+/// Whether the segment from `a` to `b` passes through the inside of the
+/// rectangle around the segment from `p` to `q`, `r` either side of it and
+/// cut square at its ends; touching its sides does not count.
+pub fn segment_meets_strip(a: [f32; 2], b: [f32; 2], p: [f32; 2], q: [f32; 2], r: f32) -> bool {
+    let d = [q[0] - p[0], q[1] - p[1]];
+    let len = d[0].hypot(d[1]);
+    if len.is_nan() || len <= 0.0 || !finite(&a) || !finite(&b) {
+        return false;
+    }
+    let u = [d[0] / len, d[1] / len];
+    // In the strip's frame: x along it from `p`, y across it.
+    let local = |v: [f32; 2]| {
+        let w = [v[0] - p[0], v[1] - p[1]];
+        [w[0] * u[0] + w[1] * u[1], w[1] * u[0] - w[0] * u[1]]
+    };
+    let (a, b) = (local(a), local(b));
+    // Clip `a + t (b - a)`, `t` in `0..=1`, to the rectangle (Liang–Barsky).
+    let (mut t0, mut t1) = (0.0f32, 1.0f32);
+    for (start, delta, lo, hi) in [(a[0], b[0] - a[0], 0.0, len), (a[1], b[1] - a[1], -r, r)] {
+        if delta == 0.0 {
+            if start <= lo || start >= hi {
+                return false;
+            }
+        } else {
+            let (s0, s1) = ((lo - start) / delta, (hi - start) / delta);
+            t0 = t0.max(s0.min(s1));
+            t1 = t1.min(s0.max(s1));
+        }
+    }
+    t0 < t1
+}
+
 /// Where the line through `p` along unit direction `u` crosses the rings:
 /// the nearest crossing behind `p` and ahead of it, as distances along `u`
 /// (`(-a, b)` with `a, b > 0`), or `None` when it is not enclosed.
@@ -462,6 +581,62 @@ mod tests {
         assert_eq!(spans(&bands[1], 5.0), vec![[0.0, 5.0], [15.0, 20.0]]);
         assert!(spans(&bands[4], 30.0).is_empty());
         assert!(super::bands(&rings, 0.0, 0.0, 3).iter().all(Vec::is_empty));
+    }
+
+    /// A disc fits on a span where it is clear of every edge, measured to
+    /// the edges, not along the span: a strip slanted across the line is as
+    /// narrow as it is across itself.
+    #[test]
+    fn clear_on_span_measures_to_the_edges() {
+        let edges = |rings: &[Vec<[f32; 2]>]| -> Vec<Edge> {
+            rings
+                .iter()
+                .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
+                .collect()
+        };
+        // A 20 px square: a disc up to 20 across fits in its middle.
+        let square = edges(&[vec![[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]]]);
+        assert!(clear_on_span(&square, 10.0, [0.0, 20.0], 9.5));
+        assert!(!clear_on_span(&square, 10.0, [0.0, 20.0], 10.5));
+        // Nearer its top, the top edge is nearer.
+        assert!(!clear_on_span(&square, 5.0, [0.0, 20.0], 6.0));
+        assert!(clear_on_span(&square, 5.0, [0.0, 20.0], 4.5));
+        // A strip 14 px across at 45° to the line: the line crosses it over
+        // 14√2 ≈ 19.8 px, but a disc only 14 across fits.
+        let s = 14.0 * std::f32::consts::SQRT_2;
+        let slant = edges(&[vec![
+            [0.0, 0.0],
+            [s, 0.0],
+            [s + 100.0, 100.0],
+            [100.0, 100.0],
+        ]]);
+        assert!(clear_on_span(&slant, 50.0, [50.0, 50.0 + s], 6.5));
+        assert!(!clear_on_span(&slant, 50.0, [50.0, 50.0 + s], 7.5));
+        // A hole on one side: clear beside it.
+        let holed = edges(&[
+            vec![[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]],
+            vec![[25.0, 15.0], [35.0, 15.0], [35.0, 25.0], [25.0, 25.0]],
+        ]);
+        assert!(clear_on_span(&holed, 20.0, [0.0, 25.0], 7.5));
+        assert!(!clear_on_span(&holed, 20.0, [35.0, 40.0], 7.5));
+        assert!(!clear_on_span(&[], 0.0, [0.0, 0.0], 1.0));
+    }
+
+    #[test]
+    fn segments_meet_strips_and_points() {
+        let (p, q) = ([0.0, 0.0], [10.0, 0.0]);
+        // Across it, along its side, and clear of it.
+        assert!(segment_meets_strip([5.0, -5.0], [5.0, 5.0], p, q, 2.0));
+        assert!(segment_meets_strip([2.0, 1.0], [8.0, 1.5], p, q, 2.0));
+        assert!(!segment_meets_strip([0.0, 2.0], [10.0, 2.0], p, q, 2.0));
+        assert!(!segment_meets_strip([5.0, 3.0], [5.0, 9.0], p, q, 2.0));
+        // Cut square at its ends: past them is outside.
+        assert!(!segment_meets_strip([11.0, -5.0], [11.0, 5.0], p, q, 2.0));
+        assert!(segment_meets_strip([-1.0, 3.0], [3.0, -1.0], p, q, 2.0));
+        assert!(!segment_meets_strip([1.0, 1.0], [2.0, 1.0], p, p, 2.0));
+        assert_eq!(segment_distance([5.0, 3.0], p, q), 3.0);
+        assert_eq!(segment_distance([13.0, 4.0], p, q), 5.0);
+        assert_eq!(segment_distance([3.0, 4.0], p, p), 5.0);
     }
 
     #[test]
