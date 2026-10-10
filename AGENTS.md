@@ -71,9 +71,9 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
 
 ## Known constraints
 
-- Minimum macOS is 27 (ADR 0006): `app/project.yml` targets 27.0. The engine
-  (`engine/.cargo/config.toml`) stays on 26.0 while its CI job runs on macOS 26; keep it at or
-  below the app's target.
+- Minimum macOS is 27 (ADR 0006): the app (`app/project.yml`) and the engine
+  (`engine/.cargo/config.toml`) both target 27.0, and both CI jobs run on the macOS 27 image
+  (`xcode-27`). Keep the two targets equal and raise them together.
 - The `gdal` crate is pinned to a git revision until a crates.io release supports GDAL 3.13.
 - `skia-bindings` is vendored in `vendor/` with a build-script patch that keeps Skia's
   hidden `std::exception` typeinfo from breaking DuckDB's error handling (#95); a `skia-safe`

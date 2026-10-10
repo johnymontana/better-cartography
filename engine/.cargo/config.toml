@@ -1,7 +1,8 @@
 # Minimum macOS for the engine and its C/C++ dependencies (DuckDB, GDAL
-# bindings). Never above the app's MACOSX_DEPLOYMENT_TARGET (app/project.yml),
-# or the linker warns that objects target a newer OS. The app is on 27.0
-# (ADR 0006); this stays on 26.0 while the engine CI job runs on macOS 26,
-# where binaries built for 27 would not launch.
+# bindings): 27.0, the same as the app's MACOSX_DEPLOYMENT_TARGET
+# (app/project.yml; ADR 0006). Keep the two equal and raise them together:
+# above the app's target the linker warns that objects target a newer OS.
+# CI's Engine job runs on the macOS 27 image (`xcode-27`), where binaries
+# built for 27 launch (#148).
 [env]
-MACOSX_DEPLOYMENT_TARGET = "26.0"
+MACOSX_DEPLOYMENT_TARGET = "27.0"

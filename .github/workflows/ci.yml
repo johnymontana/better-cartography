@@ -20,12 +20,13 @@ env:
 jobs:
   engine:
     name: Engine (Rust)
-    # macOS 26 image with Xcode 26.x: the engine needs no Xcode 27 SDK, and the GA image does
-    # not share the preview image's capacity limits. Cold about 8.5 min, from cache about 2.
-    runs-on: macos-latest
+    # The macOS 27 image, like the App job: the engine targets 27.0 (engine/.cargo/config.toml,
+    # ADR 0006), and test binaries built for 27 do not launch on macOS 26 (#148).
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/select-xcode
       # Installs stable for rustup; cargo then uses the toolchain pinned in rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -39,17 +40,20 @@ jobs:
       # The key also carries the Homebrew GDAL version: gdal-sys's build script bakes the
       # Cellar path (/opt/homebrew/Cellar/gdal/<version>/lib) into the cached artifacts, and a
       # cache built against one bottle revision fails to link ("library 'gdal' not found")
-      # once the runner image ships another.
+      # once the runner image ships another. And it carries the runner's macOS major version,
+      # so a cache built on another macOS is never restored (#148). rust-cache already hashes
+      # engine/.cargo/config.toml, and with it MACOSX_DEPLOYMENT_TARGET.
       - name: Cargo profile key
         id: profile
         run: |
           echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
           echo "gdal=$(brew list --versions gdal | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+          echo "os=macos$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
       # Caches ~/.cargo and the dependency artifacts in engine/target.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
-          key: profile-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
+          key: profile-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
       - name: Format
         working-directory: engine
         run: cargo fmt --all --check
@@ -223,19 +227,8 @@ jobs:
     needs: engine
     steps:
       - uses: actions/checkout@v4
-      # Pin Xcode 27.0, the version the dev Macs use, before anything compiles. If the image
-      # stops carrying Xcode_27.app (a relabel or a new layout), keep the image's default Xcode
-      # rather than the newest one, which is usually a beta, and flag it on the run.
-      - name: Select Xcode
-        run: |
-          echo "Installed Xcodes:"
-          ls -d /Applications/Xcode*.app || true
-          if [ -d /Applications/Xcode_27.app ]; then
-            sudo xcode-select -s /Applications/Xcode_27.app/Contents/Developer
-          else
-            echo "::warning title=Select Xcode::/Applications/Xcode_27.app is missing on $ImageOS; building with the image default $(xcode-select -p)"
-          fi
-          xcodebuild -version
+      # Xcode 27.0, as in the Engine job (.github/actions/select-xcode).
+      - uses: ./.github/actions/select-xcode
       # MLX (the agent's on-device models, ADR 0004) compiles Metal shaders; Xcode 27 ships
       # the Metal toolchain as a separate component that the image does not preinstall.
       - name: Metal toolchain
@@ -250,12 +243,14 @@ jobs:
         run: |
           echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
           echo "gdal=$(brew list --versions gdal | tr ' ' '-')" >> "$GITHUB_OUTPUT"
-      # Release artifacts on a different image: a cache of its own, never mixed with the
-      # engine job's debug cache (the job id already separates them; the key names it).
+          echo "os=macos$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
+      # Release artifacts: a cache of its own, never mixed with the engine job's debug cache
+      # (the job id already separates them; the key names it). The key's parts are the Engine
+      # job's.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
-          key: release-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
+          key: release-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
       - name: Build engine XCFramework and Swift bindings
         run: scripts/build-engine.sh release
       - name: Generate and build the app
