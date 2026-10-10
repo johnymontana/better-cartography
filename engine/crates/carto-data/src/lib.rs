@@ -9,7 +9,9 @@ pub mod style_query;
 pub mod vector;
 pub mod window;
 
-pub use db::{ColumnInfo, Database, ImportSummary, TableInfo, is_geographic};
+pub use db::{
+    ColumnInfo, Database, ImportSummary, TableInfo, geographic_degrees_per_unit, is_geographic,
+};
 pub use raster::{RasterInfo, raster_info};
 pub use style_query::{
     CompiledQuery, Property, RenderParams, Slot, SlotValue, StyledRow, TableSource,

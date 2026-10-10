@@ -305,3 +305,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   12.57788° rather than 12°34′40.35″ = 12.577875°, and the others were rounded to 9
   decimals, so a vertex PROJ wrote exactly on the meridian-shifted cut could fall on the
   wrong side of it. A test checks each against PROJ to 1e-12°.
+- The scale of a map whose own CRS is geographic in grads (#179): `scale_denominator` took
+  a geographic map's units as degrees, so a map in EPSG:4807 was about 10 % off its scale
+  in WGS 84 (1 grad is 0.9°), which moved scale ranges, rules and `size_by_scale`.
+  `Viewport::scale_denominator` takes the unit's size in degrees
+  (`carto_data::geographic_degrees_per_unit`), and the same view in EPSG:4807 and
+  EPSG:4326 has the same scale.

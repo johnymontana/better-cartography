@@ -78,13 +78,13 @@ impl Viewport {
     /// which style expressions read as `scale_denominator`: ground distance
     /// over distance on paper, with one viewport pixel being one point
     /// (1/72 in, the unit of every style length). Map units are taken as
-    /// metres, or as degrees at the equator when `geographic`.
-    pub fn scale_denominator(&self, geographic: bool) -> f64 {
+    /// metres, or, for a geographic map whose unit is `degrees_per_unit`
+    /// degrees (0.9 for grads, #179), as that angle at the equator.
+    pub fn scale_denominator(&self, degrees_per_unit: Option<f64>) -> f64 {
         let units_per_point = self.extent.width() / self.width_px.max(1) as f64;
-        let metres = if geographic {
-            units_per_point * METRES_PER_DEGREE
-        } else {
-            units_per_point
+        let metres = match degrees_per_unit {
+            Some(d) => units_per_point * d * METRES_PER_DEGREE,
+            None => units_per_point,
         };
         metres / METRES_PER_POINT
     }
@@ -210,7 +210,9 @@ pub(crate) fn drawn_vector_layers<'a>(project: &'a Project, vp: &Viewport) -> Ve
             }
         }
     }
-    let scale = vp.scale_denominator(carto_data::is_geographic(&project.crs.to_auth_string()));
+    let scale = vp.scale_denominator(carto_data::geographic_degrees_per_unit(
+        &project.crs.to_auth_string(),
+    ));
     let mut out = Vec::new();
     walk(&project.layers, scale, &mut out);
     out
@@ -227,7 +229,9 @@ pub(crate) fn assemble(
     let mut root = Group::named("map");
     let mut warnings = Vec::new();
     let mut labels = LabelPass::default();
-    let scale = vp.scale_denominator(carto_data::is_geographic(&project.crs.to_auth_string()));
+    let scale = vp.scale_denominator(carto_data::geographic_degrees_per_unit(
+        &project.crs.to_auth_string(),
+    ));
     for layer in &project.layers {
         if let Some(g) = assemble_layer(layer, scale, fragment, &mut labels, &mut warnings) {
             root.push(Item::Group(g));
@@ -341,7 +345,8 @@ pub(crate) fn build_fragment(
     };
     let params = RenderParams {
         target_crs: &target_crs,
-        scale_denominator: vp.scale_denominator(carto_data::is_geographic(&target_crs)),
+        scale_denominator: vp
+            .scale_denominator(carto_data::geographic_degrees_per_unit(&target_crs)),
         view_bbox: vp.extent,
         window: carto_data::layer_window(query_rect(&vp.extent), &source_crs, &target_crs),
     };
@@ -1503,11 +1508,28 @@ mod tests {
         // 1 000 km across 1 000 points (0.3528 m of paper).
         let vp = Viewport::fit(Bbox::new(0.0, 0.0, 1_000_000.0, 500_000.0), 1000, 500);
         let expected = 1_000_000.0 / (1000.0 * 0.0254 / 72.0);
-        assert!((vp.scale_denominator(false) - expected).abs() < 1e-6);
+        assert!((vp.scale_denominator(None) - expected).abs() < 1e-6);
         // 10° of longitude at the equator, in degrees.
         let geo = Viewport::fit(Bbox::new(0.0, 0.0, 10.0, 5.0), 1000, 500);
         let expected = 10.0 * 111_320.0 / (1000.0 * 0.0254 / 72.0);
-        assert!((geo.scale_denominator(true) - expected).abs() < 1e-6);
+        assert!((geo.scale_denominator(Some(1.0)) - expected).abs() < 1e-6);
+    }
+
+    /// A map in a geographic CRS counting in grads (NTF Paris, EPSG:4807)
+    /// has the scale of the same view in degrees (#179), not 10 % more.
+    #[test]
+    fn scale_denominator_of_a_map_in_grads_is_that_in_degrees() {
+        let per_unit = |crs: &str| carto_data::geographic_degrees_per_unit(crs);
+        let grads = per_unit("EPSG:4807");
+        assert!(grads.is_some_and(|d| (d - 0.9).abs() < 1e-9), "{grads:?}");
+        assert_eq!(per_unit("EPSG:4326"), Some(1.0));
+        assert_eq!(per_unit("EPSG:3857"), None);
+        // 10° across, which is 11.11 grads.
+        let degrees = Viewport::fit(Bbox::new(0.0, 0.0, 10.0, 5.0), 1000, 500);
+        let in_grads = Viewport::fit(Bbox::new(0.0, 0.0, 10.0 / 0.9, 5.0 / 0.9), 1000, 500);
+        let a = degrees.scale_denominator(per_unit("EPSG:4326"));
+        let b = in_grads.scale_denominator(grads);
+        assert!((b / a - 1.0).abs() < 1e-3, "{a} vs {b}");
     }
 
     /// Each layer's group carries its opacity and blend mode, and a layer
@@ -1524,7 +1546,7 @@ mod tests {
         };
         // About 1 : 2 835 000 in Web Mercator metres.
         let vp = Viewport::fit(Bbox::new(0.0, 0.0, 1_000_000.0, 500_000.0), 1000, 500);
-        let scale = vp.scale_denominator(false);
+        let scale = vp.scale_denominator(None);
         let group = |name: &str, min: Option<f64>, max: Option<f64>, children| {
             let mut g = Layer::group(name, children);
             (g.min_scale, g.max_scale) = (min, max);
