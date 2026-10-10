@@ -199,10 +199,15 @@ polygon at least twice as long as it is wide (by the spread of its area along an
 across its principal axis: Chile, Italy, Malawi, a crescent lake; not Brazil or
 Tanzania, which are labelled at their pole as without the flag). The text curves along
 the centreline of the polygon's largest part, the smoothed middle of cuts across its
-axis wherever the polygon is at least 1.25 text heights across, as a line label does
-(upright, within the bend limit, its baseline inside the polygon); where it does not
-fit there, it runs straight along the longest chord through the pole within 60° of
-horizontal, and then sits at the pole.
+axis wherever the polygon is at least 1.25 text heights across (measured across the
+line, not along a cut that crosses it at a slant: the cut scaled by the line's angle,
+or a disc that wide fitting on it, so a bay or a bulge on one side does not stop the
+line), as a line label does (upright, within the bend limit, the text's width measured
+along the curve), at the positions where the whole text, its height around the
+baseline, stays inside the polygon, not only its baseline: no edge or vertex of the
+polygon, a hole's included, may pass through that band. Where it does not fit there,
+it runs straight along the longest chord through the pole within 60° of horizontal,
+when the text along it stays inside the polygon too, and then sits at the pole.
 
 The plan budgets the label pass at 100 ms for 5 000 candidates. `cargo bench -p
 carto-labels` times and asserts the placement step alone (5 000 point candidates in

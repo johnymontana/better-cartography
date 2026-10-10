@@ -329,6 +329,49 @@ pub fn band_boxes(line: &Polyline, h: f32) -> Vec<Box2> {
         .collect()
 }
 
+/// Whether the band `h` wide centred on `path` lies inside the polygon
+/// `rings` (an exterior ring and its holes): the text along `path` as
+/// [`line_candidates`] centres it, glyphs and halo, not only its baseline.
+/// The band is a rectangle `h / 2` either side of each of the path's
+/// segments, cut square at the path's ends, and a disc `h` across at each
+/// bend, which covers the outside of the bend. It is inside when the path's
+/// start is and no edge of any ring passes through it: an edge across it,
+/// along it or a vertex in it, however small (an island, an inlet, a spike
+/// of coast), is found, not only those where a sample falls.
+pub fn band_inside(path: &[[f32; 2]], h: f32, rings: &[Vec<[f32; 2]>]) -> bool {
+    let line = Polyline::new(path);
+    let points: Vec<[f32; 2]> = line.vertices().map(|(p, _)| p).collect();
+    let r = h / 2.0;
+    if points.len() < 2 || r.is_nan() || r <= 0.0 || !geom::point_in_rings(points[0], rings) {
+        return false;
+    }
+    // Only the edges that reach the band's bounding box can meet it.
+    let boxes: Vec<Box2> = points
+        .iter()
+        .map(|p| [p[0] - r, p[1] - r, p[0] + r, p[1] + r])
+        .collect();
+    let Some(reach) = geom::union(&boxes) else {
+        return false;
+    };
+    let finite = |p: [f32; 2]| p[0].is_finite() && p[1].is_finite();
+    let bends = &points[1..points.len() - 1];
+    rings.iter().filter(|ring| ring.len() >= 3).all(|ring| {
+        (0..ring.len()).all(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            let far = !finite(a)
+                || !finite(b)
+                || a[0].max(b[0]) < reach[0]
+                || a[1].max(b[1]) < reach[1]
+                || a[0].min(b[0]) > reach[2]
+                || a[1].min(b[1]) > reach[3];
+            far || (points
+                .windows(2)
+                .all(|s| !geom::segment_meets_strip(a, b, s[0], s[1], r))
+                && bends.iter().all(|v| geom::segment_distance(*v, a, b) >= r))
+        })
+    })
+}
+
 // Polygons ------------------------------------------------------------------
 
 /// Polygon label options.
@@ -383,12 +426,14 @@ const FOLLOW_SHAPE_MIN_ELONGATION: f64 = 2.0;
 /// With `follow_shape`, when the part is at least twice as long as it is
 /// wide, the text along its shape comes first: curved along its centreline
 /// (a smoothed line through the middle of the part along its principal
-/// axis, where the text fits across it) as a line label is
-/// ([`line_candidates`], upright, within the bend limit), at the positions
-/// whose baseline stays inside the part; then straight along the longest
-/// chord through the pole within 60° of horizontal, when the text fits on
-/// it; then the positions at the pole. A more compact part gets only the
-/// positions at the pole, as without `follow_shape`.
+/// axis, where the text's height fits across it) as a line label is
+/// ([`line_candidates`], upright, within the bend limit, the text's width
+/// measured along the curve), at the positions where the text's whole band,
+/// its height around the baseline, stays inside the part ([`band_inside`]);
+/// then straight along the longest chord through the pole within 60° of
+/// horizontal, when the text fits on it with its band inside the part; then
+/// the positions at the pole. A more compact part gets only the positions
+/// at the pole, as without `follow_shape`.
 pub fn polygon_candidates(
     extent: Box2,
     parts: &[Vec<Vec<[f32; 2]>>],
@@ -432,14 +477,18 @@ pub fn polygon_candidates(
                 upright: true,
                 ..LineOptions::default()
             };
+            // The whole text inside, not only its baseline: a position
+            // whose band leaves the part is dropped, as a chord whose band
+            // does is, so where the curve does not fit the chord or the pole
+            // comes first.
             out.extend(
                 line_candidates(extent, &line, options)
                     .into_iter()
                     .flatten()
                     .filter(|p| {
-                        p.path.as_ref().is_some_and(|path| {
-                            path.iter().all(|q| geom::point_in_rings(*q, rings))
-                        })
+                        p.path
+                            .as_ref()
+                            .is_some_and(|path| band_inside(path, h, rings))
                     }),
             );
         }
@@ -577,12 +626,25 @@ fn principal_axis(rings: &[Vec<[f32; 2]>], origin: [f32; 2]) -> Option<Axis> {
 /// The polygon is cut by lines across its [principal axis](principal_axis)
 /// `axis` every half text height. Starting from the span of the cut nearest
 /// the pole that holds it, the line steps along the axis both ways to the
-/// span of the next cut that overlaps the last one most, while the text
-/// fits across it; the midpoints of those spans, smoothed by a moving
-/// average, are the centreline. It bends with the polygon (a crescent's
-/// arc, a country along a coast) as long as the polygon turns less than
-/// about 60° from the axis, and stops where the polygon gets too thin or
-/// forks. `None` when the text does not fit across it at the pole.
+/// span of the next cut that overlaps the last one most, while the text's
+/// height fits across the line there; the midpoints of those spans,
+/// smoothed by a moving average, are the centreline. The height is tested
+/// across the line, not along the cut, so that a stretch running obliquely
+/// to the axis (an arc's ends, an L's other arm), which every cut crosses
+/// at a slant, is not taken for wider than it is. A span passes when it is
+/// wide enough times the cosine of the angle between the axis and the step
+/// from the last span's midpoint to this one's, or when a disc
+/// [`CENTRELINE_FIT`] text heights across fits on it, clear of every edge:
+/// the first is exact where the line runs on smoothly and the second needs
+/// no direction, so where one side of the polygon jumps (a bay, a bulge, an
+/// island), moving the midpoint sideways though the line runs straight on,
+/// the line goes on as long as the polygon stays wide enough. At the pole,
+/// with no step yet, the span itself is tested. The text's width is not
+/// tested here: [`line_candidates`] measures it along the curve. The line
+/// bends with the polygon (a crescent's arc, a country along a coast) as
+/// long as the polygon turns less than about 60° from the axis, and stops
+/// where the polygon gets too thin or forks. `None` when the text does not
+/// fit across it at the pole.
 fn centreline(
     pole: [f32; 2],
     rings: &[Vec<[f32; 2]>],
@@ -623,7 +685,27 @@ fn centreline(
     let bands = geom::bands(&frame, lo, step, count);
     // Each cut is through the middle of its band.
     let cut = |k: usize| geom::band_top(lo, step, k) + step / 2.0;
-    let fits = |s: &[f32; 2]| s[1] - s[0] >= h * CENTRELINE_FIT;
+    // Whether the text's height, with room to spare, fits across the line
+    // at span `s` of cut `k`, the line having come from span `last`: by
+    // either of two measures, each sound where the other is too strict.
+    // - The span times the cosine of the line's angle to the axis over the
+    //   last step, from `last`'s midpoint to this one's: the width across
+    //   the line, not along a cut crossing an oblique stretch at a slant.
+    //   But where one side of the polygon jumps (a bay, a bulge, an island)
+    //   the midpoint moves sideways by half the jump within one step, while
+    //   the line runs straight on: the angle is overstated.
+    // - A disc that wide fits on the span, clear of every edge: no
+    //   direction needed, so a jump does not matter, but stricter where the
+    //   polygon tapers or ends, where the disc meets the edges ahead.
+    let r = h * CENTRELINE_FIT / 2.0;
+    let reach = (r / step).ceil() as usize + 1;
+    let fits = |k: usize, last: &[f32; 2], s: &[f32; 2]| {
+        let shift = (s[0] + s[1] - last[0] - last[1]) / 2.0;
+        (s[1] - s[0]) * step / step.hypot(shift) >= h * CENTRELINE_FIT || {
+            let near = &bands[k.saturating_sub(reach)..=(k + reach).min(count - 1)];
+            geom::clear_on_span(near.iter().flatten(), cut(k), *s, r)
+        }
+    };
     let from_pole = |s: &[f32; 2]| {
         if s[0] <= at_pole[0] && s[1] >= at_pole[0] {
             0.0
@@ -635,7 +717,7 @@ fn centreline(
     let start = geom::spans(&bands[k0], cut(k0))
         .into_iter()
         .min_by(|a, b| from_pole(a).total_cmp(&from_pole(b)))
-        .filter(fits)?;
+        .filter(|s| fits(k0, s, s))?;
     let overlap = |a: &[f32; 2], b: &[f32; 2]| a[1].min(b[1]) - a[0].max(b[0]);
     let walk = |ks: &mut dyn Iterator<Item = usize>| {
         let mut out = Vec::new();
@@ -646,7 +728,7 @@ fn centreline(
                 .filter(|s| overlap(s, &last) > 0.0)
                 .max_by(|a, b| overlap(a, &last).total_cmp(&overlap(b, &last)));
             match next {
-                Some(s) if fits(&s) => {
+                Some(s) if fits(k, &last, &s) => {
                     out.push((k, s));
                     last = s;
                 }
@@ -681,7 +763,8 @@ fn centreline(
 }
 
 /// Straight text along the longest chord through `pole` within 60° of
-/// horizontal, centred on the chord, if the text fits on it.
+/// horizontal, centred on the chord, if the text fits on it with its whole
+/// band inside the polygon ([`band_inside`]).
 fn along_chord(
     pole: [f32; 2],
     rings: &[Vec<[f32; 2]>],
@@ -716,6 +799,9 @@ fn along_chord(
         [mid[0] - u[0] * w / 2.0, mid[1] - u[1] * w / 2.0],
         [mid[0] + u[0] * w / 2.0, mid[1] + u[1] * w / 2.0],
     ];
+    if !band_inside(&path, h, rings) {
+        return None;
+    }
     Some(Position {
         boxes: band_boxes(&Polyline::new(&path), h),
         cost: 0.0,
@@ -1004,25 +1090,152 @@ mod tests {
         );
     }
 
-    /// A crescent: the label bends along the arc, every point of its
-    /// baseline inside the crescent, and reads left to right.
+    /// An annulus sector arching over (200, 300) between radii `inner` and
+    /// `outer`, from `from`° to `to`° (y down, so the arch is above its
+    /// centre), each arc in 5° steps.
+    fn sector(inner: f32, outer: f32, from: f32, to: f32) -> Vec<Vec<Vec<[f32; 2]>>> {
+        let n = ((to - from) / 5.0).round() as usize;
+        let arc = |r: f32, a0: f32, a1: f32| {
+            (0..=n).map(move |i| {
+                let a = (a0 + (a1 - a0) * i as f32 / n as f32).to_radians();
+                [200.0 + r * a.cos(), 300.0 + r * a.sin()]
+            })
+        };
+        vec![vec![
+            arc(outer, from, to).chain(arc(inner, to, from)).collect(),
+        ]]
+    }
+
+    /// 120 px of text, 12 px high: about 41° of an arc 175 px across.
+    const LONG: Box2 = [-60.0, -9.0, 60.0, 3.0];
+
+    /// The positions along a polygon's centreline, not along its chord (two
+    /// points) or at its pole.
+    fn curved(ps: &[Position]) -> Vec<&Position> {
+        ps.iter()
+            .filter(|p| p.path.as_ref().is_some_and(|path| path.len() >= 3))
+            .collect()
+    }
+
+    /// Whether the text `h` high centred on `path` lies inside `rings`, its
+    /// middle and both edges tested at every pixel along it: finer than
+    /// [`band_inside`], as a check on it.
+    fn text_inside(path: &[[f32; 2]], h: f32, rings: &[Vec<[f32; 2]>]) -> bool {
+        let line = Polyline::new(path);
+        let len = line.length();
+        (0..=len.ceil() as usize).all(|i| {
+            let t = (i as f32).min(len);
+            let p = line.point_at(t);
+            let (s, c) = line.angle_at(t).sin_cos();
+            [-h / 2.0, 0.0, h / 2.0]
+                .iter()
+                .all(|o| geom::point_in_rings([p[0] - s * o, p[1] + c * o], rings))
+        })
+    }
+
+    /// The band, not only the baseline: a path inside a strip is not inside
+    /// when its text would reach out of the strip.
+    #[test]
+    fn band_inside_tests_the_text_not_only_its_baseline() {
+        let strip = vec![vec![[0.0, 0.0], [100.0, 0.0], [100.0, 20.0], [0.0, 20.0]]];
+        let middle = straight(10.0, 90.0, 10.0);
+        assert!(band_inside(&middle, 12.0, &strip));
+        assert!(!band_inside(&middle, 24.0, &strip), "taller than the strip");
+        let near_the_top = straight(10.0, 90.0, 5.0);
+        assert!(
+            near_the_top
+                .iter()
+                .all(|p| geom::point_in_rings(*p, &strip))
+        );
+        assert!(!band_inside(&near_the_top, 12.0, &strip), "glyphs out");
+        // The band ends where the path does.
+        assert!(band_inside(&straight(0.5, 99.5, 10.0), 12.0, &strip));
+        // Slanted: the corners at its ends reach out of the strip; its middle
+        // half is inside.
+        assert!(!band_inside(&[[5.0, 5.0], [95.0, 15.0]], 12.0, &strip));
+        assert!(band_inside(&[[27.5, 7.5], [72.5, 12.5]], 12.0, &strip));
+        // Round a right-angled bend, both sides of each leg.
+        let ell = vec![vec![
+            [0.0, 0.0],
+            [60.0, 0.0],
+            [60.0, 60.0],
+            [40.0, 60.0],
+            [40.0, 20.0],
+            [0.0, 20.0],
+        ]];
+        let bend = [[5.0, 10.0], [50.0, 10.0], [50.0, 55.0]];
+        assert!(band_inside(&bend, 12.0, &ell));
+        // 5 px off the down leg's middle: its right side leaves the L.
+        let off = [[5.0, 10.0], [55.0, 10.0], [55.0, 55.0]];
+        assert!(!band_inside(&off, 12.0, &ell));
+        assert!(!band_inside(&[], 12.0, &strip));
+    }
+
+    /// Whatever of the polygon reaches into the band is found, however
+    /// small: an island under the text, a spike of coast or a narrow bay
+    /// between two points half a text height apart, and the outside of a
+    /// bend cut off by an edge that neither crosses the path nor has a
+    /// vertex in the band.
+    #[test]
+    fn band_inside_finds_what_falls_between_samples() {
+        let middle = straight(10.0, 90.0, 10.0);
+        let outer = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 20.0], [0.0, 20.0]];
+        assert!(band_inside(&middle, 12.0, std::slice::from_ref(&outer)));
+        // A 4 × 2 island under the baseline, between x = 46 and 52.
+        let island = vec![
+            outer.clone(),
+            vec![[47.0, 9.0], [51.0, 9.0], [51.0, 11.0], [47.0, 11.0]],
+        ];
+        assert!(!band_inside(&middle, 12.0, &island));
+        // Coast from the top reaching 2 px into the band, 1 px wide.
+        let spike = vec![vec![
+            [0.0, 0.0],
+            [49.0, 0.0],
+            [49.5, 6.0],
+            [50.0, 0.0],
+            [100.0, 0.0],
+            [100.0, 20.0],
+            [0.0, 20.0],
+        ]];
+        assert!(!band_inside(&middle, 12.0, &spike));
+        // A bay right across the band, its head below it.
+        let bay = vec![vec![
+            [0.0, 0.0],
+            [49.0, 0.0],
+            [49.5, 19.0],
+            [50.0, 0.0],
+            [100.0, 0.0],
+            [100.0, 20.0],
+            [0.0, 20.0],
+        ]];
+        assert!(!band_inside(&middle, 12.0, &bay));
+        // Elsewhere along the strip, the text clears them.
+        for rings in [&island, &spike, &bay] {
+            assert!(band_inside(&straight(60.0, 95.0, 10.0), 12.0, rings));
+        }
+        // An L whose outer corner is cut off 5.7 px from the bend: the
+        // corner of the text round the bend sticks out.
+        let chamfered = vec![vec![
+            [0.0, 0.0],
+            [48.0, 0.0],
+            [60.0, 12.0],
+            [60.0, 60.0],
+            [40.0, 60.0],
+            [40.0, 20.0],
+            [0.0, 20.0],
+        ]];
+        let bend = [[5.0, 10.0], [50.0, 10.0], [50.0, 55.0]];
+        assert!(!band_inside(&bend, 12.0, &chamfered));
+        assert!(band_inside(&bend, 10.0, &chamfered));
+    }
+
+    /// A crescent: the label bends along the arc, its whole text inside the
+    /// crescent, and reads left to right.
     #[test]
     fn follow_shape_curves_along_a_banana() {
-        // An annulus sector arching over (200, 300): radii 150 and 200, from
-        // 200° to 340° (y down, so the arch is above its centre).
-        let arc = |r: f32, from: f32, to: f32| -> Vec<[f32; 2]> {
-            (0..=28)
-                .map(|i| {
-                    let a = (from + (to - from) * i as f32 / 28.0).to_radians();
-                    [200.0 + r * a.cos(), 300.0 + r * a.sin()]
-                })
-                .collect()
-        };
-        let mut ring = arc(200.0, 200.0, 340.0);
-        ring.extend(arc(150.0, 340.0, 200.0));
-        let parts = vec![vec![ring]];
-        // 120 px of text, 12 px high: about 41° of the arc at its middle.
-        let extent = [-60.0, -9.0, 60.0, 3.0];
+        // Radii 150 and 200, from 200° to 340°.
+        let parts = sector(150.0, 200.0, 200.0, 340.0);
+        let extent = LONG;
         let ps = polygon_candidates(extent, &parts, FOLLOW);
         let first = &ps[0];
         let path = first.path.as_ref().expect("along the arc");
@@ -1041,6 +1254,126 @@ mod tests {
         assert!(path[0][0] < path[n - 1][0], "reads left to right");
         // The anchor is the start of the path; the text centred on it.
         assert_eq!(first.anchor, [60.0, 3.0]);
+        // Every position along the arc keeps its glyphs inside: those that
+        // slide so far towards the crescent's slanted ends that a corner of
+        // the text would stick out are left out.
+        let along = curved(&ps);
+        assert!(along.len() > 1);
+        for p in along {
+            let path = p.path.as_ref().unwrap();
+            assert!(text_inside(path, 12.0, &parts[0]), "{path:?}");
+        }
+    }
+
+    /// A crescent too thin for the text's height with room to spare, along
+    /// all its length: no position along it, only the pole.
+    #[test]
+    fn follow_shape_does_not_curve_through_a_crescent_too_thin_for_the_text() {
+        // 8 px across, and 14 px across, where the 12 px text fits but not
+        // with a quarter of its height to spare. Along the 14 px crescent's
+        // steep ends, every cut across its horizontal axis crosses it at a
+        // slant, longer than the 15 px the text needs: measured across the
+        // centreline instead, it is no wider there than at its top.
+        for parts in [
+            sector(192.0, 200.0, 200.0, 340.0),
+            sector(186.0, 200.0, 180.0, 360.0),
+        ] {
+            let rings = &parts[0];
+            let pole = pole(rings).expect("a pole");
+            let axis = principal_axis(rings, pole).expect("an axis");
+            assert!(axis.elongation >= FOLLOW_SHAPE_MIN_ELONGATION);
+            let centreline = centreline(pole, rings, 12.0, &axis)
+                .map_or(0.0, |line| Polyline::new(&line).length());
+            assert!(centreline < 120.0, "{centreline} px of centreline");
+            let ps = polygon_candidates(LONG, &parts, FOLLOW);
+            assert!(!ps.is_empty(), "the pole remains");
+            assert!(curved(&ps).is_empty(), "{ps:?}");
+        }
+    }
+
+    /// An L: its centreline turns from one arm into the other, away from
+    /// the principal axis, which runs between them. The text runs along the
+    /// long arm first, and no position, round the corner or down the short
+    /// arm, lets a glyph out.
+    #[test]
+    fn follow_shape_keeps_the_text_inside_an_l() {
+        let ell = vec![vec![vec![
+            [0.0, 0.0],
+            [300.0, 0.0],
+            [300.0, 40.0],
+            [40.0, 40.0],
+            [40.0, 200.0],
+            [0.0, 200.0],
+        ]]];
+        let rings = &ell[0];
+        let axis = principal_axis(rings, pole(rings).expect("a pole")).expect("an axis");
+        assert!(axis.elongation >= FOLLOW_SHAPE_MIN_ELONGATION);
+        let ps = polygon_candidates(LONG, &ell, FOLLOW);
+        let along = curved(&ps);
+        let best = ps
+            .iter()
+            .min_by(|a, b| a.cost.total_cmp(&b.cost))
+            .and_then(|p| p.path.as_ref())
+            .expect("along the centreline");
+        assert!(best.len() >= 3, "{best:?}");
+        assert!(best.iter().all(|p| (p[1] - 20.0).abs() < 1.0), "{best:?}");
+        assert!(
+            along
+                .iter()
+                .any(|p| p.path.as_ref().unwrap().iter().any(|q| q[1] > 60.0)),
+            "some turn into the short arm"
+        );
+        for p in along {
+            let path = p.path.as_ref().unwrap();
+            assert!(band_inside(path, 12.0, rings), "{path:?}");
+            assert!(text_inside(path, 12.0, rings), "{path:?}");
+        }
+    }
+
+    /// A strip 30 px wide, the text's height and more, where one side
+    /// jumps out (a bulge, a bay, an island): the middle of each cut moves
+    /// sideways by half the jump within one cut, though the strip runs
+    /// straight on and stays as wide. The centreline runs on along the
+    /// strip, and the text curves along it, inside it.
+    #[test]
+    fn follow_shape_runs_on_where_one_side_jumps() {
+        // A 30 × 40 bulge on one side, where the pole is.
+        let bulged = vec![vec![
+            [0.0, 0.0],
+            [30.0, 0.0],
+            [30.0, 280.0],
+            [60.0, 280.0],
+            [60.0, 320.0],
+            [30.0, 320.0],
+            [30.0, 600.0],
+            [0.0, 600.0],
+        ]];
+        // A 40 px strip with an island 19 px from its other side.
+        let island = vec![
+            vec![[0.0, 0.0], [40.0, 0.0], [40.0, 600.0], [0.0, 600.0]],
+            vec![[19.0, 280.0], [36.0, 280.0], [36.0, 320.0], [19.0, 320.0]],
+        ];
+        for rings in [bulged, island] {
+            let pole = pole(&rings).expect("a pole");
+            let axis = principal_axis(&rings, pole).expect("an axis");
+            assert!(axis.elongation >= FOLLOW_SHAPE_MIN_ELONGATION);
+            let line = centreline(pole, &rings, 12.0, &axis).expect("a centreline");
+            let (top, bottom) = line.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| {
+                (lo.min(p[1]), hi.max(p[1]))
+            });
+            assert!(top < 20.0 && bottom > 580.0, "{top}..{bottom}");
+            let parts = vec![rings];
+            let ps = polygon_candidates(LONG, &parts, FOLLOW);
+            let best = ps[0].path.as_ref().expect("along the strip");
+            assert!(best.len() >= 3, "{best:?}");
+            assert!((heading(best).abs() - 90.0).abs() < 15.0, "{best:?}");
+            let along = curved(&ps);
+            assert!(along.len() > 1);
+            for p in along {
+                let path = p.path.as_ref().unwrap();
+                assert!(text_inside(path, 12.0, &parts[0]), "{path:?}");
+            }
+        }
     }
 
     /// The principal axis is the direction a polygon is longest in, holes
@@ -1134,8 +1467,25 @@ mod tests {
         let ps = polygon_candidates(EXTENT, &thin, FOLLOW);
         let path = ps[0].path.as_ref().expect("along the chord");
         assert_eq!(path.len(), 2);
+        assert!(band_inside(path, 12.0, &thin[0]));
         assert_eq!(ps[0].cost, 0.0);
         assert!(ps[1..].iter().all(|p| p.path.is_none()));
+
+        // 10 px across, less than the text's height: the chord is long
+        // enough, but the text along it would leave the strip, so only the
+        // pole positions, its overflow costed.
+        let thinner = vec![vec![vec![
+            [0.0, 0.0],
+            [300.0, 0.0],
+            [300.0, 10.0],
+            [0.0, 10.0],
+        ]]];
+        let ps = polygon_candidates(EXTENT, &thinner, FOLLOW);
+        assert!(!ps.is_empty() && ps.iter().all(|p| p.path.is_none()));
+        assert_eq!(
+            ps,
+            polygon_candidates(EXTENT, &thinner, PolygonOptions::default())
+        );
 
         // Chords too short for the text, the diagonal included: only the
         // pole positions.

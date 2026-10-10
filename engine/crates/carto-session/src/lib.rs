@@ -3219,26 +3219,25 @@ mod tests {
         inside
     }
 
-    /// Whether a glyph quad, shrunk by a quarter point so that touching
-    /// does not count, shares any point with the polygon `rings`: a corner
-    /// inside it, a vertex of it inside the quad, or crossing edges.
-    fn quad_meets_rings(quad: &[[f32; 2]; 4], rings: &[Vec<[f32; 2]>]) -> bool {
+    /// A glyph quad shrunk by a quarter point towards its centre, so that
+    /// touching does not count, and its centre.
+    fn shrunk(quad: &[[f32; 2]; 4]) -> ([[f32; 2]; 4], [f32; 2]) {
         let c = [
             quad.iter().map(|p| p[0]).sum::<f32>() / 4.0,
             quad.iter().map(|p| p[1]).sum::<f32>() / 4.0,
         ];
-        let q: Vec<[f32; 2]> = quad
-            .iter()
-            .map(|p| {
-                let d = [p[0] - c[0], p[1] - c[1]];
-                let len = d[0].hypot(d[1]).max(1e-6);
-                let k = (len - 0.25).max(0.0) / len;
-                [c[0] + d[0] * k, c[1] + d[1] * k]
-            })
-            .collect();
-        if q.iter().chain([&c]).any(|p| in_rings(*p, rings)) {
-            return true;
-        }
+        let q = quad.map(|p| {
+            let d = [p[0] - c[0], p[1] - c[1]];
+            let len = d[0].hypot(d[1]).max(1e-6);
+            let k = (len - 0.25).max(0.0) / len;
+            [c[0] + d[0] * k, c[1] + d[1] * k]
+        });
+        (q, c)
+    }
+
+    /// Whether the boundary of the polygon `rings` passes through the quad
+    /// `q`: a vertex of it inside the quad, or an edge crossing a side.
+    fn rings_enter_quad(q: &[[f32; 2]; 4], rings: &[Vec<[f32; 2]>]) -> bool {
         let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| {
             (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
         };
@@ -3257,6 +3256,22 @@ mod tests {
                     })
             })
         })
+    }
+
+    /// Whether a glyph quad, shrunk by a quarter point so that touching
+    /// does not count, shares any point with the polygon `rings`: a corner
+    /// inside it, a vertex of it inside the quad, or crossing edges.
+    fn quad_meets_rings(quad: &[[f32; 2]; 4], rings: &[Vec<[f32; 2]>]) -> bool {
+        let (q, c) = shrunk(quad);
+        q.iter().chain([&c]).any(|p| in_rings(*p, rings)) || rings_enter_quad(&q, rings)
+    }
+
+    /// Whether a glyph quad, shrunk by a quarter point so that touching
+    /// does not count, lies wholly inside the polygon `rings`: its corners
+    /// inside, and no vertex or edge of the polygon in it.
+    fn quad_inside_rings(quad: &[[f32; 2]; 4], rings: &[Vec<[f32; 2]>]) -> bool {
+        let (q, _) = shrunk(quad);
+        q.iter().all(|p| in_rings(*p, rings)) && !rings_enter_quad(&q, rings)
     }
 
     /// The acceptance case of #106, when the fixtures are there: with
@@ -3405,5 +3420,117 @@ mod tests {
             assert!(steep, "{name} runs north–south: {points:?}");
         }
         assert!(label("BRAZIL").path.is_none(), "Brazil is compact");
+    }
+
+    /// Follow-shape labels keep their glyphs inside the country they name,
+    /// not only their baseline (#116): over the world and over South
+    /// America, every glyph of every country label along a path, curved or
+    /// along a chord, lies inside that country (found by its name), with no
+    /// vertex or edge of its border passing through the glyph.
+    #[test]
+    fn natural_earth_follow_shape_labels_keep_their_glyphs_inside() {
+        use carto_core::display_list::{Group, Item, PathCmd};
+        use std::collections::HashMap;
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/natural-earth/ne_110m_admin_0_countries.geojson");
+        if !file.exists() || !spatial_available() {
+            eprintln!("skipped natural_earth_follow_shape_labels: run `make fixtures`");
+            return;
+        }
+        let mut s = Session::new("follow-shape");
+        let id = s.import_vector(&file, None).unwrap().id;
+        s.set_crs("EPSG:8857").unwrap();
+        let style = with_label(
+            VectorStyle::default_polygon(),
+            serde_json::json!({"type": "label", "text": {"sql": "upper(NAME)"}, "size": 9,
+                "font": {"weight": 600}, "placement": {"type": "polygon", "follow_shape": true},
+                "priority": {"sql": "POP_EST / 20"}}),
+        );
+        s.set_style_json(&id, &style).unwrap();
+        // The features each label names, by their id (the row id).
+        let mut named: HashMap<String, Vec<i64>> = HashMap::new();
+        for row in s
+            .database()
+            .unwrap()
+            .query_json("SELECT rowid AS id, upper(NAME) AS name FROM ne_110m_admin_0_countries")
+            .unwrap()
+        {
+            let v: serde_json::Value = serde_json::from_str(&row).unwrap();
+            named
+                .entry(v["name"].as_str().unwrap().to_owned())
+                .or_default()
+                .push(v["id"].as_i64().unwrap());
+        }
+        fn texts(g: &Group, out: &mut Vec<TextItem>) {
+            for item in &g.items {
+                match item {
+                    Item::Group(g) => texts(g, out),
+                    Item::Text(t) => out.push(t.clone()),
+                    _ => {}
+                }
+            }
+        }
+        let views = [
+            (s.view_extent(), 1600, 1000),
+            (Bbox::new(-7.6e6, -6.5e6, -3.0e6, 1.4e6), 800, 1000),
+        ];
+        let mut curved = Vec::new();
+        for (extent, w, h) in views {
+            let vp = Viewport::fit(extent, w, h);
+            let dl = build_scene(s.database().unwrap(), s.project(), &vp).unwrap();
+            // Each country's rings, by feature id.
+            let mut countries: HashMap<i64, Vec<Vec<[f32; 2]>>> = HashMap::new();
+            let paths = dl
+                .root
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    Item::Group(g) if g.id.as_deref() == Some(id.as_str()) => Some(g),
+                    _ => None,
+                })
+                .expect("the countries are drawn")
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Path(p) if p.fill.is_some() => Some(p),
+                    _ => None,
+                });
+            for p in paths {
+                let feature = p.feature.expect("a country's fill names it").feature_id;
+                let rings = countries.entry(feature).or_default();
+                for c in &p.path.commands {
+                    match *c {
+                        PathCmd::MoveTo(q) => rings.push(vec![q]),
+                        PathCmd::LineTo(q) => rings.last_mut().unwrap().push(q),
+                        _ => {}
+                    }
+                }
+            }
+            let mut all = Vec::new();
+            texts(&dl.root, &mut all);
+            for t in all.iter().filter(|t| t.path.is_some()) {
+                let rings: Vec<Vec<[f32; 2]>> = named
+                    .get(&t.text)
+                    .unwrap_or_else(|| panic!("{} names a country", t.text))
+                    .iter()
+                    .filter_map(|feature| countries.get(feature))
+                    .flatten()
+                    .cloned()
+                    .collect();
+                for quad in carto_render::text_quads(t) {
+                    assert!(
+                        quad_inside_rings(&quad, &rings),
+                        "a glyph of {} ({w}×{h}) leaves its country: {quad:?}",
+                        t.text
+                    );
+                }
+                if t.path.as_ref().is_some_and(|p| p.commands.len() >= 3) {
+                    curved.push(t.text.clone());
+                }
+            }
+        }
+        for name in ["CHILE", "ARGENTINA"] {
+            assert!(curved.iter().any(|t| t == name), "{name}: {curved:?}");
+        }
     }
 }
