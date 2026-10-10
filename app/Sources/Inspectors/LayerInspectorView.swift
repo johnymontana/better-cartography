@@ -86,7 +86,10 @@ private struct LayerPropertiesEditor: View {
                         Text(BlendModes.title(name)).tag(name)
                     }
                 }
-                LabeledContent("Hide beyond") {
+                // Label above the fields: beside them, the two scale fields
+                // leave it a few points at the sidebar's default width.
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Hide beyond")
                     HStack(spacing: 4) {
                         scaleField("Zoomed in", value: $minScale, end: .zoomedIn)
                         Text("–").foregroundStyle(.secondary)
@@ -115,10 +118,11 @@ private struct LayerPropertiesEditor: View {
             TextField(title, value: value, format: .number.grouping(.never), prompt: Text("any"))
                 .labelsHidden()
                 .multilineTextAlignment(.trailing)
-                .frame(width: 84)
+                .frame(minWidth: 48, maxWidth: 84)
                 .focused($focusedScale, equals: end)
                 .onSubmit(commitScaleRange)
                 .help(title)
+                .accessibilityLabel("Hide beyond, \(title.lowercased())")
         }
     }
 
