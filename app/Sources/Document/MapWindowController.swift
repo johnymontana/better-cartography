@@ -55,7 +55,9 @@ private struct SidebarView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     LayerInspectorView(state: document.state, document: document)
+                    // Each shows itself only for its kind of layer.
                     StyleInspectorView(state: document.state, document: document)
+                    RasterInspectorView(state: document.state, document: document)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { inspectorHeight = $0 }
             }

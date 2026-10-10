@@ -303,6 +303,51 @@ impl Engine {
             .map(Into::into)
             .map_err(|e| EngineError::Failed(e.to_string()))
     }
+
+    /// What GDAL reports about a raster layer's file, for the inspector's
+    /// band popups. Reads the file: call it off the main thread.
+    pub fn layer_raster_info(&self, layer_id: String) -> Result<RasterInfoSpec, EngineError> {
+        self.with(|s| s.layer_raster_info(&layer_id).map(Into::into))
+    }
+
+    /// Add a layer for any file, routed by [`file_kind`]: a raster through
+    /// `import_raster`, anything else through `import_vector`. One undo step.
+    pub fn import_file(
+        &self,
+        path: String,
+        name: Option<String>,
+    ) -> Result<LayerSummary, EngineError> {
+        self.with(|s| {
+            s.import_file(Path::new(&path), name.as_deref())
+                .map(Into::into)
+        })
+    }
+}
+
+/// What kind of data a file holds, as `file_kind` tells it apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FileKind {
+    Vector,
+    Raster,
+    /// Neither as GDAL opens it (missing, unreadable, or a format only the
+    /// vector importer's DuckDB reads, such as GeoParquet).
+    Unknown,
+}
+
+impl From<carto_session::FileKind> for FileKind {
+    fn from(k: carto_session::FileKind) -> Self {
+        match k {
+            carto_session::FileKind::Vector => FileKind::Vector,
+            carto_session::FileKind::Raster => FileKind::Raster,
+            carto_session::FileKind::Unknown => FileKind::Unknown,
+        }
+    }
+}
+
+/// Whether the file at `path` is a raster, a vector file or neither.
+#[uniffi::export]
+pub fn file_kind(path: String) -> FileKind {
+    carto_session::file_kind(Path::new(&path)).into()
 }
 
 #[cfg(test)]
@@ -372,5 +417,23 @@ mod tests {
         };
         assert!(engine.set_raster_style(layer.id, style).is_err());
         assert!(engine.raster_info("/nonexistent.tif".into()).is_err());
+    }
+
+    /// `file_kind` and `import_file` route a raster to the raster importer;
+    /// `layer_raster_info` reads the layer's bands.
+    #[test]
+    fn import_file_routes_a_raster() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rgb.tif");
+        carto_data::raster::test_rasters::write_rgb(&path);
+        let path = path.to_string_lossy().into_owned();
+        assert_eq!(file_kind(path.clone()), FileKind::Raster);
+        assert_eq!(file_kind("/nonexistent.tif".into()), FileKind::Unknown);
+
+        let engine = Engine::new();
+        let layer = engine.import_file(path, None).unwrap();
+        assert_eq!(layer.kind, "raster");
+        assert_eq!(engine.layer_raster_info(layer.id).unwrap().bands, 3);
+        assert!(engine.layer_raster_info("nope".into()).is_err());
     }
 }

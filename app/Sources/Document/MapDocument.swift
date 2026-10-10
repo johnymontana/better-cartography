@@ -144,13 +144,14 @@ final class MapDocument: NSDocument {
     @IBAction func importData(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.title = "Import Data"
-        panel.message = "Choose a vector file (GeoJSON, GeoPackage, Shapefile, GeoParquet, FlatGeobuf, KML, GPX…)"
+        panel.message = "Choose vector data (GeoJSON, GeoPackage, Shapefile, GeoParquet, FlatGeobuf, KML, GPX…) "
+            + "or a raster (GeoTIFF, JPEG 2000, ERDAS .img, VRT, NetCDF, ASCII grid, PNG or JPEG with a world file)"
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.allowedContentTypes = Self.importableTypes
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
-            importVector(at: url)
+            importFile(at: url)
         }
     }
 
@@ -187,9 +188,11 @@ final class MapDocument: NSDocument {
         }
     }
 
-    func importVector(at url: URL) {
+    /// Add a layer for the file: the engine tells a raster (read in place,
+    /// by its path) from vector data (copied into the project database).
+    func importFile(at url: URL) {
         do {
-            let layer = try engine.importVector(path: url.path, name: nil)
+            let layer = try engine.importFile(path: url.path, name: nil)
             registerEngineUndo(actionName: "Import “\(layer.name)”")
             changed()
         } catch {
@@ -364,5 +367,5 @@ final class MapDocument: NSDocument {
         UTType(filenameExtension: "shp"), UTType(filenameExtension: "parquet"),
         UTType(filenameExtension: "fgb"), UTType(filenameExtension: "kml"),
         UTType(filenameExtension: "gpx"), UTType(filenameExtension: "gml"),
-    ].compactMap { $0 }
+    ].compactMap { $0 } + RasterOptions.rasterExtensions.compactMap { UTType(filenameExtension: $0) }
 }

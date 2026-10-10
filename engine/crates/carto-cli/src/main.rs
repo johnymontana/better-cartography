@@ -1248,12 +1248,7 @@ fn main() -> Result<()> {
             name,
         } => {
             let mut s = Session::open_package(&package).context("opening package")?;
-            let layer = if carto_session::is_raster_file(&file) {
-                s.import_raster(&file, name.as_deref())
-            } else {
-                s.import_vector(&file, name.as_deref())
-            }
-            .context("importing")?;
+            let layer = s.import_file(&file, name.as_deref()).context("importing")?;
             s.save_package(&package).context("saving package")?;
             println!(
                 "added layer “{}” ({}) id={}",

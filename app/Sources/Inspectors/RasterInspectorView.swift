@@ -1,0 +1,412 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import SwiftUI
+
+/// The style of the selected raster layer, shown under the layer list in
+/// place of `StyleInspectorView`: single band through a ramp, or RGB with
+/// levels; resampling and nodata. A locked layer's style is shown disabled.
+struct RasterInspectorView: View {
+    let state: DocumentState
+    let document: MapDocument
+
+    var body: some View {
+        if let id = state.selectedLayerID,
+           let layer = state.layers.first(where: { $0.id == id }),
+           layer.kind == "raster" {
+            VStack(alignment: .leading, spacing: 0) {
+                Divider()
+                RasterStyleEditor(
+                    layerID: id, revision: state.revision,
+                    // The engine refuses style edits to locked layers.
+                    locked: state.isLocked(id),
+                    warnings: StyleInspectorView.warnings(state.renderWarnings, about: layer.name),
+                    document: document)
+                    .id(id)
+                    .padding(12)
+            }
+        }
+    }
+}
+
+/// Edits one raster layer's style through the engine's typed record
+/// (`Engine.rasterStyle`). As in `StyleEditor`, every control edits a local
+/// copy that goes to the engine in one `setRasterStyle` call, one undo step,
+/// once the edits settle (100 ms: a slider drag is one change); text fields
+/// hand their value on on Return or when they lose focus.
+private struct RasterStyleEditor: View {
+    let layerID: String
+    /// `DocumentState.revision`; a change means the engine may have changed
+    /// the style (undo, redo, another window), so it is read again.
+    let revision: Int
+    let locked: Bool
+    /// The last canvas render's warnings about this layer (a file that
+    /// cannot be read).
+    let warnings: [String]
+    let document: MapDocument
+
+    private static let debounceDelay = Duration.milliseconds(100)
+
+    /// The style being edited: the engine's, plus any edit not yet sent;
+    /// `nil` until the first read.
+    @State private var style: RasterStyleSpec?
+    /// The style as the engine last reported it.
+    @State private var committed: RasterStyleSpec?
+    @State private var debounce: Task<Void, Never>?
+    /// The raster's bands as GDAL reports them, read once per layer off the
+    /// main actor; `nil` while it loads or when the file cannot be read.
+    @State private var info: RasterInfoSpec?
+    @State private var ramps: [ColorRamp] = []
+    /// Each ramp's menu image, by name.
+    @State private var rampImages: [String: NSImage] = [:]
+    /// The band settings of the mode switched away from, to switch back to.
+    @State private var otherMode: BandStyleSpec?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Raster").font(.headline)
+            if let style {
+                Group {
+                    modePicker(style.bands)
+                    switch style.bands {
+                    case let .singleBand(band, ramp, min, max, interpolate):
+                        singleBandControls(band: band, ramp: ramp, min: min, max: max, interpolate: interpolate)
+                    case let .rgb(red, green, blue, alpha, levels):
+                        rgbControls(red: red, green: green, blue: blue, alpha: alpha, levels: levels)
+                    }
+                    Divider()
+                    Picker("Resampling", selection: resampling) {
+                        Text("Nearest").tag(Resampling.nearest)
+                        Text("Bilinear").tag(Resampling.bilinear)
+                        Text("Cubic").tag(Resampling.cubic)
+                    }
+                    .help("How source pixels are resampled to the screen: Nearest keeps cells crisp, "
+                        + "Bilinear and Cubic smooth them")
+                    Toggle("Transparent nodata", isOn: nodataTransparent)
+                        .help("Pixels holding a band’s nodata value are transparent; off draws the nodata "
+                            + "value as a value. Outside the raster is always transparent")
+                }
+                .disabled(locked)
+            }
+            if !warnings.isEmpty {
+                RenderWarnings(warnings: warnings)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: revision, initial: true) { load() }
+        .task { await loadInfo() }
+        .onDisappear { flush() }
+    }
+
+    // MARK: - Mode
+
+    private enum Mode: Hashable { case singleBand, rgb }
+
+    private func modePicker(_ bands: BandStyleSpec) -> some View {
+        Picker("Mode", selection: Binding(get: { Self.mode(of: bands) }, set: { switchMode(to: $0) })) {
+            Text("Single band").tag(Mode.singleBand)
+            Text("RGB").tag(Mode.rgb)
+        }
+        .pickerStyle(.segmented)
+        .help("Draw one band through a colour ramp, or three bands as red, green and blue")
+    }
+
+    private static func mode(of bands: BandStyleSpec) -> Mode {
+        if case .singleBand = bands { return .singleBand }
+        return .rgb
+    }
+
+    /// Switch mode, back to the settings the other mode had in this editor,
+    /// or to the engine's defaults for it: band 1 through viridis; bands 1–3
+    /// (as far as the raster has them) with GDAL's alpha band.
+    private func switchMode(to mode: Mode) {
+        guard let current = style?.bands, Self.mode(of: current) != mode else { return }
+        let next: BandStyleSpec
+        if let other = otherMode, Self.mode(of: other) == mode {
+            next = other
+        } else if mode == .singleBand {
+            next = .singleBand(band: 1, ramp: .named(name: "viridis"), min: nil, max: nil, interpolate: true)
+        } else {
+            let count = max(info?.bands ?? 3, 1)
+            next = .rgb(
+                red: 1, green: min(2, count), blue: min(3, count), alpha: info?.alphaBand,
+                levels: LevelsSpec(black: 0, white: 255, gamma: 1))
+        }
+        otherMode = current
+        edit { $0.bands = next }
+    }
+
+    // MARK: - Single band
+
+    @ViewBuilder
+    private func singleBandControls(
+        band: UInt32, ramp: RampSpec, min: Double?, max: Double?, interpolate: Bool
+    ) -> some View {
+        bandPicker("Band", selection: Binding(get: { band }, set: { new in
+            editSingle { b, _, _, _, _ in b = new }
+        }), used: [band])
+        .help("The band drawn through the ramp")
+        rampPicker(ramp: ramp)
+        RampStrip(colors: rampColors(ramp), stepped: !interpolate)
+            .frame(height: 10)
+            .accessibilityHidden(true)
+        LabeledContent("Range") {
+            HStack(spacing: 4) {
+                rangeField("Min", value: min) { new in editSingle { _, _, lo, _, _ in lo = new } }
+                Text("–").foregroundStyle(.secondary)
+                rangeField("Max", value: max) { new in editSingle { _, _, _, hi, _ in hi = new } }
+            }
+        }
+        .help("The data values the ramp is stretched from and to; empty takes the band’s approximate "
+            + "minimum and maximum, computed once from an overview")
+        HStack {
+            Toggle("Stepped", isOn: Binding(get: { !interpolate }, set: { stepped in
+                editSingle { _, _, _, _, i in i = !stepped }
+            }))
+            .help("Step between colours instead of blending: a named ramp becomes as many equal classes "
+                + "as it has colours, stops hold their colour up to the next")
+            Spacer()
+            Button("From data") {
+                editSingle { _, _, lo, hi, _ in lo = nil; hi = nil }
+            }
+            .disabled(min == nil && max == nil)
+            .help("Clear Min and Max: stretch the ramp over the band’s approximate minimum and maximum")
+        }
+    }
+
+    private func rampPicker(ramp: RampSpec) -> some View {
+        let selected: String = if case let .named(name) = ramp { name } else { "" }
+        return Picker("Ramp", selection: Binding(get: { selected }, set: { name in
+            guard !name.isEmpty else { return }
+            editSingle { _, r, _, _, _ in r = .named(name: name) }
+        })) {
+            if selected.isEmpty {
+                Text("Custom stops").tag("")
+            }
+            ForEach(ramps, id: \.name) { ramp in
+                Label {
+                    Text(ramp.name)
+                } icon: {
+                    if let image = rampImages[ramp.name] { Image(nsImage: image) }
+                }
+                .tag(ramp.name)
+            }
+        }
+        .help("The library ramp the band is drawn through (`carto style ramps`), stretched from Min to Max")
+    }
+
+    private func rangeField(_ title: String, value: Double?, set: @escaping (Double?) -> Void) -> some View {
+        TextField(title, value: Binding(get: { value }, set: set),
+                  format: .number.grouping(.never), prompt: Text("data"))
+            .labelsHidden()
+            .multilineTextAlignment(.trailing)
+            .frame(minWidth: 48, maxWidth: 90)
+            .accessibilityLabel(title)
+    }
+
+    /// The colours the strip shows: a library ramp's, or the stops'.
+    private func rampColors(_ ramp: RampSpec) -> [Color] {
+        switch ramp {
+        case let .named(name):
+            return ramps.first(where: { $0.name == name })?.stops.map(\.color) ?? []
+        case let .stops(stops):
+            return stops.map(\.color.color)
+        }
+    }
+
+    // MARK: - RGB
+
+    @ViewBuilder
+    private func rgbControls(red: UInt32, green: UInt32, blue: UInt32, alpha: UInt32?, levels: LevelsSpec) -> some View {
+        let used = [red, green, blue] + (alpha.map { [$0] } ?? [])
+        bandPicker("Red", selection: Binding(get: { red }, set: { new in
+            editRgb { r, _, _, _, _ in r = new }
+        }), used: used)
+        bandPicker("Green", selection: Binding(get: { green }, set: { new in
+            editRgb { _, g, _, _, _ in g = new }
+        }), used: used)
+        bandPicker("Blue", selection: Binding(get: { blue }, set: { new in
+            editRgb { _, _, b, _, _ in b = new }
+        }), used: used)
+        Picker("Alpha", selection: Binding(get: { alpha }, set: { new in
+            editRgb { _, _, _, a, _ in a = new }
+        })) {
+            Text("None").tag(UInt32?.none)
+            ForEach(bandChoices(used), id: \.self) { band in
+                Text("Band \(band)").tag(UInt32?.some(band))
+            }
+        }
+        .help("The band drawn as opacity, if any")
+        levelSlider("Black point", value: levels.black, range: 0...255) { new in
+            editRgb { _, _, _, _, l in l.black = RasterOptions.black(new, white: l.white) }
+        }
+        .help("The value drawn black: each channel is ((v − black) / (white − black)) ^ (1 / gamma), clamped")
+        levelSlider("White point", value: levels.white, range: 0...255) { new in
+            editRgb { _, _, _, _, l in l.white = RasterOptions.white(new, black: l.black) }
+        }
+        .help("The value drawn white; above 255 for a 16-bit image")
+        gammaSlider(levels.gamma)
+    }
+
+    private func levelSlider(
+        _ title: String, value: Double, range: ClosedRange<Double>, set: @escaping (Double) -> Void
+    ) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 6) {
+                Slider(value: Binding(get: { min(max(value, range.lowerBound), range.upperBound) }, set: set),
+                       in: range)
+                    .accessibilityLabel(title)
+                TextField(title, value: Binding(get: { value }, set: set), format: .number.grouping(.never))
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 52)
+            }
+        }
+    }
+
+    private func gammaSlider(_ gamma: Double) -> some View {
+        LabeledContent("Gamma") {
+            HStack(spacing: 6) {
+                Slider(value: Binding(get: { RasterOptions.position(ofGamma: gamma) }, set: { position in
+                    editRgb { _, _, _, _, l in l.gamma = RasterOptions.gamma(atPosition: position) }
+                }), in: 0...1)
+                .accessibilityLabel("Gamma")
+                .accessibilityValue(Text(gamma, format: .number.precision(.fractionLength(0...2))))
+                TextField("Gamma", value: Binding(get: { gamma }, set: { new in
+                    editRgb { _, _, _, _, l in l.gamma = RasterOptions.clampedGamma(new) }
+                }), format: .number.precision(.fractionLength(0...2)))
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 52)
+            }
+        }
+        .help("Above 1 brightens the mid-tones, below 1 darkens them (0.2–5; the slider is logarithmic)")
+    }
+
+    // MARK: - Shared controls
+
+    private func bandChoices(_ used: [UInt32]) -> [UInt32] {
+        RasterOptions.bands(count: info?.bands ?? 0, including: used)
+    }
+
+    private func bandPicker(_ title: String, selection: Binding<UInt32>, used: [UInt32]) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(bandChoices(used), id: \.self) { band in
+                Text("Band \(band)").tag(band)
+            }
+        }
+    }
+
+    private var resampling: Binding<Resampling> {
+        Binding(get: { style?.resampling ?? .bilinear }, set: { new in edit { $0.resampling = new } })
+    }
+
+    private var nodataTransparent: Binding<Bool> {
+        Binding(get: { style?.nodataTransparent ?? true }, set: { new in edit { $0.nodataTransparent = new } })
+    }
+
+    // MARK: - Editing
+
+    /// Change the edited copy and schedule the commit.
+    private func edit(_ change: (inout RasterStyleSpec) -> Void) {
+        guard var next = style else { return }
+        change(&next)
+        style = next
+        scheduleCommit()
+    }
+
+    private func editSingle(
+        _ change: (inout UInt32, inout RampSpec, inout Double?, inout Double?, inout Bool) -> Void
+    ) {
+        edit { s in
+            guard case .singleBand(var band, var ramp, var lo, var hi, var interpolate) = s.bands else { return }
+            change(&band, &ramp, &lo, &hi, &interpolate)
+            s.bands = .singleBand(band: band, ramp: ramp, min: lo, max: hi, interpolate: interpolate)
+        }
+    }
+
+    private func editRgb(
+        _ change: (inout UInt32, inout UInt32, inout UInt32, inout UInt32?, inout LevelsSpec) -> Void
+    ) {
+        edit { s in
+            guard case .rgb(var r, var g, var b, var a, var levels) = s.bands else { return }
+            change(&r, &g, &b, &a, &levels)
+            s.bands = .rgb(red: r, green: g, blue: b, alpha: a, levels: levels)
+        }
+    }
+
+    private func scheduleCommit() {
+        debounce?.cancel()
+        debounce = Task {
+            try? await Task.sleep(for: Self.debounceDelay)
+            guard !Task.isCancelled else { return }
+            flush()
+        }
+    }
+
+    /// Send the edited style now: one engine call, one undo step. A style
+    /// the engine refuses (Min above Max, a band the raster lacks) is
+    /// reported, and the editor goes back to the engine's.
+    private func flush() {
+        debounce?.cancel()
+        debounce = nil
+        guard let committed, let edit = style, edit != committed else { return }
+        document.performEngineEdit("Change Raster Style") { engine in
+            try engine.setRasterStyle(layerId: layerID, style: edit)
+        }
+        let current = try? document.engine.rasterStyle(layerId: layerID)
+        self.committed = current
+        if let current, current != style { style = current }
+    }
+
+    /// Read the style from the engine. Skipped when it is what this view last
+    /// committed, so a settled edit does not reset a slider still being
+    /// dragged; an outside change (undo) drops any edit not yet committed.
+    private func load() {
+        let current = try? document.engine.rasterStyle(layerId: layerID)
+        if committed != nil && current == committed { return }
+        if committed == nil {
+            ramps = document.engine.colorRamps()
+            rampImages = Dictionary(uniqueKeysWithValues: ramps.map { ramp in
+                (ramp.name, RampStrip.image(colors: ramp.stops.map(\.color)))
+            })
+        }
+        debounce?.cancel()
+        debounce = nil
+        committed = current
+        style = current
+    }
+
+    /// GDAL opens the file: off the main actor, once per layer (the editor
+    /// is recreated for another layer).
+    private func loadInfo() async {
+        let engine = document.engine
+        let id = layerID
+        info = await Task.detached { try? engine.layerRasterInfo(layerId: id) }.value
+    }
+}
+
+/// A ramp's colours as a horizontal strip: blended, or in equal steps.
+private struct RampStrip: View {
+    let colors: [Color]
+    let stepped: Bool
+
+    var body: some View {
+        let stops = RasterOptions.stripStops(colorCount: colors.count, stepped: stepped)
+        RoundedRectangle(cornerRadius: 2)
+            .fill(LinearGradient(
+                stops: stops.map { Gradient.Stop(color: colors[$0.index], location: $0.location) },
+                startPoint: .leading, endPoint: .trailing))
+            .overlay {
+                RoundedRectangle(cornerRadius: 2).strokeBorder(.secondary.opacity(0.5), lineWidth: 0.5)
+            }
+    }
+
+    /// The strip as a small image, for the ramp popup's items.
+    @MainActor
+    static func image(colors: [Color]) -> NSImage {
+        let renderer = ImageRenderer(content: RampStrip(colors: colors, stepped: false).frame(width: 48, height: 10))
+        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+        return renderer.nsImage ?? NSImage(size: NSSize(width: 48, height: 10))
+    }
+}

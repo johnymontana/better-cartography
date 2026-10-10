@@ -293,7 +293,7 @@ struct StyleEditor: View {
 }
 
 /// The last render's warnings about the layer, under the editor.
-private struct RenderWarnings: View {
+struct RenderWarnings: View {
     let warnings: [String]
 
     var body: some View {

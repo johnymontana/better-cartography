@@ -52,6 +52,34 @@ pub fn is_raster_file(path: &Path) -> bool {
             .map_or(true, |v| v.layers.is_empty())
 }
 
+/// What kind of data a file holds, as [`file_kind`] tells it apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    /// Vector layers, for [`Session::import_vector`].
+    Vector,
+    /// A raster with bands and no vector layers, for
+    /// [`Session::import_raster`].
+    Raster,
+    /// Neither as GDAL opens it (missing, unreadable, or a format only
+    /// DuckDB reads, such as GeoParquet).
+    Unknown,
+}
+
+/// Whether the file at `path` is a raster ([`is_raster_file`]), a vector
+/// file GDAL finds layers in, or neither: how File › Import Data… and
+/// `carto add` route a file ([`Session::import_file`]).
+pub fn file_kind(path: &Path) -> FileKind {
+    if is_raster_file(path) {
+        FileKind::Raster
+    } else if carto_data::vector_info(&carto_data::gdal_path(path))
+        .is_ok_and(|v| !v.layers.is_empty())
+    {
+        FileKind::Vector
+    } else {
+        FileKind::Unknown
+    }
+}
+
 /// What GDAL reports about the raster at `path` (an `http(s)://` URL through
 /// `/vsicurl/`): size, bands, georeferencing; for the raster inspector's
 /// band popups.
@@ -1505,6 +1533,21 @@ impl Session {
         )
     }
 
+    /// Add a layer for any file: a raster ([`file_kind`]) through
+    /// [`import_raster`](Self::import_raster), anything else through
+    /// [`import_vector`](Self::import_vector), whose error explains a file
+    /// it cannot read. One undo step.
+    pub fn import_file(
+        &mut self,
+        path: &Path,
+        name: Option<&str>,
+    ) -> Result<LayerSummary, SessionError> {
+        match file_kind(path) {
+            FileKind::Raster => self.import_raster(path, name),
+            FileKind::Vector | FileKind::Unknown => self.import_vector(path, name),
+        }
+    }
+
     /// Import a vector file into the project database and add a layer for
     /// it. The first layer added also sets the view to its extent.
     pub fn import_vector(
@@ -2500,6 +2543,19 @@ impl Session {
             .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
         match &layer.kind {
             LayerKind::Raster { style, .. } => Ok(style),
+            _ => Err(SessionError::NotRasterLayer(id.to_string())),
+        }
+    }
+
+    /// What GDAL reports about a raster layer's file (its bands, for the
+    /// raster inspector's band popups).
+    pub fn layer_raster_info(&self, id: &str) -> Result<RasterInfo, SessionError> {
+        let layer = self
+            .project
+            .layer(Self::parse_id(id)?)
+            .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
+        match &layer.kind {
+            LayerKind::Raster { source, .. } => Ok(carto_data::raster_info(&source.path)?),
             _ => Err(SessionError::NotRasterLayer(id.to_string())),
         }
     }
@@ -8101,6 +8157,44 @@ mod tests {
         assert!(err.contains("missing.tif"), "{err}");
         let err = s.describe_layer(&id).unwrap_err();
         assert!(matches!(err, SessionError::NotVectorLayer(_)), "{err}");
+    }
+
+    /// `file_kind` tells a raster from a vector file and from neither;
+    /// `import_file` adds each through its importer; `layer_raster_info`
+    /// reads a raster layer's bands and refuses other layers.
+    #[test]
+    fn import_file_routes_by_file_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let tif = dir.path().join("dem.tif");
+        write_gradient(&tif);
+        let rgb = dir.path().join("rgb.tif");
+        write_rgb(&rgb);
+        let geojson = dir.path().join("pt.geojson");
+        std::fs::write(
+            &geojson,
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
+            "properties": {}, "geometry": {"type": "Point", "coordinates": [1, 2]}}]}"#,
+        )
+        .unwrap();
+        let missing = dir.path().join("none.tif");
+        assert_eq!(file_kind(&tif), FileKind::Raster);
+        assert_eq!(file_kind(&geojson), FileKind::Vector);
+        assert_eq!(file_kind(&missing), FileKind::Unknown);
+
+        let mut s = Session::new("t");
+        let dem = s.import_file(&tif, None).unwrap();
+        assert_eq!(dem.kind, "raster");
+        assert_eq!(s.layer_raster_info(&dem.id).unwrap().bands, 1);
+        let image = s.import_file(&rgb, Some("Imagery")).unwrap();
+        assert_eq!(s.layer_raster_info(&image.id).unwrap().bands, 3);
+        assert!(s.import_file(&missing, None).is_err());
+        if spatial_available() {
+            let points = s.import_file(&geojson, None).unwrap();
+            assert_eq!(points.kind, "vector");
+            let err = s.layer_raster_info(&points.id).unwrap_err();
+            assert!(matches!(err, SessionError::NotRasterLayer(_)), "{err}");
+        }
+        assert!(s.layer_raster_info("nope").is_err());
     }
 
     /// `zoom_to_all` frames the raster and a vector layer together.
