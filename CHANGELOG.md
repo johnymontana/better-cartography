@@ -283,3 +283,12 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   do not, and a geometry reaching that meridian from the other copy's side is clipped a
   slit short of it rather than streaking. Greenwich-based layers and the golden scenes
   are unchanged.
+- Geographic layers in grads (#132): EPSG:4807, NTF (Paris), counts in grads from the
+  Paris meridian, so `is_geographic` did not count it and its layers were neither clipped
+  to the projection's domain nor split at its cut (streaking across a world map), nor
+  were their query window and `view_bbox` clamped to the world. Any angular unit now
+  counts: the domain is drawn in degrees and scaled into the layer's unit, and the window
+  and `view_bbox` clamp to the world and reach the poles in it (±100 grads), so such a
+  layer is clipped, split and windowed where the same data in WGS 84 is. Layers in
+  degrees, the golden scenes and the domains of #121/#136 are unchanged; a map whose own
+  CRS is in grads now has its scale worked out as for degrees.

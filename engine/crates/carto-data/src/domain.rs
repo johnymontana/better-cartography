@@ -44,7 +44,11 @@
 //! has another (NTF (Paris) in degrees, Batavia (Jakarta), Madrid 1870), by
 //! whose offset the domain is shifted (#121; [`prime_meridian_of`]). The
 //! cuts, the caps' centres and the bounding-box tests all follow from the
-//! shifted central meridian; latitudes need no shift.
+//! shifted central meridian; latitudes need no shift. A geographic CRS in
+//! another angular unit than the degree (NTF (Paris) as EPSG:4807, in
+//! grads) gets the domain drawn in degrees with every coordinate then
+//! divided by the unit's size in degrees, so that it is in the data's own
+//! unit (#132).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -197,11 +201,16 @@ impl ProjectionDomain {
     /// accepts), or `None` for a geographic CRS, a method without a known
     /// domain, or a CRS GDAL cannot read. Its longitudes are those of data
     /// on the prime meridian `source_pm`, in degrees east of Greenwich (0
-    /// for most geographic CRSs; see the [module docs](self)). Domains are
-    /// cached by definition and prime meridian, since every render compiles
-    /// one query per layer.
-    pub(crate) fn for_crs(crs: &str, source_pm: f64) -> Option<Arc<ProjectionDomain>> {
-        type Cache = Mutex<HashMap<(String, u64), Option<Arc<ProjectionDomain>>>>;
+    /// for most geographic CRSs), counted in units of `degrees_per_unit`
+    /// degrees (1, or 0.9 for grads; see the [module docs](self)). Domains
+    /// are cached by definition, prime meridian and unit, since every render
+    /// compiles one query per layer.
+    pub(crate) fn for_crs(
+        crs: &str,
+        source_pm: f64,
+        degrees_per_unit: f64,
+    ) -> Option<Arc<ProjectionDomain>> {
+        type Cache = Mutex<HashMap<(String, u64, u64), Option<Arc<ProjectionDomain>>>>;
         static CACHE: OnceLock<Cache> = OnceLock::new();
         const MAX_ENTRIES: usize = 64;
         let cache = CACHE.get_or_init(Cache::default);
@@ -210,14 +219,18 @@ impl ProjectionDomain {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
         };
-        let key = (crs.to_string(), source_pm.to_bits());
+        let key = (
+            crs.to_string(),
+            source_pm.to_bits(),
+            degrees_per_unit.to_bits(),
+        );
         if let Some(domain) = lock().get(&key) {
             return domain.clone();
         }
-        let domain = Self::from_definition(crs, source_pm).map(Arc::new);
+        let domain = Self::from_definition(crs, source_pm, degrees_per_unit).map(Arc::new);
         match &domain {
             Some(d) => {
-                tracing::debug!(crs, source_pm, method = %d.method, shape = ?d.shape, "projection domain")
+                tracing::debug!(crs, source_pm, degrees_per_unit, method = %d.method, shape = ?d.shape, "projection domain")
             }
             None => tracing::debug!(crs, "no projection domain: geometry is not clipped"),
         }
@@ -229,7 +242,11 @@ impl ProjectionDomain {
         domain
     }
 
-    fn from_definition(crs: &str, source_pm: f64) -> Option<ProjectionDomain> {
+    fn from_definition(
+        crs: &str,
+        source_pm: f64,
+        degrees_per_unit: f64,
+    ) -> Option<ProjectionDomain> {
         let srs = spatial_ref_without_io(crs)?;
         if !srs.is_projected() {
             return None;
@@ -249,17 +266,19 @@ impl ProjectionDomain {
                 (a.south_lat_degree + a.north_lat_degree) / 2.0,
             )
         });
-        Self::from_proj4(&proj4, area_centre, source_pm)
+        Self::from_proj4(&proj4, area_centre, source_pm, degrees_per_unit)
     }
 
     /// The domain of the projection a PROJ string describes, in longitudes
-    /// east of the prime meridian `source_pm` (degrees east of Greenwich).
-    /// `area_centre`, the centre of the CRS's area of use, stands in for
+    /// east of the prime meridian `source_pm` (degrees east of Greenwich),
+    /// in units of `degrees_per_unit` degrees. `area_centre`, the centre of
+    /// the CRS's area of use, in degrees east of Greenwich, stands in for
     /// `lon_0` or `lat_0` when the string leaves them out.
     fn from_proj4(
         proj4: &str,
         area_centre: Option<LonLat>,
         source_pm: f64,
+        degrees_per_unit: f64,
     ) -> Option<ProjectionDomain> {
         let params = ProjParams::parse(proj4);
         let method = params.text("proj")?;
@@ -353,13 +372,19 @@ impl ProjectionDomain {
             }
             _ => return None,
         };
-        Some(ProjectionDomain::new(method, shape, source_pm))
+        Some(ProjectionDomain::new(
+            method,
+            shape,
+            source_pm,
+            degrees_per_unit,
+        ))
     }
 
     /// The domain of `shape`, in longitudes east of the prime meridian
-    /// `source_pm` (degrees east of Greenwich).
-    fn new(method: &str, shape: Shape, source_pm: f64) -> ProjectionDomain {
-        let (excluded, safe) = match &shape {
+    /// `source_pm` (degrees east of Greenwich), in units of
+    /// `degrees_per_unit` degrees: drawn in degrees, then scaled (#132).
+    fn new(method: &str, shape: Shape, source_pm: f64, degrees_per_unit: f64) -> ProjectionDomain {
+        let (mut excluded, mut safe) = match &shape {
             Shape::Sheet {
                 lon_0,
                 lat_range,
@@ -368,6 +393,27 @@ impl ProjectionDomain {
             } => sheet_clip(*lon_0, source_pm, *lat_range, interruptions, !cylindrical),
             Shape::Cap { center, radius } => cap_clip(*center, *radius),
         };
+        if degrees_per_unit != 1.0 {
+            let unit = |v: f64| v / degrees_per_unit;
+            for polygon in &mut excluded {
+                for ring in std::iter::once(&mut polygon.exterior).chain(&mut polygon.holes) {
+                    for point in ring {
+                        *point = (unit(point.0), unit(point.1));
+                    }
+                }
+            }
+            if let Some(safe) = &mut safe {
+                for range in &mut safe.lon_ranges {
+                    *range = (unit(range.0), unit(range.1));
+                }
+                if let Some(range) = &mut safe.lat_range {
+                    *range = (unit(range.0), unit(range.1));
+                }
+                for b in &mut safe.disjoint_from {
+                    *b = Bbox::new(unit(b.min_x), unit(b.min_y), unit(b.max_x), unit(b.max_y));
+                }
+            }
+        }
         ProjectionDomain {
             method: method.to_string(),
             shape,
@@ -874,7 +920,7 @@ mod tests {
     use super::*;
 
     fn domain(crs: &str) -> Arc<ProjectionDomain> {
-        ProjectionDomain::for_crs(crs, 0.0).unwrap_or_else(|| panic!("{crs} has no domain"))
+        ProjectionDomain::for_crs(crs, 0.0, 1.0).unwrap_or_else(|| panic!("{crs} has no domain"))
     }
 
     fn sheet(d: &ProjectionDomain) -> (f64, (f64, f64), &[(f64, bool)]) {
@@ -959,7 +1005,10 @@ mod tests {
             "+proj=cass +lat_0=50",
             "not a crs",
         ] {
-            assert!(ProjectionDomain::for_crs(none, 0.0).is_none(), "{none}");
+            assert!(
+                ProjectionDomain::for_crs(none, 0.0, 1.0).is_none(),
+                "{none}"
+            );
         }
     }
 
@@ -969,18 +1018,19 @@ mod tests {
             "+proj=laea +lat_0=52 +lon_0=10",
             Some((100.0, -30.0)),
             0.0,
+            1.0,
         );
         assert_eq!(cap(&given.unwrap()).0, (10.0, 52.0));
         let missing =
-            ProjectionDomain::from_proj4("+proj=laea", Some((100.0, -30.0)), 0.0).unwrap();
+            ProjectionDomain::from_proj4("+proj=laea", Some((100.0, -30.0)), 0.0, 1.0).unwrap();
         assert_eq!(cap(&missing), ((100.0, -30.0), 170.0));
         assert_eq!(
-            cap(&ProjectionDomain::from_proj4("+proj=laea", None, 0.0).unwrap()).0,
+            cap(&ProjectionDomain::from_proj4("+proj=laea", None, 0.0, 1.0).unwrap()).0,
             (0.0, 0.0)
         );
-        assert!(ProjectionDomain::from_proj4("+proj=longlat", None, 0.0).is_none());
-        assert!(ProjectionDomain::from_proj4("+proj=robin +pm=nowhere", None, 0.0).is_none());
-        assert!(ProjectionDomain::from_proj4("+no_defs", None, 0.0).is_none());
+        assert!(ProjectionDomain::from_proj4("+proj=longlat", None, 0.0, 1.0).is_none());
+        assert!(ProjectionDomain::from_proj4("+proj=robin +pm=nowhere", None, 0.0, 1.0).is_none());
+        assert!(ProjectionDomain::from_proj4("+no_defs", None, 0.0, 1.0).is_none());
     }
 
     /// The SQL each kind of domain clips with.
@@ -1156,7 +1206,7 @@ mod tests {
     #[test]
     fn domains_move_to_the_sources_prime_meridian() {
         let on = |crs: &str, pm: f64| {
-            ProjectionDomain::for_crs(crs, pm).unwrap_or_else(|| panic!("{crs} has no domain"))
+            ProjectionDomain::for_crs(crs, pm, 1.0).unwrap_or_else(|| panic!("{crs} has no domain"))
         };
         for crs in ["EPSG:8857", "EPSG:3857", "+proj=robin +lon_0=150"] {
             let (greenwich, paris) = (on(crs, 0.0), on(crs, PARIS));
@@ -1219,7 +1269,7 @@ mod tests {
 
         for crs in ["EPSG:8857", "EPSG:3857", "+proj=robin +lon_0=150"] {
             let ranges = |pm: f64| {
-                ProjectionDomain::for_crs(crs, pm)
+                ProjectionDomain::for_crs(crs, pm, 1.0)
                     .unwrap()
                     .safe
                     .as_ref()
@@ -1233,7 +1283,7 @@ mod tests {
                 assert!((p.1 - (g.1 - PARIS)).abs() < 1e-9, "{crs}: {g:?} {p:?}");
             }
         }
-        let paris = ProjectionDomain::for_crs("EPSG:8857", PARIS).unwrap();
+        let paris = ProjectionDomain::for_crs("EPSG:8857", PARIS, 1.0).unwrap();
         let ranges = &paris.safe.as_ref().unwrap().lon_ranges;
         assert!((ranges[0].0 - west).abs() < 1e-9, "{ranges:?}");
         assert!((ranges[0].1 - east).abs() < 1e-9, "{ranges:?}");

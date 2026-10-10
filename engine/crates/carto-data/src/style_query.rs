@@ -38,7 +38,7 @@
 
 use carto_core::{Bbox, Rule, SymbolLayer};
 
-use crate::db::{clip_expr, geographic_info, transform_expr, world_lon_reach};
+use crate::db::{clip_expr, geographic_info, transform_expr};
 use crate::{quote_ident, quote_literal};
 
 /// Alias of the one-row subquery that holds the render parameters. Imported
@@ -334,7 +334,9 @@ const VIEW_GRID: u32 = 16;
 /// −182.34..177.66 east of Paris), so the world it is clamped to, and the
 /// longitudes a pole in view reaches, are widened by the meridian's offset
 /// on both sides (`world_lon_reach`, #136), as the query window's are. A
-/// Greenwich-based layer's world is −180..180, as before.
+/// Greenwich-based layer's world is −180..180, as before. A layer in grads
+/// (NTF (Paris) as EPSG:4807) has the same world in its own unit, its poles
+/// at ±100 grads (#132).
 fn view_bbox_sql(
     view: Bbox,
     source_crs: &str,
@@ -355,12 +357,12 @@ fn view_bbox_sql(
     let tolerance = view.width().max(view.height()) * 1e-3;
     let source = geographic_info(source_crs);
     let geographic = source.geographic;
-    let reach = world_lon_reach(source.prime_meridian);
+    let (reach, pole) = source.world();
     // Everything: the world for a geographic layer, else a rectangle far
     // larger than any projected CRS's extent but small enough that
     // intersection tests stay exact in doubles.
     let (lo_x, lo_y, hi_x, hi_y) = if geographic {
-        (-reach, -90.0, reach, 90.0)
+        (-reach, -pole, reach, pole)
     } else {
         (-1e12, -1e12, 1e12, 1e12)
     };
@@ -374,12 +376,14 @@ fn view_bbox_sql(
     // A pole in view adds its latitude at both ends of the longitude range.
     let poles = if geographic {
         format!(
-            "\n      UNION ALL SELECT x, lat, true FROM (VALUES (90.0), (-90.0)) AS p(lat), \
+            "\n      UNION ALL SELECT x, lat, true FROM (VALUES ({ly1}), ({ly0})) AS p(lat), \
              (VALUES ({lx0}), ({lx1})) AS q(x) \
              WHERE ST_Intersects(ST_MakeEnvelope(?, ?, ?, ?), \
              ST_Transform(ST_Point(0, lat), {src}, {tgt}, true))",
             lx0 = d(lo_x),
             lx1 = d(hi_x),
+            ly0 = d(lo_y),
+            ly1 = d(hi_y),
         )
     } else {
         String::new()
