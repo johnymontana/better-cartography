@@ -327,8 +327,9 @@ EOF
 
 ## Export
 
-`carto export` writes SVG (`carto-render::svg`), PNG or GeoTIFF; the format comes from
-`--format` or the extension of `--out` (`.svg`, `.png`, `.tif`/`.tiff`).
+`carto export` writes SVG (`carto-render::svg`), PNG, GeoTIFF (8 or 16 bits) or JPEG; the
+format comes from `--format` or the extension of `--out` (`.svg`, `.png`, `.tif`/`.tiff`,
+`.jpg`/`.jpeg`).
 
 **Geometry.** A map is laid out in points (1/72 in), the unit of every style length. A raster
 export has a page in points and a resolution: `--width/--height` in pixels give a page of
@@ -342,6 +343,8 @@ view, or `--extent`) is grown to the image's aspect ratio and spans the image ed
 ```sh
 carto export map.bcarto -o a1.png --page 594x841 --dpi 300 --progress   # 7016 × 9933 px
 carto export map.bcarto -o map.tif --dpi 150 --world-file --compress deflate
+carto export map.bcarto -o map16.tif --bits 16 --compress deflate        # UInt16 bands
+carto export map.bcarto -o map.jpg --quality 85                          # and map.jgw, map.prj
 carto export map.bcarto -o clear.png --transparent
 ```
 
@@ -353,13 +356,38 @@ byte a single-surface render. With more tiles, anti-aliased edge pixels differ b
 each tile's bounds before scan conversion, which re-quantizes their slopes. The PNG writer is the
 `png` crate's streaming encoder (RGB on paper, RGBA with `--transparent`); `render_png` goes
 through it too, so `carto render` and `carto export` of the same size write the same bytes.
+`StripRenderer` hands out the same strips one at a time, for writers that pull rows (JPEG) and
+for 16-bit strips.
 
 **GeoTIFF.** Every TIFF is a GeoTIFF: GDAL's GTiff driver, tiled, LZW by default (`--compress
 deflate|none`), BigTIFF when it could pass 4 GB, 3 bands or 4 with unassociated alpha, the
-geotransform `[min_x, px, 0, max_y, 0, -px]` (square pixels) and the map CRS as WKT.
-`--world-file` also writes `<stem>.tfw` (`.pgw` for a PNG), whose last two lines are the centre
-of the top-left pixel, and `<stem>.prj`. The view's rotation is not drawn, so the world file
-describes the image exactly.
+geotransform `[min_x, px, 0, max_y, 0, -px]` (square pixels) and the map CRS as WKT. LZW and
+DEFLATE use `PREDICTOR=2` (horizontal differencing), which shrinks flat fills further.
+`BIGTIFF=IF_SAFER` takes BigTIFF for a compressed image past 2 GB uncompressed, so a 30 000 ×
+20 000 export is a BigTIFF at 8 bits (2.4 GB uncompressed) as at 16 (4.8 GB).
+`--world-file` (or `--tfw`) also writes `<stem>.tfw` (`.pgw` for a PNG), whose last two lines
+are the centre of the top-left pixel, and `<stem>.prj`, for software that ignores GeoTIFF tags.
+The view's rotation is not drawn, so the world file describes the image exactly.
+
+**16 bits.** `--bits 16` (TIFF only) draws the tiles into a 16-bit Skia surface
+(`R16G16B16A16UNorm`), so blends and anti-aliasing keep 16 bits, and writes `UInt16` bands;
+rounded to 8 bits the image is the 8-bit export within the golden threshold
+(`polygons_3857_16_bit_tiff`). Should Skia's CPU raster ever refuse that colour type, the
+strips are drawn at 8 bits and widened on read (`StripRenderer::widened`), still a valid
+16-bit file but without the extra precision. Tiles are 1024 px a side at 16 bits, so a strip is
+the same 245 MB at 30 000 px wide as an 8-bit one.
+
+**JPEG.** `--format jpeg` or a `.jpg` extension, `--quality 1–100` (default 85), always with
+`<stem>.jgw` and `<stem>.prj`, since a JPEG holds no georeferencing. A JPEG has no alpha, so
+`--transparent` is refused, and it is at most 65 535 px a side. The encoder is the
+`jpeg-encoder` crate (pure Rust, MIT/Apache-2.0 with the IJG notice: this software is based in
+part on the work of the Independent JPEG Group), writing a baseline, interleaved JPEG with
+standard Huffman tables, chroma 4:2:0 below quality 90; it asks for rows top to bottom and each
+strip is drawn when it reaches it, so memory is one strip, a tile and one row of MCUs.
+
+**Memory, 30 000 × 20 000 px** (M3 Max, `huge_*_is_bounded` in `carto-session`, peak RSS):
+PNG 353 MB, 8-bit LZW TIFF 930–1010 MB, 16-bit DEFLATE TIFF 1000 MB, JPEG (quality 85)
+356 MB. A TIFF adds GDAL's blocks for one strip to the strip itself.
 
 **Jobs and cancellation.** `Session::prepare_raster_export` builds the scene (this part is not
 cancellable) and returns a `RasterExportJob` holding the display list and nothing of the

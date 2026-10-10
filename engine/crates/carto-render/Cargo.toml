@@ -14,6 +14,8 @@ geo-types = "0.7"
 geojson = "0.24"
 # Streaming PNG encoder for exports written strip by strip (`raster::PngWriter`).
 png = "0.18"
+# Streaming baseline JPEG encoder for JPEG exports (`raster::write_jpeg`).
+jpeg-encoder = "0.7"
 # The render thread builds a scene's layers in parallel (`cache`).
 rayon = "1"
 serde_json = { workspace = true }
@@ -31,7 +33,9 @@ offscreen = ["dep:objc2", "dep:objc2-metal"]
 
 [dev-dependencies]
 carto-testkit = { workspace = true }
-criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+# Reads exported JPEGs and TIFFs back in tests; carto-data's revision.
+gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf" }
+criterion ={ version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 # The SVG writer's renderer comparison (`svg::tests`): a second, independent
 # renderer for the SVGs it writes. `text` and `system-fonts` for `<text>`.
 resvg = { version = "0.48", default-features = false, features = ["text", "system-fonts"] }

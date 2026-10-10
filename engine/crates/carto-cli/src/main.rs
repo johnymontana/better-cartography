@@ -101,7 +101,7 @@ enum Command {
     /// move, group or ungroup layers, and save the package.
     Layer(LayerArgs),
     /// Export a package's current view to SVG (one group per layer, feature
-    /// ids, real text), PNG or GeoTIFF. Rasters are rendered in tiles, so
+    /// ids, real text), PNG, GeoTIFF (8 or 16 bits) or JPEG. Rasters are rendered in tiles, so
     /// any size works (e.g. --page 594x841 --dpi 300 for A1).
     Export {
         package: PathBuf,
@@ -110,7 +110,7 @@ enum Command {
         /// Output format; by default taken from the extension of --out.
         #[arg(long, value_enum)]
         format: Option<ExportFormat>,
-        /// Page width in scene units: pixels for PNG and TIFF, points (or CSS pixels)
+        /// Page width in scene units: pixels for PNG, TIFF and JPEG, points (or CSS pixels)
         /// for SVG. The engine refuses a zero width or height, as `Engine.export_svg`
         /// does, so the rule is not repeated here.
         #[arg(long, default_value_t = 1600, conflicts_with = "page")]
@@ -180,8 +180,8 @@ impl SvgArgs {
 /// Refuses the flags that an export to `format` would ignore, naming them.
 fn check_export_flags(format: ExportFormat, svg: &SvgArgs, raster: &RasterArgs) -> Result<()> {
     let (ignored, applies_to) = match format {
-        ExportFormat::Svg => (raster.given(), "PNG and TIFF"),
-        ExportFormat::Png | ExportFormat::Tiff => (svg.given(), "SVG"),
+        ExportFormat::Svg => (raster.given(), "PNG, TIFF and JPEG"),
+        ExportFormat::Png | ExportFormat::Tiff | ExportFormat::Jpeg => (svg.given(), "SVG"),
     };
     match ignored.as_slice() {
         [] => Ok(()),
@@ -190,7 +190,7 @@ fn check_export_flags(format: ExportFormat, svg: &SvgArgs, raster: &RasterArgs) 
     }
 }
 
-/// `carto export`'s PNG and TIFF options.
+/// `carto export`'s PNG, TIFF and JPEG options.
 #[derive(Args, Debug, Clone, PartialEq)]
 struct RasterArgs {
     /// PNG/TIFF: resolution in dots per inch (default 72). With --width and
@@ -202,15 +202,24 @@ struct RasterArgs {
     /// of --width and --height; needs --dpi.
     #[arg(long, value_parser = parse_page, requires = "dpi", value_name = "WxH")]
     page: Option<(f64, f64)>,
-    /// PNG/TIFF: transparent instead of white paper (an alpha channel).
+    /// PNG/TIFF: transparent instead of white paper (an alpha channel). A
+    /// JPEG has no alpha channel and refuses it.
     #[arg(long)]
     transparent: bool,
     /// PNG/TIFF: also write a world file (<stem>.pgw or .tfw) and <stem>.prj.
-    #[arg(long)]
+    /// A JPEG always gets <stem>.jgw and <stem>.prj.
+    #[arg(long, visible_alias = "tfw")]
     world_file: bool,
-    /// TIFF: compression (default lzw).
+    /// TIFF: compression (default lzw; lzw and deflate use PREDICTOR=2).
     #[arg(long, value_enum)]
     compress: Option<Compress>,
+    /// TIFF: bits per sample, 8 or 16 (default 8). 16 draws the map at 16
+    /// bits and writes UInt16 bands.
+    #[arg(long, value_parser = parse_bits)]
+    bits: Option<u8>,
+    /// JPEG: quality, 1 to 100 (default 85).
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
+    quality: Option<u8>,
     /// PNG/TIFF: export this extent instead of the package's view, in map CRS
     /// units: minx,miny,maxx,maxy. It is widened to the image's aspect ratio;
     /// the package is not changed.
@@ -222,6 +231,8 @@ struct RasterArgs {
 }
 
 impl RasterArgs {
+    const DEFAULT_QUALITY: u8 = 85;
+
     /// The flags given that only rasters take, for refusing them with SVG.
     fn given(&self) -> Vec<&'static str> {
         let flags = [
@@ -230,6 +241,8 @@ impl RasterArgs {
             ("--transparent", self.transparent),
             ("--world-file", self.world_file),
             ("--compress", self.compress.is_some()),
+            ("--bits", self.bits.is_some()),
+            ("--quality", self.quality.is_some()),
             ("--extent", self.extent.is_some()),
             ("--progress", self.progress),
         ];
@@ -242,15 +255,22 @@ impl RasterArgs {
         width: u32,
         height: u32,
     ) -> Result<RasterExportOptions> {
+        if self.compress.is_some() && format != ExportFormat::Tiff {
+            bail!("--compress applies to TIFF only");
+        }
+        if self.bits.is_some_and(|b| b != 8) && format != ExportFormat::Tiff {
+            bail!("--bits 16 applies to TIFF only");
+        }
+        if self.quality.is_some() && format != ExportFormat::Jpeg {
+            bail!("--quality applies to JPEG only");
+        }
         let format = match format {
-            ExportFormat::Png => {
-                if self.compress.is_some() {
-                    bail!("--compress applies to TIFF only");
-                }
-                RasterFormat::Png
-            }
+            ExportFormat::Png => RasterFormat::Png,
             ExportFormat::Tiff => RasterFormat::Tiff {
                 compression: self.compress.unwrap_or(Compress::Lzw).into(),
+            },
+            ExportFormat::Jpeg => RasterFormat::Jpeg {
+                quality: self.quality.unwrap_or(Self::DEFAULT_QUALITY),
             },
             ExportFormat::Svg => bail!("SVG is not a raster format"),
         };
@@ -266,6 +286,7 @@ impl RasterArgs {
         Ok(RasterExportOptions {
             format,
             size,
+            bits: self.bits.unwrap_or(8),
             background: (!self.transparent).then_some(Color::WHITE),
             world_file: self.world_file,
             extent: self.extent,
@@ -287,6 +308,15 @@ impl From<Compress> for TiffCompression {
             Compress::Deflate => TiffCompression::Deflate,
             Compress::None => TiffCompression::None,
         }
+    }
+}
+
+/// `--bits`: 8 or 16.
+fn parse_bits(s: &str) -> Result<u8, String> {
+    match s {
+        "8" => Ok(8),
+        "16" => Ok(16),
+        _ => Err(format!("expected 8 or 16 bits a sample, got {s:?}")),
     }
 }
 
@@ -574,6 +604,7 @@ enum ExportFormat {
     Svg,
     Png,
     Tiff,
+    Jpeg,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -605,8 +636,9 @@ fn export_format(format: Option<ExportFormat>, out: &std::path::Path) -> Result<
         Some("svg") => Ok(ExportFormat::Svg),
         Some("png") => Ok(ExportFormat::Png),
         Some("tif" | "tiff") => Ok(ExportFormat::Tiff),
+        Some("jpg" | "jpeg") => Ok(ExportFormat::Jpeg),
         _ => bail!(
-            "cannot tell the format of {} from its extension; pass --format svg, png or tiff",
+            "cannot tell the format of {} from its extension; pass --format svg, png, tiff or jpeg",
             out.display()
         ),
     }
@@ -862,8 +894,12 @@ fn main() -> Result<()> {
             match carto_data::raster_info(&file) {
                 Ok(r) if r.bands > 0 => {
                     println!(
-                        "raster  driver={} size={}×{} bands={}",
-                        r.driver, r.width, r.height, r.bands
+                        "raster  driver={} size={}×{} bands={} type={}",
+                        r.driver,
+                        r.width,
+                        r.height,
+                        r.bands,
+                        r.band_type.as_deref().unwrap_or("?")
                     );
                     if let Some(gt) = r.geo_transform {
                         println!(
@@ -1044,7 +1080,7 @@ fn main() -> Result<()> {
             check_export_flags(format, &svg, &raster)?;
             let s = Session::open_package(&package).context("opening package")?;
             match format {
-                ExportFormat::Png | ExportFormat::Tiff => {
+                ExportFormat::Png | ExportFormat::Tiff | ExportFormat::Jpeg => {
                     let options = raster.options(format, width, height)?;
                     let job = s.prepare_raster_export(&options).context("rendering")?;
                     for warning in s.last_render_warnings() {
@@ -1254,7 +1290,15 @@ mod tests {
         export_flags_check("out.svg", &["--precision", "3", "--unit", "mm"]).unwrap();
         assert_eq!(
             refused("out.svg", &["--dpi", "300", "--transparent"]),
-            "--dpi, --transparent apply to PNG and TIFF only"
+            "--dpi, --transparent apply to PNG, TIFF and JPEG only"
+        );
+        assert_eq!(
+            refused("out.jpg", &["--outline-text"]),
+            "--outline-text applies to SVG only"
+        );
+        assert_eq!(
+            refused("out.svg", &["--quality", "85", "--bits", "16"]),
+            "--bits, --quality apply to PNG, TIFF and JPEG only"
         );
     }
 
@@ -1434,6 +1478,44 @@ mod tests {
         assert_eq!(parse_page("210×297"), Ok((210.0, 297.0)));
     }
 
+    /// #164: `--bits 16` for a TIFF, `--quality` for a JPEG (85 by
+    /// default), each refused for the other formats; `--tfw` is
+    /// `--world-file`.
+    #[test]
+    fn bits_quality_and_tfw_parse() {
+        let (w, h, raster) = export_args(&["--bits", "16", "--compress", "deflate"]).unwrap();
+        let options = raster.options(ExportFormat::Tiff, w, h).unwrap();
+        assert_eq!(options.bits, 16);
+        for format in [ExportFormat::Png, ExportFormat::Jpeg] {
+            let err = raster.options(format, w, h).unwrap_err().to_string();
+            assert!(err.contains("TIFF only"), "{err}");
+        }
+        let (w, h, raster) = export_args(&["--bits", "8"]).unwrap();
+        assert_eq!(raster.options(ExportFormat::Png, w, h).unwrap().bits, 8);
+        for bad in ["12", "0", "sixteen"] {
+            assert!(export_args(&["--bits", bad]).is_err(), "{bad}");
+        }
+
+        let (w, h, raster) = export_args(&["--quality", "60"]).unwrap();
+        let options = raster.options(ExportFormat::Jpeg, w, h).unwrap();
+        assert_eq!(options.format, RasterFormat::Jpeg { quality: 60 });
+        assert_eq!(options.bits, 8);
+        let err = raster.options(ExportFormat::Png, w, h).unwrap_err();
+        assert!(err.to_string().contains("JPEG only"), "{err}");
+        for bad in ["0", "101"] {
+            assert!(export_args(&["--quality", bad]).is_err(), "{bad}");
+        }
+        let (w, h, raster) = export_args(&[]).unwrap();
+        assert_eq!(
+            raster.options(ExportFormat::Jpeg, w, h).unwrap().format,
+            RasterFormat::Jpeg { quality: 85 }
+        );
+
+        let (_, _, raster) = export_args(&["--tfw"]).unwrap();
+        assert!(raster.world_file);
+        assert_eq!(raster.given(), ["--world-file"]);
+    }
+
     #[test]
     fn describe_and_style_check_parse() {
         let cli = Cli::try_parse_from(["carto", "describe", "m.bcarto", "id"]).unwrap();
@@ -1511,6 +1593,8 @@ mod tests {
         assert_eq!(format(None, "map.Png").unwrap(), ExportFormat::Png);
         assert_eq!(format(None, "map.tif").unwrap(), ExportFormat::Tiff);
         assert_eq!(format(None, "map.TIFF").unwrap(), ExportFormat::Tiff);
+        assert_eq!(format(None, "map.jpg").unwrap(), ExportFormat::Jpeg);
+        assert_eq!(format(None, "map.JPEG").unwrap(), ExportFormat::Jpeg);
         assert_eq!(
             format(Some(ExportFormat::Png), "map.svg").unwrap(),
             ExportFormat::Png,

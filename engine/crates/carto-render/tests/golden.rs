@@ -449,6 +449,83 @@ fn polygons_3857_144dpi() {
     golden::assert_png(&golden_dir(), "polygons-3857-144dpi", &rgba, width, height);
 }
 
+/// The polygons scene as a 16-bit GeoTIFF (#164): drawn into 16-bit tiles,
+/// written as `UInt16` bands, read back through `raster_info` and GDAL, and,
+/// rounded to 8 bits, the 8-bit render within the golden threshold.
+#[test]
+fn polygons_3857_16_bit_tiff() {
+    let name = "polygons-3857";
+    let Some(db) = database(name) else {
+        return;
+    };
+    let project = scene(name);
+    let vp = viewport(&db, &project);
+    let dl = display_list(&db, &project, &vp);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("polygons-16.tif");
+    let layout = carto_data::GeoTiffLayout {
+        width: WIDTH,
+        height: HEIGHT,
+        alpha: false,
+        bits: 16,
+        compression: carto_data::TiffCompression::Deflate,
+    };
+    let px = vp.extent.width() / f64::from(WIDTH);
+    let gt = [vp.extent.min_x, px, 0.0, vp.extent.max_y, 0.0, -px];
+    let wkt = carto_data::crs_wkt("EPSG:3857").unwrap();
+    let mut tiff = carto_data::GeoTiffWriter::create(&path, layout, gt, &wkt).unwrap();
+    let mut strips = carto_render::StripRenderer::new(
+        &dl,
+        1.0,
+        (WIDTH, HEIGHT),
+        Some(Color::WHITE),
+        64,
+        carto_render::SampleDepth::Sixteen,
+    )
+    .unwrap();
+    while let Some(strip) = strips.next_strip().unwrap() {
+        tiff.write_strip(strip.y, strip.height, &strip.rgba)
+            .unwrap();
+    }
+    tiff.finish().unwrap();
+
+    let info = carto_data::raster_info(&path).unwrap();
+    assert_eq!((info.width, info.height, info.bands), (320, 200, 3));
+    assert_eq!(info.band_type.as_deref(), Some("UInt16"));
+    assert!(info.crs_wkt.unwrap().contains("Pseudo-Mercator"));
+    let ds = gdal::Dataset::open(&path).unwrap();
+    let (w, h) = (WIDTH as usize, HEIGHT as usize);
+    let bands: Vec<Vec<u16>> = (1..=3)
+        .map(|b| {
+            let band = ds.rasterband(b).unwrap();
+            band.read_as::<u16>((0, 0), (w, h), (w, h), None)
+                .unwrap()
+                .into_shape_and_vec()
+                .1
+        })
+        .collect();
+    assert!(
+        bands[0].iter().any(|v| v % 257 != 0),
+        "levels between the 8-bit ones"
+    );
+    let narrow = |v: u16| ((u32::from(v) + 128) / 257) as u8;
+    let rgba: Vec<u8> = (0..w * h)
+        .flat_map(|i| {
+            [
+                narrow(bands[0][i]),
+                narrow(bands[1][i]),
+                narrow(bands[2][i]),
+                255,
+            ]
+        })
+        .collect();
+    let eight = render(&db, &project, &vp);
+    let score = golden::dssim(&eight, &rgba, WIDTH, HEIGHT);
+    // Against the render `polygons_3857` holds to the golden image, not the
+    // image itself, so that `UPDATE_GOLDEN=1` never writes this one there.
+    assert!(score < THRESHOLD, "dssim {score} against the 8-bit render");
+}
+
 #[test]
 fn lines_3857() {
     assert_scene("lines-3857");
