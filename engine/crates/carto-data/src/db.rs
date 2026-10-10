@@ -2739,11 +2739,16 @@ mod tests {
     /// The projected GeoJSON of every feature of `table` that is not wholly
     /// outside `target`'s domain, as a style query reads it.
     fn projected(db: &Database, table: &str, target: &str) -> Vec<String> {
+        projected_from(db, table, "EPSG:4326", target)
+    }
+
+    /// [`projected`] for a table in `source_crs`.
+    fn projected_from(db: &Database, table: &str, source_crs: &str, target: &str) -> Vec<String> {
         let g = "\"geom\"";
-        let clipped = clip_expr(g, "EPSG:4326", target).unwrap();
+        let clipped = clip_expr(g, source_crs, target).unwrap();
         let sql = format!(
             "SELECT ST_AsGeoJSON({}) AS g FROM {table} WHERE NOT ST_IsEmpty({clipped})",
-            transform_expr(g, "EPSG:4326", target)
+            transform_expr(g, source_crs, target)
         );
         db.query_json(&sql)
             .unwrap_or_else(|e| panic!("{target}: {e}"))
@@ -3170,10 +3175,11 @@ mod tests {
     /// in grads come back as the WGS 84 ones do, to a millimetre. Through
     /// EPSG:4807 itself, whose datum PROJ shifts by some hundred metres on
     /// the way to WGS 84, the lines clear of the cut come back whole on the
-    /// same sides, to within a kilometre; the line across the cut is left
-    /// out there, since the shift moves NTF's cut off WGS 84's. Before #132
-    /// grads were not geographic: the line across the map's cut was not
-    /// clipped and streaked across the map.
+    /// same sides, to within a kilometre, and the line across the cut in
+    /// two pieces, one at each edge, to within two: its slit is twice the
+    /// shift wide (#177, #195). Before #132 grads were not geographic: the
+    /// line across the map's cut was not clipped and streaked across the
+    /// map.
     #[test]
     fn layers_in_grads_are_cut_where_the_map_is() {
         let Some(db) = spatial_available() else {
@@ -3215,23 +3221,25 @@ mod tests {
                 }
             }
         };
-        let across = projected_lines(&db, "across_grads", PARIS_GRADS, target);
-        assert_eq!(across.len(), 1);
-        let pieces = &across[0];
-        assert_eq!(pieces.len(), 2, "{pieces:?}");
-        for piece in pieces {
-            assert!(
-                piece
-                    .iter()
-                    .all(|p| p[0].abs() <= half_width * (1.0 + 1e-9)),
-                "beyond ±{half_width}: {piece:?}"
+        for (crs, tolerance) in [(PARIS_GRADS, 1e-3), ("EPSG:4807", 2e3)] {
+            let across = projected_lines(&db, "across_grads", crs, target);
+            assert_eq!(across.len(), 1, "{crs}");
+            let pieces = &across[0];
+            assert_eq!(pieces.len(), 2, "{crs}: {pieces:?}");
+            for piece in pieces {
+                assert!(
+                    piece
+                        .iter()
+                        .all(|p| p[0].abs() <= half_width * (1.0 + 1e-9)),
+                    "{crs}: beyond ±{half_width}: {piece:?}"
+                );
+            }
+            alike(
+                pieces,
+                &projected_lines(&db, "across_wgs84", "EPSG:4326", target)[0],
+                tolerance,
             );
         }
-        alike(
-            pieces,
-            &projected_lines(&db, "across_wgs84", "EPSG:4326", target)[0],
-            1e-3,
-        );
         for (crs, tolerance) in [(PARIS_GRADS, 1e-3), ("EPSG:4807", 1e3)] {
             for (table, side) in [("east", 1.0), ("beyond", -1.0)] {
                 let whole = projected_lines(&db, &format!("{table}_grads"), crs, target);
@@ -3245,6 +3253,106 @@ mod tests {
                 alike(&whole[0], &wgs84[0], tolerance);
             }
         }
+    }
+
+    /// A polygon in EPSG:4807 (NTF (Paris), in grads) across the map's cut
+    /// is cut and split as the same polygon in WGS 84 is (#195): on Equal
+    /// Earth, two pieces, one at each edge of the map, each as narrow as
+    /// the WGS 84 one and within two kilometres of it (the slit along the
+    /// cut is twice the datum shift wide, #177). PROJ shifts NTF to WGS
+    /// 84 by some hundred metres, so the map's cut, Greenwich's 180°, lies
+    /// about 0.0006 grads west of 200 grads less Paris's meridian. Cut a
+    /// 1e-7° slit from there, as before #177, the polygon's western piece
+    /// reached past the real cut and streaked across the map, as Fiji did
+    /// in Natural Earth's countries written into EPSG:4807 by `ogr2ogr`.
+    #[test]
+    fn polygons_in_grads_on_a_shifted_datum_are_cut_where_the_map_is() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        // 179.5° E to 179.5° W of Greenwich (written past 180°) and 16° to
+        // 17° S, Fiji's latitudes.
+        let corners = [
+            (179.5, -17.0),
+            (180.5, -17.0),
+            (180.5, -16.0),
+            (179.5, -16.0),
+            (179.5, -17.0),
+        ];
+        let wkt = |points: &[(f64, f64)]| {
+            let points: Vec<String> = points.iter().map(|(x, y)| format!("{x} {y}")).collect();
+            format!("ST_GeomFromText('POLYGON (({}))')", points.join(", "))
+        };
+        // Each corner as PROJ writes it in EPSG:4807, kept east of the
+        // others past 200 grads, as data not split at the cut is.
+        let grads: Vec<(f64, f64)> = corners
+            .iter()
+            .map(|(lon, lat)| {
+                let v: serde_json::Value = serde_json::from_str(&one(
+                    &db,
+                    &format!(
+                        "SELECT ST_X(p) AS x, ST_Y(p) AS y FROM (SELECT ST_Transform(\
+                         ST_Point({lon}, {lat}), 'EPSG:4326', 'EPSG:4807', true) AS p)"
+                    ),
+                ))
+                .unwrap();
+                let x = v["x"].as_f64().unwrap();
+                (
+                    if x < 0.0 { x + 400.0 } else { x },
+                    v["y"].as_f64().unwrap(),
+                )
+            })
+            .collect();
+        let cut = (180.0 - PARIS_PM) / 0.9;
+        assert!(
+            grads[0].0 < cut && grads[1].0 > cut,
+            "the polygon straddles the cut: {grads:?}"
+        );
+        db.execute_batch(&format!(
+            "CREATE TABLE fiji_wgs84 AS SELECT {} AS geom; \
+             CREATE TABLE fiji_grads AS SELECT {} AS geom;",
+            wkt(&corners),
+            wkt(&grads),
+        ))
+        .unwrap();
+        let target = "EPSG:8857";
+        let half_width = x_of(&db, 180.0, target).abs();
+        // Each piece's west and east x, west piece first.
+        let pieces = |table: &str, crs: &str| {
+            let rows = projected_from(&db, table, crs, target);
+            assert_eq!(rows.len(), 1, "{crs}: {rows:?}");
+            let mut spans: Vec<(f64, f64)> = polygon_coordinates(&rows[0])
+                .iter()
+                .map(|piece| {
+                    piece
+                        .iter()
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |s, p| {
+                            (s.0.min(p[0]), s.1.max(p[0]))
+                        })
+                })
+                .collect();
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            spans
+        };
+        let wgs84 = pieces("fiji_wgs84", "EPSG:4326");
+        let grads = pieces("fiji_grads", "EPSG:4807");
+        assert_eq!(wgs84.len(), 2, "{wgs84:?}");
+        assert_eq!(grads.len(), 2, "two pieces, no more: {grads:?}");
+        for (g, w) in grads.iter().zip(&wgs84) {
+            assert!(
+                g.0 >= -half_width * (1.0 + 1e-9) && g.1 <= half_width * (1.0 + 1e-9),
+                "beyond ±{half_width}: {grads:?}"
+            );
+            assert!(
+                g.1 - g.0 < half_width / 100.0,
+                "a streak across the map: {grads:?}"
+            );
+            assert!(
+                (g.0 - w.0).abs() < 2e3 && (g.1 - w.1).abs() < 2e3,
+                "{grads:?} vs {wgs84:?}"
+            );
+        }
+        assert!(grads[0].0 < 0.0 && grads[1].1 > 0.0, "{grads:?}");
     }
 
     /// The query window and `view_bbox` of a layer in grads on the Paris
