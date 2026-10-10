@@ -1,0 +1,349 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Edits one vector layer's style through the engine's typed records
+/// (`Engine.styleRules`): the style-level options, the rule list, the
+/// selected rule's filter, scale range and symbol-layer stack, and the
+/// selected symbol layer's properties.
+///
+/// Every control edits a local copy of the style; the copy goes to the
+/// engine in one `setStyleRules` call, one undo step, once the edits settle
+/// (100 ms: a colour drag, stepper clicks or a list drag are one change).
+/// Text fields hand their text on only on Return or when they lose focus.
+struct StyleEditor: View {
+    let layerID: String
+    /// For the name Export Style… suggests.
+    let layerName: String
+    /// `DocumentState.revision`; a change means the engine may have changed
+    /// the style (undo, redo, a preset, another window), so it is read again.
+    let revision: Int
+    /// Locked itself or by a group: the style shows, but cannot be edited.
+    let locked: Bool
+    let document: MapDocument
+
+    private static let debounceDelay = Duration.milliseconds(100)
+
+    /// The style being edited: the engine's, plus any edit not yet sent.
+    @State private var rules = StyleRules(rules: [], symbolLevels: false, obstacle: .off)
+    /// The style as the engine last reported it; `nil` before the first
+    /// read, or when it failed.
+    @State private var committed: StyleRules?
+    /// Indexes into `rules.rules` and the selected rule's `layers`.
+    @State private var selectedRule: Int?
+    @State private var selectedSymbolLayer: Int?
+    /// A rule to start renaming in place (one just added).
+    @State private var renamingRule: Int?
+    @State private var debounce: Task<Void, Never>?
+    @State private var defaults = SymbolDefaults()
+    @State private var swatches: [Swatch] = []
+    @State private var presets: [StylePresetSummary] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            if committed != nil {
+                Group {
+                    styleOptions
+                    RuleList(
+                        rules: edited.rules, selection: ruleSelection, renaming: $renamingRule,
+                        addRule: addRule)
+                    if let index = selectedRule, rules.rules.indices.contains(index) {
+                        let rule = edited.rules.element(index, fallback: rules.rules[index])
+                        RuleDetail(rule: rule)
+                            .id(index)
+                        SymbolLayerStack(
+                            layers: rule.layers, selection: $selectedSymbolLayer,
+                            newLayer: newSymbolLayer)
+                        if let layer = selectedSymbolLayer, rules.rules[index].layers.indices.contains(layer) {
+                            SymbolLayerControls(
+                                layer: rule.layers.element(layer, fallback: rules.rules[index].layers[layer]),
+                                defaults: defaults, swatches: swatches)
+                                // New property state (the last constant of a
+                                // property in SQL) per symbol layer.
+                                .id("\(index)/\(layer)")
+                        }
+                    }
+                }
+                .disabled(locked)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: revision, initial: true) { load() }
+        .onDisappear { flush() }
+    }
+
+    // MARK: - Header and style-level options
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Text("Style").font(.headline).fixedSize()
+            Spacer()
+            Menu("Preset") {
+                ForEach(PresetGroup.all, id: \.geometry) { group in
+                    let matching = presets.filter { $0.geometry == group.geometry }
+                    if !matching.isEmpty {
+                        Section(group.title) {
+                            ForEach(matching, id: \.id) { preset in
+                                Button(preset.name) { apply(preset) }
+                                    .help(preset.description)
+                            }
+                        }
+                    }
+                }
+            }
+            .menuStyle(.button)
+            .fixedSize()
+            .disabled(locked || committed == nil)
+            .help("Replace the style with one of the library’s")
+            Menu {
+                Button("Export Style…", action: exportStyle)
+                Button("Import Style…", action: importStyle)
+                    .disabled(locked)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(committed == nil)
+            .help("Export or import the style as JSON")
+        }
+    }
+
+    private var styleOptions: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Symbol levels", isOn: edited.symbolLevels)
+                .help("Draw one symbol layer at a time across all rules and features, so the "
+                    + "first layers (casings) lie under all the second ones (fills)")
+            Picker("Blocks labels", selection: edited.obstacle) {
+                Text("Off").tag(ObstacleMode.off)
+                Text("Outlines only").tag(ObstacleMode.outline)
+                Text("Fills and outlines").tag(ObstacleMode.full)
+            }
+            .help("Keep other layers’ labels off this layer’s strokes, or off its strokes and "
+                + "out of its filled polygons")
+        }
+    }
+
+    // MARK: - Editing
+
+    /// The edited style: a write changes the copy and schedules the commit.
+    private var edited: Binding<StyleRules> {
+        Binding(get: { rules }, set: { rules = $0; scheduleCommit() })
+    }
+
+    /// Selecting another rule shows its stack, with nothing selected in it.
+    private var ruleSelection: Binding<Int?> {
+        Binding(get: { selectedRule }, set: { index in
+            if index != selectedRule { selectedSymbolLayer = nil }
+            selectedRule = index
+        })
+    }
+
+    /// A new rule above the selected one (drawn after it), with a copy of its
+    /// symbol (none when no rule is selected), every feature and every
+    /// scale, renamed in place.
+    private func addRule() {
+        let source = selectedRule.flatMap { rules.rules.indices.contains($0) ? rules.rules[$0] : nil }
+        let layers = source?.layers ?? []
+        let names = Set(rules.rules.map(\.name))
+        var number = rules.rules.count + 1
+        while names.contains("Rule \(number)") { number += 1 }
+        let rule = StyleRule(name: "Rule \(number)", filter: nil, minScale: nil, maxScale: nil, layers: layers)
+        let index = selectedRule.map { min($0 + 1, rules.rules.count) } ?? rules.rules.count
+        edited.wrappedValue.rules.insert(rule, at: index)
+        selectedRule = index
+        selectedSymbolLayer = nil
+        renamingRule = index
+    }
+
+    /// A symbol layer of `kind` with the engine's defaults for this layer
+    /// (a label reads its name column), or `nil` when the engine fails.
+    private func newSymbolLayer(_ kind: SymbolLayerKind) -> SymbolLayerSpec? {
+        defaults.layer(kind) ?? (try? document.engine.newSymbolLayer(layerId: layerID, kind: kind))
+    }
+
+    private func scheduleCommit() {
+        debounce?.cancel()
+        debounce = Task {
+            try? await Task.sleep(for: Self.debounceDelay)
+            guard !Task.isCancelled else { return }
+            flush()
+        }
+    }
+
+    /// Send the edited style now: one engine call, one undo step. Runs when
+    /// the edits settle, when the editor goes away (another selection) and
+    /// before a preset or an import replaces the style. A style the engine
+    /// refuses (a reversed scale range) is reported, and the editor goes
+    /// back to the engine's.
+    private func flush() {
+        debounce?.cancel()
+        debounce = nil
+        guard let committed, rules != committed else { return }
+        let edit = rules
+        document.performEngineEdit("Change Style") { engine in
+            try engine.setStyleRules(layerId: layerID, rules: edit)
+        }
+        let current = try? document.engine.styleRules(layerId: layerID)
+        self.committed = current
+        if let current, current != rules { show(current) }
+    }
+
+    /// Read the style from the engine. Skipped when it is what this view last
+    /// committed, so a settled edit does not reset a picker the user is still
+    /// dragging; an outside change (undo) drops any edit not yet committed.
+    private func load() {
+        let current = try? document.engine.styleRules(layerId: layerID)
+        if committed != nil && current == committed { return }
+        if committed == nil {
+            defaults = SymbolDefaults(engine: document.engine, layerID: layerID)
+            swatches = document.engine.swatches()
+            presets = document.engine.listStylePresets()
+        }
+        debounce?.cancel()
+        debounce = nil
+        committed = current
+        if let current { show(current) }
+    }
+
+    /// Show `style`, keeping the selection where it still exists; at first
+    /// the top rule (drawn last, listed first) is selected.
+    private func show(_ style: StyleRules) {
+        rules = style
+        if let index = selectedRule, !style.rules.indices.contains(index) { selectedRule = nil }
+        if selectedRule == nil, !style.rules.isEmpty { selectedRule = style.rules.count - 1 }
+        if let index = selectedRule, let layer = selectedSymbolLayer,
+           !style.rules[index].layers.indices.contains(layer) {
+            selectedSymbolLayer = nil
+        }
+        if let rename = renamingRule, !style.rules.indices.contains(rename) { renamingRule = nil }
+    }
+
+    // MARK: - Presets, export and import
+
+    private func apply(_ preset: StylePresetSummary) {
+        flush()
+        document.performEngineEdit("Apply “\(preset.name)” Style") { engine in
+            try engine.applyStylePreset(layerId: layerID, presetId: preset.id)
+        }
+    }
+
+    private func exportStyle() {
+        flush()
+        let json: String
+        do {
+            json = try document.engine.getStyle(layerId: layerID)
+        } catch {
+            document.presentError(error)
+            return
+        }
+        let panel = NSSavePanel()
+        panel.title = "Export Style"
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "\(layerName) style.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try Data(json.utf8).write(to: url, options: .atomic)
+        } catch {
+            document.presentError(error)
+        }
+    }
+
+    /// Replace the style with a JSON file's; the engine validates it, and its
+    /// objection is shown as a sheet.
+    private func importStyle() {
+        let panel = NSOpenPanel()
+        panel.title = "Import Style"
+        panel.message = "Choose a style JSON file, as Export Style… or `carto style get` writes it"
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let json: String
+        do {
+            json = try String(contentsOf: url, encoding: .utf8)
+        } catch {
+            document.presentError(error)
+            return
+        }
+        flush()
+        document.performEngineEdit("Import Style") { engine in
+            try engine.setStyle(layerId: layerID, json: json)
+        }
+    }
+}
+
+/// The preset menu's sections, by the geometry `StylePresetSummary` names.
+private struct PresetGroup {
+    let geometry: String
+    let title: String
+
+    static let all = [
+        PresetGroup(geometry: "polygon", title: "Polygons"),
+        PresetGroup(geometry: "line", title: "Lines"),
+        PresetGroup(geometry: "point", title: "Points"),
+    ]
+}
+
+/// The engine's new symbol layers for one layer (`Engine.newSymbolLayer`):
+/// what a stack's "+" adds, and the constant a property switched back from
+/// SQL gets when it had none.
+struct SymbolDefaults {
+    private var layers: [SymbolLayerKind: SymbolLayerSpec] = [:]
+
+    init() {}
+
+    init(engine: Engine, layerID: String) {
+        for kind in SymbolLayerKind.all {
+            layers[kind] = try? engine.newSymbolLayer(layerId: layerID, kind: kind)
+        }
+    }
+
+    func layer(_ kind: SymbolLayerKind) -> SymbolLayerSpec? { layers[kind] }
+
+    var fillColor: StyleColor {
+        if case let .fill(color) = layers[.fill], let c = color.constantValue { return c }
+        return .black
+    }
+
+    /// Also a marker's outline when it is turned on.
+    var stroke: StrokeSpec {
+        if case let .stroke(stroke) = layers[.stroke] { return stroke }
+        return StrokeSpec(color: .constant(.black), width: .constant(1), dash: nil)
+    }
+
+    var markerSize: Double {
+        if case let .marker(_, size, _, _) = layers[.marker], let v = size.constantValue { return v }
+        return 6
+    }
+
+    var markerFill: StyleColor {
+        if case let .marker(_, _, fill, _) = layers[.marker], let c = fill.constantValue { return c }
+        return .black
+    }
+
+    var markerOutline: StrokeSpec {
+        if case let .marker(_, _, _, stroke?) = layers[.marker] { return stroke }
+        return self.stroke
+    }
+
+    var label: LabelSpec? {
+        if case let .label(label) = layers[.label] { return label }
+        return nil
+    }
+}
+
+extension Binding {
+    /// The element at `index`, or `fallback` once there is none (a rule
+    /// removed while a control still shows it); writes to a missing element
+    /// are dropped.
+    func element<Element>(_ index: Int, fallback: Element) -> Binding<Element> where Value == [Element] {
+        Binding<Element>(
+            get: { wrappedValue.indices.contains(index) ? wrappedValue[index] : fallback },
+            set: { if wrappedValue.indices.contains(index) { wrappedValue[index] = $0 } })
+    }
+}

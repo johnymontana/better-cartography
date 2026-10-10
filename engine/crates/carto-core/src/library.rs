@@ -12,7 +12,10 @@ use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::style::{Color, Expr, SymbolLayer, VectorStyle};
+use crate::style::{
+    Color, Expr, FillSymbol, LabelSymbol, MarkerShape, MarkerSymbol, StrokeSymbol, SymbolLayer,
+    VectorStyle,
+};
 
 /// What a colour ramp is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -318,14 +321,8 @@ pub fn fit_preset(preset: &StylePreset, columns: &[&str]) -> VectorStyle {
     if preset.id != "places" {
         return style;
     }
-    let column = |wanted: &str| {
-        columns
-            .iter()
-            .find(|c| c.eq_ignore_ascii_case(wanted))
-            .map(|c| quote_identifier(c))
-    };
-    let text = column("name").or_else(|| column("name_en"));
-    let priority = column("pop_max");
+    let text = label_column(columns);
+    let priority = column(columns, "pop_max");
     for rule in &mut style.rules {
         rule.symbol.layers.retain_mut(|layer| {
             let SymbolLayer::Label(label) = layer else {
@@ -343,6 +340,62 @@ pub fn fit_preset(preset: &StylePreset, columns: &[&str]) -> VectorStyle {
         });
     }
     style
+}
+
+/// The first of `columns` called `wanted`, ignoring case, as SQL.
+fn column(columns: &[&str], wanted: &str) -> Option<String> {
+    columns
+        .iter()
+        .find(|c| c.eq_ignore_ascii_case(wanted))
+        .map(|c| quote_identifier(c))
+}
+
+/// The column a label's text comes from: `name`, else `name_en` (ignoring
+/// case), as SQL; `None` when there is neither.
+fn label_column(columns: &[&str]) -> Option<String> {
+    column(columns, "name").or_else(|| column(columns, "name_en"))
+}
+
+/// The kinds of symbol layer, for [`new_symbol_layer`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SymbolLayerKind {
+    Fill,
+    Stroke,
+    Marker,
+    Label,
+}
+
+/// The text a new label gets on a layer without a name column.
+pub const NEW_LABEL_TEXT: &str = "Label";
+
+/// A new symbol layer of `kind` with the defaults, for a layer with these
+/// `columns` (what the style inspector's "+" adds): a fill in the default
+/// polygon colour, a solid black 1 pt stroke ([`StrokeSymbol::default`]),
+/// the default point marker (a 6 pt red circle with a white outline), or a
+/// label with [`LabelSymbol::new`]'s defaults whose text is the layer's name
+/// column as [`fit_preset`] picks it, else the constant [`NEW_LABEL_TEXT`].
+pub fn new_symbol_layer(kind: SymbolLayerKind, columns: &[&str]) -> SymbolLayer {
+    match kind {
+        SymbolLayerKind::Fill => SymbolLayer::Fill(FillSymbol {
+            color: Color::rgb(0xcf, 0xd8, 0xdc).into(),
+        }),
+        SymbolLayerKind::Stroke => SymbolLayer::Stroke(StrokeSymbol::default()),
+        SymbolLayerKind::Marker => SymbolLayer::Marker(MarkerSymbol {
+            shape: MarkerShape::Circle,
+            size: 6.0.into(),
+            fill: Color::rgb(0xe5, 0x39, 0x35).into(),
+            stroke: Some(StrokeSymbol {
+                color: Color::WHITE.into(),
+                ..StrokeSymbol::default()
+            }),
+        }),
+        SymbolLayerKind::Label => {
+            SymbolLayer::Label(LabelSymbol::new(match label_column(columns) {
+                Some(sql) => Expr::Sql { sql },
+                None => Expr::Constant(NEW_LABEL_TEXT.to_string()),
+            }))
+        }
+    }
 }
 
 /// A column name as SQL: bare when it is a plain identifier, else quoted.
@@ -363,6 +416,36 @@ fn quote_identifier(name: &str) -> String {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn new_symbol_layers_have_the_defaults() {
+        let SymbolLayer::Stroke(stroke) = new_symbol_layer(SymbolLayerKind::Stroke, &[]) else {
+            panic!("a stroke");
+        };
+        assert_eq!(stroke, StrokeSymbol::default());
+        let SymbolLayer::Label(label) =
+            new_symbol_layer(SymbolLayerKind::Label, &["geom", "Name_EN", "name"])
+        else {
+            panic!("a label");
+        };
+        assert_eq!(label, LabelSymbol::new(Expr::Sql { sql: "name".into() }));
+        let SymbolLayer::Label(label) = new_symbol_layer(SymbolLayerKind::Label, &["geom"]) else {
+            panic!("a label");
+        };
+        assert_eq!(label.text, Expr::Constant(NEW_LABEL_TEXT.to_string()));
+        // Each is a valid style on its own.
+        for kind in [
+            SymbolLayerKind::Fill,
+            SymbolLayerKind::Stroke,
+            SymbolLayerKind::Marker,
+            SymbolLayerKind::Label,
+        ] {
+            let style = VectorStyle::simple(crate::style::Symbol {
+                layers: vec![new_symbol_layer(kind, &["NAME"])],
+            });
+            style.validate().unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+        }
+    }
 
     #[test]
     fn ramps_parse_and_are_valid() {

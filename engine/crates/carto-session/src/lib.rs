@@ -25,7 +25,7 @@ use carto_render::{
 use serde::{Deserialize, Serialize};
 
 pub use carto_core::Bbox;
-pub use carto_core::library::{ColorRamp, RampKind, Swatch};
+pub use carto_core::library::{ColorRamp, RampKind, Swatch, SymbolLayerKind};
 /// The style model, for callers that convert it (the UniFFI layer's typed
 /// style records).
 pub use carto_core::style;
@@ -1687,6 +1687,20 @@ impl Session {
     /// The style library's swatches: named colours in groups.
     pub fn swatches(&self) -> Vec<Swatch> {
         library::swatches().to_vec()
+    }
+
+    /// A new symbol layer of `kind` with the defaults, for the vector layer
+    /// `id`: what the style inspector adds to a rule. A label's text is the
+    /// layer's name column when it has one ([`library::new_symbol_layer`]).
+    /// Nothing changes; the caller puts it in a style.
+    pub fn new_symbol_layer(
+        &self,
+        id: &str,
+        kind: SymbolLayerKind,
+    ) -> Result<style::SymbolLayer, SessionError> {
+        let columns = self.vector_columns(id)?.unwrap_or_default();
+        let columns: Vec<&str> = columns.iter().map(String::as_str).collect();
+        Ok(library::new_symbol_layer(kind, &columns))
     }
 
     /// Fill, stroke and stroke width of the layer's first rule, or `None`

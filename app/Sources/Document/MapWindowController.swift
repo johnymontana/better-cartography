@@ -22,11 +22,7 @@ final class MapWindowController: NSWindowController {
         windowFrameAutosaveName = "MapWindow"
 
         let split = NSSplitViewController()
-        let layers = NSHostingController(rootView: VStack(spacing: 0) {
-            LayerListView(state: document.state, document: document)
-            LayerInspectorView(state: document.state, document: document)
-            StyleInspectorView(state: document.state, document: document)
-        })
+        let layers = NSHostingController(rootView: SidebarView(document: document))
         let sidebar = NSSplitViewItem(sidebarWithViewController: layers)
         sidebar.minimumThickness = 220
         sidebar.canCollapse = true
@@ -42,4 +38,30 @@ final class MapWindowController: NSWindowController {
     @IBAction func zoomToFit(_ sender: Any?) { canvas?.zoomToFit(sender) }
     @IBAction func zoomIn(_ sender: Any?) { canvas?.zoomIn(sender) }
     @IBAction func zoomOut(_ sender: Any?) { canvas?.zoomOut(sender) }
+}
+
+/// The layer list over the inspectors of the selected layer. The inspectors
+/// scroll: they take the height they need, as far as the window leaves the
+/// list at least its minimum, and the list has the rest.
+private struct SidebarView: View {
+    let document: MapDocument
+
+    @State private var inspectorHeight: CGFloat = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            LayerListView(state: document.state, document: document)
+                .frame(minHeight: 160)
+            ScrollView {
+                VStack(spacing: 0) {
+                    LayerInspectorView(state: document.state, document: document)
+                    StyleInspectorView(state: document.state, document: document)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { inspectorHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: inspectorHeight)
+            .layoutPriority(1)
+        }
+    }
 }

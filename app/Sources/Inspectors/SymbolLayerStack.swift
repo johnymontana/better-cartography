@@ -1,0 +1,143 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import SwiftUI
+
+/// The selected rule's symbol layers, drawn bottom to top and listed top
+/// first. Rows drag to reorder; "+" adds a Fill, Stroke, Marker or Label
+/// with the engine's defaults on top; "−" or Delete removes the selected one.
+struct SymbolLayerStack: View {
+    @Binding var layers: [SymbolLayerSpec]
+    @Binding var selection: Int?
+    /// A new symbol layer of a kind, from the engine.
+    let newLayer: (SymbolLayerKind) -> SymbolLayerSpec?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Symbol layers").font(.subheadline.weight(.semibold))
+            List(selection: $selection) {
+                ForEach(Array(layers.indices.reversed()), id: \.self) { index in
+                    HStack(spacing: 6) {
+                        SymbolPreview(layers: [layers[index]])
+                        Text(layers[index].title)
+                        Spacer(minLength: 4)
+                    }
+                    .tag(index)
+                }
+                .onMove(perform: move)
+                .onDelete { rows in
+                    // List rows to stack indexes, the highest first.
+                    let indexes = rows.map { layers.count - 1 - $0 }.sorted(by: >)
+                    for index in indexes { remove(index) }
+                }
+            }
+            .listStyle(.bordered(alternatesRowBackgrounds: false))
+            .frame(height: StyleListMetrics.height(rows: layers.count))
+            .overlay {
+                if layers.isEmpty {
+                    Text("No symbol layers: the rule draws nothing")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            StyleListButtons(
+                add: {
+                    Menu {
+                        ForEach(SymbolLayerKind.all, id: \.self) { kind in
+                            Button(kind.title) { add(kind) }
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Add a symbol layer on top")
+                },
+                remove: { if let index = selection { remove(index) } },
+                canRemove: selection != nil,
+                removeHelp: "Remove the selected symbol layer")
+        }
+    }
+
+    private func add(_ kind: SymbolLayerKind) {
+        guard let layer = newLayer(kind) else { return }
+        layers.append(layer)
+        selection = layers.count - 1
+    }
+
+    private func remove(_ index: Int) {
+        guard layers.indices.contains(index) else { return }
+        layers.remove(at: index)
+        selection = layers.isEmpty ? nil : max(0, index - 1)
+    }
+
+    /// `offsets` and `destination` are list positions (the stack reversed);
+    /// the selection follows a moved layer.
+    private func move(from offsets: IndexSet, to destination: Int) {
+        let count = layers.count
+        let selectedRow = selection.map { count - 1 - $0 }
+        var order = Array(0..<count)
+        order.move(fromOffsets: offsets, toOffset: destination)
+        let shown = Array(layers.reversed())
+        let moved = Array(order.map { shown[$0] }.reversed())
+        guard moved != layers else { return }
+        layers = moved
+        if let row = selectedRow, let newRow = order.firstIndex(of: row) {
+            selection = count - 1 - newRow
+        }
+    }
+}
+
+extension SymbolLayerKind {
+    static let all: [SymbolLayerKind] = [.fill, .stroke, .marker, .label]
+
+    var title: String {
+        switch self {
+        case .fill: "Fill"
+        case .stroke: "Stroke"
+        case .marker: "Marker"
+        case .label: "Label"
+        }
+    }
+}
+
+extension SymbolLayerSpec {
+    var kind: SymbolLayerKind {
+        switch self {
+        case .fill: .fill
+        case .stroke: .stroke
+        case .marker: .marker
+        case .label: .label
+        }
+    }
+
+    var title: String { kind.title }
+
+    /// The colour a list row shows for the layer: a fill's, a stroke's, a
+    /// marker's fill; `nil` for a label, which a swatch would misdescribe.
+    var previewColor: ColorValue? {
+        switch self {
+        case let .fill(color): color
+        case let .stroke(stroke): stroke.color
+        case let .marker(_, _, fill, _): fill
+        case .label: nil
+        }
+    }
+}
+
+extension ColorValue {
+    var constantValue: StyleColor? {
+        if case let .constant(c) = self { c } else { nil }
+    }
+}
+
+extension NumberValue {
+    var constantValue: Double? {
+        if case let .constant(v) = self { v } else { nil }
+    }
+}
+
+extension TextValue {
+    var constantValue: String? {
+        if case let .constant(s) = self { s } else { nil }
+    }
+}
