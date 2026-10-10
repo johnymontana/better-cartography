@@ -638,6 +638,10 @@ pub struct Session {
     /// The warnings of the scene drawn last; see
     /// [`last_render_warnings`](Self::last_render_warnings).
     last_warnings: RefCell<Vec<String>>,
+    /// A command the next [`import_vector`](Self::import_vector) runs last
+    /// in its transaction, so tests can make an import fail part way.
+    #[cfg(test)]
+    import_failure: Option<Box<dyn carto_core::command::Command>>,
 }
 
 impl Session {
@@ -649,6 +653,8 @@ impl Session {
             package_dir: None,
             scene: SceneCache::new(),
             last_warnings: RefCell::default(),
+            #[cfg(test)]
+            import_failure: None,
         }
     }
 
@@ -682,17 +688,14 @@ impl Session {
             extent,
             ..self.project.view.clone()
         });
-        self.history.begin("Change projection");
-        let mut result = self
-            .history
-            .execute(&mut self.project, Box::new(SetCrs::new(crs)));
-        if let (Ok(()), Some(view)) = (&result, view) {
-            result = self
-                .history
-                .execute(&mut self.project, Box::new(SetView::new(view)));
-        }
-        self.history.end();
-        result?;
+        self.history
+            .transaction(&mut self.project, "Change projection", |h, p| {
+                h.execute(p, Box::new(SetCrs::new(crs)))?;
+                if let Some(view) = view {
+                    h.execute(p, Box::new(SetView::new(view)))?;
+                }
+                Ok::<_, SessionError>(())
+            })?;
         Ok(true)
     }
 
@@ -716,6 +719,8 @@ impl Session {
             package_dir: Some(dir.to_path_buf()),
             scene: SceneCache::new(),
             last_warnings: RefCell::default(),
+            #[cfg(test)]
+            import_failure: None,
         })
     }
 
@@ -1104,22 +1109,27 @@ impl Session {
             style,
         );
         let id = layer.id;
-        let is_first = self.project.layers.is_empty();
-        self.history.begin(format!("Import “{}”", layer.name));
-        self.history
-            .execute(&mut self.project, Box::new(AddLayer { layer, index: None }))?;
-        if is_first
-            && let Some(ext) = extent
-            && ext.is_valid()
-        {
-            let view = View {
+        // The first layer also frames the view on its data.
+        let view = extent
+            .filter(|ext| self.project.layers.is_empty() && ext.is_valid())
+            .map(|ext| View {
                 extent: ext.padded(0.05),
                 ..self.project.view.clone()
-            };
-            self.history
-                .execute(&mut self.project, Box::new(SetView::new(view)))?;
-        }
-        self.history.end();
+            });
+        #[cfg(test)]
+        let injected = self.import_failure.take();
+        let label = format!("Import “{}”", layer.name);
+        self.history.transaction(&mut self.project, label, |h, p| {
+            h.execute(p, Box::new(AddLayer { layer, index: None }))?;
+            if let Some(view) = view {
+                h.execute(p, Box::new(SetView::new(view)))?;
+            }
+            #[cfg(test)]
+            if let Some(cmd) = injected {
+                h.execute(p, cmd)?;
+            }
+            Ok::<_, SessionError>(())
+        })?;
         tracing::info!(table = %id, rows = summary.rows, "imported vector layer");
         self.layer_summary(id)
     }
@@ -1181,17 +1191,13 @@ impl Session {
                     .execute(&mut self.project, Box::new(RemoveLayer::new(*id)))?;
             }
             _ => {
-                self.history.begin(format!("Remove {} layers", roots.len()));
-                for id in &roots {
-                    if let Err(e) = self
-                        .history
-                        .execute(&mut self.project, Box::new(RemoveLayer::new(*id)))
-                    {
-                        self.history.abort(&mut self.project)?;
-                        return Err(e.into());
+                let label = format!("Remove {} layers", roots.len());
+                self.history.transaction(&mut self.project, label, |h, p| {
+                    for id in &roots {
+                        h.execute(p, Box::new(RemoveLayer::new(*id)))?;
                     }
-                }
-                self.history.end();
+                    Ok::<_, SessionError>(())
+                })?;
             }
         }
         Ok(roots.len())
@@ -3848,6 +3854,56 @@ mod tests {
 
         let empty: [&str; 0] = [];
         assert_eq!(s.remove_layers(&empty).unwrap(), 0);
+        assert!(!s.can_undo());
+    }
+
+    /// A command whose `apply` always fails.
+    #[derive(Debug)]
+    struct Fails;
+
+    impl carto_core::command::Command for Fails {
+        fn label(&self) -> String {
+            "Fail".into()
+        }
+        fn apply(&mut self, _: &mut Project) -> Result<(), carto_core::command::CommandError> {
+            Err(carto_core::command::CommandError::Other("refused".into()))
+        }
+        fn revert(&mut self, _: &mut Project) -> Result<(), carto_core::command::CommandError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_failed_import_leaves_no_transaction_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("square.geojson");
+        std::fs::write(&path, SQUARE).unwrap();
+
+        // The first import adds the layer and frames the view, then fails.
+        let mut s = Session::new("t");
+        let before = s.project_json().unwrap();
+        s.import_failure = Some(Box::new(Fails));
+        let error = s.import_vector(&path, None).unwrap_err();
+        assert_eq!(error.to_string(), "refused");
+        assert_eq!(s.project_json().unwrap(), before, "layer and view reverted");
+        assert!(!s.can_undo());
+        // The next edit is its own step, not part of the failed import.
+        let extent = Bbox::new(0.0, 0.0, 10.0, 10.0);
+        s.set_view_extent(extent).unwrap();
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Change view"));
+        assert!(!s.can_undo());
+        assert_eq!(s.project_json().unwrap(), before);
+
+        // A later import that fails leaves the earlier one its own step.
+        let first = s.import_vector(&path, Some("First")).unwrap();
+        let before = s.project_json().unwrap();
+        s.import_failure = Some(Box::new(Fails));
+        assert!(s.import_vector(&path, Some("Second")).is_err());
+        assert_eq!(s.project_json().unwrap(), before);
+        s.rename_layer(&first.id, "Renamed").unwrap();
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Rename layer"));
+        assert_eq!(s.project_json().unwrap(), before);
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Import “First”"));
         assert!(!s.can_undo());
     }
 
