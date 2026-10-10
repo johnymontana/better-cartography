@@ -366,6 +366,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   clip makes such a layer's geometry valid first. Natural Earth countries written by `ogr2ogr
   -t_srs EPSG:4267` used to fail on Robinson 150 with a `TopologyException`, and pieces cut at a
   seam could land on the far edge of the map as a streak (#177).
+- The sliver Fiji drew across an Equal Earth map from a layer in EPSG:4807 (NTF (Paris) in
+  grads) is gone with #177's datum-wide slits; tests now hold a polygon and a line in EPSG:4807
+  across the map's cut to two pieces, one at each edge, as in WGS 84 (#195).
 - An imported layer of more than one kind of geometry (points and polygons in one GeoJSON) draws
   every kind: its default style has each kind's preset, polygons under lines under points, each
   rule filtered by `ST_GeometryType`. The style used to follow the first feature's type alone,
