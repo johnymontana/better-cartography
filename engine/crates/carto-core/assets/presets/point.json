@@ -1,0 +1,28 @@
+{
+  "id": "point",
+  "name": "Point",
+  "description": "Red circles with a white outline: the default for points.",
+  "geometry": "point",
+  "match": [],
+  "style": {
+    "rules": [
+      {
+        "name": "default",
+        "symbol": {
+          "layers": [
+            {
+              "type": "marker",
+              "shape": "circle",
+              "size": 6.0,
+              "fill": "#e53935",
+              "stroke": {
+                "color": "#ffffff",
+                "width": 1.0
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "id": "roads",
+  "name": "Roads",
+  "description": "Cased roads: white over grey, every casing under every road.",
+  "geometry": "line",
+  "match": [
+    "road",
+    "roads",
+    "street",
+    "streets",
+    "highway",
+    "highways",
+    "motorway",
+    "motorways",
+    "transport",
+    "transportation"
+  ],
+  "style": {
+    "rules": [
+      {
+        "name": "roads",
+        "symbol": {
+          "layers": [
+            {
+              "type": "stroke",
+              "color": "#a9a29a",
+              "width": 2.5
+            },
+            {
+              "type": "stroke",
+              "color": "#ffffff",
+              "width": 1.5
+            }
+          ]
+        }
+      }
+    ],
+    "symbol_levels": true
+  }
+}

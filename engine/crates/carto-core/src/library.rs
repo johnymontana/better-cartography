@@ -1,0 +1,515 @@
+//! The style library (PLAN §3.2): named colour ramps, swatches and style
+//! presets, the opinionated defaults a new layer starts from.
+//!
+//! The data lives in JSON files under `assets/` and is compiled in, so
+//! there is no I/O here: each kind is parsed once, on first use, and the
+//! tests check every file parses and validates. The ramps are what the
+//! `color_ramp(name, t)` style SQL macro reads; the presets are what
+//! [`default_style_for`] picks from when a layer is imported, and what
+//! `apply_style_preset` applies.
+
+use std::sync::LazyLock;
+
+use serde::{Deserialize, Serialize};
+
+use crate::style::{Color, Expr, SymbolLayer, VectorStyle};
+
+/// What a colour ramp is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RampKind {
+    /// Low to high: one hue or a perceptual run of hues.
+    Sequential,
+    /// Two hues diverging from a light midpoint.
+    Diverging,
+    /// Distinct colours for categories, in no order.
+    Qualitative,
+}
+
+impl RampKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RampKind::Sequential => "sequential",
+            RampKind::Diverging => "diverging",
+            RampKind::Qualitative => "qualitative",
+        }
+    }
+}
+
+/// A named colour ramp: evenly spaced stops, at least two.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColorRamp {
+    /// Unique ignoring case; `color_ramp` matches it ignoring case.
+    pub name: String,
+    pub kind: RampKind,
+    /// Where the colours come from: `matplotlib`, `ColorBrewer`, or
+    /// `Better Cartography` for the hypsometric sets.
+    pub source: String,
+    pub stops: Vec<Color>,
+}
+
+/// A named colour from the swatch palette, in a group such as `Water`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Swatch {
+    pub group: String,
+    pub name: String,
+    pub color: Color,
+}
+
+/// The kind of geometry a preset is made for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PresetGeometry {
+    Polygon,
+    Line,
+    Point,
+}
+
+impl PresetGeometry {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PresetGeometry::Polygon => "polygon",
+            PresetGeometry::Line => "line",
+            PresetGeometry::Point => "point",
+        }
+    }
+
+    /// The preset geometry for a DuckDB/GDAL geometry type name such as
+    /// `MULTIPOLYGON` or `LINESTRING`: polygons, lines and points by name,
+    /// anything else (unknown, a collection) polygon.
+    pub fn of_type(geometry_type: Option<&str>) -> Self {
+        match geometry_type.map(str::to_ascii_uppercase) {
+            Some(t) if t.contains("POLYGON") => PresetGeometry::Polygon,
+            Some(t) if t.contains("LINESTRING") => PresetGeometry::Line,
+            Some(t) if t.contains("POINT") => PresetGeometry::Point,
+            _ => PresetGeometry::Polygon,
+        }
+    }
+}
+
+/// A complete vector style with a name, for one kind of geometry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StylePreset {
+    /// Stable identifier, the file name: `water`, `rivers`.
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub geometry: PresetGeometry,
+    /// Lower-case words that pick this preset for a layer whose name has
+    /// one of them (see [`default_style_for`]).
+    #[serde(rename = "match")]
+    pub match_words: Vec<String>,
+    pub style: VectorStyle,
+}
+
+/// The preset files in matching order: within a geometry, the first preset
+/// with a matching word wins, so `admin` comes before `water` (a countries
+/// layer "without lakes" is still countries). `land`, `line` and `point`
+/// are each geometry's default.
+const PRESET_FILES: [(&str, &str); 9] = [
+    ("admin", include_str!("../assets/presets/admin.json")),
+    ("water", include_str!("../assets/presets/water.json")),
+    ("land", include_str!("../assets/presets/land.json")),
+    ("rivers", include_str!("../assets/presets/rivers.json")),
+    (
+        "boundaries",
+        include_str!("../assets/presets/boundaries.json"),
+    ),
+    ("roads", include_str!("../assets/presets/roads.json")),
+    ("line", include_str!("../assets/presets/line.json")),
+    ("places", include_str!("../assets/presets/places.json")),
+    ("point", include_str!("../assets/presets/point.json")),
+];
+
+const RAMPS_JSON: &str = include_str!("../assets/ramps.json");
+const SWATCHES_JSON: &str = include_str!("../assets/swatches.json");
+
+static RAMPS: LazyLock<Vec<ColorRamp>> = LazyLock::new(|| {
+    serde_json::from_str(RAMPS_JSON).expect("assets/ramps.json is checked by the tests")
+});
+
+static SWATCHES: LazyLock<Vec<Swatch>> = LazyLock::new(|| {
+    serde_json::from_str(SWATCHES_JSON).expect("assets/swatches.json is checked by the tests")
+});
+
+static PRESETS: LazyLock<Vec<StylePreset>> = LazyLock::new(|| {
+    PRESET_FILES
+        .iter()
+        .map(|(id, json)| {
+            serde_json::from_str(json)
+                .unwrap_or_else(|e| panic!("assets/presets/{id}.json is invalid: {e}"))
+        })
+        .collect()
+});
+
+/// Every colour ramp, in the library's order.
+pub fn ramps() -> &'static [ColorRamp] {
+    &RAMPS
+}
+
+/// The ramp called `name`, ignoring case.
+pub fn ramp(name: &str) -> Option<&'static ColorRamp> {
+    ramps().iter().find(|r| r.name.eq_ignore_ascii_case(name))
+}
+
+/// Every swatch, grouped, in the library's order.
+pub fn swatches() -> &'static [Swatch] {
+    &SWATCHES
+}
+
+/// Every style preset, in matching order.
+pub fn presets() -> &'static [StylePreset] {
+    &PRESETS
+}
+
+/// The preset with this id, exactly.
+pub fn preset(id: &str) -> Option<&'static StylePreset> {
+    presets().iter().find(|p| p.id == id)
+}
+
+/// The default preset of each geometry, whose style equals
+/// `VectorStyle::default_polygon`, `default_line` or `default_point`.
+fn geometry_default(geometry: PresetGeometry) -> &'static StylePreset {
+    let id = match geometry {
+        PresetGeometry::Polygon => "land",
+        PresetGeometry::Line => "line",
+        PresetGeometry::Point => "point",
+    };
+    preset(id).expect("the library has each geometry's default preset")
+}
+
+/// The words of a layer name: lower-cased, split on `_`, `-`, whitespace and
+/// digits, so `ne_110m_rivers_lake_centerlines` is `ne`, `m`, `rivers`,
+/// `lake`, `centerlines`.
+fn name_words(name: &str) -> Vec<String> {
+    name.to_lowercase()
+        .split(|c: char| c == '_' || c == '-' || c.is_whitespace() || c.is_ascii_digit())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The preset a new layer gets: among the presets for its geometry (see
+/// [`PresetGeometry::of_type`]), the first with a match word among the
+/// words of `name`, else the geometry's default (`land`, `line`, `point`).
+pub fn preset_for(name: &str, geometry_type: Option<&str>) -> &'static StylePreset {
+    let geometry = PresetGeometry::of_type(geometry_type);
+    let words = name_words(name);
+    presets()
+        .iter()
+        .filter(|p| p.geometry == geometry)
+        .find(|p| p.match_words.iter().any(|m| words.contains(m)))
+        .unwrap_or_else(|| geometry_default(geometry))
+}
+
+/// The style a new layer called `name` gets: the style of [`preset_for`],
+/// [fitted](fit_preset) to the layer's `columns`.
+pub fn default_style_for(name: &str, geometry_type: Option<&str>, columns: &[&str]) -> VectorStyle {
+    fit_preset(preset_for(name, geometry_type), columns)
+}
+
+/// A preset's style for a layer with these `columns`. The `places`
+/// preset's label text is the first column called `name`, else `name_en`
+/// (ignoring case), and the label is left out when there is neither; its
+/// priority is a `pop_max` column (ignoring case) when there is one, else
+/// 0. Other presets' styles are used as they are.
+pub fn fit_preset(preset: &StylePreset, columns: &[&str]) -> VectorStyle {
+    let mut style = preset.style.clone();
+    if preset.id != "places" {
+        return style;
+    }
+    let column = |wanted: &str| {
+        columns
+            .iter()
+            .find(|c| c.eq_ignore_ascii_case(wanted))
+            .map(|c| quote_identifier(c))
+    };
+    let text = column("name").or_else(|| column("name_en"));
+    let priority = column("pop_max");
+    for rule in &mut style.rules {
+        rule.symbol.layers.retain_mut(|layer| {
+            let SymbolLayer::Label(label) = layer else {
+                return true;
+            };
+            let Some(text) = &text else {
+                return false;
+            };
+            label.text = Expr::Sql { sql: text.clone() };
+            label.priority = match &priority {
+                Some(p) => Expr::Sql { sql: p.clone() },
+                None => Expr::Constant(0.0),
+            };
+            true
+        });
+    }
+    style
+}
+
+/// A column name as SQL: bare when it is a plain identifier, else quoted.
+fn quote_identifier(name: &str) -> String {
+    let plain = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if plain {
+        name.to_string()
+    } else {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn ramps_parse_and_are_valid() {
+        let ramps = ramps();
+        assert!(ramps.len() >= 36, "{} ramps", ramps.len());
+        let mut names = HashSet::new();
+        for r in ramps {
+            assert!(
+                names.insert(r.name.to_lowercase()),
+                "ramp {} is not unique ignoring case",
+                r.name
+            );
+            assert!(
+                r.stops.len() >= 2,
+                "ramp {} has fewer than two stops",
+                r.name
+            );
+            assert!(
+                r.stops.iter().all(|c| c.a == 255),
+                "ramp {} has a translucent stop",
+                r.name
+            );
+        }
+        for name in [
+            "viridis",
+            "magma",
+            "inferno",
+            "plasma",
+            "cividis",
+            "blues",
+            "RdBu",
+            "Spectral",
+            "Set3",
+            "Paired",
+            "hypsometric",
+            "bathymetric",
+            "hypsometric-muted",
+        ] {
+            assert!(ramp(name).is_some(), "no ramp {name}");
+        }
+        assert_eq!(ramp("rdbu").unwrap().kind, RampKind::Diverging);
+        assert_eq!(ramp("Set3").unwrap().stops.len(), 12);
+        assert_eq!(ramp("RdBu").unwrap().stops.len(), 11);
+        assert!(ramp("nope").is_none());
+    }
+
+    /// The ramps `color_ramp` had before the library, stop for stop.
+    #[test]
+    fn the_original_ramps_are_unchanged() {
+        let hex = |name: &str| -> Vec<String> {
+            ramp(name)
+                .unwrap()
+                .stops
+                .iter()
+                .map(Color::to_hex)
+                .collect()
+        };
+        assert_eq!(
+            hex("viridis"),
+            [
+                "#440154", "#472d7b", "#3b528b", "#2c728e", "#21908c", "#27ad81", "#5dc863",
+                "#aadc32", "#fde725"
+            ]
+        );
+        assert_eq!(
+            hex("magma"),
+            [
+                "#000004", "#1d1147", "#51127c", "#822681", "#b63679", "#e65164", "#fb8861",
+                "#fec287", "#fcfdbf"
+            ]
+        );
+        assert_eq!(
+            hex("blues"),
+            [
+                "#f7fbff", "#deebf7", "#c6dbef", "#9ecae1", "#6baed6", "#4292c6", "#2171b5",
+                "#08519c", "#08306b"
+            ]
+        );
+        assert_eq!(
+            hex("greens"),
+            [
+                "#f7fcf5", "#e5f5e0", "#c7e9c0", "#a1d99b", "#74c476", "#41ab5d", "#238b45",
+                "#006d2c", "#00441b"
+            ]
+        );
+    }
+
+    #[test]
+    fn swatches_parse_and_are_unique() {
+        let swatches = swatches();
+        assert!(swatches.len() >= 35, "{} swatches", swatches.len());
+        let groups: HashSet<_> = swatches.iter().map(|s| s.group.as_str()).collect();
+        for group in [
+            "Water",
+            "Land",
+            "Vegetation",
+            "Roads",
+            "Boundaries",
+            "Text",
+            "Neutrals",
+        ] {
+            assert!(groups.contains(group), "no swatch group {group}");
+        }
+        let mut names = HashSet::new();
+        for s in swatches {
+            assert!(
+                names.insert((s.group.as_str(), s.name.to_lowercase())),
+                "swatch {}/{} is not unique",
+                s.group,
+                s.name
+            );
+        }
+    }
+
+    /// Every preset parses, validates and is written the way it serializes,
+    /// so the files keep a stable key order and diff well.
+    #[test]
+    fn presets_parse_validate_and_are_canonical() {
+        let mut ids = HashSet::new();
+        for (file, json) in PRESET_FILES {
+            let preset: StylePreset = serde_json::from_str(json).unwrap();
+            assert_eq!(preset.id, file, "the id is the file name");
+            assert!(ids.insert(preset.id.clone()), "duplicate preset {file}");
+            preset.style.validate().unwrap();
+            assert!(!preset.style.rules.is_empty(), "{file} has no rules");
+            for word in &preset.match_words {
+                assert_eq!(*word, word.to_lowercase(), "{file}: match word {word}");
+                assert_eq!(
+                    name_words(word),
+                    std::slice::from_ref(word),
+                    "{file}: match word {word}"
+                );
+            }
+            let canonical = serde_json::to_string_pretty(&preset).unwrap() + "\n";
+            assert_eq!(
+                json, canonical,
+                "assets/presets/{file}.json is not canonical"
+            );
+        }
+        assert!(presets().len() >= 8);
+    }
+
+    #[test]
+    fn the_geometry_defaults_are_the_built_in_defaults() {
+        assert_eq!(
+            preset("land").unwrap().style,
+            VectorStyle::default_polygon()
+        );
+        assert_eq!(preset("line").unwrap().style, VectorStyle::default_line());
+        assert_eq!(preset("point").unwrap().style, VectorStyle::default_point());
+    }
+
+    #[test]
+    fn preset_for_matches_names_within_the_geometry() {
+        let cases: &[(&str, Option<&str>, &str)] = &[
+            (
+                "ne_110m_rivers_lake_centerlines",
+                Some("LINESTRING"),
+                "rivers",
+            ),
+            (
+                "ne_110m_rivers_lake_centerlines",
+                Some("MULTILINESTRING"),
+                "rivers",
+            ),
+            ("ne_110m_lakes", Some("POLYGON"), "water"),
+            ("ne_110m_lakes", Some("MULTIPOLYGON"), "water"),
+            ("ne_110m_admin_0_countries", Some("MULTIPOLYGON"), "admin"),
+            (
+                "ne_10m_admin_0_countries_lakes",
+                Some("MULTIPOLYGON"),
+                "admin",
+            ),
+            (
+                "ne_110m_admin_0_boundary_lines_land",
+                Some("LINESTRING"),
+                "boundaries",
+            ),
+            ("ne_110m_populated_places", Some("POINT"), "places"),
+            ("ne_110m_land", Some("POLYGON"), "land"),
+            ("Ocean", None, "water"),
+            ("roads-2024", Some("LINESTRING"), "roads"),
+            ("City streets", Some("MULTILINESTRING"), "roads"),
+            // A word must match whole: "rivers" is not in "riverside".
+            ("riverside", Some("LINESTRING"), "line"),
+            // The geometry rules: lakes as points are points.
+            ("lakes", Some("POINT"), "point"),
+            ("parcels", Some("POLYGON"), "land"),
+            ("parcels", Some("GEOMETRYCOLLECTION"), "land"),
+            ("tracks", Some("LINESTRING"), "line"),
+            ("trees", Some("MULTIPOINT"), "point"),
+        ];
+        for (name, geometry, id) in cases {
+            assert_eq!(
+                preset_for(name, *geometry).id,
+                *id,
+                "{name} as {geometry:?}"
+            );
+        }
+    }
+
+    fn label(style: &VectorStyle) -> Option<&crate::style::LabelSymbol> {
+        style.rules[0].symbol.layers.iter().find_map(|l| match l {
+            SymbolLayer::Label(l) => Some(l),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn default_style_for_fits_places_to_their_columns() {
+        let style = default_style_for(
+            "ne_110m_populated_places",
+            Some("POINT"),
+            &["geom", "NAME", "POP_MAX"],
+        );
+        let l = label(&style).unwrap();
+        assert_eq!(l.text.sql(), Some("NAME"));
+        assert_eq!(l.priority.sql(), Some("POP_MAX"));
+
+        // Lower-case columns, `name` before `name_en`, no population.
+        let style = default_style_for("towns", Some("POINT"), &["name_en", "name", "geom"]);
+        let l = label(&style).unwrap();
+        assert_eq!(l.text.sql(), Some("name"));
+        assert_eq!(l.priority, Expr::Constant(0.0));
+
+        let style = default_style_for("towns", Some("POINT"), &["NAME_EN", "pop_max"]);
+        assert_eq!(label(&style).unwrap().text.sql(), Some("NAME_EN"));
+        assert_eq!(label(&style).unwrap().priority.sql(), Some("pop_max"));
+
+        // No name: the marker only.
+        let style = default_style_for("cities", Some("POINT"), &["geom", "id"]);
+        assert!(label(&style).is_none());
+        assert_eq!(style.rules[0].symbol.layers.len(), 1);
+        style.validate().unwrap();
+
+        // Other presets are the preset's style as is.
+        let style = default_style_for("ne_110m_lakes", Some("POLYGON"), &["name"]);
+        assert_eq!(style, preset("water").unwrap().style);
+        assert!(style.obstacle.blocks_fills());
+    }
+
+    #[test]
+    fn identifiers_are_quoted_when_needed() {
+        assert_eq!(quote_identifier("NAME"), "NAME");
+        assert_eq!(quote_identifier("name_en"), "name_en");
+        assert_eq!(quote_identifier("Name (en)"), "\"Name (en)\"");
+        assert_eq!(quote_identifier("1st"), "\"1st\"");
+        assert_eq!(quote_identifier("a\"b"), "\"a\"\"b\"");
+    }
+}

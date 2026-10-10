@@ -1,0 +1,43 @@
+{
+  "id": "admin",
+  "name": "Administrative areas",
+  "description": "Countries and states: pale fill, grey 0.5 pt outline.",
+  "geometry": "polygon",
+  "match": [
+    "admin",
+    "country",
+    "countries",
+    "state",
+    "states",
+    "province",
+    "provinces",
+    "county",
+    "counties",
+    "district",
+    "districts",
+    "municipality",
+    "municipalities",
+    "region",
+    "regions"
+  ],
+  "style": {
+    "rules": [
+      {
+        "name": "default",
+        "symbol": {
+          "layers": [
+            {
+              "type": "fill",
+              "color": "#f4f1ec"
+            },
+            {
+              "type": "stroke",
+              "color": "#9e9e9e",
+              "width": 0.5
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

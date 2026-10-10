@@ -121,7 +121,7 @@ bare name ambiguous; write `"<table>".view_bbox` for the column and
 
 | Macro | Result |
 |-------|--------|
-| `color_ramp(name, t)` | Hex colour from `viridis`, `magma`, `blues` or `greens` at `t` in 0..1 (clamped) |
+| `color_ramp(name, t)` | Hex colour from a [library ramp](#style-library) (`viridis`, `RdBu`, `Set3`, `hypsometric`, …; any case) at `t` in 0..1 (clamped); `NULL` for an unknown name |
 | `interpolate_linear(t, t0, v0, t1, v1)` | `v0`…`v1` as `t` goes `t0`…`t1`, clamped |
 | `step(t, v0, t1, v1)` | `v0` below `t1`, else `v1` (numbers or strings) |
 | `size_by_scale(base, scale, reference_scale)` | `base * reference_scale / scale` |
@@ -196,6 +196,45 @@ Binder Error: Referenced column "POP" not found in FROM clause!     # exit statu
 $ carto style check map.bcarto <layer> --color "color_ramp('viridis', POP_EST / 1e9)"
 ok
 ```
+
+## Style library
+
+`carto_core::library` holds the style library (PLAN §3.2): JSON compiled in from
+`crates/carto-core/assets/`, parsed once and checked by its tests.
+
+- **Colour ramps** (`assets/ramps.json`): matplotlib's `viridis`, `magma`, `inferno`,
+  `plasma` and `cividis` (9 stops); ColorBrewer's sequential (`Blues`, `Greens`, `Greys`,
+  `Oranges`, `Purples`, `Reds`, `YlGnBu`, `YlOrRd`, `BuPu`, `GnBu`, `PuBu`, `PuRd`, `OrRd`,
+  `YlGn`), diverging (`RdBu`, `RdYlGn`, `RdYlBu`, `BrBG`, `PiYG`, `PuOr`, `PRGn`,
+  `Spectral`) and qualitative (`Set1`, `Set2`, `Set3`, `Dark2`, `Paired`, `Pastel1`,
+  `Pastel2`, `Accent`) schemes at their largest class count; and `hypsometric`,
+  `bathymetric` and `hypsometric-muted` for elevation. `color_ramp(name, t)` interpolates
+  any of them, whatever its number of stops; names match ignoring case. `carto style ramps
+  [--stops]` prints them.
+- **Swatches** (`assets/swatches.json`): about 40 named colours that go together, grouped as
+  Water, Land, Vegetation, Roads, Boundaries, Text and Neutrals (`carto style swatches`).
+- **Presets** (`assets/presets/<id>.json`): complete styles for one kind of geometry, each
+  with the words that pick it on import: `admin`, `water` (an obstacle to labels) and `land`
+  for polygons; `rivers` (width by scale), `boundaries` (dashed), `roads` (cased, symbol
+  levels) and `line` for lines; `places` (dot and `NAME` label by `POP_MAX`) and `point` for
+  points. `land`, `line` and `point` are the defaults of their geometry.
+
+An imported layer gets `library::default_style_for(name, geometry_type, columns)`: among the
+presets for its geometry (polygon, line or point by the type's name; anything else polygon)
+the first, in the order above, whose match word is a whole word of the layer's display and
+file names (lower-cased, split on `_`, `-`, spaces and digits), else the geometry's default.
+So `ne_110m_rivers_lake_centerlines` (lines) gets `rivers`, `ne_110m_lakes` gets `water` and
+`ne_110m_admin_0_countries` gets `admin`. The `places` label reads the first column called
+`name` or `name_en` (any case) and is left out when there is none; its priority is a
+`pop_max` column when there is one, else 0.
+
+```sh
+carto style presets                                # id, geometry, name, description
+carto style apply map.bcarto <layer> water         # one undo step; saves the package
+```
+
+`Session::list_style_presets`, `apply_style_preset`, `color_ramps` and `swatches` (and the
+`Engine` methods of the same names) give the app and the agent the same library.
 
 ## Labels
 

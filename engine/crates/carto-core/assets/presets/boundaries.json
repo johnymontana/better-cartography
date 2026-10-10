@@ -1,0 +1,34 @@
+{
+  "id": "boundaries",
+  "name": "Boundaries",
+  "description": "Dashed grey lines for borders.",
+  "geometry": "line",
+  "match": [
+    "boundary",
+    "boundaries",
+    "border",
+    "borders",
+    "admin",
+    "frontier"
+  ],
+  "style": {
+    "rules": [
+      {
+        "name": "default",
+        "symbol": {
+          "layers": [
+            {
+              "type": "stroke",
+              "color": "#8a7f8f",
+              "width": 0.8,
+              "dash": [
+                3.0,
+                2.0
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

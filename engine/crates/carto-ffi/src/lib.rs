@@ -697,11 +697,154 @@ impl Engine {
     }
 }
 
+// Style library (#27) ------------------------------------------------------
+
+/// A style preset of the library: a complete style for one kind of
+/// geometry, applied with `Engine.apply_style_preset`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StylePresetSummary {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// `polygon`, `line` or `point`.
+    pub geometry: String,
+}
+
+impl From<carto_session::StylePresetSummary> for StylePresetSummary {
+    fn from(p: carto_session::StylePresetSummary) -> Self {
+        StylePresetSummary {
+            id: p.id,
+            name: p.name,
+            description: p.description,
+            geometry: p.geometry,
+        }
+    }
+}
+
+/// A named colour ramp: its evenly spaced stops, and the name style SQL's
+/// `color_ramp(name, t)` takes.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ColorRamp {
+    pub name: String,
+    /// `sequential`, `diverging` or `qualitative`.
+    pub kind: String,
+    pub stops: Vec<StyleColor>,
+}
+
+impl From<carto_session::ColorRamp> for ColorRamp {
+    fn from(r: carto_session::ColorRamp) -> Self {
+        ColorRamp {
+            name: r.name,
+            kind: r.kind.as_str().to_string(),
+            stops: r.stops.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// A named colour of the swatch palette, in a group such as `Water`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Swatch {
+    pub group: String,
+    pub name: String,
+    pub color: StyleColor,
+}
+
+impl From<carto_session::Swatch> for Swatch {
+    fn from(s: carto_session::Swatch) -> Self {
+        Swatch {
+            group: s.group,
+            name: s.name,
+            color: s.color.into(),
+        }
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    /// The style library's presets, in the order import matches them.
+    pub fn list_style_presets(&self) -> Vec<StylePresetSummary> {
+        self.session
+            .lock()
+            .map(|s| s.list_style_presets().into_iter().map(Into::into).collect())
+            .unwrap_or_default()
+    }
+
+    /// Give the vector layer the preset's style as one undo step. Returns
+    /// `false` when the style is unchanged (no undo step); an unknown preset
+    /// or a locked layer is an error.
+    pub fn apply_style_preset(
+        &self,
+        layer_id: String,
+        preset_id: String,
+    ) -> Result<bool, EngineError> {
+        self.with(|s| s.apply_style_preset(&layer_id, &preset_id))
+    }
+
+    /// The colour ramps `color_ramp(name, t)` knows.
+    pub fn color_ramps(&self) -> Vec<ColorRamp> {
+        self.session
+            .lock()
+            .map(|s| s.color_ramps().into_iter().map(Into::into).collect())
+            .unwrap_or_default()
+    }
+
+    /// The swatch palette: named colours in groups.
+    pub fn swatches(&self) -> Vec<Swatch> {
+        self.session
+            .lock()
+            .map(|s| s.swatches().into_iter().map(Into::into).collect())
+            .unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const LAYER: &str = "6a1f0f0e-8d3b-4c55-9a51-2b7f1e0c9d41";
+
+    /// The style library through the engine: presets applied as one undo
+    /// step `Engine.undo` reverts, ramps and swatches as records.
+    #[test]
+    fn style_presets_apply_and_undo() {
+        let engine = Engine::new();
+        assert!(engine.list_style_presets().len() >= 8);
+        let viridis = engine
+            .color_ramps()
+            .into_iter()
+            .find(|r| r.name == "viridis")
+            .unwrap();
+        assert_eq!(viridis.stops.len(), 9);
+        assert_eq!(viridis.kind, "sequential");
+        assert!(engine.swatches().iter().any(|s| s.group == "Water"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("countries.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [9, 0], [9, 9], [0, 0]]]}}]}"#,
+        )
+        .unwrap();
+        let Ok(layer) = engine.import_vector(path.to_string_lossy().into_owned(), None) else {
+            eprintln!("skipped style_presets_apply_and_undo: spatial extension unavailable");
+            return;
+        };
+        let imported = engine.get_style(layer.id.clone()).unwrap();
+        assert!(
+            engine
+                .apply_style_preset(layer.id.clone(), "water".into())
+                .unwrap()
+        );
+        assert_ne!(engine.get_style(layer.id.clone()).unwrap(), imported);
+        engine.undo().unwrap();
+        assert_eq!(engine.get_style(layer.id.clone()).unwrap(), imported);
+        assert!(
+            engine
+                .apply_style_preset(layer.id.clone(), "nope".into())
+                .is_err()
+        );
+    }
 
     /// The canvas measures gestures against this extent.
     #[test]

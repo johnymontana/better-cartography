@@ -13,6 +13,7 @@ use carto_core::command::{
     SetView, UngroupLayers,
 };
 use carto_core::display_list::{BlendMode, DisplayList};
+use carto_core::library;
 use carto_core::package::{self, Manifest, PackageError};
 use carto_core::{Crs, Layer, LayerId, LayerKind, Project, VectorSource, VectorStyle, View};
 use carto_data::{DataError, Database, sanitize_table_name};
@@ -23,6 +24,7 @@ use carto_render::{
 use serde::{Deserialize, Serialize};
 
 pub use carto_core::Bbox;
+pub use carto_core::library::{ColorRamp, RampKind, Swatch};
 /// The style model, for callers that convert it (the UniFFI layer's typed
 /// style records).
 pub use carto_core::style;
@@ -64,6 +66,17 @@ pub enum SessionError {
         path: PathBuf,
         error: std::io::Error,
     },
+}
+
+/// A style preset of the library, as [`Session::list_style_presets`]
+/// lists it: what a picker shows and `apply_style_preset` takes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StylePresetSummary {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// `polygon`, `line` or `point`: the geometry it is made for.
+    pub geometry: String,
 }
 
 /// One row of the layer tree, as [`Session::list_layers`] lists it: depth
@@ -686,16 +699,16 @@ impl Session {
         let geometry_column = summary.geometry_column.clone().ok_or_else(|| {
             SessionError::Other(format!("{} has no geometry column", path.display()))
         })?;
-        let style = match summary
-            .geometry_type
-            .as_deref()
-            .map(|t| t.to_ascii_uppercase())
-        {
-            Some(t) if t.contains("POLYGON") => VectorStyle::default_polygon(),
-            Some(t) if t.contains("LINESTRING") => VectorStyle::default_line(),
-            Some(t) if t.contains("POINT") => VectorStyle::default_point(),
-            _ => VectorStyle::default_polygon(),
-        };
+        // The style library's preset for the layer's geometry and name
+        // (its display name and file name both count), fitted to its
+        // columns.
+        let columns = db.describe(&table)?;
+        let columns: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
+        let style = library::default_style_for(
+            &format!("{display_name} {stem}"),
+            summary.geometry_type.as_deref(),
+            &columns,
+        );
         let extent =
             db.extent_transformed(&table, &geometry_column, &crs.to_auth_string(), &target_crs)?;
 
@@ -1055,6 +1068,67 @@ impl Session {
             Box::new(SetStyle::new(Self::parse_id(id)?, style)),
         )?;
         Ok(true)
+    }
+
+    /// The style library's presets (PLAN §3.2), in matching order.
+    pub fn list_style_presets(&self) -> Vec<StylePresetSummary> {
+        library::presets()
+            .iter()
+            .map(|p| StylePresetSummary {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                description: p.description.clone(),
+                geometry: p.geometry.as_str().to_string(),
+            })
+            .collect()
+    }
+
+    /// Give a vector layer the style of the preset `preset_id`, as
+    /// [`set_style`](Self::set_style) does: one undo step, `false` when
+    /// unchanged, refused when locked. A preset for another kind of
+    /// geometry still applies: the caller asked for it. The `places`
+    /// preset's label is fitted to the layer's columns as on import.
+    pub fn apply_style_preset(&mut self, id: &str, preset_id: &str) -> Result<bool, SessionError> {
+        let preset = library::preset(preset_id).ok_or_else(|| {
+            let ids: Vec<&str> = library::presets().iter().map(|p| p.id.as_str()).collect();
+            SessionError::Other(format!(
+                "no style preset “{preset_id}” (one of {})",
+                ids.join(", ")
+            ))
+        })?;
+        let columns = self.vector_columns(id)?.unwrap_or_default();
+        let columns: Vec<&str> = columns.iter().map(String::as_str).collect();
+        let style = library::fit_preset(preset, &columns);
+        self.set_style(id, style)
+    }
+
+    /// The column names of a vector layer's table, or `None` when the
+    /// project has no database or the source is not a table there.
+    fn vector_columns(&self, id: &str) -> Result<Option<Vec<String>>, SessionError> {
+        let layer_id = Self::parse_id(id)?;
+        let Some(layer) = self.project.layer(layer_id) else {
+            return Err(SessionError::LayerNotFound(id.to_string()));
+        };
+        let LayerKind::Vector { source, .. } = &layer.kind else {
+            return Err(SessionError::NotVectorLayer(id.to_string()));
+        };
+        let (VectorSource::Table { table, .. }, Some(db)) = (source, self.db.as_ref()) else {
+            return Ok(None);
+        };
+        Ok(Some(
+            db.describe(table)?.into_iter().map(|c| c.name).collect(),
+        ))
+    }
+
+    /// The style library's colour ramps, the names `color_ramp(name, t)`
+    /// takes in style SQL.
+    pub fn color_ramps(&self) -> Vec<ColorRamp> {
+        library::ramps().to_vec()
+    }
+
+    /// The style library's swatches: named colours in groups.
+    pub fn swatches(&self) -> Vec<Swatch> {
+        library::swatches().to_vec()
     }
 
     /// Fill, stroke and stroke width of the layer's first rule, or `None`
@@ -4013,5 +4087,146 @@ mod tests {
         for name in ["CHILE", "ARGENTINA"] {
             assert!(curved.iter().any(|t| t == name), "{name}: {curved:?}");
         }
+    }
+
+    // Style library (#27)
+
+    #[test]
+    fn the_style_library_is_listed() {
+        let s = Session::new("t");
+        let presets = s.list_style_presets();
+        assert!(presets.len() >= 8);
+        let rivers = presets.iter().find(|p| p.id == "rivers").unwrap();
+        assert_eq!(rivers.geometry, "line");
+        assert!(!rivers.description.is_empty());
+        let ramps = s.color_ramps();
+        assert!(
+            ramps
+                .iter()
+                .any(|r| r.name == "RdBu" && r.kind == RampKind::Diverging)
+        );
+        assert!(ramps.iter().all(|r| r.stops.len() >= 2));
+        assert!(s.swatches().iter().any(|w| w.group == "Water"));
+    }
+
+    #[test]
+    fn apply_style_preset_is_one_undo_step() {
+        if !spatial_available() {
+            return;
+        }
+        let mut s = session_with_strips();
+        let id = s.list_layers()[0].id.clone();
+        let before = s.vector_style(&id).unwrap().clone();
+        assert_eq!(before, VectorStyle::default_polygon());
+        assert!(s.apply_style_preset(&id, "water").unwrap());
+        let water = s.vector_style(&id).unwrap().clone();
+        assert_eq!(water, carto_core::library::preset("water").unwrap().style);
+        // Applying it again changes nothing and records nothing.
+        assert!(!s.apply_style_preset(&id, "water").unwrap());
+        s.undo().unwrap();
+        assert_eq!(*s.vector_style(&id).unwrap(), before);
+        s.redo().unwrap();
+        assert_eq!(*s.vector_style(&id).unwrap(), water);
+        // A preset for lines applies to polygons too: the user asked for it.
+        assert!(s.apply_style_preset(&id, "boundaries").unwrap());
+
+        let err = s.apply_style_preset(&id, "no-such-preset").unwrap_err();
+        assert!(err.to_string().contains("no-such-preset"), "{err}");
+        assert!(err.to_string().contains("rivers"), "{err}");
+
+        assert!(s.set_layer_locked(&id, true).unwrap());
+        assert!(matches!(
+            s.apply_style_preset(&id, "admin"),
+            Err(SessionError::Locked(_))
+        ));
+    }
+
+    /// Places without a name column get the preset's marker and no label.
+    #[test]
+    fn the_places_preset_fits_the_columns() {
+        if !spatial_available() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("towns.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[
+              {"type":"Feature","properties":{"id":1},"geometry":{"type":"Point","coordinates":[1,2]}}]}"#,
+        )
+        .unwrap();
+        let mut s = Session::new("t");
+        let id = s.import_vector(&path, None).unwrap().id;
+        let style = s.vector_style(&id).unwrap();
+        assert_eq!(style.rules[0].symbol.layers.len(), 1);
+        assert!(matches!(
+            style.rules[0].symbol.layers[0],
+            carto_core::SymbolLayer::Marker(_)
+        ));
+        assert!(!s.apply_style_preset(&id, "places").unwrap());
+    }
+
+    /// The acceptance case of #27, when the fixtures are there (`make
+    /// fixtures`): Natural Earth imported as is gets the library's presets,
+    /// and renders with no warnings but labels that found no room.
+    #[test]
+    fn natural_earth_imports_get_presets() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth");
+        let file = |name: &str| dir.join(format!("{name}.geojson"));
+        let names = [
+            "ne_110m_admin_0_countries",
+            "ne_110m_lakes",
+            "ne_110m_rivers_lake_centerlines",
+            "ne_110m_populated_places",
+        ];
+        if names.iter().any(|n| !file(n).exists()) || !spatial_available() {
+            eprintln!("skipped natural_earth_imports_get_presets: run `make fixtures`");
+            return;
+        }
+        let mut s = Session::new("world");
+        let ids: Vec<String> = names
+            .iter()
+            .map(|n| s.import_vector(&file(n), None).unwrap().id)
+            .collect();
+        s.set_crs("EPSG:8857").unwrap();
+        let preset = |id: &str| carto_core::library::preset(id).unwrap().style.clone();
+        assert_eq!(*s.vector_style(&ids[0]).unwrap(), preset("admin"));
+        let lakes = s.vector_style(&ids[1]).unwrap();
+        assert_eq!(*lakes, preset("water"));
+        assert!(lakes.obstacle.blocks_fills());
+        let rivers = s.vector_style(&ids[2]).unwrap();
+        assert_eq!(*rivers, preset("rivers"));
+        let carto_core::SymbolLayer::Stroke(stroke) = &rivers.rules[0].symbol.layers[0] else {
+            panic!("{rivers:?}");
+        };
+        assert_eq!(stroke.color, Color::from_hex("#5b9bd5").unwrap().into());
+        let places = s.vector_style(&ids[3]).unwrap();
+        let label = places.rules[0]
+            .symbol
+            .layers
+            .iter()
+            .find_map(|l| match l {
+                carto_core::SymbolLayer::Label(l) => Some(l),
+                _ => None,
+            })
+            .expect("places are labelled");
+        assert_eq!(label.text.sql(), Some("NAME"));
+        assert_eq!(label.priority.sql(), Some("POP_MAX"));
+
+        let (w, h) = (1200, 600);
+        let (texts, _, warnings) = labels_of(&s, w, h);
+        assert!(texts.len() >= 40, "{} labels", texts.len());
+        assert!(
+            warnings.iter().all(|w| w.contains("found no room")),
+            "{warnings:?}"
+        );
+        assert!(s.render_png(w, h).is_ok());
+        assert!(
+            s.last_render_warnings()
+                .iter()
+                .all(|w| w.contains("found no room")),
+            "{:?}",
+            s.last_render_warnings()
+        );
     }
 }

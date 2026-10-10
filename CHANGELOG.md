@@ -270,6 +270,16 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   exhaustive matches, read and written by `Engine.styleRules`/`setStyleRules` as one undo step.
   The `view_bbox` grid's bound parameters are now typed, so DuckDB binds the whole query when
   it is prepared instead of deferring it to execution.
+- Style library (#27): `carto_core::library` with 38 colour ramps (matplotlib, ColorBrewer's
+  sequential, diverging and qualitative schemes at their largest class count, three
+  hypsometric sets), 41 swatches in seven groups and nine style presets, all JSON compiled in
+  from `carto-core/assets/`. `color_ramp(name, t)` takes any of the ramps, whatever their stop
+  count (the original four are unchanged). Imported layers get the preset for their geometry
+  and name (`default_style_for`): Natural Earth's rivers come in blue, lakes as label-blocking
+  water, countries as pale admin areas and populated places as labelled dots.
+  `list_style_presets`, `apply_style_preset` (one undo step), `color_ramps` and `swatches` in
+  `carto-session` and `carto-ffi`; `carto style presets|apply|ramps|swatches`; golden scene
+  `presets-8857`.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

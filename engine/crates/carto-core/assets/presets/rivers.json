@@ -1,0 +1,37 @@
+{
+  "id": "rivers",
+  "name": "Rivers",
+  "description": "Blue lines that thicken as the map zooms in, 0.5 to 2 pt.",
+  "geometry": "line",
+  "match": [
+    "river",
+    "rivers",
+    "stream",
+    "streams",
+    "waterway",
+    "waterways",
+    "canal",
+    "canals",
+    "drainage",
+    "creek",
+    "creeks"
+  ],
+  "style": {
+    "rules": [
+      {
+        "name": "default",
+        "symbol": {
+          "layers": [
+            {
+              "type": "stroke",
+              "color": "#5b9bd5",
+              "width": {
+                "sql": "greatest(0.5, least(2.0, size_by_scale(0.75, scale_denominator, 1e8)))"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
