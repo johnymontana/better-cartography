@@ -163,8 +163,8 @@ the query window and `view_bbox` stop at such a layer's own ±180°, so data PRO
 past it is read only where the whole table is, and `sheet_clip` judges the cut's closed
 edge in the layer's degrees, #136); 60 fps on screen is unconfirmed (#114); before #1, pan and zoom recorded engine `SetView` steps that `NSUndoManager`
 never saw, so ⌘Z after a pan undid the wrong action (#94): the Metal canvas commits each
-gesture as one undo step mirrored into `NSUndoManager`, to be confirmed by hand before
-#94 closes; DuckDB errors keep their message in every binary since #95 (0202cef:
+gesture as one undo step mirrored into `NSUndoManager`, confirmed in the app and closed
+2026-10-09; DuckDB errors keep their message in every binary since #95 (0202cef:
 `libskia-bindings.a` carried its own hidden `typeinfo for std::exception`, so DuckDB's
 typed catches missed in every binary that links Skia; `skia-bindings` is now vendored
 with a build-script patch that localizes those symbols, which a `skia-safe` upgrade must
@@ -179,7 +179,23 @@ Fixed after the first launch test: `@main` on an `NSApplicationDelegate` never
 instantiates the delegate without a main nib, so the menus were missing; the
 app now has an explicit `main.swift`.
 
-Open follow-ups from the kickoff: confirm the organisation prefix. The repo is
+Open follow-ups from the kickoff: none (the organisation prefix was confirmed in #5). The repo is
 private for now (github.com/johnymontana/better-cartography); execution is
 tracked there as milestones and issues (see `scripts/roadmap/`). Resolved: `skia-safe` exposes both Ganesh and Graphite
 behind feature flags; the engine uses Ganesh (ADR 0002).
+
+M0 closed (2026-10-10). The acceptance pass (#7) was driven in the app on the dev Mac
+through System Events, with synthetic trackpad scrolls and a screenshot per step: import,
+Equal Earth, fill and stroke, pan, the undo walk of #94, save, quit and reopen. It found
+four app bugs, all fixed and merged after an in-app retest: the package database was
+saved under its export name, so reopened maps were empty (#139, PR #142); View › Zoom
+In/Out/Fit could never be reached because the canvas never took focus (#140, PR #143);
+the "Hide beyond" label wrapped a few letters per line (#141, PR #147); and opening such a
+package and saving it deleted its data (#145, PR #146), which happened to a real map that
+was recovered from its `NSFileVersion` history. The owner confirmed the workflow on their
+Mac in place of the second-person check; a real pinch and 60 fps by eye were not automated.
+#5 confirmed `com.bettercartography` (PR #144). #4, the Foundation Models spike, merged
+as PR #149: both `MLXLanguageModel` (Qwen3-4B-4bit) and `SystemLanguageModel` called
+`ListLayersTool` and answered correctly. The figures are in the ADR 0004 addendum. The
+app now targets macOS 27.0 and its CI job installs the Metal toolchain. The engine stays
+on 26.0 until #148.
