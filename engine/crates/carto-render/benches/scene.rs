@@ -342,51 +342,48 @@ fn median(home: &Path, bench: &str, run: &str) -> Option<f64> {
     json["median"]["point_estimate"].as_f64()
 }
 
-/// One side of a comparison for one benchmark: the best (lowest) median of
-/// its runs that have results, in nanoseconds, and how it reads in the
-/// report: `12.345 ms` for one run, else every run's median
-/// (`12.345 ms, best of ab-base-1 12.345, ab-base-2 13.002`).
-fn side(home: &Path, bench: &str, runs: &[String]) -> Option<(f64, String)> {
-    let medians: Vec<(&str, f64)> = runs
-        .iter()
-        .filter_map(|run| Some((run.as_str(), median(home, bench, run)?)))
-        .collect();
-    let best = medians.iter().map(|&(_, m)| m).min_by(f64::total_cmp)?;
-    let mut text = format!("{:.3} ms", best / 1e6);
-    if runs.len() > 1 {
-        let each: Vec<String> = medians
-            .iter()
-            .map(|(run, m)| format!("{run} {:.3}", m / 1e6))
-            .collect();
-        text += &format!(", best of {}", each.join(", "));
-    }
-    Some((best, text))
+/// The medians of `bench` on one side of a comparison, in nanoseconds, of
+/// those of its `runs` that have results, in the order given.
+fn medians(home: &Path, bench: &str, runs: &[String]) -> Vec<f64> {
+    runs.iter()
+        .filter_map(|run| median(home, bench, run))
+        .collect()
 }
 
 /// Fail when a benchmark's time on the head side is over [`TOLERANCE`]
-/// slower than on the base side, each side's time the best median of its
-/// runs. A benchmark without results on a side (no fixtures, or no such
-/// baseline: `--baseline-lenient`, a base without the benchmark) is
+/// slower than on the base side, each side's time the best (lowest) median
+/// of its runs. A benchmark without results on a side (no fixtures, or no
+/// such baseline: `--baseline-lenient`, a base without the benchmark) is
 /// reported and passes.
 fn assert_no_regression(comparison: &Comparison) {
     let home = group_home();
-    let names = |runs: &[String]| {
-        runs.iter()
-            .map(|run| format!("“{run}”"))
+    let names = comparison
+        .base
+        .iter()
+        .map(|run| format!("“{run}”"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let several = comparison.base.len() > 1 || comparison.head.len() > 1;
+    let ms = |medians: &[f64]| {
+        medians
+            .iter()
+            .map(|m| format!("{:.3}", m / 1e6))
             .collect::<Vec<_>>()
             .join(", ")
     };
     let mut regressions = Vec::new();
     for bench in [BUILD, RASTER, FIRST_FRAME] {
-        let Some((now, now_text)) = side(&home, bench, &comparison.head) else {
-            println!("{bench}: not run");
-            continue;
-        };
-        let Some((then, then_text)) = side(&home, bench, &comparison.base) else {
-            println!(
-                "{bench}: no baseline {} to compare with",
-                names(&comparison.base)
-            );
+        let head = medians(&home, bench, &comparison.head);
+        let base = medians(&home, bench, &comparison.base);
+        let (Some(now), Some(then)) = (
+            head.iter().copied().min_by(f64::total_cmp),
+            base.iter().copied().min_by(f64::total_cmp),
+        ) else {
+            if head.is_empty() {
+                println!("{bench}: not run");
+            } else {
+                println!("{bench}: no baseline {names} to compare with");
+            }
             continue;
         };
         let change = now / then - 1.0;
@@ -396,18 +393,27 @@ fn assert_no_regression(comparison: &Comparison) {
         } else {
             "ok"
         };
+        let against = if several {
+            format!(
+                ", the best of each side's runs (head {}; base {} ms)",
+                ms(&head),
+                ms(&base)
+            )
+        } else {
+            format!(" in baseline {names}")
+        };
         println!(
-            "{bench}: median {now_text} against {then_text} in {}: {:+.1} % \
+            "{bench}: median {:.3} ms against {:.3} ms{against}: {:+.1} % \
              (tolerance +{:.0} %) {verdict}",
-            names(&comparison.base),
+            now / 1e6,
+            then / 1e6,
             change * 100.0,
             TOLERANCE * 100.0
         );
     }
     assert!(
         regressions.is_empty(),
-        "slower than {} by more than {:.0} %: {regressions:?}",
-        names(&comparison.base),
+        "slower than {names} by more than {:.0} %: {regressions:?}",
         TOLERANCE * 100.0
     );
 }
