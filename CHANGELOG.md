@@ -538,6 +538,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - User columns and imported table schemas refuse the engine's reserved `__carto_` prefix
   in any case, before changing existing data. CLI SQL queries cannot inject mutations
   that bypass those checks (#258).
+- CRS searches prefer whole name words and world-area projections for method queries;
+  `robinson` now lists ESRI:54030 World_Robinson before sphere and county grids (#255).
 - Paris prime-meridian clipping uses PROJ's transformation offset instead of its rounded
   CRS metadata; the seam and transformed vertices agree to within 1e-12 degrees (#245).
 - SQL guard messages describe SQL neutrally, so attribute-table filter errors no longer
