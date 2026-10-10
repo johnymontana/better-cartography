@@ -230,3 +230,12 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   cut and split where the map is, as the same data in WGS 84 is, rather than at
   Greenwich-based longitudes. The query window and `view_bbox` were already in the layer's
   own degrees. Greenwich-based layers and the golden scenes are unchanged.
+- The style query guard names each refusal after its cause (#123): `json_serialize_sql`
+  gives the same `not implemented` answer for a lone non-`SELECT` and for one smuggled
+  between two `SELECT`s, so on a refusal the statements are counted with DuckDB's
+  `duckdb_extract_statements`, which runs none of them (through the C API, on a parse-only
+  database of its own opened on the first refusal). "Multiple statements provided" now
+  means more than one statement, a single non-`SELECT` is "style SQL must stay one SELECT
+  statement: the query is not a SELECT", a syntax error stays DuckDB's `Parser Error: …`,
+  and a single `SELECT` that the serializer cannot write but DuckDB runs (a `PIVOT` whose
+  `IN` list holds an expression) is let through instead of refused as several statements.

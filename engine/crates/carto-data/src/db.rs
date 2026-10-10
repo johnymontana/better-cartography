@@ -502,12 +502,29 @@ fn parser_connection() -> Result<Connection, DataError> {
 /// Check, with DuckDB's own parser on `parser` (a connection to the
 /// parse-only database, [`PARSER`]), that `sql` is exactly one `SELECT`
 /// statement, without running any of it: `json_serialize_sql` parses its
-/// argument and serializes `SELECT` statements only. A syntax error comes
-/// back worded as DuckDB words it (`Parser Error: …`); anything else, more
-/// than one statement or one that is not a `SELECT`, is
-/// [`duckdb::Error::MultipleStatement`]: a compiled query starts with its
-/// own `SELECT`, so any other statement follows it. Both are
-/// [`DataError::Db`], like any other error in style SQL.
+/// argument and serializes `SELECT` statements only. That is all the
+/// common case asks. A refusal is a [`DataError::Db`] of one line, like any
+/// other error in style SQL, worded after its cause:
+///
+/// - a syntax error as DuckDB words it (`Parser Error: …`);
+/// - more than one statement: [`duckdb::Error::MultipleStatement`]
+///   (`Multiple statements provided`), such as a filter that ends the
+///   compiled query and starts another;
+/// - one statement that is not a `SELECT`: [`NOT_A_SELECT`];
+/// - no statement at all: [`NO_STATEMENT`].
+///
+/// The serializer stops at the first statement that is not a `SELECT`, with
+/// the same error however many statements surround it, so a lone `CREATE
+/// TABLE` and a `DROP TABLE` smuggled between two `SELECT`s look alike in
+/// its answer: then the statements are [counted](count_statements) without
+/// it. One statement that the serializer refuses for another reason is a
+/// `SELECT` it cannot write, as its check of the statement type comes first:
+/// a `PIVOT` whose `IN` list holds an expression, which the parse-only
+/// database's serialization version predates, is a `serialization` error.
+/// That is let through: it is one `SELECT`, so preparing it runs nothing,
+/// and the binder reports anything wrong with it then. Only a `not
+/// implemented` error other than the type check's would still be refused,
+/// in DuckDB's words.
 fn one_select(parser: &Connection, sql: &str) -> Result<(), DataError> {
     // `statements` lists what was parsed, and is missing when the parse
     // failed or found a statement other than a `SELECT`. The common case
@@ -526,13 +543,169 @@ fn one_select(parser: &Connection, sql: &str) -> Result<(), DataError> {
         [sql],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    Err(DataError::Db(match kind.as_deref() {
-        Some("parser") => duckdb::Error::DuckDBFailure(
-            duckdb::ffi::Error::new(duckdb::ffi::DuckDBError),
-            Some(format!("Parser Error: {}", message.unwrap_or_default())),
-        ),
-        _ => duckdb::Error::MultipleStatement,
-    }))
+    let message = message.unwrap_or_default();
+    let count = match (statements, kind.as_deref()) {
+        // Every statement parsed and was serialized: the count is in hand.
+        (Some(count), _) => u64::try_from(count).unwrap_or_default(),
+        // Where the statements end is unknown when the syntax is wrong.
+        (None, Some("parser")) => {
+            return Err(refusal(format!("Parser Error: {}", first_line(&message))));
+        }
+        (None, _) => count_statements(sql)?,
+    };
+    match count {
+        0 => Err(refusal(NO_STATEMENT)),
+        1 if kind.as_deref() == Some("not implemented") => Err(refusal(
+            if message.starts_with("Only SELECT statements can be serialized") {
+                NOT_A_SELECT.to_string()
+            } else {
+                // Not the type check, but not written either: refused in
+                // DuckDB's words rather than let through.
+                format!("Not implemented Error: {}", first_line(&message))
+            },
+        )),
+        1 => Ok(()),
+        _ => Err(DataError::Db(duckdb::Error::MultipleStatement)),
+    }
+}
+
+/// How [`one_select`] refuses a single statement that is not a `SELECT`.
+const NOT_A_SELECT: &str = "style SQL must stay one SELECT statement: the query is not a SELECT";
+
+/// How [`one_select`] refuses SQL that holds no statement (only comments).
+const NO_STATEMENT: &str = "style SQL must stay one SELECT statement: the query holds none";
+
+/// A refusal by [`one_select`] with `message`, as DuckDB reports errors.
+fn refusal(message: impl Into<String>) -> DataError {
+    DataError::Db(duckdb::Error::DuckDBFailure(
+        duckdb::ffi::Error::new(duckdb::ffi::DuckDBError),
+        Some(message.into()),
+    ))
+}
+
+/// The first line of a DuckDB error message, without the `LINE 1:` excerpt
+/// of the query that may follow it: warnings are one line.
+fn first_line(message: &str) -> &str {
+    message.lines().next().unwrap_or_default().trim_end()
+}
+
+/// How many statements DuckDB finds in `sql`, without binding or running
+/// any of them, or, when it cannot tell, its error (first line only). This
+/// is `duckdb_extract_statements`, which `duckdb::Connection::prepare` calls
+/// before it runs every statement but the last, and which the duckdb crate
+/// does not offer on its own: it is called through DuckDB's C API, on a
+/// [`StatementCounter`] the process opens on first use. The statements are
+/// counted as DuckDB would run them: a `PRAGMA` is bound and stands for the
+/// statements it expands to, and a `PIVOT` that reads its `IN` list from the
+/// data adds the statement DuckDB runs to read it. Only [`one_select`]'s
+/// refusals ask, so a render whose style SQL is sound never opens the
+/// counter.
+fn count_statements(sql: &str) -> Result<u64, DataError> {
+    static COUNTER: OnceLock<Result<Mutex<StatementCounter>, String>> = OnceLock::new();
+    let counter = COUNTER
+        .get_or_init(|| StatementCounter::open().map(Mutex::new))
+        .as_ref()
+        .map_err(|e| DataError::Other(format!("could not start DuckDB's SQL parser: {e}")))?;
+    let sql = std::ffi::CString::new(sql).map_err(duckdb::Error::NulError)?;
+    let mut counter = counter.lock().unwrap_or_else(PoisonError::into_inner);
+    counter.count(&sql).map_err(|e| refusal(first_line(&e)))
+}
+
+/// A connection, through DuckDB's C API, to an empty in-memory database of
+/// its own that only ever splits SQL into statements
+/// ([`count_statements`]). It is set up like [`PARSER`]: one thread, no
+/// access to files.
+struct StatementCounter {
+    db: duckdb::ffi::duckdb_database,
+    conn: duckdb::ffi::duckdb_connection,
+}
+
+// SAFETY: a DuckDB database and its connections may be used from any
+// thread, a connection by one thread at a time, which the `Mutex` that
+// `count_statements` keeps the counter in ensures.
+unsafe impl Send for StatementCounter {}
+
+impl StatementCounter {
+    fn open() -> Result<Self, String> {
+        use duckdb::ffi;
+        use std::ffi::CStr;
+        use std::ptr::null_mut;
+
+        let mut counter = Self {
+            db: null_mut(),
+            conn: null_mut(),
+        };
+        // SAFETY: the out-pointers are fields and locals that outlive the
+        // calls; the configuration is destroyed once the database is open
+        // (DuckDB copies it), the error string is freed with `duckdb_free`,
+        // and on any failure `Drop` closes what was opened.
+        unsafe {
+            let mut config: ffi::duckdb_config = null_mut();
+            if ffi::duckdb_create_config(&mut config) != ffi::DuckDBSuccess {
+                return Err("could not configure a database".into());
+            }
+            let configured = [(c"threads", c"1"), (c"enable_external_access", c"false")]
+                .into_iter()
+                .all(|(name, value)| {
+                    ffi::duckdb_set_config(config, name.as_ptr(), value.as_ptr())
+                        == ffi::DuckDBSuccess
+                });
+            let mut error = null_mut();
+            let opened = configured
+                && ffi::duckdb_open_ext(c":memory:".as_ptr(), &mut counter.db, config, &mut error)
+                    == ffi::DuckDBSuccess;
+            ffi::duckdb_destroy_config(&mut config);
+            if !configured {
+                return Err("could not configure a database".into());
+            }
+            if !opened {
+                let message = if error.is_null() {
+                    "could not open a database".to_string()
+                } else {
+                    CStr::from_ptr(error).to_string_lossy().into_owned()
+                };
+                ffi::duckdb_free(error.cast());
+                return Err(message);
+            }
+            if ffi::duckdb_connect(counter.db, &mut counter.conn) != ffi::DuckDBSuccess {
+                return Err("could not connect to its database".into());
+            }
+        }
+        Ok(counter)
+    }
+
+    /// The statements in `sql`, or DuckDB's error when it cannot tell.
+    fn count(&mut self, sql: &std::ffi::CStr) -> Result<u64, String> {
+        use duckdb::ffi;
+        use std::ffi::CStr;
+        use std::ptr::null_mut;
+
+        // SAFETY: `self.conn` is open, and the extracted statements, which
+        // `duckdb_extract_statements` makes even when it fails, are read
+        // before they are destroyed.
+        unsafe {
+            let mut extracted: ffi::duckdb_extracted_statements = null_mut();
+            let count = ffi::duckdb_extract_statements(self.conn, sql.as_ptr(), &mut extracted);
+            let error = ffi::duckdb_extract_statements_error(extracted);
+            let error =
+                (!error.is_null()).then(|| CStr::from_ptr(error).to_string_lossy().into_owned());
+            ffi::duckdb_destroy_extracted(&mut extracted);
+            match error {
+                Some(error) => Err(error),
+                None => Ok(count),
+            }
+        }
+    }
+}
+
+impl Drop for StatementCounter {
+    fn drop(&mut self) {
+        // SAFETY: both take null handles in their stride, and null them.
+        unsafe {
+            duckdb::ffi::duckdb_disconnect(&mut self.conn);
+            duckdb::ffi::duckdb_close(&mut self.db);
+        }
+    }
 }
 
 fn spatial_error(e: duckdb::Error) -> DataError {
@@ -1385,6 +1558,180 @@ mod tests {
             "duckdb::Connection::prepare no longer runs earlier statements"
         );
         assert_eq!(db.row_count("squares").unwrap(), 2);
+    }
+
+    /// Every refusal of a style query ([`one_select`]) names its cause, and
+    /// "Multiple statements provided" means more than one statement. What
+    /// DuckDB's serializer answers, recorded with the DuckDB the engine links
+    /// (`SELECT version()` is v1.5.6, from the duckdb crate 1.10506.0); each
+    /// row asserts the `error_type`:
+    ///
+    /// - It parses the whole string first. A syntax error, or a construct
+    ///   the parser refuses (`SELECT … INTO`), is `parser`, with the
+    ///   parser's message ("syntax error at end of input", "SELECT INTO not
+    ///   supported!"); nothing says how many statements there were.
+    /// - It then serializes the statements in order, and stops at the first
+    ///   that is not a `SELECT` (`CREATE`, `INSERT`, `EXPLAIN`, `SET`,
+    ///   `PRAGMA`, `BEGIN`, or the statements DuckDB adds for a `PIVOT`
+    ///   without an `IN` list) with `not implemented`, "Only SELECT
+    ///   statements can be serialized to json!": the same answer whether
+    ///   that statement is alone or smuggled between two `SELECT`s, so the
+    ///   statements are counted without it ([`count_statements`]).
+    /// - A `SELECT` it cannot write is `serialization`: a `PIVOT` whose `IN`
+    ///   list holds an expression, "Cannot serialize non-constant expression
+    ///   'CAST((1 + 1) AS INTEGER)' in pivot list when targeting database
+    ///   storage version 'v0.10.2'". DuckDB runs it, so it is let through.
+    /// - Every other `SELECT` tried serializes, DuckDB's own syntax
+    ///   included, with no `error_type`. So does SQL that holds no
+    ///   statement, with none listed.
+    #[test]
+    fn style_query_refusals_name_their_cause() {
+        const MULTIPLE: &str = "Multiple statements provided";
+        let parser = parser_connection().unwrap();
+        let tables = Connection::open_in_memory().unwrap();
+        tables
+            .execute_batch(
+                "CREATE TABLE t (x INTEGER, y INTEGER); INSERT INTO t VALUES (1, 1), (2, 2); \
+                 CREATE TABLE u (z INTEGER); INSERT INTO u VALUES (1);",
+            )
+            .unwrap();
+        let not_implemented = Some("not implemented");
+        for (sql, error_type, refusal) in [
+            // One statement that is not a `SELECT`.
+            (
+                "CREATE TABLE v (x INTEGER)",
+                not_implemented,
+                Some(NOT_A_SELECT),
+            ),
+            (
+                "INSERT INTO t VALUES (3, 3)",
+                not_implemented,
+                Some(NOT_A_SELECT),
+            ),
+            ("EXPLAIN SELECT 1", not_implemented, Some(NOT_A_SELECT)),
+            ("SET threads = 1", not_implemented, Some(NOT_A_SELECT)),
+            ("PRAGMA show_tables", not_implemented, Some(NOT_A_SELECT)),
+            // More than one, whatever the serializer made of them.
+            (
+                "SELECT 1; DROP TABLE t; SELECT 2",
+                not_implemented,
+                Some(MULTIPLE),
+            ),
+            ("SELECT 1; BEGIN; SELECT 2", not_implemented, Some(MULTIPLE)),
+            ("SELECT 1; SELECT 2", None, Some(MULTIPLE)),
+            (
+                "SELECT 1; SELECT * FROM t PIVOT (sum(x) FOR y IN (CAST(1 + 1 AS INTEGER)))",
+                Some("serialization"),
+                Some(MULTIPLE),
+            ),
+            // Counted as DuckDB runs them: a `PIVOT` that reads its `IN`
+            // list from the data runs a statement of its own first.
+            (
+                "SELECT * FROM (PIVOT t ON y USING sum(x))",
+                not_implemented,
+                Some(MULTIPLE),
+            ),
+            // DuckDB binds a `PRAGMA` as it counts: one it cannot bind is
+            // its error, and no count.
+            (
+                "SELECT 1; PRAGMA nope; SELECT 2",
+                not_implemented,
+                Some("Catalog Error: Pragma Function with name nope does not exist!"),
+            ),
+            // The parser's errors, in its words.
+            (
+                "SELECT 1 FROM",
+                Some("parser"),
+                Some("Parser Error: syntax error at end of input"),
+            ),
+            (
+                "SELECT 1 INTO v",
+                Some("parser"),
+                Some("Parser Error: SELECT INTO not supported!"),
+            ),
+            ("-- nothing", None, Some(NO_STATEMENT)),
+            // `SELECT`s, in DuckDB's own syntax too.
+            ("FROM t SELECT x", None, None),
+            ("SELECT * FROM t PIVOT (sum(x) FOR y IN (1, 2))", None, None),
+            ("SELECT * FROM t POSITIONAL JOIN u", None, None),
+            ("SELECT * FROM t ASOF JOIN u ON x >= z", None, None),
+            (
+                "WITH RECURSIVE r (n) USING KEY (n) AS \
+                 (SELECT 1 UNION SELECT n + 1 FROM r WHERE n < 3) SELECT * FROM r",
+                None,
+                None,
+            ),
+            (
+                "WITH c AS MATERIALIZED (SELECT 1 AS a) SELECT * FROM c",
+                None,
+                None,
+            ),
+            ("SELECT 1 AS a UNION ALL BY NAME SELECT 2 AS a", None, None),
+            ("SELECT list_transform([x], v -> v + 1) FROM t", None, None),
+            ("SELECT COLUMNS('x') FROM t", None, None),
+            ("SUMMARIZE t", None, None),
+            // `SELECT`s that the serializer cannot write, but DuckDB runs.
+            (
+                "SELECT * FROM t PIVOT (sum(x) FOR y IN (CAST(1 + 1 AS INTEGER), 1))",
+                Some("serialization"),
+                None,
+            ),
+            (
+                "SELECT (SELECT \"2\" FROM t PIVOT (sum(x) FOR y IN (CAST(1 + 1 AS INTEGER))))",
+                Some("serialization"),
+                None,
+            ),
+        ] {
+            let kind: Option<String> = parser
+                .query_row(
+                    "SELECT json_extract_string(json_serialize_sql(CAST(? AS VARCHAR)), \
+                     '$.error_type')",
+                    [sql],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(kind.as_deref(), error_type, "{sql}");
+            match (one_select(&parser, sql), refusal) {
+                (Ok(()), None) => {
+                    let mut stmt = tables.prepare(sql).unwrap();
+                    assert!(stmt.query([]).unwrap().next().unwrap().is_some(), "{sql}");
+                }
+                (Err(DataError::Db(e)), Some(refusal)) => {
+                    assert_eq!(e.to_string(), refusal, "{sql}");
+                    assert_eq!(
+                        matches!(e, duckdb::Error::MultipleStatement),
+                        refusal == MULTIPLE,
+                        "{sql}"
+                    );
+                }
+                (result, _) => panic!("{sql}: {result:?}"),
+            }
+        }
+        // Nothing refused ran: the tables are as they were.
+        let rows: i64 = tables
+            .query_row("SELECT count(*) FROM t", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 2);
+
+        // Style SQL with such a `SELECT` draws, where it used to be refused
+        // as more than one statement.
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        let pivot = "(SELECT CASE WHEN \"2\" = 1 THEN '#ff0000' END \
+                     FROM (SELECT 1 AS x, 2 AS y) PIVOT (sum(x) FOR y IN (CAST(1 + 1 AS INTEGER))))";
+        let q = compile(
+            &fill_rule(sql(pivot), 1.0.into(), None),
+            &SQUARES,
+            &params("EPSG:3857"),
+        );
+        let rows = db.query_styled(&q).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .all(|r| r.values[0] == Some(SlotValue::Text("#ff0000".into()))),
+            "{rows:?}"
+        );
     }
 
     /// Connections on different threads, as the render thread's parallel

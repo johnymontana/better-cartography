@@ -149,9 +149,18 @@ prints it on stderr; `Session::last_render_warnings` and `Engine.lastRenderWarni
 return it). The same happens when a value can't be used, such as a `NULL` or a malformed
 colour; that warning quotes the property's SQL on one line, however many lines it was
 written over. `scale_denominator` and `view_bbox` are bound parameters of the query, and the
-query runs only if DuckDB's parser finds it to be exactly one `SELECT`: SQL that ends
-the statement and starts another (`true) ; DROP TABLE t; SELECT (1`) is refused before
-anything runs, with the warning `Multiple statements provided`.
+query runs only if DuckDB's parser finds it to be exactly one `SELECT`; otherwise nothing
+of it runs, and the warning names the cause. SQL that ends the statement and starts
+another (`true) ; DROP TABLE t; SELECT (1`) gives `Multiple statements provided`, and
+nothing else does; statements are counted as DuckDB would run them, so a `PIVOT` that
+reads its `IN` list from the data, which DuckDB runs as two, is refused the same way. A
+syntax error gives DuckDB's `Parser Error: …`, and a query that is one statement but not
+a `SELECT` (compiled style SQL, which starts with its own `SELECT`, never is) gives
+`style SQL must stay one SELECT statement: the query is not a SELECT`. The check asks
+DuckDB's `json_serialize_sql`, which also refuses a few `SELECT`s it cannot write out,
+such as a `PIVOT` whose `IN` list holds an expression (`IN (CAST(1 + 1 AS INTEGER))`).
+Those are let through: one `SELECT` runs nothing when it is prepared, and DuckDB's binder
+reports anything wrong with it like any other style SQL.
 
 ## Labels
 
