@@ -310,7 +310,7 @@ The repository directory is currently `better-gis`; renaming it to match the pro
 ## 7. Distribution, licensing, requirements
 
 - **Requirements:** macOS 27, Apple silicon, 16 GB RAM minimum (8 GB runs without the local MLX model), ~2 GB disk plus downloaded models and data.
-- **Identifiers:** product name Better Cartography, document extension `.bcarto`, UTI `com.<org>.bcarto.project`, bundle id `com.<org>.bettercartography`; the organisation prefix is confirmed at M0.
+- **Identifiers:** product name Better Cartography, document extension `.bcarto`, UTI `com.bettercartography.bcarto.project`, bundle id `com.bettercartography.app`; the organisation prefix `com.bettercartography` was confirmed at M0 (#5).
 - **Distribution (decided):** direct download only at 1.0 (notarized DMG, Sparkle updates, Sparkle beta channel during M6). A sandboxed Mac App Store build (security-scoped bookmarks, signed extension files, no Sparkle) is a post-1.0 point release. Payments: a license-key storefront (Paddle, Lemon Squeezy or similar) chosen in M6.
 - **Third-party licenses:** Skia BSD-3; DuckDB MIT; GDAL MIT; PROJ MIT; GEOS LGPL-2.1 (shipped as a dynamic library inside the bundle to keep obligations simple); MLX and `mlx-swift-lm` MIT; UniFFI MPL-2.0; model weights by model (prefer Apache-2.0); data licenses recorded per dataset and surfaced in attribution (OSM/Overture ODbL and CDLA-Permissive-2.0, Natural Earth public domain, swisstopo OGD terms).
 - **Our license and business model (decided):** engine, CLI, schemas, skills, evals and `ml/` are Apache-2.0 under the root license of the monorepo; the Mac app under `app/` is a paid, proprietary product with its own license. The app's About window lists the engine and all third-party licenses.
@@ -342,7 +342,7 @@ Confirmed with the project owner. Each gets an ADR in `docs/adr/` during M0.
 |---|----------|---------|--------------|
 | 1 | Engine language | **Rust engine + Swift app** | §4.2 decision 1 stands; the UniFFI Swift package is the contract between `engine/` and `app/`. |
 | 2 | Minimum macOS | **macOS 27**, Apple silicon only | The agent is built directly on the Foundation Models `LanguageModel` protocol; no legacy provider path. |
-| 3 | Name and extension | **Better Cartography** (replaces the working name Better GIS), **`.bcarto`** package | Bundle id `com.<org>.bettercartography`, UTI `com.<org>.bcarto.project`; organisation prefix confirmed at M0. The `carto` CLI and `carto-*` crate names stay. |
+| 3 | Name and extension | **Better Cartography** (replaces the working name Better GIS), **`.bcarto`** package | Bundle id `com.bettercartography.app`, UTI `com.bettercartography.bcarto.project`; organisation prefix `com.bettercartography`, confirmed at M0 (#5). The `carto` CLI and `carto-*` crate names stay. |
 | 4 | License and business model | **Open engine (Apache-2.0) + paid app**, in one monorepo | Root Apache-2.0 license covers engine, CLI, schemas, skills, evals and `ml/`; `app/` carries its own proprietary license (§6). |
 | 5 | Model bundling | **Download on first run + offline installer** | Model manager with RAM tiers and checksums; Apple's system model covers the zero-download case; a DMG with weights for air-gapped installs. |
 | 6 | NN relief training data | **Build our own dataset from the start** | No request to swisstopo. In-app curation tooling, openly licensed cantonal reliefs where terms allow, go/no-go gate at the end of M2 (§4.8). |
