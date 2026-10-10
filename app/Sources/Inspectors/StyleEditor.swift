@@ -22,6 +22,12 @@ struct StyleEditor: View {
     let revision: Int
     /// Locked itself or by a group: the style shows, but cannot be edited.
     let locked: Bool
+    /// The last canvas render's warnings about this layer, without the
+    /// `layer “…”: ` they start with: SQL that passes the check but fails
+    /// for some feature (a cast) shows here.
+    let warnings: [String]
+    /// The document's column cache, for the SQL fields' completion.
+    let schemas: LayerSchemaCache
     let document: MapDocument
 
     private static let debounceDelay = Duration.milliseconds(100)
@@ -69,8 +75,13 @@ struct StyleEditor: View {
                 }
                 .disabled(locked)
             }
+            if !warnings.isEmpty {
+                RenderWarnings(warnings: warnings)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.styleSQLContext,
+                     StyleSQLContext(layerID: layerID, engine: document.engine, schemas: schemas))
         .onChange(of: revision, initial: true) { load() }
         .onDisappear { flush() }
     }
@@ -273,6 +284,29 @@ struct StyleEditor: View {
         flush()
         document.performEngineEdit("Import Style") { engine in
             try engine.setStyle(layerId: layerID, json: json)
+        }
+    }
+}
+
+/// The last render's warnings about the layer, under the editor.
+private struct RenderWarnings: View {
+    let warnings: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Last render").font(.subheadline.weight(.semibold))
+            ForEach(Array(warnings.enumerated()), id: \.offset) { _, warning in
+                Label {
+                    Text(warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                .font(.footnote)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Render warning: \(warning)")
+            }
         }
     }
 }

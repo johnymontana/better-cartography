@@ -371,6 +371,17 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   `CrsEntry`, `CrsSuggestion` and `LonLatBounds` records; the CLI adds `carto crs search`,
   `carto crs suggest` and `carto crs preview` beside the unchanged `carto crs <package>
   [crs]`.
+- App: SQL expression field in the style inspector (#162), for rule filters and every
+  property in SQL mode. Monospaced, growing to six lines; Return or focus loss commits,
+  Shift-Return starts a new line, Escape reverts, and typing undoes within the field until
+  it commits. A popover offers the layer's columns (with their types, from
+  `Engine.describeLayer`, fetched once per layer for the document) and then the style SQL
+  helpers starting with the word at the cursor: ↑/↓, Tab or Return, Escape, ⌥Esc for all;
+  columns like `pop est` are inserted quoted. 300 ms after the last keystroke
+  `Engine.checkStyleSql` runs off the main thread and DuckDB's message shows under the field
+  in red, or a green check; invalid SQL can still be committed. Under the editor, the
+  canvas's last render warnings about the layer. A hostless unit-test bundle for the app's
+  plain logic (`make app-test`, run in CI).
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

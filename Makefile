@@ -1,7 +1,7 @@
 # Common tasks. Tabs are required by make.
 ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
-.PHONY: help engine test bench-labels bench-labels-baseline bench-scene bench-scene-baseline bench-scene-ab cli fixtures schemas bindings app run deps-static duckdb clean
+.PHONY: help engine test bench-labels bench-labels-baseline bench-scene bench-scene-baseline bench-scene-ab cli fixtures schemas bindings app app-test run deps-static duckdb clean
 
 help:
 	@echo "engine      build the Rust workspace"
@@ -15,6 +15,7 @@ help:
 	@echo "schemas     regenerate schemas/*.schema.json from the carto-core types"
 	@echo "bindings    build the engine XCFramework + Swift bindings"
 	@echo "app         generate and build the Xcode project"
+	@echo "app-test    run the app's unit tests (hostless; the app is not launched)"
 	@echo "run         build the app (ad-hoc signed) and launch it"
 	@echo "deps-static build static GDAL/PROJ/GEOS with vcpkg (slow)"
 	@echo "duckdb      fetch pinned libduckdb + extensions for packaging"
@@ -71,6 +72,11 @@ XCODEBUILD := xcodebuild -project BetterCartography.xcodeproj -scheme BetterCart
 
 app: bindings
 	cd $(ROOT)app && xcodegen generate && $(XCODEBUILD) build 2>&1 | grep -E "error:|warning: .*\.swift|BUILD (SUCCEEDED|FAILED)" | grep -v CoreSimulator || true
+
+# The unit-test bundle compiles the app files it tests itself (app/project.yml), so this
+# never launches the app.
+app-test: bindings
+	cd $(ROOT)app && xcodegen generate && $(XCODEBUILD) test 2>&1 | grep -E "error:|warning: .*\.swift|✘|Test run with|TEST (SUCCEEDED|FAILED)" | grep -v CoreSimulator; test $${PIPESTATUS[0]} -eq 0
 
 run: app
 	open "$(APP_BUNDLE)"

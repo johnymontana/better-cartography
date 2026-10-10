@@ -34,8 +34,24 @@ final class DocumentState {
         selectedLayerIDs.count == 1 ? selectedLayerIDs.first : nil
     }
 
+    /// The warnings of the last scene the canvas drew
+    /// (`Engine.lastRenderWarnings`), which the style editor shows per
+    /// layer. Set by the canvas after each settled frame.
+    private(set) var renderWarnings: [String] = []
+
+    /// Each vector layer's columns, for the style editor's SQL completion;
+    /// dropped when a layer is added or removed.
+    let schemas = LayerSchemaCache()
+
+    func updateRenderWarnings(_ warnings: [String]) {
+        if warnings != renderWarnings { renderWarnings = warnings }
+    }
+
     func refresh(from engine: Engine) {
-        layers = engine.listLayers()
+        let listed = engine.listLayers()
+        // Columns do not depend on the order, so reordering keeps them.
+        if Set(listed.map(\.id)) != Set(layers.map(\.id)) { schemas.reset() }
+        layers = listed
         let ids = Set(layers.map(\.id))
         if !selectedLayerIDs.isSubset(of: ids) {
             selectedLayerIDs.formIntersection(ids)

@@ -256,7 +256,7 @@ struct ColorProperty: View {
             case .constant:
                 SwatchStrip(swatches: swatches) { value = .constant($0) }
             case let .sql(sql):
-                StyleSQLField(kind: .color, sql: sql, prompt: "SQL giving '#rrggbb'") { value = .sql($0) }
+                StyleSQLField(title: title, kind: .color, sql: sql, prompt: "SQL giving '#rrggbb'") { value = .sql($0) }
             }
         }
     }
@@ -307,7 +307,7 @@ struct NumberProperty: View {
                 SQLToggle(isSQL: isSQL)
             }
             if case let .sql(sql) = value {
-                StyleSQLField(kind: .number, sql: sql, prompt: "SQL giving a number") { value = .sql($0) }
+                StyleSQLField(title: title, kind: .number, sql: sql, prompt: "SQL giving a number") { value = .sql($0) }
             }
         }
     }
@@ -358,7 +358,7 @@ struct TextProperty: View {
                     return true
                 }
             case let .sql(sql):
-                StyleSQLField(kind: .text, sql: sql, prompt: "SQL giving text, e.g. NAME") { value = .sql($0) }
+                StyleSQLField(title: title, kind: .text, sql: sql, prompt: "SQL giving text, e.g. NAME") { value = .sql($0) }
             }
         }
     }
@@ -407,27 +407,48 @@ private struct SwatchStrip: View {
 
 // MARK: - Text fields
 
-/// SQL for a style property or a rule's filter. A plain monospaced field
-/// here, handing the SQL on on Return or focus loss; #162 replaces its body
-/// with the expression field (completion from `describeLayer` and
-/// `styleSqlHelpers`, validation with `checkStyleSql(kind:)`). SQL DuckDB
-/// rejects is still committed and shows as a render warning.
+/// SQL for a style property or a rule's filter: an `ExpressionField` for the
+/// style editor's layer (`styleSQLContext`) that edits a draft and hands it
+/// on on Return or focus loss. SQL DuckDB rejects is still committed (the
+/// field says why) and shows as a render warning.
 struct StyleSQLField: View {
+    /// The property, e.g. "Color", for VoiceOver.
+    let title: String
     let kind: StyleSqlKind
     let sql: String
     let prompt: String
     let commit: (String) -> Void
 
+    @Environment(\.styleSQLContext) private var context
+    @State private var draft: String
+
+    init(title: String, kind: StyleSqlKind, sql: String, prompt: String, commit: @escaping (String) -> Void) {
+        self.title = title
+        self.kind = kind
+        self.sql = sql
+        self.prompt = prompt
+        self.commit = commit
+        _draft = State(initialValue: sql)
+    }
+
     var body: some View {
-        CommitTextField(title: "SQL", text: sql, prompt: prompt, monospaced: true, multiline: true) { text in
-            // Only a filter may be empty (every feature); an empty
-            // expression is refused by the engine, so the field reverts.
-            if kind != .filter && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return false
-            }
-            commit(text)
-            return true
+        ExpressionField(
+            layerID: context?.layerID ?? "", kind: kind, text: $draft, prompt: prompt,
+            accessibilityName: kind == .filter ? title : "\(title) SQL",
+            onCommit: send, onCancel: { draft = sql })
+            // An outside change (undo) shows; so does the committed text.
+            .onChange(of: sql) { _, new in draft = new }
+    }
+
+    private func send() {
+        guard draft != sql else { return }
+        // Only a filter may be empty (every feature); an empty expression is
+        // refused by the engine, so the field reverts.
+        if kind != .filter && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            draft = sql
+            return
         }
+        commit(draft)
     }
 }
 
