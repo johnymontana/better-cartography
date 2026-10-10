@@ -19,6 +19,10 @@ final class MapDocument: NSDocument {
     let engine = Engine()
     let state = DocumentState()
 
+    /// Only one clipboard render at a time; closing the document discards
+    /// its result even if the engine is still finishing the render.
+    private var copySVGTask: Task<Void, Never>?
+
     private nonisolated static let packageDatabase = "data.duckdb"
     private nonisolated static let packageProject = "project.json"
     private nonisolated static let packageManifest = "manifest.json"
@@ -53,6 +57,7 @@ final class MapDocument: NSDocument {
     }
 
     override func close() {
+        copySVGTask?.cancel()
         super.close()
         try? FileManager.default.removeItem(at: workingDirectory)
     }
@@ -270,21 +275,28 @@ final class MapDocument: NSDocument {
     /// and as plain text, so it pastes into drawing apps and text editors.
     /// Both start at `<svg`, without the file's XML declaration.
     @IBAction func copyAsSVG(_ sender: Any?) {
+        guard copySVGTask == nil else { return }
         let size = state.canvasSize
+        let width = UInt32(max(1, size.width.rounded()))
+        let height = UInt32(max(1, size.height.rounded()))
         let options = SvgOptions(
             precision: 2, unit: .px, illustrator: false, linkPrefix: nil, outlineText: false, extent: nil)
-        do {
-            let document = try engine.renderSvg(
-                width: UInt32(max(1, size.width.rounded())),
-                height: UInt32(max(1, size.height.rounded())),
-                options: options)
-            let svg = ExportOptions.pasteboardSvg(document.svg)
-            let pasteboard = NSPasteboard.general
-            pasteboard.clearContents()
-            pasteboard.setData(Data(svg.utf8), forType: NSPasteboard.PasteboardType(UTType.svg.identifier))
-            pasteboard.setString(svg, forType: .string)
-        } catch {
-            presentEngineError(error, title: "The map couldn’t be copied as SVG.")
+        copySVGTask = Task { [weak self, engine] in
+            defer { self?.copySVGTask = nil }
+            do {
+                let rendered = try await Task.detached(priority: .userInitiated) {
+                    try engine.renderSvg(width: width, height: height, options: options).svg
+                }.value
+                guard !Task.isCancelled, self != nil else { return }
+                let svg = ExportOptions.pasteboardSvg(rendered)
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setData(Data(svg.utf8), forType: NSPasteboard.PasteboardType(UTType.svg.identifier))
+                pasteboard.setString(svg, forType: .string)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.presentEngineError(error, title: "The map couldn’t be copied as SVG.")
+            }
         }
     }
 
@@ -345,7 +357,10 @@ final class MapDocument: NSDocument {
     /// preset matches); enables Export… and Copy as SVG only with layers to
     /// draw.
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(exportMap(_:)) || menuItem.action == #selector(copyAsSVG(_:)) {
+        if menuItem.action == #selector(copyAsSVG(_:)) {
+            return !state.layers.isEmpty && copySVGTask == nil
+        }
+        if menuItem.action == #selector(exportMap(_:)) {
             return !state.layers.isEmpty
         }
         guard menuItem.action == #selector(setProjection(_:)) else {
