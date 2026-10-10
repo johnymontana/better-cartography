@@ -4,6 +4,7 @@
 //! PDF writer follows.
 
 pub mod cache;
+pub mod geometry;
 mod labels;
 mod markers;
 pub mod metal;

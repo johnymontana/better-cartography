@@ -7,9 +7,10 @@
 
 use crate::{Engine, EngineError, StyleColor};
 use carto_session::style::{
-    Expr, FillSymbol, GradientShape, GradientSpec as CoreGradientSpec, LabelFont, LabelHalo,
-    LabelObstacle, LabelSymbol, MarkerPlacement, MarkerShape, MarkerSymbol, Placement, Rule,
-    StopSpec as CoreStopSpec, StrokeSymbol, Symbol, SymbolLayer, VectorStyle,
+    Arrows, Expr, FillSymbol, GradientShape, GradientSpec as CoreGradientSpec, LabelFont,
+    LabelHalo, LabelObstacle, LabelSymbol, LineCap, LineJoin, MarkerPlacement, MarkerShape,
+    MarkerSymbol, Placement, Rule, StopSpec as CoreStopSpec, StrokeSymbol, Symbol, SymbolLayer,
+    VectorStyle,
 };
 
 /// A colour property: a constant, or SQL giving a hex colour per feature.
@@ -182,6 +183,41 @@ pub struct StrokeSpec {
     pub dash: Option<Vec<f64>>,
     /// Paint the line with a gradient; `None` on a marker's outline.
     pub gradient: Option<GradientSpec>,
+    pub cap: LineCapSpec,
+    pub join: LineJoinSpec,
+    /// Points beside the line, positive to the left of its direction.
+    pub offset: NumberValue,
+    /// Chaikin smoothing iterations, 0–4.
+    pub smooth: u8,
+    /// `None` draws no arrow heads.
+    pub arrows: Option<ArrowsSpec>,
+}
+
+/// How a stroke's open ends are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LineCapSpec {
+    Butt,
+    Round,
+    Square,
+}
+
+/// How a stroke's corners are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LineJoinSpec {
+    Miter,
+    Round,
+    Bevel,
+}
+
+/// Arrow heads on a line's stroke.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ArrowsSpec {
+    pub start: bool,
+    pub end: bool,
+    /// Head length as a multiple of the stroke's width.
+    pub size: f64,
+    /// A filled head, rather than two stroked sides.
+    pub closed: bool,
 }
 
 /// A colour gradient across each feature's bounding box: 2 to 8 stops at
@@ -465,12 +501,22 @@ impl From<StrokeSymbol> for StrokeSpec {
             width,
             dash,
             gradient,
+            cap,
+            join,
+            offset,
+            smooth,
+            arrows,
         } = s;
         StrokeSpec {
             color: color.into(),
             width: width.into(),
             dash,
             gradient: gradient.map(Into::into),
+            cap: cap.into(),
+            join: join.into(),
+            offset: offset.into(),
+            smooth,
+            arrows: arrows.map(Into::into),
         }
     }
 }
@@ -482,12 +528,96 @@ impl From<StrokeSpec> for StrokeSymbol {
             width,
             dash,
             gradient,
+            cap,
+            join,
+            offset,
+            smooth,
+            arrows,
         } = s;
         StrokeSymbol {
             color: color.into(),
             width: width.into(),
             dash,
             gradient: gradient.map(Into::into),
+            cap: cap.into(),
+            join: join.into(),
+            offset: offset.into(),
+            smooth,
+            arrows: arrows.map(Into::into),
+        }
+    }
+}
+
+impl From<LineCap> for LineCapSpec {
+    fn from(c: LineCap) -> Self {
+        match c {
+            LineCap::Butt => LineCapSpec::Butt,
+            LineCap::Round => LineCapSpec::Round,
+            LineCap::Square => LineCapSpec::Square,
+        }
+    }
+}
+
+impl From<LineCapSpec> for LineCap {
+    fn from(c: LineCapSpec) -> Self {
+        match c {
+            LineCapSpec::Butt => LineCap::Butt,
+            LineCapSpec::Round => LineCap::Round,
+            LineCapSpec::Square => LineCap::Square,
+        }
+    }
+}
+
+impl From<LineJoin> for LineJoinSpec {
+    fn from(j: LineJoin) -> Self {
+        match j {
+            LineJoin::Miter => LineJoinSpec::Miter,
+            LineJoin::Round => LineJoinSpec::Round,
+            LineJoin::Bevel => LineJoinSpec::Bevel,
+        }
+    }
+}
+
+impl From<LineJoinSpec> for LineJoin {
+    fn from(j: LineJoinSpec) -> Self {
+        match j {
+            LineJoinSpec::Miter => LineJoin::Miter,
+            LineJoinSpec::Round => LineJoin::Round,
+            LineJoinSpec::Bevel => LineJoin::Bevel,
+        }
+    }
+}
+
+impl From<Arrows> for ArrowsSpec {
+    fn from(a: Arrows) -> Self {
+        let Arrows {
+            start,
+            end,
+            size,
+            closed,
+        } = a;
+        ArrowsSpec {
+            start,
+            end,
+            size,
+            closed,
+        }
+    }
+}
+
+impl From<ArrowsSpec> for Arrows {
+    fn from(a: ArrowsSpec) -> Self {
+        let ArrowsSpec {
+            start,
+            end,
+            size,
+            closed,
+        } = a;
+        Arrows {
+            start,
+            end,
+            size,
+            closed,
         }
     }
 }
@@ -868,14 +998,20 @@ mod tests {
     /// polygon placements, an italic constant label, SQL label sizes and
     /// colours.
     /// Gradients (#208): a linear fill with an SQL stop and a radial
-    /// stroke with a hard stop.
+    /// stroke with a hard stop; a gradient stroke with an SQL offset,
+    /// smoothing, caps, joins and arrow heads (#210).
     const GRADIENTS: &str = r##"{"rules": [{"name": "lakes", "symbol": {"layers": [
         {"type": "fill", "color": "#90caf9", "gradient": {"kind": {"type": "linear", "angle_deg": 90},
          "stops": [{"offset": 0, "color": "#bbdefb"},
                    {"offset": 1, "color": {"sql": "CASE WHEN name_len > 10 THEN '#0d47a1' END"}}]}},
         {"type": "stroke", "color": "#1565c0", "width": 1, "gradient": {"kind": {"type": "radial"},
          "stops": [{"offset": 0, "color": "#ffffff"}, {"offset": 0.5, "color": "#ffffff"},
-                   {"offset": 0.5, "color": "#000000"}]}}]}}]}"##;
+                   {"offset": 0.5, "color": "#000000"}]}}]}},
+      {"name": "flows", "symbol": {"layers": [
+        {"type": "stroke", "color": "#1565c0", "width": 2, "cap": "butt", "join": "bevel",
+         "offset": {"sql": "flow / 10"}, "smooth": 3, "arrows": {"end": true, "closed": false},
+         "gradient": {"kind": {"type": "linear"},
+          "stops": [{"offset": 0, "color": "#e3f2fd"}, {"offset": 1, "color": {"sql": "'#0d47a1'"}}]}}]}}]}"##;
 
     const EVERYTHING_ELSE: &str = r##"{"obstacle": "outline", "rules": [
       {"name": "trails", "min_scale": 1000, "symbol": {"layers": [
@@ -890,7 +1026,13 @@ mod tests {
         {"type": "marker", "shape": "triangle", "size": {"sql": "ele / 1000"},
          "fill": {"sql": "color_ramp('magma', ele / 9000)"},
          "stroke": {"color": {"sql": "'#000000'"}, "width": {"sql": "0.5"}, "dash": [1, 1]}},
-        {"type": "marker", "shape": "square", "size": 2, "fill": "#fff"}]}}]}"##;
+        {"type": "marker", "shape": "square", "size": 2, "fill": "#fff"}]}},
+      {"name": "flows", "symbol": {"layers": [
+        {"type": "stroke", "color": "#1565c0", "width": 1.2, "dash": [3, 1], "cap": "butt",
+         "join": "miter", "offset": 1.5, "smooth": 2,
+         "arrows": {"start": true, "end": true, "size": 3, "closed": false}},
+        {"type": "stroke", "color": "#0d47a1", "width": 0.5, "join": "bevel", "cap": "square",
+         "offset": {"sql": "-flow / 10"}, "arrows": {"end": true}}]}}]}"##;
 
     /// Every marker shape, SQL and constant rotation, and every placement.
     const MARKERS: &str = r##"{"symbol_levels": true, "rules": [{"name": "rail", "symbol": {"layers": [
@@ -1051,6 +1193,24 @@ mod tests {
         let stroke_gradient = stroke.gradient.as_ref().unwrap();
         assert_eq!(stroke_gradient.kind, GradientKindSpec::Radial);
         assert_eq!(stroke_gradient.stops.len(), 3);
+        let [SymbolLayerSpec::Stroke { stroke: flow }] = &rules.rules[1].layers[..] else {
+            panic!("a gradient stroke with offset and arrows: {rules:?}");
+        };
+        assert!(flow.gradient.is_some());
+        assert_eq!(
+            (flow.cap, flow.join, flow.smooth),
+            (LineCapSpec::Butt, LineJoinSpec::Bevel, 3)
+        );
+        assert_eq!(flow.offset, NumberValue::Sql("flow / 10".into()));
+        assert_eq!(
+            flow.arrows,
+            Some(ArrowsSpec {
+                start: false,
+                end: true,
+                size: 4.0,
+                closed: false,
+            })
+        );
 
         let rules = StyleRules::from(VectorStyle::from_json(MARKERS).unwrap());
         let [_, bar, triangle, ..] = &rules.rules[0].layers[..] else {
@@ -1202,6 +1362,11 @@ mod tests {
                     width: NumberValue::Constant(1.0),
                     dash: None,
                     gradient: None,
+                    cap: LineCapSpec::Round,
+                    join: LineJoinSpec::Round,
+                    offset: NumberValue::Constant(0.0),
+                    smooth: 0,
+                    arrows: None,
                 }
             }
         );

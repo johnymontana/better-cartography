@@ -68,9 +68,9 @@ mod tests {
     use crate::library;
     use crate::project::{Layer, LayerKind, RasterSource, VectorSource};
     use crate::style::{
-        Color, Expr, FillSymbol, GradientShape, GradientSpec, LabelFont, LabelHalo, LabelObstacle,
-        LabelSymbol, MarkerPlacement, MarkerShape, MarkerSymbol, Placement, Rule, StopSpec,
-        StrokeSymbol, Symbol, SymbolLayer,
+        Arrows, Color, Expr, FillSymbol, GradientShape, GradientSpec, LabelFont, LabelHalo,
+        LabelObstacle, LabelSymbol, LineCap, LineJoin, MarkerPlacement, MarkerShape, MarkerSymbol,
+        Placement, Rule, StopSpec, StrokeSymbol, Symbol, SymbolLayer,
     };
     use crate::terrain::{TerrainNode, TerrainPipeline};
 
@@ -184,6 +184,14 @@ mod tests {
                                             color: Color::rgba(1, 2, 3, 4).into(),
                                         },
                                     ],
+                                }),
+                                cap: LineCap::Butt,
+                                join: LineJoin::Bevel,
+                                offset: sql("1.5"),
+                                smooth: 2,
+                                arrows: Some(Arrows {
+                                    start: true,
+                                    ..Default::default()
                                 }),
                             }),
                             SymbolLayer::Marker(MarkerSymbol {

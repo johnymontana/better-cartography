@@ -611,7 +611,49 @@
         }
       ]
     },
+    "LineCap": {
+      "description": "How a stroke's open ends (and its dashes) end: `\"butt\"`, `\"round\"`\nor `\"square\"`, as styles write them.",
+      "type": "string",
+      "enum": [
+        "butt",
+        "round",
+        "square"
+      ]
+    },
+    "LineJoin": {
+      "description": "How a stroke's corners are drawn: `\"miter\"`, `\"round\"` or `\"bevel\"`,\nas styles write them.",
+      "type": "string",
+      "enum": [
+        "miter",
+        "round",
+        "bevel"
+      ]
+    },
+    "Arrows": {
+      "description": "Arrow heads on a stroke: a triangle `size × width` long and as wide at\nits base, its tip where the line ends. A filled head takes its length\noff the line; an open one leaves the line running into its tip. A head\nis never longer than the line (or half of it, with one at each end).",
+      "type": "object",
+      "properties": {
+        "start": {
+          "description": "A head at the line's first point.",
+          "type": "boolean"
+        },
+        "end": {
+          "description": "A head at the line's last point.",
+          "type": "boolean"
+        },
+        "size": {
+          "description": "The head's length as a multiple of the stroke's width (default 4).",
+          "type": "number",
+          "format": "double"
+        },
+        "closed": {
+          "description": "`true` (the default) fills the head with the stroke's colour; `false`\ndraws its two sides as lines, like the stroke.",
+          "type": "boolean"
+        }
+      }
+    },
     "StrokeSymbol": {
+      "description": "A line along a line feature or a polygon's outline (and a marker's\noutline, which uses only its colour, width, dashes, cap and join).\n\nBefore it is drawn the line is smoothed (`smooth`), moved sideways\n(`offset`), and shortened for its arrow heads (`arrows`), in that order,\nin points at the output size; dashes follow the result. None of this\nmoves a feature's labels or a polygon's fill.",
       "type": "object",
       "properties": {
         "color": {
@@ -637,6 +679,36 @@
           "anyOf": [
             {
               "$ref": "#/$defs/GradientSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cap": {
+          "description": "How open ends (and dashes) end: `\"butt\"`, `\"round\"` (the default) or\n`\"square\"`.",
+          "$ref": "#/$defs/LineCap"
+        },
+        "join": {
+          "description": "How corners are drawn: `\"miter\"`, `\"round\"` (the default) or\n`\"bevel\"`.",
+          "$ref": "#/$defs/LineJoin"
+        },
+        "offset": {
+          "description": "Distance in points to draw the line beside the feature's: positive to\nthe left of the line's direction, negative to the right; for a\npolygon's outline, to the left of each ring as stored. A constant or\nSQL. Two strokes with offsets of opposite sign draw a parallel pair.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "smooth": {
+          "description": "Iterations of Chaikin's corner cutting, 0 (the default) to 4: each\nrounds every corner a little more. The line's ends stay put.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "arrows": {
+          "description": "Arrow heads at a line's start and/or end. Polygon outlines and marker\noutlines get none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Arrows"
             },
             {
               "type": "null"

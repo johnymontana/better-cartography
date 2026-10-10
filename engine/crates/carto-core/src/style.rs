@@ -3,6 +3,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+pub use crate::display_list::{LineCap, LineJoin};
 pub use crate::raster_style::{BandStyle, Levels, RampSpec, RasterStyle, Resampling};
 
 /// A style property value: a constant, or a SQL expression that DuckDB
@@ -306,8 +307,7 @@ impl VectorStyle {
                 SymbolLayer::Stroke(StrokeSymbol {
                     color: Color::rgb(0x45, 0x5a, 0x64).into(),
                     width: 0.6.into(),
-                    dash: None,
-                    gradient: None,
+                    ..Default::default()
                 }),
             ],
         })
@@ -318,8 +318,7 @@ impl VectorStyle {
             layers: vec![SymbolLayer::Stroke(StrokeSymbol {
                 color: Color::rgb(0x37, 0x47, 0x4f).into(),
                 width: 1.0.into(),
-                dash: None,
-                gradient: None,
+                ..Default::default()
             })],
         })
     }
@@ -333,8 +332,7 @@ impl VectorStyle {
                 stroke: Some(StrokeSymbol {
                     color: Color::WHITE.into(),
                     width: 1.0.into(),
-                    dash: None,
-                    gradient: None,
+                    ..Default::default()
                 }),
                 rotation: 0.0.into(),
                 placement: MarkerPlacement::Point,
@@ -474,8 +472,7 @@ impl VectorStyle {
             layers.push(SymbolLayer::Stroke(StrokeSymbol {
                 color: simple.stroke.map_or(default.color, Into::into),
                 width: simple.stroke_width.map_or(default.width, Into::into),
-                dash: None,
-                gradient: None,
+                ..default
             }));
             return;
         };
@@ -525,6 +522,29 @@ fn check_stroke(rule: &str, s: &StrokeSymbol) -> Result<(), StyleError> {
         return Err(StyleError::invalid(
             rule,
             "dash lengths must be non-negative numbers",
+        ));
+    }
+    check_sql(rule, "stroke offset", &s.offset)?;
+    if let Some(v) = s.offset.constant()
+        && !v.is_finite()
+    {
+        return Err(StyleError::invalid(
+            rule,
+            format!("stroke offset must be a finite number, got {v}"),
+        ));
+    }
+    if s.smooth > MAX_SMOOTH {
+        return Err(StyleError::invalid(
+            rule,
+            format!("stroke smooth must be 0 to {MAX_SMOOTH}, got {}", s.smooth),
+        ));
+    }
+    if let Some(arrows) = &s.arrows
+        && !(arrows.size.is_finite() && arrows.size > 0.0)
+    {
+        return Err(StyleError::invalid(
+            rule,
+            format!("arrow size must be a positive number, got {}", arrows.size),
         ));
     }
     Ok(())
@@ -623,6 +643,13 @@ impl FillSymbol {
     }
 }
 
+/// A line along a line feature or a polygon's outline (and a marker's
+/// outline, which uses only its colour, width, dashes, cap and join).
+///
+/// Before it is drawn the line is smoothed (`smooth`), moved sideways
+/// (`offset`), and shortened for its arrow heads (`arrows`), in that order,
+/// in points at the output size; dashes follow the result. None of this
+/// moves a feature's labels or a polygon's fill.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct StrokeSymbol {
     /// The line colour; with a [`gradient`](Self::gradient), the fallback
@@ -636,6 +663,29 @@ pub struct StrokeSymbol {
     /// `color`. Not on a marker's outline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gradient: Option<GradientSpec>,
+    /// How open ends (and dashes) end: `"butt"`, `"round"` (the default) or
+    /// `"square"`.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub cap: LineCap,
+    /// How corners are drawn: `"miter"`, `"round"` (the default) or
+    /// `"bevel"`.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub join: LineJoin,
+    /// Distance in points to draw the line beside the feature's: positive to
+    /// the left of the line's direction, negative to the right; for a
+    /// polygon's outline, to the left of each ring as stored. A constant or
+    /// SQL. Two strokes with offsets of opposite sign draw a parallel pair.
+    #[serde(default = "zero_expr", skip_serializing_if = "is_zero_expr")]
+    pub offset: Expr<f64>,
+    /// Iterations of Chaikin's corner cutting, 0 (the default) to 4: each
+    /// rounds every corner a little more. The line's ends stay put.
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(range(max = 4))]
+    pub smooth: u8,
+    /// Arrow heads at a line's start and/or end. Polygon outlines and marker
+    /// outlines get none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrows: Option<Arrows>,
 }
 
 impl Default for StrokeSymbol {
@@ -646,8 +696,77 @@ impl Default for StrokeSymbol {
             width: 1.0.into(),
             dash: None,
             gradient: None,
+            cap: LineCap::default(),
+            join: LineJoin::default(),
+            offset: zero_expr(),
+            smooth: 0,
+            arrows: None,
         }
     }
+}
+
+/// Most [`StrokeSymbol::smooth`] iterations: each doubles a line's
+/// vertices.
+pub const MAX_SMOOTH: u8 = 4;
+
+/// Arrow heads on a stroke: a triangle `size × width` long and as wide at
+/// its base, its tip where the line ends. A filled head takes its length
+/// off the line; an open one leaves the line running into its tip. A head
+/// is never longer than the line (or half of it, with one at each end).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Arrows {
+    /// A head at the line's first point.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub start: bool,
+    /// A head at the line's last point.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub end: bool,
+    /// The head's length as a multiple of the stroke's width (default 4).
+    #[serde(
+        default = "Arrows::default_size",
+        skip_serializing_if = "Arrows::is_default_size"
+    )]
+    pub size: f64,
+    /// `true` (the default) fills the head with the stroke's colour; `false`
+    /// draws its two sides as lines, like the stroke.
+    #[serde(default = "default_true", skip_serializing_if = "Clone::clone")]
+    pub closed: bool,
+}
+
+impl Arrows {
+    pub const DEFAULT_SIZE: f64 = 4.0;
+
+    fn default_size() -> f64 {
+        Self::DEFAULT_SIZE
+    }
+
+    fn is_default_size(size: &f64) -> bool {
+        *size == Self::DEFAULT_SIZE
+    }
+}
+
+impl Default for Arrows {
+    /// A filled head at the end.
+    fn default() -> Self {
+        Arrows {
+            start: false,
+            end: true,
+            size: Self::DEFAULT_SIZE,
+            closed: true,
+        }
+    }
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+fn zero_expr() -> Expr<f64> {
+    Expr::Constant(0.0)
+}
+
+fn is_zero_expr(e: &Expr<f64>) -> bool {
+    e.constant() == Some(&0.0)
 }
 
 /// A colour gradient across each feature's bounding box, for a fill or a
@@ -1708,6 +1827,90 @@ mod tests {
         // A style without the flag serializes as before.
         let plain = VectorStyle::default_polygon().to_json().unwrap();
         assert!(!plain.contains("obstacle"), "{plain}");
+    }
+
+    /// Caps, joins, offsets, smoothing and arrows parse, keep their
+    /// defaults out of the JSON, round trip, and are validated (#210).
+    #[test]
+    fn stroke_shapes_parse_validate_and_round_trip() {
+        let layer = |json: &str| {
+            let style = VectorStyle::from_json(&format!(
+                r#"{{"rules": [{{"name": "r", "symbol": {{"layers": [{json}]}}}}]}}"#
+            ))?;
+            let SymbolLayer::Stroke(s) = style.rules[0].symbol.layers[0].clone() else {
+                panic!("a stroke");
+            };
+            let back = serde_json::to_value(&s).unwrap();
+            Ok::<_, StyleError>((s, back))
+        };
+        // Defaults: nothing new is written.
+        let (plain, json) =
+            layer(r##"{"type": "stroke", "color": "#000000", "width": 1}"##).unwrap();
+        assert_eq!(plain, StrokeSymbol::default());
+        assert_eq!(json, serde_json::json!({"color": "#000000", "width": 1.0}));
+        assert!(
+            !VectorStyle::default_line()
+                .to_json()
+                .unwrap()
+                .contains("offset")
+        );
+        // Everything set.
+        let (s, json) = layer(
+            r##"{"type": "stroke", "color": "#1565c0", "width": 1.2, "cap": "butt",
+                 "join": "bevel", "offset": -1.5, "smooth": 2,
+                 "arrows": {"end": true}}"##,
+        )
+        .unwrap();
+        assert_eq!(s.cap, LineCap::Butt);
+        assert_eq!(s.join, LineJoin::Bevel);
+        assert_eq!(s.offset, Expr::Constant(-1.5));
+        assert_eq!(s.smooth, 2);
+        assert_eq!(s.arrows, Some(Arrows::default()));
+        assert_eq!(
+            json,
+            serde_json::json!({"color": "#1565c0", "width": 1.2, "cap": "butt", "join": "bevel",
+                "offset": -1.5, "smooth": 2, "arrows": {"end": true}})
+        );
+        let (open, json) = layer(
+            r##"{"type": "stroke", "color": "#000000", "width": 1, "offset": {"sql": "lanes"},
+                 "arrows": {"start": true, "size": 6, "closed": false}}"##,
+        )
+        .unwrap();
+        assert_eq!(open.offset.sql(), Some("lanes"));
+        assert_eq!(
+            json["arrows"],
+            serde_json::json!({"start": true, "size": 6.0, "closed": false})
+        );
+        // Validation.
+        let bad = |json: &str| layer(json).unwrap_err().to_string();
+        assert_eq!(
+            bad(r##"{"type": "stroke", "color": "#000000", "width": 1, "smooth": 5}"##),
+            "invalid style: rule “r”: stroke smooth must be 0 to 4, got 5"
+        );
+        assert_eq!(
+            bad(r##"{"type": "stroke", "color": "#000000", "width": 1, "arrows": {"size": 0}}"##),
+            "invalid style: rule “r”: arrow size must be a positive number, got 0"
+        );
+        assert!(
+            bad(r##"{"type": "stroke", "color": "#000000", "width": 1, "offset": {"sql": ""}}"##)
+                .contains("stroke offset has an empty SQL expression")
+        );
+        assert!(
+            bad(r##"{"type": "stroke", "color": "#000000", "width": 1, "cap": "flat"}"##)
+                .starts_with("invalid style JSON")
+        );
+        // Not finite: only reachable from Rust, JSON has no infinity.
+        let mut style = VectorStyle::default_line();
+        if let SymbolLayer::Stroke(s) = &mut style.rules[0].symbol.layers[0] {
+            s.offset = Expr::Constant(f64::NAN);
+        }
+        assert!(
+            style
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("stroke offset must be a finite number")
+        );
     }
 
     #[test]

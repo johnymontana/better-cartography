@@ -254,6 +254,40 @@ fn crescent() -> String {
     )
 }
 
+/// Lines for the strokes scene (#210), each drawn by its own rule of
+/// [`STROKES_STYLE`].
+const STROKES: &str = r#"{"type":"FeatureCollection","features":[
+  {"type":"Feature","properties":{"name":"double"},"geometry":{"type":"LineString","coordinates":
+    [[1,2],[8,8],[16,4],[22,9]]}},
+  {"type":"Feature","properties":{"name":"river"},"geometry":{"type":"LineString","coordinates":
+    [[1,14],[5,18],[9,13],[13,17],[17,12],[21,15]]}},
+  {"type":"Feature","properties":{"name":"flow"},"geometry":{"type":"LineString","coordinates":
+    [[24,12],[28,16],[33,14],[38,18]]}},
+  {"type":"Feature","properties":{"name":"two-way"},"geometry":{"type":"LineString","coordinates":
+    [[24,2],[29,6],[34,3],[39,7]]}},
+  {"type":"Feature","properties":{"name":"dashed"},"geometry":{"type":"LineString","coordinates":
+    [[2,22],[20,20],[38,23]]}}
+]}"#;
+
+/// The strokes scene's style (#210): a double line from two offset rules
+/// that stays parallel through the bends, a smoothed river, a flow line
+/// with a filled head, a two-way line with open heads and mitre joins,
+/// and a dashed line with butt caps.
+const STROKES_STYLE: &str = r##"{"rules": [
+  {"name": "double left", "filter": "name = 'double'", "symbol": {"layers": [
+    {"type": "stroke", "color": "#455a64", "width": 1, "offset": 1.5}]}},
+  {"name": "double right", "filter": "name = 'double'", "symbol": {"layers": [
+    {"type": "stroke", "color": "#455a64", "width": 1, "offset": -1.5}]}},
+  {"name": "river", "filter": "name = 'river'", "symbol": {"layers": [
+    {"type": "stroke", "color": "#1565c0", "width": 1.5, "smooth": 2}]}},
+  {"name": "flow", "filter": "name = 'flow'", "symbol": {"layers": [
+    {"type": "stroke", "color": "#c62828", "width": 1.5, "arrows": {"end": true}}]}},
+  {"name": "two-way", "filter": "name = 'two-way'", "symbol": {"layers": [
+    {"type": "stroke", "color": "#6a1b9a", "width": 1.2, "join": "miter",
+     "arrows": {"start": true, "end": true, "size": 5, "closed": false}}]}},
+  {"name": "dashed", "filter": "name = 'dashed'", "symbol": {"layers": [
+    {"type": "stroke", "color": "#37474f", "width": 2.5, "dash": [6, 3], "cap": "butt"}]}}]}"##;
+
 /// The labels scene's label layer for `placement`: `name` in 14 pt
 /// Helvetica, which every Mac has (CI's runner included), with a white halo.
 fn label_style(base: VectorStyle, placement: &str) -> VectorStyle {
@@ -274,9 +308,10 @@ fn label_style(base: VectorStyle, placement: &str) -> VectorStyle {
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 20] = [
+const SCENES: [&str; 21] = [
     "polygons-3857",
     "lines-3857",
+    "strokes-3857",
     "points-3857",
     "all-8857",
     "ramp-8857",
@@ -354,6 +389,7 @@ fn database(test: &str) -> Option<Database> {
         ("shapes", SHAPES),
         ("rail", RAIL),
         ("parcel", PARCEL),
+        ("strokes", STROKES),
     ] {
         let path = dir.path().join(format!("{table}.geojson"));
         std::fs::write(&path, geojson).unwrap();
@@ -396,6 +432,13 @@ fn scene(name: &str) -> Project {
     let (crs, layers) = match name {
         "polygons-3857" => (Crs::WEB_MERCATOR, vec![polygons()]),
         "lines-3857" => (Crs::WEB_MERCATOR, vec![roads(), trails()]),
+        "strokes-3857" => (
+            Crs::WEB_MERCATOR,
+            vec![layer(
+                "strokes",
+                VectorStyle::from_json(STROKES_STYLE).unwrap(),
+            )],
+        ),
         "points-3857" => (Crs::WEB_MERCATOR, vec![points()]),
         "all-8857" => (EQUAL_EARTH, vec![polygons(), roads(), trails(), points()]),
         "ramp-8857" => (EQUAL_EARTH, vec![districts()]),
@@ -752,6 +795,53 @@ fn polygons_3857_16_bit_tiff() {
 #[test]
 fn lines_3857() {
     assert_scene("lines-3857");
+}
+
+/// Strokes (#210): offsets, smoothing, arrow heads, caps and joins, drawn
+/// the same in PNG and SVG. In the SVG the dashed line has butt caps,
+/// SVG's default, so no `stroke-linecap` (every other line has round
+/// ones); the filled head is a path filled with the line's colour, and the
+/// open heads are stroked like their line, without dashes.
+#[test]
+fn strokes_3857() {
+    assert_scene("strokes-3857");
+    let Some(db) = database("strokes_3857") else {
+        return;
+    };
+    let project = scene("strokes-3857");
+    let vp = viewport(&db, &project);
+    let dl = display_list(&db, &project, &vp);
+    let options = SvgOptions {
+        illustrator: true,
+        ..Default::default()
+    };
+    let svg = write_svg(&dl, WIDTH, HEIGHT, Some(Color::WHITE), &options)
+        .unwrap()
+        .svg;
+    let paths: Vec<&str> = svg
+        .split("<path")
+        .skip(1)
+        .map(|p| &p[..p.find("/>").unwrap()])
+        .collect();
+    let with = |needle: &str| paths.iter().filter(|p| p.contains(needle)).count();
+    let dashed: Vec<_> = paths
+        .iter()
+        .filter(|p| p.contains("stroke-dasharray"))
+        .collect();
+    assert_eq!(dashed.len(), 1, "{paths:#?}");
+    assert!(!dashed[0].contains("stroke-linecap"), "{}", dashed[0]);
+    assert_eq!(
+        with("stroke-linecap=\"round\""),
+        paths.len() - 2,
+        "all but the dashed line and the filled head: {paths:#?}"
+    );
+    assert_eq!(with("fill=\"#c62828\""), 1, "the flow's head: {paths:#?}");
+    assert_eq!(
+        with("stroke=\"#6a1b9a\""),
+        3,
+        "the two-way line and its two open heads: {paths:#?}"
+    );
+    assert_eq!(with("stroke-linejoin=\"round\""), paths.len() - 4);
 }
 
 #[test]

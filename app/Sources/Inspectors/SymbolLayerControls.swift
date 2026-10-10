@@ -18,7 +18,7 @@ struct SymbolLayerControls: View {
             case .fill:
                 ColorProperty(title: "Color", value: fillColor, defaultColor: defaults.fillColor, swatches: swatches)
             case .stroke:
-                StrokeControls(stroke: stroke, defaults: defaults.stroke, swatches: swatches)
+                StrokeControls(stroke: stroke, defaults: defaults.stroke, swatches: swatches, isLine: true)
             case let .marker(_, _, _, outline, _, _):
                 Picker("Shape", selection: markerShape) {
                     Text("Circle").tag(MarkerShapeSpec.circle)
@@ -36,7 +36,8 @@ struct SymbolLayerControls: View {
                 ColorProperty(title: "Fill", value: markerFill, defaultColor: defaults.markerFill, swatches: swatches)
                 Toggle("Outline", isOn: markerHasOutline)
                 if outline != nil {
-                    StrokeControls(stroke: markerOutline, defaults: defaults.markerOutline, swatches: swatches)
+                    StrokeControls(
+                        stroke: markerOutline, defaults: defaults.markerOutline, swatches: swatches, isLine: false)
                         .padding(.leading, 12)
                 }
             case .label:
@@ -145,11 +146,15 @@ struct SymbolLayerControls: View {
     }
 }
 
-/// A stroke's colour, width and dash pattern; also a marker's outline.
+/// A stroke's colour, width, dash pattern, caps and joins; also a marker's
+/// outline. A line's stroke (`isLine`) also shows its offset, smoothing and
+/// arrow heads, which a marker's outline does not take. A gradient has no
+/// control yet and is carried through every edit.
 private struct StrokeControls: View {
     @Binding var stroke: StrokeSpec
     let defaults: StrokeSpec
     let swatches: [Swatch]
+    let isLine: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -170,7 +175,63 @@ private struct StrokeControls: View {
                     .frame(maxWidth: 110)
             }
             .help("Dash and gap lengths in points, separated by commas (4, 2); empty for a solid line")
+            Picker("Cap", selection: $stroke.cap) {
+                Text("Butt").tag(LineCapSpec.butt)
+                Text("Round").tag(LineCapSpec.round)
+                Text("Square").tag(LineCapSpec.square)
+            }
+            .help("How line ends and dash ends are drawn")
+            Picker("Join", selection: $stroke.join) {
+                Text("Miter").tag(LineJoinSpec.miter)
+                Text("Round").tag(LineJoinSpec.round)
+                Text("Bevel").tag(LineJoinSpec.bevel)
+            }
+            .help("How corners are drawn")
+            if isLine {
+                NumberProperty(
+                    title: "Offset", unit: "pt", value: $stroke.offset, defaultValue: 0,
+                    range: -100...100, step: 0.5)
+                    .help("Points beside the line: positive to the left of its direction, negative to the right")
+                Stepper("Smoothing: \(stroke.smooth)", value: smooth, in: 0...4)
+                    .help("Chaikin corner-cutting iterations; the line's ends stay put")
+                Toggle("Arrow at start", isOn: arrowAtStart)
+                Toggle("Arrow at end", isOn: arrowAtEnd)
+                if let arrows = stroke.arrows {
+                    Group {
+                        Stepper(
+                            "Head size: \(arrows.size.formatted(.number.precision(.fractionLength(0...1)))) × width",
+                            value: arrowSize, in: 1...20, step: 0.5)
+                        Toggle("Filled heads", isOn: arrowClosed)
+                    }
+                    .padding(.leading, 12)
+                }
+            }
         }
+    }
+
+    private var smooth: Binding<Int> {
+        Binding(get: { Int(stroke.smooth) }, set: { stroke.smooth = UInt8(clamping: max(0, min(4, $0))) })
+    }
+
+    /// Turning both ends off drops the arrows; turning one on starts from a
+    /// filled head four widths long, as the engine's default.
+    private func arrowEnd(_ keyPath: WritableKeyPath<ArrowsSpec, Bool>) -> Binding<Bool> {
+        Binding(get: { stroke.arrows?[keyPath: keyPath] ?? false }, set: { on in
+            var arrows = stroke.arrows ?? ArrowsSpec(start: false, end: false, size: 4, closed: true)
+            arrows[keyPath: keyPath] = on
+            stroke.arrows = arrows.start || arrows.end ? arrows : nil
+        })
+    }
+
+    private var arrowAtStart: Binding<Bool> { arrowEnd(\.start) }
+    private var arrowAtEnd: Binding<Bool> { arrowEnd(\.end) }
+
+    private var arrowSize: Binding<Double> {
+        Binding(get: { stroke.arrows?.size ?? 4 }, set: { stroke.arrows?.size = ($0 * 10).rounded() / 10 })
+    }
+
+    private var arrowClosed: Binding<Bool> {
+        Binding(get: { stroke.arrows?.closed ?? true }, set: { stroke.arrows?.closed = $0 })
     }
 
     static func dashText(_ dash: [Double]?) -> String {
