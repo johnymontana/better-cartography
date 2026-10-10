@@ -100,7 +100,8 @@ enum MainMenu {
     private static func mapMenu() -> NSMenuItem {
         // Every item goes to `MapDocument.setProjection(_:)` through the
         // responder chain; presets carry their CRS in `representedObject`,
-        // “Custom…” carries none and asks for one.
+        // “Custom…” carries none and opens the picker on its Custom tab.
+        // Projection… opens the picker (`MapDocument.chooseProjection(_:)`).
         let projection = NSMenu(title: "Projection")
         for preset in projectionPresets {
             let entry = projection.addItem(withTitle: "\(preset.title) (\(preset.crs))",
@@ -111,6 +112,7 @@ enum MainMenu {
         projection.addItem(withTitle: "Custom…", action: #selector(MapDocument.setProjection(_:)), keyEquivalent: "")
         let m = NSMenu(title: "Map")
         m.addItem(item("Projection", projection))
+        m.addItem(withTitle: "Projection…", action: #selector(MapDocument.chooseProjection(_:)), keyEquivalent: "P")
         return item("Map", m)
     }
 

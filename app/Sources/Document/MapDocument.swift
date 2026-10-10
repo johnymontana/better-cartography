@@ -233,13 +233,18 @@ final class MapDocument: NSDocument {
     // MARK: - Projection
 
     /// Map › Projection. Presets carry their CRS in `representedObject`;
-    /// “Custom…” carries none and asks for one.
+    /// “Custom…” carries none and opens the picker on its Custom tab.
     @IBAction func setProjection(_ sender: Any?) {
         if let crs = (sender as? NSMenuItem)?.representedObject as? String {
             applyProjection(crs)
         } else {
-            askForCustomProjection()
+            showProjectionPicker(tab: .custom)
         }
+    }
+
+    /// Map › Projection… (⇧⌘P): the projection picker, on its Browse tab.
+    @IBAction func chooseProjection(_ sender: Any?) {
+        showProjectionPicker(tab: .browse)
     }
 
     /// The engine validates the CRS and zooms to the data in one undo step.
@@ -247,35 +252,20 @@ final class MapDocument: NSDocument {
     /// CRS (however it is spelled); on error nothing has changed and the
     /// message is shown as a sheet.
     private func applyProjection(_ crs: String) {
-        do {
-            guard try engine.setCrs(crs: crs) else { return }
-            registerEngineUndo(actionName: "Change Projection")
-            changed()
-        } catch {
-            presentEngineError(error, title: "The projection couldn’t be changed.")
-        }
+        performEngineEdit("Change Projection") { try $0.setCrs(crs: crs) }
     }
 
-    private func askForCustomProjection() {
-        let alert = NSAlert()
-        alert.messageText = "Custom Projection"
-        alert.informativeText = "Enter an EPSG code (3035 or EPSG:3035), another authority code "
-            + "(ESRI:54009), a PROJ string (+proj=…) or WKT."
-        let field = NSTextField(string: state.crs)
-        field.placeholderString = "EPSG:3035"
-        field.frame = NSRect(x: 0, y: 0, width: 340, height: 24)
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Apply")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        guard let window = windowForSheet else {
-            if alert.runModal() == .alertFirstButtonReturn { applyProjection(field.stringValue) }
-            return
+    private func showProjectionPicker(tab: ProjectionPickerModel.Tab) {
+        guard let presenter = windowForSheet?.contentViewController else { return }
+        let model = ProjectionPickerModel(
+            engine: engine, currentCrs: state.crs, viewExtent: state.extent, tab: tab
+        ) { [weak self] crs in
+            self?.applyProjection(crs)
         }
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn else { return }
-            self?.applyProjection(field.stringValue)
-        }
+        let sheet = NSHostingController(rootView: ProjectionPicker(model: model))
+        sheet.sizingOptions = .preferredContentSize
+        model.host = sheet
+        presenter.presentAsSheet(sheet)
     }
 
     /// Present an engine error as a sheet on the document window, with the

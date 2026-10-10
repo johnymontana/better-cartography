@@ -468,6 +468,17 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   with their boxes in canvas points) and `label_anchor_from_canvas`; carto-ffi mirrors them
   (`LabelOverride`, `PlacedLabel`, `MapPoint`, `CanvasPoint` records); `carto label
   list|set|clear`.
+- App: projection picker (#201). Map › Projection… (⇧⌘P) opens a sheet listing the engine's
+  suggestions for the data (with their reasons), starred favourites (kept across sessions) and
+  catalog search results (debounced, each with code, kind and area of use; deprecated entries
+  greyed), the current CRS ticked; ↑/↓ walk the list from the search field, Return or a
+  double-click applies, Escape cancels. A 320 × 200 preview of the data in the highlighted
+  CRS renders in the background, one at a time and cached, with its area of use and bounds;
+  an invalid CRS shows the engine's message there and disables Apply. The Custom tab builds a
+  PROJ string for Lambert azimuthal equal-area, Albers, Lambert conformal conic,
+  orthographic, Robinson, Equal Earth or plate carrée from centre, standard parallels and
+  false easting/northing, prefilled from the data, or takes any code, PROJ string or WKT;
+  Map › Projection › Custom… opens it. Apply is one undo step.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the
