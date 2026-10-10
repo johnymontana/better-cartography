@@ -26,11 +26,21 @@
 //! more than [`TOLERANCE`] slower than there. On one machine, `make
 //! bench-scene-baseline` saves the baseline `main` and `make bench-scene`
 //! compares with it after a change, as `carto-labels`' place bench does.
-//! `scripts/bench-scene-ab.sh BASE` (`make bench-scene-ab`) benchmarks BASE
-//! and then the commit checked out, one right after the other; CI runs it on
-//! every pull request that changes the engine, against the commit the pull
-//! request merges into. A baseline saved by an earlier CI run would not do:
-//! hosted runners differ from each other by more than the tolerance.
+//!
+//! `scripts/bench-scene-ab.sh BASE` (`make bench-scene-ab`) is the gate CI
+//! runs on every pull request that changes the engine, against the commit
+//! the pull request merges into. A baseline saved by an earlier CI run would
+//! not do: hosted runners differ from each other by more than the tolerance.
+//! The script builds this bench for BASE and for the commit checked out, and
+//! runs the two executables in alternation, BASE, head, BASE, head, each run
+//! saved as a baseline (`ab-base-1`, `ab-head-1`, …). Run one after the
+//! other, a second run of the same code on a hosted runner came out from 13 %
+//! faster to 40 % slower than the first (#120), so each side gets an early
+//! and a late slot and its time is the best (lowest) median of its runs: one
+//! slow run on either side drops out. The last run compares, told the runs
+//! of each side by [`AB_BASE_ENV`] and [`AB_HEAD_ENV`]; [`SKIP_BUDGETS_ENV`]
+//! leaves the budgets to CI's `Scene budget` step, which asserts them just
+//! before.
 
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
@@ -49,6 +59,13 @@ const NATURAL_EARTH_BUDGET: Duration = Duration::from_millis(100);
 const FIRST_FRAME_BUDGET: Duration = Duration::from_secs(2);
 /// How much slower than the baseline a benchmark's median may be.
 const TOLERANCE: f64 = 0.20;
+/// Set on `scripts/bench-scene-ab.sh`'s runs: skip the budgets.
+const SKIP_BUDGETS_ENV: &str = "SCENE_SKIP_BUDGETS";
+/// The baselines a comparison takes as the base side's runs, comma-separated
+/// (`ab-base-1,ab-base-2`); with it, [`AB_HEAD_ENV`] names the head side's
+/// (`new`, this run, when unset).
+const AB_BASE_ENV: &str = "SCENE_AB_BASE";
+const AB_HEAD_ENV: &str = "SCENE_AB_HEAD";
 /// The criterion group, and its benchmarks, as criterion names them and
 /// their directories.
 const GROUP: &str = "scene";
@@ -242,27 +259,59 @@ fn bench(c: &mut Criterion) {
 
 criterion_group!(benches, bench);
 
-/// The baseline criterion compared with: `--baseline <name>` or
-/// `--baseline-lenient <name>` (also written `--baseline=<name>`), unless
-/// it only ran each benchmark once (`--test`).
-fn compared_baseline() -> Option<String> {
-    let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--test") {
-        return None;
+/// What the gate compares: each side's runs, as criterion names them in
+/// this group's directory (a baseline, or `new` for this run).
+struct Comparison {
+    base: Vec<String>,
+    head: Vec<String>,
+}
+
+impl Comparison {
+    /// [`AB_BASE_ENV`] and [`AB_HEAD_ENV`], as `scripts/bench-scene-ab.sh`
+    /// sets them on its last run; else this run against the baseline of
+    /// `--baseline <name>` or `--baseline-lenient <name>` (also written
+    /// `--baseline=<name>`). None when the run only ran each benchmark once
+    /// (`--test`) or names nothing to compare with.
+    fn requested() -> Option<Comparison> {
+        let args: Vec<String> = std::env::args().collect();
+        if args.iter().any(|a| a == "--test") {
+            return None;
+        }
+        let this_run = || vec!["new".to_string()];
+        if let Some(base) = env_list(AB_BASE_ENV) {
+            let head = env_list(AB_HEAD_ENV).unwrap_or_else(this_run);
+            return Some(Comparison { base, head });
+        }
+        let baseline = args.iter().enumerate().find_map(|(i, arg)| {
+            ["--baseline", "--baseline-lenient"]
+                .iter()
+                .find_map(|flag| {
+                    if arg == flag {
+                        args.get(i + 1).cloned()
+                    } else {
+                        arg.strip_prefix(flag)?
+                            .strip_prefix('=')
+                            .map(str::to_string)
+                    }
+                })
+        })?;
+        Some(Comparison {
+            base: vec![baseline],
+            head: this_run(),
+        })
     }
-    args.iter().enumerate().find_map(|(i, arg)| {
-        ["--baseline", "--baseline-lenient"]
-            .iter()
-            .find_map(|flag| {
-                if arg == flag {
-                    args.get(i + 1).cloned()
-                } else {
-                    arg.strip_prefix(flag)?
-                        .strip_prefix('=')
-                        .map(str::to_string)
-                }
-            })
-    })
+}
+
+/// The comma-separated names in environment variable `var`, if any.
+fn env_list(var: &str) -> Option<Vec<String>> {
+    let names: Vec<String> = std::env::var(var)
+        .ok()?
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    (!names.is_empty()).then_some(names)
 }
 
 /// Where criterion keeps this group's results, found as criterion finds
@@ -293,19 +342,51 @@ fn median(home: &Path, bench: &str, run: &str) -> Option<f64> {
     json["median"]["point_estimate"].as_f64()
 }
 
-/// Fail when a benchmark's median of this run is over [`TOLERANCE`] slower
-/// than in `baseline`. A benchmark without results (no fixtures) or without
-/// the baseline (with `--baseline-lenient`) is reported and passes.
-fn assert_no_regression(baseline: &str) {
+/// One side of a comparison for one benchmark: the best (lowest) median of
+/// its runs that have results, in nanoseconds, and how it reads in the
+/// report: `12.345 ms` for one run, else every run's median
+/// (`12.345 ms, best of ab-base-1 12.345, ab-base-2 13.002`).
+fn side(home: &Path, bench: &str, runs: &[String]) -> Option<(f64, String)> {
+    let medians: Vec<(&str, f64)> = runs
+        .iter()
+        .filter_map(|run| Some((run.as_str(), median(home, bench, run)?)))
+        .collect();
+    let best = medians.iter().map(|&(_, m)| m).min_by(f64::total_cmp)?;
+    let mut text = format!("{:.3} ms", best / 1e6);
+    if runs.len() > 1 {
+        let each: Vec<String> = medians
+            .iter()
+            .map(|(run, m)| format!("{run} {:.3}", m / 1e6))
+            .collect();
+        text += &format!(", best of {}", each.join(", "));
+    }
+    Some((best, text))
+}
+
+/// Fail when a benchmark's time on the head side is over [`TOLERANCE`]
+/// slower than on the base side, each side's time the best median of its
+/// runs. A benchmark without results on a side (no fixtures, or no such
+/// baseline: `--baseline-lenient`, a base without the benchmark) is
+/// reported and passes.
+fn assert_no_regression(comparison: &Comparison) {
     let home = group_home();
+    let names = |runs: &[String]| {
+        runs.iter()
+            .map(|run| format!("“{run}”"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let mut regressions = Vec::new();
     for bench in [BUILD, RASTER, FIRST_FRAME] {
-        let Some(now) = median(&home, bench, "new") else {
+        let Some((now, now_text)) = side(&home, bench, &comparison.head) else {
             println!("{bench}: not run");
             continue;
         };
-        let Some(then) = median(&home, bench, baseline) else {
-            println!("{bench}: no baseline “{baseline}” to compare with");
+        let Some((then, then_text)) = side(&home, bench, &comparison.base) else {
+            println!(
+                "{bench}: no baseline {} to compare with",
+                names(&comparison.base)
+            );
             continue;
         };
         let change = now / then - 1.0;
@@ -316,26 +397,28 @@ fn assert_no_regression(baseline: &str) {
             "ok"
         };
         println!(
-            "{bench}: median {:.3} ms against {:.3} ms in baseline “{baseline}”: {:+.1} % \
+            "{bench}: median {now_text} against {then_text} in {}: {:+.1} % \
              (tolerance +{:.0} %) {verdict}",
-            now / 1e6,
-            then / 1e6,
+            names(&comparison.base),
             change * 100.0,
             TOLERANCE * 100.0
         );
     }
     assert!(
         regressions.is_empty(),
-        "slower than baseline “{baseline}” by more than {:.0} %: {regressions:?}",
+        "slower than {} by more than {:.0} %: {regressions:?}",
+        names(&comparison.base),
         TOLERANCE * 100.0
     );
 }
 
 fn main() {
-    assert_budgets(Gpu::new());
+    if std::env::var_os(SKIP_BUDGETS_ENV).is_none() {
+        assert_budgets(Gpu::new());
+    }
     benches();
     Criterion::default().configure_from_args().final_summary();
-    if let Some(baseline) = compared_baseline() {
-        assert_no_regression(&baseline);
+    if let Some(comparison) = Comparison::requested() {
+        assert_no_regression(&comparison);
     }
 }
