@@ -30,6 +30,9 @@ offscreen = ["dep:objc2", "dep:objc2-metal"]
 [dev-dependencies]
 carto-testkit = { workspace = true }
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+# The SVG writer's renderer comparison (`svg::tests`): a second, independent
+# renderer for the SVGs it writes. `text` and `system-fonts` for `<text>`.
+resvg = { version = "0.48", default-features = false, features = ["text", "system-fonts"] }
 objc2 = "0.6"
 objc2-metal = "0.3"
 tempfile = { workspace = true }

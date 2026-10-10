@@ -120,6 +120,11 @@ enum Command {
         /// instead of embedding them.
         #[arg(long)]
         link_images: bool,
+        /// SVG: write text as glyph outlines instead of `<text>`, for a file
+        /// that must look the same without the fonts (the text can then no
+        /// longer be edited as text).
+        #[arg(long)]
+        outline_text: bool,
     },
 }
 
@@ -669,12 +674,13 @@ fn main() -> Result<()> {
             unit,
             illustrator,
             link_images,
+            outline_text,
         } => {
             let s = Session::open_package(&package).context("opening package")?;
             match export_format(format, &out)? {
                 ExportFormat::Png => {
-                    if illustrator || link_images {
-                        bail!("--illustrator and --link-images apply to SVG only");
+                    if illustrator || link_images || outline_text {
+                        bail!("--illustrator, --link-images and --outline-text apply to SVG only");
                     }
                     let png = s.render_png(width, height).context("rendering")?;
                     std::fs::write(&out, png)
@@ -690,6 +696,7 @@ fn main() -> Result<()> {
                         unit: unit.into(),
                         illustrator,
                         link_images,
+                        outline_text,
                     };
                     let written = s
                         .export_svg(&out, width, height, &options)
@@ -776,6 +783,23 @@ mod tests {
             panic!("not an export command");
         };
         assert_eq!((width, precision), (0, 7));
+    }
+
+    #[test]
+    fn outline_text_is_an_export_flag() {
+        let outline_text = |args: &[&str]| {
+            let cli = Cli::try_parse_from(
+                [&["carto", "export", "map.bcarto", "-o", "map.svg"], args].concat(),
+            )
+            .unwrap();
+            let Command::Export { outline_text, .. } = cli.command else {
+                panic!("not an export command");
+            };
+            outline_text
+        };
+        assert!(!outline_text(&[]));
+        assert!(outline_text(&["--outline-text"]));
+        assert!(outline_text(&["--illustrator", "--outline-text"]));
     }
 
     #[test]

@@ -190,6 +190,9 @@ pub struct SvgOptions {
     /// `{prefix}{n}.png` and returns their bytes in
     /// `SvgDocument.linked_images` for the caller to write next to the SVG.
     pub link_prefix: Option<String>,
+    /// Write text as glyph outlines instead of `<text>`, for a file that
+    /// must look the same where the fonts are not installed.
+    pub outline_text: bool,
 }
 
 impl From<SvgOptions> for carto_session::SvgOptions {
@@ -202,6 +205,7 @@ impl From<SvgOptions> for carto_session::SvgOptions {
                 Some(prefix) => carto_session::SvgImages::Link { prefix },
                 None => carto_session::SvgImages::Embed,
             },
+            outline_text: o.outline_text,
         }
     }
 }
@@ -251,6 +255,9 @@ pub struct SvgExportOptions {
     /// Write images as `<stem>-image-<n>.png` next to the SVG and link
     /// them, instead of embedding them.
     pub link_images: bool,
+    /// Write text as glyph outlines instead of `<text>`, for a file that
+    /// must look the same where the fonts are not installed.
+    pub outline_text: bool,
 }
 
 impl From<SvgExportOptions> for carto_session::SvgExportOptions {
@@ -260,6 +267,7 @@ impl From<SvgExportOptions> for carto_session::SvgExportOptions {
             unit: o.unit.into(),
             illustrator: o.illustrator,
             link_images: o.link_images,
+            outline_text: o.outline_text,
         }
     }
 }
@@ -917,6 +925,7 @@ mod tests {
             unit: SvgUnit::Mm,
             illustrator: false,
             link_prefix: Some("map-image-".into()),
+            outline_text: false,
         };
         let doc = engine.render_svg(160, 100, options.clone()).unwrap();
         assert!(
@@ -936,6 +945,7 @@ mod tests {
             unit: SvgUnit::Px,
             illustrator: true,
             link_images: true,
+            outline_text: false,
         };
         let written = engine
             .export_svg(path.to_string_lossy().into_owned(), 160, 100, export)
@@ -948,6 +958,44 @@ mod tests {
             "{svg}"
         );
         assert!(engine.last_render_warnings().is_empty());
+
+        // Text as `<text>`, or outlined: no `<text>`, the label a group of
+        // glyph paths that carries its string.
+        let labelled = r##"{"rules": [{"name": "all", "symbol": {"layers": [
+            {"type": "fill", "color": "#cfd8dc"},
+            {"type": "label", "text": "Square", "size": 12}]}}]}"##;
+        assert!(engine.set_style(layer.id.clone(), labelled.into()).unwrap());
+        let svg_of = |outline_text| {
+            let export = SvgExportOptions {
+                outline_text,
+                ..export
+            };
+            engine
+                .export_svg(path.to_string_lossy().into_owned(), 160, 100, export)
+                .unwrap();
+            std::fs::read_to_string(&path).unwrap()
+        };
+        let text = svg_of(false);
+        assert!(text.contains(">Square</text>"), "{text}");
+        assert!(!text.contains("data-text"), "{text}");
+        let outlined = svg_of(true);
+        assert!(!outlined.contains("<text"), "{outlined}");
+        assert!(
+            outlined.contains("<g id=\"Square\" data-text=\"Square\">\n<path d=\""),
+            "{outlined}"
+        );
+        let rendered = engine
+            .render_svg(
+                160,
+                100,
+                SvgOptions {
+                    outline_text: true,
+                    ..options.clone()
+                },
+            )
+            .unwrap();
+        assert!(!rendered.svg.contains("<text"), "{}", rendered.svg);
+        assert!(rendered.svg.contains(" data-text=\"Square\""));
 
         // The export sheet can show the scene's warnings, as after a PNG.
         let bad = r#"{"rules": [{"name": "bad", "symbol": {"layers": [

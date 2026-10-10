@@ -3,7 +3,8 @@
 //! Skia's SVG canvas is not used because its output is flat (ADR 0002). This
 //! writer keeps the display list's structure: one `<g>` per group (one per
 //! layer) with its id and name, a `data-id` on every feature's path, real
-//! `<text>`, and images embedded as PNG or linked. The output is
+//! `<text>` (or, as an option, its glyphs as outlines), and images embedded
+//! as PNG or linked. The output is
 //! deterministic: the same display list and options give the same bytes.
 //!
 //! Coordinates are scene units (points, y down) and are written as they are;
@@ -19,9 +20,14 @@ use carto_core::display_list::{
     PathItem, Stroke, TextAlign, TextItem,
 };
 use carto_core::style::Color;
-use skia_safe::EncodedImageFormat;
+use skia_safe::{EncodedImageFormat, Path as SkPath, PathVerb, Point};
 
 use crate::RenderError;
+
+/// The text sample sheet, for the renderer comparison in the tests.
+#[cfg(test)]
+#[path = "../examples/text_sample/sheet.rs"]
+mod sheet;
 use crate::raster::sk_image;
 use crate::text;
 
@@ -89,6 +95,12 @@ pub struct SvgOptions {
     /// attribute; whether Illustrator honours it is checked by hand in #28.
     pub illustrator: bool,
     pub images: SvgImages,
+    /// Write text as its glyphs' outlines instead of `<text>`: the file then
+    /// looks the same where the fonts are not installed (a print shop, a
+    /// browser on another system), at the cost of text that can no longer be
+    /// edited as text. Each label is a `<g data-text="…">` carrying its
+    /// string, so the text stays searchable in the file; see `Writer::text`.
+    pub outline_text: bool,
 }
 
 impl SvgOptions {
@@ -105,6 +117,7 @@ impl Default for SvgOptions {
             unit: SvgUnit::default(),
             illustrator: false,
             images: SvgImages::default(),
+            outline_text: false,
         }
     }
 }
@@ -480,8 +493,8 @@ impl Writer<'_> {
     /// for is left out: empty or blank text, a size that is not positive and
     /// finite, a path every glyph falls off.
     ///
-    /// TODO(#100): the outlined-text option, glyph paths from the same shaped
-    /// runs instead of `<text>`.
+    /// With [`SvgOptions::outline_text`] the text is written as
+    /// [`Writer::outlined_text`] instead.
     fn text(&mut self, t: &TextItem) {
         let lines: Vec<text::Line> = text::lines(t)
             .into_iter()
@@ -490,30 +503,17 @@ impl Writer<'_> {
         if lines.is_empty() || (t.path.is_some() && text::text_blob(t).is_none()) {
             return;
         }
+        if self.opts.outline_text {
+            self.outlined_text(t, &lines);
+            return;
+        }
         // Each `<text>` to write: its position attributes and content.
         let texts: Vec<(String, String)> = match &t.path {
             None => vec![self.straight_text(t, &lines)],
             Some(path) => self.text_on_path(t, path, &lines),
         };
         let font = self.font_attrs(t);
-        let mut paints = Vec::new();
-        if let Some(halo) = t
-            .halo
-            .as_ref()
-            .filter(|h| h.width.is_finite() && h.width > 0.0)
-        {
-            let mut paint = String::new();
-            attr(&mut paint, "fill", "none");
-            paint_attrs(&mut paint, "stroke", halo.color);
-            let width = fmt_num(2.0 * f64::from(halo.width), self.style_precision());
-            attr(&mut paint, "stroke-width", &width);
-            attr(&mut paint, "stroke-linejoin", "round");
-            paints.push(paint);
-        }
-        let mut fill = String::new();
-        paint_attrs(&mut fill, "fill", t.paint.color);
-        paints.push(fill);
-
+        let paints = self.text_paints(t);
         let grouped = paints.len() * texts.len() > 1;
         let out = &mut self.body;
         if grouped {
@@ -534,6 +534,84 @@ impl Writer<'_> {
         if grouped {
             out.push_str("</g>\n");
         }
+    }
+
+    /// The paints text is written with, in drawing order: the halo when
+    /// there is one, as the raster backend strokes it under the fill (no
+    /// fill, a stroke `2 × width` wide with round joins), then the fill.
+    fn text_paints(&self, t: &TextItem) -> Vec<String> {
+        let mut paints = Vec::new();
+        if let Some(halo) = t
+            .halo
+            .as_ref()
+            .filter(|h| h.width.is_finite() && h.width > 0.0)
+        {
+            let mut paint = String::new();
+            attr(&mut paint, "fill", "none");
+            paint_attrs(&mut paint, "stroke", halo.color);
+            let width = fmt_num(2.0 * f64::from(halo.width), self.style_precision());
+            attr(&mut paint, "stroke-width", &width);
+            attr(&mut paint, "stroke-linejoin", "round");
+            paints.push(paint);
+        }
+        let mut fill = String::new();
+        paint_attrs(&mut fill, "fill", t.paint.color);
+        paints.push(fill);
+        paints
+    }
+
+    /// Outlined text ([`SvgOptions::outline_text`]): the glyphs the raster
+    /// backend draws, from the same shaped runs and placed the same way,
+    /// straight or along the path ([`text::glyph_paths`]), as paths that
+    /// need no font to render.
+    ///
+    /// - One `<path>` per glyph run (per font), all its glyphs in one `d`,
+    ///   at the precision of stroke widths (at least three decimals) so that
+    ///   small glyphs keep their shape at a coarse precision.
+    /// - The halo is a stroked twin of each run's path, all of them before
+    ///   the fills, as the raster backend strokes the whole text before it
+    ///   fills it.
+    /// - All of one item is a `<g data-text="…">` carrying the text as it
+    ///   is shown (its lines, without trailing spaces), so that the label
+    ///   moves as one and its text can still be searched for. In the
+    ///   Illustrator profile the group also has an id made from the text
+    ///   (unique, `-2`, `-3`… for repeats), so the Layers panel names it.
+    fn outlined_text(&mut self, t: &TextItem, lines: &[text::Line]) {
+        let precision = self.style_precision();
+        let outlines: Vec<String> = text::glyph_paths(t)
+            .iter()
+            .map(|path| path_data(&display_path(path), precision))
+            .collect();
+        if outlines.is_empty() {
+            return;
+        }
+        let shown: Vec<&str> = lines.iter().map(|line| line.text).collect();
+        let shown = shown.join("\n");
+        let id = if self.opts.illustrator {
+            let base = self.id_from(&shown);
+            Some(self.unique_id(&base))
+        } else {
+            None
+        };
+        let paints = self.text_paints(t);
+        let out = &mut self.body;
+        out.push_str("<g");
+        if let Some(id) = &id {
+            attr(out, "id", id);
+        }
+        // Line breaks and tabs as character references: an XML parser
+        // turns them into spaces in an attribute value otherwise.
+        let data = escape(&shown).replace('\n', "&#10;").replace('\t', "&#9;");
+        let _ = writeln!(out, " data-text=\"{data}\">");
+        for paint in &paints {
+            for d in &outlines {
+                out.push_str("<path");
+                attr(out, "d", d);
+                out.push_str(paint);
+                out.push_str("/>\n");
+            }
+        }
+        out.push_str("</g>\n");
     }
 
     /// Position and content of straight text: `x`/`y` on the `<text>`, and a
@@ -792,6 +870,64 @@ fn css_blend(mode: BlendMode) -> Option<&'static str> {
     })
 }
 
+/// A Skia path (glyph outlines) as a display-list path. SVG has no conics,
+/// so a conic becomes quadratic curves, four per conic, well within a
+/// thousandth of a unit at text sizes.
+fn display_path(sk: &SkPath) -> Path {
+    /// A conic becomes `2^CONIC_POW2` quads.
+    const CONIC_POW2: usize = 2;
+    let pt = |p: &Point| [p.x, p.y];
+    let mut path = Path::new();
+    for rec in sk.iter() {
+        // A segment's points start with the point it starts from.
+        let points = rec.points();
+        let Some(end) = points.last() else {
+            continue;
+        };
+        match rec.verb() {
+            PathVerb::Move => {
+                path.move_to(pt(end));
+            }
+            PathVerb::Line => {
+                path.line_to(pt(end));
+            }
+            PathVerb::Quad if points.len() == 3 => {
+                path.quad_to(pt(&points[1]), pt(end));
+            }
+            PathVerb::Cubic if points.len() == 4 => {
+                path.cubic_to(pt(&points[1]), pt(&points[2]), pt(end));
+            }
+            PathVerb::Conic if points.len() == 3 => {
+                let mut quads = [Point::default(); 1 + 2 * (1 << CONIC_POW2)];
+                let n = SkPath::convert_conic_to_quads(
+                    points[0],
+                    points[1],
+                    points[2],
+                    rec.conic_weight(),
+                    &mut quads,
+                    CONIC_POW2,
+                )
+                .unwrap_or(0);
+                if n == 0 {
+                    path.line_to(pt(end));
+                }
+                for q in quads[1..].chunks_exact(2).take(n) {
+                    path.quad_to(pt(&q[0]), pt(&q[1]));
+                }
+            }
+            PathVerb::Close => {
+                path.close();
+            }
+            // A segment with fewer points than its verb takes, which Skia
+            // does not produce.
+            _ => {
+                path.line_to(pt(end));
+            }
+        }
+    }
+    path
+}
+
 /// SVG path data, e.g. `M1 2L3 4Z`.
 fn path_data(path: &Path, precision: usize) -> String {
     let mut d = String::new();
@@ -933,6 +1069,8 @@ mod tests {
 
     use carto_core::LayerId;
     use carto_core::display_list::{FeatureRef, FontSpec, Halo};
+
+    use crate::text::text_quads;
     use skia_safe::{AlphaType, ColorType, Data, ImageInfo};
 
     use super::*;
@@ -1823,6 +1961,384 @@ mod tests {
             "{svg}"
         );
         assert!(!svg.contains("<g>"), "{svg}");
+    }
+
+    fn outlined(precision: usize, illustrator: bool) -> SvgOptions {
+        SvgOptions {
+            precision,
+            illustrator,
+            outline_text: true,
+            ..Default::default()
+        }
+    }
+
+    /// The SVG after the `<svg>` start tag, text outlined.
+    fn outlined_body(dl: &DisplayList, width: u32, height: u32, opts: &SvgOptions) -> String {
+        let svg = write_svg(dl, width, height, None, opts).unwrap().svg;
+        let start = format!("viewBox=\"0 0 {width} {height}\">\n");
+        svg.split_once(&start).unwrap().1.to_string()
+    }
+
+    /// Every coordinate pair in the `d` attributes of `svg`'s paths.
+    fn path_points(svg: &str) -> Vec<[f64; 2]> {
+        let mut points = Vec::new();
+        for d in svg.split(" d=\"").skip(1) {
+            let d = &d[..d.find('"').unwrap()];
+            let numbers: Vec<f64> = d
+                .split(|c: char| c.is_ascii_alphabetic() || c == ' ')
+                .filter(|n| !n.is_empty())
+                .map(|n| n.parse().unwrap())
+                .collect();
+            points.extend(numbers.chunks_exact(2).map(|p| [p[0], p[1]]));
+        }
+        points
+    }
+
+    #[test]
+    fn outlined_text_is_paths_grouped_per_item() {
+        // A second item with characters the default face lacks, which the
+        // shaper sets in a fallback font: a run per font.
+        let mixed = TextItem::new("Sea 日本", [10.0, 40.0], 12.0, Color::BLACK);
+        let dl = text_scene([label(), mixed.clone()]);
+        let svg = outlined_body(&dl, 64, 64, &outlined(2, false));
+        assert!(!svg.contains("<text"), "{svg}");
+        assert!(!svg.contains("<defs>"), "{svg}");
+        assert_eq!(svg.matches("<g data-text=").count(), 2, "{svg}");
+
+        // The label: its halo paths, then its fill paths, the same outlines
+        // in the same order, one per run (per line here, at least).
+        let runs = text::glyph_paths(&label());
+        assert!(runs.len() >= 2, "a run per line, got {}", runs.len());
+        let outlines: Vec<String> = runs
+            .iter()
+            .map(|p| path_data(&display_path(p), 3))
+            .collect();
+        let mut expected = String::from("<g data-text=\"Lake &lt;Geneva&gt;&#10;&amp; co\">\n");
+        for paint in [
+            " fill=\"none\" stroke=\"#ffffff\" stroke-width=\"3\" stroke-linejoin=\"round\"",
+            " fill=\"#000000\"",
+        ] {
+            for d in &outlines {
+                expected.push_str(&format!("<path d=\"{d}\"{paint}/>\n"));
+            }
+        }
+        expected.push_str("</g>\n");
+        assert!(svg.starts_with(&expected), "{svg}\nexpected\n{expected}");
+
+        // The mixed item: no halo, a fill path per font.
+        let fonts: HashSet<String> = (text::shape(&mixed).iter())
+            .map(|r| r.font.typeface().family_name())
+            .collect();
+        let rest = &svg[expected.len()..];
+        assert!(rest.starts_with("<g data-text=\"Sea 日本\">\n"), "{rest}");
+        assert_eq!(
+            rest.matches("<path").count(),
+            fonts.len(),
+            "{fonts:?}\n{rest}"
+        );
+        assert!(!rest.contains("stroke"), "{rest}");
+
+        // The outlines are where the PNG's glyphs are: inside their quads.
+        let quads = text_quads(&label());
+        let (min, max) = quads.iter().flatten().fold(
+            ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]),
+            |(lo, hi), p| {
+                (
+                    [lo[0].min(p[0]), lo[1].min(p[1])],
+                    [hi[0].max(p[0]), hi[1].max(p[1])],
+                )
+            },
+        );
+        let label_svg = &svg[..expected.len()];
+        for [x, y] in path_points(label_svg) {
+            // Glyphs may overhang their advance a little (italics).
+            let inside =
+                |v: f64, lo: f32, hi: f32| v >= f64::from(lo) - 2.0 && v <= f64::from(hi) + 2.0;
+            assert!(
+                inside(x, min[0], max[0]) && inside(y, min[1], max[1]),
+                "({x}, {y})"
+            );
+        }
+    }
+
+    #[test]
+    fn outlined_text_on_a_path_follows_it() {
+        let (c, r) = ([160.0_f32, 170.0_f32], 120.0_f32);
+        let t = crate::raster::samples::sea_on_arc(c, r);
+        let svg = outlined_body(&text_scene([t]), 320, 200, &outlined(2, false));
+        assert!(
+            !svg.contains("<text") && !svg.contains("<textPath"),
+            "{svg}"
+        );
+        let fill = svg
+            .split("<path")
+            .filter(|p| p.contains("fill=\"#000000\""))
+            .collect::<String>();
+        let points = path_points(&fill);
+        assert!(points.len() > 50, "{svg}");
+        // Every outline point is between the descent inside the arc and the
+        // ascent outside it, at 24 px.
+        for [x, y] in &points {
+            let d = (x - f64::from(c[0])).hypot(y - f64::from(c[1]));
+            assert!(
+                d > f64::from(r) - 9.0 && d < f64::from(r) + 26.0,
+                "({x}, {y}) is {d} from the centre"
+            );
+        }
+        // The glyphs bend round the arc: on both sides of the top, and
+        // going down towards both ends.
+        let (xs, ys): (Vec<f64>, Vec<f64>) = points.iter().map(|p| (p[0], p[1])).unzip();
+        let lo = |v: &[f64]| v.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = |v: &[f64]| v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            lo(&xs) < 80.0 && hi(&xs) > 240.0,
+            "{}..{}",
+            lo(&xs),
+            hi(&xs)
+        );
+        assert!(hi(&ys) - lo(&ys) > 50.0, "{}..{}", lo(&ys), hi(&ys));
+    }
+
+    /// The Illustrator profile names each label's group after its text,
+    /// unique among the document's ids.
+    #[test]
+    fn outlined_labels_are_named_in_the_illustrator_profile() {
+        let sea = || TextItem::new("Sea", [4.0, 20.0], 12.0, Color::BLACK);
+        let mut labels = Group::named("labels");
+        labels.push(Item::Text(sea()));
+        labels.push(Item::Text(TextItem::new(
+            "Lake Geneva",
+            [4.0, 40.0],
+            12.0,
+            Color::BLACK,
+        )));
+        labels.push(Item::Text(sea()));
+        let mut root = Group::default();
+        root.push(Item::Group(labels));
+        let dl = DisplayList {
+            root,
+            ..Default::default()
+        };
+        let svg = outlined_body(&dl, 64, 64, &outlined(2, true));
+        let groups: Vec<&str> = svg.lines().filter(|l| l.starts_with("<g")).collect();
+        assert_eq!(
+            groups,
+            [
+                "<g id=\"labels\">",
+                "<g id=\"Sea\" data-text=\"Sea\">",
+                "<g id=\"Lake_Geneva\" data-text=\"Lake Geneva\">",
+                "<g id=\"Sea-2\" data-text=\"Sea\">",
+            ]
+        );
+        // Without the profile: no ids.
+        let svg = outlined_body(&dl, 64, 64, &outlined(2, false));
+        assert!(svg.contains("<g data-text=\"Sea\">\n"), "{svg}");
+        assert!(!svg.contains(" id="), "{svg}");
+    }
+
+    /// Glyph outlines keep three decimals at any coarser precision, as
+    /// stroke widths do: at 0 decimals a 6 px glyph would be a few whole
+    /// points.
+    #[test]
+    fn outlined_text_keeps_three_decimals() {
+        let t = TextItem::new("Sea", [4.25, 20.0], 6.0, Color::BLACK);
+        let dl = text_scene([t]);
+        let decimals = |precision| {
+            let svg = outlined_body(&dl, 64, 32, &outlined(precision, false));
+            let d = svg.split(" d=\"").nth(1).unwrap();
+            let d = &d[..d.find('"').unwrap()];
+            d.split(|c: char| c.is_ascii_alphabetic() || c == ' ')
+                .map(|n| n.split_once('.').map_or(0, |(_, f)| f.len()))
+                .max()
+                .unwrap()
+        };
+        assert_eq!(decimals(0), 3);
+        assert_eq!(decimals(2), 3);
+        assert_eq!(decimals(5), 5);
+    }
+
+    /// A conic, which glyph outlines may hold and SVG cannot, becomes quads
+    /// that stay on it.
+    #[test]
+    fn conics_become_quads() {
+        let mut builder = skia_safe::PathBuilder::new();
+        builder.move_to((0.0, 0.0));
+        builder.conic_to((10.0, 0.0), (10.0, 10.0), std::f32::consts::FRAC_1_SQRT_2);
+        builder.close();
+        let path = display_path(&builder.detach());
+        let quads = path
+            .commands
+            .iter()
+            .filter(|c| matches!(c, PathCmd::QuadTo(..)))
+            .count();
+        assert_eq!(quads, 4, "{:?}", path.commands);
+        assert!(matches!(
+            path.commands.first(),
+            Some(PathCmd::MoveTo([0.0, 0.0]))
+        ));
+        assert!(matches!(path.commands.last(), Some(PathCmd::Close)));
+        // Every end point lies on the quarter circle round (0, 10).
+        for cmd in &path.commands {
+            if let PathCmd::QuadTo(_, p) = cmd {
+                let d = p[0].hypot(p[1] - 10.0);
+                assert!((d - 10.0).abs() < 1e-3, "{p:?}");
+            }
+        }
+    }
+
+    /// `svg` drawn by resvg over `background`, as unpremultiplied RGBA.
+    fn resvg_rgba(svg: &str, width: u32, height: u32, background: Color, fonts: bool) -> Vec<u8> {
+        use resvg::{tiny_skia, usvg};
+        let mut options = usvg::Options::default();
+        if fonts {
+            options.fontdb_mut().load_system_fonts();
+        }
+        let tree = usvg::Tree::from_str(svg, &options).expect("resvg parses the SVG");
+        let mut pixmap = tiny_skia::Pixmap::new(width, height).unwrap();
+        pixmap.fill(tiny_skia::Color::from_rgba8(
+            background.r,
+            background.g,
+            background.b,
+            background.a,
+        ));
+        resvg::render(
+            &tree,
+            tiny_skia::Transform::identity(),
+            &mut pixmap.as_mut(),
+        );
+        pixmap
+            .pixels()
+            .iter()
+            .flat_map(|p| {
+                let c = p.demultiply();
+                [c.red(), c.green(), c.blue(), c.alpha()]
+            })
+            .collect()
+    }
+
+    use super::sheet;
+
+    /// The sheet with only the text items `keep` keeps.
+    fn sheet_where(keep: impl Fn(&TextItem) -> bool) -> DisplayList {
+        let mut dl = sheet::sheet();
+        dl.root
+            .items
+            .retain(|item| !matches!(item, Item::Text(t) if !keep(t)));
+        dl
+    }
+
+    /// DSSIM between `png` drawn by the raster backend and `svg` written as
+    /// SVG with `opts` and drawn by resvg (with the system fonts when
+    /// `fonts`), both the sheet's size over its background. Over
+    /// `threshold`, both renderings and the SVG are left in the diff
+    /// directory.
+    fn resvg_score(
+        png: &DisplayList,
+        svg: &DisplayList,
+        opts: &SvgOptions,
+        fonts: bool,
+        threshold: f64,
+    ) -> f64 {
+        let (w, h) = (sheet::WIDTH, sheet::HEIGHT);
+        let skia = crate::raster::render_rgba(png, w, h, Some(sheet::SEA)).unwrap();
+        let svg = write_svg(svg, w, h, None, opts).unwrap().svg;
+        let resvg = resvg_rgba(&svg, w, h, sheet::SEA, fonts);
+        let score = carto_testkit::golden::dssim(&skia, &resvg, w, h);
+        if score > threshold {
+            let dir = carto_testkit::diff_dir();
+            let name = if opts.outline_text {
+                "outlined"
+            } else {
+                "text"
+            };
+            let _ = std::fs::create_dir_all(&dir);
+            let png = |kind: &str, rgba: &[u8]| {
+                let path = dir.join(format!("svg-sheet-{name}.{kind}.png"));
+                let _ = carto_testkit::golden::write_png(&path, rgba, w, h);
+            };
+            png("skia", &skia);
+            png("resvg", &resvg);
+            let _ = std::fs::write(dir.join(format!("svg-sheet-{name}.svg")), &svg);
+        }
+        score
+    }
+
+    /// The largest DSSIM between resvg's rendering of the outlined sheet and
+    /// the raster backend's PNG. The golden [`THRESHOLD`] holds everywhere
+    /// but at the 30 px curved italic: the raster backend draws glyphs from
+    /// CoreText's masks, whose stems are a little heavier than the same
+    /// outline filled with plain anti-aliasing (0.026 there, under 0.02
+    /// elsewhere, on macOS 27). A missing label scores 0.30 (checked
+    /// below).
+    ///
+    /// [`THRESHOLD`]: carto_testkit::golden::THRESHOLD
+    const OUTLINED_THRESHOLD: f64 = 0.035;
+
+    /// Outlined text needs no fonts to render, so a second renderer that
+    /// has none draws the label sheet as the raster backend does: the
+    /// glyphs, the halos, text on a path, two lines, alignment, tracking,
+    /// features and axes all survive the trip.
+    #[test]
+    fn outlined_text_renders_like_the_png_in_resvg() {
+        let opts = outlined(2, false);
+        let full = sheet::sheet();
+        let score = resvg_score(&full, &full, &opts, false, OUTLINED_THRESHOLD);
+        assert!(
+            score <= OUTLINED_THRESHOLD,
+            "DSSIM {score} over {OUTLINED_THRESHOLD}"
+        );
+        // The threshold still sees a small label go missing.
+        let without = sheet_where(|t| t.text != "Lake\nGeneva");
+        let missing = resvg_score(&full, &without, &opts, false, f64::INFINITY);
+        assert!(missing > 2.0 * OUTLINED_THRESHOLD, "DSSIM {missing}");
+    }
+
+    /// The largest DSSIM between resvg's rendering of straight `<text>` and
+    /// the raster backend's. resvg shapes and rasterises with its own
+    /// engine, but on a straight baseline it lands the glyphs where Skia
+    /// does: 0.018 on the sheet (macOS 27), a missing label 0.30.
+    const TEXT_THRESHOLD: f64 = 0.03;
+
+    /// The same for text on a path, much looser: resvg places the glyphs of
+    /// a `<textPath>` by its own measure, a few pixels along the path from
+    /// Skia's on the curved label (0.33 on macOS 27), and applies no
+    /// `font-feature-settings` (the river label is not in small caps). It
+    /// catches a label missing (0.47) or off its path, not a few pixels.
+    const PATH_TEXT_THRESHOLD: f64 = 0.4;
+
+    #[test]
+    fn text_renders_like_the_png_in_resvg() {
+        let missing: Vec<&str> = (sheet::FAMILIES.iter().copied())
+            .filter(|family| {
+                let mut t = TextItem::new("Sea", [0.0, 0.0], 12.0, Color::BLACK);
+                t.font.family = Some((*family).into());
+                text::family(&t).as_deref() != Some(*family)
+            })
+            .collect();
+        if !missing.is_empty() {
+            eprintln!("skipped: {missing:?} not installed");
+            return;
+        }
+        let opts = SvgOptions::default();
+        let straight = sheet_where(|t| t.path.is_none());
+        let score = resvg_score(&straight, &straight, &opts, true, TEXT_THRESHOLD);
+        assert!(
+            score <= TEXT_THRESHOLD,
+            "straight text: DSSIM {score} over {TEXT_THRESHOLD}"
+        );
+        let without = sheet_where(|t| t.path.is_none() && t.text != "Lake\nGeneva");
+        let missing = resvg_score(&straight, &without, &opts, true, f64::INFINITY);
+        assert!(missing > 2.0 * TEXT_THRESHOLD, "DSSIM {missing}");
+
+        let on_path = sheet_where(|t| t.path.is_some());
+        let score = resvg_score(&on_path, &on_path, &opts, true, PATH_TEXT_THRESHOLD);
+        assert!(
+            score <= PATH_TEXT_THRESHOLD,
+            "text on a path: DSSIM {score} over {PATH_TEXT_THRESHOLD}"
+        );
+        let without = sheet_where(|t| t.path.is_some() && !t.text.starts_with("Mediterranean"));
+        let missing = resvg_score(&on_path, &without, &opts, true, f64::INFINITY);
+        assert!(missing > PATH_TEXT_THRESHOLD, "DSSIM {missing}");
     }
 
     #[test]

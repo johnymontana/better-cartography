@@ -42,7 +42,12 @@ and features `<layer>.<feature id>`, whatever group they are in. `--unit px|pt|m
 `--precision 0..6` set the page unit and coordinate decimals (the writer refuses more
 decimals, and a page without area, for every caller), `--link-images` writes images as PNG
 files next to the SVG (`<stem>-image-<n>.png`). Placed labels are `<text>` in a `labels`
-group above the layers, one group per layer carrying its opacity and blend mode. Like
+group above the layers, one group per layer carrying its opacity and blend mode.
+`--outline-text` writes text as the outlines of the glyphs the PNG draws instead, for a
+file that must look the same without the fonts (a print shop, another machine): one
+`<path>` per font run with its halo as a stroked twin, each label a `<g data-text="…">`
+carrying its string (and, with `--illustrator`, an id made from it), so the text stays
+searchable but is no longer editable as text. Like
 `carto render`, the export prints the scene's warnings on stderr
 (`Session::last_render_warnings` after `render_svg` or `export_svg`). The CLI only maps
 flags: `Session::export_svg` does the work, and the app reaches it through
