@@ -210,6 +210,7 @@ final class MapDocument: NSDocument {
 
     /// Edit › Copy as SVG: the current view at the canvas size, as SVG data
     /// and as plain text, so it pastes into drawing apps and text editors.
+    /// Both start at `<svg`, without the file's XML declaration.
     @IBAction func copyAsSVG(_ sender: Any?) {
         let size = state.canvasSize
         let options = SvgOptions(precision: 2, unit: .px, illustrator: false, linkPrefix: nil, outlineText: false)
@@ -218,10 +219,11 @@ final class MapDocument: NSDocument {
                 width: UInt32(max(1, size.width.rounded())),
                 height: UInt32(max(1, size.height.rounded())),
                 options: options)
+            let svg = ExportOptions.pasteboardSvg(document.svg)
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
-            pasteboard.setData(Data(document.svg.utf8), forType: NSPasteboard.PasteboardType(UTType.svg.identifier))
-            pasteboard.setString(document.svg, forType: .string)
+            pasteboard.setData(Data(svg.utf8), forType: NSPasteboard.PasteboardType(UTType.svg.identifier))
+            pasteboard.setString(svg, forType: .string)
         } catch {
             presentEngineError(error, title: "The map couldn’t be copied as SVG.")
         }
@@ -291,8 +293,8 @@ final class MapDocument: NSDocument {
     }
 
     /// Ticks the active projection in Map › Projection (“Custom…” when no
-    /// preset matches).
-    /// Export… and Copy as SVG are enabled only with layers to draw.
+    /// preset matches); enables Export… and Copy as SVG only with layers to
+    /// draw.
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(exportMap(_:)) || menuItem.action == #selector(copyAsSVG(_:)) {
             return !state.layers.isEmpty

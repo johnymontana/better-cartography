@@ -227,8 +227,12 @@ private struct ExportOptionsForm: View {
         .pickerStyle(.segmented)
         .help("The unit of the SVG’s width and height: px shows it at the canvas size in a browser, pt and mm at print size")
         LabeledContent("Precision") {
-            Stepper(value: $runner.options.svgPrecision, in: ExportOptions.precisionRange) {
+            // The stepper's own label is hidden: in a columns form it would
+            // take the label column and push "Precision" out of line.
+            HStack(spacing: 6) {
                 Text("\(options.svgPrecision) decimal places").monospacedDigit()
+                Stepper("Precision", value: $runner.options.svgPrecision, in: ExportOptions.precisionRange)
+                    .labelsHidden()
             }
         }
         Toggle("Illustrator profile", isOn: $runner.options.illustrator)

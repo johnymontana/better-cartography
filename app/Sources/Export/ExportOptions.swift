@@ -279,6 +279,15 @@ struct ExportOptions: Codable, Equatable, Sendable {
             outlineText: outlineText)
     }
 
+    /// An SVG document as Copy as SVG puts it on the pasteboard: without
+    /// the XML declaration the engine writes for files, so pasted text
+    /// starts at `<svg` (UTF-8, the declaration's only content, is the
+    /// default anyway).
+    static func pasteboardSvg(_ svg: String) -> String {
+        guard svg.hasPrefix("<?xml"), let end = svg.range(of: "?>") else { return svg }
+        return String(svg[end.upperBound...].drop { $0.isWhitespace })
+    }
+
     // MARK: - Remembered choices
 
     private static func key(_ format: ExportFormat) -> String { "ExportOptions.\(format.rawValue)" }
