@@ -505,6 +505,18 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   `carto-session` and `carto-ffi` check the lock, the name (never `rowid`, which would
   shadow the feature ids), the expression (one `SELECT` giving one value, so a smuggled
   statement is refused before anything runs) and the type first; `carto column add|set|drop` saves the package.
+- App: raster import and raster inspector (#213). File › Import Data… also offers GeoTIFF,
+  JPEG 2000, ERDAS .img, VRT, NetCDF, ASCII grid and PNG/JPEG with a world file, and adds each
+  file through `Engine.import_file`, which routes it by `carto_session::is_raster_file`
+  (`carto add` uses the same `Session::import_file`); routing opens the file and reads no
+  features. `file_kind` (raster, vector or unknown) tells them apart by layer count, and
+  `carto_data::vector_layer_count` opens a file without counting features. A raster layer's
+  inspector edits its style in place of the vector style editor: Single band (band, library
+  ramp with a swatch strip per ramp, Min/Max with "From data", Stepped) or RGB (red, green,
+  blue and alpha bands, black and white points, a logarithmic gamma slider 0.2–5),
+  resampling and transparent nodata; edits settle after 100 ms into one `set_raster_style`
+  call and one undo step, an undo reloads the controls, a locked layer shows them disabled.
+  The band popups come from `Engine.layer_raster_info`, read off the main actor.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

@@ -91,6 +91,7 @@ targets:
       - path: Sources/Inspectors/SQLCompletion.swift
       - path: Sources/Inspectors/LabelOptions.swift
       - path: Sources/Projection/ProjectionParameters.swift
+      - path: Sources/Inspectors/RasterOptions.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
