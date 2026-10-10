@@ -193,7 +193,10 @@ fn name_words(name: &str) -> Vec<String> {
 /// [`PresetGeometry::of_type`]), the first with a match word among the
 /// words of `name`, else the geometry's default (`land`, `line`, `point`).
 pub fn preset_for(name: &str, geometry_type: Option<&str>) -> &'static StylePreset {
-    let geometry = PresetGeometry::of_type(geometry_type);
+    preset_for_geometry(name, PresetGeometry::of_type(geometry_type))
+}
+
+fn preset_for_geometry(name: &str, geometry: PresetGeometry) -> &'static StylePreset {
     let words = name_words(name);
     presets()
         .iter()
@@ -202,10 +205,97 @@ pub fn preset_for(name: &str, geometry_type: Option<&str>) -> &'static StylePres
         .unwrap_or_else(|| geometry_default(geometry))
 }
 
-/// The style a new layer called `name` gets: the style of [`preset_for`],
-/// [fitted](fit_preset) to the layer's `columns`.
-pub fn default_style_for(name: &str, geometry_type: Option<&str>, columns: &[&str]) -> VectorStyle {
-    fit_preset(preset_for(name, geometry_type), columns)
+/// The style a new layer called `name` gets, for a table whose
+/// `geometry_column` holds features of `geometry_types` (DuckDB/GDAL type
+/// names, as `SELECT DISTINCT ST_GeometryType(..)` gives them; none counts
+/// as polygons).
+///
+/// When the types are all one kind of geometry (see
+/// [`PresetGeometry::of_type`]: `POLYGON` and `MULTIPOLYGON` are both
+/// polygons) it is the style of [`preset_for`], [fitted](fit_preset) to the
+/// layer's `columns`. A table of more than one kind, points and polygons
+/// say, gets the fitted preset of each kind it holds, polygons under lines
+/// under points, each rule [filtered](geometry_filter) to its kind's
+/// features: otherwise a polygon preset's outline would also draw along the
+/// lines, and a point preset's label would name every polygon. The mixed
+/// style takes the bottom kind's label obstacle, and symbol levels when any
+/// kind's preset has them.
+pub fn default_style_for(
+    name: &str,
+    geometry_types: &[&str],
+    geometry_column: &str,
+    columns: &[&str],
+) -> VectorStyle {
+    let mut kinds: Vec<PresetGeometry> = geometry_types
+        .iter()
+        .map(|t| PresetGeometry::of_type(Some(t)))
+        .collect();
+    kinds.sort_by_key(|k| draw_order(*k));
+    kinds.dedup();
+    let style_of = |kind: PresetGeometry| fit_preset(preset_for_geometry(name, kind), columns);
+    match kinds.as_slice() {
+        [] => style_of(PresetGeometry::Polygon),
+        [kind] => style_of(*kind),
+        kinds => {
+            let mut mixed = VectorStyle {
+                obstacle: style_of(kinds[0]).obstacle,
+                ..Default::default()
+            };
+            for &kind in kinds {
+                let style = style_of(kind);
+                mixed.symbol_levels |= style.symbol_levels;
+                let filter = geometry_filter(kind, geometry_column);
+                let plural = kind_plural(kind);
+                mixed.rules.extend(style.rules.into_iter().map(|mut rule| {
+                    rule.name = if rule.name == "default" {
+                        plural.to_string()
+                    } else {
+                        format!("{plural} {}", rule.name)
+                    };
+                    rule.filter = Some(match rule.filter.take() {
+                        Some(f) if !f.trim().is_empty() => format!("({f}\n) AND {filter}"),
+                        _ => filter.clone(),
+                    });
+                    rule
+                }));
+            }
+            mixed
+        }
+    }
+}
+
+/// Polygons at the bottom, then lines, then points on top.
+fn draw_order(kind: PresetGeometry) -> u8 {
+    match kind {
+        PresetGeometry::Polygon => 0,
+        PresetGeometry::Line => 1,
+        PresetGeometry::Point => 2,
+    }
+}
+
+fn kind_plural(kind: PresetGeometry) -> &'static str {
+    match kind {
+        PresetGeometry::Polygon => "polygons",
+        PresetGeometry::Line => "lines",
+        PresetGeometry::Point => "points",
+    }
+}
+
+/// A rule filter that keeps the features in `geometry_column` of one kind:
+/// points and multipoints, linestrings and multilinestrings, or, for
+/// polygons, everything else, so that a geometry collection (which
+/// [`PresetGeometry::of_type`] counts as a polygon) is drawn by the polygon
+/// rules as a polygon layer would draw it.
+pub fn geometry_filter(kind: PresetGeometry, geometry_column: &str) -> String {
+    const POINTS: &str = "'POINT', 'MULTIPOINT'";
+    const LINES: &str = "'LINESTRING', 'MULTILINESTRING'";
+    let g = quote_identifier(geometry_column);
+    let geometry_type = format!("CAST(ST_GeometryType({g}) AS VARCHAR)");
+    match kind {
+        PresetGeometry::Polygon => format!("{geometry_type} NOT IN ({POINTS}, {LINES})"),
+        PresetGeometry::Line => format!("{geometry_type} IN ({LINES})"),
+        PresetGeometry::Point => format!("{geometry_type} IN ({POINTS})"),
+    }
 }
 
 /// A preset's style for a layer with these `columns`. The `places`
@@ -475,7 +565,8 @@ mod tests {
     fn default_style_for_fits_places_to_their_columns() {
         let style = default_style_for(
             "ne_110m_populated_places",
-            Some("POINT"),
+            &["POINT"],
+            "geom",
             &["geom", "NAME", "POP_MAX"],
         );
         let l = label(&style).unwrap();
@@ -483,25 +574,80 @@ mod tests {
         assert_eq!(l.priority.sql(), Some("POP_MAX"));
 
         // Lower-case columns, `name` before `name_en`, no population.
-        let style = default_style_for("towns", Some("POINT"), &["name_en", "name", "geom"]);
+        let style = default_style_for("towns", &["POINT"], "geom", &["name_en", "name", "geom"]);
         let l = label(&style).unwrap();
         assert_eq!(l.text.sql(), Some("name"));
         assert_eq!(l.priority, Expr::Constant(0.0));
 
-        let style = default_style_for("towns", Some("POINT"), &["NAME_EN", "pop_max"]);
+        let style = default_style_for("towns", &["POINT"], "geom", &["NAME_EN", "pop_max"]);
         assert_eq!(label(&style).unwrap().text.sql(), Some("NAME_EN"));
         assert_eq!(label(&style).unwrap().priority.sql(), Some("pop_max"));
 
         // No name: the marker only.
-        let style = default_style_for("cities", Some("POINT"), &["geom", "id"]);
+        let style = default_style_for("cities", &["POINT"], "geom", &["geom", "id"]);
         assert!(label(&style).is_none());
         assert_eq!(style.rules[0].symbol.layers.len(), 1);
         style.validate().unwrap();
 
         // Other presets are the preset's style as is.
-        let style = default_style_for("ne_110m_lakes", Some("POLYGON"), &["name"]);
+        let style = default_style_for("ne_110m_lakes", &["POLYGON"], "geom", &["name"]);
         assert_eq!(style, preset("water").unwrap().style);
         assert!(style.obstacle.blocks_fills());
+    }
+
+    /// Types of one kind, or none, give that kind's preset unfiltered.
+    #[test]
+    fn default_style_for_one_kind_is_the_preset() {
+        let land = preset("land").unwrap().style.clone();
+        for types in [
+            &["POLYGON", "MULTIPOLYGON"][..],
+            &["GEOMETRYCOLLECTION"],
+            &[],
+        ] {
+            assert_eq!(default_style_for("parcels", types, "geom", &[]), land);
+        }
+        assert_eq!(
+            default_style_for("trees", &["MULTIPOINT", "POINT"], "geom", &[]),
+            preset("point").unwrap().style
+        );
+    }
+
+    /// A table of several kinds gets each kind's fitted preset, polygons
+    /// first, each rule filtered to its kind.
+    #[test]
+    fn default_style_for_mixed_kinds_draws_each_kind() {
+        let style = default_style_for(
+            "lakes and places",
+            &["POINT", "MULTIPOLYGON", "POLYGON", "LINESTRING"],
+            "the geom",
+            &["the geom", "name"],
+        );
+        style.validate().unwrap();
+        let names: Vec<_> = style.rules.iter().map(|r| r.name.as_str()).collect();
+        let filters: Vec<_> = style.rules.iter().map(|r| r.filter.as_deref()).collect();
+        assert_eq!(names, ["polygons", "lines", "points"]);
+        let g = r#"CAST(ST_GeometryType("the geom") AS VARCHAR)"#;
+        assert_eq!(
+            filters,
+            [
+                Some(format!(
+                    "{g} NOT IN ('POINT', 'MULTIPOINT', 'LINESTRING', 'MULTILINESTRING')"
+                )),
+                Some(format!("{g} IN ('LINESTRING', 'MULTILINESTRING')")),
+                Some(format!("{g} IN ('POINT', 'MULTIPOINT')")),
+            ]
+            .iter()
+            .map(Option::as_deref)
+            .collect::<Vec<_>>()
+        );
+        // Each kind's preset for the name: lakes are water, places are
+        // labelled by their name; the water's obstacle is the layer's.
+        let symbols: Vec<_> = style.rules.iter().map(|r| &r.symbol).collect();
+        assert_eq!(symbols[0], &preset("water").unwrap().style.rules[0].symbol);
+        assert_eq!(symbols[1], &preset("line").unwrap().style.rules[0].symbol);
+        let places = fit_preset(preset("places").unwrap(), &["name"]);
+        assert_eq!(symbols[2], &places.rules[0].symbol);
+        assert_eq!(style.obstacle, preset("water").unwrap().style.obstacle);
     }
 
     #[test]

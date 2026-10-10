@@ -288,6 +288,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - `com.bettercartography` is the final organisation prefix (#5).
 
 ### Fixed
+- An imported layer of more than one kind of geometry (points and polygons in one GeoJSON) draws
+  every kind: its default style has each kind's preset, polygons under lines under points, each
+  rule filtered by `ST_GeometryType`. The style used to follow the first feature's type alone,
+  so a point first left the polygons undrawn (#170).
 - Style SQL with a query parameter of its own (`POP_EST > ?`, `$1`, `$name`) is refused by
   `carto style check` and the render alike, with "style SQL can't use query parameters"; the
   check used to pass it, as DuckDB can't bind a parameter it has no value for, and the render
