@@ -1761,8 +1761,7 @@ mod tests {
                     SymbolLayer::Stroke(StrokeSymbol {
                         color: Color::BLACK.into(),
                         width,
-                        dash: None,
-                        gradient: None,
+                        ..Default::default()
                     }),
                 ],
             },

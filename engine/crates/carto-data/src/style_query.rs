@@ -61,6 +61,8 @@ pub enum Property {
     FillColor,
     StrokeColor,
     StrokeWidth,
+    /// Signed: points to the left of the line.
+    StrokeOffset,
     MarkerSize,
     MarkerFill,
     MarkerStrokeColor,
@@ -109,6 +111,7 @@ impl Property {
             Property::FillColor => "fill color",
             Property::StrokeColor => "stroke color",
             Property::StrokeWidth => "stroke width",
+            Property::StrokeOffset => "stroke offset",
             Property::MarkerSize => "marker size",
             Property::MarkerFill => "marker fill",
             Property::MarkerStrokeColor => "marker stroke color",
@@ -305,6 +308,7 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
                 for (n, stop) in gradient_stops(s.gradient.as_ref()) {
                     add(i, Property::StrokeGradientStop(n), stop.color.sql());
                 }
+                add(i, Property::StrokeOffset, s.offset.sql());
             }
             SymbolLayer::Marker(m) => {
                 add(i, Property::MarkerSize, m.size.sql());
@@ -625,8 +629,7 @@ pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> R
             let stroke = |color, width| StrokeSymbol {
                 color,
                 width,
-                dash: None,
-                gradient: None,
+                ..Default::default()
             };
             let marker = |size, fill, stroke| MarkerSymbol {
                 stroke,
@@ -661,6 +664,10 @@ pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> R
                 }),
                 Property::StrokeColor => SymbolLayer::Stroke(stroke(sql(text), one())),
                 Property::StrokeWidth => SymbolLayer::Stroke(stroke(black(), sql(text))),
+                Property::StrokeOffset => SymbolLayer::Stroke(StrokeSymbol {
+                    offset: sql(text),
+                    ..Default::default()
+                }),
                 Property::MarkerSize => SymbolLayer::Marker(marker(sql(text), black(), None)),
                 Property::MarkerFill => SymbolLayer::Marker(marker(one(), sql(text), None)),
                 Property::MarkerStrokeColor => {
@@ -1009,8 +1016,7 @@ mod tests {
                 SymbolLayer::Stroke(StrokeSymbol {
                     color: Color::BLACK.into(),
                     width: sql("size_by_scale(1, scale_denominator, 1e7) -- thinner out"),
-                    dash: None,
-                    gradient: None,
+                    ..Default::default()
                 }),
                 SymbolLayer::Marker(MarkerSymbol {
                     shape: MarkerShape::Circle,
@@ -1019,8 +1025,7 @@ mod tests {
                     stroke: Some(StrokeSymbol {
                         color: sql("'#000000'"),
                         width: 1.0.into(),
-                        dash: None,
-                        gradient: None,
+                        ..Default::default()
                     }),
                     rotation: sql("bearing"),
                     placement: MarkerPlacement::Vertices,

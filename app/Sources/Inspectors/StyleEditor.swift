@@ -351,7 +351,9 @@ struct SymbolDefaults {
     /// Also a marker's outline when it is turned on.
     var stroke: StrokeSpec {
         if case let .stroke(stroke) = layers[.stroke] { return stroke }
-        return StrokeSpec(color: .constant(.black), width: .constant(1), dash: nil, gradient: nil)
+        return StrokeSpec(
+            color: .constant(.black), width: .constant(1), dash: nil, gradient: nil, cap: .round,
+            join: .round, offset: .constant(0), smooth: 0, arrows: nil)
     }
 
     var markerSize: Double {

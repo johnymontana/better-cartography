@@ -441,6 +441,19 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   switching the type starts from the engine's defaults. Lengths clamp to non-negative values
   with two decimals; every control has help from the engine README's "Labels" table. Each
   change is one style edit and one undo step.
+- Stroke shapes (#210): a `stroke` symbol layer gains `cap` (`butt`, `round`, `square`),
+  `join` (`miter`, `round`, `bevel`), `offset` (points to the left of the line, constant or
+  SQL, the `StrokeOffset` slot), `smooth` (0–4 Chaikin iterations) and `arrows` (`start`, `end`,
+  `size` × width, filled or `closed: false` open heads), defaults left out of the JSON.
+  `carto_render::geometry` smooths, offsets (mitre joins limited to 4 × the offset, inside
+  hairpin segments dropped) and adds arrow heads to the projected polyline, so the canvas, PNG
+  and SVG agree and labels do not move; one path per head carries the feature. A gradient
+  stroke keeps its gradient on the reshaped line; its heads are painted the solid colour the
+  gradient has where each sits. Markers placed along lines and rings (#206) follow the
+  feature's own geometry, as labels do, not a stroke's smoothed or offset line. carto-ffi's
+  `StrokeSpec` gains `cap`, `join`, `offset`, `smooth` and `arrows`; the style inspector's
+  stroke shows cap and join (also on a marker's outline), offset, smoothing and arrow heads;
+  golden scene `strokes-3857`; style schemas regenerated.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

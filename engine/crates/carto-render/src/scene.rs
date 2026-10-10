@@ -31,18 +31,19 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use carto_core::display_list::{
-    DisplayList, FeatureRef, FillRule, Gradient, GradientStop, Group, Item, Paint, Path, PathItem,
-    Stroke,
+    DisplayList, FeatureRef, FillRule, Gradient, GradientKind, GradientStop, GradientUnits, Group,
+    Item, Paint, Path, PathItem, Stroke,
 };
 use carto_core::{
-    Bbox, Color, Expr, GradientShape, GradientSpec, Layer, LayerKind, MarkerPlacement, MarkerShape,
-    Project, Rule, StrokeSymbol, Symbol, SymbolLayer, VectorSource,
+    Arrows, Bbox, Color, Expr, GradientShape, GradientSpec, Layer, LayerKind, MarkerPlacement,
+    MarkerShape, Project, Rule, StrokeSymbol, Symbol, SymbolLayer, VectorSource,
 };
 use carto_data::style_query::{self, Property, RenderParams, Slot, SlotValue, StyledRow};
 use carto_data::{ClipRepair, DataError, Database, TableSource};
 use geo_types::{Coord, Geometry, LineString, Point, Polygon};
 
 use crate::RenderError;
+use crate::geometry::{arrow_head, chaikin, length, offset_polyline, trim_end};
 use crate::labels::{LabelPass, LayerLabels, collect_label};
 use crate::markers::{self, Anchor, marker_path};
 
@@ -900,11 +901,30 @@ struct ResolvedSymbol {
 #[derive(Debug, Clone, PartialEq)]
 enum ResolvedLayer {
     Fill(Paint),
-    Stroke(Stroke),
+    Stroke(LineSymbol),
     Marker(Marker),
     /// A label, which the label pass draws (`crate::labels`); here it only
     /// keeps the indices of the symbol's layers.
     Label,
+}
+
+/// A resolved stroke symbol layer: the display list's stroke, and what is
+/// done to a line before it is drawn (`StrokeSymbol`).
+#[derive(Debug, Clone, PartialEq)]
+struct LineSymbol {
+    stroke: Stroke,
+    /// Points to the left of the line.
+    offset: f32,
+    smooth: u8,
+    arrows: Option<Arrows>,
+}
+
+impl LineSymbol {
+    /// Whether the line drawn differs from the feature's outline, so that a
+    /// polygon's stroke cannot share its fill's path.
+    fn reshapes(&self) -> bool {
+        self.offset != 0.0 || self.smooth > 0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -966,6 +986,8 @@ fn stroke_of(s: &StrokeSymbol) -> Stroke {
     let color = color_of(&s.color, DEFAULT_STROKE);
     let mut stroke = Stroke::new(color, number_of(&s.width, DEFAULT_STROKE_WIDTH) as f32);
     stroke.paint = paint_of(color, s.gradient.as_ref());
+    stroke.cap = s.cap;
+    stroke.join = s.join;
     stroke.dash = s
         .dash
         .as_ref()
@@ -976,6 +998,15 @@ fn stroke_of(s: &StrokeSymbol) -> Stroke {
 /// Stop `n` of `paint`'s gradient, if it has one with that many stops.
 fn stop_mut(paint: &mut Paint, n: u8) -> Option<&mut GradientStop> {
     paint.gradient.as_mut()?.stops.get_mut(usize::from(n))
+}
+
+fn line_symbol_of(s: &StrokeSymbol) -> LineSymbol {
+    LineSymbol {
+        stroke: stroke_of(s),
+        offset: number_of(&s.offset, 0.0) as f32,
+        smooth: s.smooth,
+        arrows: s.arrows.clone(),
+    }
 }
 
 impl ResolvedSymbol {
@@ -989,7 +1020,7 @@ impl ResolvedSymbol {
                     color_of(&f.color, DEFAULT_FILL),
                     f.gradient.as_ref(),
                 )),
-                SymbolLayer::Stroke(s) => ResolvedLayer::Stroke(stroke_of(s)),
+                SymbolLayer::Stroke(s) => ResolvedLayer::Stroke(line_symbol_of(s)),
                 SymbolLayer::Marker(m) => ResolvedLayer::Marker(Marker {
                     shape: m.shape,
                     size: number_of(&m.size, DEFAULT_MARKER_SIZE) as f32,
@@ -1022,13 +1053,14 @@ impl ResolvedSymbol {
                     stop.color = c;
                 }
             }
-            (L::Stroke(s), Property::StrokeColor, Value::Color(c)) => s.paint.color = c,
+            (L::Stroke(s), Property::StrokeColor, Value::Color(c)) => s.stroke.paint.color = c,
             (L::Stroke(s), Property::StrokeGradientStop(n), Value::Color(c)) => {
-                if let Some(stop) = stop_mut(&mut s.paint, n) {
+                if let Some(stop) = stop_mut(&mut s.stroke.paint, n) {
                     stop.color = c;
                 }
             }
-            (L::Stroke(s), Property::StrokeWidth, Value::Length(w)) => s.width = w,
+            (L::Stroke(s), Property::StrokeWidth, Value::Length(w)) => s.stroke.width = w,
+            (L::Stroke(s), Property::StrokeOffset, Value::Length(d)) => s.offset = d,
             (L::Marker(m), Property::MarkerSize, Value::Length(size)) => m.size = size,
             (L::Marker(m), Property::MarkerFill, Value::Color(c)) => m.fill.color = c,
             (L::Marker(m), Property::MarkerStrokeColor, Value::Color(c)) => {
@@ -1053,7 +1085,7 @@ impl ResolvedSymbol {
         let paint = match (self.layers.get_mut(layer), property) {
             (Some(ResolvedLayer::Fill(f)), Property::FillGradientStop(n)) => Some((f, n)),
             (Some(ResolvedLayer::Stroke(s)), Property::StrokeGradientStop(n)) => {
-                Some((&mut s.paint, n))
+                Some((&mut s.stroke.paint, n))
             }
             _ => None,
         };
@@ -1081,7 +1113,9 @@ fn has_property(layer: &SymbolLayer, property: Property) -> bool {
         Property::StrokeGradientStop(n) => {
             matches!(layer, SymbolLayer::Stroke(s) if has_stop(s.gradient.as_ref(), n))
         }
-        Property::StrokeColor | Property::StrokeWidth => matches!(layer, SymbolLayer::Stroke(_)),
+        Property::StrokeColor | Property::StrokeWidth | Property::StrokeOffset => {
+            matches!(layer, SymbolLayer::Stroke(_))
+        }
         Property::MarkerSize | Property::MarkerFill | Property::MarkerRotation => {
             matches!(layer, SymbolLayer::Marker(_))
         }
@@ -1102,7 +1136,7 @@ fn has_property(layer: &SymbolLayer, property: Property) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Value {
     Color(Color),
-    /// Points: finite and non-negative.
+    /// Points: finite, and non-negative but for an offset.
     Length(f32),
     /// Degrees: finite.
     Angle(f32),
@@ -1110,9 +1144,10 @@ enum Value {
 
 impl Value {
     /// `value` as a value of `property`'s kind, if it is a usable one: a
-    /// colour `Color::from_hex` accepts, a finite angle, or a finite,
-    /// non-negative length.
+    /// colour `Color::from_hex` accepts, a finite angle, or a finite length,
+    /// non-negative unless it is an offset (which goes either way).
     fn parse(property: Property, value: Option<&SlotValue>) -> Option<Value> {
+        let signed = property == Property::StrokeOffset;
         match (property.is_color(), value?) {
             (true, SlotValue::Text(s)) => Color::from_hex(s).ok().map(Value::Color),
             (false, SlotValue::Number(n)) if property == Property::MarkerRotation => {
@@ -1121,7 +1156,7 @@ impl Value {
                 n.is_finite()
                     .then(|| Value::Angle(n.rem_euclid(360.0) as f32))
             }
-            (false, SlotValue::Number(n)) if n.is_finite() && *n >= 0.0 => {
+            (false, SlotValue::Number(n)) if n.is_finite() && (signed || *n >= 0.0) => {
                 Some(Value::Length(*n as f32))
             }
             _ => None,
@@ -1221,11 +1256,12 @@ impl<'a> SymbolTemplate<'a> {
 
 /// What one display-list item of a feature is drawn with: one symbol layer,
 /// or a fill and the stroke right above it, which one path item draws (fill,
-/// then stroke) as well as two would.
+/// then stroke) as well as two would, unless the stroke is smoothed or
+/// offset and so follows another path than the fill.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Pass<'a> {
     fill: Option<&'a Paint>,
-    stroke: Option<&'a Stroke>,
+    stroke: Option<&'a LineSymbol>,
     marker: Option<&'a Marker>,
 }
 
@@ -1235,7 +1271,9 @@ fn passes(layers: &[ResolvedLayer]) -> Vec<Pass<'_>> {
     let mut i = 0;
     while i < layers.len() {
         let pass = match (&layers[i], layers.get(i + 1)) {
-            (ResolvedLayer::Fill(fill), Some(ResolvedLayer::Stroke(stroke))) => {
+            (ResolvedLayer::Fill(fill), Some(ResolvedLayer::Stroke(stroke)))
+                if !stroke.reshapes() =>
+            {
                 i += 1;
                 Pass {
                     fill: Some(fill),
@@ -1328,6 +1366,16 @@ fn ring_px(coords: &[Coord<f64>], vp: &Viewport) -> Vec<[f32; 2]> {
         .collect()
 }
 
+/// The line a stroke draws along `points` (in points): smoothed, then
+/// offset (`StrokeSymbol`).
+fn reshape(points: Vec<[f32; 2]>, line: &LineSymbol, closed: bool) -> Vec<[f32; 2]> {
+    if !line.reshapes() {
+        return points;
+    }
+    let smoothed = chaikin(&points, line.smooth, closed);
+    offset_polyline(&smoothed, line.offset, closed)
+}
+
 fn push_polygons(
     group: &mut Group,
     polys: &[Polygon<f64>],
@@ -1360,16 +1408,22 @@ fn push_polygons(
         ..Default::default()
     };
     for poly in polys {
-        path.add_ring(&ring_px(&poly.exterior().0, vp));
-        for hole in poly.interiors() {
-            path.add_ring(&ring_px(&hole.0, vp));
+        for ring in std::iter::once(poly.exterior()).chain(poly.interiors()) {
+            let points = ring_px(&ring.0, vp);
+            // A merged fill and stroke never reshapes (`passes`); a stroke
+            // alone draws the reshaped outline, the fill keeping its own.
+            let points = match (pass.fill, pass.stroke) {
+                (None, Some(line)) => reshape(points, line, true),
+                _ => points,
+            };
+            path.add_ring(&points);
         }
     }
     if !path.is_empty() {
         group.push(Item::Path(PathItem {
             path,
             fill: pass.fill.cloned(),
-            stroke: pass.stroke.cloned(),
+            stroke: pass.stroke.map(|l| l.stroke.clone()),
             feature: Some(fref),
         }));
     }
@@ -1401,19 +1455,172 @@ fn push_lines(
         push_markers(group, marker, &anchors, fref);
         return;
     }
-    let Some(stroke) = pass.stroke else { return };
+    let Some(line) = pass.stroke else { return };
     let mut path = Path::new();
-    for line in lines {
-        path.add_polyline(&ring_px(&line.0, vp));
+    let mut heads = Vec::new();
+    for part in lines {
+        let mut points = reshape(ring_px(&part.0, vp), line, false);
+        if let Some(arrows) = &line.arrows {
+            points = cut_arrow_heads(points, arrows, &line.stroke, &mut heads);
+        }
+        path.add_polyline(&points);
     }
+    // A gradient spans the line's bounding box; a head, in a box of its
+    // own, takes the line's colour where it sits instead.
+    let line_bounds = path.bounds();
     if !path.is_empty() {
         group.push(Item::Path(PathItem {
             path,
             fill: None,
-            stroke: Some(stroke.clone()),
+            stroke: Some(line.stroke.clone()),
             feature: Some(fref),
         }));
     }
+    for mut head in heads {
+        if line.stroke.paint.gradient.is_some()
+            && let Some([x0, y0, x1, y1]) = head.path.bounds()
+        {
+            let at = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+            let paint = solid_at(&line.stroke.paint, line_bounds, at);
+            if let Some(fill) = &mut head.fill {
+                *fill = paint.clone();
+            }
+            if let Some(stroke) = &mut head.stroke {
+                stroke.paint = paint;
+            }
+        }
+        group.push(Item::Path(PathItem {
+            feature: Some(fref),
+            ..head
+        }));
+    }
+}
+
+/// The solid colour `paint` has at `at` on an item whose path has
+/// `bounds`: its gradient's colour there, or its colour when it has no
+/// gradient that [applies](Gradient::applies_to). Colours between stops are
+/// interpolated in sRGB, unpremultiplied, as the backends draw them.
+fn solid_at(paint: &Paint, bounds: Option<[f32; 4]>, at: [f32; 2]) -> Paint {
+    let Some(gradient) = paint.gradient_for(bounds) else {
+        return Paint::from(paint.color);
+    };
+    let q = match (gradient.units, bounds) {
+        (GradientUnits::Bounds, Some([x0, y0, x1, y1])) => {
+            [(at[0] - x0) / (x1 - x0), (at[1] - y0) / (y1 - y0)]
+        }
+        _ => at,
+    };
+    let t = match gradient.kind {
+        GradientKind::Linear { start, end } => {
+            let d = [end[0] - start[0], end[1] - start[1]];
+            let len2 = d[0] * d[0] + d[1] * d[1];
+            if len2 > 0.0 {
+                ((q[0] - start[0]) * d[0] + (q[1] - start[1]) * d[1]) / len2
+            } else {
+                0.0
+            }
+        }
+        GradientKind::Radial { center, radius } if radius > 0.0 => {
+            (q[0] - center[0]).hypot(q[1] - center[1]) / radius
+        }
+        GradientKind::Radial { .. } => 0.0,
+    };
+    Paint::from(stop_color(&gradient.stops, t.clamp(0.0, 1.0)))
+}
+
+/// The colour of `stops` (ascending, at least one) at `t`: the end colours
+/// continue past the first and last stops.
+fn stop_color(stops: &[GradientStop], t: f32) -> Color {
+    let Some(i) = stops.iter().position(|s| s.offset >= t) else {
+        return stops.last().map_or(Color::BLACK, |s| s.color);
+    };
+    if i == 0 {
+        return stops[0].color;
+    }
+    let (a, b) = (stops[i - 1], stops[i]);
+    let span = b.offset - a.offset;
+    let f = if span > 0.0 {
+        (t - a.offset) / span
+    } else {
+        1.0
+    };
+    let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * f).round() as u8;
+    Color {
+        r: mix(a.color.r, b.color.r),
+        g: mix(a.color.g, b.color.g),
+        b: mix(a.color.b, b.color.b),
+        a: mix(a.color.a, b.color.a),
+    }
+}
+
+/// The arrow heads `arrows` asks for on the line `points`, added to `heads`
+/// (without their feature), and the line to draw with them: a filled head
+/// ([`Arrows::closed`]) takes its length off the line, so that the head's
+/// tip is where the line ended; an open one, two stroked sides, leaves the
+/// line as it is, running into its tip. A head is `size × width` long, but
+/// no longer than the line (or half of it, with a head at each end), and
+/// as wide at its base as it is long. A stroke that draws no line gets no
+/// heads.
+fn cut_arrow_heads(
+    mut points: Vec<[f32; 2]>,
+    arrows: &Arrows,
+    stroke: &Stroke,
+    heads: &mut Vec<PathItem>,
+) -> Vec<[f32; 2]> {
+    let count = usize::from(arrows.start) + usize::from(arrows.end);
+    if count == 0 || points.len() < 2 || !stroke.is_drawn() {
+        return points;
+    }
+    let total = length(&points);
+    let head = (arrows.size as f32 * stroke.width).min(total / count as f32);
+    if head.is_nan() || head <= 0.0 {
+        return points;
+    }
+    let mut add_head = |points: &[[f32; 2]]| -> Option<Vec<[f32; 2]>> {
+        // Its base is where the line is `head` from its end, so that the
+        // head follows a curved end, not just its last (short) segment.
+        let tip = *points.last()?;
+        let (trimmed, base) = match trim_end(points, head) {
+            Some(t) => t,
+            None => (vec![points[0]], points[0]),
+        };
+        let corners = arrow_head(tip, [tip[0] - base[0], tip[1] - base[1]], head, head / 2.0);
+        heads.push(if arrows.closed {
+            PathItem {
+                path: Path::polygon(&corners),
+                fill: Some(stroke.paint.clone()),
+                stroke: None,
+                feature: None,
+            }
+        } else {
+            PathItem {
+                path: Path::polyline(&corners),
+                fill: None,
+                stroke: Some(Stroke {
+                    dash: None,
+                    ..stroke.clone()
+                }),
+                feature: None,
+            }
+        });
+        Some(trimmed)
+    };
+    if arrows.end
+        && let Some(trimmed) = add_head(&points)
+        && arrows.closed
+    {
+        points = trimmed;
+    }
+    if arrows.start {
+        points.reverse();
+        if let Some(trimmed) = add_head(&points)
+            && arrows.closed
+        {
+            points = trimmed;
+        }
+        points.reverse();
+    }
+    points
 }
 
 fn push_point(group: &mut Group, p: &Point<f64>, pass: &Pass, vp: &Viewport, fref: FeatureRef) {
@@ -1538,7 +1745,7 @@ mod tests {
                     color: RED.into(),
                     width: sql("w"),
                     dash: Some(vec![2.0, 1.0]),
-                    gradient: None,
+                    ..Default::default()
                 }),
             ],
         };
@@ -1618,8 +1825,7 @@ mod tests {
                 SymbolLayer::Stroke(StrokeSymbol {
                     color: sql("c"),
                     width: 1.0.into(),
-                    dash: None,
-                    gradient: None,
+                    ..Default::default()
                 }),
             ],
         };
@@ -1799,8 +2005,7 @@ mod tests {
                     stroke: Some(StrokeSymbol {
                         color: sql("c"),
                         width: 2.0.into(),
-                        dash: None,
-                        gradient: None,
+                        ..Default::default()
                     }),
                     rotation: sql("r"),
                     placement: MarkerPlacement::Point,
@@ -1847,7 +2052,12 @@ mod tests {
     }
 
     fn stroke_layer(width: f32) -> ResolvedLayer {
-        ResolvedLayer::Stroke(Stroke::new(Color::BLACK, width))
+        ResolvedLayer::Stroke(LineSymbol {
+            stroke: Stroke::new(Color::BLACK, width),
+            offset: 0.0,
+            smooth: 0,
+            arrows: None,
+        })
     }
 
     fn marker_layer(size: f32) -> ResolvedLayer {
@@ -2129,7 +2339,7 @@ mod tests {
             .map(|p| {
                 (
                     p.fill.map(|f| f.color),
-                    p.stroke.map(|s| s.width),
+                    p.stroke.map(|s| s.stroke.width),
                     p.marker.map(|m| m.size),
                 )
             })
@@ -2232,7 +2442,7 @@ mod tests {
 
     fn stroke(r: &ResolvedSymbol, i: usize) -> &Stroke {
         match &r.layers[i] {
-            ResolvedLayer::Stroke(s) => s,
+            ResolvedLayer::Stroke(s) => &s.stroke,
             other => panic!("layer {i} is not a stroke: {other:?}"),
         }
     }
@@ -2242,6 +2452,400 @@ mod tests {
             ResolvedLayer::Marker(m) => m,
             other => panic!("layer {i} is not a marker: {other:?}"),
         }
+    }
+
+    fn line_layer(width: f32, offset: f32, smooth: u8, arrows: Option<Arrows>) -> ResolvedLayer {
+        ResolvedLayer::Stroke(LineSymbol {
+            stroke: Stroke::new(RED, width),
+            offset,
+            smooth,
+            arrows,
+        })
+    }
+
+    fn paths(group: &Group) -> Vec<&PathItem> {
+        group
+            .items
+            .iter()
+            .map(|item| match item {
+                Item::Path(p) => p,
+                other => panic!("not a path: {other:?}"),
+            })
+            .collect()
+    }
+
+    fn points_of(path: &Path) -> Vec<[f32; 2]> {
+        path.commands
+            .iter()
+            .filter_map(|c| match c {
+                carto_core::display_list::PathCmd::MoveTo(p)
+                | carto_core::display_list::PathCmd::LineTo(p) => Some(*p),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A one-point-per-unit viewport over 0..100 × 0..100, `y` flipped.
+    fn unit_view() -> Viewport {
+        Viewport::fit(Bbox::new(0.0, 0.0, 100.0, 100.0), 100, 100)
+    }
+
+    fn fref() -> FeatureRef {
+        FeatureRef {
+            layer: carto_core::LayerId::new(),
+            feature_id: 7,
+        }
+    }
+
+    #[test]
+    fn cap_join_and_offset_come_from_the_style() {
+        let symbol = Symbol {
+            layers: vec![SymbolLayer::Stroke(StrokeSymbol {
+                cap: carto_core::LineCap::Butt,
+                join: carto_core::LineJoin::Bevel,
+                offset: sql("-width_m"),
+                smooth: 2,
+                arrows: Some(Arrows::default()),
+                ..Default::default()
+            })],
+        };
+        let slots = [slot(0, Property::StrokeOffset)];
+        let mut template = SymbolTemplate::new(&symbol, &slots);
+        let line = |r: &ResolvedSymbol| match &r.layers[0] {
+            ResolvedLayer::Stroke(l) => l.clone(),
+            other => panic!("not a stroke: {other:?}"),
+        };
+        let a = line(&template.resolve(&[Some(SlotValue::Number(-2.5))]));
+        assert_eq!(a.stroke.cap, carto_core::LineCap::Butt);
+        assert_eq!(a.stroke.join, carto_core::LineJoin::Bevel);
+        assert_eq!(
+            (a.offset, a.smooth, a.arrows),
+            (-2.5, 2, Some(Arrows::default())),
+            "an offset may be negative"
+        );
+        let b = line(&template.resolve(&[Some(SlotValue::Number(f64::INFINITY))]));
+        assert_eq!(b.offset, 0.0, "an unusable offset is none");
+        let mut warnings = Vec::new();
+        template.report("rivers", "r", &mut warnings);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("stroke offset"), "{warnings:?}");
+    }
+
+    /// An offset stroke follows another path than its polygon's fill, so
+    /// the two are drawn apart; an unchanged one still shares the fill's.
+    #[test]
+    fn an_offset_outline_leaves_the_fill_where_it_is() {
+        let vp = unit_view();
+        let square = Geometry::Polygon(Polygon::new(
+            LineString::from(vec![(10.0, 10.0), (50.0, 10.0), (50.0, 50.0), (10.0, 50.0)]),
+            vec![],
+        ));
+        let mut group = Group::default();
+        let layers = [fill_layer(Color::WHITE), line_layer(1.0, 2.0, 0, None)];
+        push_geometry(&mut group, &square, &layers, &vp, fref());
+        let items = paths(&group);
+        assert_eq!(items.len(), 2, "{items:?}");
+        assert!(items[0].fill.is_some() && items[0].stroke.is_none());
+        assert!(items[1].fill.is_none() && items[1].stroke.is_some());
+        let fill = points_of(&items[0].path);
+        assert_eq!(fill[0], [10.0, 90.0], "the fill is the polygon");
+        // Counter-clockwise on the map: left is inside.
+        assert_eq!(points_of(&items[1].path)[0], [12.0, 88.0]);
+        assert!(items.iter().all(|p| p.feature.is_some()));
+
+        let mut merged = Group::default();
+        let layers = [fill_layer(Color::WHITE), line_layer(1.0, 0.0, 0, None)];
+        push_geometry(&mut merged, &square, &layers, &vp, fref());
+        assert_eq!(paths(&merged).len(), 1);
+    }
+
+    /// A filled head per end, carrying the feature, its tip where the line
+    /// ended, and the line stopping at its base; an open head leaves the line
+    /// whole and is stroked without dashes.
+    #[test]
+    fn arrow_heads_end_the_line() {
+        let vp = unit_view();
+        let road = Geometry::LineString(LineString::from(vec![(10.0, 50.0), (60.0, 50.0)]));
+        let closed = Arrows {
+            start: true,
+            end: true,
+            size: 4.0,
+            closed: true,
+        };
+        let mut group = Group::default();
+        push_geometry(
+            &mut group,
+            &road,
+            &[line_layer(2.0, 0.0, 0, Some(closed.clone()))],
+            &vp,
+            fref(),
+        );
+        let items = paths(&group);
+        assert_eq!(items.len(), 3, "the line and two heads: {items:?}");
+        assert_eq!(points_of(&items[0].path), [[18.0, 50.0], [52.0, 50.0]]);
+        let end = points_of(&items[1].path);
+        assert_eq!(end, [[52.0, 46.0], [60.0, 50.0], [52.0, 54.0]]);
+        let start = points_of(&items[2].path);
+        assert_eq!(start[1], [10.0, 50.0], "{start:?}");
+        for head in &items[1..] {
+            assert_eq!(head.fill, Some(Paint::from(RED)));
+            assert!(head.stroke.is_none());
+            assert_eq!(head.feature.map(|f| f.feature_id), Some(7));
+        }
+
+        let open = Arrows {
+            start: false,
+            closed: false,
+            ..closed
+        };
+        let mut dashed = line_layer(2.0, 0.0, 0, Some(open));
+        if let ResolvedLayer::Stroke(l) = &mut dashed {
+            l.stroke.dash = Some(vec![3.0, 1.0]);
+        }
+        let mut group = Group::default();
+        push_geometry(&mut group, &road, &[dashed], &vp, fref());
+        let items = paths(&group);
+        assert_eq!(items.len(), 2);
+        assert_eq!(points_of(&items[0].path), [[10.0, 50.0], [60.0, 50.0]]);
+        assert!(items[0].stroke.as_ref().unwrap().dash.is_some());
+        let head = items[1];
+        assert_eq!(
+            points_of(&head.path),
+            [[52.0, 46.0], [60.0, 50.0], [52.0, 54.0]]
+        );
+        assert!(head.fill.is_none());
+        let stroke = head.stroke.as_ref().unwrap();
+        assert_eq!((stroke.width, &stroke.dash), (2.0, &None));
+
+        // A line shorter than its heads: they share it.
+        let short = Geometry::LineString(LineString::from(vec![(10.0, 50.0), (14.0, 50.0)]));
+        let mut group = Group::default();
+        push_geometry(
+            &mut group,
+            &short,
+            &[line_layer(2.0, 0.0, 0, Some(closed))],
+            &vp,
+            fref(),
+        );
+        let heads: Vec<_> = paths(&group)
+            .into_iter()
+            .filter(|p| p.fill.is_some())
+            .map(|p| points_of(&p.path))
+            .collect();
+        assert_eq!(heads.len(), 2);
+        assert_eq!(heads[0][0], [12.0, 49.0]);
+        // Polygons get none.
+        let square = Geometry::Polygon(Polygon::new(
+            LineString::from(vec![(10.0, 10.0), (50.0, 10.0), (50.0, 50.0), (10.0, 10.0)]),
+            vec![],
+        ));
+        let mut group = Group::default();
+        let arrows = Some(Arrows::default());
+        push_geometry(
+            &mut group,
+            &square,
+            &[line_layer(2.0, 0.0, 0, arrows)],
+            &vp,
+            fref(),
+        );
+        assert_eq!(paths(&group).len(), 1);
+    }
+
+    #[test]
+    fn smoothing_rounds_the_drawn_line_and_keeps_its_ends() {
+        let vp = unit_view();
+        let road = Geometry::LineString(LineString::from(vec![
+            (10.0, 10.0),
+            (50.0, 50.0),
+            (90.0, 10.0),
+        ]));
+        let mut group = Group::default();
+        push_geometry(
+            &mut group,
+            &road,
+            &[line_layer(1.0, 0.0, 2, None)],
+            &vp,
+            fref(),
+        );
+        let points = points_of(&paths(&group)[0].path);
+        assert_eq!(points.len(), 6);
+        assert_eq!(points[0], [10.0, 90.0]);
+        assert_eq!(points[5], [90.0, 90.0]);
+        assert!(!points.contains(&[50.0, 50.0]), "the corner is cut");
+    }
+
+    /// A stroke's offset moves the line, never its label, which the label
+    /// pass places from the feature's own geometry.
+    /// A gradient stroke keeps its gradient when it is offset, smoothed and
+    /// given heads; a head, in a box of its own, is painted the solid
+    /// colour the line's gradient has where it sits.
+    #[test]
+    fn gradient_strokes_take_offsets_and_heads() {
+        let vp = unit_view();
+        // A diagonal, so that the line's bounding box has an area.
+        let road = Geometry::LineString(LineString::from(vec![
+            (10.0, 10.0),
+            (40.0, 30.0),
+            (90.0, 90.0),
+        ]));
+        let gradient = Gradient::linear_at_angle(
+            0.0,
+            vec![
+                GradientStop {
+                    offset: 0.0,
+                    color: Color::rgb(0, 0, 0),
+                },
+                GradientStop {
+                    offset: 1.0,
+                    color: Color::rgb(200, 100, 0),
+                },
+            ],
+        );
+        let arrows = Arrows {
+            start: true,
+            end: true,
+            ..Arrows::default()
+        };
+        for closed in [true, false] {
+            let mut layer = line_layer(
+                1.0,
+                1.5,
+                2,
+                Some(Arrows {
+                    closed,
+                    ..arrows.clone()
+                }),
+            );
+            if let ResolvedLayer::Stroke(l) = &mut layer {
+                l.stroke.paint.gradient = Some(gradient.clone());
+            }
+            let mut group = Group::default();
+            push_geometry(&mut group, &road, &[layer], &vp, fref());
+            let items = paths(&group);
+            assert_eq!(items.len(), 3, "the line and two heads: {items:?}");
+            let line = items[0].stroke.as_ref().unwrap();
+            assert_eq!(line.paint.gradient.as_ref(), Some(&gradient));
+            let paint = |p: &PathItem| match (&p.fill, &p.stroke) {
+                (Some(fill), None) if closed => fill.clone(),
+                (None, Some(stroke)) if !closed => stroke.paint.clone(),
+                other => panic!("head painted {other:?}"),
+            };
+            let (end, start) = (paint(items[1]), paint(items[2]));
+            assert!(end.gradient.is_none() && start.gradient.is_none());
+            // Left to right: dark at the start, near the end colour at the
+            // end, red over green throughout.
+            assert!(start.color.r < 40, "{start:?}");
+            assert!(end.color.r > 160, "{end:?}");
+            assert!(end.color.r > end.color.g && end.color.b == 0, "{end:?}");
+        }
+    }
+
+    /// Markers placed along a line or ring follow the feature's own
+    /// geometry, as labels do, not the smoothed or offset line a stroke of
+    /// the same symbol draws: a symbol layer reshapes only its own line.
+    #[test]
+    fn markers_along_a_reshaped_stroke_follow_the_feature() {
+        let vp = unit_view();
+        let rail = Geometry::LineString(LineString::from(vec![
+            (10.0, 50.0),
+            (50.0, 50.0),
+            (50.0, 90.0),
+        ]));
+        let ticks = placed_marker(
+            MarkerShape::Bar,
+            4.0,
+            MarkerPlacement::Interval {
+                spacing: 10.0,
+                align: true,
+                offset: 0.0,
+            },
+        );
+        let corners = placed_marker(MarkerShape::Circle, 2.0, MarkerPlacement::Vertices);
+        let layers = [
+            line_layer(2.0, 3.0, 4, Some(Arrows::default())),
+            ticks,
+            corners,
+        ];
+        let mut group = Group::default();
+        push_geometry(&mut group, &rail, &layers, &vp, fref());
+        let items = paths(&group);
+        // The stroke and its head come first.
+        assert!(items.len() > 2 + 3, "{items:?}");
+        for m in &items[2..] {
+            let [x, y] = centre(m);
+            let on_line = ((y - 50.0).abs() < 0.5 && (9.5..=50.5).contains(&x))
+                || ((x - 50.0).abs() < 0.5 && (9.5..=50.5).contains(&y));
+            assert!(on_line, "a marker off the feature at {x}, {y}");
+        }
+        // The same on a polygon's ring, its outline offset and smoothed.
+        let square = Geometry::Polygon(Polygon::new(
+            LineString::from(vec![(10.0, 10.0), (50.0, 10.0), (50.0, 50.0), (10.0, 50.0)]),
+            vec![],
+        ));
+        let corners = placed_marker(MarkerShape::Circle, 2.0, MarkerPlacement::Vertices);
+        let mut group = Group::default();
+        push_geometry(
+            &mut group,
+            &square,
+            &[line_layer(1.0, -2.0, 3, None), corners],
+            &vp,
+            fref(),
+        );
+        let items = paths(&group);
+        let at: Vec<_> = items[1..].iter().map(|p| centre(p)).collect();
+        assert!(
+            at.iter().any(|&p| close(p, [10.0, 90.0]))
+                && at.iter().any(|&p| close(p, [50.0, 50.0])),
+            "{at:?}"
+        );
+    }
+
+    #[test]
+    fn an_offset_does_not_move_labels() {
+        let Some(db) = test_db() else {
+            return;
+        };
+        let rivers = r#"{"type":"FeatureCollection","features":[
+          {"type":"Feature","properties":{"name":"Long River"},"geometry":{"type":"LineString","coordinates":[[1,10],[20,12],[39,10]]}}
+        ]}"#;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("rivers.geojson");
+        std::fs::write(&path, rivers).unwrap();
+        db.import_vector(&path, "rivers").unwrap();
+        let style = |offset: f64| {
+            carto_core::VectorStyle::from_json(&format!(
+                r##"{{"rules": [{{"name": "r", "symbol": {{"layers": [
+                  {{"type": "stroke", "color": "#1565c0", "width": 1, "offset": {offset}}},
+                  {{"type": "label", "text": {{"sql": "name"}}, "placement": {{"type": "line"}}}}]}}}}]}}"##
+            ))
+            .unwrap()
+        };
+        let vp = Viewport::fit(Bbox::new(0.0, 0.0, 40.0, 22.0), 400, 220);
+        let mut project = Project::new("labels");
+        project.crs = carto_core::Crs::WGS84;
+        project.layers.push(table_layer("rivers", style(0.0)));
+        let mut draw = |offset: f64| {
+            if let LayerKind::Vector { style: s, .. } = &mut project.layers[0].kind {
+                *s = style(offset);
+            }
+            build_scene(&db, &project, &vp).unwrap()
+        };
+        let (plain, offset) = (draw(0.0), draw(8.0));
+        let line = |dl: &DisplayList| {
+            let Item::Group(g) = &dl.root.items[0] else {
+                panic!("the layer's group");
+            };
+            points_of(&paths(g)[0].path)
+        };
+        assert_ne!(line(&plain), line(&offset), "the offset moves the line");
+        let labels = |dl: &DisplayList| {
+            let Some(Item::Group(g)) = dl.root.items.last() else {
+                panic!("the labels group");
+            };
+            format!("{:?}", g.items)
+        };
+        assert!(labels(&plain).contains("Long River"), "{}", labels(&plain));
+        assert_eq!(labels(&plain), labels(&offset));
     }
 
     #[test]

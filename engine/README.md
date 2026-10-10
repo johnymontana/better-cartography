@@ -255,6 +255,42 @@ carto style set map.bcarto <lakes> --json - <<'EOF'
 EOF
 ```
 
+### Strokes
+
+A `stroke` symbol layer draws lines and polygon outlines (a marker's `stroke` is its
+outline, which takes the first five rows only):
+
+| Property | Default | Meaning |
+|----------|---------|---------|
+| `color`, `width` | required | Colour; width in points (constant or SQL) |
+| `dash` | solid | Dash and gap lengths in points, e.g. `[4, 2]` |
+| `gradient` | none | Paint the line with a gradient (see [Gradients](#gradients)); not on a marker's outline |
+| `cap` | `"round"` | Line ends and dash ends: `"butt"`, `"round"` or `"square"` |
+| `join` | `"round"` | Corners: `"miter"`, `"round"` or `"bevel"` |
+| `offset` | `0` | Points beside the line, positive to the left of its direction (for a polygon, of each ring as stored), negative to the right; constant or SQL. Two strokes at `1.5` and `-1.5` draw a parallel pair |
+| `smooth` | `0` | Chaikin corner-cutting iterations, 0–4; the line's ends stay put |
+| `arrows` | none | `{"start": false, "end": true, "size": 4, "closed": true}`: heads at either end, `size × width` long and as wide at the base; `closed` fills the head with the stroke's colour and takes its length off the line, `false` draws its two sides as lines |
+
+The line is smoothed, then offset, then shortened for its heads, in points on the
+already projected polyline (`carto_render::geometry`), so the canvas, PNG and SVG draw
+the same curve; labels and a polygon's fill keep the feature's own geometry. An offset
+joins its segments at mitres, bevelling outside corners whose mitre would reach more than
+4 × the offset and dropping segments shorter than the offset inside a hairpin; loops on
+sharper inner bends are not removed. Arrow heads are one path each, carrying the feature,
+and only lines get them. Defaults are left out of the style's JSON.
+
+A stroke's `gradient` spans the reshaped line's bounding box; a head, which has a box of
+its own, is painted the solid colour the gradient has at the head instead. Markers placed
+along a line or ring (`vertices`, `interval`) follow the feature's own geometry, as labels
+do, not a stroke's smoothed or offset line: each symbol layer reshapes only what it draws.
+
+```sh
+carto style set map.bcarto <rivers> --json - <<'EOF'
+{"rules": [{"name": "rivers", "symbol": {"layers": [
+  {"type": "stroke", "color": "#1565c0", "width": 1.2, "smooth": 2, "arrows": {"end": true}}]}}]}
+EOF
+```
+
 ## Attribute table
 
 A vector layer's rows are read a page at a time (`Database::query_table`, the session's

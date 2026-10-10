@@ -341,7 +341,20 @@ impl std::hash::Hash for GradientStop {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// How a stroke's open ends (and its dashes) end: `"butt"`, `"round"`
+/// or `"square"`, as styles write them.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum LineCap {
     Butt,
     #[default]
@@ -349,7 +362,20 @@ pub enum LineCap {
     Square,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// How a stroke's corners are drawn: `"miter"`, `"round"` or `"bevel"`,
+/// as styles write them.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum LineJoin {
     Miter,
     #[default]

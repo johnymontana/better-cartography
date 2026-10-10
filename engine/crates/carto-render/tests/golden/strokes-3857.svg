@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <rect fill="#ffffff" height="200" id="background" width="320"/>
+  <g data-layer="strokes" id="strokes">
+    <path d="M21.95 176.93L73.21 132.81L130.94 161.84L173.46 126.16" data-id="0" fill="none" id="strokes.0" stroke="#455a64" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+    <path d="M23.91 179.21L73.65 136.39L131.35 165.4L175.39 128.45" data-id="0" fill="none" id="strokes.0-2" stroke="#455a64" stroke-linecap="round" stroke-linejoin="round" stroke-width="1"/>
+    <path d="M22.93 90.48L39.16 73.59L48.18 68.43L55.4 69.35L62.61 74.5L69.82 83.86L77.04 89.01L84.25 89.96L91.47 86.7L98.68 79.23L105.89 75.95L113.11 76.88L120.32 82L127.54 91.31L134.75 96.91L141.96 98.79L150.98 95.55L167.21 83.03" data-id="1" fill="none" id="strokes.1" stroke="#1565c0" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+    <path d="M188.86 105.29L217.71 75.54L253.78 90.48L285.24 64.29" data-id="2" fill="none" id="strokes.2" stroke="#c62828" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+    <path d="M283.32 61.99L289.85 60.46L287.16 66.6Z" data-id="2" fill="#c62828" id="strokes.2-2"/>
+    <path d="M188.86 178.07L224.93 149.14L261 170.85L297.07 141.88" data-id="3" fill="none" id="strokes.3" stroke="#6a1b9a" stroke-linecap="round" stroke-width="1.2"/>
+    <path d="M290.51 143.29L297.07 141.88L294.27 147.97" data-id="3" fill="none" id="strokes.3-2" stroke="#6a1b9a" stroke-linecap="round" stroke-width="1.2"/>
+    <path d="M195.41 176.66L188.86 178.07L191.66 171.97" data-id="3" fill="none" id="strokes.3-3" stroke="#6a1b9a" stroke-linecap="round" stroke-width="1.2"/>
+    <path d="M30.15 29.74L160 45.2L289.85 21.93" data-id="4" fill="none" id="strokes.4" stroke="#37474f" stroke-dasharray="6 3" stroke-linejoin="round" stroke-width="2.5"/>
+  </g>
+</svg>
