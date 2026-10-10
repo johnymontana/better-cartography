@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Coordinate reference system: an EPSG code, or a PROJ string / WKT definition.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Crs {
     Epsg { code: u32 },
@@ -71,7 +71,7 @@ fn is_authority_code(s: &str) -> bool {
 }
 
 /// Axis-aligned bounding box in the units of whatever CRS it belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Bbox {
     pub min_x: f64,
     pub min_y: f64,

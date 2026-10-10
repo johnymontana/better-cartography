@@ -29,6 +29,7 @@ make bindings    # engine XCFramework + UniFFI Swift bindings → app/Packages/C
 make app         # xcodegen generate + xcodebuild (ad-hoc signed) into app/build
 make run         # build and launch the app
 make fixtures    # Natural Earth test data into testdata/natural-earth
+make schemas     # regenerate schemas/*.schema.json after changing a carto-core type
 make bench-labels   # label placement vs. the baseline saved by make bench-labels-baseline
 make bench-scene    # scene build and canvas frame vs. make bench-scene-baseline
 make bench-scene-ab # BASE=<commit>: what CI's scene regression gate runs

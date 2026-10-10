@@ -14,7 +14,7 @@ use crate::terrain::TerrainPipeline;
 /// newer versions and migrates older ones.
 pub const SCHEMA_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct LayerId(pub Uuid);
 
@@ -43,7 +43,7 @@ impl FromStr for LayerId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Project {
     pub schema_version: u32,
     pub name: String,
@@ -169,7 +169,7 @@ impl Project {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct View {
     /// Visible extent in map CRS units.
     pub extent: Bbox,
@@ -189,7 +189,7 @@ impl Default for View {
 /// A layer of the map, or a group of them. Layers draw in order, first at
 /// the bottom; a group draws its children into one layer that its opacity
 /// and blend mode then apply to.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Layer {
     pub id: LayerId,
     pub name: String,
@@ -295,7 +295,7 @@ impl Layer {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LayerKind {
     Vector {
@@ -325,7 +325,7 @@ impl LayerKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum VectorSource {
     /// A table in the project database.
@@ -344,7 +344,7 @@ pub enum VectorSource {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RasterSource {
     pub path: PathBuf,
 }

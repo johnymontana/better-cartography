@@ -303,6 +303,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   `--transparent`, `--world-file`, `--compress`, `--extent` and `--progress`; carto-ffi adds
   `Engine.prepare_raster_export`, the `RasterExportJob` object and the `ExportListener`
   callback.
+- JSON Schemas (#173): `schemas/project.schema.json`, `style.schema.json` and
+  `preset.schema.json`, derived from the `carto-core` types with `schemars`
+  (`carto_core::schema`) and written by `cargo run -p carto-core --example schemas`. Tests and
+  a CI step fail while a committed schema is stale; the bundled presets, and projects and
+  styles using every layer, symbol and placement kind, are tested to validate.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

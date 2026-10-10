@@ -63,6 +63,12 @@ jobs:
       - name: Clippy
         working-directory: engine
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # schemas/*.schema.json are generated from the carto-core types (#173); a type change
+      # has to be followed by `cargo run -p carto-core --example schemas`. The carto-core
+      # tests check this too; this step names the failure.
+      - name: JSON schemas up to date
+        working-directory: engine
+        run: cargo run -p carto-core --example schemas -- --check
       # Before the tests: tests that need the fixtures (the Natural Earth POP_EST ramp of
       # #8) print `skipped` and pass without them.
       - name: Fetch Natural Earth fixtures

@@ -5,8 +5,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A style property value: a constant, or a SQL expression that DuckDB
 /// evaluates per feature at render time (M1).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
+#[schemars(rename = "Expr_of_{T}")]
 pub enum Expr<T> {
     Constant(T),
     Sql { sql: String },
@@ -126,10 +127,25 @@ impl<'de> Deserialize<'de> for Color {
     }
 }
 
+impl schemars::JsonSchema for Color {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Color".into()
+    }
+
+    /// A string in the forms [`Color::from_hex`] accepts.
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
+            "type": "string",
+            "pattern": r"^\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\s*$"
+        })
+    }
+}
+
 /// Symbology for a vector layer: an ordered list of rules. Every rule whose
 /// filter and scale range match a feature draws it with the rule's symbol;
 /// later rules draw on top of earlier ones.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct VectorStyle {
     pub rules: Vec<Rule>,
     /// Symbol levels: draw the layer one symbol-layer index at a time
@@ -220,6 +236,21 @@ impl<'de> Deserialize<'de> for LabelObstacle {
             }
         }
         deserializer.deserialize_any(Visitor)
+    }
+}
+
+impl schemars::JsonSchema for LabelObstacle {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "LabelObstacle".into()
+    }
+
+    /// The forms the hand-written `Deserialize` accepts.
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "Which of the layer's symbols keep other layers' labels off them: `false` none, `true` its fills and strokes, `\"outline\"` its strokes only. Markers block labels whatever this says.",
+            "anyOf": [{ "type": "boolean" }, { "const": "outline" }],
+            "default": false
+        })
     }
 }
 
@@ -486,7 +517,7 @@ pub struct SimpleStyle {
     pub stroke_width: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Rule {
     pub name: String,
     /// SQL `WHERE` fragment evaluated by DuckDB, e.g. `pop_est > 1000000`.
@@ -513,12 +544,12 @@ impl Rule {
 }
 
 /// A symbol is a stack of symbol layers drawn bottom to top.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Symbol {
     pub layers: Vec<SymbolLayer>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SymbolLayer {
     Fill(FillSymbol),
@@ -530,12 +561,12 @@ pub enum SymbolLayer {
     Label(LabelSymbol),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FillSymbol {
     pub color: Expr<Color>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct StrokeSymbol {
     pub color: Expr<Color>,
     /// Width in points (1/72 in) at the output size.
@@ -555,7 +586,7 @@ impl Default for StrokeSymbol {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MarkerSymbol {
     pub shape: MarkerShape,
     /// Diameter in points.
@@ -565,7 +596,7 @@ pub struct MarkerSymbol {
     pub stroke: Option<StrokeSymbol>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MarkerShape {
     Circle,
@@ -578,7 +609,7 @@ pub enum MarkerShape {
 /// pass after the layers are drawn, which keeps them from overlapping each
 /// other and the map's markers, and drops those that do not fit. Sizes and
 /// distances are in points.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LabelSymbol {
     /// The text: a constant, or SQL such as `NAME` or
     /// `NAME || ' ' || round(POP_MAX / 1e6, 1) || ' M'`. A feature whose text
@@ -696,7 +727,7 @@ impl LabelSymbol {
 }
 
 /// The typeface of a label: any installed family, variable fonts included.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct LabelFont {
     /// Family name as the system knows it ("Helvetica", "Avenir Next");
@@ -704,6 +735,7 @@ pub struct LabelFont {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub family: Option<String>,
     /// CSS weight, 1–1000: 400 regular, 700 bold.
+    #[schemars(range(min = 1, max = 1000))]
     pub weight: u16,
     pub italic: bool,
 }
@@ -726,7 +758,7 @@ impl LabelFont {
 
 /// An outline around the glyphs that lifts them off the map. Its colour
 /// and width are constants or SQL, like the label's own.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LabelHalo {
     pub color: Expr<Color>,
     /// How far it reaches beyond the glyphs, in points. Zero draws none.
@@ -756,7 +788,7 @@ impl LabelHalo {
 /// point placement are labelled around their middle (a line's midpoint, a
 /// polygon's pole of inaccessibility); points given line or polygon
 /// placement get point labels.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Placement {
     /// In one of eight positions around the point, in order of preference:

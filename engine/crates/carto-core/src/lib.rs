@@ -11,6 +11,7 @@ pub mod geo;
 pub mod library;
 pub mod package;
 pub mod project;
+pub mod schema;
 pub mod style;
 pub mod terrain;
 

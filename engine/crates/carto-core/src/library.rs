@@ -57,7 +57,7 @@ pub struct Swatch {
 }
 
 /// The kind of geometry a preset is made for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PresetGeometry {
     Polygon,
@@ -98,7 +98,7 @@ impl PresetGeometry {
 }
 
 /// A complete vector style with a name, for one kind of geometry.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct StylePreset {
     /// Stable identifier, the file name: `water`, `rivers`.
     pub id: String,

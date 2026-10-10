@@ -1,7 +1,7 @@
 # Common tasks. Tabs are required by make.
 ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
-.PHONY: help engine test bench-labels bench-labels-baseline bench-scene bench-scene-baseline bench-scene-ab cli fixtures bindings app run deps-static duckdb clean
+.PHONY: help engine test bench-labels bench-labels-baseline bench-scene bench-scene-baseline bench-scene-ab cli fixtures schemas bindings app run deps-static duckdb clean
 
 help:
 	@echo "engine      build the Rust workspace"
@@ -12,6 +12,7 @@ help:
 	@echo "bench-scene-baseline   save scene and canvas frame timings as the baseline"
 	@echo "bench-scene-ab         compare HEAD's scene timings with BASE's (default origin/main), interleaved"
 	@echo "fixtures    download Natural Earth test data"
+	@echo "schemas     regenerate schemas/*.schema.json from the carto-core types"
 	@echo "bindings    build the engine XCFramework + Swift bindings"
 	@echo "app         generate and build the Xcode project"
 	@echo "run         build the app (ad-hoc signed) and launch it"
@@ -57,6 +58,9 @@ bench-scene-ab:
 
 fixtures:
 	$(ROOT)testdata/fetch.sh
+
+schemas:
+	cd $(ROOT)engine && cargo run -p carto-core --example schemas
 
 bindings:
 	$(ROOT)scripts/build-engine.sh
