@@ -15,7 +15,9 @@ mod text;
 pub use cache::{Frame, FrameKind, SceneCache, SceneObserver};
 pub use picture::PictureKeys;
 pub use raster::{render_png, render_rgba};
-pub use scene::{VERTEX_BUDGET, ViewTransform, Viewport, build_scene, query_rect};
+pub use scene::{
+    VERTEX_BUDGET, ViewTransform, Viewport, build_scene, map_scale_denominator, query_rect,
+};
 pub use svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit, write_svg};
 pub use text::text_quads;
 

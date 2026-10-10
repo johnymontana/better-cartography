@@ -25,6 +25,7 @@ struct LayerListView: View {
             LayerRow(
                 node: node,
                 isRenaming: renamingID == node.id,
+                outOfScale: outOfScaleHelp(node.id),
                 toggleVisibility: { toggle(node.layer) },
                 commitRename: { commitRename(node, $0) },
                 drop: { [document] id, placement in
@@ -51,6 +52,41 @@ struct LayerListView: View {
             }
         }
         .navigationTitle("Layers")
+    }
+
+    // MARK: - Scale ranges
+
+    /// For a layer the current view leaves out by scale range (its own or a
+    /// group's), a help tag naming the range; `nil` when it is in range.
+    private func outOfScaleHelp(_ id: String) -> String? {
+        guard let causeID = state.hiddenByScale[id],
+              let cause = state.layers.first(where: { $0.id == causeID })
+        else { return nil }
+        let range = Self.scaleRangeText(min: cause.minScale, max: cause.maxScale)
+        let scale = state.scaleDenominator
+        let now = scale.isFinite ? "; now 1 : \(Self.scaleText(scale))" : ""
+        if causeID == id {
+            return "Hidden at this scale (\(range)\(now))"
+        }
+        return "Hidden at this scale by the group “\(cause.name)” (\(range)\(now))"
+    }
+
+    /// `shown between 1 : 250,000 and 1 : 5,000,000`, or the one end there is.
+    private static func scaleRangeText(min: Double?, max: Double?) -> String {
+        switch (min, max) {
+        case let (min?, max?):
+            "shown between 1 : \(scaleText(min)) and 1 : \(scaleText(max))"
+        case let (min?, nil):
+            "shown zoomed out to 1 : \(scaleText(min)) or beyond"
+        case let (nil, max?):
+            "shown zoomed in to 1 : \(scaleText(max)) or closer"
+        case (nil, nil):
+            "no scale range"
+        }
+    }
+
+    private static func scaleText(_ denominator: Double) -> String {
+        denominator.formatted(.number.precision(.fractionLength(0)))
     }
 
     // MARK: - Context menu
@@ -215,6 +251,9 @@ enum DropPlacement: Sendable {
 private struct LayerRow: View {
     let node: LayerNode
     let isRenaming: Bool
+    /// The help tag of a row whose layer the current view leaves out by
+    /// scale range, which dims it; `nil` when the layer is in range.
+    let outOfScale: String?
     let toggleVisibility: () -> Void
     /// The edited name, or `nil` when the rename was cancelled.
     let commitRename: (String?) -> Void
@@ -254,9 +293,11 @@ private struct LayerRow: View {
                 Text(layer.name)
                     .lineLimit(1)
                     .foregroundStyle(layer.visible ? .primary : .secondary)
+                    .modifier(OutOfScale(help: outOfScale))
             }
             Spacer(minLength: 4)
             badges
+                .modifier(OutOfScale(help: outOfScale))
         }
         .contentShape(Rectangle())
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
@@ -309,6 +350,21 @@ private struct LayerRow: View {
                 .allowsHitTesting(false)
         case nil:
             EmptyView()
+        }
+    }
+}
+
+/// Dims a row's name and badges, and gives them the help tag naming the
+/// range, while the current view leaves the layer out by scale range. The
+/// eye is not dimmed: it shows only the user's visibility switch.
+private struct OutOfScale: ViewModifier {
+    let help: String?
+
+    func body(content: Content) -> some View {
+        if let help {
+            content.opacity(0.45).help(help)
+        } else {
+            content
         }
     }
 }
