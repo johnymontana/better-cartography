@@ -40,7 +40,7 @@ final class DocumentState {
     private(set) var renderWarnings: [String] = []
 
     /// Each vector layer's columns, for the style editor's SQL completion;
-    /// dropped when the layer list changes.
+    /// dropped when a layer is added or removed.
     let schemas = LayerSchemaCache()
 
     func updateRenderWarnings(_ warnings: [String]) {
@@ -49,7 +49,8 @@ final class DocumentState {
 
     func refresh(from engine: Engine) {
         let listed = engine.listLayers()
-        if listed.map(\.id) != layers.map(\.id) { schemas.reset() }
+        // Columns do not depend on the order, so reordering keeps them.
+        if Set(listed.map(\.id)) != Set(layers.map(\.id)) { schemas.reset() }
         layers = listed
         let ids = Set(layers.map(\.id))
         if !selectedLayerIDs.isSubset(of: ids) {

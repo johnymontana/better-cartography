@@ -22,7 +22,7 @@ extension EnvironmentValues {
 /// The columns of each vector layer (`Engine.describeLayer`) and the style
 /// SQL helpers (`Engine.styleSqlHelpers`), fetched once and shared by every
 /// expression field of a document. `DocumentState.refresh` drops the
-/// columns when the layer list changes.
+/// columns when a layer is added or removed.
 @MainActor
 @Observable
 final class LayerSchemaCache {
@@ -30,8 +30,9 @@ final class LayerSchemaCache {
     private(set) var columns: [String: [ColumnInfo]] = [:]
     private(set) var helpers: [String]?
     @ObservationIgnored private var loading: Set<String> = []
-    /// Bumped by `reset`, so a fetch that started before it is dropped.
-    @ObservationIgnored private var generation = 0
+    /// Bumped by `reset`, so a fetch that started before it is dropped and
+    /// the fields on screen (which watch it) load their layer's columns again.
+    private(set) var generation = 0
 
     /// Fetch `layerID`'s columns off the main actor unless they are cached or
     /// on their way.
@@ -100,7 +101,10 @@ struct ExpressionField: View {
                 columns: columns, helpers: helpers, onCommit: onCommit, onCancel: onCancel)
             verdictLine
         }
-        .onAppear {
+        // On appearing, and again whenever the cache is reset (a layer was
+        // added or removed, perhaps by undo, the CLI or an agent) while this
+        // field stays on screen.
+        .onChange(of: context?.schemas.generation, initial: true) { _, _ in
             if let context { context.schemas.load(layerID, engine: context.engine) }
         }
         .onChange(of: text, initial: true) { _, _ in scheduleCheck() }
