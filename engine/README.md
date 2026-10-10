@@ -514,6 +514,42 @@ Known limitations:
   Antarctica) keep that seam, and it is stroked where the map is not cut there
   (azimuthal projections, maps centred away from Greenwich).
 
+## Projections
+
+`set_crs` (`carto crs <package> <crs>`) takes an authority code (`EPSG:8857`, a bare
+`8857`, `ESRI:54030`), a PROJ string or WKT. Three helpers back the projection picker
+(#26); each is in `carto-session`, `Engine` and the CLI:
+
+- **The catalog** (`carto_data::crs_catalog`, `search_crs`, `carto crs search <query>
+  [--limit 20]`): every geographic 2D and projected CRS of the Earth in the PROJ database
+  GDAL links (EPSG, ESRI, IGNF and OGC, about 9 400; the IAU's planetary register is left
+  out), with name, kind, deprecated flag, area of use, its lon/lat bounds and the projection
+  method, read once (`OSRGetCRSInfoListFromDatabase`, under 100 ms). A search is
+  case-insensitive: an exact `AUTH:CODE` or bare EPSG code first, then names starting with
+  the query, then names, areas and methods containing every word of it (a country adjective
+  such as `swiss` also finds `Switzerland`), deprecated entries after current ones.
+  `carto crs search lv95` prints `EPSG:2056  CH1903+ / LV95  projected  Liechtenstein;
+  Switzerland.`
+- **Suggestions** (`suggest_crs`, `carto crs suggest <package>`): from the data's extent
+  in longitude and latitude, after `skills/projection-selection.md`, each rule adding to
+  the list in turn: 150° of longitude or 100° of latitude or more, Equal Earth, Robinson
+  and Winkel Tripel; centred beyond ±70°, the polar stereographic (`EPSG:3995`,
+  `EPSG:3031`); 20° to 150° of longitude, a Lambert azimuthal equal-area PROJ string centred
+  on the data and, when it is wider than tall, an Albers conic with standard parallels at
+  1/6 and 5/6 of its latitudes; under 20°, the five smallest current projected EPSG or ESRI
+  CRSs whose area of use holds the extent (within 5 % of its larger side, at least 0.1°),
+  equal areas going to EPSG and then the lower code, so LV95 (`EPSG:2056`) comes before
+  LV03 (`EPSG:21781`) for Switzerland. An empty project gets the world's list. Areas of use
+  are boxes, so a neighbour whose box holds the data (France's Lambert-93 for Switzerland)
+  can be suggested after the grids made for it.
+- **Previews** (`preview_in_crs`, `carto crs preview <package> <crs> -o out.png [--width
+  480 --height 300]`): the map in another CRS as PNG, zoomed to the data (the whole
+  projected globe without data), on white, without labels and with at most 300 000 vertices
+  a layer (`carto_render::build_scene_with` and `SceneOptions`). The CRS is validated as
+  `set_crs` validates it, and nothing changes: not the project, its history, the canvas's
+  scene cache or the render warnings. It holds the engine lock while it renders, so the app
+  asks for small images (about 240 × 150) off the main thread, one at a time.
+
 ## Canvas rendering
 
 The canvas never waits for the database (#10). `Session::render_into_texture` takes

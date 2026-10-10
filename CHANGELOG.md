@@ -358,6 +358,19 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   `carto-ffi` add `query_table`, `check_table_filter`, `features_extent` and
   `zoom_to_features` (one undo step), and `carto table <pkg> <layer> [--limit] [--offset]
   [--sort COL[:desc]] [--filter SQL] [--json]` prints a page.
+- Projection picker, engine side (#26). `carto_data::crs_catalog` lists the PROJ database's
+  geographic 2D and projected CRSs (EPSG, ESRI, IGNF, OGC; about 9 400, read once from GDAL)
+  with name, area of use, bounds and method, and searches them by code, name or area (a
+  country adjective such as "swiss" finds the country). `Session::suggest_crs` proposes
+  projections for the data's extent: world projections, polar stereographic, a LAEA and an
+  Albers PROJ string centred on the data, or the smallest national grids and UTM zones whose
+  area of use holds it (LV95 first for Switzerland). `Session::preview_in_crs` renders the
+  map in another CRS to PNG without touching the project, its history or the canvas cache,
+  through the new `carto_render::build_scene_with` (`SceneOptions`: a vertex budget, no label
+  pass). carto-ffi adds `Engine.search_crs`, `suggest_crs` and `preview_in_crs` and the
+  `CrsEntry`, `CrsSuggestion` and `LonLatBounds` records; the CLI adds `carto crs search`,
+  `carto crs suggest` and `carto crs preview` beside the unchanged `carto crs <package>
+  [crs]`.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

@@ -954,6 +954,37 @@ impl Engine {
         self.session.lock().map(|s| s.crs()).unwrap_or_default()
     }
 
+    /// The projection picker's search (#26): CRSs of the PROJ database
+    /// matching `query` (a code such as `2056` or `EPSG:2056`, or words of
+    /// a name or area of use), best first, at most `limit`. Takes no lock.
+    pub fn search_crs(&self, query: String, limit: u32) -> Vec<CrsEntry> {
+        carto_session::search_crs(&query, limit as usize)
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
+
+    /// Projections for the data's extent, best first, each with a reason;
+    /// the world's for a project without data.
+    pub fn suggest_crs(&self) -> Result<Vec<CrsSuggestion>, EngineError> {
+        self.with(|s| s.suggest_crs())
+            .map(|v| v.into_iter().map(Into::into).collect())
+    }
+
+    /// A `width` × `height` PNG of the map in `crs`, zoomed to the data,
+    /// without changing the project or its history. Invalid input throws
+    /// the message `set_crs` would. It holds the engine lock while it
+    /// renders: call it off the main thread, for small images (about
+    /// 240 × 150), one at a time.
+    pub fn preview_in_crs(
+        &self,
+        crs: String,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, EngineError> {
+        self.with(|s| s.preview_in_crs(&crs, width, height))
+    }
+
     // Layer tree. Each edit is one undo step; those returning `false` changed
     // nothing and recorded no step. Locked layers (and anything in a locked
     // group) refuse every edit but visibility and unlocking.
@@ -1014,6 +1045,73 @@ impl Engine {
     /// Lock or unlock a layer; works on locked layers too.
     pub fn set_layer_locked(&self, id: String, locked: bool) -> Result<bool, EngineError> {
         self.with(|s| s.set_layer_locked(&id, locked))
+    }
+}
+
+// Projection picker (#26) --------------------------------------------------
+
+/// An area in longitude and latitude degrees. `west > east` for an area
+/// that crosses the antimeridian.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct LonLatBounds {
+    pub west: f64,
+    pub south: f64,
+    pub east: f64,
+    pub north: f64,
+}
+
+/// A CRS of the PROJ database, as `Engine.search_crs` lists it.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct CrsEntry {
+    /// `AUTHORITY:CODE`, e.g. `EPSG:2056`: what `Engine.set_crs` takes.
+    pub crs: String,
+    /// E.g. `CH1903+ / LV95`.
+    pub name: String,
+    /// `geographic` or `projected`.
+    pub kind: String,
+    pub deprecated: bool,
+    /// The area of use, e.g. `Liechtenstein; Switzerland.`.
+    pub area: Option<String>,
+    pub bounds: Option<LonLatBounds>,
+    /// The projection method; `None` for a geographic CRS.
+    pub method: Option<String>,
+}
+
+impl From<carto_session::CrsEntry> for CrsEntry {
+    fn from(e: carto_session::CrsEntry) -> Self {
+        CrsEntry {
+            crs: e.crs,
+            name: e.name,
+            kind: e.kind.as_str().to_string(),
+            deprecated: e.deprecated,
+            area: e.area,
+            bounds: e.bounds.map(|b| LonLatBounds {
+                west: b.min_x,
+                south: b.min_y,
+                east: b.max_x,
+                north: b.max_y,
+            }),
+            method: e.method,
+        }
+    }
+}
+
+/// A projection `Engine.suggest_crs` proposes for the data, and why.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CrsSuggestion {
+    /// An auth code or a PROJ string, for `Engine.set_crs`.
+    pub crs: String,
+    pub name: String,
+    pub reason: String,
+}
+
+impl From<carto_session::CrsSuggestion> for CrsSuggestion {
+    fn from(s: carto_session::CrsSuggestion) -> Self {
+        CrsSuggestion {
+            crs: s.crs,
+            name: s.name,
+            reason: s.reason,
+        }
     }
 }
 
@@ -1366,6 +1464,62 @@ mod tests {
         }
         let names: Vec<_> = engine.list_layers().into_iter().map(|l| l.name).collect();
         assert_eq!(names, ["Countries", "Rivers"]);
+    }
+
+    /// The projection picker's path (#26): search, suggestions, and a
+    /// preview that leaves the project alone; an invalid CRS throws the
+    /// message `set_crs` would.
+    #[test]
+    fn crs_search_suggest_and_preview_through_the_engine() {
+        let engine = Engine::new();
+        let hits = engine.search_crs("lv95".into(), 5);
+        assert_eq!(hits[0].crs, "EPSG:2056");
+        assert_eq!(hits[0].name, "CH1903+ / LV95");
+        assert_eq!(hits[0].kind, "projected");
+        assert!(hits[0].area.as_deref().unwrap().contains("Switzerland"));
+        let b = hits[0].bounds.unwrap();
+        assert!(b.west < 7.44 && 7.44 < b.east && b.south < 46.95 && 46.95 < b.north);
+        assert!(engine.search_crs("lv95".into(), 0).is_empty());
+        assert_eq!(engine.search_crs("4326".into(), 1)[0].kind, "geographic");
+
+        let world: Vec<_> = engine
+            .suggest_crs()
+            .unwrap()
+            .into_iter()
+            .map(|s| s.crs)
+            .collect();
+        assert_eq!(world, ["EPSG:8857", "ESRI:54030", "ESRI:54042"]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let geojson = dir.path().join("ch.geojson");
+        std::fs::write(
+            &geojson,
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
+            "properties": {}, "geometry": {"type": "Polygon", "coordinates":
+            [[[6, 46], [10.4, 46], [10.4, 47.7], [6, 47.7], [6, 46]]]}}]}"#,
+        )
+        .unwrap();
+        engine
+            .import_vector(geojson.to_string_lossy().into_owned(), None)
+            .unwrap();
+        let suggestions = engine.suggest_crs().unwrap();
+        assert_eq!(suggestions[0].crs, "EPSG:2056");
+        assert!(suggestions[0].reason.contains("Switzerland"));
+
+        let before = engine.project_json().unwrap();
+        let png = engine.preview_in_crs("EPSG:2056".into(), 240, 150).unwrap();
+        assert_eq!(&png[1..4], b"PNG");
+        assert_eq!(engine.project_json().unwrap(), before);
+        assert_eq!(engine.crs(), "EPSG:3857");
+        let err = engine
+            .preview_in_crs("EPSG:999999".into(), 240, 150)
+            .unwrap_err();
+        let set_err = engine.set_crs("EPSG:999999".into()).unwrap_err();
+        assert_eq!(err.to_string(), set_err.to_string());
+        assert!(
+            err.to_string().contains("not a usable map projection"),
+            "{err}"
+        );
     }
 
     /// The export sheet's path (#24): the SVG in memory for Copy as SVG, and
