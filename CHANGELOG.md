@@ -245,3 +245,24 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   (`TOLERANCE`; saved-baseline comparisons keep 20 %). Run one after the other, two runs of
   the same code on a hosted runner differed by up to 31 %; interleaved, by at most 2.6 %.
   The gate takes about a minute in CI, down from two.
+- Agent runtime spike (#4, ADR 0004 addendum): `ListLayersTool`, a FoundationModels `Tool`
+  over `Engine.listLayers()`; with `-AgentSpike mlx|system` (debug builds) one
+  `LanguageModelSession` answers "What layers are in this map?" through Qwen3-4B-4bit on
+  `MLXLanguageModel` (weights in Application Support) or `SystemLanguageModel`.
+
+### Changed
+- The app targets macOS 27.0 (ADR 0006); the engine stays on 26.0 until its CI job moves to
+  macOS 27 (#148). The app links mlx-swift-lm 3.32.3, swift-huggingface and
+  swift-transformers; building it needs Xcode's Metal toolchain.
+- `com.bettercartography` is the final organisation prefix (#5).
+
+### Fixed
+- Packages saved from the app now hold their database as `data.duckdb`; it was written as
+  `export-<UUID>.duckdb`, so a reopened map was empty (#139).
+- A package whose `data.duckdb` is missing no longer opens as an empty map that the next
+  autosave writes without data: an `export-*.duckdb` from before #139 is read instead, and a
+  package with no database refuses to open; saving keeps an existing database when there is
+  nothing to export (#145).
+- View › Zoom In, Zoom Out and Zoom to Fit work wherever focus is, and a click on the map
+  focuses the canvas (#140).
+- The Layer inspector's "Hide beyond" label no longer wraps a few letters per line (#141).
