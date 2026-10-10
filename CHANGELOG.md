@@ -420,3 +420,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   the feature is left out if even that fails, and a render warning counts the features
   repaired or left out. Geometries GEOS clips as they are, the golden scenes among them,
   are unchanged.
+- A layer whose datum PROJ shifts on the way to the map's (EPSG:4807, NTF (Paris) in grads,
+  to WGS 84) is cut where the map cuts the globe (#195): the domain's cuts were drawn on the
+  meridian the prime meridian and unit give, some hundred metres off where the shift puts
+  the map's cut, so a polygon reaching between the two, as Fiji written from WGS 84 into
+  EPSG:4807 does, came out of the clip with vertices on both sides of the real cut and
+  streaked across an Equal Earth map. Such a layer's sheet cuts now follow the shift, read
+  from GDAL's transformation, with a slit of about a metre; layers PROJ does not shift,
+  the golden scenes among them, are clipped exactly as before.

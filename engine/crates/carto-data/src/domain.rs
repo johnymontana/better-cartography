@@ -48,14 +48,17 @@
 //! another angular unit than the degree (NTF (Paris) as EPSG:4807, in
 //! grads) gets the domain drawn in degrees with every coordinate then
 //! divided by the unit's size in degrees, so that it is in the data's own
-//! unit (#132).
+//! unit (#132). Where PROJ also shifts the data's datum on the way to the
+//! projection's geographic CRS (NTF to WGS 84, some hundred metres), the
+//! projection's cuts are curves in the data's longitudes, and a sheet's
+//! cuts are moved onto them (#195; `DatumShift`).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use carto_core::Bbox;
-use gdal::spatial_ref::SpatialRef;
+use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
 
 use crate::vector::spatial_ref_without_io;
 
@@ -204,13 +207,41 @@ impl ProjectionDomain {
     /// for most geographic CRSs), counted in units of `degrees_per_unit`
     /// degrees (1, or 0.9 for grads; see the [module docs](self)). Domains
     /// are cached by definition, prime meridian and unit, since every render
-    /// compiles one query per layer.
+    /// compiles one query per layer. Layers are clipped to the domain
+    /// [`for_layer`](Self::for_layer) gives, which also knows their datum.
+    #[cfg(test)]
     pub(crate) fn for_crs(
         crs: &str,
         source_pm: f64,
         degrees_per_unit: f64,
     ) -> Option<Arc<ProjectionDomain>> {
-        type Cache = Mutex<HashMap<(String, u64, u64), Option<Arc<ProjectionDomain>>>>;
+        Self::cached(crs, None, source_pm, degrees_per_unit)
+    }
+
+    /// [`for_crs`](Self::for_crs) for a layer in the geographic CRS
+    /// `source_crs`, whose prime meridian and unit are `source_pm` and
+    /// `degrees_per_unit`. Where PROJ shifts the layer's datum on its way
+    /// to the projection, which moves its longitudes by more than the prime
+    /// meridian and unit account for (EPSG:4807's by some hundred metres on
+    /// the way to WGS 84), a sheet's cuts follow the shift (#195;
+    /// [`DatumShift`]).
+    pub(crate) fn for_layer(
+        crs: &str,
+        source_crs: &str,
+        source_pm: f64,
+        degrees_per_unit: f64,
+    ) -> Option<Arc<ProjectionDomain>> {
+        Self::cached(crs, Some(source_crs), source_pm, degrees_per_unit)
+    }
+
+    fn cached(
+        crs: &str,
+        source_crs: Option<&str>,
+        source_pm: f64,
+        degrees_per_unit: f64,
+    ) -> Option<Arc<ProjectionDomain>> {
+        type Key = (String, Option<String>, u64, u64);
+        type Cache = Mutex<HashMap<Key, Option<Arc<ProjectionDomain>>>>;
         static CACHE: OnceLock<Cache> = OnceLock::new();
         const MAX_ENTRIES: usize = 64;
         let cache = CACHE.get_or_init(Cache::default);
@@ -221,13 +252,15 @@ impl ProjectionDomain {
         };
         let key = (
             crs.to_string(),
+            source_crs.map(str::to_string),
             source_pm.to_bits(),
             degrees_per_unit.to_bits(),
         );
         if let Some(domain) = lock().get(&key) {
             return domain.clone();
         }
-        let domain = Self::from_definition(crs, source_pm, degrees_per_unit).map(Arc::new);
+        let domain =
+            Self::from_definition(crs, source_crs, source_pm, degrees_per_unit).map(Arc::new);
         match &domain {
             Some(d) => {
                 tracing::debug!(crs, source_pm, degrees_per_unit, method = %d.method, shape = ?d.shape, "projection domain")
@@ -244,6 +277,7 @@ impl ProjectionDomain {
 
     fn from_definition(
         crs: &str,
+        source_crs: Option<&str>,
         source_pm: f64,
         degrees_per_unit: f64,
     ) -> Option<ProjectionDomain> {
@@ -266,19 +300,28 @@ impl ProjectionDomain {
                 (a.south_lat_degree + a.north_lat_degree) / 2.0,
             )
         });
-        Self::from_proj4(&proj4, area_centre, source_pm, degrees_per_unit)
+        let shift = source_crs.and_then(|source| DatumShift::new(source, &srs));
+        Self::from_proj4(
+            &proj4,
+            area_centre,
+            source_pm,
+            degrees_per_unit,
+            shift.as_ref(),
+        )
     }
 
     /// The domain of the projection a PROJ string describes, in longitudes
     /// east of the prime meridian `source_pm` (degrees east of Greenwich),
     /// in units of `degrees_per_unit` degrees. `area_centre`, the centre of
     /// the CRS's area of use, in degrees east of Greenwich, stands in for
-    /// `lon_0` or `lat_0` when the string leaves them out.
+    /// `lon_0` or `lat_0` when the string leaves them out. A sheet's cuts
+    /// follow the datum `shift`, if any.
     fn from_proj4(
         proj4: &str,
         area_centre: Option<LonLat>,
         source_pm: f64,
         degrees_per_unit: f64,
+        shift: Option<&DatumShift>,
     ) -> Option<ProjectionDomain> {
         let params = ProjParams::parse(proj4);
         let method = params.text("proj")?;
@@ -377,20 +420,48 @@ impl ProjectionDomain {
             shape,
             source_pm,
             degrees_per_unit,
+            shift,
         ))
     }
 
     /// The domain of `shape`, in longitudes east of the prime meridian
     /// `source_pm` (degrees east of Greenwich), in units of
-    /// `degrees_per_unit` degrees: drawn in degrees, then scaled (#132).
-    fn new(method: &str, shape: Shape, source_pm: f64, degrees_per_unit: f64) -> ProjectionDomain {
+    /// `degrees_per_unit` degrees: drawn in degrees, a sheet's cuts then
+    /// moved to follow the datum `shift` if there is one (#195), and then
+    /// scaled (#132). A cap is left as it is: no edge of it is a cut, and
+    /// a shift of some hundred metres moves its rim by as little.
+    fn new(
+        method: &str,
+        shape: Shape,
+        source_pm: f64,
+        degrees_per_unit: f64,
+        shift: Option<&DatumShift>,
+    ) -> ProjectionDomain {
         let (mut excluded, mut safe) = match &shape {
             Shape::Sheet {
                 lon_0,
                 lat_range,
                 interruptions,
                 cylindrical,
-            } => sheet_clip(*lon_0, source_pm, *lat_range, interruptions, !cylindrical),
+            } => {
+                let gap = if shift.is_some() { SHIFTED_GAP } else { GAP };
+                let (mut excluded, mut safe) = sheet_clip(
+                    *lon_0,
+                    source_pm,
+                    *lat_range,
+                    interruptions,
+                    !cylindrical,
+                    gap,
+                );
+                if let Some(shift) = shift {
+                    let moved = follow_shift(&mut excluded, |p| shift.correction(p));
+                    if let Some(safe) = &mut safe {
+                        widen_for_shift(safe, moved + gap);
+                    }
+                    tracing::debug!(method, moved, "the domain's cuts follow a datum shift");
+                }
+                (excluded, safe)
+            }
             Shape::Cap { center, radius } => cap_clip(*center, *radius),
         };
         if degrees_per_unit != 1.0 {
@@ -638,13 +709,15 @@ fn projected_lon(lon: f64, lon_0: f64, pm: f64) -> f64 {
 /// Antarctica's vertices on ±180° need no clip on a map centred on
 /// Greenwich, nor do the same vertices on the Paris meridian, at −182.34°
 /// or 177.66° east of Paris. Elsewhere the copy stops a slit short of the
-/// cut.
+/// cut. A slit is `gap` wide on either side of its meridian: [`GAP`], or
+/// [`SHIFTED_GAP`] for cuts that will follow a datum shift.
 fn sheet_clip(
     lon_0: f64,
     source_pm: f64,
     (south, north): (f64, f64),
     interruptions: &[(f64, bool)],
     densify: bool,
+    gap: f64,
 ) -> (Vec<Polygon>, Option<SafeTest>) {
     // A latitude limit at a pole moves past it, where no data is.
     let y0 = if south <= -90.0 { -BEYOND_POLE } else { south };
@@ -657,14 +730,14 @@ fn sheet_clip(
             continue;
         }
         let centre = west + 180.0;
-        let x0 = (west + GAP).max(-LON_LIMIT);
-        let x1 = (east - GAP).min(LON_LIMIT);
+        let x0 = (west + gap).max(-LON_LIMIT);
+        let x1 = (east - gap).min(LON_LIMIT);
         let slits = |north_half: bool| {
             let mut xs: Vec<f64> = interruptions
                 .iter()
                 .filter(|(_, n)| *n == north_half)
                 .map(|(offset, _)| centre + offset)
-                .filter(|x| *x - GAP > x0 && *x + GAP < x1)
+                .filter(|x| *x - gap > x0 && *x + gap < x1)
                 .collect();
             xs.sort_by(f64::total_cmp);
             xs
@@ -674,11 +747,11 @@ fn sheet_clip(
         // southern one.
         let mut corners = vec![(x0, y0), (x0, y1)];
         for x in slits(true) {
-            corners.extend([(x - GAP, y1), (x - GAP, 0.0), (x + GAP, 0.0), (x + GAP, y1)]);
+            corners.extend([(x - gap, y1), (x - gap, 0.0), (x + gap, 0.0), (x + gap, y1)]);
         }
         corners.extend([(x1, y1), (x1, y0)]);
         for x in slits(false).into_iter().rev() {
-            corners.extend([(x + GAP, y0), (x + GAP, 0.0), (x - GAP, 0.0), (x - GAP, y0)]);
+            corners.extend([(x + gap, y0), (x + gap, 0.0), (x - gap, 0.0), (x - gap, y0)]);
         }
         corners.push((x0, y0));
         pieces.push(densify_ring(&corners, densify));
@@ -695,7 +768,7 @@ fn sheet_clip(
             let (west, east) = (lon_0 - 180.0 + shift, lon_0 + 180.0 + shift);
             let inset = |lon: f64, edge: f64| {
                 let on_edge = (projected_lon(lon, lon_0, source_pm) - edge).abs() < 1e-9;
-                if on_edge { 0.0 } else { GAP }
+                if on_edge { 0.0 } else { gap }
             };
             (west + inset(west, -180.0), east - inset(east, 180.0))
         })
@@ -710,7 +783,7 @@ fn sheet_clip(
                 } else {
                     (-BEYOND_POLE, 0.0)
                 };
-                Bbox::new(x - GAP, lo, x + GAP, hi)
+                Bbox::new(x - gap, lo, x + gap, hi)
             })
         })
         .collect();
@@ -720,6 +793,220 @@ fn sheet_clip(
         disjoint_from,
     };
     (vec![excluded], Some(safe))
+}
+
+/// How far PROJ moves a layer's longitudes, beyond what its prime meridian
+/// and unit account for, on their way to the geographic CRS a projection
+/// is based on: a datum shift, such as the Helmert transformation that
+/// takes NTF (EPSG:4807, NTF (Paris) in grads) to WGS 84, by some hundred
+/// metres (#195). The projection cuts the globe along a meridian of its own
+/// geographic CRS, which in the layer's longitudes is a curve that far off
+/// the meridian a sheet is drawn with, varying with latitude. A polygon
+/// that reaches past the drawn cut but not the real one, as Fiji's eastern
+/// islands written from WGS 84 into EPSG:4807 do, came out of the clip as
+/// a piece with vertices on both sides of the real cut, which streaked
+/// across the map; so the sheet's cuts are moved onto the curve
+/// ([`follow_shift`]).
+///
+/// The shift is read from GDAL's transformation between the two CRSs,
+/// which PROJ picks as it does for `ST_Transform`. A layer whose datum
+/// PROJ does not shift (WGS 84 for a map on WGS 84, NAD83 to WGS 84, or a
+/// CRS without a datum shift to WGS 84 such as a bare `+pm=paris`) has none,
+/// and its domain is drawn exactly as before.
+struct DatumShift {
+    transform: CoordTransform,
+    /// The layer's prime meridian, degrees east of Greenwich, and unit, in
+    /// degrees.
+    source: (f64, f64),
+    /// The same for the projection's geographic CRS.
+    target: (f64, f64),
+}
+
+/// Half the width of a slit along a cut that follows a datum shift, in
+/// degrees (about a metre): a hundred times [`GAP`], so that the moved cut,
+/// which is straight between its vertices, may stray from the curve by
+/// [`SHIFT_TOLERANCE`] with a few hundred vertices per cut rather than
+/// thousands, and a slit's sides still lie on either side of the real cut.
+/// What the slit removes would be drawn along the map's edge, where a metre
+/// is never seen.
+const SHIFTED_GAP: f64 = 100.0 * GAP;
+
+/// How far a cut that follows a datum shift may stray from the curve:
+/// where the moved cut strays more than this, a vertex is added between,
+/// down to [`SHIFT_MIN_STEP`] of latitude apart.
+const SHIFT_TOLERANCE: f64 = SHIFTED_GAP / 4.0;
+
+/// The closest, in degrees of latitude, that vertices are added to a cut
+/// that follows a datum shift. Near a pole, where a shift of some hundred
+/// metres moves longitudes by tenths of a degree, the cut then follows the
+/// shift less closely than [`SHIFT_TOLERANCE`].
+const SHIFT_MIN_STEP: f64 = 1.0 / 16.0;
+
+/// The latitude, in degrees, beyond which a datum shift is read as at it:
+/// at a pole a shift moves every longitude to one.
+const SHIFT_PROBE_LAT: f64 = 89.5;
+
+/// How far a datum must move a longitude, in degrees, to count as shifted:
+/// a tenth of [`GAP`]. Below it, a slit still holds the real cut. PROJ
+/// itself strays by about 3e-9° when it writes `+pm=paris` as 2.5969213
+/// grads in a CRS and as 2°20′14.025″ in the transformation it builds from
+/// that CRS.
+const SHIFT_THRESHOLD: f64 = GAP / 10.0;
+
+impl DatumShift {
+    /// The shift on the way from the geographic CRS `source_crs` to the
+    /// geographic CRS of `projection`, or `None` when PROJ moves no
+    /// longitude by more than [`SHIFT_THRESHOLD`] beyond the prime meridian
+    /// and unit, or GDAL cannot transform between them.
+    fn new(source_crs: &str, projection: &SpatialRef) -> Option<DatumShift> {
+        let mut source = crate::vector::quiet_spatial_ref(source_crs)?;
+        if !source.is_geographic() {
+            return None;
+        }
+        let mut target = projection.geog_cs().ok()?;
+        source.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+        target.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+        let frame = |srs: &SpatialRef| Some((prime_meridian_of(srs)?, degrees_per_unit(srs)?));
+        let shift = DatumShift {
+            source: frame(&source)?,
+            target: frame(&target)?,
+            transform: quietly(|| CoordTransform::new(&source, &target).ok())?,
+        };
+        let shifted = (-4..=4)
+            .flat_map(|i| (-4..=4).map(move |j| (f64::from(i) * 45.0, f64::from(j) * 20.0)))
+            .any(|(lon, lat)| {
+                shift
+                    .at(lon, lat)
+                    .is_some_and(|d| d.abs() > SHIFT_THRESHOLD)
+            });
+        shifted.then_some(shift)
+    }
+
+    /// How far east PROJ moves the longitude `lon`, in degrees east of the
+    /// layer's prime meridian, at the latitude `lat`, in degrees, beyond
+    /// the prime meridians.
+    fn at(&self, lon: f64, lat: f64) -> Option<f64> {
+        let ((source_pm, source_unit), (target_pm, target_unit)) = (self.source, self.target);
+        let mut x = [normalize_lon(lon) / source_unit];
+        let mut y = [lat / source_unit];
+        quietly(|| {
+            self.transform
+                .transform_coords(&mut x, &mut y, &mut [])
+                .ok()
+        })?;
+        let moved = normalize_lon(x[0] * target_unit + target_pm - (lon + source_pm));
+        moved.is_finite().then_some(moved)
+    }
+
+    /// How far west of `point` (degrees east of the layer's prime meridian,
+    /// and latitude) the longitude lies that PROJ moves onto it: what a
+    /// cut drawn through `point` moves by.
+    fn correction(&self, (lon, lat): LonLat) -> f64 {
+        let lat = lat.clamp(-SHIFT_PROBE_LAT, SHIFT_PROBE_LAT);
+        let Some(first) = self.at(lon, lat) else {
+            return 0.0;
+        };
+        // Once more from where the first guess lands: the shift hardly
+        // changes over its own size.
+        self.at(lon - first, lat).unwrap_or(first)
+    }
+}
+
+/// `f` with GDAL's error handler silenced: a point or CRS PROJ cannot
+/// transform is an answer here, not a message.
+fn quietly<T>(f: impl FnOnce() -> Option<T>) -> Option<T> {
+    // SAFETY: CPLQuietErrorHandler is a valid handler, and the push is
+    // popped on this thread right after the call (handlers are per thread).
+    unsafe { gdal_sys::CPLPushErrorHandler(Some(gdal_sys::CPLQuietErrorHandler)) };
+    let result = f();
+    unsafe { gdal_sys::CPLPopErrorHandler() };
+    result
+}
+
+/// The size of a geographic CRS's angular unit, in degrees: exactly 1 for
+/// degrees, 0.9 for grads; `None` when GDAL gives no usable unit.
+pub(crate) fn degrees_per_unit(srs: &SpatialRef) -> Option<f64> {
+    let unit = srs.angular_units().to_degrees();
+    let unit = if (unit - 1.0).abs() < 1e-9 { 1.0 } else { unit };
+    (unit.is_finite() && unit > 0.0).then_some(unit)
+}
+
+/// Moves every vertex of `polygons` inside the handled longitudes west by
+/// `correction` of it, adding vertices along meridian edges (the cuts and
+/// slits) where the moved edge would otherwise stray from the curve by more
+/// than [`SHIFT_TOLERANCE`]. Returns the most any vertex moved, in degrees.
+fn follow_shift(polygons: &mut [Polygon], correction: impl Fn(LonLat) -> f64) -> f64 {
+    let most = std::cell::Cell::new(0.0_f64);
+    let place = |p: LonLat| -> LonLat {
+        if p.0.abs() >= LON_LIMIT {
+            return p;
+        }
+        let c = correction(p);
+        most.set(most.get().max(c.abs()));
+        (p.0 - c, p.1)
+    };
+    for polygon in polygons {
+        for ring in std::iter::once(&mut polygon.exterior).chain(&mut polygon.holes) {
+            let placed: Vec<LonLat> = ring.iter().map(|&p| place(p)).collect();
+            let mut out = vec![placed[0]];
+            for i in 1..ring.len() {
+                let (a, b) = (ring[i - 1], ring[i]);
+                if a.0 == b.0 && a.0.abs() < LON_LIMIT {
+                    let n = ((b.1 - a.1).abs() / MERIDIAN_STEP).ceil().max(1.0) as usize;
+                    let mut previous = (a, placed[i - 1]);
+                    for k in 1..=n {
+                        let (q, pq) = if k == n {
+                            (b, placed[i])
+                        } else {
+                            let q = (a.0, a.1 + (b.1 - a.1) * k as f64 / n as f64);
+                            (q, place(q))
+                        };
+                        refine(previous, (q, pq), &place, &mut out);
+                        out.push(pq);
+                        previous = (q, pq);
+                    }
+                } else {
+                    out.push(placed[i]);
+                }
+            }
+            *ring = out;
+        }
+    }
+    most.get()
+}
+
+/// The vertices to add between `a` and `b` (each a vertex on a meridian
+/// edge and where it moved to), so that the moved edge follows `place`
+/// within [`SHIFT_TOLERANCE`], down to [`SHIFT_MIN_STEP`].
+fn refine(
+    (a, placed_a): (LonLat, LonLat),
+    (b, placed_b): (LonLat, LonLat),
+    place: &impl Fn(LonLat) -> LonLat,
+    out: &mut Vec<LonLat>,
+) {
+    if (b.1 - a.1).abs() <= SHIFT_MIN_STEP {
+        return;
+    }
+    let m = (a.0, (a.1 + b.1) / 2.0);
+    let placed_m = place(m);
+    if (placed_m.0 - (placed_a.0 + placed_b.0) / 2.0).abs() <= SHIFT_TOLERANCE {
+        return;
+    }
+    refine((a, placed_a), (m, placed_m), place, out);
+    out.push(placed_m);
+    refine((m, placed_m), (b, placed_b), place, out);
+}
+
+/// A sheet's safe test once its cuts moved: each copy's longitudes stop
+/// `margin` degrees (how far the cuts moved, and a slit's width) further
+/// short of its cuts, and the interruptions' boxes grow by as much.
+fn widen_for_shift(safe: &mut SafeTest, margin: f64) {
+    for range in &mut safe.lon_ranges {
+        *range = (range.0 + margin, range.1 - margin);
+    }
+    for b in &mut safe.disjoint_from {
+        *b = Bbox::new(b.min_x - margin, b.min_y, b.max_x + margin, b.max_y);
+    }
 }
 
 /// The region outside a cap and when a geometry is safely inside it.
@@ -1051,18 +1338,22 @@ mod tests {
             Some((100.0, -30.0)),
             0.0,
             1.0,
+            None,
         );
         assert_eq!(cap(&given.unwrap()).0, (10.0, 52.0));
         let missing =
-            ProjectionDomain::from_proj4("+proj=laea", Some((100.0, -30.0)), 0.0, 1.0).unwrap();
+            ProjectionDomain::from_proj4("+proj=laea", Some((100.0, -30.0)), 0.0, 1.0, None)
+                .unwrap();
         assert_eq!(cap(&missing), ((100.0, -30.0), 170.0));
         assert_eq!(
-            cap(&ProjectionDomain::from_proj4("+proj=laea", None, 0.0, 1.0).unwrap()).0,
+            cap(&ProjectionDomain::from_proj4("+proj=laea", None, 0.0, 1.0, None).unwrap()).0,
             (0.0, 0.0)
         );
-        assert!(ProjectionDomain::from_proj4("+proj=longlat", None, 0.0, 1.0).is_none());
-        assert!(ProjectionDomain::from_proj4("+proj=robin +pm=nowhere", None, 0.0, 1.0).is_none());
-        assert!(ProjectionDomain::from_proj4("+no_defs", None, 0.0, 1.0).is_none());
+        assert!(ProjectionDomain::from_proj4("+proj=longlat", None, 0.0, 1.0, None).is_none());
+        assert!(
+            ProjectionDomain::from_proj4("+proj=robin +pm=nowhere", None, 0.0, 1.0, None).is_none()
+        );
+        assert!(ProjectionDomain::from_proj4("+no_defs", None, 0.0, 1.0, None).is_none());
     }
 
     /// The SQL each kind of domain clips with.
@@ -1310,6 +1601,98 @@ mod tests {
         assert_eq!(sheet(&on("EPSG:27572", PARIS)).0, 0.0);
         // Domains are kept per prime meridian.
         assert_ne!(on("EPSG:8857", 0.0), on("EPSG:8857", PARIS));
+    }
+
+    /// The rings of a `POLYGON` or `MULTIPOLYGON` WKT, in its units.
+    fn rings(wkt: &str) -> Vec<Vec<LonLat>> {
+        wkt.split(['(', ')'])
+            .filter(|part| part.chars().any(|c| c.is_ascii_digit()))
+            .map(|ring| {
+                ring.split(", ")
+                    .map(|point| {
+                        let (x, y) = point.trim().split_once(' ').unwrap();
+                        (x.parse().unwrap(), y.parse().unwrap())
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// PROJ shifts NTF to WGS 84 by some hundred metres, so EPSG:4807's
+    /// (NTF (Paris), in grads) longitudes reach Greenwich's 180°, where
+    /// Equal Earth cuts the globe, about 0.0006° west of 180° east of
+    /// Greenwich less Paris's meridian (#195). A layer in it gets a domain
+    /// whose cuts follow the shift: every vertex of a cut, and every point
+    /// between two, lands a slit's width from Greenwich's 180°, on the
+    /// side of it the vertex is on. A layer PROJ does not shift has no
+    /// shift, and the domain of #121 and #132.
+    #[test]
+    fn cuts_follow_a_datum_shift() {
+        let equal_earth = spatial_ref_without_io("EPSG:8857").unwrap();
+        let shift = DatumShift::new("EPSG:4807", &equal_earth).expect("NTF is shifted");
+        let moved = shift.at(180.0 - PARIS, -16.0).unwrap();
+        assert!((moved - 5.6e-4).abs() < 0.5e-4, "{moved}");
+        for unshifted in [
+            "EPSG:4326",
+            "OGC:CRS84",
+            "+proj=longlat +ellps=clrk80ign +pm=paris +type=crs",
+        ] {
+            assert!(
+                DatumShift::new(unshifted, &equal_earth).is_none(),
+                "{unshifted}"
+            );
+        }
+        let unshifted = |source: &str, pm: f64, unit: f64| {
+            ProjectionDomain::for_layer("EPSG:8857", source, pm, unit).unwrap()
+        };
+        assert_eq!(unshifted("EPSG:4326", 0.0, 1.0), domain("EPSG:8857"));
+
+        let shifted = unshifted("EPSG:4807", PARIS, 0.9);
+        let plain = ProjectionDomain::for_crs("EPSG:8857", PARIS, 0.9).unwrap();
+        assert_ne!(shifted.excluded_wkt, plain.excluded_wkt);
+        assert!(
+            shifted.excluded_wkt.len() < 4 * plain.excluded_wkt.len(),
+            "{} vs {}",
+            shifted.excluded_wkt.len(),
+            plain.excluded_wkt.len()
+        );
+        // How far east of Greenwich's 180° PROJ puts a point in grads east
+        // of Paris, in degrees.
+        let past_cut = |(x, y): LonLat| {
+            let lon = x * 0.9;
+            let greenwich = lon + PARIS + shift.at(lon, y * 0.9).unwrap();
+            normalize_lon(greenwich - 180.0)
+        };
+        let mut checked = 0;
+        for ring in rings(&shifted.excluded_wkt) {
+            for pair in ring.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                let on_cut = |p: LonLat| p.1.abs() <= 85.0 / 0.9 && past_cut(p).abs() < 1e-3;
+                if !(on_cut(a) && on_cut(b)) {
+                    continue;
+                }
+                let side = past_cut(a).signum();
+                let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+                for p in [a, b, mid] {
+                    let d = past_cut(p);
+                    assert_eq!(d.signum(), side, "{a:?} {b:?}: {p:?} at {d}");
+                    assert!(
+                        (d.abs() - SHIFTED_GAP).abs() < 1.5 * SHIFT_TOLERANCE,
+                        "{a:?} {b:?}: {p:?} at {d}"
+                    );
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 100, "{checked} edges of the cuts");
+        // A geometry within a slit's width plus the shift of a cut is
+        // clipped.
+        let ranges = &shifted.safe.as_ref().unwrap().lon_ranges;
+        let cut = (180.0 - PARIS) / 0.9;
+        assert!(
+            ranges[0].1 < cut - (5.6e-4 + SHIFTED_GAP) / 0.9,
+            "{ranges:?}"
+        );
     }
 
     /// PROJ wraps a longitude at Greenwich's ±180°, after applying the
