@@ -73,10 +73,12 @@ struct GeneralizedState {
     /// Whether a table holds points (and is not generalized), by database
     /// id and table.
     points: HashMap<(u64, String), bool>,
-    /// Counts [`forget`](Self::forget)s, so that what a render learnt of a
-    /// table outside the lock is not remembered when the table was
-    /// imported again meanwhile.
-    epoch: u64,
+    /// Counts [`forget`](Self::forget)s of each table, by database id and
+    /// table, so that what a render learnt of a table outside the lock is
+    /// not remembered when that table was imported again meanwhile. Per
+    /// table: a forget of another table (or of another database's, as in
+    /// tests running in parallel) must not discard it.
+    epochs: HashMap<(u64, String), u64>,
 }
 
 impl GeneralizedState {
@@ -85,7 +87,11 @@ impl GeneralizedState {
         self.tables
             .retain(|(db, name)| *db != id || !generalization::is_derived_from(name, table));
         self.points.remove(&(id, table.to_string()));
-        self.epoch += 1;
+        *self.epochs.entry((id, table.to_string())).or_default() += 1;
+    }
+
+    fn epoch(&self, key: &(u64, String)) -> u64 {
+        self.epochs.get(key).copied().unwrap_or(0)
     }
 }
 
@@ -393,7 +399,7 @@ impl Database {
         let key = (self.id, table.to_string());
         let (known, epoch) = {
             let state = generalized_state();
-            (state.points.get(&key).copied(), state.epoch)
+            (state.points.get(&key).copied(), state.epoch(&key))
         };
         let points = match known {
             Some(points) => points,
@@ -402,7 +408,7 @@ impl Database {
                 let kind = self.geometry_type(table, geometry_column)?;
                 let points = matches!(kind.as_deref(), Some("POINT" | "MULTIPOINT"));
                 let mut state = generalized_state();
-                if state.epoch == epoch {
+                if state.epoch(&key) == epoch {
                     state.points.insert(key, points);
                 }
                 points
