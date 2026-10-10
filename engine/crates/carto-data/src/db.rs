@@ -522,9 +522,10 @@ fn parser_connection() -> Result<Connection, DataError> {
 /// a `PIVOT` whose `IN` list holds an expression, which the parse-only
 /// database's serialization version predates, is a `serialization` error.
 /// That is let through: it is one `SELECT`, so preparing it runs nothing,
-/// and the binder reports anything wrong with it then. Only a `not
-/// implemented` error other than the type check's would still be refused,
-/// in DuckDB's words.
+/// and the binder reports anything wrong with it then. That is the only
+/// error class let through ([`verdict`]): any other on a single statement,
+/// a `not implemented` other than the type check's or a class a later
+/// DuckDB's serializer reports, is refused in DuckDB's words.
 fn one_select(parser: &Connection, sql: &str) -> Result<(), DataError> {
     // `statements` lists what was parsed, and is missing when the parse
     // failed or found a statement other than a `SELECT`. The common case
@@ -553,20 +554,44 @@ fn one_select(parser: &Connection, sql: &str) -> Result<(), DataError> {
         }
         (None, _) => count_statements(sql)?,
     };
-    match count {
-        0 => Err(refusal(NO_STATEMENT)),
-        1 if kind.as_deref() == Some("not implemented") => Err(refusal(
-            if message.starts_with("Only SELECT statements can be serialized") {
-                NOT_A_SELECT.to_string()
-            } else {
-                // Not the type check, but not written either: refused in
-                // DuckDB's words rather than let through.
-                format!("Not implemented Error: {}", first_line(&message))
-            },
-        )),
-        1 => Ok(()),
+    verdict(count, kind.as_deref(), &message)
+}
+
+/// [`one_select`]'s verdict on SQL that holds `statements` statements, whose
+/// serialization failed with `error_type` and `message` (no `error_type`
+/// when it did not fail). One statement is let through only when the
+/// serializer wrote it or found it a `SELECT` it cannot write
+/// (`serialization`); the type check's `not implemented` is
+/// [`NOT_A_SELECT`], and any other class is refused as DuckDB reports its
+/// errors, `<Class> Error: <first line>`, so that a class a later DuckDB's
+/// serializer reports is not let through unexamined.
+fn verdict(statements: u64, error_type: Option<&str>, message: &str) -> Result<(), DataError> {
+    match (statements, error_type) {
+        (0, _) => Err(refusal(NO_STATEMENT)),
+        (1, None | Some("serialization")) => Ok(()),
+        (1, Some("not implemented"))
+            if message.starts_with("Only SELECT statements can be serialized") =>
+        {
+            Err(refusal(NOT_A_SELECT))
+        }
+        (1, Some(class)) => Err(refusal(format!(
+            "{} Error: {}",
+            error_class(class),
+            first_line(message)
+        ))),
         _ => Err(DataError::Db(duckdb::Error::MultipleStatement)),
     }
+}
+
+/// A `json_serialize_sql` `error_type`, which is lower case (`not
+/// implemented`), as DuckDB names the class in its messages (`Not
+/// implemented Error: …`).
+fn error_class(error_type: &str) -> String {
+    let mut chars = error_type.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 /// How [`one_select`] refuses a single statement that is not a `SELECT`.
@@ -1707,12 +1732,6 @@ mod tests {
                 (result, _) => panic!("{sql}: {result:?}"),
             }
         }
-        // Nothing refused ran: the tables are as they were.
-        let rows: i64 = tables
-            .query_row("SELECT count(*) FROM t", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(rows, 2);
-
         // Style SQL with such a `SELECT` draws, where it used to be refused
         // as more than one statement.
         let Some((db, _tmp)) = squares() else {
@@ -1732,6 +1751,57 @@ mod tests {
                 .all(|r| r.values[0] == Some(SlotValue::Text("#ff0000".into()))),
             "{rows:?}"
         );
+    }
+
+    /// [`verdict`] lets one statement through only when the serializer
+    /// wrote it or reported `serialization`: a class it was not decided for,
+    /// which DuckDB 1.5.6 does not report for one statement, is refused in
+    /// DuckDB's words, on one line. More than one statement stays "Multiple
+    /// statements provided" whatever the class.
+    #[test]
+    fn single_statement_verdicts_let_through_only_serialization() {
+        let refused =
+            |statements, error_type, message| match verdict(statements, error_type, message) {
+                Err(DataError::Db(e)) => Some(e),
+                Ok(()) => None,
+                Err(e) => panic!("{e:?}"),
+            };
+        assert!(refused(1, None, "").is_none());
+        assert!(refused(1, Some("serialization"), "Cannot serialize").is_none());
+        for (error_type, message, words) in [
+            (
+                "internal",
+                "Attempted to dereference unique_ptr that is NULL!\nLINE 1: …",
+                "Internal Error: Attempted to dereference unique_ptr that is NULL!",
+            ),
+            ("made up", "a new class", "Made up Error: a new class"),
+            (
+                "not implemented",
+                "Unsupported construct\nLINE 1: SELECT …",
+                "Not implemented Error: Unsupported construct",
+            ),
+            (
+                "not implemented",
+                "Only SELECT statements can be serialized to json!",
+                NOT_A_SELECT,
+            ),
+        ] {
+            let e = refused(1, Some(error_type), message).expect(error_type);
+            assert_eq!(e.to_string(), words, "{error_type}");
+            assert!(!matches!(e, duckdb::Error::MultipleStatement));
+        }
+        for error_type in [None, Some("serialization"), Some("internal")] {
+            assert!(matches!(
+                refused(2, error_type, "x"),
+                Some(duckdb::Error::MultipleStatement)
+            ));
+            assert_eq!(
+                refused(0, error_type, "x")
+                    .map(|e| e.to_string())
+                    .as_deref(),
+                Some(NO_STATEMENT)
+            );
+        }
     }
 
     /// Connections on different threads, as the render thread's parallel

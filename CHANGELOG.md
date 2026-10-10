@@ -266,3 +266,7 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - View › Zoom In, Zoom Out and Zoom to Fit work wherever focus is, and a click on the map
   focuses the canvas (#140).
 - The Layer inspector's "Hide beyond" label no longer wraps a few letters per line (#141).
+- The style query guard lets a single statement through only when `json_serialize_sql`
+  wrote it or reported `serialization` (a `SELECT` it cannot write) (#137): any other error
+  class for one statement, such as one a later DuckDB's serializer reports, is refused in
+  DuckDB's words (`<Class> Error: …`, first line only) instead of passed to the binder.
