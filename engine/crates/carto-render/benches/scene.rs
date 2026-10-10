@@ -14,6 +14,15 @@
 //!   the first paint of a large GeoParquet layer within two seconds
 //!   ([`FIRST_FRAME_BUDGET`]).
 //!
+//! PLAN §4.7's two seconds are for an M2 MacBook Air; on a hosted CI runner
+//! the frame takes 1.2 to 1.7 s, and a slow stretch of the runner once took
+//! all three cold frames past 2 s (#134). A miss of the two seconds is
+//! therefore measured again before it counts, and [`BUDGET_FACTOR_ENV`]
+//! (CI sets 1.5) turns a miss that persists into a warning up to that
+//! multiple of the budget: CI's check catches gross regressions, a frame of
+//! 3 s or more, and the interleaved gate below the small ones. Without the
+//! variable the two seconds hold.
+//!
 //! The Natural Earth part needs `make fixtures` and is skipped without it.
 //! CI runs `-- --test`: the budgets, then each benchmark once. It runs in
 //! the dev profile, whose dependencies (and `carto-data`, `carto-render`) are
@@ -70,6 +79,12 @@ use criterion::{Criterion, criterion_group};
 const NATURAL_EARTH_BUDGET: Duration = Duration::from_millis(100);
 /// A million points: render thread build and first Metal frame.
 const FIRST_FRAME_BUDGET: Duration = Duration::from_secs(2);
+/// A multiple of [`FIRST_FRAME_BUDGET`], at least 1, that a first frame may
+/// take, with a warning, after it missed the budget twice: CI's hosted
+/// runners are not the machine the budget is for (#134). Unset, 1.
+const BUDGET_FACTOR_ENV: &str = "SCENE_BUDGET_FACTOR";
+/// Cold first frames per measurement: the best of them counts.
+const FIRST_FRAME_RUNS: usize = 3;
 /// How much slower than base the head may be in the interleaved comparison,
 /// as the median of the rounds' ratios, head over base. Two sides of the
 /// same code on hosted runners differed by at most 2.6 % (#120); this leaves
@@ -251,20 +266,110 @@ fn assert_budgets(mut gpu: Option<Gpu>) {
         );
     }
     let (db, project, vp, _tmp) = million_points();
-    let first = best_of(3, || first_frame(&db, &project, vp, gpu.as_mut()));
-    println!(
-        "{POINTS} points from GeoParquet: first canvas frame in {first:?}{} (budget {:?})",
-        if gpu.is_some() {
-            ", Metal"
-        } else {
-            ", scene only: no Metal device"
+    let factor = budget_factor();
+    let ceiling = FIRST_FRAME_BUDGET.mul_f64(factor);
+    let ceiling_note = if factor > 1.0 {
+        format!(" and its {ceiling:?} ceiling, {BUDGET_FACTOR_ENV}={factor}")
+    } else {
+        String::new()
+    };
+    let mut bests = Vec::new();
+    loop {
+        let best = best_of(FIRST_FRAME_RUNS, || {
+            first_frame(&db, &project, vp, gpu.as_mut())
+        });
+        bests.push(best);
+        println!(
+            "{POINTS} points from GeoParquet: first canvas frame in {best:?}{} \
+             (budget {FIRST_FRAME_BUDGET:?}{ceiling_note})",
+            if gpu.is_some() {
+                ", Metal"
+            } else {
+                ", scene only: no Metal device"
+            },
+        );
+        match first_frame_verdict(&bests, FIRST_FRAME_BUDGET, ceiling) {
+            Verdict::Pass => return,
+            Verdict::Retry => println!("over the budget: measuring again"),
+            Verdict::Warn => {
+                println!(
+                    "warning: the first frame took {bests:?}, over the {FIRST_FRAME_BUDGET:?} \
+                     budget, within the ceiling"
+                );
+                return;
+            }
+            Verdict::Fail => panic!(
+                "the first frame took {bests:?}, over the {FIRST_FRAME_BUDGET:?} budget\
+                 {ceiling_note}"
+            ),
+        }
+    }
+}
+
+/// [`BUDGET_FACTOR_ENV`]'s value, 1 when unset. Panics on anything but a
+/// number of at least 1, so that a typo in CI does not pass unnoticed.
+fn budget_factor() -> f64 {
+    match std::env::var(BUDGET_FACTOR_ENV) {
+        Err(std::env::VarError::NotPresent) => 1.0,
+        Ok(value) => match value.trim().parse::<f64>() {
+            Ok(factor) if (1.0..=10.0).contains(&factor) => factor,
+            _ => panic!("{BUDGET_FACTOR_ENV}={value:?}: expected a number from 1 to 10"),
         },
-        FIRST_FRAME_BUDGET
-    );
-    assert!(
-        first < FIRST_FRAME_BUDGET,
-        "the first frame took {first:?}, over the {FIRST_FRAME_BUDGET:?} budget"
-    );
+        Err(err) => panic!("{BUDGET_FACTOR_ENV}: {err}"),
+    }
+}
+
+/// What the first frame's check makes of its measurements so far, each the
+/// best of [`FIRST_FRAME_RUNS`] cold frames.
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    /// The best measurement is within the budget.
+    Pass,
+    /// One measurement, over the budget: a slow stretch of the machine may
+    /// have taken all its runs, so measure again.
+    Retry,
+    /// Over the budget twice, but within the ceiling.
+    Warn,
+    /// Over the budget twice and not within the ceiling.
+    Fail,
+}
+
+fn first_frame_verdict(bests: &[Duration], budget: Duration, ceiling: Duration) -> Verdict {
+    let best = *bests.iter().min().expect("a measurement");
+    if best < budget {
+        Verdict::Pass
+    } else if bests.len() < 2 {
+        Verdict::Retry
+    } else if best < ceiling {
+        Verdict::Warn
+    } else {
+        Verdict::Fail
+    }
+}
+
+/// The verdicts CI relies on (#134), checked on every run since the bench
+/// has no test harness: run 38016612192's 2.03 s passes CI's 3 s ceiling,
+/// a persistent miss fails without a factor, and a frame 1.5 or 2 times
+/// over the budget fails with one.
+fn check_first_frame_verdicts() {
+    let s = Duration::from_secs_f64;
+    let (budget, ci) = (s(2.0), s(3.0));
+    let cases = [
+        (&[s(1.4)][..], budget, Verdict::Pass),
+        (&[s(2.03)][..], ci, Verdict::Retry),
+        (&[s(2.03), s(1.37)][..], ci, Verdict::Pass),
+        (&[s(2.03), s(2.1)][..], ci, Verdict::Warn),
+        (&[s(2.03), s(2.1)][..], budget, Verdict::Fail),
+        (&[s(3.0), s(3.1)][..], ci, Verdict::Fail),
+        (&[s(4.0), s(4.1)][..], ci, Verdict::Fail),
+    ];
+    for (bests, ceiling, want) in cases {
+        assert_eq!(
+            first_frame_verdict(bests, budget, ceiling),
+            want,
+            "{bests:?} against {budget:?}, ceiling {ceiling:?}"
+        );
+    }
 }
 
 fn bench(c: &mut Criterion) {
@@ -671,6 +776,7 @@ fn main() {
     if let Some(base) = std::env::var_os(AB_BASE_ENV) {
         return compare_interleaved(&base);
     }
+    check_first_frame_verdicts();
     assert_budgets(Gpu::new());
     benches();
     Criterion::default().configure_from_args().final_summary();
