@@ -762,6 +762,59 @@ impl Session {
         Ok(())
     }
 
+    /// Remove several layers, from anywhere in the tree, as one undo step,
+    /// and return how many were removed: a layer inside a group that is
+    /// removed too goes with its group and is not counted, and a repeated id
+    /// counts once. Nothing is removed when any of them is missing or
+    /// locked (as [`remove_layer`](Self::remove_layer) refuses), and an
+    /// empty list removes nothing and records no step.
+    pub fn remove_layers(&mut self, ids: &[impl AsRef<str>]) -> Result<usize, SessionError> {
+        let ids = ids
+            .iter()
+            .map(|id| self.existing_layer(id.as_ref()))
+            .collect::<Result<Vec<_>, _>>()?;
+        for id in &ids {
+            self.check_unlocked_within(*id)?;
+        }
+        // Only the outermost of the listed layers: the others go with them.
+        let listed: std::collections::HashSet<LayerId> = ids.iter().copied().collect();
+        let mut seen = std::collections::HashSet::new();
+        let roots: Vec<LayerId> = ids
+            .into_iter()
+            .filter(|&id| {
+                let mut parent = self.project.locate(id).and_then(|(p, _)| p);
+                while let Some(p) = parent {
+                    if listed.contains(&p) {
+                        return false;
+                    }
+                    parent = self.project.locate(p).and_then(|(p, _)| p);
+                }
+                seen.insert(id)
+            })
+            .collect();
+        match roots.as_slice() {
+            [] => return Ok(0),
+            [id] => {
+                self.history
+                    .execute(&mut self.project, Box::new(RemoveLayer::new(*id)))?;
+            }
+            _ => {
+                self.history.begin(format!("Remove {} layers", roots.len()));
+                for id in &roots {
+                    if let Err(e) = self
+                        .history
+                        .execute(&mut self.project, Box::new(RemoveLayer::new(*id)))
+                    {
+                        self.history.abort(&mut self.project)?;
+                        return Err(e.into());
+                    }
+                }
+                self.history.end();
+            }
+        }
+        Ok(roots.len())
+    }
+
     pub fn set_view_extent(&mut self, extent: Bbox) -> Result<(), SessionError> {
         let view = View {
             extent,
@@ -3015,6 +3068,64 @@ mod tests {
         assert_eq!(listed(&s), "G A<G B<G H<G X<H D<H E");
         assert!(s.set_layer_locked(h, false).unwrap());
         assert!(s.set_layer_opacity(c, 0.5).unwrap());
+    }
+
+    #[test]
+    fn removing_several_layers_is_one_undo_step() {
+        let (mut s, ids) = nested_session();
+        let original = "A G B<G H<G C<H D<H E";
+        let (a, b, c, e, g, h) = (
+            &ids["A"], &ids["B"], &ids["C"], &ids["E"], &ids["G"], &ids["H"],
+        );
+        let before = s.project_json().unwrap();
+        assert_eq!(s.remove_layers(&[a, c, e]).unwrap(), 3);
+        assert_eq!(listed(&s), "G B<G H<G D<H");
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Remove 3 layers"));
+        assert_eq!(listed(&s), original);
+        assert_eq!(s.project_json().unwrap(), before, "restored as it was");
+        assert!(!s.can_undo());
+        s.redo().unwrap();
+        assert_eq!(listed(&s), "G B<G H<G D<H");
+        s.undo().unwrap();
+
+        // Layers inside a listed group go with it; repeats count once.
+        assert_eq!(s.remove_layers(&[c, g, b, h, g]).unwrap(), 1);
+        assert_eq!(listed(&s), "A E");
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Remove layer “G”"));
+        assert_eq!(listed(&s), original);
+
+        let empty: [&str; 0] = [];
+        assert_eq!(s.remove_layers(&empty).unwrap(), 0);
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn removing_several_layers_refuses_all_for_one_locked_or_missing() {
+        let (mut s, ids) = nested_session();
+        let before = s.project_json().unwrap();
+        let (a, c, g, h) = (&ids["A"], &ids["C"], &ids["G"], &ids["H"]);
+        assert!(s.set_layer_locked(c, true).unwrap());
+        let locked = |r: Result<usize, SessionError>| match r {
+            Err(SessionError::Locked(message)) => message,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(locked(s.remove_layers(&[a, c])), "layer “C” is locked");
+        assert_eq!(locked(s.remove_layers(&[a, g])), "layer “C” is locked");
+        assert!(s.set_layer_locked(c, false).unwrap());
+        assert!(s.set_layer_locked(h, true).unwrap());
+        assert_eq!(
+            locked(s.remove_layers(&[a, c])),
+            "layer “C” is in locked group “H”"
+        );
+        assert!(matches!(
+            s.remove_layers(&[a.as_str(), "nope"]),
+            Err(SessionError::LayerNotFound(_))
+        ));
+        for _ in 0..3 {
+            s.undo().unwrap();
+        }
+        assert_eq!(s.project_json().unwrap(), before);
+        assert!(!s.can_undo());
     }
 
     /// `pop_session` with a second layer "top" over the same squares, A

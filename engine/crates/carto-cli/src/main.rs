@@ -225,6 +225,13 @@ enum LayerAction {
         /// The group's id, as printed by `carto layers`.
         layer: String,
     },
+    /// Remove layers (a group with what is in it), as one undo step.
+    Remove {
+        package: PathBuf,
+        /// Layer ids, as printed by `carto layers`.
+        #[arg(required = true)]
+        layers: Vec<String>,
+    },
 }
 
 /// A scale denominator for `--min-scale`/`--max-scale`; `None` clears it.
@@ -378,6 +385,12 @@ fn layer_action(action: LayerAction) -> Result<()> {
             s.ungroup_layer(&layer).context("ungrouping")?;
             s.save_package(&package).context("saving package")?;
             println!("ungrouped “{name}”");
+        }
+        LayerAction::Remove { package, layers } => {
+            let mut s = Session::open_package(&package).context("opening package")?;
+            let n = s.remove_layers(&layers).context("removing")?;
+            s.save_package(&package).context("saving package")?;
+            println!("removed {n} layer{}", if n == 1 { "" } else { "s" });
         }
     }
     Ok(())
@@ -1053,6 +1066,15 @@ mod tests {
             Some(LayerAction::Group { layers, name, .. }) if layers == ["a", "b"] && name == "Water"
         ));
         assert!(parse(&["move", "m.bcarto", "id", "--index", "2"]).is_ok());
+        let Command::Layer(remove) = parse(&["remove", "m.bcarto", "a", "b"]).unwrap().command
+        else {
+            panic!("not a layer command");
+        };
+        assert!(matches!(
+            remove.action,
+            Some(LayerAction::Remove { layers, .. }) if layers == ["a", "b"]
+        ));
+        assert!(parse(&["remove", "m.bcarto"]).is_err(), "no layer");
         assert!(parse(&["m.bcarto", "id"]).is_err(), "nothing to change");
         assert!(parse(&["m.bcarto", "id", "--lock", "--unlock"]).is_err());
         assert!(parse(&["move", "m.bcarto", "id"]).is_err(), "no --index");
