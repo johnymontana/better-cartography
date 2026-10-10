@@ -2,12 +2,12 @@ use serde::{Deserialize, Serialize};
 
 /// Relief pipeline for a terrain layer, executed top to bottom. Parameters
 /// only; execution lives in `carto-terrain`.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TerrainPipeline {
     pub nodes: Vec<TerrainNode>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TerrainNode {
     /// Detail removal before shading (Gaussian radius in DEM cells).

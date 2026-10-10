@@ -1,0 +1,518 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StylePreset",
+  "description": "A complete vector style with a name, for one kind of geometry.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Stable identifier, the file name: `water`, `rivers`.",
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "geometry": {
+      "$ref": "#/$defs/PresetGeometry"
+    },
+    "match": {
+      "description": "Lower-case words that pick this preset for a layer whose name has\none of them (see [`default_style_for`]).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "style": {
+      "$ref": "#/$defs/VectorStyle"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "description",
+    "geometry",
+    "match",
+    "style"
+  ],
+  "$defs": {
+    "PresetGeometry": {
+      "description": "The kind of geometry a preset is made for.",
+      "type": "string",
+      "enum": [
+        "polygon",
+        "line",
+        "point"
+      ]
+    },
+    "VectorStyle": {
+      "description": "Symbology for a vector layer: an ordered list of rules. Every rule whose\nfilter and scale range match a feature draws it with the rule's symbol;\nlater rules draw on top of earlier ones.",
+      "type": "object",
+      "properties": {
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Rule"
+          }
+        },
+        "symbol_levels": {
+          "description": "Symbol levels: draw the layer one symbol-layer index at a time\nrather than one feature at a time, so the first symbol layer of every\nrule and feature (a road's casing) lies under the second of all of\nthem (its fill), and so on. Without it each feature gets its whole\nsymbol before the next feature, rule by rule, so where roads cross a\ncasing drawn later cuts across a fill drawn earlier.",
+          "type": "boolean"
+        },
+        "obstacle": {
+          "description": "The layer's symbols block other layers' labels: `true` keeps labels\noff its fills and strokes (out of a lake, not only off its shore),\n`\"outline\"` off its strokes only (lines and polygon outlines).\nMarkers block labels whatever this says.",
+          "$ref": "#/$defs/LabelObstacle"
+        }
+      },
+      "required": [
+        "rules"
+      ]
+    },
+    "Rule": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "filter": {
+          "description": "SQL `WHERE` fragment evaluated by DuckDB, e.g. `pop_est > 1000000`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "min_scale": {
+          "description": "Smallest scale denominator (most zoomed in) at which the rule applies.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "max_scale": {
+          "description": "Largest scale denominator (most zoomed out) at which the rule applies.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "symbol": {
+          "$ref": "#/$defs/Symbol"
+        }
+      },
+      "required": [
+        "name",
+        "symbol"
+      ]
+    },
+    "Symbol": {
+      "description": "A symbol is a stack of symbol layers drawn bottom to top.",
+      "type": "object",
+      "properties": {
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SymbolLayer"
+          }
+        }
+      },
+      "required": [
+        "layers"
+      ]
+    },
+    "SymbolLayer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "fill"
+            }
+          },
+          "$ref": "#/$defs/FillSymbol",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stroke"
+            }
+          },
+          "$ref": "#/$defs/StrokeSymbol",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "marker"
+            }
+          },
+          "$ref": "#/$defs/MarkerSymbol",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Text for each feature, placed by the label engine in one pass over\nall layers after their symbols are drawn, wherever this layer sits\nin the stack.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "label"
+            }
+          },
+          "$ref": "#/$defs/LabelSymbol",
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "Expr_of_Color": {
+      "description": "A style property value: a constant, or a SQL expression that DuckDB\nevaluates per feature at render time (M1).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Color"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ]
+        }
+      ]
+    },
+    "Color": {
+      "description": "sRGB colour with alpha: `#rgb`, `#rrggbb` or `#rrggbbaa`.",
+      "type": "string",
+      "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
+    },
+    "FillSymbol": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/Expr_of_Color"
+        }
+      },
+      "required": [
+        "color"
+      ]
+    },
+    "Expr_of_double": {
+      "description": "A style property value: a constant, or a SQL expression that DuckDB\nevaluates per feature at render time (M1).",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ]
+        }
+      ]
+    },
+    "StrokeSymbol": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/Expr_of_Color"
+        },
+        "width": {
+          "description": "Width in points (1/72 in) at the output size.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "dash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "required": [
+        "color",
+        "width"
+      ]
+    },
+    "MarkerShape": {
+      "type": "string",
+      "enum": [
+        "circle",
+        "square",
+        "triangle"
+      ]
+    },
+    "MarkerSymbol": {
+      "type": "object",
+      "properties": {
+        "shape": {
+          "$ref": "#/$defs/MarkerShape"
+        },
+        "size": {
+          "description": "Diameter in points.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "fill": {
+          "$ref": "#/$defs/Expr_of_Color"
+        },
+        "stroke": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeSymbol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "shape",
+        "size",
+        "fill"
+      ]
+    },
+    "Expr_of_string": {
+      "description": "A style property value: a constant, or a SQL expression that DuckDB\nevaluates per feature at render time (M1).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sql": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ]
+        }
+      ]
+    },
+    "LabelFont": {
+      "description": "The typeface of a label: any installed family, variable fonts included.",
+      "type": "object",
+      "properties": {
+        "family": {
+          "description": "Family name as the system knows it (\"Helvetica\", \"Avenir Next\");\n`None`, or a family that is not installed, uses the system font.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "weight": {
+          "description": "CSS weight, 1–1000: 400 regular, 700 bold.",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 400
+        },
+        "italic": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "LabelHalo": {
+      "description": "An outline around the glyphs that lifts them off the map. Its colour\nand width are constants or SQL, like the label's own.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/Expr_of_Color"
+        },
+        "width": {
+          "description": "How far it reaches beyond the glyphs, in points. Zero draws none.",
+          "$ref": "#/$defs/Expr_of_double",
+          "default": 1.0
+        }
+      },
+      "required": [
+        "color"
+      ]
+    },
+    "Placement": {
+      "description": "Where a label goes relative to its feature. Lines and polygons given\npoint placement are labelled around their middle (a line's midpoint, a\npolygon's pole of inaccessibility); points given line or polygon\nplacement get point labels.",
+      "oneOf": [
+        {
+          "description": "In one of eight positions around the point, in order of preference:\nnorth-east, north-west, south-east, south-west, east, west, north,\nsouth.",
+          "type": "object",
+          "properties": {
+            "offset": {
+              "description": "Gap in points between the marker (or the point, without one) and\nthe text.",
+              "type": "number",
+              "format": "double",
+              "default": 2.0
+            },
+            "leader": {
+              "description": "Leader length in points: when no position next to the point is\nfree, the label may sit this much farther out, joined to the\npoint by a thin line.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "leader_color": {
+              "description": "Colour of the leader lines; `None` draws them in the text's\ncolour.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Color"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "leader_width": {
+              "description": "Width of the leader lines in points; other labels keep clear of\na band at least this wide around them.",
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "point"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Along the line, curved with it, avoiding sharp bends.",
+          "type": "object",
+          "properties": {
+            "repeat": {
+              "description": "Distance between repeated labels in points; `None` labels each\nline once, near its middle. Labels repeat at most once per their\nown width, however small the distance.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "upright": {
+              "description": "Keep text reading left to right whichever way the line runs.",
+              "type": "boolean",
+              "default": true
+            },
+            "type": {
+              "type": "string",
+              "const": "line"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Inside the polygon, centred on its pole of inaccessibility (the\ninterior point farthest from the edges), in its largest part.",
+          "type": "object",
+          "properties": {
+            "follow_shape": {
+              "description": "Run the text along the shape of a polygon at least twice as long\nas it is wide (by the spread of its area along and across its\nprincipal axis): curved along the centreline of its largest\npart, when the text fits there without bending too sharply; else\nstraight along its longest chord through the pole, up to 60°\nfrom horizontal; else at the pole. A more compact polygon has no\ndirection to follow and is labelled at its pole.",
+              "type": "boolean",
+              "default": false
+            },
+            "type": {
+              "type": "string",
+              "const": "polygon"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "LabelSymbol": {
+      "description": "Text for each feature (PLAN §3.3). Labels are not drawn with the rest\nof the symbol: every label of every layer goes through one placement\npass after the layers are drawn, which keeps them from overlapping each\nother and the map's markers, and drops those that do not fit. Sizes and\ndistances are in points.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "description": "The text: a constant, or SQL such as `NAME` or\n`NAME || ' ' || round(POP_MAX / 1e6, 1) || ' M'`. A feature whose text\nis `NULL` or blank gets no label.",
+          "$ref": "#/$defs/Expr_of_string"
+        },
+        "size": {
+          "description": "Font size in points.",
+          "$ref": "#/$defs/Expr_of_double",
+          "default": 10.0
+        },
+        "color": {
+          "$ref": "#/$defs/Expr_of_Color",
+          "default": "#000000"
+        },
+        "font": {
+          "$ref": "#/$defs/LabelFont"
+        },
+        "halo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LabelHalo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placement": {
+          "description": "Where labels go. `None` follows the geometry: next to points, along\nlines, inside polygons.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Placement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "priority": {
+          "description": "Labels with a higher priority are placed first, across all layers;\ne.g. `POP_MAX` so that larger cities win. Ties go to the layer drawn\nfirst, then to the feature read first.",
+          "$ref": "#/$defs/Expr_of_double",
+          "default": 0.0
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "LabelObstacle": {
+      "description": "Which of the layer's symbols keep other layers' labels off them: `false` none, `true` its fills and strokes, `\"outline\"` its strokes only. Markers block labels whatever this says.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "const": "outline"
+        }
+      ],
+      "default": false
+    }
+  }
+}
