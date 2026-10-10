@@ -353,17 +353,19 @@ impl ProjectionDomain {
             }
             _ => return None,
         };
-        Some(ProjectionDomain::new(method, shape))
+        Some(ProjectionDomain::new(method, shape, source_pm))
     }
 
-    fn new(method: &str, shape: Shape) -> ProjectionDomain {
+    /// The domain of `shape`, in longitudes east of the prime meridian
+    /// `source_pm` (degrees east of Greenwich).
+    fn new(method: &str, shape: Shape, source_pm: f64) -> ProjectionDomain {
         let (excluded, safe) = match &shape {
             Shape::Sheet {
                 lon_0,
                 lat_range,
                 interruptions,
                 cylindrical,
-            } => sheet_clip(*lon_0, *lat_range, interruptions, !cylindrical),
+            } => sheet_clip(*lon_0, source_pm, *lat_range, interruptions, !cylindrical),
             Shape::Cap { center, radius } => cap_clip(*center, *radius),
         };
         ProjectionDomain {
@@ -524,11 +526,16 @@ fn normalize_lon(lon: f64) -> f64 {
 }
 
 /// Where PROJ puts longitude `lon` on a map centred on `lon_0`, in degrees
-/// east of it: it wraps the longitude into −180..180, subtracts `lon_0` and
-/// wraps again, each time leaving a value within 1e-12 rad of ±180° as it
-/// is (`adjlon`). So `lon_0 + 180°` lands on the east edge when it is a
-/// longitude of −180..180 and on the west edge when it is wrapped there.
-fn projected_lon(lon: f64, lon_0: f64) -> f64 {
+/// east of it, both in degrees east of the source's prime meridian `pm`
+/// (degrees east of Greenwich; 0 for most data). PROJ applies the prime
+/// meridian first: it wraps the longitude east of Greenwich, `lon + pm`,
+/// into −180..180, subtracts the central meridian east of Greenwich,
+/// `lon_0 + pm`, and wraps again, each time leaving a value within 1e-12 rad
+/// of ±180° as it is (`adjlon`). So `lon_0 + 180°` lands on the east edge
+/// when it is Greenwich's 180° and on the west edge when it is Greenwich's
+/// −180° or wrapped there: the first wrap is at Greenwich's ±180°, not the
+/// source's (#136).
+fn projected_lon(lon: f64, lon_0: f64, pm: f64) -> f64 {
     const TOLERANCE: f64 = 1e-12 * 180.0 / std::f64::consts::PI;
     let adjlon = |l: f64| {
         if l.abs() < 180.0 + TOLERANCE {
@@ -537,7 +544,7 @@ fn projected_lon(lon: f64, lon_0: f64) -> f64 {
             (l + 180.0).rem_euclid(360.0) - 180.0
         }
     };
-    adjlon(adjlon(lon) - lon_0)
+    adjlon(adjlon(lon + pm) - (lon_0 + pm))
 }
 
 /// The region outside a sheet and when a geometry is safely inside it.
@@ -548,11 +555,15 @@ fn projected_lon(lon: f64, lon_0: f64) -> f64 {
 /// A geometry needs no clipping when it lies within one copy, between the
 /// limits, away from the interruptions. A copy's edge counts as inside
 /// where PROJ puts that cut meridian on the matching edge of the map
-/// ([`projected_lon`]): Fiji's, Russia's and Antarctica's vertices on ±180°
-/// need no clip on a map centred on Greenwich. Elsewhere the copy stops a
-/// slit short of the cut.
+/// ([`projected_lon`], which wraps where PROJ does, at Greenwich's ±180°
+/// whatever the source's prime meridian `source_pm`): Fiji's, Russia's and
+/// Antarctica's vertices on ±180° need no clip on a map centred on
+/// Greenwich, nor do the same vertices on the Paris meridian, at −182.34°
+/// or 177.66° east of Paris. Elsewhere the copy stops a slit short of the
+/// cut.
 fn sheet_clip(
     lon_0: f64,
+    source_pm: f64,
     (south, north): (f64, f64),
     interruptions: &[(f64, bool)],
     densify: bool,
@@ -605,7 +616,7 @@ fn sheet_clip(
         .map(|shift| {
             let (west, east) = (lon_0 - 180.0 + shift, lon_0 + 180.0 + shift);
             let inset = |lon: f64, edge: f64| {
-                let on_edge = (projected_lon(lon, lon_0) - edge).abs() < 1e-9;
+                let on_edge = (projected_lon(lon, lon_0, source_pm) - edge).abs() < 1e-9;
                 if on_edge { 0.0 } else { GAP }
             };
             (west + inset(west, -180.0), east - inset(east, 180.0))
@@ -1104,12 +1115,12 @@ mod tests {
         assert_eq!(normalize_lon(180.0), 180.0);
         assert_eq!(normalize_lon(-180.0), -180.0);
         // PROJ keeps ±180° where it is, after wrapping the input.
-        assert_eq!(projected_lon(180.0, 0.0), 180.0);
-        assert_eq!(projected_lon(-180.0, 0.0), -180.0);
-        assert_eq!(projected_lon(190.0, 0.0), -170.0);
-        assert_eq!(projected_lon(-30.0, 150.0), -180.0);
-        assert_eq!(projected_lon(330.0, 150.0), -180.0);
-        assert_eq!(projected_lon(30.0, -150.0), 180.0);
+        assert_eq!(projected_lon(180.0, 0.0, 0.0), 180.0);
+        assert_eq!(projected_lon(-180.0, 0.0, 0.0), -180.0);
+        assert_eq!(projected_lon(190.0, 0.0, 0.0), -170.0);
+        assert_eq!(projected_lon(-30.0, 150.0, 0.0), -180.0);
+        assert_eq!(projected_lon(330.0, 150.0, 0.0), -180.0);
+        assert_eq!(projected_lon(30.0, -150.0, 0.0), 180.0);
         let (lon, lat) = destination((0.0, 0.0), 90.0, 90.0);
         assert!((lon - 90.0).abs() < 1e-9 && lat.abs() < 1e-9);
         assert!((angular_distance((10.0, 52.0), (-170.0, -52.0)) - 180.0).abs() < 1e-9);
@@ -1177,5 +1188,55 @@ mod tests {
         assert_eq!(sheet(&on("EPSG:27572", PARIS)).0, 0.0);
         // Domains are kept per prime meridian.
         assert_ne!(on("EPSG:8857", 0.0), on("EPSG:8857", PARIS));
+    }
+
+    /// PROJ wraps a longitude at Greenwich's ±180°, after applying the
+    /// source's prime meridian, not at the source's own (#136). On a map
+    /// centred on Greenwich, Paris −182.34° (Greenwich −180°) is on the
+    /// west edge, as WGS 84's −180° is, and Paris 177.66° (Greenwich 180°)
+    /// on the east edge; so the main copy's edges are both closed, and the
+    /// copies beside it stop a slit short of them, as for WGS 84.
+    #[test]
+    fn edges_are_judged_where_proj_wraps() {
+        let west = -180.0 - PARIS;
+        let east = 180.0 - PARIS;
+        let at = |lon: f64, lon_0: f64, pm: f64, edge: f64| {
+            let x = projected_lon(lon, lon_0, pm);
+            assert!((x - edge).abs() < 1e-9, "{lon} on {lon_0} (pm {pm}): {x}");
+        };
+        at(west, -PARIS, PARIS, -180.0);
+        at(east, -PARIS, PARIS, 180.0);
+        // Past Greenwich's 180°: wrapped to the west edge, as in WGS 84.
+        at(east + 360.0, -PARIS, PARIS, -180.0);
+        at(180.0 + 360.0, 0.0, 0.0, -180.0);
+        // Judged in Paris' own degrees, as before #136, −182.34° was wrapped
+        // to the east edge.
+        at(west, -PARIS, 0.0, 180.0);
+        // Robinson on 150° E: Greenwich 30° W on the west edge, however it
+        // is written.
+        at(-30.0 - PARIS, 150.0 - PARIS, PARIS, -180.0);
+        at(330.0 - PARIS, 150.0 - PARIS, PARIS, -180.0);
+
+        for crs in ["EPSG:8857", "EPSG:3857", "+proj=robin +lon_0=150"] {
+            let ranges = |pm: f64| {
+                ProjectionDomain::for_crs(crs, pm)
+                    .unwrap()
+                    .safe
+                    .as_ref()
+                    .unwrap()
+                    .lon_ranges
+                    .clone()
+            };
+            // Which edges are closed is the same on either meridian.
+            for (g, p) in ranges(0.0).iter().zip(ranges(PARIS)) {
+                assert!((p.0 - (g.0 - PARIS)).abs() < 1e-9, "{crs}: {g:?} {p:?}");
+                assert!((p.1 - (g.1 - PARIS)).abs() < 1e-9, "{crs}: {g:?} {p:?}");
+            }
+        }
+        let paris = ProjectionDomain::for_crs("EPSG:8857", PARIS).unwrap();
+        let ranges = &paris.safe.as_ref().unwrap().lon_ranges;
+        assert!((ranges[0].0 - west).abs() < 1e-9, "{ranges:?}");
+        assert!((ranges[0].1 - east).abs() < 1e-9, "{ranges:?}");
+        assert!((ranges[1].1 - (west - GAP)).abs() < 1e-9, "{ranges:?}");
     }
 }
