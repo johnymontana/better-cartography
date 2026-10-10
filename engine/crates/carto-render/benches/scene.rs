@@ -7,6 +7,10 @@
 //! - the Natural Earth 1:110 m countries, rivers and populated places at the
 //!   world view in Equal Earth, 1280 × 800 pt: `build_scene` and the CPU
 //!   raster (`render_rgba`), each within [`NATURAL_EARTH_BUDGET`];
+//! - the Natural Earth 1:10 m countries at the world view in Equal Earth,
+//!   1600 × 1000 pt: `build_scene`, from the copy simplified for the scale
+//!   (#11), within [`COUNTRIES_10M_BUDGET`] (only with
+//!   `testdata/fetch.sh --10m`, so not on CI);
 //! - a cold canvas frame of a GeoParquet layer of a million points, as the
 //!   app gets it: the render thread builds the scene
 //!   ([`SceneCache::settled_scene`]) and, with a Metal device, the Metal
@@ -77,6 +81,9 @@ use criterion::{Criterion, criterion_group};
 
 /// `build_scene` or `render_rgba` of the Natural Earth world view.
 const NATURAL_EARTH_BUDGET: Duration = Duration::from_millis(100);
+/// `build_scene` of the 1:10 m countries at the world view, once their copy
+/// simplified for the scale exists (#11).
+const COUNTRIES_10M_BUDGET: Duration = Duration::from_millis(50);
 /// A million points: render thread build and first Metal frame.
 const FIRST_FRAME_BUDGET: Duration = Duration::from_secs(2);
 /// A multiple of [`FIRST_FRAME_BUDGET`], at least 1, that a first frame may
@@ -144,6 +151,28 @@ fn natural_earth() -> Option<(Database, Project, Viewport)> {
     }
     let world = Bbox::new(-1.75e7, -9e6, 1.75e7, 9e6);
     Some((db, project, Viewport::fit(world, 1280, 800)))
+}
+
+/// The 1:10 m countries in Equal Earth at the world view, 1600 × 1000 pt
+/// (#11); `None` without the fixture (`testdata/fetch.sh --10m`).
+fn countries_10m() -> Option<(Database, Project, Viewport)> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/natural-earth/ne_10m_admin_0_countries.geojson");
+    if !path.exists() {
+        println!("skipped the 1:10 m countries budget: run `testdata/fetch.sh --10m`");
+        return None;
+    }
+    let db = Database::open_in_memory().expect("database");
+    let mut project = Project::new("natural earth 10m");
+    project.crs = Crs::parse_auth_string("EPSG:8857");
+    db.import_vector(&path, "countries").expect("import");
+    project.layers.push(table_layer(
+        "countries",
+        Crs::WGS84,
+        VectorStyle::default_polygon(),
+    ));
+    let world = Bbox::new(-1.75e7, -9e6, 1.75e7, 9e6);
+    Some((db, project, Viewport::fit(world, 1600, 1000)))
 }
 
 /// A GeoParquet file of a million random points, as DuckDB writes it,
@@ -263,6 +292,23 @@ fn assert_budgets(mut gpu: Option<Gpu>) {
         assert!(
             build < NATURAL_EARTH_BUDGET && raster < NATURAL_EARTH_BUDGET,
             "over the {NATURAL_EARTH_BUDGET:?} budget"
+        );
+    }
+    if let Some((db, project, vp)) = countries_10m() {
+        // The first build makes the copy simplified for the scale (#11).
+        let first = best_of(1, || {
+            black_box(build_scene(&db, &project, &vp).expect("scene"));
+        });
+        let build = best_of(5, || {
+            black_box(build_scene(&db, &project, &vp).expect("scene"));
+        });
+        println!(
+            "Natural Earth 1:10 m countries: build_scene {build:?} (budget {COUNTRIES_10M_BUDGET:?}; \
+             the first build, which simplifies them, {first:?})"
+        );
+        assert!(
+            build < COUNTRIES_10M_BUDGET,
+            "over the {COUNTRIES_10M_BUDGET:?} budget"
         );
     }
     let (db, project, vp, _tmp) = million_points();

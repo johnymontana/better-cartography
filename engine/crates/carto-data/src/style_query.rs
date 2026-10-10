@@ -38,7 +38,7 @@
 
 use carto_core::{Bbox, GradientSpec, Rule, StopSpec, SymbolLayer};
 
-use crate::db::{geographic_info, transform_expr, transform_sql, try_clip_expr};
+use crate::db::{GEN_FID, GEN_GEOM, geographic_info, transform_expr, transform_sql, try_clip_expr};
 use crate::{quote_ident, quote_literal};
 
 /// Alias of the one-row subquery that holds the render parameters. Imported
@@ -50,6 +50,10 @@ use crate::{quote_ident, quote_literal};
 /// a plain `params` alias a `params` table would turn `params.view_bbox`
 /// into a lookup in two places.)
 pub const PARAMS_ALIAS: &str = "__carto_params";
+
+/// Alias of a layer's [generalized copy](TableSource::generalized) in the
+/// query; like [`PARAMS_ALIAS`] it cannot be an imported table's name.
+pub const GEN_ALIAS: &str = "__carto_gen";
 
 /// The properties of a symbol layer that can be SQL expressions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -163,6 +167,13 @@ pub struct TableSource<'a> {
     pub geometry_column: &'a str,
     /// CRS of the geometry column, e.g. `EPSG:4326`.
     pub crs: &'a str,
+    /// The table's [generalized copy](crate::Database::generalized_source)
+    /// for the render's scale (#11), whose geometry the query reads instead
+    /// of the table's, joined by feature id; `None` reads the table's own.
+    /// Either way the query's feature ids are the table's `rowid`s and every
+    /// style expression and filter sees the table's columns, `geom`
+    /// included.
+    pub generalized: Option<&'a str>,
 }
 
 /// What a render binds into every expression.
@@ -255,6 +266,13 @@ fn gradient_stops(gradient: Option<&GradientSpec>) -> impl Iterator<Item = (u8, 
 /// Scale ranges (`min_scale`, `max_scale`) are not applied here. With a
 /// [`window`](RenderParams::window) only the features that intersect it are
 /// read, through the table's R-tree index.
+///
+/// With a [generalized copy](TableSource::generalized) the table is joined
+/// to it by feature id (`<table> JOIN "<copy>" AS __carto_gen ON …`) and
+/// the copy's geometry is what the window tests (through the copy's own
+/// R-tree index), what is clipped and what is projected; the feature ids,
+/// the filter and every expression still refer to the table. Without one
+/// the SQL is that of a table alone.
 pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> CompiledQuery {
     let mut slots = Vec::new();
     let mut add = |layer: usize, property: Property, sql: Option<&str>| {
@@ -303,7 +321,21 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
     }
 
     let t = quote_ident(source.table);
-    let g = format!("{t}.{}", quote_ident(source.geometry_column));
+    // The table, joined to its generalized copy if it has one, and the
+    // geometry the query reads.
+    let (from, g) = match source.generalized {
+        Some(generalized) => (
+            format!(
+                "{t} JOIN {} AS {GEN_ALIAS} ON {GEN_ALIAS}.{GEN_FID} = {t}.rowid",
+                quote_ident(generalized)
+            ),
+            format!("{GEN_ALIAS}.{GEN_GEOM}"),
+        ),
+        None => (
+            t.clone(),
+            format!("{t}.{}", quote_ident(source.geometry_column)),
+        ),
+    };
     // Clipped without the repair, which a second query makes for the
     // features it fails for (#178; `Database::query_styled`).
     let clipped = try_clip_expr(&g, source.crs, params.target_crs);
@@ -345,7 +377,7 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
     let mut values = vec![bound(params.scale_denominator)];
     let view_bbox = view_bbox_sql(params.view_bbox, source.crs, params.target_crs, &mut values);
     sql.push_str(&format!(
-        "\nFROM {t}, (SELECT CAST(? AS DOUBLE) AS scale_denominator, {view_bbox} AS view_bbox) \
+        "\nFROM {from}, (SELECT CAST(? AS DOUBLE) AS scale_denominator, {view_bbox} AS view_bbox) \
          AS {PARAMS_ALIAS}\nWHERE {selection}"
     ));
     // A feature wholly outside the map projection's domain clips to an
@@ -369,10 +401,15 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
         sql.push_str(&format!(" AND ({filter}\n)"));
     }
     let repair_sql = clipped.is_some().then(|| {
-        format!(
-            "SELECT {t}.rowid, ST_AsGeoJSON({}) FROM {t} WHERE {t}.rowid IN ",
-            transform_expr(&g, source.crs, params.target_crs)
-        )
+        let geom = transform_expr(&g, source.crs, params.target_crs);
+        match source.generalized {
+            Some(generalized) => format!(
+                "SELECT {GEN_ALIAS}.{GEN_FID}, ST_AsGeoJSON({geom}) FROM {} AS {GEN_ALIAS} \
+                 WHERE {GEN_ALIAS}.{GEN_FID} IN ",
+                quote_ident(generalized)
+            ),
+            None => format!("SELECT {t}.rowid, ST_AsGeoJSON({geom}) FROM {t} WHERE {t}.rowid IN "),
+        }
     });
     CompiledQuery {
         repair_sql,
@@ -764,6 +801,7 @@ mod tests {
         table: "countries",
         geometry_column: "geom",
         crs: "EPSG:4326",
+        generalized: None,
     };
 
     fn params() -> RenderParams<'static> {
@@ -783,6 +821,67 @@ mod tests {
             max_scale: None,
             symbol,
         }
+    }
+
+    /// A rule's whole SQL, without a generalized copy as before #11, and
+    /// with one: the copy joined by feature id, its geometry read, tested
+    /// against the window and projected, the rest the table's.
+    #[test]
+    fn generalized_copies_change_only_the_geometry_read() {
+        let rule = rule(
+            Symbol {
+                layers: vec![SymbolLayer::Fill(FillSymbol {
+                    color: sql("color_ramp('viridis', pop / 1e7)"),
+                })],
+            },
+            Some("pop > 5"),
+        );
+        let same_crs = RenderParams {
+            target_crs: "EPSG:4326",
+            window: Some(Bbox::new(-1.0, -2.0, 12.0, 12.5)),
+            ..params()
+        };
+        let raw = compile(&rule, &SOURCE, &same_crs);
+        assert_eq!(
+            raw.sql,
+            "SELECT \"countries\".rowid, ST_AsGeoJSON(\"countries\".\"geom\") AS geom,\n  \
+             CAST((color_ramp('viridis', pop / 1e7)\n) AS VARCHAR) AS p0\n\
+             FROM \"countries\", (SELECT CAST(? AS DOUBLE) AS scale_denominator, \
+             ST_MakeEnvelope(?, ?, ?, ?) AS view_bbox) AS __carto_params\n\
+             WHERE ST_Intersects(\"countries\".\"geom\", ST_MakeEnvelope(-1e0, -2e0, 1.2e1, 1.25e1)) \
+             AND (pop > 5\n)"
+        );
+        assert_eq!(raw.repair_sql, None);
+        let generalized = TableSource {
+            generalized: Some("countries__gen6"),
+            ..SOURCE
+        };
+        let q = compile(&rule, &generalized, &same_crs);
+        assert_eq!(
+            q.sql,
+            "SELECT \"countries\".rowid, ST_AsGeoJSON(__carto_gen.__carto_geom) AS geom,\n  \
+             CAST((color_ramp('viridis', pop / 1e7)\n) AS VARCHAR) AS p0\n\
+             FROM \"countries\" JOIN \"countries__gen6\" AS __carto_gen \
+             ON __carto_gen.__carto_fid = \"countries\".rowid, \
+             (SELECT CAST(? AS DOUBLE) AS scale_denominator, \
+             ST_MakeEnvelope(?, ?, ?, ?) AS view_bbox) AS __carto_params\n\
+             WHERE ST_Intersects(__carto_gen.__carto_geom, \
+             ST_MakeEnvelope(-1e0, -2e0, 1.2e1, 1.25e1)) AND (pop > 5\n)"
+        );
+        assert_eq!(q.params, raw.params);
+        assert_eq!(q.slots, raw.slots);
+        // Clipped and projected, the copy's geometry is what is clipped.
+        let projected = compile(&rule, &generalized, &params());
+        let clipped = try_clip_expr("__carto_gen.__carto_geom", "EPSG:4326", "EPSG:8857").unwrap();
+        assert!(
+            projected.sql.starts_with(&format!(
+                "SELECT \"countries\".rowid, ST_AsGeoJSON(ST_Transform({clipped}, \
+                 'EPSG:4326', 'EPSG:8857', true)) AS geom"
+            )),
+            "{}",
+            projected.sql
+        );
+        assert!(!projected.sql.contains("\"countries\".\"geom\""));
     }
 
     #[test]

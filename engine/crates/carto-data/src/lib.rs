@@ -5,6 +5,7 @@
 pub mod crs_catalog;
 pub mod db;
 mod domain;
+pub mod generalization;
 pub mod raster;
 pub mod style_query;
 pub mod table;
@@ -13,8 +14,8 @@ pub mod window;
 
 pub use crs_catalog::{CrsEntry, CrsKind};
 pub use db::{
-    ColumnInfo, Database, ImportSummary, STORAGE_VERSION, TableInfo, geographic_degrees_per_unit,
-    is_geographic,
+    ColumnInfo, Database, GEN_FID, GEN_GEOM, ImportSummary, STORAGE_VERSION, TableInfo,
+    geographic_degrees_per_unit, is_geographic,
 };
 pub use raster::{
     GeoTiffLayout, GeoTiffWriter, RasterInfo, TiffCompression, crs_esri_wkt, crs_wkt, raster_info,

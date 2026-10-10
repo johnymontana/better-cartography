@@ -633,8 +633,40 @@ counts what it left out: each feature once, however many of the layer's rules le
 and even when another rule draws it, as the canvas then lacks that rule's symbol for it.
 The first feature in view that alone holds more than the budget is drawn even so, by every
 rule that draws it, and the warning names it, so that no layer is blank at every zoom
-because of one feature until generalization (#11) simplifies it. Exports draw every
-feature.
+because of one feature; zoomed out, generalization (below) has simplified it long before
+it gets there, and zoomed in, the window leaves only the part near the view to draw.
+Exports draw every feature.
+
+### Generalization
+
+Zoomed out, a layer's lines and polygons are read from a copy of its geometry simplified
+for the scale (#11), so the world view of the 1:10 m countries draws about 78 000
+coordinates rather than 550 000, and `build_scene` takes about 30 ms rather than 170 ms
+(M3 Max, dev profile, `cargo bench --bench scene`), with no visible difference (DSSIM
+0.003 at 1600 × 1000). The tolerance is 0.3 pt on paper
+(`carto_data::generalization::TOLERANCE_PT`, under a pixel on a Retina canvas), which is
+`scale_denominator × 25.4 / 72 / 1000 × 0.3` metres on the ground, rounded down to a
+power of two: the bucket, `floor(log2(metres))`, from 1 (2 m, about 1 : 19 000) to 24
+(16 777 km). A small zoom keeps the same bucket; at larger scales than bucket 1 the
+table itself is read. The bucket's tolerance is converted to the layer's own units:
+degrees at the equator (or grads) for a geographic layer, the CRS's linear unit for a
+projected one; a layer whose unit GDAL does not know, and a layer of points, is never
+simplified.
+
+Each bucket is a table of its own beside the layer's, `<table>__gen<bucket>`, made by
+the first render that needs it (`Database::generalized_source`): the table's `rowid` as
+`__carto_fid` and `ST_SimplifyPreserveTopology` of its geometry as `__carto_geom`, with
+an R-tree index; nothing else is copied. The style query joins it to the table by
+feature id and reads, windows, clips and projects its geometry, while feature ids,
+filters and every style expression (`geom` included) still see the table, so labels,
+the picture cache and feature ids are as before. Render threads make a copy once, under
+a process-wide lock, and remember which exist. The copies live in `data.duckdb` and are
+saved with the package; they are disposable (dropping one costs one rebuild), and an
+import drops the copies of the table it replaces. A table changed by hand with SQL keeps
+its old copies until they are dropped (`DROP TABLE "<table>__gen<n>"`). `"generalize":
+false` in a layer's style (`carto style set --json`, the style inspector's *Simplify
+when zoomed out*) draws its geometry as stored at every scale. Exports take the same path:
+an SVG of the world carries the simplified coordinates.
 
 The Metal backend draws with 4× MSAA, so Ganesh tessellates large paths on the GPU,
 from Skia pictures (`carto_render::picture`): each scene, and each layer the render thread

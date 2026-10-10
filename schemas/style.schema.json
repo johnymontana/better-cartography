@@ -17,6 +17,11 @@
     "obstacle": {
       "description": "The layer's symbols block other layers' labels: `true` keeps labels\noff its fills and strokes (out of a lake, not only off its shore),\n`\"outline\"` off its strokes only (lines and polygon outlines).\nMarkers block labels whatever this says.",
       "$ref": "#/$defs/LabelObstacle"
+    },
+    "generalize": {
+      "description": "Scale-dependent generalization (#11): at small scales the layer's\nlines and polygons are drawn simplified, by less than a third of a\npoint, from a copy of its geometry kept for the scale. `false` always\ndraws the geometry as stored. Written only when `false`.",
+      "type": "boolean",
+      "default": true
     }
   },
   "required": [

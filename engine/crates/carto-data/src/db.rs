@@ -1,12 +1,14 @@
 use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 
 use carto_core::Bbox;
 use duckdb::Connection;
 
 use crate::domain::ProjectionDomain;
+use crate::generalization;
 use crate::style_query::{
     ClipRepair, CompiledQuery, Property, RenderParams, SlotValue, StyledRow, TableSource, compile,
     helper_macros_sql, macro_name, probe_rule,
@@ -52,6 +54,41 @@ fn config() -> Result<duckdb::Config, DataError> {
 
 /// Databases opened so far in this process, for [`Database::id`].
 static DATABASES_OPENED: AtomicU64 = AtomicU64::new(0);
+
+/// The feature id column of a [generalized copy](Database::generalized_source):
+/// the `rowid` of the table it copies. Its name, and [`GEN_GEOM`]'s, start
+/// with `__carto_` so that a style expression's bare `geom` (or any other
+/// column of the layer's) still names the layer's own column.
+pub const GEN_FID: &str = "__carto_fid";
+
+/// The geometry column of a [generalized copy](Database::generalized_source).
+pub const GEN_GEOM: &str = "__carto_geom";
+
+/// What this process knows of the generalized copies of its databases'
+/// tables (#11), by [database id](Database::id). Its lock is the one
+/// [`Database::generalized_source`] makes a copy under.
+#[derive(Default)]
+struct GeneralizedState {
+    /// Copies known to exist, by database id and name.
+    tables: HashSet<(u64, String)>,
+    /// Whether a table holds points (and is not generalized), by database
+    /// id and table.
+    points: HashMap<(u64, String), bool>,
+}
+
+impl GeneralizedState {
+    /// Forget what is known of `table` of database `id` and of its copies.
+    fn forget(&mut self, id: u64, table: &str) {
+        self.tables
+            .retain(|(db, name)| *db != id || !generalization::is_derived_from(name, table));
+        self.points.remove(&(id, table.to_string()));
+    }
+}
+
+fn generalized_state() -> std::sync::MutexGuard<'static, GeneralizedState> {
+    static STATE: LazyLock<Mutex<GeneralizedState>> = LazyLock::new(Mutex::default);
+    STATE.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableInfo {
@@ -152,6 +189,8 @@ impl Database {
         Ok(result?)
     }
 
+    /// The project's tables, without the [generalized
+    /// copies](Self::generalized_source) the engine keeps beside them.
     pub fn list_tables(&self) -> Result<Vec<TableInfo>, DataError> {
         self.run(|conn| {
             let mut stmt = conn.prepare(
@@ -164,7 +203,14 @@ impl Database {
                     estimated_rows: r.get(1)?,
                 })
             })?;
-            rows.collect()
+            rows.collect::<duckdb::Result<Vec<_>>>()
+        })
+        .map(|tables| {
+            // Generalized copies (#11) are the engine's, not the project's.
+            tables
+                .into_iter()
+                .filter(|t| !generalization::is_derived(&t.name))
+                .collect()
         })
     }
 
@@ -225,6 +271,9 @@ impl Database {
     /// makes up for a format without one is
     /// [dropped](Self::drop_row_number_fid) when it only numbers the rows.
     /// The engine's feature id is the `rowid` either way.
+    ///
+    /// The table's [generalized copies](Self::generalized_source) are
+    /// dropped first, so a re-import never draws the old geometry.
     pub fn import_vector(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
         let t = quote_ident(table);
         let p = quote_literal(&path.to_string_lossy());
@@ -234,9 +283,16 @@ impl Database {
             e.eq_ignore_ascii_case("parquet") || e.eq_ignore_ascii_case("geoparquet")
         });
         let reader = if parquet { "read_parquet" } else { "ST_Read" };
-        self.execute_batch(&format!(
-            "CREATE OR REPLACE TABLE {t} AS SELECT * FROM {reader}({p});"
-        ))?;
+        {
+            // Held until the table is replaced, so that no render thread
+            // makes a copy of the old table meanwhile.
+            let mut known = generalized_state();
+            known.forget(self.id, table);
+            self.drop_generalized(table)?;
+            self.execute_batch(&format!(
+                "CREATE OR REPLACE TABLE {t} AS SELECT * FROM {reader}({p});"
+            ))?;
+        }
         if !parquet {
             self.drop_row_number_fid(table)?;
         }
@@ -265,6 +321,140 @@ impl Database {
             extent,
             geometry_type,
         })
+    }
+
+    /// Drop every [generalized copy](Self::generalized_source) of `table`.
+    fn drop_generalized(&self, table: &str) -> Result<(), DataError> {
+        let derived: Vec<String> = self.run(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT table_name FROM duckdb_tables() \
+                 WHERE NOT internal AND database_name = current_database() \
+                 AND starts_with(table_name, ?)",
+            )?;
+            let rows = stmt.query_map([table], |r| r.get::<_, String>(0))?;
+            rows.collect()
+        })?;
+        for name in derived
+            .iter()
+            .filter(|n| generalization::is_derived_from(n, table))
+        {
+            self.execute_batch(&format!("DROP TABLE IF EXISTS {};", quote_ident(name)))?;
+        }
+        Ok(())
+    }
+
+    /// Whether the database has a table called `name`.
+    fn has_table(&self, name: &str) -> Result<bool, DataError> {
+        self.run(|conn| {
+            conn.query_row(
+                "SELECT count(*) > 0 FROM duckdb_tables() \
+                 WHERE database_name = current_database() AND table_name = ?",
+                [name],
+                |r| r.get(0),
+            )
+        })
+    }
+
+    /// The table to read `table`'s geometry from for a map at
+    /// 1 : `scale_denominator` (#11): its [generalized
+    /// copy](Self::generalized_source) for the scale's
+    /// [bucket](generalization::bucket), made if need be, or `None` to read
+    /// the table itself. That is when the scale is large (zoomed in), when
+    /// the unit of `source_crs`, the CRS of the geometry column, is unknown
+    /// ([`bucket_tolerance`](generalization::bucket_tolerance)), and for a
+    /// table of points (its first feature's type, as
+    /// [`geometry_type`](Self::geometry_type) reads it), which simplifying
+    /// would leave as they are. What it learns of a table is kept for the
+    /// process until the table is imported again, so once the copy is made
+    /// a render asks the database nothing more.
+    pub fn generalized_for_scale(
+        &self,
+        table: &str,
+        geometry_column: &str,
+        source_crs: &str,
+        scale_denominator: f64,
+    ) -> Result<Option<String>, DataError> {
+        let Some(bucket) = generalization::bucket(scale_denominator) else {
+            return Ok(None);
+        };
+        let Some(tolerance) = generalization::bucket_tolerance(bucket, source_crs) else {
+            return Ok(None);
+        };
+        let key = (self.id, table.to_string());
+        let known = generalized_state().points.get(&key).copied();
+        let points = match known {
+            Some(points) => points,
+            None => {
+                let kind = self.geometry_type(table, geometry_column)?;
+                let points = matches!(kind.as_deref(), Some("POINT" | "MULTIPOINT"));
+                generalized_state().points.insert(key, points);
+                points
+            }
+        };
+        if points {
+            return Ok(None);
+        }
+        self.generalized_source(table, geometry_column, bucket, tolerance)
+            .map(Some)
+    }
+
+    /// The name of `table`'s copy generalized at `bucket`,
+    /// `<table>__gen<bucket>` ([`derived_table_name`](generalization::derived_table_name)),
+    /// made if it does not exist yet: the table's `rowid` as [`GEN_FID`]
+    /// and its geometry simplified to `tolerance` (in the units of the
+    /// geometry column's CRS, [`bucket_tolerance`](generalization::bucket_tolerance))
+    /// by `ST_SimplifyPreserveTopology`, which never collapses a feature to
+    /// nothing, as [`GEN_GEOM`], with an R-tree index on it. Only those two
+    /// columns are kept, so a wide table is not copied per bucket; a render
+    /// joins the copy to the table by feature id
+    /// ([`TableSource::generalized`]).
+    ///
+    /// Render threads, each with a connection of its own, may want the same
+    /// copy at once: a lock held across the process makes it once, and
+    /// copies known to exist are remembered, so asking again runs nothing.
+    /// The copies live in the project database and are saved with it. They
+    /// are disposable: deleting one costs one rebuild.
+    /// [`import_vector`](Self::import_vector) drops a table's copies when
+    /// it replaces the table.
+    pub fn generalized_source(
+        &self,
+        table: &str,
+        geometry_column: &str,
+        bucket: u8,
+        tolerance: f64,
+    ) -> Result<String, DataError> {
+        let name = generalization::derived_table_name(table, bucket);
+        let key = (self.id, name.clone());
+        let mut known = generalized_state();
+        if known.tables.contains(&key) {
+            return Ok(name);
+        }
+        if !self.has_table(&name)? {
+            let (t, g, n) = (
+                quote_ident(table),
+                quote_ident(geometry_column),
+                quote_ident(&name),
+            );
+            let idx = quote_ident(&format!("{name}_rtree"));
+            let create = format!(
+                "BEGIN TRANSACTION;\n\
+                 CREATE TABLE {n} AS SELECT rowid AS {GEN_FID}, \
+                 ST_SimplifyPreserveTopology({g}, CAST({tolerance:e} AS DOUBLE)) AS {GEN_GEOM} \
+                 FROM {t};\n\
+                 CREATE INDEX {idx} ON {n} USING RTREE ({GEN_GEOM});\n\
+                 COMMIT;"
+            );
+            if let Err(e) = self.execute_batch(&create) {
+                // Leave no transaction open behind the failure.
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                self.recover();
+                if !self.has_table(&name).unwrap_or(false) {
+                    return Err(e);
+                }
+            }
+        }
+        known.tables.insert(key);
+        Ok(name)
     }
 
     /// Drop the `OGC_FID` column `ST_Read` adds for a format with no feature
@@ -1359,7 +1549,7 @@ fn parse_geometry_crs(data_type: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::style_query::{RenderParams, TableSource, compile};
+    use crate::style_query::{GEN_ALIAS, RenderParams, TableSource, compile};
     use carto_core::{
         Color, Expr, FillSymbol, Rule, StrokeSymbol, Symbol, SymbolLayer, VectorStyle,
     };
@@ -1488,6 +1678,7 @@ mod tests {
         table: "squares",
         geometry_column: "geom",
         crs: "EPSG:4326",
+        generalized: None,
     };
 
     /// Web Mercator coordinates of a longitude and latitude.
@@ -1810,6 +2001,7 @@ mod tests {
             table: "merc",
             geometry_column: "geom",
             crs: "EPSG:3857",
+            generalized: None,
         };
         let (names, bbox) = view_bbox_in(&db, &merc, &view_of("EPSG:4326", near_a));
         assert_eq!(names, ["A"]);
@@ -1886,6 +2078,7 @@ mod tests {
                 table: "polar",
                 geometry_column: "geom",
                 crs,
+                generalized: None,
             };
             let (names, bbox) = view_bbox_in(&db, &source, &params(None));
             assert_eq!(names, ["P", "Q", "R"], "{crs}");
@@ -3138,6 +3331,7 @@ mod tests {
                 table,
                 geometry_column: "geom",
                 crs: PARIS_DEGREES,
+                generalized: None,
             };
             let params = |window| RenderParams {
                 target_crs: target,
@@ -3443,6 +3637,7 @@ mod tests {
                     table,
                     geometry_column: "geom",
                     crs,
+                    generalized: None,
                 };
                 let params = |window| RenderParams {
                     target_crs: target,
@@ -3539,6 +3734,7 @@ mod tests {
                 table,
                 geometry_column: "geom",
                 crs,
+                generalized: None,
             };
             let params = |window| RenderParams {
                 target_crs: target,
@@ -3961,6 +4157,7 @@ mod tests {
             table: "points",
             geometry_column: "geom",
             crs: "EPSG:4326",
+            generalized: None,
         };
         let rule = VectorStyle::default_point().rules[0].clone();
         let everything = Bbox::new(-1.0, -1.0, 101.0, 51.0);
@@ -3994,5 +4191,357 @@ mod tests {
             tree_order,
             "DuckDB now returns R-tree scans in table order; the sort in query_styled is moot"
         );
+    }
+
+    /// A wiggly ring of `n` vertices around (`cx`, `cy`), radius about
+    /// `r` degrees, as one GeoJSON polygon feature.
+    fn wiggly_ring(name: &str, cx: f64, cy: f64, r: f64, n: usize) -> String {
+        let mut coords: Vec<String> = (0..n)
+            .map(|i| {
+                let a = i as f64 / n as f64 * std::f64::consts::TAU;
+                let radius = r * (1.0 + 0.002 * (40.0 * a).sin());
+                format!("[{},{}]", cx + radius * a.cos(), cy + radius * a.sin())
+            })
+            .collect();
+        coords.push(coords[0].clone());
+        format!(
+            r#"{{"type":"Feature","properties":{{"name":"{name}","pop":{n}}},"geometry":{{"type":"Polygon","coordinates":[[{}]]}}}}"#,
+            coords.join(",")
+        )
+    }
+
+    /// Two 10 000-vertex rings and a square, imported as `rings`.
+    fn rings() -> Option<(Database, tempfile::TempDir)> {
+        let db = spatial_available()?;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("rings.geojson");
+        let features = [
+            wiggly_ring("north", 0.0, 40.0, 10.0, 10_000),
+            wiggly_ring("south", 60.0, -20.0, 5.0, 10_000),
+            r#"{"type":"Feature","properties":{"name":"square","pop":4},"geometry":{"type":"Polygon","coordinates":[[[100,0],[101,0],[101,1],[100,1],[100,0]]]}}"#.to_string(),
+        ];
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"type":"FeatureCollection","features":[{}]}}"#,
+                features.join(",")
+            ),
+        )
+        .unwrap();
+        db.import_vector(&path, "rings").unwrap();
+        Some((db, tmp))
+    }
+
+    fn table_names(db: &Database) -> Vec<String> {
+        db.query_json(
+            "SELECT table_name FROM duckdb_tables() \
+             WHERE database_name = current_database() ORDER BY table_name",
+        )
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let v: serde_json::Value = serde_json::from_str(row).unwrap();
+            v["table_name"].as_str().unwrap().to_string()
+        })
+        .collect()
+    }
+
+    /// Distance from `p` to the segment `a`–`b`.
+    fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 == 0.0 {
+            0.0
+        } else {
+            (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+        };
+        let (x, y) = (a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
+        (x * x + y * y).sqrt()
+    }
+
+    /// A generalized copy is made once, holds the table's `rowid`s, and
+    /// keeps every ring within its tolerance with far fewer vertices.
+    #[test]
+    fn generalized_copies_are_made_once_and_stay_within_the_tolerance() {
+        let Some((db, _tmp)) = rings() else {
+            return;
+        };
+        // 1 : 15 M: 1587 m, bucket 10 (1024 m), about 0.0092°.
+        let bucket = generalization::bucket(1.5e7).unwrap();
+        assert_eq!(bucket, 10);
+        let tolerance = generalization::bucket_tolerance(bucket, "EPSG:4326").unwrap();
+        let (name, first) = db
+            .statements_run_by(|| db.generalized_source("rings", "geom", bucket, tolerance))
+            .unwrap();
+        let name = name.unwrap();
+        assert_eq!(name, "rings__gen10");
+        let creates = |statements: &[String]| {
+            statements
+                .iter()
+                .filter(|s| s.contains("CREATE TABLE \"rings__gen10\""))
+                .count()
+        };
+        assert_eq!(creates(&first), 1, "{first:#?}");
+        assert!(
+            first.iter().any(|s| s.contains("USING RTREE")),
+            "{first:#?}"
+        );
+        // Asked again, on this connection or another: nothing runs.
+        let clone = db.try_clone().unwrap();
+        for db in [&db, &clone] {
+            let (again, statements) = db
+                .statements_run_by(|| db.generalized_source("rings", "geom", bucket, tolerance))
+                .unwrap();
+            assert_eq!(again.unwrap(), name);
+            assert_eq!(creates(&statements), 0, "{statements:#?}");
+        }
+        assert!(table_names(&db).contains(&name));
+        // The copy is the engine's: not one of the project's tables.
+        let listed: Vec<String> = db
+            .list_tables()
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(listed, ["rings"]);
+
+        // Every row, with the table's rowid.
+        let ids = |sql: &str| -> Vec<i64> {
+            let mut stmt = db.conn().prepare(sql).unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<duckdb::Result<_>>()
+                .unwrap()
+        };
+        assert_eq!(
+            ids("SELECT __carto_fid FROM rings__gen10 ORDER BY 1"),
+            ids("SELECT rowid FROM rings ORDER BY 1")
+        );
+        let pairs = |sql: &str| -> Vec<(i64, String, String)> {
+            let mut stmt = db.conn().prepare(sql).unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<duckdb::Result<_>>()
+                .unwrap()
+        };
+        let rows = pairs(
+            "SELECT r.rowid, ST_AsGeoJSON(r.geom), ST_AsGeoJSON(g.__carto_geom) \
+             FROM rings r JOIN rings__gen10 g ON g.__carto_fid = r.rowid ORDER BY r.rowid",
+        );
+        assert_eq!(rows.len(), 3);
+        for (id, original, simplified) in rows {
+            let original = &polygon_coordinates(&original)[0];
+            let simplified = &polygon_coordinates(&simplified)[0];
+            if original.len() <= 5 {
+                // The square has nothing to simplify.
+                assert_eq!(simplified, original, "feature {id}");
+                continue;
+            }
+            assert!(
+                simplified.len() * 5 <= original.len(),
+                "feature {id}: {} of {} vertices left",
+                simplified.len(),
+                original.len()
+            );
+            // Every simplified vertex is one of the ring's…
+            for p in simplified {
+                assert!(
+                    original.contains(p),
+                    "feature {id}: {p:?} is not on the ring"
+                );
+            }
+            // …and every vertex of the ring is within the tolerance of the
+            // simplified ring.
+            let worst = original
+                .iter()
+                .map(|&p| {
+                    simplified
+                        .windows(2)
+                        .map(|s| segment_distance(p, s[0], s[1]))
+                        .fold(f64::INFINITY, f64::min)
+                })
+                .fold(0.0, f64::max);
+            assert!(
+                worst <= tolerance * (1.0 + 1e-9),
+                "feature {id}: {worst} > {tolerance}"
+            );
+            assert!(worst > tolerance / 10.0, "feature {id}: hardly simplified");
+        }
+    }
+
+    /// Re-importing a table drops its generalized copies, so the next render
+    /// makes them again from the new data, and leaves other tables' alone.
+    #[test]
+    fn reimports_drop_the_generalized_copies() {
+        let Some((db, tmp)) = rings() else {
+            return;
+        };
+        let path = tmp.path().join("squares.geojson");
+        std::fs::write(&path, GEOJSON).unwrap();
+        db.import_vector(&path, "rings_x").unwrap();
+        for scale in [1.5e7, 1.5e8] {
+            for table in ["rings", "rings_x"] {
+                db.generalized_for_scale(table, "geom", "EPSG:4326", scale)
+                    .unwrap()
+                    .unwrap();
+            }
+        }
+        assert_eq!(
+            table_names(&db),
+            [
+                "rings",
+                "rings__gen10",
+                "rings__gen13",
+                "rings_x",
+                "rings_x__gen10",
+                "rings_x__gen13"
+            ]
+        );
+        db.import_vector(&path, "rings").unwrap();
+        assert_eq!(
+            table_names(&db),
+            ["rings", "rings_x", "rings_x__gen10", "rings_x__gen13"]
+        );
+        // Made again, from the squares now in `rings`.
+        let name = db
+            .generalized_for_scale("rings", "geom", "EPSG:4326", 1.5e7)
+            .unwrap()
+            .unwrap();
+        assert_eq!(db.row_count(&name).unwrap(), 2);
+    }
+
+    /// No copy where it would not help: zoomed in, for points, or when the
+    /// layer's unit is unknown.
+    #[test]
+    fn generalization_is_skipped_where_it_cannot_help() {
+        let Some((db, _tmp)) = rings() else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("points.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[
+              {"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,2]}}]}"#,
+        )
+        .unwrap();
+        db.import_vector(&path, "points").unwrap();
+        let generalized = |table: &str, crs: &str, scale: f64| {
+            db.generalized_for_scale(table, "geom", crs, scale).unwrap()
+        };
+        assert_eq!(generalized("rings", "EPSG:4326", 1e4), None);
+        assert_eq!(generalized("points", "EPSG:4326", 1.5e8), None);
+        assert_eq!(generalized("rings", "not a CRS", 1.5e8), None);
+        assert_eq!(table_names(&db), ["points", "rings"]);
+        assert_eq!(
+            generalized("rings", "EPSG:4326", 1.5e8).as_deref(),
+            Some("rings__gen13")
+        );
+    }
+
+    /// With a generalized copy the query reads the copy's geometry, through
+    /// its own R-tree index, while feature ids, filters and expressions,
+    /// a bare `geom` included, are the table's.
+    #[test]
+    fn generalized_queries_read_the_copy_through_its_rtree_index() {
+        let Some((db, _tmp)) = rings() else {
+            return;
+        };
+        let generalized = db
+            .generalized_for_scale("rings", "geom", "EPSG:4326", 1.5e7)
+            .unwrap()
+            .unwrap();
+        let raw = TableSource {
+            table: "rings",
+            geometry_column: "geom",
+            crs: "EPSG:4326",
+            generalized: None,
+        };
+        let simplified = TableSource {
+            generalized: Some(&generalized),
+            ..raw
+        };
+        let rule = fill_rule(
+            sql("CASE WHEN ST_NPoints(geom) > 100 THEN '#ff0000' ELSE '#0000ff' END"),
+            sql("pop / 1000"),
+            Some("ST_GeometryType(geom) = 'POLYGON' AND name <> 'south'"),
+        );
+        for target in ["EPSG:4326", "EPSG:8857"] {
+            for window in [None, Some(Bbox::new(-20.0, 20.0, 20.0, 60.0))] {
+                let params = RenderParams {
+                    target_crs: target,
+                    scale_denominator: 1.5e7,
+                    view_bbox: Bbox::new(-180.0, -90.0, 180.0, 90.0),
+                    window,
+                };
+                let read = |source: &TableSource| {
+                    let query = compile(&rule, source, &params);
+                    let rows = db.query_styled(&query).unwrap();
+                    (query, rows)
+                };
+                let (raw_query, raw_rows) = read(&raw);
+                let (query, rows) = read(&simplified);
+                assert!(!raw_query.sql.contains(GEN_ALIAS));
+                assert!(
+                    query
+                        .sql
+                        .contains("FROM \"rings\" JOIN \"rings__gen10\" AS __carto_gen ON"),
+                    "{}",
+                    query.sql
+                );
+                let ids =
+                    |rows: &[StyledRow]| rows.iter().map(|r| r.feature_id).collect::<Vec<_>>();
+                let expected: &[i64] = if window.is_some() { &[0] } else { &[0, 2] };
+                assert_eq!(ids(&raw_rows), expected, "{target} {window:?}");
+                assert_eq!(ids(&rows), expected, "{target} {window:?}");
+                // The same values: expressions see the table's geometry.
+                for (a, b) in raw_rows.iter().zip(&rows) {
+                    assert_eq!(a.values, b.values, "{target} {window:?}");
+                }
+                // Fewer coordinates for the ring.
+                let size = |rows: &[StyledRow]| rows[0].geojson.len();
+                assert!(size(&rows) * 4 < size(&raw_rows), "{target} {window:?}");
+                if window.is_some() {
+                    let mut stmt = db
+                        .conn()
+                        .prepare(&format!("EXPLAIN {}", query.sql))
+                        .unwrap();
+                    let plan: Vec<String> = stmt
+                        .query_map(duckdb::params_from_iter(&query.params), |r| {
+                            r.get::<_, String>(1)
+                        })
+                        .unwrap()
+                        .collect::<duckdb::Result<_>>()
+                        .unwrap();
+                    let plan = plan.join("\n");
+                    assert!(
+                        plan.contains("RTREE_INDEX_SCAN") && plan.contains("rings__gen10"),
+                        "{target}: {plan}"
+                    );
+                }
+            }
+        }
+        // Repairs read the copy too.
+        let params = RenderParams {
+            target_crs: "EPSG:8857",
+            scale_denominator: 1.5e7,
+            view_bbox: Bbox::new(-180.0, -90.0, 180.0, 90.0),
+            window: None,
+        };
+        let repair = compile(&rule, &simplified, &params).repair_sql.unwrap();
+        assert!(
+            repair.starts_with("SELECT __carto_gen.__carto_fid, ST_AsGeoJSON(")
+                && repair.contains("FROM \"rings__gen10\" AS __carto_gen")
+                && repair.ends_with("WHERE __carto_gen.__carto_fid IN "),
+            "{repair}"
+        );
+        let sql = format!("{repair}(0, 2)");
+        let mut stmt = db.conn().prepare(&sql).unwrap();
+        let repaired: Vec<i64> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<duckdb::Result<_>>()
+            .unwrap();
+        assert_eq!(repaired, [0, 2]);
     }
 }

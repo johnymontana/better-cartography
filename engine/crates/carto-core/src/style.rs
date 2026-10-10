@@ -145,7 +145,7 @@ impl schemars::JsonSchema for Color {
 /// Symbology for a vector layer: an ordered list of rules. Every rule whose
 /// filter and scale range match a feature draws it with the rule's symbol;
 /// later rules draw on top of earlier ones.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct VectorStyle {
     pub rules: Vec<Rule>,
     /// Symbol levels: draw the layer one symbol-layer index at a time
@@ -162,6 +162,32 @@ pub struct VectorStyle {
     /// Markers block labels whatever this says.
     #[serde(default, skip_serializing_if = "LabelObstacle::is_off")]
     pub obstacle: LabelObstacle,
+    /// Scale-dependent generalization (#11): at small scales the layer's
+    /// lines and polygons are drawn simplified, by less than a third of a
+    /// point, from a copy of its geometry kept for the scale. `false` always
+    /// draws the geometry as stored. Written only when `false`.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    #[schemars(extend("default" = true))]
+    pub generalize: bool,
+}
+
+impl Default for VectorStyle {
+    fn default() -> Self {
+        VectorStyle {
+            rules: Vec::new(),
+            symbol_levels: false,
+            obstacle: LabelObstacle::Off,
+            generalize: true,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 /// Which of a layer's symbols keep other layers' labels off them: the
@@ -1409,6 +1435,26 @@ mod tests {
             };
             assert_eq!(value["obstacle"], expected);
         }
+    }
+
+    /// Generalization is on unless a style says `"generalize": false`, which
+    /// is the only way it is written.
+    #[test]
+    fn generalization_is_on_by_default_and_written_only_when_off() {
+        assert!(VectorStyle::default().generalize);
+        assert!(VectorStyle::default_polygon().generalize);
+        let style = VectorStyle::from_json(r#"{"rules": []}"#).unwrap();
+        assert!(style.generalize);
+        let json = VectorStyle::default_line().to_json().unwrap();
+        assert!(!json.contains("generalize"), "{json}");
+        let off = VectorStyle {
+            generalize: false,
+            ..VectorStyle::default_line()
+        };
+        let json = off.to_json().unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["generalize"], false);
+        assert_eq!(VectorStyle::from_json(&json).unwrap(), off);
     }
 
     #[test]

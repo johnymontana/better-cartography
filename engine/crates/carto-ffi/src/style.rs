@@ -126,6 +126,9 @@ pub struct StyleRules {
     /// under all fills).
     pub symbol_levels: bool,
     pub obstacle: ObstacleMode,
+    /// Draw lines and polygons simplified for the scale when zoomed out
+    /// (sub-pixel; on by default). Off draws the geometry as stored.
+    pub generalize: bool,
 }
 
 /// One rule: the features its filter and scale range select, drawn with a
@@ -304,11 +307,13 @@ impl From<VectorStyle> for StyleRules {
             rules,
             symbol_levels,
             obstacle,
+            generalize,
         } = s;
         StyleRules {
             rules: rules.into_iter().map(Into::into).collect(),
             symbol_levels,
             obstacle: obstacle.into(),
+            generalize,
         }
     }
 }
@@ -319,11 +324,13 @@ impl From<StyleRules> for VectorStyle {
             rules,
             symbol_levels,
             obstacle,
+            generalize,
         } = s;
         VectorStyle {
             rules: rules.into_iter().map(Into::into).collect(),
             symbol_levels,
             obstacle: obstacle.into(),
+            generalize,
         }
     }
 }
@@ -819,6 +826,11 @@ mod tests {
             ..VectorStyle::default_polygon()
         };
         styles.push(("full obstacle", full));
+        let raw = VectorStyle {
+            generalize: false,
+            ..VectorStyle::default_line()
+        };
+        styles.push(("not generalized", raw));
         for (name, json) in [
             ("places label", PLACES_LABEL),
             ("ramp", RAMP_STYLE),

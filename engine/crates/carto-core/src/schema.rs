@@ -235,6 +235,7 @@ mod tests {
             ],
             symbol_levels: true,
             obstacle: LabelObstacle::Outline,
+            generalize: false,
         }
     }
 
