@@ -22,6 +22,13 @@ pub trait Command: std::fmt::Debug + Send {
     fn label(&self) -> String;
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError>;
     fn revert(&mut self, project: &mut Project) -> Result<(), CommandError>;
+    /// Whether the command changes the project database (a table's columns
+    /// or values) rather than only the [`Project`]: a renderer that caches
+    /// what it read must read again after it runs, is undone or is redone
+    /// ([`History::last_touched_data`]).
+    fn touches_data(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug)]
@@ -35,6 +42,8 @@ pub struct History {
     undo: Vec<Transaction>,
     redo: Vec<Transaction>,
     open: Option<Transaction>,
+    /// See [`last_touched_data`](Self::last_touched_data).
+    touched_data: bool,
 }
 
 impl History {
@@ -66,7 +75,9 @@ impl History {
     /// transaction that failed part way leaves neither the project nor the
     /// undo stack changed.
     pub fn abort(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        self.touched_data = false;
         if let Some(mut t) = self.open.take() {
+            self.touched_data = touches_data(&t);
             for cmd in t.commands.iter_mut().rev() {
                 cmd.revert(project)?;
             }
@@ -118,6 +129,7 @@ impl History {
         project: &mut Project,
         mut cmd: Box<dyn Command>,
     ) -> Result<(), CommandError> {
+        self.touched_data = cmd.touches_data();
         cmd.apply(project)?;
         match &mut self.open {
             Some(t) => t.commands.push(cmd),
@@ -134,9 +146,11 @@ impl History {
 
     /// Revert the most recent transaction. Returns its label.
     pub fn undo(&mut self, project: &mut Project) -> Result<Option<String>, CommandError> {
+        self.touched_data = false;
         let Some(mut t) = self.undo.pop() else {
             return Ok(None);
         };
+        self.touched_data = touches_data(&t);
         for cmd in t.commands.iter_mut().rev() {
             cmd.revert(project)?;
         }
@@ -146,9 +160,11 @@ impl History {
     }
 
     pub fn redo(&mut self, project: &mut Project) -> Result<Option<String>, CommandError> {
+        self.touched_data = false;
         let Some(mut t) = self.redo.pop() else {
             return Ok(None);
         };
+        self.touched_data = touches_data(&t);
         for cmd in t.commands.iter_mut() {
             cmd.apply(project)?;
         }
@@ -172,6 +188,20 @@ impl History {
     pub fn redo_label(&self) -> Option<&str> {
         self.redo.last().map(|t| t.label.as_str())
     }
+
+    /// Whether the last [`execute`](Self::execute), [`undo`](Self::undo),
+    /// [`redo`](Self::redo) or [`abort`](Self::abort) ran a command that
+    /// [touches data](Command::touches_data), whether or not it succeeded:
+    /// the caller then drops what it cached from the database. `false`
+    /// before any of them, and after one that found nothing to do.
+    pub fn last_touched_data(&self) -> bool {
+        self.touched_data
+    }
+}
+
+/// Whether any command of `t` touches data.
+fn touches_data(t: &Transaction) -> bool {
+    t.commands.iter().any(|c| c.touches_data())
 }
 
 /// Insert a top-level layer at `index` (or append).
@@ -1006,6 +1036,88 @@ mod tests {
         h.redo(&mut p).unwrap();
         assert_eq!(p.layers[0].id, id);
         assert!(!h.can_redo());
+    }
+
+    /// A command that stands for one changing the database.
+    #[derive(Debug)]
+    struct DataChange;
+
+    impl Command for DataChange {
+        fn label(&self) -> String {
+            "Change data".into()
+        }
+        fn apply(&mut self, _: &mut Project) -> Result<(), CommandError> {
+            Ok(())
+        }
+        fn revert(&mut self, _: &mut Project) -> Result<(), CommandError> {
+            Ok(())
+        }
+        fn touches_data(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn history_reports_whether_data_was_touched() {
+        let mut p = Project::new("t");
+        let mut h = History::new();
+        assert!(!h.last_touched_data());
+        let add = |h: &mut History, p: &mut Project| {
+            h.execute(
+                p,
+                Box::new(AddLayer {
+                    layer: layer("A"),
+                    index: None,
+                }),
+            )
+            .unwrap();
+        };
+        add(&mut h, &mut p);
+        assert!(!h.last_touched_data());
+        h.execute(&mut p, Box::new(DataChange)).unwrap();
+        assert!(h.last_touched_data());
+        h.undo(&mut p).unwrap();
+        assert!(h.last_touched_data());
+        h.redo(&mut p).unwrap();
+        assert!(h.last_touched_data());
+        add(&mut h, &mut p);
+        assert!(!h.last_touched_data());
+        h.undo(&mut p).unwrap();
+        assert!(!h.last_touched_data());
+        h.redo(&mut p).unwrap();
+        assert!(!h.last_touched_data());
+        // Nothing to redo: nothing touched.
+        h.undo(&mut p).unwrap();
+        h.undo(&mut p).unwrap();
+        assert!(h.last_touched_data());
+        assert_eq!(h.redo(&mut p).unwrap().as_deref(), Some("Change data"));
+        h.redo(&mut p).unwrap();
+        assert!(h.redo(&mut p).unwrap().is_none());
+        assert!(!h.last_touched_data());
+
+        // A transaction touches data when any of its commands does.
+        h.transaction(&mut p, "Both", |h, p| {
+            h.execute(p, Box::new(DataChange))?;
+            h.execute(
+                p,
+                Box::new(AddLayer {
+                    layer: layer("B"),
+                    index: None,
+                }),
+            )
+        })
+        .unwrap();
+        h.undo(&mut p).unwrap();
+        assert!(h.last_touched_data());
+        h.redo(&mut p).unwrap();
+        assert!(h.last_touched_data());
+        // And a failed one, whose data commands were reverted.
+        let failed = h.transaction(&mut p, "Fails", |h, p| {
+            h.execute(p, Box::new(DataChange))?;
+            Err::<(), _>(CommandError::Other("no".into()))
+        });
+        assert!(failed.is_err());
+        assert!(h.last_touched_data());
     }
 
     #[test]

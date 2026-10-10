@@ -803,6 +803,123 @@ impl Database {
         self.run(|conn| prepare_style(conn, &query).map(drop))
     }
 
+    /// Check an expression for a new or recomputed column of `table`, the
+    /// field calculator's, without running it, and return the DuckDB type
+    /// of its value: `DOUBLE` for `POP_EST / ST_Area(geom)` (and `INTEGER`
+    /// for a bare `NULL`, as DuckDB types it). With `cast_to`, the value is
+    /// cast to that type, which is checked as well, and the type returned is
+    /// that one as DuckDB writes it (`DECIMAL(10,2)`). `cast_to` is pasted
+    /// into SQL as it is: a type DuckDB named ([`describe`](Self::describe)),
+    /// or one [`check_type_name`] has passed.
+    ///
+    /// The expression is user input pasted into SQL, so it is checked as
+    /// style SQL is ([`one_select`]): `SELECT (<expr>\n) AS c FROM <table>`
+    /// must be exactly one `SELECT`, so that `1); DROP TABLE t; SELECT (1`
+    /// is `Multiple statements provided` and nothing of it runs; the line
+    /// break keeps a trailing `--` comment from swallowing the parenthesis.
+    /// The statement is then bound (`DESCRIBE`, which plans the query and
+    /// runs none of it), which reports unknown columns, functions and
+    /// types, and must give one value (`1), (2` gives two). A refusal is a
+    /// [`DataError::Db`] worded as DuckDB words its errors. Errors only
+    /// running finds (a cast that fails for one row) pass.
+    pub fn check_column_expr(
+        &self,
+        table: &str,
+        expr: &str,
+        cast_to: Option<&str>,
+    ) -> Result<String, DataError> {
+        let value = match cast_to {
+            Some(data_type) => format!("CAST(({expr}\n) AS {data_type})"),
+            None => format!("({expr}\n)"),
+        };
+        let sql = format!("SELECT {value} AS c FROM {}", quote_ident(table));
+        one_select(self.parser()?, &sql, 0)?;
+        let types: Vec<String> = self.run(|conn| {
+            let mut stmt = conn.prepare(&format!("DESCRIBE {sql}"))?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>("column_type"))?;
+            rows.collect()
+        })?;
+        match <[String; 1]>::try_from(types) {
+            Ok([data_type]) => Ok(data_type),
+            Err(_) => Err(refusal(ONE_VALUE)),
+        }
+    }
+
+    /// Run `sql`, statements that change `table` (`ALTER TABLE`, `UPDATE`),
+    /// as one transaction: all of it or, when a statement fails, none.
+    ///
+    /// DuckDB refuses some `ALTER TABLE`s on a table with an index, and
+    /// every imported table has an R-tree index on its geometry: DuckDB 1.5
+    /// adds a column to such a table, but dropping one is a `Dependency
+    /// Error`, or, for a column before the indexed one, `Cannot drop this
+    /// column: an index depends on a column after it!`. When that happens,
+    /// the table's indexes are dropped before `sql` and created again after
+    /// it, so the table keeps them either way: in the same transaction, or,
+    /// where DuckDB refuses that too (the column before the indexed one), in
+    /// a transaction of their own just before, and created again when `sql`
+    /// then fails.
+    pub fn alter_table(&self, table: &str, sql: &str) -> Result<(), DataError> {
+        let blocked_by_index = |e: &duckdb::Error| {
+            let message = e.to_string();
+            message.contains("Dependency Error") || message.contains("an index depends on")
+        };
+        match self.in_transaction(sql) {
+            Err(DataError::Db(e)) if blocked_by_index(&e) => {
+                let indexes: Vec<(String, String)> = self.run(|conn| {
+                    let mut stmt = conn.prepare(
+                        "SELECT index_name, sql FROM duckdb_indexes() \
+                         WHERE table_name = ? AND database_name = current_database() \
+                         AND sql IS NOT NULL ORDER BY index_name",
+                    )?;
+                    let rows = stmt.query_map([table], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                    rows.collect()
+                })?;
+                if indexes.is_empty() {
+                    return Err(DataError::Db(e));
+                }
+                let drops: String = indexes
+                    .iter()
+                    .map(|(name, _)| format!("DROP INDEX {};\n", quote_ident(name)))
+                    .collect();
+                let creates: String = indexes
+                    .iter()
+                    .map(|(_, create)| format!("\n{};", create.trim().trim_end_matches(';')))
+                    .collect();
+                match self.in_transaction(&format!("{drops}{sql}{creates}")) {
+                    // DuckDB still sees an index dropped in the same
+                    // transaction when a column before the indexed one is
+                    // dropped, so the indexes go first, on their own: when
+                    // the change then fails, they are created again.
+                    Err(DataError::Db(e)) if blocked_by_index(&e) => {
+                        self.execute_batch(&drops)?;
+                        let result = self.in_transaction(&format!("{sql}{creates}"));
+                        if result.is_err() {
+                            self.execute_batch(&creates)?;
+                        }
+                        result
+                    }
+                    result => result,
+                }
+            }
+            result => result,
+        }
+    }
+
+    /// Run `sql` in a transaction of its own, rolled back when any of it
+    /// fails.
+    fn in_transaction(&self, sql: &str) -> Result<(), DataError> {
+        let result = self
+            .conn
+            .execute_batch(&format!("BEGIN TRANSACTION;\n{sql}\nCOMMIT;"));
+        if result.is_err() {
+            // The transaction is still open when a statement inside it
+            // failed (and gone when `COMMIT` itself did).
+            let _ = self.conn.execute_batch("ROLLBACK;");
+            self.recover();
+        }
+        Ok(result?)
+    }
+
     /// This connection's own connection to the parse-only database (the
     /// `parser` field), made on first use.
     pub(crate) fn parser(&self) -> Result<&Connection, DataError> {
@@ -1026,6 +1143,23 @@ fn error_class(error_type: &str) -> String {
         .next()
         .map(|c| c.to_uppercase().chain(chars).collect())
         .unwrap_or_default()
+}
+
+/// How [`Database::check_column_expr`] refuses an expression that gives
+/// more than one value.
+const ONE_VALUE: &str = "a column expression must give one value";
+
+/// Refuse a type name a user typed when it holds anything but letters,
+/// digits, `_`, spaces, parentheses, commas and brackets (`DOUBLE`,
+/// `DECIMAL(10, 2)`, `VARCHAR[]` pass): no quote, comment or `;` that could
+/// change the statement it is written into. Whether DuckDB knows the type is
+/// [`Database::check_column_expr`]'s to find out.
+pub fn check_type_name(data_type: &str) -> Result<(), DataError> {
+    let allowed = |c: char| c.is_alphanumeric() || " _(),[]".contains(c);
+    if data_type.trim().is_empty() || !data_type.chars().all(allowed) {
+        return Err(refusal(format!("“{data_type}” is not a type name")));
+    }
+    Ok(())
 }
 
 /// How [`one_select`] refuses a single statement that is not a `SELECT`.
@@ -4155,6 +4289,136 @@ mod tests {
                 "{target} {filter:?}: {plan}"
             );
         }
+    }
+
+    /// The field calculator's checks: the type of a column expression, and
+    /// DuckDB's objection to one that is not a single value of one
+    /// `SELECT`, with nothing of it run.
+    #[test]
+    fn column_expressions_are_checked_without_running() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        // As the session checks a type the user gave.
+        let check = |expr: &str, cast: Option<&str>| {
+            cast.map_or(Ok(()), check_type_name)?;
+            db.check_column_expr("squares", expr, cast)
+        };
+        assert_eq!(check("pop / ST_Area(geom)", None).unwrap(), "DOUBLE");
+        assert_eq!(check("name || '!' -- a comment", None).unwrap(), "VARCHAR");
+        assert_eq!(check("pop", Some("BIGINT")).unwrap(), "BIGINT");
+        assert_eq!(
+            check("pop", Some("DECIMAL(10, 2)")).unwrap(),
+            "DECIMAL(10,2)"
+        );
+        // DuckDB types an untyped NULL as INTEGER.
+        assert_eq!(check("NULL", None).unwrap(), "INTEGER");
+        let refusal = |expr: &str, cast: Option<&str>| check(expr, cast).unwrap_err().to_string();
+        for (expr, cast, expected) in [
+            (
+                "1); DROP TABLE squares; SELECT (1",
+                None,
+                "Multiple statements provided",
+            ),
+            ("1), (2", None, ONE_VALUE),
+            ("no_such", None, "Referenced column \"no_such\" not found"),
+            ("pop +", None, "Parser Error"),
+            ("?", None, NO_PARAMETERS),
+            (
+                "pop",
+                Some("DOUBLE); DROP TABLE squares; --"),
+                "is not a type name",
+            ),
+            ("pop", Some("'x'"), "is not a type name"),
+            ("pop", Some("NOT_A_TYPE"), "NOT_A_TYPE"),
+        ] {
+            let message = refusal(expr, cast);
+            assert!(message.contains(expected), "{expr} {cast:?}: {message}");
+        }
+        assert_eq!(db.row_count("squares").unwrap(), 2);
+    }
+
+    /// The field calculator's column changes run as one transaction, keep
+    /// the feature ids (`rowid`) and the R-tree index (whether or not DuckDB
+    /// alters an indexed table), and leave the table as it was when a
+    /// statement fails.
+    #[test]
+    fn altering_a_table_keeps_its_rows_and_rtree_index() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        let rows = |db: &Database| {
+            db.query_json("SELECT rowid AS fid, name FROM squares ORDER BY rowid")
+                .unwrap()
+        };
+        let before = rows(&db);
+        db.alter_table(
+            "squares",
+            "ALTER TABLE squares ADD COLUMN density DOUBLE;\n\
+             UPDATE squares SET density = (pop / ST_Area(geom)\n);",
+        )
+        .unwrap();
+        assert_eq!(
+            db.query_json("SELECT rowid AS fid, density FROM squares ORDER BY rowid")
+                .unwrap(),
+            [r#"{"fid":0,"density":0.1}"#, r#"{"fid":1,"density":0.2}"#]
+        );
+        assert_eq!(rows(&db), before);
+
+        // A cast that fails for one row fails the whole change.
+        let error = db
+            .alter_table(
+                "squares",
+                "ALTER TABLE squares ADD COLUMN n INTEGER;\n\
+                 UPDATE squares SET n = (CASE WHEN name = 'B' THEN CAST(name AS INTEGER) END\n);",
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Conversion Error"), "{error}");
+        let columns = |db: &Database| -> Vec<String> {
+            db.describe("squares")
+                .unwrap()
+                .into_iter()
+                .map(|c| c.name)
+                .collect()
+        };
+        assert_eq!(columns(&db), ["name", "pop", "geom", "density"]);
+        assert_eq!(db.row_count("squares").unwrap(), 2);
+
+        // DuckDB refuses both drops on a table with an index: one after the
+        // indexed column and one before it, for different reasons.
+        db.alter_table("squares", "ALTER TABLE squares DROP COLUMN density;")
+            .unwrap();
+        assert_eq!(columns(&db), ["name", "pop", "geom"]);
+        assert_eq!(rows(&db), before);
+        db.alter_table("squares", "ALTER TABLE squares DROP COLUMN pop;")
+            .unwrap();
+        assert_eq!(columns(&db), ["name", "geom"]);
+        assert_eq!(rows(&db), before);
+
+        let indexes = db
+            .query_json("SELECT index_name FROM duckdb_indexes() WHERE table_name = 'squares'")
+            .unwrap();
+        assert_eq!(indexes, [r#"{"index_name":"squares_geom_rtree"}"#]);
+        let params = RenderParams {
+            target_crs: "EPSG:4326",
+            scale_denominator: 2e7,
+            view_bbox: Bbox::new(-1e7, -1e7, 1e7, 1e7),
+            window: Some(Bbox::new(-1.0, -1.0, 12.0, 12.0)),
+        };
+        let query = compile(&VectorStyle::default_polygon().rules[0], &SQUARES, &params);
+        let mut stmt = db
+            .conn()
+            .prepare(&format!("EXPLAIN {}", query.sql))
+            .unwrap();
+        let plan: Vec<String> = stmt
+            .query_map(duckdb::params_from_iter(&query.params), |r| {
+                r.get::<_, String>(1)
+            })
+            .unwrap()
+            .collect::<duckdb::Result<_>>()
+            .unwrap();
+        assert!(plan.join("\n").contains("RTREE_INDEX_SCAN"));
     }
 
     /// Rows come back in table order with a window too, although the R-tree

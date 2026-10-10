@@ -495,6 +495,16 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   its documents read and write `assets/` through the engine. `SceneOptions` carries the
   assets (it is no longer `Copy`). Golden scene `svg-markers-3857`. `NOTICE` lists `usvg`
   (Apache-2.0 OR MIT).
+- Field calculator, engine (#203): the first commands that change data. `AddColumn`,
+  `SetColumn` and `DropColumn` (`carto-session::data_commands`) add a column computed from a
+  SQL expression, recompute one or drop one, each as one undo step and one database
+  transaction that keeps feature ids and the R-tree index; recomputed and dropped values are
+  restored exactly from `__carto_undo_<n>` backup tables, which a package drops when it opens.
+  `Command::touches_data` and `History::last_touched_data` make undo and redo of such a step
+  rebuild the canvas scene. `add_column`/`set_column`/`drop_column`/`check_column_expr` in
+  `carto-session` and `carto-ffi` check the lock, the name, the expression (one `SELECT`
+  giving one value, so a smuggled statement is refused before anything runs) and the type
+  first; `carto column add|set|drop` saves the package.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

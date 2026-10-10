@@ -31,7 +31,10 @@ use carto_render::{
 };
 use serde::{Deserialize, Serialize};
 
+mod data_commands;
 mod projection;
+pub use data_commands::{AddColumn, DropColumn, SetColumn};
+use data_commands::{DataLink, UNDO_TABLE_PREFIX, drop_undo_tables};
 
 pub use carto_core::Bbox;
 pub use carto_core::library::{ColorRamp, RampKind, Swatch, SymbolLayerKind};
@@ -895,6 +898,44 @@ fn world_file_text(gt: &[f64; 6]) -> String {
         .collect()
 }
 
+/// A field calculator check's answer: DuckDB's objection
+/// ([`DataError::Db`]) as its first line, apart from failures of another
+/// kind (no database).
+fn column_check(
+    checked: Result<String, DataError>,
+) -> Result<Result<String, String>, SessionError> {
+    match checked {
+        Ok(data_type) => Ok(Ok(data_type)),
+        Err(DataError::Db(e)) => Ok(Err(e
+            .to_string()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim_end()
+            .to_string())),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Refuse a name for a new column that is empty or holds anything but
+/// letters, digits, `_` and spaces. It is quoted wherever it is used, so
+/// that is a rule for names that read well in SQL (`"per km2"`), not for
+/// safety.
+fn check_column_name(name: &str) -> Result<(), SessionError> {
+    if name.is_empty() {
+        return Err(SessionError::Other("a column needs a name".into()));
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '_' || c == ' ')
+    {
+        return Err(SessionError::Other(format!(
+            "“{name}” is not a column name: use letters, digits, _ and spaces"
+        )));
+    }
+    Ok(())
+}
+
 pub struct Session {
     project: Project,
     history: History,
@@ -912,6 +953,10 @@ pub struct Session {
     /// The labels of the last canvas frame; see
     /// [`placed_labels`](Self::placed_labels).
     canvas_labels: CanvasLabels,
+    /// The database connection of the data commands in the history.
+    data: DataLink,
+    /// Backup tables named so far, for the next one's name.
+    undo_tables: u64,
     /// A command the next [`import_vector`](Self::import_vector) runs last
     /// in its transaction, so tests can make an import fail part way.
     #[cfg(test)]
@@ -929,6 +974,8 @@ impl Session {
             assets: Assets::new(),
             last_warnings: RefCell::default(),
             canvas_labels: CanvasLabels::default(),
+            data: DataLink::default(),
+            undo_tables: 0,
             #[cfg(test)]
             import_failure: None,
         }
@@ -985,7 +1032,10 @@ impl Session {
         let assets = Assets::read_dir(&dir.join(package::ASSETS_DIR))?;
         let db_path = package::database_path(dir);
         let db = if db_path.exists() {
-            Some(Database::open(&db_path)?)
+            let db = Database::open(&db_path)?;
+            // What data commands left behind: the history starts empty.
+            drop_undo_tables(&db)?;
+            Some(db)
         } else {
             None
         };
@@ -998,6 +1048,8 @@ impl Session {
             assets,
             last_warnings: RefCell::default(),
             canvas_labels: CanvasLabels::default(),
+            data: DataLink::default(),
+            undo_tables: 0,
             #[cfg(test)]
             import_failure: None,
         })
@@ -1017,6 +1069,7 @@ impl Session {
             }
             db.copy_to_file(&db_path)?;
             self.db = Some(Database::open(&db_path)?);
+            self.relink_data()?;
         }
         self.package_dir = Some(dir.to_path_buf());
         Ok(manifest)
@@ -1128,10 +1181,37 @@ impl Session {
     }
 
     /// Attach the package's database after the document knows where it lives.
+    /// Backup tables data commands left in it are dropped, as
+    /// [`open_package`](Self::open_package) drops them: the app attaches the
+    /// database when it opens a document, with an empty history.
     pub fn attach_database(&mut self, path: &Path) -> Result<(), SessionError> {
-        self.db = Some(Database::open(path)?);
+        let db = Database::open(path)?;
+        drop_undo_tables(&db)?;
+        self.db = Some(db);
+        self.relink_data()?;
         self.scene.invalidate();
         Ok(())
+    }
+
+    /// Point the data commands in the history at the project's database
+    /// after it was replaced, so that their undo changes the tables the
+    /// project now reads.
+    fn relink_data(&self) -> Result<(), SessionError> {
+        if let (Some(linked), Some(db)) = (self.data.database_id(), &self.db)
+            && linked != db.id()
+        {
+            self.data.set(db.try_clone()?);
+        }
+        Ok(())
+    }
+
+    /// The link for a new data command, to the project's database.
+    fn data_link(&self) -> Result<DataLink, SessionError> {
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        if self.data.database_id() != Some(db.id()) {
+            self.data.set(db.try_clone()?);
+        }
+        Ok(self.data.clone())
     }
 
     pub fn database(&self) -> Option<&Database> {
@@ -1776,12 +1856,28 @@ impl Session {
         }
     }
 
+    /// Undo the last step. A step that changed the database (a data
+    /// command's) drops the scene, so the canvas reads the tables again; one
+    /// that changed the project only keeps it.
     pub fn undo(&mut self) -> Result<Option<String>, SessionError> {
-        Ok(self.history.undo(&mut self.project)?)
+        let result = self.history.undo(&mut self.project);
+        self.after_history();
+        Ok(result?)
     }
 
+    /// Redo the last undone step; see [`undo`](Self::undo).
     pub fn redo(&mut self) -> Result<Option<String>, SessionError> {
-        Ok(self.history.redo(&mut self.project)?)
+        let result = self.history.redo(&mut self.project);
+        self.after_history();
+        Ok(result?)
+    }
+
+    /// Drop the scene when what the history just ran changed the database:
+    /// the scene cache sees changes to the project, not to the tables.
+    fn after_history(&mut self) {
+        if self.history.last_touched_data() {
+            self.scene.invalidate();
+        }
     }
 
     pub fn can_undo(&self) -> bool {
@@ -1790,6 +1886,16 @@ impl Session {
 
     pub fn can_redo(&self) -> bool {
         self.history.can_redo()
+    }
+
+    /// The label of the step [`undo`](Self::undo) would undo.
+    pub fn undo_label(&self) -> Option<&str> {
+        self.history.undo_label()
+    }
+
+    /// The label of the step [`redo`](Self::redo) would redo.
+    pub fn redo_label(&self) -> Option<&str> {
+        self.history.redo_label()
     }
 
     /// Render the current view to PNG at the given pixel size. Problems that
@@ -2184,6 +2290,168 @@ impl Session {
         }
         self.set_view_extent(extent)?;
         Ok(true)
+    }
+
+    /// Check a field calculator expression for a vector layer's table
+    /// without running it: `None` when DuckDB accepts it as one value per
+    /// feature, else DuckDB's objection in one line, worded as
+    /// [`check_style_sql`](Self::check_style_sql) words its own
+    /// (`Multiple statements provided`, `Binder Error: Referenced column
+    /// "POP" not found…`). The expression sees the table's columns,
+    /// DuckDB's functions and the style SQL helper macros (`color_ramp`),
+    /// not the render parameters (`scale_denominator`, `view_bbox`), which
+    /// only a render has.
+    pub fn check_column_expr(&self, id: &str, expr: &str) -> Result<Option<String>, SessionError> {
+        let (table, _, _) = self.layer_table(id)?;
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        Ok(column_check(db.check_column_expr(table, expr, None))?.err())
+    }
+
+    /// Add a column to a vector layer's table, computed from `expr` for
+    /// every feature (`POP_EST / ST_Area(geom)`), as one undo step: undo
+    /// drops it. `data_type` is a DuckDB type (`DOUBLE`, `BIGINT`,
+    /// `VARCHAR`, `DECIMAL(10, 2)`) the values are cast to; without it the
+    /// column takes the expression's type, and a bare `NULL` makes a
+    /// `VARCHAR` column.
+    ///
+    /// Everything is checked before anything runs, in this order: the
+    /// layer (a vector layer reading a table of the project database) and
+    /// its lock; the name (new to the table, ignoring case, and made of
+    /// letters, digits, `_` and spaces); the expression
+    /// ([`check_column_expr`](Self::check_column_expr): one value of one
+    /// `SELECT`, so nothing smuggled into it runs); the type. A value that
+    /// fails while the column is computed (a cast that fails for one
+    /// feature) is an error that leaves the table unchanged and records
+    /// nothing. Feature ids are kept.
+    pub fn add_column(
+        &mut self,
+        id: &str,
+        name: &str,
+        data_type: Option<&str>,
+        expr: &str,
+    ) -> Result<(), SessionError> {
+        let (table, _, _) = self.layer_table(id)?;
+        let table = table.to_string();
+        self.check_unlocked(Self::parse_id(id)?)?;
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        let name = name.trim();
+        check_column_name(name)?;
+        if let Some(existing) = db
+            .describe(&table)?
+            .into_iter()
+            .find(|c| c.name.eq_ignore_ascii_case(name))
+        {
+            return Err(SessionError::Other(format!(
+                "the layer already has a column “{}”",
+                existing.name
+            )));
+        }
+        let inferred = column_check(db.check_column_expr(&table, expr, None))?
+            .map_err(|e| SessionError::Other(format!("invalid expression: {e}")))?;
+        let data_type = match data_type.map(str::trim) {
+            Some(given) => {
+                let checked = carto_data::check_type_name(given)
+                    .and_then(|()| db.check_column_expr(&table, expr, Some(given)));
+                column_check(checked)?
+                    .map_err(|e| SessionError::Other(format!("invalid type “{given}”: {e}")))?
+            }
+            // DuckDB types an untyped NULL as INTEGER.
+            None if expr.trim().eq_ignore_ascii_case("NULL") => "VARCHAR".to_string(),
+            None => inferred,
+        };
+        let command = AddColumn {
+            link: self.data_link()?,
+            table,
+            column: name.to_string(),
+            data_type,
+            expr: expr.to_string(),
+        };
+        self.execute_data(Box::new(command))
+    }
+
+    /// Recompute an existing column of a vector layer's table from `expr`,
+    /// as one undo step: undo restores every old value exactly. Checked as
+    /// [`add_column`](Self::add_column) checks, with the value cast to the
+    /// column's type; the geometry column is refused (its index would
+    /// renumber the features).
+    pub fn set_column(&mut self, id: &str, name: &str, expr: &str) -> Result<(), SessionError> {
+        let (table, column, data_type) = self.editable_column(id, name)?;
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        column_check(db.check_column_expr(&table, expr, None))?
+            .map_err(|e| SessionError::Other(format!("invalid expression: {e}")))?;
+        column_check(db.check_column_expr(&table, expr, Some(&data_type)))?.map_err(|e| {
+            SessionError::Other(format!("the expression does not fit “{column}”: {e}"))
+        })?;
+        let command = SetColumn {
+            link: self.data_link()?,
+            table,
+            column,
+            expr: expr.to_string(),
+            backup: self.next_undo_table()?,
+        };
+        self.execute_data(Box::new(command))
+    }
+
+    /// Drop a column of a vector layer's table, as one undo step: undo adds
+    /// it back, last, with every value. The geometry column is refused.
+    pub fn drop_column(&mut self, id: &str, name: &str) -> Result<(), SessionError> {
+        let (table, column, data_type) = self.editable_column(id, name)?;
+        let command = DropColumn {
+            link: self.data_link()?,
+            table,
+            column,
+            data_type,
+            backup: self.next_undo_table()?,
+        };
+        self.execute_data(Box::new(command))
+    }
+
+    /// The table, column name (as the table spells it) and type of a
+    /// column the field calculator may change: of an unlocked vector
+    /// layer, not its geometry.
+    fn editable_column(
+        &self,
+        id: &str,
+        name: &str,
+    ) -> Result<(String, String, String), SessionError> {
+        let (table, geometry_column, _) = self.layer_table(id)?;
+        self.check_unlocked(Self::parse_id(id)?)?;
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        let name = name.trim();
+        let column = db
+            .describe(table)?
+            .into_iter()
+            .find(|c| c.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| SessionError::Other(format!("the layer has no column “{name}”")))?;
+        if column.name == geometry_column {
+            return Err(SessionError::Other(format!(
+                "“{}” is the layer's geometry column",
+                column.name
+            )));
+        }
+        Ok((table.to_string(), column.name, column.data_type))
+    }
+
+    /// A name for a new backup table, `__carto_undo_<n>`, that no table of
+    /// the database has.
+    fn next_undo_table(&mut self) -> Result<String, SessionError> {
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        let tables = db.list_tables()?;
+        loop {
+            self.undo_tables += 1;
+            let name = format!("{UNDO_TABLE_PREFIX}{}", self.undo_tables);
+            if !tables.iter().any(|t| t.name.eq_ignore_ascii_case(&name)) {
+                return Ok(name);
+            }
+        }
+    }
+
+    /// Run a data command as its own undo step (or in the open
+    /// transaction), and drop the scene, whether it succeeded or failed.
+    fn execute_data(&mut self, command: Box<dyn Command>) -> Result<(), SessionError> {
+        let result = self.history.execute(&mut self.project, command);
+        self.after_history();
+        Ok(result?)
     }
 
     /// A layer's style as pretty-printed JSON, the editing surface shared by
@@ -7950,5 +8218,352 @@ mod tests {
             "{warnings:?}"
         );
         let _ = id;
+    }
+
+    /// The rows of `pop_squares` by feature id, without the geometry.
+    fn pop_rows(s: &Session) -> Vec<String> {
+        s.database()
+            .unwrap()
+            .query_json("SELECT rowid AS fid, * EXCLUDE (geom) FROM pop_squares ORDER BY rowid")
+            .unwrap()
+    }
+
+    fn column_types(s: &Session, id: &str) -> Vec<(String, String)> {
+        s.describe_layer(id)
+            .unwrap()
+            .columns
+            .into_iter()
+            .map(|c| (c.name, c.data_type))
+            .collect()
+    }
+
+    fn undo_tables(s: &Session) -> Vec<String> {
+        s.database()
+            .unwrap()
+            .list_tables()
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .filter(|t| t.starts_with(UNDO_TABLE_PREFIX))
+            .collect()
+    }
+
+    /// The acceptance case of #203 on two features: a column computed from
+    /// the data, which a style's SQL then uses, undone and redone.
+    #[test]
+    fn an_added_column_feeds_the_style_and_undoes() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, _tmp) = pop_session();
+        let fids: Vec<String> = s
+            .database()
+            .unwrap()
+            .query_json("SELECT rowid AS fid FROM pop_squares ORDER BY rowid")
+            .unwrap();
+        s.add_column(&id, "density", None, "pop / ST_Area(geom)")
+            .unwrap();
+        assert_eq!(s.undo_label(), Some("Add column “density”"));
+        assert_eq!(
+            column_types(&s, &id).last().unwrap(),
+            &("density".to_string(), "DOUBLE".to_string())
+        );
+        // Each square is 18° × 20°: densities 10 / 360 and 20 / 360, which
+        // `* 18` puts at the middle and the end of viridis.
+        let style = fill_style(
+            serde_json::json!({"sql": "color_ramp('viridis', density * 18)"}),
+            None,
+        );
+        s.set_style_json(&id, &style).unwrap();
+        assert_eq!(centres(&s), (rgb("#21908c"), rgb("#fde725")));
+        assert!(s.last_render_warnings().is_empty());
+        assert_eq!(
+            s.database()
+                .unwrap()
+                .query_json("SELECT rowid AS fid FROM pop_squares ORDER BY rowid")
+                .unwrap(),
+            fids,
+            "feature ids are kept"
+        );
+
+        // Undo the style, then the column: the style SQL no longer binds.
+        s.undo().unwrap();
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Add column “density”"));
+        assert!(!column_types(&s, &id).iter().any(|(n, _)| n == "density"));
+        s.redo().unwrap();
+        s.redo().unwrap();
+        assert_eq!(centres(&s), (rgb("#21908c"), rgb("#fde725")));
+        s.undo().unwrap();
+        s.undo().unwrap();
+        s.redo().unwrap();
+        assert!(s.check_column_expr(&id, "density * 2").unwrap().is_none());
+        // The style macros are there; the render parameters are not.
+        assert_eq!(
+            s.check_column_expr(&id, "color_ramp('viridis', density * 18)")
+                .unwrap(),
+            None
+        );
+        let unbound = s.check_column_expr(&id, "scale_denominator").unwrap();
+        assert!(
+            unbound
+                .as_deref()
+                .is_some_and(|m| m.contains("Binder Error")),
+            "{unbound:?}"
+        );
+        assert!(
+            s.check_style_sql(&id, StyleSqlKind::Number, "density")
+                .unwrap()
+                .is_none()
+        );
+
+        // A given type casts; a NULL expression makes text.
+        s.add_column(&id, "pop2", Some("decimal(6, 1)"), "pop / 3")
+            .unwrap();
+        s.add_column(&id, "note", None, "NULL").unwrap();
+        let types = column_types(&s, &id);
+        assert_eq!(
+            types[types.len() - 2..],
+            [
+                ("pop2".to_string(), "DECIMAL(6,1)".to_string()),
+                ("note".to_string(), "VARCHAR".to_string())
+            ]
+        );
+        assert_eq!(
+            pop_rows(&s)[0],
+            r#"{"fid":0,"name":"A","pop":10,"density":0.027777777777777776,"pop2":3.3,"note":null}"#
+        );
+    }
+
+    /// Recomputing a column undoes to exactly the old values, and dropping
+    /// one undoes to the column with its values; the backup tables that
+    /// hold them live while the step is done, and go when it is undone or
+    /// leaves the history.
+    #[test]
+    fn set_and_drop_column_undo_to_the_old_values() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, _tmp) = pop_session();
+        let before = pop_rows(&s);
+        s.set_column(&id, "POP", "pop * 1.5 + 0.4").unwrap();
+        assert_eq!(s.undo_label(), Some("Recompute column “pop”"));
+        // Cast back to the column's INTEGER.
+        assert_eq!(
+            pop_rows(&s),
+            [
+                r#"{"fid":0,"name":"A","pop":15}"#,
+                r#"{"fid":1,"name":"B","pop":30}"#
+            ]
+        );
+        assert_eq!(undo_tables(&s).len(), 1);
+        s.undo().unwrap();
+        assert_eq!(pop_rows(&s), before);
+        assert!(undo_tables(&s).is_empty());
+        s.redo().unwrap();
+        assert_eq!(undo_tables(&s).len(), 1);
+
+        s.drop_column(&id, "name").unwrap();
+        assert_eq!(s.undo_label(), Some("Delete column “name”"));
+        assert_eq!(undo_tables(&s).len(), 2);
+        assert_eq!(
+            pop_rows(&s),
+            [r#"{"fid":0,"pop":15}"#, r#"{"fid":1,"pop":30}"#]
+        );
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert_eq!(
+            column_types(&s, &id),
+            [
+                ("pop".to_string(), "INTEGER".to_string()),
+                ("geom".to_string(), "GEOMETRY('EPSG:4326')".to_string()),
+                ("name".to_string(), "VARCHAR".to_string()),
+            ]
+        );
+        assert!(undo_tables(&s).is_empty());
+        let restored = s
+            .database()
+            .unwrap()
+            .query_json("SELECT rowid AS fid, name, pop FROM pop_squares ORDER BY rowid")
+            .unwrap();
+        assert_eq!(restored, before);
+
+        // A redone step whose redo is then dropped from the history drops
+        // its backup with it: redo, undo again, and make a new edit.
+        s.redo().unwrap();
+        assert_eq!(undo_tables(&s).len(), 1);
+        s.add_column(&id, "x", None, "1").unwrap();
+        assert_eq!(undo_tables(&s).len(), 1, "the redone step stays");
+        s.undo().unwrap();
+        s.undo().unwrap();
+        s.rename_layer(&id, "Renamed").unwrap();
+        assert!(undo_tables(&s).is_empty());
+    }
+
+    /// Everything is checked before anything runs, in order: the layer and
+    /// its lock, the name, the expression, the type. A refusal records
+    /// nothing.
+    #[test]
+    fn field_calculator_refusals_come_in_order_and_record_nothing() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, _tmp) = pop_session();
+        let before = pop_rows(&s);
+        let label = s.undo_label().map(str::to_string);
+        let error = |r: Result<(), SessionError>| r.unwrap_err().to_string();
+
+        s.set_layer_locked(&id, true).unwrap();
+        let locked = error(s.add_column(&id, "bad-name", Some("NOPE"), "nope"));
+        assert!(locked.contains("is locked"), "{locked}");
+        assert!(error(s.set_column(&id, "pop", "1")).contains("is locked"));
+        assert!(error(s.drop_column(&id, "pop")).contains("is locked"));
+        s.undo().unwrap();
+
+        for (name, data_type, expr, expected) in [
+            ("bad-name", Some("NOPE"), "nope", "is not a column name"),
+            ("  ", None, "1", "a column needs a name"),
+            ("Pop", None, "1", "already has a column “pop”"),
+            (
+                "ok",
+                Some("NOPE"),
+                "nope",
+                "Referenced column \"nope\" not found",
+            ),
+            ("ok", Some("NOPE"), "1), (2", "must give one value"),
+            ("ok", Some("NOPE"), "pop", "invalid type “NOPE”"),
+            ("ok", Some("INT; DROP TABLE x"), "pop", "is not a type name"),
+            ("ok", None, "scale_denominator", "scale_denominator"),
+        ] {
+            let message = error(s.add_column(&id, name, data_type, expr));
+            assert!(message.contains(expected), "{name} {expr}: {message}");
+        }
+        for (column, expected) in [
+            ("geom", "is the layer's geometry column"),
+            ("missing", "has no column “missing”"),
+        ] {
+            assert!(error(s.set_column(&id, column, "1")).contains(expected));
+            assert!(error(s.drop_column(&id, column)).contains(expected));
+        }
+        assert!(error(s.set_column(&id, "pop", "no_such")).contains("Binder Error"));
+        // Fails while running, for B only: the transaction rolls back.
+        let failing = "CASE WHEN name = 'B' THEN CAST(name AS INTEGER) ELSE 1 END";
+        assert!(error(s.add_column(&id, "n", None, failing)).contains("Conversion Error"));
+        assert!(error(s.set_column(&id, "pop", failing)).contains("Conversion Error"));
+        let group = s.group_layers(std::slice::from_ref(&id), "G").unwrap();
+        assert!(matches!(
+            s.add_column(&group.id, "x", None, "1"),
+            Err(SessionError::NotVectorLayer(_))
+        ));
+        s.undo().unwrap();
+
+        assert_eq!(pop_rows(&s), before);
+        assert_eq!(s.undo_label().map(str::to_string), label);
+        assert!(undo_tables(&s).is_empty());
+    }
+
+    /// The injection case: an expression that closes the query and starts
+    /// another is refused by DuckDB's parser, and nothing of it runs.
+    #[test]
+    fn a_smuggled_statement_is_refused_before_anything_runs() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, _tmp) = pop_session();
+        let smuggled = "1); DROP TABLE pop_squares; SELECT (1";
+        assert_eq!(
+            s.check_column_expr(&id, smuggled).unwrap().as_deref(),
+            Some("Multiple statements provided")
+        );
+        let db = s.database().unwrap().try_clone().unwrap();
+        let (result, ran) = db
+            .statements_run_by(|| s.add_column(&id, "x", None, smuggled))
+            .unwrap();
+        let message = result.unwrap_err().to_string();
+        assert!(
+            message.contains("Multiple statements provided"),
+            "{message}"
+        );
+        assert!(
+            !ran.iter()
+                .any(|q| q.contains("DROP") || q.contains("ALTER")),
+            "{ran:#?}"
+        );
+        assert_eq!(s.database().unwrap().row_count("pop_squares").unwrap(), 2);
+        let (result, ran) = db
+            .statements_run_by(|| s.set_column(&id, "pop", smuggled))
+            .unwrap();
+        assert!(result.is_err());
+        assert!(!ran.iter().any(|q| q.contains("DROP")), "{ran:#?}");
+        assert_eq!(s.database().unwrap().row_count("pop_squares").unwrap(), 2);
+    }
+
+    /// Backups a crash or a save left in the package's database are gone
+    /// when it opens; the data commands of an unsaved project follow its
+    /// database into the package on the first save.
+    #[test]
+    fn packages_open_without_stale_backups_and_undo_follows_the_save() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, tmp) = pop_session();
+        let before = pop_rows(&s);
+        s.set_column(&id, "pop", "pop + 1").unwrap();
+        let package = tmp.path().join("map.bcarto");
+        s.save_package(&package).unwrap();
+        // The step's undo changes the package's database now.
+        s.undo().unwrap();
+        assert_eq!(pop_rows(&s), before);
+        s.redo().unwrap();
+        assert_eq!(undo_tables(&s).len(), 1);
+        // A backup no command owns, as a crash would leave one.
+        s.database()
+            .unwrap()
+            .execute_batch("CREATE TABLE __carto_undo_99 AS SELECT 1 AS v;")
+            .unwrap();
+        s.save_package(&package).unwrap();
+        assert_eq!(undo_tables(&s).len(), 2);
+        // Closing the project drops the backup of the step in its history.
+        drop(s);
+        let reopened = Session::open_package(&package).unwrap();
+        assert!(undo_tables(&reopened).is_empty());
+        assert_eq!(
+            pop_rows(&reopened),
+            [
+                r#"{"fid":0,"name":"A","pop":11}"#,
+                r#"{"fid":1,"name":"B","pop":21}"#
+            ]
+        );
+    }
+
+    /// Data commands rebuild the canvas scene when they run, undo and redo,
+    /// as the project does not change with them; project-only steps keep
+    /// rebuilding by themselves.
+    #[test]
+    fn data_commands_rebuild_the_canvas_scene() {
+        let Some(gpu) = Offscreen::for_test("data_commands_rebuild_the_canvas_scene") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, layer) = square_session(dir.path());
+        let tex = gpu.texture(400, 200);
+        let target = gpu.target(&tex);
+        let view = s.view_extent();
+        settled_frame(&mut s, &target, 2.0, view);
+        assert_eq!(s.scene_builds(), 1);
+        settled_frame(&mut s, &target, 2.0, view);
+        assert_eq!(s.scene_builds(), 1, "nothing changed");
+        s.add_column(&layer, "area", None, "ST_Area(geom)").unwrap();
+        settled_frame(&mut s, &target, 2.0, view);
+        assert_eq!(s.scene_builds(), 2, "execute rebuilds");
+        s.undo().unwrap();
+        settled_frame(&mut s, &target, 2.0, view);
+        assert_eq!(s.scene_builds(), 3, "undo rebuilds");
+        s.redo().unwrap();
+        settled_frame(&mut s, &target, 2.0, view);
+        assert_eq!(s.scene_builds(), 4, "redo rebuilds");
+        // A refused command changes nothing, and draws from the scene.
+        assert!(s.add_column(&layer, "area", None, "1").is_err());
+        settled_frame(&mut s, &target, 2.0, view);
+        assert_eq!(s.scene_builds(), 4);
     }
 }
