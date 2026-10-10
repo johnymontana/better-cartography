@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
 import CartoEngine
+import SwiftUI
 import UniformTypeIdentifiers
 
 extension UTType {
@@ -184,6 +185,50 @@ final class MapDocument: NSDocument {
         }
     }
 
+    // MARK: - Export
+
+    /// File › Export…: the export sheet on the document window, for the
+    /// current view.
+    @IBAction func exportMap(_ sender: Any?) {
+        guard let presenter = windowForSheet?.contentViewController else { return }
+        let runner = ExportRunner(
+            engine: engine,
+            documentName: exportName,
+            directory: fileURL?.deletingLastPathComponent(),
+            canvasSize: state.canvasSize)
+        let sheet = NSHostingController(rootView: ExportSheet(runner: runner))
+        sheet.sizingOptions = .preferredContentSize
+        runner.host = sheet
+        presenter.presentAsSheet(sheet)
+    }
+
+    /// The document's name without the package extension, for exported files.
+    private var exportName: String {
+        let name = displayName ?? "Map"
+        return name.hasSuffix(".bcarto") ? String(name.dropLast(".bcarto".count)) : name
+    }
+
+    /// Edit › Copy as SVG: the current view at the canvas size, as SVG data
+    /// and as plain text, so it pastes into drawing apps and text editors.
+    /// Both start at `<svg`, without the file's XML declaration.
+    @IBAction func copyAsSVG(_ sender: Any?) {
+        let size = state.canvasSize
+        let options = SvgOptions(precision: 2, unit: .px, illustrator: false, linkPrefix: nil, outlineText: false)
+        do {
+            let document = try engine.renderSvg(
+                width: UInt32(max(1, size.width.rounded())),
+                height: UInt32(max(1, size.height.rounded())),
+                options: options)
+            let svg = ExportOptions.pasteboardSvg(document.svg)
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setData(Data(svg.utf8), forType: NSPasteboard.PasteboardType(UTType.svg.identifier))
+            pasteboard.setString(svg, forType: .string)
+        } catch {
+            presentEngineError(error, title: "The map couldn’t be copied as SVG.")
+        }
+    }
+
     // MARK: - Projection
 
     /// Map › Projection. Presets carry their CRS in `representedObject`;
@@ -248,8 +293,12 @@ final class MapDocument: NSDocument {
     }
 
     /// Ticks the active projection in Map › Projection (“Custom…” when no
-    /// preset matches).
+    /// preset matches); enables Export… and Copy as SVG only with layers to
+    /// draw.
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(exportMap(_:)) || menuItem.action == #selector(copyAsSVG(_:)) {
+            return !state.layers.isEmpty
+        }
         guard menuItem.action == #selector(setProjection(_:)) else {
             return super.validateMenuItem(menuItem)
         }

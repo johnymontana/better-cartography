@@ -308,6 +308,16 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   (`carto_core::schema`) and written by `cargo run -p carto-core --example schemas`. Tests and
   a CI step fail while a committed schema is stale; the bundled presets, and projects and
   styles using every layer, symbol and placement kind, are tested to validate.
+- App: export sheet (#24). File › Export… (⇧⌘E) exports the current view to SVG, PNG or
+  GeoTIFF. Raster sizes are given in pixels (by default twice the canvas at 144 dpi) or as a
+  page (A4–A1, Letter, Tabloid or custom, in mm or inches, portrait or landscape) at 72–600
+  dpi or a custom resolution, and the sheet shows the resulting pixel size; there are also
+  background, world-file and TIFF compression choices. SVG has unit, precision, Illustrator
+  profile, linked images and outlined text. Raster exports run in the background with
+  per-strip progress and Cancel (which leaves no file) while the canvas keeps drawing. Errors
+  appear in the sheet; the result lists the files written and the render warnings, with
+  Reveal in Finder and Share. Choices are remembered per format. Edit › Copy as SVG (⌥⌘C)
+  puts the view on the clipboard as SVG and as text. Both items need at least one layer.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the
