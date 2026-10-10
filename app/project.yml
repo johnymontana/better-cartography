@@ -81,10 +81,25 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.app
         PRODUCT_NAME: Better Cartography
         PRODUCT_MODULE_NAME: BetterCartography
+  # Unit tests of the app's plain logic. Hostless: the bundle compiles the files it
+  # tests itself, so `xcodebuild test` (make app-test) never launches the app.
+  BetterCartographyTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests
+      - path: Sources/Inspectors/SQLCompletion.swift
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.app.tests
 schemes:
   BetterCartography:
     build:
       targets:
         BetterCartography: all
+    test:
+      targets:
+        - BetterCartographyTests
     run:
       config: Debug

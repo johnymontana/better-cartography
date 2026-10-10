@@ -19,11 +19,19 @@ struct StyleInspectorView: View {
                 StyleEditor(
                     layerID: id, layerName: layer.name, revision: state.revision,
                     // The engine refuses style edits to locked layers.
-                    locked: state.isLocked(id), document: document)
+                    locked: state.isLocked(id), warnings: Self.warnings(state.renderWarnings, about: layer.name),
+                    schemas: state.schemas, document: document)
                     .id(id)
                     .padding(12)
             }
         }
+    }
+
+    /// The render warnings that name the layer (`layer “Countries”: …`),
+    /// without that prefix.
+    static func warnings(_ all: [String], about layerName: String) -> [String] {
+        let prefix = "layer “\(layerName)”: "
+        return all.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
     }
 }
 

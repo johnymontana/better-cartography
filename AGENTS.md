@@ -27,6 +27,7 @@ make test        # cargo test for the engine (needs: brew install gdal pkgconf)
 make engine      # cargo build --workspace
 make bindings    # engine XCFramework + UniFFI Swift bindings → app/Packages/CartoEngine
 make app         # xcodegen generate + xcodebuild (ad-hoc signed) into app/build
+make app-test    # the app's unit tests (hostless bundle; does not launch the app)
 make run         # build and launch the app
 make fixtures    # Natural Earth test data into testdata/natural-earth
 make schemas     # regenerate schemas/*.schema.json after changing a carto-core type

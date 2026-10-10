@@ -305,3 +305,10 @@ jobs:
           xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography \
             -destination 'platform=macOS' -configuration Debug \
             CODE_SIGNING_ALLOWED=NO build
+      # Hostless: the test bundle compiles the app files it tests, no app is launched.
+      - name: App unit tests
+        working-directory: app
+        run: |
+          xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography \
+            -destination 'platform=macOS' -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO test

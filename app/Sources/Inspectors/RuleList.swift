@@ -142,7 +142,7 @@ struct RuleDetail: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Filter")
                 StyleSQLField(
-                    kind: .filter, sql: rule.filter ?? "", prompt: "Every feature",
+                    title: "Filter", kind: .filter, sql: rule.filter ?? "", prompt: "Every feature",
                     commit: { sql in
                         let trimmed = sql.trimmingCharacters(in: .whitespacesAndNewlines)
                         rule.filter = trimmed.isEmpty ? nil : trimmed

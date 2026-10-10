@@ -29,6 +29,9 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     var extent: ViewExtent
     /// A gesture is moving `extent`; set by the controller.
     var live = false
+    /// Called after each settled frame is drawn, when the engine's
+    /// `lastRenderWarnings` are those of the scene on screen.
+    var onSettledFrame: (() -> Void)?
 
     /// The drawable size changed recently (live resize, sidebar animation).
     private var resizing = false
@@ -104,6 +107,7 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
         guard let commands = queue.makeCommandBuffer() else { return }
         commands.present(drawable)
         commands.commit()
+        if !(live || resizing) { onSettledFrame?() }
         #if DEBUG
         frameStats.record(milliseconds: (CACurrentMediaTime() - start) * 1000, drawable: drawable)
         #endif

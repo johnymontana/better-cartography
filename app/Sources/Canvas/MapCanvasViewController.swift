@@ -52,6 +52,11 @@ final class MapCanvasViewController: NSViewController {
         let v = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), device: CanvasGPU.device)
         v.delegate = renderer
         renderer.redrawWhenScenesAreReady(in: v)
+        // The style editor shows the warnings of the scene on screen.
+        renderer.onSettledFrame = { [weak self] in
+            guard let self else { return }
+            document.state.updateRenderWarnings(document.engine.lastRenderWarnings())
+        }
         v.onPan = { [weak self] dx, dy in self?.pan(dx: dx, dy: dy) }
         v.onMagnify = { [weak self] delta, point in self?.magnify(by: delta, at: point) }
         v.onGestureEnd = { [weak self] in self?.commitExtent() }
