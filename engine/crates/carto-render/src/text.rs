@@ -7,7 +7,8 @@
 //! along the item's path, and returned as one [`TextBlob`] that the backend
 //! draws with any paint; the halo is that blob stroked before it is filled.
 //! The SVG writer sets the same text as `<text>` from the same layout
-//! ([`lines`], [`family`]), so a viewer draws it where the raster does.
+//! ([`lines`], [`family`]), so a viewer draws it where the raster does, or
+//! writes the same glyphs as outlines ([`glyph_paths`]).
 
 use std::ops::Range;
 
@@ -21,7 +22,8 @@ use skia_safe::textlayout::{
 };
 use skia_safe::{
     ContourMeasure, ContourMeasureIter, Font, FontArguments, FontMgr, FontStyle, FourByteTag,
-    GlyphId, Path as SkPath, Point, RSXform, TextBlob, TextBlobBuilder, Vector,
+    GlyphId, Matrix, Path as SkPath, PathBuilder, Point, RSXform, TextBlob, TextBlobBuilder,
+    Vector,
 };
 
 use crate::raster::sk_path;
@@ -53,6 +55,56 @@ pub(crate) fn text_blob(t: &TextItem) -> Option<TextBlob> {
         None => straight_blob(&runs, t.origin),
         Some(path) => path_blob(&on_path(&runs, &sk_path(path), t.origin)),
     }
+}
+
+/// The glyphs of `t` as outlines in output coordinates, placed as
+/// [`text_blob`] places them (straight, or along the item's path): one path
+/// per glyph run, so per font, in drawing order. A run whose glyphs have no
+/// outline (spaces) is left out; empty when nothing would be drawn.
+pub(crate) fn glyph_paths(t: &TextItem) -> Vec<SkPath> {
+    let runs = shape(t);
+    // Each run's font and its glyphs, each with the matrix from glyph space
+    // to output.
+    let placed: Vec<(Font, Vec<(GlyphId, Matrix)>)> = match &t.path {
+        None => {
+            let [ox, oy] = t.origin;
+            (runs.into_iter())
+                .map(|run| {
+                    let glyphs = (run.glyphs.iter().zip(&run.positions))
+                        .map(|(&g, p)| (g, Matrix::translate((ox + p.x, oy + p.y))))
+                        .collect();
+                    (run.font, glyphs)
+                })
+                .collect()
+        }
+        Some(path) => (on_path(&runs, &sk_path(path), t.origin).into_iter())
+            .map(|run| {
+                let glyphs = (run.glyphs.iter().zip(&run.xforms))
+                    .map(|(&g, x)| (g, rsxform_matrix(x)))
+                    .collect();
+                (run.font, glyphs)
+            })
+            .collect(),
+    };
+    placed
+        .into_iter()
+        .filter_map(|(font, glyphs)| {
+            let mut builder = PathBuilder::new();
+            for (glyph, matrix) in glyphs {
+                if let Some(outline) = font.get_path(glyph) {
+                    builder.add_path_with_transform(&outline, &matrix, None);
+                }
+            }
+            let path = builder.detach();
+            (!path.is_empty()).then_some(path)
+        })
+        .collect()
+}
+
+/// The matrix Skia applies for an [`RSXform`]: rotate and scale by
+/// `(scos, ssin)`, then translate by `(tx, ty)`.
+fn rsxform_matrix(x: &RSXform) -> Matrix {
+    Matrix::new_all(x.scos, -x.ssin, x.tx, x.ssin, x.scos, x.ty, 0.0, 0.0, 1.0)
 }
 
 /// `t` laid out as one paragraph line per hard break, never wrapped, or

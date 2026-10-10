@@ -249,6 +249,15 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   over `Engine.listLayers()`; with `-AgentSpike mlx|system` (debug builds) one
   `LanguageModelSession` answers "What layers are in this map?" through Qwen3-4B-4bit on
   `MLXLanguageModel` (weights in Application Support) or `SystemLanguageModel`.
+- Outlined SVG text (#100): `SvgOptions.outline_text` (carto-render, carto-session's
+  `SvgExportOptions`, the carto-ffi records) and `carto export --outline-text` write text as
+  the glyph outlines the raster backend draws, from the same shaped runs, straight or along
+  the path: one `<path>` per font run, the halo as its stroked twin, each label a
+  `<g data-text>` (named after its text in the Illustrator profile), at three decimals at
+  least. resvg, a dev-dependency, renders the text sample sheet's outlined SVG like the PNG
+  (DSSIM 0.026 at worst, at the 30 px curved italic, whose CoreText-drawn stems are a little
+  heavier; under the golden threshold elsewhere) and its `<text>` SVG within calibrated looser
+  thresholds; the sheet gains a two-line label and moves to `examples/text_sample/sheet.rs`.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

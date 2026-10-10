@@ -107,6 +107,8 @@ pub struct SvgExportOptions {
     /// `<stem>-image-<n>.png` after the SVG's own name, and link it, instead
     /// of embedding it.
     pub link_images: bool,
+    /// Text as glyph outlines; see [`SvgOptions::outline_text`].
+    pub outline_text: bool,
 }
 
 impl Default for SvgExportOptions {
@@ -117,6 +119,7 @@ impl Default for SvgExportOptions {
             unit: svg.unit,
             illustrator: svg.illustrator,
             link_images: false,
+            outline_text: svg.outline_text,
         }
     }
 }
@@ -141,6 +144,7 @@ impl SvgExportOptions {
             unit: self.unit,
             illustrator: self.illustrator,
             images,
+            outline_text: self.outline_text,
         }
     }
 }
@@ -1395,6 +1399,12 @@ mod tests {
             "the file is what render_svg writes"
         );
         assert!(!svg.contains(&layer), "Illustrator ids come from the name");
+        let outlined = SvgExportOptions {
+            outline_text: true,
+            ..options
+        };
+        assert!(outlined.writer_options(&path).outline_text);
+        assert!(!options.writer_options(&path).outline_text);
 
         let missing = dir.path().join("no such dir").join("map.svg");
         let err = s
