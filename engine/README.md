@@ -169,6 +169,29 @@ reports anything wrong with it like any other style SQL. Only that answer (DuckD
 `serialization` error) is let through: any other error the serializer gives for a single
 statement is refused in DuckDB's words (`<Class> Error: …`, first line only).
 
+SQL can be checked before it is in a style. `carto describe` lists the columns an
+expression can use, and `carto style check` compiles a filter or one expression (`--color`,
+`--number` or `--text`) into the query a render of the package's view would run, then
+only prepares it: DuckDB's parser and binder answer with the message the render warning
+would end with, and nothing runs. Errors that only running finds (a cast that fails for
+some feature) are not reported. The app's inspector does the same through
+`Engine.describeLayer`, `Engine.checkStyleSql` and `Engine.styleSqlHelpers()` (the macros
+above and the render parameters), and edits styles as typed records
+(`Engine.styleRules`/`setStyleRules`), converted from and to the style in Rust.
+
+```sh
+$ carto describe map.bcarto <layer>
+NAME        VARCHAR
+POP_EST     DOUBLE
+…
+geom        GEOMETRY  (geometry, MULTIPOLYGON)
+177 rows in ne_110m_admin_0_countries, CRS EPSG:4326
+$ carto style check map.bcarto <layer> --color "color_ramp('viridis', POP / 1e9)"
+Binder Error: Referenced column "POP" not found in FROM clause!     # exit status 1
+$ carto style check map.bcarto <layer> --color "color_ramp('viridis', POP_EST / 1e9)"
+ok
+```
+
 ## Labels
 
 A `label` symbol layer gives each feature a text. Its `text`, `size` (points),

@@ -390,6 +390,10 @@ fn view_bbox_sql(
     };
     // The values of the `?`s below, in order: the tolerance (twice), the
     // grid's origin and steps, then the view's corners for the poles.
+    // Each has a type DuckDB can tell without its value (the grid's are
+    // cast, as `+` has many): with one it cannot, DuckDB defers binding the
+    // whole query until it runs, and preparing it would no longer find an
+    // unknown column (`Database::check_style_sql`).
     params.extend([tolerance, tolerance, view.min_x, dx, view.min_y, dy].map(bound));
     if geographic {
         params.extend(corners);
@@ -403,7 +407,8 @@ fn view_bbox_sql(
          AND abs(ST_X(b) - mx) <= ? AND abs(ST_Y(b) - my) <= ?, false) AS ok\
          \n    FROM (SELECT mx, my, s, ST_Transform(s, {src}, {tgt}, true) AS b\
          \n      FROM (SELECT mx, my, ST_Transform(ST_Point(mx, my), {tgt}, {src}, true) AS s\
-         \n        FROM (SELECT ? + i * ? AS mx, ? + j * ? AS my \
+         \n        FROM (SELECT CAST(? AS DOUBLE) + i * CAST(? AS DOUBLE) AS mx, \
+         CAST(? AS DOUBLE) + j * CAST(? AS DOUBLE) AS my \
          FROM range(0, {samples}) AS gi(i), range(0, {samples}) AS gj(j))))\
          {poles}))",
         lx0 = d(lo_x),
@@ -428,6 +433,123 @@ fn double_literal(v: f64) -> String {
         format!("{v:e}")
     } else {
         "CAST(NULL AS DOUBLE)".to_string()
+    }
+}
+
+/// The render parameters an expression may name, as the one-row
+/// [`PARAMS_ALIAS`] subquery of [`compile`] calls its columns (see the
+/// [module docs](self)).
+pub const RENDER_PARAMETERS: [&str; 2] = ["scale_denominator", "view_bbox"];
+
+/// The names style SQL may use besides the layer's columns and DuckDB's own
+/// functions: the public helper macros [`helper_macros_sql`] creates (those
+/// whose names do not start with `__`, which are its internals), in the
+/// order it creates them, then the [render parameters](RENDER_PARAMETERS).
+/// For an editor's completion list; derived from the SQL, so a new macro is
+/// listed without being named twice.
+pub fn helper_names() -> &'static [&'static str] {
+    static NAMES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut names: Vec<&'static str> = Vec::new();
+        for statement in helper_macros_sql() {
+            if let Some(name) = macro_name(&statement)
+                && !name.starts_with("__")
+                && !names.contains(&name)
+            {
+                // Once per process: the list lives as long as the program.
+                names.push(Box::leak(name.to_string().into_boxed_str()));
+            }
+        }
+        names.extend(RENDER_PARAMETERS);
+        names
+    })
+}
+
+/// The name of the macro a `CREATE … MACRO name(…)` statement of
+/// [`helper_macros_sql`] creates.
+pub(crate) fn macro_name(statement: &str) -> Option<&str> {
+    statement
+        .split_once("MACRO ")
+        .and_then(|(_, rest)| rest.split_once('('))
+        .map(|(name, _)| name.trim())
+}
+
+/// A rule that carries only `filter` and, in `property`, one SQL
+/// expression in the symbol layer that property belongs to, every other
+/// property a constant: what [`compile`] makes of it is the query a style
+/// with that filter or expression would run, with one SQL column at most.
+/// [`Database::check_style_sql`](crate::Database::check_style_sql) checks
+/// an expression this way before it is in a style.
+pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> Rule {
+    use carto_core::{
+        Color, Expr, FillSymbol, LabelHalo, LabelSymbol, MarkerShape, MarkerSymbol, StrokeSymbol,
+        Symbol,
+    };
+    let layers = match property {
+        None => Vec::new(),
+        Some((property, text)) => {
+            fn sql<T>(text: &str) -> Expr<T> {
+                Expr::Sql {
+                    sql: text.to_string(),
+                }
+            }
+            let stroke = |color, width| StrokeSymbol {
+                color,
+                width,
+                dash: None,
+            };
+            let marker = |size, fill, stroke| MarkerSymbol {
+                shape: MarkerShape::Circle,
+                size,
+                fill,
+                stroke,
+            };
+            let label = |f: &dyn Fn(&mut LabelSymbol)| {
+                let mut label = LabelSymbol::new(Expr::Constant("label".into()));
+                f(&mut label);
+                SymbolLayer::Label(label)
+            };
+            let black = || Expr::Constant(Color::BLACK);
+            let one = || Expr::Constant(1.0);
+            // Every property, so that a new one has to be placed here.
+            let layer = match property {
+                Property::FillColor => SymbolLayer::Fill(FillSymbol { color: sql(text) }),
+                Property::StrokeColor => SymbolLayer::Stroke(stroke(sql(text), one())),
+                Property::StrokeWidth => SymbolLayer::Stroke(stroke(black(), sql(text))),
+                Property::MarkerSize => SymbolLayer::Marker(marker(sql(text), black(), None)),
+                Property::MarkerFill => SymbolLayer::Marker(marker(one(), sql(text), None)),
+                Property::MarkerStrokeColor => {
+                    SymbolLayer::Marker(marker(one(), black(), Some(stroke(sql(text), one()))))
+                }
+                Property::MarkerStrokeWidth => {
+                    SymbolLayer::Marker(marker(one(), black(), Some(stroke(black(), sql(text)))))
+                }
+                Property::LabelText => SymbolLayer::Label(LabelSymbol::new(sql(text))),
+                Property::LabelSize => label(&|l| l.size = sql(text)),
+                Property::LabelColor => label(&|l| l.color = sql(text)),
+                Property::LabelPriority => label(&|l| l.priority = sql(text)),
+                Property::LabelHaloColor => label(&|l| {
+                    l.halo = Some(LabelHalo {
+                        color: sql(text),
+                        width: one(),
+                    })
+                }),
+                Property::LabelHaloWidth => label(&|l| {
+                    l.halo = Some(LabelHalo {
+                        color: black(),
+                        width: sql(text),
+                    })
+                }),
+            };
+            vec![layer]
+        }
+    };
+    Rule {
+        name: "check".into(),
+        filter: filter.map(str::to_string),
+        min_scale: None,
+        max_scale: None,
+        symbol: Symbol { layers },
     }
 }
 
@@ -909,6 +1031,72 @@ mod tests {
                 .contains("\nWHERE \"countries\".\"geom\" IS NOT NULL AND NOT ST_IsEmpty(")
         );
         assert!(!whole.sql.contains("ST_Intersects(\"countries\".\"geom\""));
+    }
+
+    /// Every public macro the helper SQL creates is listed, then the
+    /// render parameters, and nothing else.
+    #[test]
+    fn helper_names_list_every_public_macro_and_parameter() {
+        let names = helper_names();
+        for statement in helper_macros_sql() {
+            let name = macro_name(&statement).expect("a CREATE MACRO statement");
+            assert_eq!(names.contains(&name), !name.starts_with("__"), "{name}");
+        }
+        for name in [
+            "color_ramp",
+            "interpolate_linear",
+            "step",
+            "size_by_scale",
+            "scale_denominator",
+            "view_bbox",
+        ] {
+            assert!(names.contains(&name), "{name}: {names:?}");
+        }
+        assert_eq!(names[names.len() - 2..], RENDER_PARAMETERS);
+        // The parameters are the columns `compile` gives them.
+        let q = compile(
+            &carto_core::VectorStyle::default_line().rules[0],
+            &SOURCE,
+            &params(),
+        );
+        for name in RENDER_PARAMETERS {
+            assert!(q.sql.contains(&format!(" AS {name}")), "{name}");
+        }
+    }
+
+    /// The probe rule puts the expression in the property asked for and
+    /// nothing else in SQL, whatever the property.
+    #[test]
+    fn probe_rules_carry_one_expression() {
+        use Property::*;
+        let all = [
+            FillColor,
+            StrokeColor,
+            StrokeWidth,
+            MarkerSize,
+            MarkerFill,
+            MarkerStrokeColor,
+            MarkerStrokeWidth,
+            LabelText,
+            LabelSize,
+            LabelColor,
+            LabelPriority,
+            LabelHaloColor,
+            LabelHaloWidth,
+        ];
+        for property in all {
+            let rule = probe_rule(Some("x > 1"), Some((property, "expr")));
+            assert_eq!(rule.filter.as_deref(), Some("x > 1"));
+            let q = compile(&rule, &SOURCE, &params());
+            let found: Vec<_> = q
+                .slots
+                .iter()
+                .map(|s| (s.property, s.sql.as_str()))
+                .collect();
+            assert_eq!(found, [(property, "expr")], "{property:?}");
+        }
+        let bare = probe_rule(None, None);
+        assert!(bare.symbol.layers.is_empty() && bare.filter.is_none());
     }
 
     #[test]

@@ -8,6 +8,9 @@ use carto_session::{MetalTarget, Session, SessionError};
 
 uniffi::setup_scaffolding!();
 
+mod style;
+pub use style::*;
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum EngineError {

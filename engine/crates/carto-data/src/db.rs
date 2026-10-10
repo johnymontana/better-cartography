@@ -7,7 +7,10 @@ use carto_core::Bbox;
 use duckdb::Connection;
 
 use crate::domain::ProjectionDomain;
-use crate::style_query::{CompiledQuery, SlotValue, StyledRow, helper_macros_sql};
+use crate::style_query::{
+    CompiledQuery, Property, RenderParams, SlotValue, StyledRow, TableSource, compile,
+    helper_macros_sql, macro_name, probe_rule,
+};
 use crate::{DataError, quote_ident, quote_literal};
 
 /// The project database: one DuckDB file inside the `.bcarto` package (or
@@ -105,10 +108,7 @@ impl Database {
         conn.execute_batch("LOAD spatial;").map_err(spatial_error)?;
         for statement in helper_macros_sql() {
             conn.execute_batch(&statement).map_err(|e| {
-                let name = statement
-                    .split_once("MACRO ")
-                    .and_then(|(_, rest)| rest.split_once('('))
-                    .map_or("", |(name, _)| name);
+                let name = macro_name(&statement).unwrap_or_default();
                 DataError::Other(format!(
                     "could not register the style SQL macro {name}: {e}"
                 ))
@@ -395,6 +395,30 @@ impl Database {
             rows.sort_unstable_by_key(|r| r.feature_id);
         }
         Ok(rows)
+    }
+
+    /// Check style SQL against `source` without running it: a rule's
+    /// `filter`, or one expression for `property` (a colour, a length, a
+    /// label's text…), or both. The SQL is compiled into the query a render
+    /// with `params` would run ([`probe_rule`], [`compile`]), which is then
+    /// checked as [`query_styled`](Self::query_styled) checks it: DuckDB's
+    /// parser must find it one `SELECT` ([`one_select`]), and preparing it
+    /// binds it (unknown columns, functions and types) without executing
+    /// it. A refusal is the [`DataError::Db`] the render would have met,
+    /// worded the same: `Binder Error: Referenced column "POP" not found…`,
+    /// `Parser Error: …`, `Multiple statements provided`. Errors that only
+    /// running the query finds (a cast that fails for some row, `error()`)
+    /// pass: nothing runs.
+    pub fn check_style_sql(
+        &self,
+        source: &TableSource,
+        params: &RenderParams,
+        filter: Option<&str>,
+        property: Option<(Property, &str)>,
+    ) -> Result<(), DataError> {
+        let query = compile(&probe_rule(filter, property), source, params);
+        one_select(self.parser()?, &query.sql)?;
+        self.run(|conn| conn.prepare(&query.sql).map(drop))
     }
 
     /// This connection's own connection to the parse-only database (the
@@ -1507,6 +1531,119 @@ mod tests {
             width("__carto_params.scale_denominator").unwrap(),
             [Some(SlotValue::Number(2e7))]
         );
+    }
+
+    /// The style inspector's check (#161): a filter or one expression is
+    /// compiled as a render would and refused with the render's words, but
+    /// only prepared, never run, so a smuggled statement does nothing.
+    #[test]
+    fn check_style_sql_binds_without_running() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        let p = params("EPSG:3857");
+        let check = |filter: Option<&str>, property: Option<(Property, &str)>| {
+            let (result, statements) = db
+                .statements_run_by(|| db.check_style_sql(&SQUARES, &p, filter, property))
+                .unwrap();
+            // At most the prepared query (DuckDB logs what it prepares) and
+            // the no-op that recovers the connection after a failure.
+            assert!(
+                statements
+                    .iter()
+                    .all(|s| s.starts_with("SELECT \"squares\".rowid") || s == "SELECT 1"),
+                "{statements:?}"
+            );
+            assert_eq!(db.row_count("squares").unwrap(), 2);
+            result.map_err(|e| match e {
+                DataError::Db(e) => e.to_string(),
+                other => panic!("not a database error: {other}"),
+            })
+        };
+        assert_eq!(check(Some("pop > 5"), None), Ok(()));
+        assert_eq!(check(None, None), Ok(()));
+        for (property, sql) in [
+            (Property::FillColor, "color_ramp('viridis', pop / 20)"),
+            (
+                Property::StrokeWidth,
+                "size_by_scale(1, scale_denominator, 1e7)",
+            ),
+            (Property::LabelText, "name || ' ' || pop"),
+            (
+                Property::LabelHaloWidth,
+                "interpolate_linear(pop, 0, 1, 20, 3)",
+            ),
+            (
+                Property::MarkerStrokeColor,
+                "step(pop, '#000000', 15, '#ffffff')",
+            ),
+            (Property::LabelPriority, "pop"),
+        ] {
+            assert_eq!(check(None, Some((property, sql))), Ok(()), "{sql}");
+        }
+        // A filter may use the view as well.
+        assert_eq!(check(Some("ST_Intersects(geom, view_bbox)"), None), Ok(()));
+        // Only running finds a failed cast: nothing runs, so it passes.
+        assert_eq!(check(Some("CAST(name AS INTEGER) > 0"), None), Ok(()));
+
+        let refused = |filter, property| check(filter, property).unwrap_err();
+        let unknown = refused(
+            None,
+            Some((Property::FillColor, "color_ramp('viridis', population)")),
+        );
+        assert!(
+            unknown.starts_with("Binder Error: Referenced column \"population\" not found"),
+            "{unknown}"
+        );
+        let syntax = refused(Some("pop >"), None);
+        assert!(syntax.starts_with("Parser Error: syntax error"), "{syntax}");
+        let smuggled = refused(Some("true) ; DROP TABLE squares; SELECT (1"), None);
+        assert_eq!(smuggled, "Multiple statements provided");
+        let smuggled = refused(
+            None,
+            Some((
+                Property::LabelColor,
+                "'#fff') AS VARCHAR) AS p0 FROM squares; DROP TABLE squares; SELECT CAST(('#fff'",
+            )),
+        );
+        assert_eq!(smuggled, "Multiple statements provided");
+        // An unknown function, as the binder finds it.
+        let unknown = refused(None, Some((Property::StrokeWidth, "nope(pop)")));
+        assert!(
+            unknown.starts_with("Catalog Error: Scalar Function with name nope does not exist"),
+            "{unknown}"
+        );
+
+        // Whatever the map CRS: preparing binds the whole query only when
+        // DuckDB can type every render parameter without its value, and
+        // `view_bbox` is written differently for one CRS, another, and a
+        // view past the edge of the projection.
+        for target_crs in ["EPSG:4326", "EPSG:3857", "EPSG:8857"] {
+            for view_bbox in [
+                Bbox::new(0.0, 0.0, 30.0, 30.0),
+                Bbox::new(-2e7, -9e6, 2e7, 9e6),
+            ] {
+                let p = RenderParams {
+                    target_crs,
+                    scale_denominator: 1e7,
+                    view_bbox,
+                    window: None,
+                };
+                let property = Some((Property::FillColor, "population"));
+                let result = db.check_style_sql(&SQUARES, &p, None, property);
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("Referenced column \"population\" not found"),
+                    "{target_crs} {view_bbox:?}"
+                );
+                assert!(
+                    db.check_style_sql(&SQUARES, &p, Some("pop > 5"), None)
+                        .is_ok()
+                );
+            }
+        }
     }
 
     #[test]
