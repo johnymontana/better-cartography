@@ -33,7 +33,7 @@ use carto_labels::{
 };
 use geo_types::{Coord, Geometry};
 
-use crate::scene::Viewport;
+use crate::scene::{Viewport, example_value, sql_on_one_line};
 use crate::text;
 
 /// Values for label SQL that gives nothing usable for a feature.
@@ -710,7 +710,7 @@ fn midpoint(line: &[[f32; 2]]) -> [f32; 2] {
 
 impl LabelTemplate<'_> {
     /// One warning per label property that had unusable values, worded as
-    /// the scene's own.
+    /// the scene's own and on one line too.
     pub(crate) fn report(&self, layer_name: &str, rule_name: &str, warnings: &mut Vec<String>) {
         for label in &self.labels {
             for ((_, slot), (count, example)) in label.slots.iter().zip(&label.invalid) {
@@ -720,7 +720,7 @@ impl LabelTemplate<'_> {
                          no usable {} from `{}` (e.g. {example}) and use the default",
                         self.resolved,
                         slot.property.label(),
-                        slot.sql.trim(),
+                        sql_on_one_line(&slot.sql),
                     ));
                 }
             }
@@ -832,11 +832,7 @@ fn resolve(
         if !usable {
             let (count, example) = &mut label.invalid[k];
             if *count == 0 {
-                *example = match value {
-                    None => "NULL".to_string(),
-                    Some(SlotValue::Text(s)) => format!("“{s}”"),
-                    Some(SlotValue::Number(n)) => n.to_string(),
-                };
+                *example = example_value(value);
             }
             *count += 1;
         }

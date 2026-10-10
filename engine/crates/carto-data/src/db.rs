@@ -1,5 +1,7 @@
+use std::cell::OnceCell;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use carto_core::Bbox;
 use duckdb::Connection;
@@ -25,6 +27,11 @@ pub struct Database {
     /// Identifies the database (not the connection) among those opened in
     /// this process; [`try_clone`](Self::try_clone) keeps it.
     id: u64,
+    /// This connection's own connection to the parse-only database that
+    /// checks style queries ([`one_select`]), made by its first
+    /// [`query_styled`](Self::query_styled): never shared, so connections
+    /// on different threads check their queries in parallel.
+    parser: OnceCell<Connection>,
 }
 
 /// Databases opened so far in this process, for [`Database::id`].
@@ -107,7 +114,11 @@ impl Database {
                 ))
             })?;
         }
-        Ok(Database { conn, id })
+        Ok(Database {
+            conn,
+            id,
+            parser: OnceCell::new(),
+        })
     }
 
     /// The raw connection. Unlike this type's methods it does not recover
@@ -334,16 +345,20 @@ impl Database {
     /// Run a [style-compiled query](crate::style_query::compile): one row per
     /// feature with its geometry and a value for every SQL property.
     ///
-    /// Style SQL is user input, so the query runs as the argument of DuckDB's
-    /// `query()` table function: DuckDB parses it as exactly one `SELECT`
-    /// (a filter such as `true) ; DROP TABLE t; SELECT (1` is an error, not a
-    /// second statement), and a syntax error surfaces while the outer
-    /// statement is prepared, where the C API catches every exception, rather
-    /// than in statement extraction, which catches only `std::exception` and
-    /// aborted the process in the engine binaries until #95 was fixed; the
-    /// wrapper keeps that defence. Errors raised while the query runs (a
-    /// failed cast, `error()`) come back as errors too. Like every method
-    /// here it recovers after a failure, so the next query is unaffected.
+    /// Style SQL is user input pasted into the query, so the query runs only
+    /// once DuckDB's parser has found it to be exactly one `SELECT`
+    /// ([`one_select`]): a filter such as `true) ; DROP TABLE t; SELECT (1`
+    /// is an error and nothing of it runs. Preparing the query cannot be the
+    /// check, because `Connection::prepare` runs every statement but the
+    /// last of a string that holds several. The query is then prepared as
+    /// one statement and run with its render parameters bound
+    /// ([`CompiledQuery::params`]); it used to run inside DuckDB's `query()`
+    /// table function, which allowed one statement only but cannot see
+    /// bound parameters. A syntax error comes back as DuckDB's parser words
+    /// it, and errors raised while the query is bound (an unknown column) or
+    /// runs (a failed cast, `error()`) come back as errors too. Like every
+    /// method here it recovers after a failure, so the next query is
+    /// unaffected.
     ///
     /// The rows come in table order (by `rowid`, the
     /// [`feature_id`](StyledRow::feature_id)), the order features are drawn
@@ -353,10 +368,11 @@ impl Database {
     /// they are sorted here: otherwise overlapping features would stack
     /// differently in a view with a window than in one without.
     pub fn query_styled(&self, query: &CompiledQuery) -> Result<Vec<StyledRow>, DataError> {
-        let sql = format!("SELECT * FROM query({})", quote_literal(&query.sql));
+        one_select(self.parser()?, &query.sql)?;
         let mut rows: Vec<StyledRow> = self.run(|conn| {
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt.query_map([], |r| {
+            let mut stmt = conn.prepare(&query.sql)?;
+            let params = duckdb::params_from_iter(&query.params);
+            let rows = stmt.query_map(params, |r| {
                 let mut values = Vec::with_capacity(query.slots.len());
                 for (i, slot) in query.slots.iter().enumerate() {
                     let column = i + 2;
@@ -379,6 +395,16 @@ impl Database {
             rows.sort_unstable_by_key(|r| r.feature_id);
         }
         Ok(rows)
+    }
+
+    /// This connection's own connection to the parse-only database (the
+    /// `parser` field), made on first use.
+    fn parser(&self) -> Result<&Connection, DataError> {
+        if let Some(parser) = self.parser.get() {
+            return Ok(parser);
+        }
+        let parser = parser_connection()?;
+        Ok(self.parser.get_or_init(|| parser))
     }
 
     /// Bring the connection back to a clean state after a failed statement.
@@ -439,6 +465,74 @@ impl Database {
             "ATTACH {p} AS __copy_target; COPY FROM DATABASE {cur} TO __copy_target; DETACH __copy_target;"
         ))
     }
+}
+
+/// A DuckDB database of its own for [`one_select`]: in memory, empty, on one
+/// thread, without access to files, and running nothing but
+/// `json_serialize_sql`. Parsing there rather than on a project connection
+/// keeps the check out of the project database's query log (one statement
+/// per rule, [`Database::statements_run_by`]); the parser is the same.
+///
+/// It is opened once per process, and each [`Database`] checks its queries
+/// on a [connection of its own](parser_connection) to it, so the lock here
+/// is taken once per `Database`, to make that connection, and never per
+/// query: the layers the render thread builds in parallel, each on its own
+/// `Database` (`carto_render::cache`), check their queries in parallel too.
+static PARSER: OnceLock<Result<Mutex<Connection>, String>> = OnceLock::new();
+
+/// A new connection to the parse-only database ([`PARSER`]), which is
+/// opened on first use.
+fn parser_connection() -> Result<Connection, DataError> {
+    let parser = PARSER.get_or_init(|| {
+        duckdb::Config::default()
+            .threads(1)
+            .and_then(|c| c.enable_external_access(false))
+            .and_then(Connection::open_in_memory_with_flags)
+            .map(Mutex::new)
+            .map_err(|e| e.to_string())
+    });
+    let not_started = |e: &dyn std::fmt::Display| {
+        DataError::Other(format!("could not start DuckDB's SQL parser: {e}"))
+    };
+    let parser = parser.as_ref().map_err(|e| not_started(e))?;
+    let conn = parser.lock().unwrap_or_else(PoisonError::into_inner);
+    conn.try_clone().map_err(|e| not_started(&e))
+}
+
+/// Check, with DuckDB's own parser on `parser` (a connection to the
+/// parse-only database, [`PARSER`]), that `sql` is exactly one `SELECT`
+/// statement, without running any of it: `json_serialize_sql` parses its
+/// argument and serializes `SELECT` statements only. A syntax error comes
+/// back worded as DuckDB words it (`Parser Error: …`); anything else, more
+/// than one statement or one that is not a `SELECT`, is
+/// [`duckdb::Error::MultipleStatement`]: a compiled query starts with its
+/// own `SELECT`, so any other statement follows it. Both are
+/// [`DataError::Db`], like any other error in style SQL.
+fn one_select(parser: &Connection, sql: &str) -> Result<(), DataError> {
+    // `statements` lists what was parsed, and is missing when the parse
+    // failed or found a statement other than a `SELECT`. The common case
+    // reads nothing else, as each look into the JSON parses it again.
+    let statements: Option<i64> = parser
+        .prepare_cached(
+            "SELECT json_array_length(json_serialize_sql(CAST(? AS VARCHAR)), '$.statements')",
+        )?
+        .query_row([sql], |r| r.get(0))?;
+    if statements == Some(1) {
+        return Ok(());
+    }
+    let (kind, message): (Option<String>, Option<String>) = parser.query_row(
+        "SELECT json_extract_string(j, '$.error_type'), json_extract_string(j, '$.error_message') \
+         FROM (SELECT json_serialize_sql(CAST(? AS VARCHAR)) AS j)",
+        [sql],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Err(DataError::Db(match kind.as_deref() {
+        Some("parser") => duckdb::Error::DuckDBFailure(
+            duckdb::ffi::Error::new(duckdb::ffi::DuckDBError),
+            Some(format!("Parser Error: {}", message.unwrap_or_default())),
+        ),
+        _ => duckdb::Error::MultipleStatement,
+    }))
 }
 
 fn spatial_error(e: duckdb::Error) -> DataError {
@@ -649,7 +743,7 @@ mod tests {
         assert!(feats[0].geojson.starts_with(r#"{"type":"Polygon""#));
         assert!(feats[0].values.is_empty());
         assert_eq!(statements.len(), 1, "{statements:?}");
-        assert!(statements[0].starts_with("SELECT * FROM query('SELECT \"squares\".rowid"));
+        assert!(statements[0].starts_with("SELECT \"squares\".rowid"));
 
         let ext = db
             .extent_transformed("squares", "geom", "EPSG:4326", "EPSG:3857")
@@ -1161,16 +1255,126 @@ mod tests {
             let q = compile(&rule, &SQUARES, &params("EPSG:3857"));
             let (result, statements) = db.statements_run_by(|| db.query_styled(&q)).unwrap();
             assert!(matches!(result, Err(DataError::Db(_))), "{}", q.sql);
-            // The style's query, then the no-op that recovers the connection
-            // (defence against #95): no statement smuggled in by the style.
+            // At most the style's query, then the no-op that recovers the
+            // connection (defence against #95): no statement smuggled in by
+            // the style.
             assert!(
                 statements
                     .iter()
-                    .all(|s| s.starts_with("SELECT * FROM query(") || s == "SELECT 1"),
+                    .all(|s| s.starts_with("SELECT \"squares\".rowid") || s == "SELECT 1"),
                 "{statements:?}"
             );
             assert_eq!(db.row_count("squares").unwrap(), 2);
         }
+    }
+
+    /// Style SQL that would make the query more than one statement is
+    /// refused before anything runs, whichever part of the style ends the
+    /// statement: DuckDB's parser counts the statements of the whole query.
+    #[test]
+    fn smuggled_statements_are_refused_before_anything_runs() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        let filter = |f: &str| fill_rule(Color::WHITE.into(), 1.0.into(), Some(f));
+        for rule in [
+            filter("true) ; DROP TABLE squares; SELECT (1"),
+            fill_rule(
+                sql(
+                    "'#fff') AS VARCHAR) AS p0 FROM squares; DROP TABLE squares; \
+                     SELECT CAST(('#fff'",
+                ),
+                1.0.into(),
+                None,
+            ),
+            // Two `SELECT`s are two statements too.
+            filter("true) ; SELECT (1"),
+            // The fill opens a comment that the filter closes: neither part
+            // ends the statement on its own, the whole query does.
+            fill_rule(
+                sql("/*"),
+                1.0.into(),
+                Some("*/ '#fff') AS VARCHAR) AS p0 FROM squares; DROP TABLE squares; SELECT (1"),
+            ),
+        ] {
+            let q = compile(&rule, &SQUARES, &params("EPSG:3857"));
+            let (result, statements) = db.statements_run_by(|| db.query_styled(&q)).unwrap();
+            let Err(DataError::Db(e)) = result else {
+                panic!("{result:?}: {}", q.sql);
+            };
+            assert!(
+                matches!(e, duckdb::Error::MultipleStatement),
+                "{e:?}: {}",
+                q.sql
+            );
+            assert!(e.to_string().contains("Multiple statements"), "{e}");
+            assert!(statements.is_empty(), "{statements:?}");
+            assert_eq!(db.row_count("squares").unwrap(), 2);
+        }
+
+        // A syntax error anywhere is the parser's error, and nothing runs.
+        let q = compile(&filter("pop >"), &SQUARES, &params("EPSG:3857"));
+        let (result, statements) = db.statements_run_by(|| db.query_styled(&q)).unwrap();
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("Parser Error: syntax error"), "{message}");
+        assert!(!message.contains('\n'), "{message}");
+        assert!(statements.is_empty(), "{statements:?}");
+
+        // A `?` in style SQL is not a render parameter: the count is wrong.
+        let q = compile(&filter("pop > ?"), &SQUARES, &params("EPSG:3857"));
+        assert!(matches!(db.query_styled(&q), Err(DataError::Db(_))));
+
+        // Why preparing the query is not the check: the duckdb crate runs
+        // every statement but the last of a string that holds several. If
+        // this fails, it no longer does, and the check could go.
+        db.execute_batch("CREATE TABLE victim AS SELECT 1 AS x")
+            .unwrap();
+        drop(db.conn().prepare("SELECT 1; DROP TABLE victim; SELECT 2"));
+        assert!(
+            db.row_count("victim").is_err(),
+            "duckdb::Connection::prepare no longer runs earlier statements"
+        );
+        assert_eq!(db.row_count("squares").unwrap(), 2);
+    }
+
+    /// Connections on different threads, as the render thread's parallel
+    /// layer builds use them, check their queries on parser connections of
+    /// their own, and each check still refuses what it must.
+    #[test]
+    fn clones_check_style_queries_on_their_own_threads() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        let good = compile(
+            &fill_rule(Color::WHITE.into(), 1.0.into(), Some("pop > 15")),
+            &SQUARES,
+            &params("EPSG:3857"),
+        );
+        let smuggled = compile(
+            &fill_rule(
+                Color::WHITE.into(),
+                1.0.into(),
+                Some("true) ; DROP TABLE squares; SELECT (1"),
+            ),
+            &SQUARES,
+            &params("EPSG:3857"),
+        );
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                let clone = db.try_clone().unwrap();
+                let (good, smuggled) = (&good, &smuggled);
+                s.spawn(move || {
+                    for _ in 0..5 {
+                        assert_eq!(clone.query_styled(good).unwrap().len(), 1);
+                        assert!(matches!(
+                            clone.query_styled(smuggled),
+                            Err(DataError::Db(duckdb::Error::MultipleStatement))
+                        ));
+                    }
+                });
+            }
+        });
+        assert_eq!(db.row_count("squares").unwrap(), 2);
     }
 
     #[test]
@@ -1496,11 +1700,16 @@ mod tests {
             let query = compile(&rule, &SQUARES, &params);
             let rows = db.query_styled(&query).unwrap();
             assert_eq!(rows.len(), 1, "{target} {filter:?}: only square A");
-            // The plan of the statement `query_styled` runs.
-            let explain = format!("EXPLAIN SELECT * FROM query({})", quote_literal(&query.sql));
-            let mut stmt = db.conn().prepare(&explain).unwrap();
+            // The plan of the statement `query_styled` runs, with the render
+            // parameters bound.
+            let mut stmt = db
+                .conn()
+                .prepare(&format!("EXPLAIN {}", query.sql))
+                .unwrap();
             let plan: Vec<String> = stmt
-                .query_map([], |r| r.get::<_, String>(1))
+                .query_map(duckdb::params_from_iter(&query.params), |r| {
+                    r.get::<_, String>(1)
+                })
                 .unwrap()
                 .collect::<duckdb::Result<_>>()
                 .unwrap();
@@ -1556,7 +1765,7 @@ mod tests {
             // What DuckDB itself returns, for the record.
             let mut stmt = db.conn().prepare(&query.sql).unwrap();
             let raw: Vec<i64> = stmt
-                .query_map([], |r| r.get(0))
+                .query_map(duckdb::params_from_iter(&query.params), |r| r.get(0))
                 .unwrap()
                 .collect::<duckdb::Result<_>>()
                 .unwrap();

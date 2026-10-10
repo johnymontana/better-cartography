@@ -23,12 +23,12 @@
 //! geometry. The query returns it reprojected to the map CRS; a geographic
 //! layer's geometry is first clipped to the map projection's domain and
 //! split where the projection cuts the globe open (#12), and features with
-//! nothing inside the domain are left out. The parameters live in a
-//! one-row subquery named
-//! [`PARAMS_ALIAS`]. If the layer has a column called `scale_denominator` or
-//! `view_bbox`, the bare name is ambiguous and DuckDB rejects the
-//! expression: qualify it, as `"<table>".view_bbox` for the column or
-//! `__carto_params.view_bbox` for the parameter.
+//! nothing inside the domain are left out. The parameters are bound to the
+//! query (`?`, [`CompiledQuery::params`]) and live in a one-row subquery
+//! named [`PARAMS_ALIAS`]. If the layer has a column called
+//! `scale_denominator` or `view_bbox`, the bare name is ambiguous and DuckDB
+//! rejects the expression: qualify it, as `"<table>".view_bbox` for the
+//! column or `__carto_params.view_bbox` for the parameter.
 //!
 //! Colours are hex strings (`#rrggbb` or `#rrggbbaa`), lengths numbers in
 //! points, a label's text any value cast to text and its priority a number.
@@ -125,8 +125,14 @@ pub struct Slot {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompiledQuery {
     /// The `SELECT`, which [`Database::query_styled`](crate::Database::query_styled)
-    /// runs inside DuckDB's `query()` table function.
+    /// prepares as one statement and runs with [`params`](Self::params)
+    /// bound.
     pub sql: String,
+    /// The value of each `?` in [`sql`](Self::sql), in order: the render
+    /// parameters, `None` (bound as `NULL`) for a value that is not finite.
+    /// Style SQL adds none; a `?` in an expression makes the count wrong,
+    /// which DuckDB rejects like any other error in it.
+    pub params: Vec<Option<f64>>,
     pub slots: Vec<Slot>,
 }
 
@@ -176,13 +182,26 @@ pub struct StyledRow {
 /// Compile `rule` against `source` into a single query.
 ///
 /// This is pure string building, so the SQL can be asserted in tests. The
-/// render parameters are written into the query as literals in a one-row
-/// [`PARAMS_ALIAS`] subquery rather than bound with `?`: the query runs
-/// inside DuckDB's `query()` table function
-/// ([`Database::query_styled`](crate::Database::query_styled)), which takes
-/// one string and binds no parameters, and until #95 was fixed bound
-/// parameters also failed to prepare inside spatial functions in the
-/// binaries that link Skia. Expressions refer to them by name either way.
+/// render parameters are bound (PLAN §4.6): each is a `?` in a one-row
+/// [`PARAMS_ALIAS`] subquery, with its value in [`CompiledQuery::params`],
+/// so expressions refer to them by name and a rule's SQL does not change
+/// with the scale or the view (only a [window](RenderParams::window) is
+/// written in as literals, which the R-tree index needs).
+///
+/// Style SQL is pasted into the query as written, so it could end the
+/// statement and start another (`true) ; DROP TABLE t; SELECT (1`).
+/// [`Database::query_styled`](crate::Database::query_styled) therefore runs
+/// the query only once DuckDB's parser, through `json_serialize_sql`, has
+/// found it to be exactly one `SELECT`; anything else is an error and
+/// nothing runs. The whole query is checked, not each expression, because
+/// an expression can open a quote or a comment that a later part of the
+/// query closes. This guard replaces running the query inside DuckDB's
+/// `query()` table function, which also allowed only one statement but
+/// cannot see bound parameters. Preparing the query is no check:
+/// `duckdb::Connection::prepare` runs every statement but the last of a
+/// string that holds several. DuckDB still evaluates each rule as one
+/// `SELECT` (PLAN §4.2).
+///
 /// Scale ranges (`min_scale`, `max_scale`) are not applied here. With a
 /// [`window`](RenderParams::window) only the features that intersect it are
 /// read, through the table's R-tree index.
@@ -257,11 +276,12 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
         }
         None => format!("{g} IS NOT NULL"),
     };
+    // The parameters' values, in the order of their `?`s.
+    let mut values = vec![bound(params.scale_denominator)];
+    let view_bbox = view_bbox_sql(params.view_bbox, source.crs, params.target_crs, &mut values);
     sql.push_str(&format!(
-        "\nFROM {t}, (SELECT {} AS scale_denominator, {} AS view_bbox) AS {PARAMS_ALIAS}\
-         \nWHERE {selection}",
-        double_literal(params.scale_denominator),
-        view_bbox_sql(params.view_bbox, source.crs, params.target_crs),
+        "\nFROM {t}, (SELECT CAST(? AS DOUBLE) AS scale_denominator, {view_bbox} AS view_bbox) \
+         AS {PARAMS_ALIAS}\nWHERE {selection}"
     ));
     // A feature wholly outside the map projection's domain clips to an
     // empty geometry, which has nothing to draw. With a window the test
@@ -281,14 +301,20 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
     if let Some(filter) = rule.filter.as_deref().filter(|f| !f.trim().is_empty()) {
         sql.push_str(&format!(" AND ({filter}\n)"));
     }
-    CompiledQuery { sql, slots }
+    CompiledQuery {
+        sql,
+        params: values,
+        slots,
+    }
 }
 
 /// Grid segments per side when mapping the view into the layer's CRS.
 const VIEW_GRID: u32 = 16;
 
 /// The `view_bbox` parameter: `view` (in `target_crs`) as a rectangle in
-/// `source_crs`, the layer's CRS (see the [module docs](self)).
+/// `source_crs`, the layer's CRS (see the [module docs](self)). What
+/// depends on the view is bound: the value of each `?` in the SQL is added
+/// to `params`, in order.
 ///
 /// With one CRS this is the view itself. Otherwise a 17 × 17 grid over the
 /// view is mapped into the layer's CRS, and the rectangle is the samples'
@@ -302,16 +328,17 @@ const VIEW_GRID: u32 = 16;
 /// it is also clamped to the world, and it reaches a pole and all
 /// longitudes when that pole is in view (as in a polar stereographic map,
 /// where no sample need land on the pole itself).
-fn view_bbox_sql(view: Bbox, source_crs: &str, target_crs: &str) -> String {
+fn view_bbox_sql(
+    view: Bbox,
+    source_crs: &str,
+    target_crs: &str,
+    params: &mut Vec<Option<f64>>,
+) -> String {
     let d = double_literal;
+    let corners = [view.min_x, view.min_y, view.max_x, view.max_y].map(bound);
     if source_crs == target_crs {
-        return format!(
-            "ST_MakeEnvelope({}, {}, {}, {})",
-            d(view.min_x),
-            d(view.min_y),
-            d(view.max_x),
-            d(view.max_y)
-        );
+        params.extend(corners);
+        return "ST_MakeEnvelope(?, ?, ?, ?)".to_string();
     }
     let (src, tgt) = (quote_literal(source_crs), quote_literal(target_crs));
     let n = VIEW_GRID;
@@ -337,48 +364,50 @@ fn view_bbox_sql(view: Bbox, source_crs: &str, target_crs: &str) -> String {
     );
     // A pole in view adds its latitude at both ends of the longitude range.
     let poles = if geographic {
-        let view_rect = format!(
-            "ST_MakeEnvelope({}, {}, {}, {})",
-            d(view.min_x),
-            d(view.min_y),
-            d(view.max_x),
-            d(view.max_y)
-        );
         format!(
             "\n      UNION ALL SELECT x, lat, true FROM (VALUES (90.0), (-90.0)) AS p(lat), \
              (VALUES (-180.0), (180.0)) AS q(x) \
-             WHERE ST_Intersects({view_rect}, ST_Transform(ST_Point(0, lat), {src}, {tgt}, true))"
+             WHERE ST_Intersects(ST_MakeEnvelope(?, ?, ?, ?), \
+             ST_Transform(ST_Point(0, lat), {src}, {tgt}, true))"
         )
     } else {
         String::new()
     };
+    // The values of the `?`s below, in order: the tolerance (twice), the
+    // grid's origin and steps, then the view's corners for the poles.
+    params.extend([tolerance, tolerance, view.min_x, dx, view.min_y, dy].map(bound));
+    if geographic {
+        params.extend(corners);
+    }
     format!(
         "(SELECT CASE WHEN bool_and(ok) THEN ST_MakeEnvelope(\
          \n      greatest(min(x) - (max(x) - min(x)) / 32, {lx0}), greatest(min(y) - (max(y) - min(y)) / 32, {ly0}),\
          \n      least(max(x) + (max(x) - min(x)) / 32, {lx1}), least(max(y) + (max(y) - min(y)) / 32, {ly1}))\
          \n    ELSE {everything} END\
          \n  FROM (SELECT ST_X(s) AS x, ST_Y(s) AS y, coalesce(isfinite(ST_X(s)) AND isfinite(ST_Y(s)) \
-         AND abs(ST_X(b) - mx) <= {tol} AND abs(ST_Y(b) - my) <= {tol}, false) AS ok\
+         AND abs(ST_X(b) - mx) <= ? AND abs(ST_Y(b) - my) <= ?, false) AS ok\
          \n    FROM (SELECT mx, my, s, ST_Transform(s, {src}, {tgt}, true) AS b\
          \n      FROM (SELECT mx, my, ST_Transform(ST_Point(mx, my), {tgt}, {src}, true) AS s\
-         \n        FROM (SELECT {x0} + i * {dx} AS mx, {y0} + j * {dy} AS my \
+         \n        FROM (SELECT ? + i * ? AS mx, ? + j * ? AS my \
          FROM range(0, {samples}) AS gi(i), range(0, {samples}) AS gj(j))))\
          {poles}))",
         lx0 = d(lo_x),
         ly0 = d(lo_y),
         lx1 = d(hi_x),
         ly1 = d(hi_y),
-        tol = d(tolerance),
-        x0 = d(view.min_x),
-        y0 = d(view.min_y),
-        dx = d(dx),
-        dy = d(dy),
         samples = n + 1,
     )
 }
 
+/// A render parameter's value: `None`, bound as `NULL`, when it is not
+/// finite.
+fn bound(v: f64) -> Option<f64> {
+    v.is_finite().then_some(v)
+}
+
 /// A `DOUBLE` literal: scientific notation, which DuckDB reads as `DOUBLE`
-/// (a plain `0.5` would be a `DECIMAL`). Non-finite values become `NULL`.
+/// (a plain `0.5` would be a `DECIMAL`), for the constants of a query and
+/// its [window](RenderParams::window). Non-finite values become `NULL`.
 fn double_literal(v: f64) -> String {
     if v.is_finite() {
         format!("{v:e}")
@@ -561,11 +590,24 @@ mod tests {
         // The map CRS differs, so `view_bbox` is the view mapped into the
         // layer's CRS (evaluated in the db tests).
         assert!(
-            q.sql
-                .contains("FROM \"countries\", (SELECT 2.5e7 AS scale_denominator, (SELECT CASE"),
+            q.sql.contains(
+                "FROM \"countries\", (SELECT CAST(? AS DOUBLE) AS scale_denominator, \
+                 (SELECT CASE"
+            ),
             "{}",
             q.sql
         );
+        // Bound: the scale, then for `view_bbox` the tolerance (twice), the
+        // grid's origin and steps, and the view for the poles.
+        let (tolerance, dx, dy) = (6.25e-3, 4.5 / 16.0, 6.25 / 16.0);
+        assert_eq!(
+            q.params,
+            [
+                2.5e7, tolerance, tolerance, -1.5, dx, -2.0, dy, -1.5, -2.0, 3.0, 4.25
+            ]
+            .map(Some)
+        );
+        assert_eq!(placeholders(&q.sql), q.params.len(), "{}", q.sql);
         assert!(
             q.sql
                 .contains("ST_Transform(ST_Point(mx, my), 'EPSG:8857', 'EPSG:4326', true) AS s"),
@@ -756,13 +798,61 @@ mod tests {
         assert!(q.sql.contains("ST_AsGeoJSON(\"countries\".\"geom\")"));
         assert!(
             q.sql.contains(
-                "(SELECT CAST(NULL AS DOUBLE) AS scale_denominator, \
-                 ST_MakeEnvelope(-1.5e0, -2e0, 3e0, 4.25e0) AS view_bbox) AS __carto_params"
+                "(SELECT CAST(? AS DOUBLE) AS scale_denominator, \
+                 ST_MakeEnvelope(?, ?, ?, ?) AS view_bbox) AS __carto_params"
             ),
             "one CRS: view_bbox is the view; {}",
             q.sql
         );
+        // A scale that is not a number is bound as NULL.
+        assert_eq!(
+            q.params,
+            [None, Some(-1.5), Some(-2.0), Some(3.0), Some(4.25)]
+        );
+        assert_eq!(placeholders(&q.sql), q.params.len());
         assert!(!q.sql.contains(" AND "));
+    }
+
+    /// The scale and the view are bound, not written into the SQL: a rule
+    /// compiles to the same SQL at every scale and view, and only the
+    /// parameters differ. Style SQL refers to them by name either way.
+    #[test]
+    fn render_parameters_are_bound() {
+        let symbol = Symbol {
+            layers: vec![SymbolLayer::Fill(FillSymbol {
+                color: sql("step(scale_denominator, '#ff0000', 1e7, '#0000ff')"),
+            })],
+        };
+        let rule = rule(symbol, Some("ST_Intersects(geom, view_bbox)"));
+        for target_crs in ["EPSG:4326", "EPSG:3857", "EPSG:8857"] {
+            let near = RenderParams {
+                target_crs,
+                ..params()
+            };
+            let far = RenderParams {
+                scale_denominator: 1e9,
+                view_bbox: Bbox::new(-170.0, -80.0, 170.0, 80.0),
+                ..near
+            };
+            let (a, b) = (
+                compile(&rule, &SOURCE, &near),
+                compile(&rule, &SOURCE, &far),
+            );
+            assert_eq!(a.sql, b.sql, "{target_crs}");
+            assert_ne!(a.params, b.params, "{target_crs}");
+            assert_eq!((a.params[0], b.params[0]), (Some(2.5e7), Some(1e9)));
+            assert_eq!(placeholders(&a.sql), a.params.len(), "{target_crs}");
+            assert!(
+                !a.sql.contains("2.5e7") && !a.sql.contains("-1.5e0"),
+                "{}",
+                a.sql
+            );
+        }
+    }
+
+    /// How many `?`s `sql` has (the tests' style SQL has none in strings).
+    fn placeholders(sql: &str) -> usize {
+        sql.matches('?').count()
     }
 
     /// A window selects the features as an `ST_Intersects` of the column
@@ -796,6 +886,8 @@ mod tests {
             &SOURCE,
             &params(),
         );
+        // The window is written in, not bound: the parameters are the same.
+        assert_eq!(q.params, whole.params);
         assert!(
             whole
                 .sql

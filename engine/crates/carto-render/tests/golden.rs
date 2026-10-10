@@ -488,12 +488,11 @@ fn rules_3857() {
             .unwrap();
         let queries: Vec<_> = statements
             .iter()
-            .filter(|s| s.starts_with("SELECT * FROM query("))
+            .filter(|s| s.starts_with("SELECT \"streets\".rowid"))
             .collect();
         assert_eq!(queries.len(), applicable.len(), "{golden}: {statements:#?}");
         for (query, rule) in queries.iter().zip(&applicable) {
-            // The filter as it appears inside the quoted `query()` argument.
-            let filter = rule.filter.as_deref().unwrap().replace('\'', "''");
+            let filter = rule.filter.as_deref().unwrap();
             assert!(
                 query.contains(&format!("AND ({filter}\n)")),
                 "{golden}: rule “{}” runs with its filter: {query}",
