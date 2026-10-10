@@ -198,4 +198,5 @@ Mac in place of the second-person check; a real pinch and 60 fps by eye were not
 as PR #149: both `MLXLanguageModel` (Qwen3-4B-4bit) and `SystemLanguageModel` called
 `ListLayersTool` and answered correctly. The figures are in the ADR 0004 addendum. The
 app now targets macOS 27.0 and its CI job installs the Metal toolchain. The engine stays
-on 26.0 until #148.
+on 26.0 until #148. Resolved by #148: the engine targets 27.0 too, as do its Swift package
+and the static dependencies since #175.

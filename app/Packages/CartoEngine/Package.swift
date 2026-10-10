@@ -2,11 +2,13 @@
 // Swift package wrapping the Rust engine. `scripts/build-engine.sh` writes the
 // generated bindings into Sources/CartoEngine and the XCFramework next to this
 // file; both are gitignored build products (Apache-2.0, like the engine).
+// The platform is the app's deployment target (AGENTS.md, Known constraints;
+// scripts/check-deployment-target.sh).
 import PackageDescription
 
 let package = Package(
     name: "CartoEngine",
-    platforms: [.macOS("26.0")],
+    platforms: [.macOS("27.0")],
     products: [
         .library(name: "CartoEngine", targets: ["CartoEngine"]),
     ],

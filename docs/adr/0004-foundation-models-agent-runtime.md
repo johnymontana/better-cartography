@@ -72,4 +72,5 @@ Findings:
   `MLXLLM`, `MLXLMCommon`, `HuggingFace` and `Tokenizers` are linked.
 - The app now targets macOS 27.0. The engine stays at 26.0 until its CI job
   moves off the macOS 26 runner; objects built for 26 link into the app
-  without warnings.
+  without warnings. Resolved by #148: the engine targets 27.0 too, and since #175
+  so do its Swift package and the static dependencies.
