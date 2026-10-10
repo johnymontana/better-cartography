@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::display_list::BlendMode;
 use crate::geo::{Bbox, Crs};
-use crate::style::VectorStyle;
+use crate::style::{RasterStyle, VectorStyle};
 use crate::terrain::TerrainPipeline;
 
 /// Bumped whenever `project.json` changes shape; `package::load` refuses
@@ -270,6 +270,10 @@ impl Layer {
         Self::new(name, LayerKind::Vector { source, style })
     }
 
+    pub fn raster(name: impl Into<String>, source: RasterSource, style: RasterStyle) -> Self {
+        Self::new(name, LayerKind::Raster { source, style })
+    }
+
     pub fn group(name: impl Into<String>, children: Vec<Layer>) -> Self {
         Self::new(name, LayerKind::Group { children })
     }
@@ -304,6 +308,9 @@ pub enum LayerKind {
     },
     Raster {
         source: RasterSource,
+        /// Projects written before raster styles read with the default.
+        #[serde(default)]
+        style: RasterStyle,
     },
     Terrain {
         source: RasterSource,
@@ -351,6 +358,8 @@ pub enum VectorSource {
     },
 }
 
+/// A raster file read through GDAL on demand: a local path, or an
+/// `http(s)://` URL (a cloud-optimized GeoTIFF), read through `/vsicurl/`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RasterSource {
     pub path: PathBuf,
@@ -394,6 +403,29 @@ mod tests {
         assert_eq!(p, back);
         assert!(json.contains(r#""type": "vector""#));
         assert!(json.contains(r#""kind": "table""#));
+    }
+
+    /// A raster layer written before raster styles (#212) reads with the
+    /// default style, and a styled one round-trips.
+    #[test]
+    fn raster_layers_read_without_a_style() {
+        let json = r#"{"id": "6a1f0f0e-8d3b-4c55-9a51-2b7f1e0c9d41", "name": "dem",
+            "type": "raster", "source": {"path": "dem.tif"}}"#;
+        let layer: Layer = serde_json::from_str(json).unwrap();
+        let LayerKind::Raster { source, style } = &layer.kind else {
+            panic!("{layer:?}");
+        };
+        assert_eq!(source.path, PathBuf::from("dem.tif"));
+        assert_eq!(*style, RasterStyle::default());
+        let styled = Layer::raster(
+            "rgb",
+            RasterSource {
+                path: "rgb.tif".into(),
+            },
+            RasterStyle::default_for(4, Some(4)),
+        );
+        let back: Layer = serde_json::from_str(&serde_json::to_string(&styled).unwrap()).unwrap();
+        assert_eq!(back, styled);
     }
 
     #[test]

@@ -33,7 +33,9 @@ enum Command {
         #[arg(long)]
         crs: Option<String>,
     },
-    /// Import a vector file into a package and add a layer for it.
+    /// Add a layer to a package: a vector file is imported into it, a GDAL
+    /// raster (a GeoTIFF, or an http(s):// URL of a cloud-optimized one) is
+    /// read in place, by its absolute path.
     Add {
         package: PathBuf,
         file: PathBuf,
@@ -788,7 +790,9 @@ enum StyleAction {
         package: PathBuf,
         /// Layer id, as printed by `carto layers`.
         layer: String,
-        /// Replace the whole style with JSON read from this file (`-` for stdin).
+        /// Replace the whole style with JSON: inline (starting with `{`), or
+        /// read from this file (`-` for stdin). A raster layer takes a raster
+        /// style, e.g. '{"bands":{"type":"single_band","ramp":"hypsometric"}}'.
         #[arg(long, conflicts_with_all = ["fill", "stroke", "width"])]
         json: Option<PathBuf>,
         /// Fill colour: ff0000, '#ff0000' or '#ff000080' (quote a leading #).
@@ -1091,9 +1095,12 @@ fn main() -> Result<()> {
             name,
         } => {
             let mut s = Session::open_package(&package).context("opening package")?;
-            let layer = s
-                .import_vector(&file, name.as_deref())
-                .context("importing")?;
+            let layer = if carto_session::is_raster_file(&file) {
+                s.import_raster(&file, name.as_deref())
+            } else {
+                s.import_vector(&file, name.as_deref())
+            }
+            .context("importing")?;
             s.save_package(&package).context("saving package")?;
             println!(
                 "added layer “{}” ({}) id={}",
@@ -1265,7 +1272,10 @@ fn main() -> Result<()> {
             let mut s = Session::open_package(&package).context("opening package")?;
             let changed = match json {
                 Some(path) => {
-                    let text = if path.as_os_str() == "-" {
+                    let inline = path.to_str().filter(|t| t.trim_start().starts_with('{'));
+                    let text = if let Some(json) = inline {
+                        json.to_string()
+                    } else if path.as_os_str() == "-" {
                         std::io::read_to_string(std::io::stdin()).context("reading stdin")?
                     } else {
                         std::fs::read_to_string(&path)
@@ -1422,6 +1432,57 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    /// `carto add` adds a raster as a raster layer and a vector file as an
+    /// imported table, and `style set --json` takes inline JSON.
+    #[test]
+    fn add_detects_rasters() {
+        let dir = tempfile::tempdir().unwrap();
+        let tif = dir.path().join("dem.tif");
+        carto_data::raster::test_rasters::write_gradient(&tif);
+        let geojson = dir.path().join("square.geojson");
+        std::fs::write(
+            &geojson,
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
+            "properties": {}, "geometry": {"type": "Point", "coordinates": [1, 2]}}]}"#,
+        )
+        .unwrap();
+        assert!(carto_session::is_raster_file(&tif));
+        assert!(!carto_session::is_raster_file(&geojson));
+        assert!(!carto_session::is_raster_file(&dir.path().join("none.tif")));
+        let cli = Cli::try_parse_from([
+            "carto",
+            "add",
+            "m.bcarto",
+            tif.to_str().unwrap(),
+            "--name",
+            "DEM",
+        ])
+        .unwrap();
+        let Command::Add { file, name, .. } = cli.command else {
+            panic!("not add");
+        };
+        assert_eq!((file, name.as_deref()), (tif, Some("DEM")));
+        let cli = Cli::try_parse_from([
+            "carto",
+            "style",
+            "set",
+            "m.bcarto",
+            "L1",
+            "--json",
+            r#"{"bands":{"type":"rgb"}}"#,
+        ])
+        .unwrap();
+        let Command::Style {
+            action: StyleAction::Set {
+                json: Some(json), ..
+            },
+        } = cli.command
+        else {
+            panic!("not style set --json");
+        };
+        assert_eq!(json.to_str(), Some(r#"{"bands":{"type":"rgb"}}"#));
+    }
 
     #[test]
     fn style_library_commands_parse() {

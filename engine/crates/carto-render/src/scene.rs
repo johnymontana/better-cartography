@@ -20,11 +20,12 @@
 //! ([`carto_data::layer_window`]): DuckDB answers that from the table's
 //! R-tree index. On the canvas a layer draws at most [`VERTEX_BUDGET`]
 //! coordinates, but for one feature in view that alone holds more; exports
-//! draw everything. Each
-//! table-backed vector layer is built on its own (a [`Fragment`]) and the
-//! scene assembled from them, so the canvas's render thread can build layers
-//! in parallel and keep them between scenes (`crate::cache`). Generalization
-//! (#11) and raster layers follow.
+//! draw everything. A raster layer reads a window of its raster for the
+//! view and draws it as one image over the view (`crate::raster_layer`).
+//! Each table-backed vector layer and raster layer is built on its own (a
+//! [`Fragment`]) and the scene assembled from them, so the canvas's render
+//! thread can build layers in parallel and keep them between scenes
+//! (`crate::cache`). Generalization (#11) follows.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -213,7 +214,7 @@ pub fn build_scene_with(
     options: SceneOptions,
 ) -> Result<DisplayList, RenderError> {
     let mut fragments = HashMap::new();
-    for layer in drawn_vector_layers(project, vp) {
+    for layer in drawn_layers(project, vp) {
         fragments.insert(
             layer.id,
             build_fragment(db, project, layer, vp, options.vertex_budget)?,
@@ -238,10 +239,10 @@ pub(crate) struct Fragment {
     pub warnings: Vec<String>,
 }
 
-/// The table-backed vector layers a scene of `project` at `vp` draws: the
-/// visible ones within their scale range, in visible groups within theirs,
-/// in drawing order. Each needs a [`Fragment`].
-pub(crate) fn drawn_vector_layers<'a>(project: &'a Project, vp: &Viewport) -> Vec<&'a Layer> {
+/// The layers a scene of `project` at `vp` builds a [`Fragment`] for:
+/// table-backed vector layers and raster layers, the visible ones within
+/// their scale range, in visible groups within theirs, in drawing order.
+pub(crate) fn drawn_layers<'a>(project: &'a Project, vp: &Viewport) -> Vec<&'a Layer> {
     fn walk<'a>(layers: &'a [Layer], scale: f64, out: &mut Vec<&'a Layer>) {
         for layer in layers {
             if !layer.visible || !layer.shows_at_scale(scale) {
@@ -252,7 +253,8 @@ pub(crate) fn drawn_vector_layers<'a>(project: &'a Project, vp: &Viewport) -> Ve
                 LayerKind::Vector {
                     source: VectorSource::Table { .. },
                     ..
-                } => out.push(layer),
+                }
+                | LayerKind::Raster { .. } => out.push(layer),
                 _ => {}
             }
         }
@@ -328,6 +330,12 @@ fn assemble_layer(
                 warnings.extend(f.warnings);
             }
         }
+        LayerKind::Raster { .. } => {
+            if let Some(f) = fragment(layer) {
+                group.items = f.items;
+                warnings.extend(f.warnings);
+            }
+        }
         // Layers the renderer cannot draw yet keep their (empty) group, so
         // the scene still mirrors the layer tree, and say so: a layer never
         // draws nothing without a warning saying why (#218).
@@ -340,7 +348,7 @@ fn assemble_layer(
             layer.name,
             path.display()
         )),
-        LayerKind::Raster { .. } | LayerKind::Terrain { .. } => warnings.push(format!(
+        LayerKind::Terrain { .. } => warnings.push(format!(
             "layer “{}” was not drawn: {} layers are not supported by the renderer yet",
             layer.name,
             layer.kind.type_name()
@@ -382,6 +390,11 @@ pub(crate) fn build_fragment(
     vp: &Viewport,
     budget: usize,
 ) -> Result<Fragment, RenderError> {
+    if let LayerKind::Raster { .. } = layer.kind {
+        return Ok(crate::raster_layer::build_raster_fragment(
+            project, layer, vp,
+        ));
+    }
     let LayerKind::Vector {
         source:
             VectorSource::Table {
@@ -2417,7 +2430,8 @@ mod tests {
 
     /// No visible layer draws nothing in silence: every kind the renderer
     /// cannot draw yet, at any depth of the tree, gets one warning naming
-    /// it; hidden layers and those out of scale range get none.
+    /// it; hidden layers and those out of scale range get none. Raster
+    /// layers draw (#212): their fragment carries their own warnings.
     #[test]
     fn every_undrawable_visible_layer_warns_once() {
         let raster = || carto_core::RasterSource {
@@ -2436,11 +2450,17 @@ mod tests {
         };
         let mut hidden = file("Hidden file");
         hidden.visible = false;
-        let mut out_of_range = Layer::new("Far raster", LayerKind::Raster { source: raster() });
+        let mut out_of_range = Layer::new(
+            "Far relief",
+            LayerKind::Terrain {
+                source: raster(),
+                pipeline: carto_core::terrain::TerrainPipeline::default(),
+            },
+        );
         out_of_range.max_scale = Some(1.0);
         let mut project = Project::new("undrawable");
         project.layers = vec![
-            Layer::new("Imagery", LayerKind::Raster { source: raster() }),
+            Layer::raster("Imagery", raster(), carto_core::RasterStyle::default()),
             Layer::group(
                 "Base",
                 vec![
@@ -2459,12 +2479,8 @@ mod tests {
         ];
         let vp = Viewport::fit(Bbox::new(0.0, 0.0, 10.0, 10.0), 100, 100);
         let dl = assemble(&project, &vp, true, &mut |_| None);
-        assert_eq!(dl.warnings.len(), 3, "{:?}", dl.warnings);
-        for (name, kind) in [
-            ("Imagery", "raster"),
-            ("Roads file", "roads.geojson"),
-            ("Relief", "terrain"),
-        ] {
+        assert_eq!(dl.warnings.len(), 2, "{:?}", dl.warnings);
+        for (name, kind) in [("Roads file", "roads.geojson"), ("Relief", "terrain")] {
             let matching: Vec<_> = dl
                 .warnings
                 .iter()
@@ -2473,6 +2489,60 @@ mod tests {
             assert_eq!(matching.len(), 1, "{name}: {:?}", dl.warnings);
             assert!(matching[0].contains(kind), "{matching:?}");
         }
+    }
+
+    /// A raster layer draws one image over the view; one whose file cannot
+    /// be read draws nothing and warns with GDAL's message, and the scene
+    /// still builds.
+    #[test]
+    fn raster_layers_draw_an_image_or_warn() {
+        let Some(db) = test_db() else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("gradient.tif");
+        carto_data::raster::test_rasters::write_gradient(&path);
+        let mut project = Project::new("rasters");
+        project.crs = carto_core::Crs::WGS84;
+        project.layers = vec![
+            Layer::raster(
+                "dem",
+                carto_core::RasterSource { path },
+                carto_core::RasterStyle::default(),
+            ),
+            Layer::raster(
+                "gone",
+                carto_core::RasterSource {
+                    path: tmp.path().join("gone.tif"),
+                },
+                carto_core::RasterStyle::default(),
+            ),
+        ];
+        let vp = Viewport::fit(Bbox::new(-8.0, 0.0, 40.0, 32.0), 120, 80);
+        let dl = build_scene(&db, &project, &vp).unwrap();
+        let groups: Vec<&Group> = dl
+            .root
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Group(g) => Some(g),
+                _ => None,
+            })
+            .collect();
+        let [Item::Image(image)] = groups[0].items.as_slice() else {
+            panic!("{:?}", groups[0].items);
+        };
+        assert_eq!((image.width, image.height), (240, 160));
+        assert_eq!(image.dest, [0.0, 0.0, 120.0, 80.0]);
+        // West of the raster is transparent, on it opaque.
+        let alpha = |x: usize, y: usize| image.rgba[(y * 240 + x) * 4 + 3];
+        assert_eq!(alpha(10, 80), 0);
+        assert_eq!(alpha(120, 80), 255);
+        assert!(groups[1].items.is_empty());
+        assert_eq!(dl.warnings.len(), 1, "{:?}", dl.warnings);
+        let w = &dl.warnings[0];
+        assert!(w.starts_with("layer “gone”: could not read "), "{w}");
+        assert!(w.contains("gone.tif"), "{w}");
     }
 
     /// A layer reads what lies within one view size around the view. Over

@@ -6,16 +6,19 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use carto_core::StyleError;
-use carto_core::command::SetStyle;
 use carto_core::command::{
     AddLayer, Command, CommandError, GroupLayers, History, MoveLayer, RemoveLayer, RenameLayer,
     SetCrs, SetLayerBlend, SetLayerLocked, SetLayerOpacity, SetLayerScaleRange, SetLayerVisibility,
     SetView, UngroupLayers,
 };
+use carto_core::command::{SetRasterStyle, SetStyle};
 use carto_core::display_list::{BlendMode, DisplayList};
 use carto_core::library;
 use carto_core::package::{self, Manifest, PackageError};
-use carto_core::{Crs, Layer, LayerId, LayerKind, Project, VectorSource, VectorStyle, View};
+use carto_core::{
+    Crs, Layer, LayerId, LayerKind, Project, RasterSource, RasterStyle, VectorSource, VectorStyle,
+    View,
+};
 use carto_data::{DataError, Database, GeoTiffLayout, GeoTiffWriter, sanitize_table_name};
 use carto_render::metal::with_shared_renderer;
 use carto_render::{
@@ -32,8 +35,26 @@ pub use carto_core::library::{ColorRamp, RampKind, Swatch, SymbolLayerKind};
 /// The style model, for callers that convert it (the UniFFI layer's typed
 /// style records).
 pub use carto_core::style;
+
+/// Whether `path` is a raster to add with
+/// [`Session::import_raster`](Session::import_raster) rather than a vector
+/// file to import: GDAL opens it as a raster with bands, and finds no vector
+/// layers in it (a GeoPackage with both is imported as vector).
+pub fn is_raster_file(path: &Path) -> bool {
+    carto_data::raster_info(path).is_ok_and(|r| r.bands > 0)
+        && carto_data::vector_info(&carto_data::gdal_path(path))
+            .map_or(true, |v| v.layers.is_empty())
+}
+
+/// What GDAL reports about the raster at `path` (an `http(s)://` URL through
+/// `/vsicurl/`): size, bands, georeferencing; for the raster inspector's
+/// band popups.
+pub fn raster_info(path: &Path) -> Result<RasterInfo, SessionError> {
+    Ok(carto_data::raster_info(path)?)
+}
 pub use carto_core::{Color, SimpleStyle};
 pub use carto_data::ColumnInfo;
+pub use carto_data::RasterInfo;
 pub use carto_data::TiffCompression;
 pub use carto_data::{CellValue, MAX_PAGE_ROWS, SortSpec, TablePage, TableQuery, TableRow};
 pub use carto_data::{CrsEntry, CrsKind};
@@ -64,6 +85,8 @@ pub enum SessionError {
     Style(#[from] StyleError),
     #[error("layer {0} is not a vector layer")]
     NotVectorLayer(String),
+    #[error("layer {0} is not a raster layer")]
+    NotRasterLayer(String),
     /// The layer, or a group it is in, is locked; the message names it.
     #[error("{0}")]
     Locked(String),
@@ -1319,6 +1342,65 @@ impl Session {
         self.layer_summary(id)
     }
 
+    /// Add a raster layer for the GDAL raster at `path` (a local file, or an
+    /// `http(s)://` URL read through `/vsicurl/`), read on demand rather than
+    /// imported. Its style is [`RasterStyle::default_for`] its bands. A local
+    /// path is stored absolute, so renders from any directory find it. The
+    /// layer and, for the first layer, the view on its extent are one undo
+    /// step, "Import “name”", as for [`import_vector`](Self::import_vector).
+    /// A file GDAL cannot open is an error with GDAL's message.
+    pub fn import_raster(
+        &mut self,
+        path: &Path,
+        name: Option<&str>,
+    ) -> Result<LayerSummary, SessionError> {
+        let is_url = path
+            .to_str()
+            .is_some_and(|p| p.starts_with("http://") || p.starts_with("https://"));
+        let path = if is_url {
+            path.to_path_buf()
+        } else {
+            // A missing file keeps its path, for GDAL's message below.
+            path.canonicalize()
+                .or_else(|_| std::path::absolute(path))
+                .map_err(|e| SessionError::Other(format!("{}: {e}", path.display())))?
+        };
+        let reader = carto_data::RasterReader::open(&path)?;
+        let info = reader.info();
+        let display_name = name.map(str::to_string).unwrap_or_else(|| {
+            path.file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "raster".into())
+        });
+        // Rendering goes through the project database, as for vectors.
+        if self.db.is_none() {
+            self.db = Some(match &self.package_dir {
+                Some(dir) => Database::open(&package::database_path(dir))?,
+                None => Database::open_in_memory()?,
+            });
+        }
+        let extent = reader.extent_in(&self.project.crs.to_auth_string());
+        let style = RasterStyle::default_for(info.bands, info.alpha_band);
+        let layer = Layer::raster(display_name, RasterSource { path }, style);
+        let id = layer.id;
+        let view = extent
+            .filter(|ext| self.project.layers.is_empty() && ext.is_valid())
+            .map(|ext| View {
+                extent: ext.padded(0.05),
+                ..self.project.view.clone()
+            });
+        let label = format!("Import “{}”", layer.name);
+        self.history.transaction(&mut self.project, label, |h, p| {
+            h.execute(p, Box::new(AddLayer { layer, index: None }))?;
+            if let Some(view) = view {
+                h.execute(p, Box::new(SetView::new(view)))?;
+            }
+            Ok::<_, SessionError>(())
+        })?;
+        tracing::info!(layer = %id, "added raster layer");
+        self.layer_summary(id)
+    }
+
     pub fn set_layer_visibility(&mut self, id: &str, visible: bool) -> Result<(), SessionError> {
         let id = Self::parse_id(id)?;
         self.history.execute(
@@ -1444,7 +1526,8 @@ impl Session {
         out
     }
 
-    /// Set the view to the union of every table-backed vector layer's extent.
+    /// Set the view to the union of every table-backed vector layer's and
+    /// raster layer's extent.
     pub fn zoom_to_all(&mut self) -> Result<bool, SessionError> {
         if self.db.is_none() {
             return Err(SessionError::NoDatabase);
@@ -1456,26 +1539,24 @@ impl Session {
         Ok(true)
     }
 
-    /// The extent that shows every table-backed vector layer, in the map
-    /// CRS and padded by 5 %: the view [`zoom_to_all`](Self::zoom_to_all)
+    /// The extent that shows every table-backed vector layer and raster
+    /// layer, in the map CRS and padded by 5 %: the view [`zoom_to_all`](Self::zoom_to_all)
     /// sets, and the "all layers" extent of an export. `None` when there is
     /// no data to show (or no database).
     pub fn data_extent(&self) -> Result<Option<Bbox>, SessionError> {
         self.data_extent_in(&self.project.crs.to_auth_string())
     }
 
-    /// The view extent that shows every table-backed vector layer in
-    /// `target_crs`, padded by 5 %, or `None` when there is no data to show.
+    /// The view extent that shows every table-backed vector layer and every
+    /// raster layer in `target_crs`, padded by 5 %, or `None` when there is
+    /// no data to show. A raster that cannot be read is left out.
     fn data_extent_in(&self, target_crs: &str) -> Result<Option<Bbox>, SessionError> {
         Ok(self.data_bounds(target_crs)?.map(|ext| ext.padded(0.05)))
     }
 
-    /// The union of every table-backed vector layer's extent in
-    /// `target_crs`, unpadded, or `None` when there is no data.
+    /// The union of every table-backed vector layer's and raster layer's
+    /// extent in `target_crs`, unpadded, or `None` when there is no data.
     fn data_bounds(&self, target_crs: &str) -> Result<Option<Bbox>, SessionError> {
-        let Some(db) = self.db.as_ref() else {
-            return Ok(None);
-        };
         let mut union: Option<Bbox> = None;
         fn walk<'a>(layers: &'a [Layer], out: &mut Vec<&'a Layer>) {
             for l in layers {
@@ -1487,7 +1568,23 @@ impl Session {
         }
         let mut leaves = Vec::new();
         walk(&self.project.layers, &mut leaves);
+        let mut include = |ext: Bbox| match &mut union {
+            Some(u) => u.expand_to_include(&ext),
+            None => union = Some(ext),
+        };
         for layer in leaves {
+            if let LayerKind::Raster { source, .. } = &layer.kind {
+                if let Some(ext) = carto_data::RasterReader::open(&source.path)
+                    .ok()
+                    .and_then(|r| r.extent_in(target_crs))
+                {
+                    include(ext);
+                }
+                continue;
+            }
+            let Some(db) = self.db.as_ref() else {
+                continue;
+            };
             if let LayerKind::Vector {
                 source:
                     VectorSource::Table {
@@ -1504,10 +1601,7 @@ impl Session {
                     target_crs,
                 )?
             {
-                match &mut union {
-                    Some(u) => u.expand_to_include(&ext),
-                    None => union = Some(ext),
-                }
+                include(ext);
             }
         }
         Ok(union.filter(Bbox::is_valid))
@@ -1938,16 +2032,66 @@ impl Session {
         Ok(true)
     }
 
-    /// A vector layer's style as pretty-printed JSON, the editing surface
-    /// shared by the CLI and the agent.
+    /// A layer's style as pretty-printed JSON, the editing surface shared by
+    /// the CLI and the agent: a [`VectorStyle`] for a vector layer, a
+    /// [`RasterStyle`] for a raster layer.
     pub fn style_json(&self, id: &str) -> Result<String, SessionError> {
+        if let Ok(style) = self.raster_style_ref(id) {
+            return Ok(style.to_json()?);
+        }
         Ok(self.vector_style(id)?.to_json()?)
     }
 
-    /// Replace a vector layer's style with parsed and validated JSON. See
-    /// [`set_style`](Self::set_style).
+    /// Replace a layer's style with parsed and validated JSON, a vector or a
+    /// raster style as the layer is. See [`set_style`](Self::set_style) and
+    /// [`set_raster_style`](Self::set_raster_style).
     pub fn set_style_json(&mut self, id: &str, json: &str) -> Result<bool, SessionError> {
+        if self.raster_style_ref(id).is_ok() {
+            let style: RasterStyle = serde_json::from_str(json).map_err(StyleError::from)?;
+            return self.set_raster_style(id, style);
+        }
         self.set_style(id, VectorStyle::from_json(json)?)
+    }
+
+    fn raster_style_ref(&self, id: &str) -> Result<&RasterStyle, SessionError> {
+        let layer = self
+            .project
+            .layer(Self::parse_id(id)?)
+            .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
+        match &layer.kind {
+            LayerKind::Raster { style, .. } => Ok(style),
+            _ => Err(SessionError::NotRasterLayer(id.to_string())),
+        }
+    }
+
+    /// A raster layer's style.
+    pub fn raster_style(&self, id: &str) -> Result<RasterStyle, SessionError> {
+        Ok(self.raster_style_ref(id)?.clone())
+    }
+
+    /// Replace a raster layer's style as one undo step ("Change style").
+    /// Returns `false`, and records nothing, when it is unchanged. The style
+    /// is validated ([`RasterStyle::validate`]) against the raster's band
+    /// count when the raster can be read. Refused when the layer is locked.
+    pub fn set_raster_style(&mut self, id: &str, style: RasterStyle) -> Result<bool, SessionError> {
+        let current = self.raster_style_ref(id)?;
+        let layer_id = Self::parse_id(id)?;
+        let bands = match self.project.layer(layer_id).map(|l| &l.kind) {
+            Some(LayerKind::Raster { source, .. }) => {
+                carto_data::raster_info(&source.path).ok().map(|i| i.bands)
+            }
+            _ => None,
+        };
+        style.validate(bands)?;
+        self.check_unlocked(layer_id)?;
+        if *current == style {
+            return Ok(false);
+        }
+        self.history.execute(
+            &mut self.project,
+            Box::new(SetRasterStyle::new(layer_id, style)),
+        )?;
+        Ok(true)
     }
 
     /// Replace a vector layer's style as one undo step. Returns `false`, and
@@ -6733,5 +6877,202 @@ mod tests {
         let png = s.preview_in_crs("EPSG:3031", 120, 80).unwrap();
         assert_eq!(decode_png(&png).0, 120);
         assert!(s.database().is_none(), "no database is kept");
+    }
+
+    // Raster layers (#212) --------------------------------------------------
+
+    use carto_data::raster::test_rasters::{write_gradient, write_rgb};
+
+    /// The gradient (0°–32° E and N, its top-left 2° nodata) in a fresh
+    /// session; the session and the layer id.
+    fn raster_session(dir: &Path) -> (Session, String) {
+        let path = dir.join("dem.tif");
+        write_gradient(&path);
+        let mut s = Session::new("rasters");
+        let layer = s.import_raster(&path, None).unwrap();
+        (s, layer.id)
+    }
+
+    /// An import adds the layer and frames the view on it as one undo step;
+    /// the style defaults by band count; save and reopen keeps both.
+    #[test]
+    fn import_raster_adds_a_layer_as_one_undo_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, id) = raster_session(dir.path());
+        let layer = s.layer(&id).unwrap();
+        assert_eq!(
+            (layer.name.as_str(), layer.kind.as_str()),
+            ("dem", "raster")
+        );
+        assert_eq!(s.raster_style(&id).unwrap(), RasterStyle::default());
+        // The view is the raster in Web Mercator, padded.
+        let view = s.view_extent();
+        assert!(view.min_x < 0.0 && view.max_x > 3_562_223.0, "{view:?}");
+        assert!(view.min_y < 0.0 && view.max_y > 3_763_310.0, "{view:?}");
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Import “dem”"));
+        assert!(s.list_layers().is_empty());
+        s.redo().unwrap();
+
+        let rgb = dir.path().join("rgb.tif");
+        write_rgb(&rgb);
+        let rgb = s.import_raster(&rgb, Some("Imagery")).unwrap();
+        assert_eq!(rgb.name, "Imagery");
+        assert_eq!(
+            s.raster_style(&rgb.id).unwrap(),
+            RasterStyle::default_for(3, None)
+        );
+
+        let package = dir.path().join("r.bcarto");
+        s.save_package(&package).unwrap();
+        let reopened = Session::open_package(&package).unwrap();
+        assert_eq!(reopened.project().layers, s.project().layers);
+        let LayerKind::Raster { source, .. } = &reopened.project().layers[0].kind else {
+            panic!("a raster layer");
+        };
+        assert!(source.path.is_absolute(), "{}", source.path.display());
+
+        let err = s
+            .import_raster(&dir.path().join("missing.tif"), None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.starts_with("could not read "), "{err}");
+        assert!(err.contains("missing.tif"), "{err}");
+        let err = s.describe_layer(&id).unwrap_err();
+        assert!(matches!(err, SessionError::NotVectorLayer(_)), "{err}");
+    }
+
+    /// `zoom_to_all` frames the raster and a vector layer together.
+    #[test]
+    fn zoom_to_all_frames_rasters_and_vectors() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, _) = raster_session(dir.path());
+        let square = dir.path().join("square.geojson");
+        std::fs::write(&square, SQUARE).unwrap();
+        s.import_vector(&square, None).unwrap();
+        s.set_view_extent(Bbox::new(0.0, 0.0, 1.0, 1.0)).unwrap();
+        assert!(s.zoom_to_all().unwrap());
+        let view = s.view_extent();
+        // The square reaches 10° W and S, the raster 32° E and N.
+        assert!(
+            view.min_x < -1_113_194.0 && view.min_y < -1_118_889.0,
+            "{view:?}"
+        );
+        assert!(
+            view.max_x > 3_562_223.0 && view.max_y > 3_763_310.0,
+            "{view:?}"
+        );
+        // A new CRS frames them too.
+        assert!(s.set_crs("EPSG:4326").unwrap());
+        let view = s.view_extent();
+        assert!(view.min_x < -10.0 && view.max_x > 32.0, "{view:?}");
+    }
+
+    /// The raster style is one undo step, validated against the raster,
+    /// refused when locked, and `false` when unchanged; the style JSON
+    /// commands serve it.
+    #[test]
+    fn raster_styles_change_as_one_undo_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, id) = raster_session(dir.path());
+        let hyps = RasterStyle {
+            bands: carto_core::BandStyle::SingleBand {
+                band: 1,
+                ramp: carto_core::RampSpec::Named("hypsometric".into()),
+                min: Some(0.0),
+                max: Some(400.0),
+                interpolate: true,
+            },
+            ..RasterStyle::default()
+        };
+        assert!(s.set_raster_style(&id, hyps.clone()).unwrap());
+        assert!(!s.set_raster_style(&id, hyps.clone()).unwrap());
+        assert_eq!(s.raster_style(&id).unwrap(), hyps);
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Change style"));
+        assert_eq!(s.raster_style(&id).unwrap(), RasterStyle::default());
+
+        let json =
+            r#"{"bands":{"type":"single_band","band":1,"ramp":"hypsometric","min":0,"max":400}}"#;
+        assert!(s.set_style_json(&id, json).unwrap());
+        assert_eq!(s.raster_style(&id).unwrap(), hyps);
+        assert_eq!(
+            RasterStyle::from_json(&s.style_json(&id).unwrap()).unwrap(),
+            hyps
+        );
+        let err = s
+            .set_style_json(&id, r#"{"bands":{"type":"single_band","band":2}}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("band 2 does not exist: the raster has 1"),
+            "{err}"
+        );
+        let err = s
+            .set_style_json(&id, r#"{"rules": []}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("invalid style JSON"), "{err}");
+
+        s.set_layer_locked(&id, true).unwrap();
+        assert!(matches!(
+            s.set_raster_style(&id, RasterStyle::default()),
+            Err(SessionError::Locked(_))
+        ));
+        let square = dir.path().join("square.geojson");
+        std::fs::write(&square, SQUARE).unwrap();
+        let vector = s.import_vector(&square, None).unwrap();
+        assert!(matches!(
+            s.raster_style(&vector.id),
+            Err(SessionError::NotRasterLayer(_))
+        ));
+        assert!(s.style_json(&vector.id).unwrap().contains("rules"));
+    }
+
+    /// Rendered, the raster draws through viridis; on a transparent export
+    /// its nodata corner has alpha 0. An unreadable raster renders with a
+    /// warning.
+    #[test]
+    fn rasters_render_and_nodata_is_transparent() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, id) = raster_session(dir.path());
+        // Exactly the raster, 320 × 320 points: 10 points a degree.
+        let options = RasterExportOptions {
+            size: ExportSize::Pixels {
+                width: 320,
+                height: 320,
+                dpi: 72.0,
+            },
+            background: None,
+            extent: Some(Bbox::new(0.0, 0.0, 32.0, 32.0)),
+            ..RasterExportOptions::default()
+        };
+        s.set_crs("EPSG:4326").unwrap();
+        let job = s.prepare_raster_export(&options).unwrap();
+        assert!(s.last_render_warnings().is_empty());
+        let (width, px) = decode_png(&job.png_bytes().unwrap());
+        assert_eq!(width, 320);
+        // The top-left 2° are nodata; east of them, the gradient's lowest.
+        assert_eq!(pixel(&px, 320, 5, 5)[3], 0, "nodata is transparent");
+        let low = pixel(&px, 320, 22, 1);
+        let high = pixel(&px, 320, 315, 315);
+        assert_eq!((low[3], high[3]), (255, 255));
+        let viridis = &carto_core::library::ramp("viridis").unwrap().stops;
+        let near = |p: [u8; 4], c: carto_core::Color| {
+            (i32::from(p[0]) - i32::from(c.r)).abs() <= 12
+                && (i32::from(p[1]) - i32::from(c.g)).abs() <= 12
+                && (i32::from(p[2]) - i32::from(c.b)).abs() <= 12
+        };
+        assert!(near(low, viridis[0]), "{low:?}");
+        assert!(near(high, viridis[8]), "{high:?}");
+
+        // The raster moved away: the render warns and still succeeds.
+        std::fs::rename(dir.path().join("dem.tif"), dir.path().join("moved.tif")).unwrap();
+        s.render_png(64, 64).unwrap();
+        let warnings = s.last_render_warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("layer “dem”: could not read "),
+            "{warnings:?}"
+        );
+        let _ = id;
     }
 }

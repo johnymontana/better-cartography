@@ -9,6 +9,7 @@ mod markers;
 pub mod metal;
 pub mod picture;
 pub mod raster;
+pub mod raster_layer;
 pub mod scene;
 pub mod svg;
 mod text;

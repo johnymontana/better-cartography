@@ -298,6 +298,7 @@ mod tests {
                 source: RasterSource {
                     path: "image.tif".into(),
                 },
+                style: crate::style::RasterStyle::default_for(4, Some(4)),
             },
         );
         let terrain = Layer::new(

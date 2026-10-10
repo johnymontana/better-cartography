@@ -18,7 +18,8 @@ pub use db::{
     geographic_degrees_per_unit, is_geographic,
 };
 pub use raster::{
-    GeoTiffLayout, GeoTiffWriter, RasterInfo, TiffCompression, crs_esri_wkt, crs_wkt, raster_info,
+    GeoTiffLayout, GeoTiffWriter, RasterInfo, RasterReader, RasterWindow, TiffCompression,
+    crs_esri_wkt, crs_wkt, gdal_path, raster_info,
 };
 pub use style_query::{
     ClipRepair, CompiledQuery, Property, RenderParams, Slot, SlotValue, StyledRow, TableSource,
@@ -35,6 +36,9 @@ pub enum DataError {
     Gdal(#[from] gdal::errors::GdalError),
     #[error("“{definition}” is not a usable map projection: {reason}")]
     InvalidCrs { definition: String, reason: String },
+    /// A raster GDAL could not open or read, with GDAL's message.
+    #[error("could not read {path}: {message}")]
+    Raster { path: String, message: String },
     #[error("{0}")]
     Other(String),
 }
