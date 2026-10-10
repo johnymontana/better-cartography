@@ -84,14 +84,21 @@ jobs:
       - name: Scene regression gate
         if: github.event_name == 'pull_request'
         run: |
-          # The checkout is GitHub's merge commit; its first parent is the base.
-          base=$(git cat-file -p HEAD | awk '/^parent /{ print $2; exit }')
-          git fetch --no-tags --depth=1 origin "$base"
-          if git diff --quiet "$base" HEAD -- engine vendor; then
-            echo "The engine is unchanged against $base: nothing to compare."
-            exit 0
-          fi
-          scripts/bench-scene-ab.sh "$base"
+          # THROWAWAY (#120): A/A runs of the gate as it stands, every leg the same code.
+          # Each run of the script is two legs (BASE=HEAD: the checkout and the build are
+          # no-ops); three in a row, then every leg's median from estimates.json.
+          for i in 1 2 3; do
+            echo "=== A/A run $i"
+            CRITERION_HOME="$RUNNER_TEMP/aa-$i" scripts/bench-scene-ab.sh HEAD || echo "=== A/A run $i failed"
+          done
+          for i in 1 2 3; do
+            for run in ab-base new; do
+              for b in "build_scene natural earth 110m" "render_rgba natural earth 110m" "first frame 1M points"; do
+                printf '=== A/A run %s leg %s: %s median %s ms\n' "$i" "$run" "$b" \
+                  "$(jq '.median.point_estimate / 1e6' "$RUNNER_TEMP/aa-$i/scene/$b/$run/estimates.json")"
+              done
+            done
+          done
       # A failing golden-image or SVG snapshot test (carto-testkit) leaves its actual output
       # and a diff image in engine/target/golden-diffs. Runs only when a step above failed.
       - name: Upload golden diffs
@@ -210,6 +217,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     needs: engine
+    if: false # THROWAWAY (#120)
     steps:
       - uses: actions/checkout@v4
       # Pin Xcode 27.0, the version the dev Macs use, before anything compiles. If the image
