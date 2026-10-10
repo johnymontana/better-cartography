@@ -8,6 +8,8 @@ Better Cartography: a Mac-native cartography app. `PLAN.md` is the product and e
 plan; `docs/adr/` holds the architecture decisions; GitHub milestones M0–M7 and their issues
 track execution. Each issue has Context, Tasks, Acceptance and Pointers sections and names
 the issues it depends on. Pick issues labelled `agent-ready` in the earliest open milestone.
+`docs/m1-status.md` is the current state of play: what is merged, what is left in M1 and in
+which order, the checks only a person can do, and how merging works right now. Read it first.
 
 ## Layout and ownership
 
@@ -55,6 +57,27 @@ that changes `ci.yml` changes what it runs, so review such changes before relyin
 Metal tests print `skipped <test>: no Metal device` and pass where there is no GPU (some
 CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a failure.
 
+## How work moves
+
+- One issue, one branch, one pull request whose commit says `Closes #N`. Work in a git worktree
+  under `.claude/worktrees/` (gitignored). Seed its build caches by APFS clone, which is instant
+  and shares blocks: `cp -c -R <main checkout>/engine/target engine/target`, and the same for
+  `app/build`. The persistent local-CI worktree (`.claude/worktrees/localci`) is usually the
+  warmest source. Check `df -h /` first: a fresh worktree build can take 10 GB or more. Delete
+  `engine/target` and `app/build` from the worktree when you are done.
+- Start from current `origin/main` (`git fetch origin` and rebase onto it). If `git rev-parse
+  --is-shallow-repository` prints `true`, run `git fetch --unshallow origin` before rebasing.
+- Merge one pull request at a time, only after CI passes on the merge commit with the
+  current `main` (the hosted checks, or `scripts/local-ci.sh <pr>` while they can't run). Run
+  it again if `main` moved after the run. `docs/m1-status.md` lists the files that usually
+  conflict and how to resolve them.
+- App changes need a check in the running app before or soon after merging. The developer's
+  screen may be in use: don't drive the GUI (System Events, synthetic clicks) unless the Mac
+  has been idle for a while, and never while someone is typing. Put exact click-by-click steps
+  in the pull request so whoever checks can follow them.
+- File bugs you find outside your issue's scope as new issues, with Context, Repro, Tasks,
+  Acceptance and Pointers, in the milestone where they belong.
+
 ## Conventions
 
 - One behaviour, one place: add engine features to `carto-session` (or the crate below it),
@@ -91,5 +114,7 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   Only DuckDB's `v1.5.0` storage format keeps that type in a file, so every database file is
   written in it (`carto_data::STORAGE_VERSION`, #186). A package from before keeps plain
   `GEOMETRY` columns; its layers' CRS is still in `project.json`, which is what rendering uses.
+- The GitHub Actions budget ran out on 2026-10-10: hosted CI jobs fail in seconds without
+  starting. Until the budget is raised, merges are gated on `scripts/local-ci.sh` (above).
 - `NSDocument` writes packages atomically, so the database works on a per-document copy and is
   exported into the package on save (ADR 0003).
