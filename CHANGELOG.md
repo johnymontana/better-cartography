@@ -382,6 +382,18 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   in red, or a green check; invalid SQL can still be committed. Under the editor, the
   canvas's last render warnings about the layer. A hostless unit-test bundle for the app's
   plain logic (`make app-test`, run in CI).
+- Gradient fills and strokes (#208): a `fill` or `stroke` symbol layer takes a `gradient`,
+  linear at an angle (0 left to right, 90 bottom to top) or radial, across each feature's
+  bounding box, with 2 to 8 stops whose colours are constants or SQL (`FillGradientStop(n)`
+  and `StrokeGradientStop(n)` slots); a stop whose SQL gives no usable colour takes the
+  layer's colour, with one warning naming the stop. The display list's `Paint` gains
+  `gradient: Option<Gradient>` (`Linear`/`Radial`, in bounding-box or point units; `Paint`
+  hashes with it), drawn by the Skia backends as a gradient shader on the item's bounds and
+  by the SVG writer as one `<linearGradient>`/`<radialGradient>` per distinct gradient in
+  `<defs>`, referenced by `url(#…)`; a path without area falls back to the solid colour in
+  both. carto-ffi adds `GradientSpec`, `GradientKindSpec` and `StopSpec` records,
+  `SymbolLayerSpec.fill(color:gradient:)` and `StrokeSpec.gradient`; the app's inspector
+  keeps a layer's gradient when its colour is edited. New golden scene `gradients-8857`.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

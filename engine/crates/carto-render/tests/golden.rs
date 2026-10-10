@@ -3,11 +3,13 @@
 //!
 //! Each scene imports small inline GeoJSON into an in-memory database,
 //! styles it with the default symbols (the ramp scene with style SQL that
-//! DuckDB evaluates per feature, the rules scene with scale-ranged rules and
-//! symbol levels, at three zooms, the labels scenes with label layers in
-//! Helvetica: point, line and polygon placement, labels kept off filled
-//! obstacle polygons, a polygon's name curved along it), renders 320×200
-//! pixels on white and compares the result with
+//! DuckDB evaluates per feature, the gradients scene with linear and radial
+//! gradient fills and strokes, one stop colour from SQL, the rules scene
+//! with scale-ranged rules and symbol levels, at three zooms, the labels
+//! scenes with label layers in Helvetica: point, line and polygon
+//! placement, labels kept off filled obstacle polygons, a polygon's name
+//! curved along it), renders 320×200 pixels on white and compares the
+//! result with
 //! `tests/golden/<scene>.png` through `carto-testkit`. The SVG writer's
 //! output for the same display list is compared, normalized, with
 //! `tests/golden/<scene>.svg`. Rewrite the references with
@@ -85,6 +87,26 @@ const RAMP_STYLE: &str = r##"{"rules": [{"name": "pop", "filter": "pop IS NOT NU
     {"type": "fill", "color": {"sql": "color_ramp('viridis', pop / 100)"}},
     {"type": "stroke", "color": {"sql": "step(pop, '#ffffff', 50, '#000000')"},
      "width": {"sql": "interpolate_linear(pop, 0, 0.5, 100, 3)"}}]}}]}"##;
+
+/// The gradients scene's polygon style (#208): the ring a lake, filled
+/// light to dark blue from bottom to top over a fallback colour; the
+/// islands with a radial fill whose centre colour comes from SQL.
+const GRADIENT_POLYGONS: &str = r##"{"rules": [
+  {"name": "lake", "filter": "name = 'ring'", "symbol": {"layers": [
+    {"type": "fill", "color": "#90caf9", "gradient": {"kind": {"type": "linear", "angle_deg": 90},
+     "stops": [{"offset": 0, "color": "#bbdefb"}, {"offset": 1, "color": "#1e88e5"}]}},
+    {"type": "stroke", "color": "#1565c0", "width": 0.8}]}},
+  {"name": "islands", "filter": "name = 'islands'", "symbol": {"layers": [
+    {"type": "fill", "color": "#a5d6a7", "gradient": {"kind": {"type": "radial"},
+     "stops": [{"offset": 0, "color": {"sql": "CASE WHEN name = 'islands' THEN '#fff59d' END"}},
+               {"offset": 1, "color": "#2e7d32"}]}}]}}]}"##;
+
+/// The gradients scene's road: a 3 pt line from red to indigo, left to
+/// right.
+const GRADIENT_ROADS: &str = r##"{"rules": [{"name": "road", "symbol": {"layers": [
+  {"type": "stroke", "color": "#000000", "width": 3, "gradient": {"kind": {"type": "linear", "angle_deg": 0},
+   "stops": [{"offset": 0, "color": "#e53935"}, {"offset": 0.5, "color": "#fdd835"},
+             {"offset": 1, "color": "#3949ab"}]}}]}}]}"##;
 
 /// A small road network for the rules scene (#9): a motorway, a primary
 /// road and two residential streets. Around the middle of the extent the
@@ -181,12 +203,13 @@ fn label_style(base: VectorStyle, placement: &str) -> VectorStyle {
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 16] = [
+const SCENES: [&str; 17] = [
     "polygons-3857",
     "lines-3857",
     "points-3857",
     "all-8857",
     "ramp-8857",
+    "gradients-8857",
     "rules-3857",
     "labels-8857",
     "labels-8857-obstacles",
@@ -270,6 +293,16 @@ fn scene(name: &str) -> Project {
         "points-3857" => (Crs::WEB_MERCATOR, vec![points()]),
         "all-8857" => (EQUAL_EARTH, vec![polygons(), roads(), trails(), points()]),
         "ramp-8857" => (EQUAL_EARTH, vec![districts()]),
+        "gradients-8857" => (
+            EQUAL_EARTH,
+            vec![
+                layer(
+                    "polygons",
+                    VectorStyle::from_json(GRADIENT_POLYGONS).unwrap(),
+                ),
+                layer("roads", VectorStyle::from_json(GRADIENT_ROADS).unwrap()),
+            ],
+        ),
         "rules-3857" => (Crs::WEB_MERCATOR, vec![streets()]),
         // Labels (#20): the polygons at their poles, the road along a
         // straight stretch between its sharp bends, the points beside their
@@ -548,6 +581,37 @@ fn all_8857() {
 #[test]
 fn ramp_8857() {
     assert_scene("ramp-8857");
+}
+
+/// Gradients (#208): a lake filled with a vertical linear gradient, islands
+/// with a radial one whose centre colour comes from SQL, and a road
+/// stroked with a three-stop gradient. In the SVG each gradient is one
+/// definition, referenced by `url(#…)`.
+#[test]
+fn gradients_8857() {
+    assert_scene("gradients-8857");
+    let Some(db) = database("gradients_8857") else {
+        return;
+    };
+    let project = scene("gradients-8857");
+    let vp = viewport(&db, &project);
+    let dl = display_list(&db, &project, &vp);
+    let svg = write_svg(
+        &dl,
+        WIDTH,
+        HEIGHT,
+        Some(Color::WHITE),
+        &SvgOptions::default(),
+    )
+    .unwrap()
+    .svg;
+    assert_eq!(svg.matches("<linearGradient").count(), 2, "{svg}");
+    assert_eq!(svg.matches("<radialGradient").count(), 1, "{svg}");
+    assert!(
+        svg.contains("stop-color=\"#fff59d\""),
+        "the SQL stop: {svg}"
+    );
+    assert_eq!(svg.matches("=\"url(#gradient-").count(), 3, "{svg}");
 }
 
 /// `vp` zoomed by `factor` about its centre: above 1 zooms in.

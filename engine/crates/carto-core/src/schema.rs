@@ -68,8 +68,9 @@ mod tests {
     use crate::library;
     use crate::project::{Layer, LayerKind, RasterSource, VectorSource};
     use crate::style::{
-        Color, Expr, FillSymbol, LabelFont, LabelHalo, LabelObstacle, LabelSymbol, MarkerShape,
-        MarkerSymbol, Placement, Rule, StrokeSymbol, Symbol, SymbolLayer,
+        Color, Expr, FillSymbol, GradientShape, GradientSpec, LabelFont, LabelHalo, LabelObstacle,
+        LabelSymbol, MarkerShape, MarkerSymbol, Placement, Rule, StopSpec, StrokeSymbol, Symbol,
+        SymbolLayer,
     };
     use crate::terrain::{TerrainNode, TerrainPipeline};
 
@@ -153,11 +154,37 @@ mod tests {
                         layers: vec![
                             SymbolLayer::Fill(FillSymbol {
                                 color: sql("color_ramp('viridis', pop / 1e7)"),
+                                gradient: Some(GradientSpec {
+                                    kind: GradientShape::Linear { angle_deg: 90.0 },
+                                    stops: vec![
+                                        StopSpec {
+                                            offset: 0.0,
+                                            color: Color::WHITE.into(),
+                                        },
+                                        StopSpec {
+                                            offset: 1.0,
+                                            color: sql("color_ramp('viridis', pop / 1e7)"),
+                                        },
+                                    ],
+                                }),
                             }),
                             SymbolLayer::Stroke(StrokeSymbol {
                                 color: Color::rgba(1, 2, 3, 4).into(),
                                 width: sql("2"),
                                 dash: Some(vec![2.0, 1.0]),
+                                gradient: Some(GradientSpec {
+                                    kind: GradientShape::Radial,
+                                    stops: vec![
+                                        StopSpec {
+                                            offset: 0.25,
+                                            color: Color::BLACK.into(),
+                                        },
+                                        StopSpec {
+                                            offset: 0.75,
+                                            color: Color::rgba(1, 2, 3, 4).into(),
+                                        },
+                                    ],
+                                }),
                             }),
                             SymbolLayer::Marker(MarkerSymbol {
                                 shape: MarkerShape::Triangle,

@@ -378,6 +378,7 @@ pub fn new_symbol_layer(kind: SymbolLayerKind, columns: &[&str]) -> SymbolLayer 
     match kind {
         SymbolLayerKind::Fill => SymbolLayer::Fill(FillSymbol {
             color: Color::rgb(0xcf, 0xd8, 0xdc).into(),
+            gradient: None,
         }),
         SymbolLayerKind::Stroke => SymbolLayer::Stroke(StrokeSymbol::default()),
         SymbolLayerKind::Marker => SymbolLayer::Marker(MarkerSymbol {

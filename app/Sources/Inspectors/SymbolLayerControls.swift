@@ -51,9 +51,9 @@ struct SymbolLayerControls: View {
 
     private var fillColor: Binding<ColorValue> {
         part(.constant(defaults.fillColor)) {
-            if case let .fill(c) = $0 { c } else { nil }
+            if case let .fill(c, _) = $0 { c } else { nil }
         } set: { layer, value in
-            if case .fill = layer { .fill(color: value) } else { nil }
+            if case let .fill(_, gradient) = layer { .fill(color: value, gradient: gradient) } else { nil }
         }
     }
 

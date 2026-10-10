@@ -180,14 +180,164 @@ pub struct FeatureRef {
     pub feature_id: i64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// What a fill, a stroke or text is painted with: a solid colour, or a
+/// gradient.
+#[derive(Debug, Clone, PartialEq, Hash)]
 pub struct Paint {
+    /// The solid colour, and where a [`gradient`](Self::gradient) cannot be
+    /// drawn (see [`Gradient::applies_to`]) its fallback.
     pub color: Color,
+    /// Drawn instead of [`color`](Self::color) when set and applicable.
+    pub gradient: Option<Gradient>,
 }
 
 impl From<Color> for Paint {
     fn from(color: Color) -> Self {
-        Paint { color }
+        Paint {
+            color,
+            gradient: None,
+        }
+    }
+}
+
+impl Paint {
+    /// The gradient to draw an item whose path has `bounds` with, if any:
+    /// `None` when there is none or it [does not apply](Gradient::applies_to),
+    /// and the item is drawn in [`color`](Self::color).
+    pub fn gradient_for(&self, bounds: Option<[f32; 4]>) -> Option<&Gradient> {
+        self.gradient.as_ref().filter(|g| g.applies_to(bounds))
+    }
+}
+
+/// A linear or radial colour gradient (SVG `<linearGradient>`,
+/// `<radialGradient>`). Outside its stops the end colours continue (SVG
+/// `spreadMethod="pad"`, Skia's clamp), and colours are interpolated in
+/// sRGB, not premultiplied, as SVG does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gradient {
+    pub kind: GradientKind,
+    /// At least one, offsets ascending in `0..=1`.
+    pub stops: Vec<GradientStop>,
+    pub units: GradientUnits,
+}
+
+/// The geometry of a [`Gradient`], in its [`GradientUnits`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GradientKind {
+    /// Offset 0 at `start`, 1 at `end`, constant across the line between.
+    Linear { start: [f32; 2], end: [f32; 2] },
+    /// Offset 0 at `center`, 1 at `radius` from it.
+    Radial { center: [f32; 2], radius: f32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GradientStop {
+    /// `0..=1` along the gradient.
+    pub offset: f32,
+    pub color: Color,
+}
+
+/// What a [`Gradient`]'s coordinates are measured in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GradientUnits {
+    /// Fractions of the item's bounding box ([`Path::bounds`]): `[0, 0]` is
+    /// its top-left corner, `[1, 1]` its bottom-right, so one gradient
+    /// serves every feature. The box is stretched to a unit square, so a
+    /// radial gradient is an ellipse in a box that is not square and a
+    /// linear one's angle follows the box. SVG
+    /// `gradientUnits="objectBoundingBox"`.
+    #[default]
+    Bounds,
+    /// Scene units (points, y down), the same for every item. SVG
+    /// `gradientUnits="userSpaceOnUse"`.
+    Points,
+}
+
+impl Gradient {
+    /// Whether the gradient can be drawn on an item whose path has `bounds`:
+    /// it has stops, and in [`GradientUnits::Bounds`] the box has a finite,
+    /// positive width and height. A horizontal or vertical line has no
+    /// height or width, so SVG ignores a bounding-box gradient on it (SVG 1.1
+    /// §7.11); every backend then draws the [`Paint::color`] instead.
+    pub fn applies_to(&self, bounds: Option<[f32; 4]>) -> bool {
+        if self.stops.is_empty() {
+            return false;
+        }
+        match self.units {
+            GradientUnits::Points => true,
+            GradientUnits::Bounds => bounds.is_some_and(|[x0, y0, x1, y1]| {
+                let (w, h) = (x1 - x0, y1 - y0);
+                w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0
+            }),
+        }
+    }
+
+    /// A linear gradient across the bounding box at `angle_deg`: 0 runs
+    /// left to right, 90 bottom to top, 180 right to left. The line goes
+    /// through the box's centre and is as long as the box measured along
+    /// it (as CSS `linear-gradient` does), so offset 0 and 1 fall on the
+    /// box's corners or edges whatever the angle.
+    pub fn linear_at_angle(angle_deg: f64, stops: Vec<GradientStop>) -> Self {
+        let a = angle_deg.to_radians();
+        // y grows downwards: an angle of 90 points up the page.
+        let (dx, dy) = (a.cos(), -a.sin());
+        let half = 0.5 * (dx.abs() + dy.abs());
+        let point = |t: f64| [(0.5 + t * dx) as f32, (0.5 + t * dy) as f32];
+        Gradient {
+            kind: GradientKind::Linear {
+                start: point(-half),
+                end: point(half),
+            },
+            stops,
+            units: GradientUnits::Bounds,
+        }
+    }
+
+    /// A radial gradient from the bounding box's centre (offset 0) to its
+    /// edges (offset 1): an ellipse that touches the box's sides.
+    pub fn radial_in_bounds(stops: Vec<GradientStop>) -> Self {
+        Gradient {
+            kind: GradientKind::Radial {
+                center: [0.5, 0.5],
+                radius: 0.5,
+            },
+            stops,
+            units: GradientUnits::Bounds,
+        }
+    }
+}
+
+/// `0.0` and `-0.0` are equal, so they hash alike.
+fn hash_f32<H: std::hash::Hasher>(v: f32, state: &mut H) {
+    use std::hash::Hash as _;
+    (v + 0.0).to_bits().hash(state);
+}
+
+impl std::hash::Hash for Gradient {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.kind.hash(state);
+        self.stops.hash(state);
+        self.units.hash(state);
+    }
+}
+
+impl std::hash::Hash for GradientKind {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        let values = match self {
+            GradientKind::Linear { start, end } => [start[0], start[1], end[0], end[1]],
+            GradientKind::Radial { center, radius } => [center[0], center[1], *radius, 0.0],
+        };
+        for v in values {
+            hash_f32(v, state);
+        }
+    }
+}
+
+impl std::hash::Hash for GradientStop {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        hash_f32(self.offset, state);
+        self.color.hash(state);
     }
 }
 
@@ -221,7 +371,7 @@ pub struct Stroke {
 impl Stroke {
     pub fn new(color: Color, width: f32) -> Self {
         Stroke {
-            paint: Paint { color },
+            paint: color.into(),
             width,
             cap: LineCap::default(),
             join: LineJoin::default(),
@@ -557,6 +707,118 @@ mod tests {
         assert_eq!(t.tracking, 0.0);
         assert_eq!(t.align, TextAlign::Start);
         assert!(t.halo.is_none() && t.path.is_none());
+    }
+
+    fn close(a: [f32; 2], b: [f32; 2]) -> bool {
+        (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6
+    }
+
+    fn ends(g: &Gradient) -> ([f32; 2], [f32; 2]) {
+        match g.kind {
+            GradientKind::Linear { start, end } => (start, end),
+            GradientKind::Radial { .. } => panic!("not linear: {g:?}"),
+        }
+    }
+
+    #[test]
+    fn linear_angles_run_across_the_box() {
+        let stops = || {
+            vec![
+                GradientStop {
+                    offset: 0.0,
+                    color: Color::WHITE,
+                },
+                GradientStop {
+                    offset: 1.0,
+                    color: Color::BLACK,
+                },
+            ]
+        };
+        for (angle, start, end) in [
+            (0.0, [0.0, 0.5], [1.0, 0.5]),
+            // Bottom to top: y grows downwards.
+            (90.0, [0.5, 1.0], [0.5, 0.0]),
+            (180.0, [1.0, 0.5], [0.0, 0.5]),
+            (-90.0, [0.5, 0.0], [0.5, 1.0]),
+            // The corners, whatever the angle.
+            (45.0, [0.0, 1.0], [1.0, 0.0]),
+            (135.0, [1.0, 1.0], [0.0, 0.0]),
+        ] {
+            let g = Gradient::linear_at_angle(angle, stops());
+            let (s, e) = ends(&g);
+            assert!(close(s, start) && close(e, end), "{angle}: {s:?} {e:?}");
+            assert_eq!(g.units, GradientUnits::Bounds);
+        }
+        let r = Gradient::radial_in_bounds(stops());
+        assert_eq!(
+            r.kind,
+            GradientKind::Radial {
+                center: [0.5, 0.5],
+                radius: 0.5
+            }
+        );
+    }
+
+    /// A bounding-box gradient needs a box with area, as in SVG; one in
+    /// points applies anywhere.
+    #[test]
+    fn gradients_apply_to_boxes_with_area() {
+        let stop = GradientStop {
+            offset: 0.0,
+            color: Color::WHITE,
+        };
+        let g = Gradient::radial_in_bounds(vec![stop]);
+        assert!(g.applies_to(Some([0.0, 0.0, 2.0, 1.0])));
+        assert!(
+            !g.applies_to(Some([0.0, 5.0, 10.0, 5.0])),
+            "a horizontal line"
+        );
+        assert!(!g.applies_to(Some([0.0, 0.0, f32::INFINITY, 1.0])));
+        assert!(!g.applies_to(None));
+        let points = Gradient {
+            units: GradientUnits::Points,
+            ..g.clone()
+        };
+        assert!(points.applies_to(Some([0.0, 5.0, 10.0, 5.0])) && points.applies_to(None));
+        let empty = Gradient {
+            stops: Vec::new(),
+            ..g.clone()
+        };
+        assert!(!empty.applies_to(Some([0.0, 0.0, 1.0, 1.0])));
+
+        let paint = Paint {
+            color: Color::BLACK,
+            gradient: Some(g.clone()),
+        };
+        assert_eq!(paint.gradient_for(Some([0.0, 0.0, 1.0, 1.0])), Some(&g));
+        assert_eq!(paint.gradient_for(Some([0.0, 0.0, 0.0, 1.0])), None);
+        assert_eq!(Paint::from(Color::BLACK).gradient_for(None), None);
+    }
+
+    #[test]
+    fn paints_hash_with_their_gradient() {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        let hash = |p: &Paint| BuildHasherDefault::<DefaultHasher>::default().hash_one(p);
+        let stop = |offset: f32| GradientStop {
+            offset,
+            color: Color::WHITE,
+        };
+        let a = Paint {
+            color: Color::BLACK,
+            gradient: Some(Gradient::radial_in_bounds(vec![stop(0.0)])),
+        };
+        let negative_zero = Paint {
+            color: Color::BLACK,
+            gradient: Some(Gradient::radial_in_bounds(vec![stop(-0.0)])),
+        };
+        let other = Paint {
+            color: Color::BLACK,
+            gradient: Some(Gradient::radial_in_bounds(vec![stop(0.5)])),
+        };
+        assert_eq!(a, negative_zero);
+        assert_eq!(hash(&a), hash(&negative_zero), "equal paints hash alike");
+        assert_ne!(hash(&a), hash(&other));
+        assert_ne!(hash(&a), hash(&Paint::from(Color::BLACK)));
     }
 
     #[test]

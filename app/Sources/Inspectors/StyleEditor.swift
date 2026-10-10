@@ -340,14 +340,14 @@ struct SymbolDefaults {
     func layer(_ kind: SymbolLayerKind) -> SymbolLayerSpec? { layers[kind] }
 
     var fillColor: StyleColor {
-        if case let .fill(color) = layers[.fill], let c = color.constantValue { return c }
+        if case let .fill(color, _) = layers[.fill], let c = color.constantValue { return c }
         return .black
     }
 
     /// Also a marker's outline when it is turned on.
     var stroke: StrokeSpec {
         if case let .stroke(stroke) = layers[.stroke] { return stroke }
-        return StrokeSpec(color: .constant(.black), width: .constant(1), dash: nil)
+        return StrokeSpec(color: .constant(.black), width: .constant(1), dash: nil, gradient: nil)
     }
 
     var markerSize: Double {
