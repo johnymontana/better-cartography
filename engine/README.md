@@ -355,6 +355,43 @@ $ carto table map.bcarto <layer> --limit 3 --json     # one object per row, as `
 The text form pads each column to its widest cell, cuts text at 40 characters and prints
 `NULL` as `∅`.
 
+## Field calculator
+
+A layer's table gets new columns computed with SQL, which style SQL then reads like any
+other column. `Session::add_column` adds one from an expression evaluated for every
+feature, `set_column` recomputes an existing one, and `drop_column` drops one (never the
+geometry). The expression can use the table's columns, any DuckDB function and the macros
+above (`color_ramp`), but not the render parameters (`scale_denominator`, `view_bbox`):
+it runs once, not per render. Without `--type` the column takes the expression's type
+(a bare `NULL` makes a `VARCHAR`); with one (`DOUBLE`, `BIGINT`, `VARCHAR`, `DECIMAL(10,
+2)`, …) the values are cast to it.
+
+Each change is one undo step, so `Engine.undo` (or an agent's transaction) takes it back:
+undoing an added column drops it, and undoing a recomputed or dropped column restores
+every old value exactly, from a backup table (`__carto_undo_<n>`) kept while the step is
+done and dropped when it is undone or leaves the history; a package opens without any
+left behind. A change runs as one database transaction, so a value that fails part way
+(a cast that fails for one feature; `TRY_CAST` is yours to choose) leaves the table as it
+was. Feature ids (`rowid`) are kept, so label overrides keep their features, and so is the
+geometry's R-tree index. The canvas rebuilds after each change, its undo and its redo.
+
+Everything is checked before anything runs: the layer and its lock, the name (new, of
+letters, digits, `_` and spaces, and not `rowid` in any case, which would hide the feature
+ids; an imported `rowid` column is neither recomputed nor dropped), the expression (as
+style SQL is: exactly one `SELECT` giving one value, so `1); DROP TABLE t; SELECT (1` is
+`Multiple statements provided` and nothing of it runs), then the type. `Engine.checkColumnExpr` answers the expression check
+alone, as `checkStyleSql` does; `Engine.addColumn`, `setColumn` and `dropColumn` make the
+changes.
+
+```sh
+$ carto column add map.bcarto <layer> density --expr "POP_EST / ST_Area(geom)"
+$ carto column set map.bcarto <layer> density --expr "POP_EST / ST_Area(ST_Transform(geom, 'EPSG:4326', 'EPSG:8857', true))"
+$ carto column add map.bcarto <layer> millions --expr "round(POP_EST / 1e6)" --type BIGINT
+$ carto column drop map.bcarto <layer> millions
+```
+
+Each `carto column` command saves the package.
+
 ## Style library
 
 `carto_core::library` holds the style library (PLAN §3.2): JSON compiled in from

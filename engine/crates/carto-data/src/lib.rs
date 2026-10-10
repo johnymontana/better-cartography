@@ -14,7 +14,7 @@ pub mod window;
 
 pub use crs_catalog::{CrsEntry, CrsKind};
 pub use db::{
-    ColumnInfo, Database, GEN_GEOM, ImportSummary, STORAGE_VERSION, TableInfo,
+    ColumnInfo, Database, GEN_GEOM, ImportSummary, STORAGE_VERSION, TableInfo, check_type_name,
     geographic_degrees_per_unit, is_geographic,
 };
 pub use raster::{
@@ -60,7 +60,8 @@ impl DataError {
     }
 }
 
-pub(crate) fn quote_ident(s: &str) -> String {
+/// `s` as a DuckDB identifier, quoted: any name is safe in SQL this way.
+pub fn quote_ident(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 

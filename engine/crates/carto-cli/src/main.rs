@@ -136,6 +136,12 @@ enum Command {
         #[command(subcommand)]
         action: AssetAction,
     },
+    /// Field calculator: add, recompute or drop a column of a vector
+    /// layer's table with a SQL expression, and save the package.
+    Column {
+        #[command(subcommand)]
+        action: ColumnAction,
+    },
     /// Change a layer (`carto layer <package> <layer> --opacity 0.5 …`), or
     /// move, group or ungroup layers, and save the package.
     Layer(LayerArgs),
@@ -939,6 +945,43 @@ fn label_override_line(fid: i64, o: &carto_session::LabelOverride) -> String {
     line
 }
 
+#[derive(Subcommand, Debug, PartialEq)]
+enum ColumnAction {
+    /// Add a column computed for every feature, e.g. `density --expr
+    /// "POP_EST / ST_Area(geom)"`.
+    Add {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+        /// The new column's name: letters, digits, _ and spaces, not rowid.
+        name: String,
+        /// A SQL expression over the table's columns and DuckDB's functions.
+        #[arg(long, allow_hyphen_values = true)]
+        expr: String,
+        /// The column's DuckDB type (DOUBLE, BIGINT, VARCHAR, …); by default
+        /// the expression's.
+        #[arg(long = "type")]
+        data_type: Option<String>,
+    },
+    /// Recompute an existing column from an expression.
+    Set {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+        name: String,
+        /// A SQL expression over the table's columns and DuckDB's functions.
+        #[arg(long, allow_hyphen_values = true)]
+        expr: String,
+    },
+    /// Drop a column (not the geometry).
+    Drop {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+        name: String,
+    },
+}
+
 /// `carto style check <package> <layer> (--filter|--color|--number|--text) SQL`.
 #[derive(Args)]
 #[command(group(
@@ -1361,6 +1404,57 @@ fn main() -> Result<()> {
             for line in database.query_json(&query).context("running query")? {
                 println!("{line}");
             }
+        }
+        Command::Column { action } => {
+            let (mut s, package, done) = match action {
+                ColumnAction::Add {
+                    package,
+                    layer,
+                    name,
+                    expr,
+                    data_type,
+                } => {
+                    let mut s = Session::open_package(&package).context("opening package")?;
+                    s.add_column(&layer, &name, data_type.as_deref(), &expr)
+                        .context("adding the column")?;
+                    (
+                        s,
+                        package,
+                        format!("added column “{name}” to layer {layer}"),
+                    )
+                }
+                ColumnAction::Set {
+                    package,
+                    layer,
+                    name,
+                    expr,
+                } => {
+                    let mut s = Session::open_package(&package).context("opening package")?;
+                    s.set_column(&layer, &name, &expr)
+                        .context("recomputing the column")?;
+                    (
+                        s,
+                        package,
+                        format!("recomputed column “{name}” of layer {layer}"),
+                    )
+                }
+                ColumnAction::Drop {
+                    package,
+                    layer,
+                    name,
+                } => {
+                    let mut s = Session::open_package(&package).context("opening package")?;
+                    s.drop_column(&layer, &name)
+                        .context("dropping the column")?;
+                    (
+                        s,
+                        package,
+                        format!("dropped column “{name}” of layer {layer}"),
+                    )
+                }
+            };
+            s.save_package(&package).context("saving package")?;
+            println!("{done}");
         }
         Command::Style {
             action: StyleAction::Get { package, layer },
@@ -1846,6 +1940,70 @@ mod tests {
             "42\tposition=-5,45.5\trotation=30\thidden\ttext=\"Gaul \\\"a\\\"\""
         );
         assert_eq!(label_override_line(1, &Default::default()), "1");
+    }
+
+    #[test]
+    fn column_commands_parse() {
+        let action = |args: &[&str]| match Cli::try_parse_from(args).unwrap().command {
+            Command::Column { action } => action,
+            _ => panic!("{args:?}"),
+        };
+        assert_eq!(
+            action(&[
+                "carto",
+                "column",
+                "add",
+                "map.bcarto",
+                "L1",
+                "density",
+                "--expr",
+                "POP_EST / ST_Area(geom)",
+            ]),
+            ColumnAction::Add {
+                package: "map.bcarto".into(),
+                layer: "L1".into(),
+                name: "density".into(),
+                expr: "POP_EST / ST_Area(geom)".into(),
+                data_type: None,
+            }
+        );
+        assert_eq!(
+            action(&[
+                "carto", "column", "add", "m", "L1", "n", "--expr", "1", "--type", "BIGINT",
+            ]),
+            ColumnAction::Add {
+                package: "m".into(),
+                layer: "L1".into(),
+                name: "n".into(),
+                expr: "1".into(),
+                data_type: Some("BIGINT".into()),
+            }
+        );
+        assert_eq!(
+            action(&["carto", "column", "set", "m", "L1", "n", "--expr", "-1"]),
+            ColumnAction::Set {
+                package: "m".into(),
+                layer: "L1".into(),
+                name: "n".into(),
+                expr: "-1".into(),
+            }
+        );
+        assert_eq!(
+            action(&["carto", "column", "drop", "m", "L1", "n"]),
+            ColumnAction::Drop {
+                package: "m".into(),
+                layer: "L1".into(),
+                name: "n".into(),
+            }
+        );
+        // An expression is required, and drop takes none.
+        for args in [
+            &["carto", "column", "add", "m", "L1", "n"][..],
+            &["carto", "column", "set", "m", "L1", "n"],
+            &["carto", "column", "drop", "m", "L1", "n", "--expr", "1"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_err(), "{args:?}");
+        }
     }
 
     #[test]

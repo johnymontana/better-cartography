@@ -942,6 +942,48 @@ impl Engine {
         self.with(|s| s.check_style_sql(&layer_id, kind.into(), &sql))
     }
 
+    /// Field calculator: add a column to the layer's table computed from
+    /// `expr` for every feature (`POP_EST / ST_Area(geom)`), as one undo
+    /// step. `data_type` (`DOUBLE`, `BIGINT`, `VARCHAR`, …) casts the
+    /// values; without it the column takes the expression's type. Checked
+    /// before anything runs; the canvas rebuilds.
+    pub fn add_column(
+        &self,
+        layer_id: String,
+        name: String,
+        data_type: Option<String>,
+        expr: String,
+    ) -> Result<(), EngineError> {
+        self.with(|s| s.add_column(&layer_id, &name, data_type.as_deref(), &expr))
+    }
+
+    /// Field calculator: recompute an existing column from `expr`, as one
+    /// undo step that restores the old values exactly.
+    pub fn set_column(
+        &self,
+        layer_id: String,
+        name: String,
+        expr: String,
+    ) -> Result<(), EngineError> {
+        self.with(|s| s.set_column(&layer_id, &name, &expr))
+    }
+
+    /// Field calculator: drop a column (not the geometry), as one undo step.
+    pub fn drop_column(&self, layer_id: String, name: String) -> Result<(), EngineError> {
+        self.with(|s| s.drop_column(&layer_id, &name))
+    }
+
+    /// Check a field calculator expression without running it: `None` when
+    /// DuckDB accepts it, else its one-line objection, as
+    /// `check_style_sql` words it.
+    pub fn check_column_expr(
+        &self,
+        layer_id: String,
+        expr: String,
+    ) -> Result<Option<String>, EngineError> {
+        self.with(|s| s.check_column_expr(&layer_id, &expr))
+    }
+
     /// The names style SQL may use besides the layer's columns and DuckDB's
     /// functions (`color_ramp`, `interpolate_linear`, `step`,
     /// `size_by_scale`, `scale_denominator`, `view_bbox`), for completion.
@@ -1378,6 +1420,90 @@ mod tests {
         bad.rules[0].max_scale = Some(5.0);
         let err = engine.set_style_rules(LAYER.into(), bad).unwrap_err();
         assert!(err.to_string().starts_with("invalid style"), "{err}");
+    }
+
+    /// The field calculator through the engine: each change one undo step
+    /// `Engine.undo` reverts, the schema following, refusals as messages.
+    #[test]
+    fn field_calculator_through_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let geojson = dir.path().join("named.geojson");
+        std::fs::write(
+            &geojson,
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
+            "properties": {"NAME": "A", "POP_EST": 5}, "geometry": {"type": "Polygon",
+            "coordinates": [[[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]]}}]}"#,
+        )
+        .unwrap();
+        let engine = Engine::new();
+        let Ok(layer) = engine.import_vector(geojson.to_string_lossy().into_owned(), None) else {
+            eprintln!("skipped field_calculator_through_the_engine: spatial extension unavailable");
+            return;
+        };
+        let id = || layer.id.clone();
+        let columns = || -> Vec<(String, String)> {
+            engine
+                .describe_layer(id())
+                .unwrap()
+                .columns
+                .into_iter()
+                .map(|c| (c.name, c.data_type))
+                .collect()
+        };
+        let density = ("density".to_string(), "DOUBLE".to_string());
+        assert_eq!(
+            engine
+                .check_column_expr(id(), "POP_EST / ST_Area(geom)".into())
+                .unwrap(),
+            None
+        );
+        engine
+            .add_column(
+                id(),
+                "density".into(),
+                None,
+                "POP_EST / ST_Area(geom)".into(),
+            )
+            .unwrap();
+        assert!(columns().contains(&density));
+        engine
+            .set_column(id(), "density".into(), "POP_EST * 2".into())
+            .unwrap();
+        engine.drop_column(id(), "NAME".into()).unwrap();
+        assert!(!columns().iter().any(|(n, _)| n == "NAME"));
+        assert_eq!(
+            engine.undo().unwrap().as_deref(),
+            Some("Delete column “NAME”")
+        );
+        assert_eq!(
+            engine.undo().unwrap().as_deref(),
+            Some("Recompute column “density”")
+        );
+        assert_eq!(
+            engine.undo().unwrap().as_deref(),
+            Some("Add column “density”")
+        );
+        assert!(!columns().contains(&density));
+        engine.redo().unwrap();
+        assert!(columns().contains(&density));
+
+        let smuggled = "1); DROP TABLE named; SELECT (1";
+        assert_eq!(
+            engine
+                .check_column_expr(id(), smuggled.into())
+                .unwrap()
+                .as_deref(),
+            Some("Multiple statements provided")
+        );
+        let error = engine
+            .add_column(id(), "x".into(), Some("DOUBLE".into()), smuggled.into())
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("Multiple statements provided"),
+            "{error}"
+        );
+        let error = engine.drop_column(id(), "geom".into()).unwrap_err();
+        assert!(error.to_string().contains("geometry column"), "{error}");
     }
 
     /// The inspector's schema and SQL check, on an imported layer.

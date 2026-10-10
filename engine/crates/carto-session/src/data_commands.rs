@@ -1,0 +1,475 @@
+//! Commands that change the project database rather than the [`Project`]:
+//! the field calculator's [`AddColumn`], [`SetColumn`] and [`DropColumn`].
+//! Like every edit they are [`Command`]s, so they undo, redo and join an
+//! agent's transaction like the rest; they [touch data](Command::touches_data),
+//! so the session rebuilds the scene after each.
+//!
+//! Each change runs as one database transaction ([`Database::alter_table`]):
+//! a statement that fails part way (a cast that fails for one row) leaves the
+//! table as it was. Feature ids are `rowid`s, which DuckDB keeps when it adds,
+//! updates or drops a column that is not indexed, so labels and overrides
+//! keep their features.
+//!
+//! Values a command overwrites or drops are kept in a backup table,
+//! `__carto_undo_<n>`, while the command is done (on the undo stack): its
+//! revert restores them and drops the table, a redo makes it again, and
+//! dropping the command (when it leaves the history) drops it too.
+//! [`Session::open_package`](crate::Session::open_package) drops the backups
+//! a crash or a save left behind.
+
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use carto_core::Project;
+use carto_core::command::{Command, CommandError};
+use carto_data::{DataError, Database, quote_ident};
+
+/// What the names of backup tables start with: `__` keeps them apart from
+/// any layer's table, as `sanitize_table_name` never starts a name with `_`.
+pub(crate) const UNDO_TABLE_PREFIX: &str = "__carto_undo_";
+
+/// The connection data commands run on, shared by the session and every
+/// data command it made: when the project's database is replaced (the first
+/// save of an unsaved project, Save As) the session puts a connection to the
+/// new one here, so that commands already in the history change the
+/// database the project now reads.
+#[derive(Clone, Default)]
+pub(crate) struct DataLink(Arc<Mutex<Option<Database>>>);
+
+impl fmt::Debug for DataLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DataLink")
+    }
+}
+
+impl DataLink {
+    /// Run `f` on the linked database.
+    fn with<T>(
+        &self,
+        f: impl FnOnce(&Database) -> Result<T, DataError>,
+    ) -> Result<T, CommandError> {
+        let db = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let db = db
+            .as_ref()
+            .ok_or_else(|| CommandError::Other("the project has no database".into()))?;
+        f(db).map_err(|e| CommandError::Other(e.to_string()))
+    }
+
+    /// The [id](Database::id) of the linked database, if any.
+    pub(crate) fn database_id(&self) -> Option<u64> {
+        let db = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        db.as_ref().map(Database::id)
+    }
+
+    /// Link `db`, a connection of the commands' own.
+    pub(crate) fn set(&self, db: Database) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(db);
+    }
+}
+
+/// Drop every backup table of `db`: what a crash, or a save while data
+/// commands were on the undo stack, left behind. Run when a project opens,
+/// with an empty history.
+pub(crate) fn drop_undo_tables(db: &Database) -> Result<(), DataError> {
+    for table in db.list_tables()? {
+        if table.name.starts_with(UNDO_TABLE_PREFIX) {
+            db.execute_batch(&format!(
+                "DROP TABLE IF EXISTS {};",
+                quote_ident(&table.name)
+            ))?;
+        }
+    }
+    Ok(())
+}
+
+/// The statements that copy `column` of `table`, by feature id, into the
+/// new table `backup`.
+fn back_up(table: &str, column: &str, backup: &str) -> String {
+    format!(
+        "CREATE TABLE {b} AS SELECT rowid AS __fid, {c} AS v FROM {t};\n",
+        b = quote_ident(backup),
+        c = quote_ident(column),
+        t = quote_ident(table),
+    )
+}
+
+/// The statements that put the values `backup` holds back into `column` of
+/// `table`, and drop it.
+fn restore(table: &str, column: &str, backup: &str) -> String {
+    format!(
+        "UPDATE {t} SET {c} = b.v FROM {b} AS b WHERE {t}.rowid = b.__fid;\nDROP TABLE {b};\n",
+        b = quote_ident(backup),
+        c = quote_ident(column),
+        t = quote_ident(table),
+    )
+}
+
+/// The statement that sets `column` of every row of `table` to `expr`,
+/// which [`Database::check_column_expr`] has checked.
+fn compute(table: &str, column: &str, expr: &str) -> String {
+    format!(
+        "UPDATE {t} SET {c} = ({expr}\n);\n",
+        c = quote_ident(column),
+        t = quote_ident(table),
+    )
+}
+
+/// Drop `backup` if it exists, for a command that is being dropped.
+fn drop_backup(link: &DataLink, backup: &str) {
+    let sql = format!("DROP TABLE IF EXISTS {};", quote_ident(backup));
+    if let Err(e) = link.with(|db| db.execute_batch(&sql)) {
+        tracing::warn!(backup, error = %e, "could not drop an undo backup table");
+    }
+}
+
+/// Add a column computed from an expression over the table's columns:
+/// `ALTER TABLE … ADD COLUMN` and an `UPDATE` in one transaction. Undone by
+/// dropping the column; redone by computing it again.
+#[derive(Debug)]
+pub struct AddColumn {
+    pub(crate) link: DataLink,
+    pub table: String,
+    pub column: String,
+    /// A DuckDB type name, which [`Database::check_column_expr`] has checked.
+    pub data_type: String,
+    pub expr: String,
+}
+
+impl Command for AddColumn {
+    fn label(&self) -> String {
+        format!("Add column “{}”", self.column)
+    }
+
+    fn apply(&mut self, _: &mut Project) -> Result<(), CommandError> {
+        let sql = format!(
+            "ALTER TABLE {t} ADD COLUMN {c} {ty};\n{update}",
+            t = quote_ident(&self.table),
+            c = quote_ident(&self.column),
+            ty = self.data_type,
+            update = compute(&self.table, &self.column, &self.expr),
+        );
+        self.link.with(|db| db.alter_table(&self.table, &sql))
+    }
+
+    fn revert(&mut self, _: &mut Project) -> Result<(), CommandError> {
+        let sql = format!(
+            "ALTER TABLE {} DROP COLUMN {};",
+            quote_ident(&self.table),
+            quote_ident(&self.column)
+        );
+        self.link.with(|db| db.alter_table(&self.table, &sql))
+    }
+
+    fn touches_data(&self) -> bool {
+        true
+    }
+}
+
+/// Recompute an existing column from an expression. The old values are
+/// copied into `backup` first, and undo puts them back.
+#[derive(Debug)]
+pub struct SetColumn {
+    pub(crate) link: DataLink,
+    pub table: String,
+    pub column: String,
+    pub expr: String,
+    /// The backup table, `__carto_undo_<n>`.
+    pub backup: String,
+}
+
+impl Command for SetColumn {
+    fn label(&self) -> String {
+        format!("Recompute column “{}”", self.column)
+    }
+
+    fn apply(&mut self, _: &mut Project) -> Result<(), CommandError> {
+        let sql = back_up(&self.table, &self.column, &self.backup)
+            + &compute(&self.table, &self.column, &self.expr);
+        self.link.with(|db| db.alter_table(&self.table, &sql))
+    }
+
+    fn revert(&mut self, _: &mut Project) -> Result<(), CommandError> {
+        let sql = restore(&self.table, &self.column, &self.backup);
+        self.link.with(|db| db.alter_table(&self.table, &sql))
+    }
+
+    fn touches_data(&self) -> bool {
+        true
+    }
+}
+
+impl Drop for SetColumn {
+    fn drop(&mut self) {
+        drop_backup(&self.link, &self.backup);
+    }
+}
+
+/// Drop a column. Its values are copied into `backup` first; undo adds the
+/// column back (last, whatever its place was) with them.
+#[derive(Debug)]
+pub struct DropColumn {
+    pub(crate) link: DataLink,
+    pub table: String,
+    pub column: String,
+    /// The column's DuckDB type, as the table describes it.
+    pub data_type: String,
+    /// The backup table, `__carto_undo_<n>`.
+    pub backup: String,
+}
+
+impl Command for DropColumn {
+    fn label(&self) -> String {
+        format!("Delete column “{}”", self.column)
+    }
+
+    fn apply(&mut self, _: &mut Project) -> Result<(), CommandError> {
+        let sql = format!(
+            "{}ALTER TABLE {} DROP COLUMN {};",
+            back_up(&self.table, &self.column, &self.backup),
+            quote_ident(&self.table),
+            quote_ident(&self.column)
+        );
+        self.link.with(|db| db.alter_table(&self.table, &sql))
+    }
+
+    fn revert(&mut self, _: &mut Project) -> Result<(), CommandError> {
+        let sql = format!(
+            "ALTER TABLE {} ADD COLUMN {} {};\n{}",
+            quote_ident(&self.table),
+            quote_ident(&self.column),
+            self.data_type,
+            restore(&self.table, &self.column, &self.backup)
+        );
+        self.link.with(|db| db.alter_table(&self.table, &sql))
+    }
+
+    fn touches_data(&self) -> bool {
+        true
+    }
+}
+
+impl Drop for DropColumn {
+    fn drop(&mut self) {
+        drop_backup(&self.link, &self.backup);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An in-memory database with `places` (two points, an R-tree index on
+    /// their geometry, as an import makes) and a link to it.
+    fn places() -> Option<(Database, DataLink)> {
+        let db = match Database::open_in_memory() {
+            Ok(db) => db,
+            Err(e) => {
+                eprintln!("skipping: spatial extension unavailable ({e})");
+                return None;
+            }
+        };
+        db.execute_batch(
+            "CREATE TABLE places AS SELECT * FROM (VALUES \
+             ('A', 10, ST_Point(1, 1)), ('B', 20, ST_Point(2, 2)), ('C', 30, ST_Point(3, 3))) \
+             v(name, pop, geom); \
+             DELETE FROM places WHERE name = 'B'; \
+             INSERT INTO places VALUES ('D', 40, ST_Point(4, 4)); \
+             CREATE INDEX places_geom_rtree ON places USING RTREE (geom);",
+        )
+        .unwrap();
+        let link = DataLink::default();
+        link.set(db.try_clone().unwrap());
+        Some((db, link))
+    }
+
+    fn rows(db: &Database, columns: &str) -> Vec<String> {
+        db.query_json(&format!(
+            "SELECT rowid AS fid, {columns} FROM places ORDER BY rowid"
+        ))
+        .unwrap()
+    }
+
+    fn tables(db: &Database) -> Vec<String> {
+        db.list_tables()
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect()
+    }
+
+    fn columns(db: &Database) -> Vec<String> {
+        db.describe("places")
+            .unwrap()
+            .into_iter()
+            .map(|c| c.name)
+            .collect()
+    }
+
+    /// Whether a windowed query of `places` reads through the R-tree index.
+    pub(crate) fn has_rtree(db: &Database, table: &str, geometry: &str) -> bool {
+        let mut stmt = db
+            .conn()
+            .prepare(&format!(
+                "EXPLAIN SELECT * FROM {} WHERE ST_Intersects({}, ST_MakeEnvelope(0, 0, 1.5, 1.5))",
+                quote_ident(table),
+                quote_ident(geometry)
+            ))
+            .unwrap();
+        let plan: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        plan.join("\n").contains("RTREE_INDEX_SCAN")
+    }
+
+    #[test]
+    fn add_column_applies_reverts_and_redoes() {
+        let Some((db, link)) = places() else {
+            return;
+        };
+        assert!(has_rtree(&db, "places", "geom"));
+        let ids = rows(&db, "name");
+        let mut p = Project::new("t");
+        let mut add = AddColumn {
+            link,
+            table: "places".into(),
+            column: "per cent".into(),
+            data_type: "DOUBLE".into(),
+            expr: "pop / 100 -- a comment".into(),
+        };
+        assert!(add.touches_data());
+        assert_eq!(add.label(), "Add column “per cent”");
+        add.apply(&mut p).unwrap();
+        assert_eq!(
+            rows(&db, "name, \"per cent\""),
+            [
+                r#"{"fid":0,"name":"A","per cent":0.1}"#,
+                r#"{"fid":2,"name":"C","per cent":0.3}"#,
+                r#"{"fid":3,"name":"D","per cent":0.4}"#,
+            ]
+        );
+        assert_eq!(rows(&db, "name"), ids);
+        assert!(
+            has_rtree(&db, "places", "geom"),
+            "the index survives the new column"
+        );
+        add.revert(&mut p).unwrap();
+        assert_eq!(columns(&db), ["name", "pop", "geom"]);
+        assert_eq!(rows(&db, "name"), ids);
+        add.apply(&mut p).unwrap();
+        assert_eq!(columns(&db), ["name", "pop", "geom", "per cent"]);
+        assert!(has_rtree(&db, "places", "geom"));
+    }
+
+    #[test]
+    fn set_column_backs_up_and_restores_exactly() {
+        let Some((db, link)) = places() else {
+            return;
+        };
+        let before = rows(&db, "name, pop");
+        let mut p = Project::new("t");
+        let mut set = SetColumn {
+            link: link.clone(),
+            table: "places".into(),
+            column: "pop".into(),
+            expr: "pop * 2 + rowid".into(),
+            backup: "__carto_undo_1".into(),
+        };
+        set.apply(&mut p).unwrap();
+        assert_eq!(
+            rows(&db, "pop"),
+            [
+                r#"{"fid":0,"pop":20}"#,
+                r#"{"fid":2,"pop":62}"#,
+                r#"{"fid":3,"pop":83}"#,
+            ]
+        );
+        assert!(tables(&db).contains(&"__carto_undo_1".to_string()));
+        set.revert(&mut p).unwrap();
+        assert_eq!(rows(&db, "name, pop"), before);
+        assert!(!tables(&db).contains(&"__carto_undo_1".to_string()));
+        // Redo backs the values up again; dropping the command drops it.
+        set.apply(&mut p).unwrap();
+        assert!(tables(&db).contains(&"__carto_undo_1".to_string()));
+        drop(set);
+        assert_eq!(tables(&db), ["places"]);
+        assert!(has_rtree(&db, "places", "geom"));
+    }
+
+    #[test]
+    fn drop_column_comes_back_with_its_values() {
+        let Some((db, link)) = places() else {
+            return;
+        };
+        let before = rows(&db, "name, pop");
+        let mut p = Project::new("t");
+        let mut drop_pop = DropColumn {
+            link,
+            table: "places".into(),
+            column: "pop".into(),
+            data_type: "INTEGER".into(),
+            backup: "__carto_undo_2".into(),
+        };
+        drop_pop.apply(&mut p).unwrap();
+        assert_eq!(columns(&db), ["name", "geom"]);
+        assert_eq!(tables(&db), ["__carto_undo_2", "places"]);
+        assert!(has_rtree(&db, "places", "geom"));
+        drop_pop.revert(&mut p).unwrap();
+        assert_eq!(columns(&db), ["name", "geom", "pop"]);
+        assert_eq!(rows(&db, "name, pop"), before);
+        assert_eq!(tables(&db), ["places"]);
+        drop_pop.apply(&mut p).unwrap();
+        drop(drop_pop);
+        assert_eq!(tables(&db), ["places"]);
+    }
+
+    /// A value that fails for one row at run time fails the whole command:
+    /// the transaction rolls back and the table is as it was.
+    #[test]
+    fn a_failure_while_running_changes_nothing() {
+        let Some((db, link)) = places() else {
+            return;
+        };
+        let before = rows(&db, "*");
+        let mut p = Project::new("t");
+        let failing = "CASE WHEN name = 'D' THEN CAST(name AS INTEGER) ELSE pop END";
+        let mut add = AddColumn {
+            link: link.clone(),
+            table: "places".into(),
+            column: "n".into(),
+            data_type: "INTEGER".into(),
+            expr: failing.into(),
+        };
+        let error = add.apply(&mut p).unwrap_err().to_string();
+        assert!(error.contains("Conversion Error"), "{error}");
+        let mut set = SetColumn {
+            link: link.clone(),
+            table: "places".into(),
+            column: "pop".into(),
+            expr: failing.into(),
+            backup: "__carto_undo_3".into(),
+        };
+        let error = set.apply(&mut p).unwrap_err().to_string();
+        assert!(error.contains("Conversion Error"), "{error}");
+        assert_eq!(rows(&db, "*"), before);
+        assert_eq!(tables(&db), ["places"]);
+        // The connection is usable afterwards.
+        add.expr = "pop".into();
+        add.apply(&mut p).unwrap();
+        assert_eq!(columns(&db), ["name", "pop", "geom", "n"]);
+    }
+
+    #[test]
+    fn stale_backups_are_dropped() {
+        let Some((db, _link)) = places() else {
+            return;
+        };
+        db.execute_batch(
+            "CREATE TABLE __carto_undo_7 AS SELECT 1 AS v; CREATE TABLE __carto_undo_8 (v INT);",
+        )
+        .unwrap();
+        drop_undo_tables(&db).unwrap();
+        assert_eq!(tables(&db), ["places"]);
+    }
+}
