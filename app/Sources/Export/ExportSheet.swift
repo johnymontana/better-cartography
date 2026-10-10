@@ -3,7 +3,8 @@ import AppKit
 import SwiftUI
 
 /// File › Export…: the format and its options, then the run's progress and
-/// its result. The current view is exported; `ExportRunner` does the work.
+/// its result. The current view, every layer or a custom extent is
+/// exported; `ExportRunner` does the work.
 struct ExportSheet: View {
     @Bindable var runner: ExportRunner
 
@@ -39,7 +40,7 @@ struct ExportSheet: View {
                 .keyboardShortcut(.cancelAction)
             Button("Export…") { runner.chooseDestinationAndExport() }
                 .keyboardShortcut(.defaultAction)
-                .disabled(runner.options.problem != nil)
+                .disabled(runner.problem != nil)
         }
     }
 
@@ -75,19 +76,59 @@ private struct ExportOptionsForm: View {
                 ForEach(ExportFormat.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
-            LabeledContent("Extent") {
-                Text("Current view").foregroundStyle(.secondary)
-            }
+            extentControls
             if options.format.isRaster {
                 rasterControls
             } else {
                 svgControls
             }
-            if let problem = options.problem {
+            if let problem = runner.problem {
                 Text(problem).foregroundStyle(.red).font(.callout)
             }
         }
         .formStyle(.columns)
+    }
+
+    // MARK: - Extent
+
+    @ViewBuilder private var extentControls: some View {
+        Picker("Extent", selection: $runner.extentMode) {
+            ForEach(ExportExtentMode.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .help("The part of the map to export; it is widened to the page’s shape, never cropped, and the canvas does not move")
+        if runner.extentMode == .custom {
+            LabeledContent("West, East") {
+                HStack(spacing: 6) {
+                    extentField("Min X", value: $runner.customExtent.minX)
+                    extentField("Max X", value: $runner.customExtent.maxX)
+                }
+                .labelsHidden()
+            }
+            LabeledContent("South, North") {
+                HStack(spacing: 6) {
+                    extentField("Min Y", value: $runner.customExtent.minY)
+                    extentField("Max Y", value: $runner.customExtent.maxY)
+                }
+                .labelsHidden()
+            }
+        }
+        LabeledContent(options.format.isRaster ? "Pixel size" : "Point size") {
+            Text(pixelSizeText).monospacedDigit().foregroundStyle(.secondary)
+                .help("Map units per \(options.format.isRaster ? "pixel" : "point") once the extent is fitted to the page")
+        }
+    }
+
+    private func extentField(_ title: String, value: Binding<Double>) -> some View {
+        TextField(title, value: value, format: .number.precision(.fractionLength(0...6)).grouping(.never))
+            .frame(width: 130)
+            .help("\(title), in map units")
+    }
+
+    private var pixelSizeText: String {
+        guard let units = runner.unitsPerPageUnit else { return "—" }
+        let unit = options.format.isRaster ? "px" : "pt"
+        return "1 \(unit) = \(units.formatted(.number.precision(.significantDigits(1...6)))) map units"
     }
 
     // MARK: - Raster

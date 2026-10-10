@@ -47,6 +47,20 @@ enum ExportFormat: String, CaseIterable, Codable, Sendable {
     var isRaster: Bool { self != .svg }
 }
 
+/// Which part of the map File › Export… exports. Not remembered: the extent
+/// belongs to the document, and the sheet starts at the current view.
+enum ExportExtentMode: String, CaseIterable, Sendable {
+    case view, all, custom
+
+    var title: String {
+        switch self {
+        case .view: "Current view"
+        case .all: "All layers"
+        case .custom: "Custom"
+        }
+    }
+}
+
 /// How a raster export's size is given.
 enum ExportSizeMode: String, CaseIterable, Codable, Sendable {
     case pixels, page
@@ -282,8 +296,9 @@ struct ExportOptions: Codable, Equatable, Sendable {
 
     // MARK: - Engine options
 
-    /// The options of `Engine.prepareRasterExport`, for the current view.
-    var rasterExportOptions: RasterExportOptions {
+    /// The options of `Engine.prepareRasterExport` for `extent`, or the
+    /// current view when `nil`.
+    func rasterExportOptions(extent: ViewExtent?) -> RasterExportOptions {
         let size: ExportSize = switch sizeMode {
         case .pixels:
             .pixels(width: UInt32(clamping: pixelWidth), height: UInt32(clamping: pixelHeight), dpi: dpi)
@@ -301,7 +316,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
             bits: format == .tiff ? UInt8(clamping: bits) : 8,
             background: isOpaque ? StyleColor(r: 255, g: 255, b: 255, a: 255) : nil,
             worldFile: writesWorldFile,
-            extent: nil)
+            extent: extent)
     }
 
     /// Whether the image is drawn on white: always for a JPEG, which has
@@ -312,14 +327,37 @@ struct ExportOptions: Codable, Equatable, Sendable {
     /// which holds no georeferencing of its own.
     var writesWorldFile: Bool { worldFile || format == .jpeg }
 
-    /// The options of `Engine.exportSvg`.
-    var svgExportOptions: SvgExportOptions {
+    /// The options of `Engine.exportSvg` for `extent`, or the current view
+    /// when `nil`.
+    func svgExportOptions(extent: ViewExtent?) -> SvgExportOptions {
         SvgExportOptions(
             precision: UInt8(clamping: svgPrecision),
             unit: svgUnit.engine,
             illustrator: illustrator,
             linkImages: linkImages,
-            outlineText: outlineText)
+            outlineText: outlineText,
+            extent: extent)
+    }
+
+    /// Why `extent` cannot be exported, or `nil` when it can: four finite
+    /// numbers, each maximum above its minimum, as `carto export --extent`
+    /// takes them. The engine grows it to the page's aspect.
+    static func problem(of extent: ViewExtent) -> String? {
+        let values = [extent.minX, extent.minY, extent.maxX, extent.maxY]
+        guard values.allSatisfy(\.isFinite) else { return "The extent must be four numbers." }
+        guard extent.maxX > extent.minX, extent.maxY > extent.minY else {
+            return "Each maximum of the extent must be larger than its minimum."
+        }
+        return nil
+    }
+
+    /// Map units per page unit (pixel or point) when `extent` is drawn on a
+    /// `width` × `height` page: the extent grown to the page's aspect, as
+    /// the engine grows it. `nil` for an empty page or extent.
+    static func unitsPerPageUnit(extent: ViewExtent, width: Int, height: Int) -> Double? {
+        guard width > 0, height > 0, problem(of: extent) == nil else { return nil }
+        let fitted = fitViewExtent(extent: extent, width: Double(width), height: Double(height))
+        return (fitted.maxX - fitted.minX) / Double(width)
     }
 
     /// An SVG document as Copy as SVG puts it on the pasteboard: without

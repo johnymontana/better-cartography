@@ -341,6 +341,14 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   export peaks at 356 MB as JPEG and 1000 MB as 16-bit DEFLATE TIFF. The export sheet gains
   JPEG in the format picker, a Quality slider and the GeoTIFF Bits choice; carto-ffi adds
   `RasterFormat.jpeg` and `RasterExportOptions.bits`.
+- Export extent (#165): SVG exports take an extent as raster exports do (`SvgExportOptions.extent`,
+  and an `extent` argument of `Session::render_svg`; `extent` on carto-ffi's `SvgOptions` and
+  `SvgExportOptions`), grown to the page's aspect, never cropped, with the view and the undo
+  history unchanged. `Session::data_extent` (`Engine.data_extent`) is the padded extent of
+  every layer that Zoom to All shows. `carto export --extent` works for every format and takes
+  `all` as well as `minx,miny,maxx,maxy`. The export sheet's Extent picker offers Current view,
+  All layers and Custom (four fields in map units, filled from the view the canvas shows) and
+  shows the map units per pixel (or point) of the result.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

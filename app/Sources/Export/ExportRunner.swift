@@ -27,6 +27,16 @@ final class ExportRunner {
     }
     private(set) var phase: Phase = .editing(message: nil)
 
+    /// Which extent is exported; the sheet starts at the current view.
+    var extentMode: ExportExtentMode = .view
+    /// The extent of `custom`, in map units; it starts as the view the
+    /// canvas shows.
+    var customExtent: ViewExtent
+    /// The view, as the project stores it.
+    @ObservationIgnored let viewExtent: ViewExtent
+    /// Every layer's extent (`Engine.dataExtent`), or `nil` without data.
+    @ObservationIgnored let allLayersExtent: ViewExtent?
+
     @ObservationIgnored private let engine: Engine
     @ObservationIgnored private let documentName: String
     @ObservationIgnored private let directory: URL?
@@ -41,6 +51,43 @@ final class ExportRunner {
         self.directory = directory
         self.canvasSize = canvasSize
         options = ExportOptions.remembered(for: ExportOptions.lastFormat(), canvasSize: canvasSize)
+        let view = engine.viewExtent()
+        viewExtent = view
+        allLayersExtent = (try? engine.dataExtent()) ?? nil
+        customExtent = fitViewExtent(extent: view, width: Double(canvasSize.width), height: Double(canvasSize.height))
+    }
+
+    /// The extent to pass to the engine: `nil` for the current view.
+    var exportExtent: ViewExtent? {
+        switch extentMode {
+        case .view: nil
+        case .all: allLayersExtent
+        case .custom: customExtent
+        }
+    }
+
+    /// The page the export draws on: pixels for a raster, the canvas in
+    /// points for SVG.
+    var pageSize: (width: Int, height: Int) {
+        options.format.isRaster
+            ? options.pixelSize
+            : (Int(max(1, canvasSize.width.rounded())), Int(max(1, canvasSize.height.rounded())))
+    }
+
+    /// Map units per pixel (or, for SVG, per point) of the export.
+    var unitsPerPageUnit: Double? {
+        let size = pageSize
+        return ExportOptions.unitsPerPageUnit(extent: exportExtent ?? viewExtent, width: size.width, height: size.height)
+    }
+
+    /// Why the options or the extent cannot be exported, or `nil`.
+    var problem: String? {
+        if let problem = options.problem { return problem }
+        switch extentMode {
+        case .view: return nil
+        case .all: return allLayersExtent == nil ? "No layer has data to export." : nil
+        case .custom: return ExportOptions.problem(of: customExtent)
+        }
     }
 
     var isRunning: Bool {
@@ -64,7 +111,7 @@ final class ExportRunner {
 
     /// Ask where to save, then run the export.
     func chooseDestinationAndExport() {
-        guard !isRunning, options.problem == nil else { return }
+        guard !isRunning, problem == nil else { return }
         let panel = NSSavePanel()
         panel.title = "Export \(options.format.title)"
         panel.allowedContentTypes = [options.format.contentType]
@@ -99,10 +146,11 @@ final class ExportRunner {
     private func run(to url: URL) {
         let options = self.options
         options.remember()
+        let extent = exportExtent
         if options.format.isRaster {
-            runRaster(options.rasterExportOptions, to: url)
+            runRaster(options.rasterExportOptions(extent: extent), to: url)
         } else {
-            runSvg(options.svgExportOptions, to: url)
+            runSvg(options.svgExportOptions(extent: extent), to: url)
         }
     }
 

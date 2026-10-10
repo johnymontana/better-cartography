@@ -180,8 +180,9 @@ pub fn blend_modes() -> Vec<String> {
 }
 
 /// How [`Session::export_svg`] writes an SVG file: the [`SvgOptions`] a
-/// caller chooses, with images either embedded or written next to the file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// caller chooses, with images either embedded or written next to the file,
+/// and the map extent to export.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SvgExportOptions {
     /// Decimal places of coordinates, 0 to 6; see [`SvgOptions::precision`].
     pub precision: usize,
@@ -194,6 +195,9 @@ pub struct SvgExportOptions {
     pub link_images: bool,
     /// Text as glyph outlines; see [`SvgOptions::outline_text`].
     pub outline_text: bool,
+    /// The map extent to export, grown to the page's aspect ratio; `None`
+    /// is the view. The project's view is not changed.
+    pub extent: Option<Bbox>,
 }
 
 impl Default for SvgExportOptions {
@@ -205,6 +209,7 @@ impl Default for SvgExportOptions {
             illustrator: svg.illustrator,
             link_images: false,
             outline_text: svg.outline_text,
+            extent: None,
         }
     }
 }
@@ -859,7 +864,7 @@ impl Session {
             Some(db) => db.check_crs(&target)?,
             None => Database::open_in_memory()?.check_crs(&target)?,
         }
-        let view = self.data_extent(&target)?.map(|extent| View {
+        let view = self.data_extent_in(&target)?.map(|extent| View {
             extent,
             ..self.project.view.clone()
         });
@@ -1439,16 +1444,24 @@ impl Session {
         if self.db.is_none() {
             return Err(SessionError::NoDatabase);
         }
-        let Some(extent) = self.data_extent(&self.project.crs.to_auth_string())? else {
+        let Some(extent) = self.data_extent()? else {
             return Ok(false);
         };
         self.set_view_extent(extent)?;
         Ok(true)
     }
 
+    /// The extent that shows every table-backed vector layer, in the map
+    /// CRS and padded by 5 %: the view [`zoom_to_all`](Self::zoom_to_all)
+    /// sets, and the "all layers" extent of an export. `None` when there is
+    /// no data to show (or no database).
+    pub fn data_extent(&self) -> Result<Option<Bbox>, SessionError> {
+        self.data_extent_in(&self.project.crs.to_auth_string())
+    }
+
     /// The view extent that shows every table-backed vector layer in
     /// `target_crs`, padded by 5 %, or `None` when there is no data to show.
-    fn data_extent(&self, target_crs: &str) -> Result<Option<Bbox>, SessionError> {
+    fn data_extent_in(&self, target_crs: &str) -> Result<Option<Bbox>, SessionError> {
         let Some(db) = self.db.as_ref() else {
             return Ok(None);
         };
@@ -1619,9 +1632,11 @@ impl Session {
         self.prepare_raster_export(options)?.run(path, progress)
     }
 
-    /// Export the current view as structured SVG: the scene
-    /// [`render_png`](Self::render_png) draws, on a `width`×`height` page of
-    /// scene units, with one `<g>` per layer. Its warnings are reported by
+    /// Export `extent` (the current view when `None`) as structured SVG: the
+    /// scene [`render_png`](Self::render_png) draws, on a `width`×`height`
+    /// page of scene units, with one `<g>` per layer. The extent is grown to
+    /// the page's aspect ratio, never cropped; the view and the history are
+    /// not changed. Its warnings are reported by
     /// [`last_render_warnings`](Self::last_render_warnings), as for a PNG.
     /// A page without area is refused with `RenderError::Surface`, as by
     /// `render_png`, and a precision above 6 with
@@ -1630,14 +1645,15 @@ impl Session {
         &self,
         width: u32,
         height: u32,
+        extent: Option<Bbox>,
         options: &SvgOptions,
     ) -> Result<SvgDocument, SessionError> {
-        let dl = self.export_scene(width, height)?;
+        let dl = self.export_scene(width, height, extent)?;
         Ok(write_svg(&dl, width, height, Some(Color::WHITE), options)?)
     }
 
-    /// Export the current view to an SVG file at `path`, as
-    /// [`render_svg`](Self::render_svg) writes it. With
+    /// Export `options.extent` (the current view when `None`) to an SVG
+    /// file at `path`, as [`render_svg`](Self::render_svg) writes it. With
     /// [`link_images`](SvgExportOptions::link_images), the images are
     /// written next to it as `<stem>-image-<n>.png`, replacing files of that
     /// name. Returns the paths written.
@@ -1671,7 +1687,7 @@ impl Session {
         if options.precision > SvgOptions::MAX_PRECISION {
             return Err(RenderError::SvgPrecision(options.precision).into());
         }
-        let dl = self.export_scene(width, height)?;
+        let dl = self.export_scene(width, height, options.extent)?;
         Ok(SvgExportJob {
             dl,
             width,
@@ -1680,12 +1696,18 @@ impl Session {
         })
     }
 
-    /// The display list of the current view on a `width`×`height` page, for
-    /// every export format. Records its warnings for
-    /// [`last_render_warnings`](Self::last_render_warnings).
-    fn export_scene(&self, width: u32, height: u32) -> Result<DisplayList, SessionError> {
+    /// The display list of `extent` (the current view when `None`), grown
+    /// to the aspect of a `width`×`height` page, for an SVG export. Records
+    /// its warnings for [`last_render_warnings`](Self::last_render_warnings).
+    fn export_scene(
+        &self,
+        width: u32,
+        height: u32,
+        extent: Option<Bbox>,
+    ) -> Result<DisplayList, SessionError> {
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
-        let vp = Viewport::fit(self.project.view.extent, width, height);
+        let extent = extent.unwrap_or(self.project.view.extent);
+        let vp = Viewport::fit(extent, width, height);
         let dl = build_scene(db, &self.project, &vp)?;
         self.last_warnings.replace(dl.warnings.clone());
         Ok(dl)
@@ -2354,7 +2376,9 @@ mod tests {
     fn svg_export_has_one_group_per_layer_and_feature_ids() {
         let dir = tempfile::tempdir().unwrap();
         let (s, layer) = square_session(dir.path());
-        let doc = s.render_svg(160, 100, &SvgOptions::default()).unwrap();
+        let doc = s
+            .render_svg(160, 100, None, &SvgOptions::default())
+            .unwrap();
         let svg = &doc.svg;
         assert!(svg.contains(&format!("<g id=\"layer-{layer}\" data-layer=\"square\">")));
         assert_eq!(svg.matches(" data-id=").count(), 1, "{svg}");
@@ -2378,7 +2402,7 @@ mod tests {
             unit: SvgUnit::Mm,
             ..Default::default()
         };
-        let svg = s.render_svg(160, 100, &illustrator).unwrap().svg;
+        let svg = s.render_svg(160, 100, None, &illustrator).unwrap().svg;
         roxmltree::Document::parse(&svg).expect("well-formed XML");
         assert!(
             svg.contains("<g id=\"square\" data-layer=\"square\">"),
@@ -2391,7 +2415,7 @@ mod tests {
 
         let empty = Session::new("no data");
         assert!(matches!(
-            empty.render_svg(160, 100, &SvgOptions::default()),
+            empty.render_svg(160, 100, None, &SvgOptions::default()),
             Err(SessionError::NoDatabase)
         ));
     }
@@ -2414,7 +2438,7 @@ mod tests {
         let red = r##"{"rules": [{"name": "red", "symbol": {"layers": [
             {"type": "fill", "color": "#ff0000"}]}}]}"##;
         assert!(s.set_style_json(&layer, red).unwrap());
-        let restyled = s.render_svg(160, 100, &options.writer_options(&path));
+        let restyled = s.render_svg(160, 100, None, &options.writer_options(&path));
         assert_ne!(restyled.unwrap().svg, direct, "the session moved on");
         drop(s);
         let mut steps = Vec::new();
@@ -2432,6 +2456,137 @@ mod tests {
             direct,
             "Copy as SVG's path"
         );
+    }
+
+    /// The road network and rules style of carto-render's `rules-3857`
+    /// golden scene (#9): which rules draw depends on the scale.
+    const STREETS: &str = r#"{"type":"FeatureCollection","features":[
+      {"type":"Feature","properties":{"name":"A1","highway":"motorway"},"geometry":{"type":"LineString","coordinates":
+        [[1,3],[14,8],[26,13],[39,19]]}},
+      {"type":"Feature","properties":{"name":"High Street","highway":"primary"},"geometry":{"type":"LineString","coordinates":
+        [[1,17],[15,14],[27,9],[39,6]]}},
+      {"type":"Feature","properties":{"name":"Elm Street","highway":"residential"},"geometry":{"type":"LineString","coordinates":
+        [[16,1],[18,11],[21,21]]}},
+      {"type":"Feature","properties":{"name":"Oak Street","highway":"residential"},"geometry":{"type":"LineString","coordinates":
+        [[31,1],[30,10],[33,21]]}}
+    ]}"#;
+    const RULES_STYLE: &str = r##"{"symbol_levels": true, "rules": [
+      {"name": "streets", "filter": "highway <> 'motorway'", "max_scale": 2e7,
+       "symbol": {"layers": [
+         {"type": "stroke", "color": "#78909c", "width": 7},
+         {"type": "stroke", "color": "#ffffff", "width": 5}]}},
+      {"name": "primary overview", "filter": "highway = 'primary'", "min_scale": 2e7, "max_scale": 8e7,
+       "symbol": {"layers": [
+         {"type": "stroke", "color": "#78909c", "width": 1.5}]}},
+      {"name": "motorway", "filter": "highway = 'motorway'",
+       "symbol": {"layers": [
+         {"type": "stroke", "color": "#bf360c", "width": 9},
+         {"type": "stroke", "color": "#ffb74d", "width": 6}]}}]}"##;
+
+    /// `extent` zoomed by `factor` about its centre: above 1 zooms in.
+    fn zoomed(extent: Bbox, factor: f64) -> Bbox {
+        let [cx, cy] = extent.center();
+        let (hw, hh) = (
+            extent.width() / factor / 2.0,
+            extent.height() / factor / 2.0,
+        );
+        Bbox::new(cx - hw, cy - hh, cx + hw, cy + hh)
+    }
+
+    /// An export of another extent (#165) draws exactly what `carto render
+    /// --extent` draws, which sets the view on an unsaved session, at each
+    /// of the `rules-3857` scene's three zooms; and it moves neither the
+    /// view nor the undo history.
+    #[test]
+    fn exporting_an_extent_leaves_the_view_and_history_alone() {
+        if !spatial_available() {
+            return;
+        }
+        const W: u32 = 320;
+        const H: u32 = 200;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("streets.geojson");
+        std::fs::write(&path, STREETS).unwrap();
+        let mut s = Session::new("rules");
+        let layer = s.import_vector(&path, None).unwrap().id;
+        s.set_style_json(&layer, RULES_STYLE).unwrap();
+        let region = s
+            .data_extent()
+            .unwrap()
+            .expect("the streets have an extent");
+        // Away from every export extent, so that "the view" is not one.
+        s.set_view_extent(zoomed(region, 2.0)).unwrap();
+        let view = s.view_extent();
+        let undo = s.history.undo_label().map(str::to_string);
+        let mut scenes: Vec<DisplayList> = Vec::new();
+        for extent in [zoomed(region, 0.25), region, zoomed(region, 4.0)] {
+            let redo = s.history.redo_label().map(str::to_string);
+            let dl = s.export_scene(W, H, Some(extent)).unwrap();
+            assert_eq!(s.view_extent(), view);
+            assert_eq!(s.history.undo_label().map(str::to_string), undo);
+            assert_eq!(s.history.redo_label().map(str::to_string), redo);
+
+            // `carto render --extent`: the view set on the session, then
+            // rendered (and here undone again).
+            s.set_view_extent(extent).unwrap();
+            let raster = RasterExportOptions {
+                size: ExportSize::Pixels {
+                    width: W,
+                    height: H,
+                    dpi: 72.0,
+                },
+                ..RasterExportOptions::default()
+            };
+            let rendered = s.prepare_raster_export(&raster).unwrap();
+            s.undo().unwrap();
+            assert_eq!(dl, rendered.dl, "{extent:?}");
+            scenes.push(dl);
+
+            let svg = |s: &Session, extent| s.render_svg(W, H, extent, &SvgOptions::default());
+            let with_extent = svg(&s, Some(extent)).unwrap().svg;
+            assert_ne!(with_extent, svg(&s, None).unwrap().svg, "not the view");
+            let file = dir.path().join("extent.svg");
+            let options = SvgExportOptions {
+                extent: Some(extent),
+                ..SvgExportOptions::default()
+            };
+            s.export_svg(&file, W, H, &options).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), with_extent);
+            assert_eq!(s.view_extent(), view);
+            assert_eq!(s.history.undo_label().map(str::to_string), undo);
+        }
+        // The three zooms draw different rules, so they are three scenes.
+        assert_ne!(scenes[0].root, scenes[1].root);
+        assert_ne!(scenes[1].root, scenes[2].root);
+    }
+
+    /// A custom extent narrower than the page is widened to the page's
+    /// aspect around its centre, never cropped (#165).
+    #[test]
+    fn an_export_extent_is_widened_to_the_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        // 1 : 2 in map units onto a 16 : 10 page.
+        let narrow = Bbox::new(-500_000.0, -1_000_000.0, 0.0, 0.0);
+        let dl = s.export_scene(160, 100, Some(narrow)).unwrap();
+        let widened = s.export_scene(160, 100, Some(fit_extent(narrow, 160.0, 100.0)));
+        assert_eq!(dl, widened.unwrap());
+        let fitted = fit_extent(narrow, 160.0, 100.0);
+        assert_eq!((fitted.min_y, fitted.max_y), (narrow.min_y, narrow.max_y));
+        assert!(fitted.min_x < narrow.min_x && fitted.max_x > narrow.max_x);
+        assert_eq!(fitted.center(), narrow.center());
+    }
+
+    /// `data_extent` is the view `zoom_to_all` sets, and `None` without data.
+    #[test]
+    fn data_extent_is_the_zoom_to_all_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, _) = square_session(dir.path());
+        let all = s.data_extent().unwrap().expect("the square has an extent");
+        s.set_view_extent(Bbox::new(0.0, 0.0, 1.0, 1.0)).unwrap();
+        assert!(s.zoom_to_all().unwrap());
+        assert_eq!(s.view_extent(), all);
+        assert_eq!(Session::new("empty").data_extent().unwrap(), None);
     }
 
     #[test]
@@ -2458,7 +2613,7 @@ mod tests {
         assert!(svg.contains("<g id=\"square\" data-layer=\"square\">"));
         assert_eq!(
             svg,
-            s.render_svg(160, 100, &options.writer_options(&path))
+            s.render_svg(160, 100, None, &options.writer_options(&path))
                 .unwrap()
                 .svg,
             "the file is what render_svg writes"
@@ -2498,7 +2653,7 @@ mod tests {
             };
             let (svg, export) = (SvgOptions::default(), SvgExportOptions::default());
             assert!(surface(s.render_png(width, height).map(drop)));
-            assert!(surface(s.render_svg(width, height, &svg).map(drop)));
+            assert!(surface(s.render_svg(width, height, None, &svg).map(drop)));
             assert!(surface(
                 s.export_svg(&path, width, height, &export).map(drop)
             ));
@@ -3641,10 +3796,10 @@ mod tests {
         // The SVG exports build the same scene and report its warnings too.
         let bad = fill_style(serde_json::json!({"sql": "nope("}), None);
         s.set_style_json(&id, &bad).unwrap();
-        s.render_svg(W, H, &SvgOptions::default()).unwrap();
+        s.render_svg(W, H, None, &SvgOptions::default()).unwrap();
         assert_eq!(s.last_render_warnings().len(), 1);
         s.set_style_json(&id, &good).unwrap();
-        s.render_svg(W, H, &SvgOptions::default()).unwrap();
+        s.render_svg(W, H, None, &SvgOptions::default()).unwrap();
         assert!(s.last_render_warnings().is_empty());
         s.set_style_json(&id, &bad).unwrap();
         let dir = tempfile::tempdir().unwrap();
