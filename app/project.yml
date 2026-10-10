@@ -89,6 +89,7 @@ targets:
     sources:
       - path: Tests
       - path: Sources/Inspectors/SQLCompletion.swift
+      - path: Sources/Inspectors/LabelOptions.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
