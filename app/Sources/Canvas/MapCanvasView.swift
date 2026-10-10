@@ -44,6 +44,13 @@ final class MapCanvasView: MTKView {
 
     override var acceptsFirstResponder: Bool { true }
 
+    /// A click on the map takes focus from the sidebar, so keyboard input
+    /// (and the controller's actions) go to the canvas.
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        super.mouseDown(with: event)
+    }
+
     override func scrollWheel(with event: NSEvent) {
         if event.phase == .began || event.phase == .mayBegin || event.momentumPhase == .began {
             // Fingers are back on the trackpad, or momentum carries the

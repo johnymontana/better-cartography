@@ -3,6 +3,12 @@ import AppKit
 import SwiftUI
 
 final class MapWindowController: NSWindowController {
+    /// The canvas, which owns the viewport. The View menu's zoom items are
+    /// forwarded to it from here: the window controller is in the responder
+    /// chain whatever has focus (the layer list, an inspector field), the
+    /// canvas controller only while the canvas has it.
+    private var canvas: MapCanvasViewController?
+
     convenience init(document: MapDocument) {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
@@ -25,7 +31,15 @@ final class MapWindowController: NSWindowController {
         sidebar.minimumThickness = 220
         sidebar.canCollapse = true
         split.addSplitViewItem(sidebar)
-        split.addSplitViewItem(NSSplitViewItem(viewController: MapCanvasViewController(document: document)))
+        let canvas = MapCanvasViewController(document: document)
+        split.addSplitViewItem(NSSplitViewItem(viewController: canvas))
         window.contentViewController = split
+        self.canvas = canvas
     }
+
+    // MARK: - View menu
+
+    @IBAction func zoomToFit(_ sender: Any?) { canvas?.zoomToFit(sender) }
+    @IBAction func zoomIn(_ sender: Any?) { canvas?.zoomIn(sender) }
+    @IBAction func zoomOut(_ sender: Any?) { canvas?.zoomOut(sender) }
 }
