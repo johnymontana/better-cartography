@@ -744,13 +744,19 @@ fn spatial_error(e: duckdb::Error) -> DataError {
 /// empty for a geometry wholly outside the domain.
 ///
 /// The clip works on the stored coordinates, so a source on another prime
-/// meridian than Greenwich (NTF (Paris) in degrees, Batavia (Jakarta),
-/// Madrid 1870), whose longitudes are east of that meridian, is clipped to
-/// the domain shifted by the meridian's offset, which GDAL gives
-/// ([`is_geographic`] reads it with the rest; #121): it is cut where the map
-/// cuts the globe, as the same data in WGS 84 is. `ST_Transform`, whose PROJ
-/// applies the source's prime meridian itself, then needs no
-/// Greenwich-based CRS in between.
+/// meridian than Greenwich (NTF (Paris), Batavia (Jakarta), Madrid 1870),
+/// whose longitudes are east of that meridian, is clipped to the domain
+/// shifted by the meridian's offset, which GDAL gives ([`is_geographic`]
+/// reads it with the rest; #121): it is cut where the map cuts the globe,
+/// as the same data in WGS 84 is. A source in another angular unit than the
+/// degree (NTF (Paris) as EPSG:4807 counts in grads, 400 to the circle) is
+/// clipped to the domain scaled into that unit, which is drawn in degrees
+/// and then has every coordinate divided by the unit's size in degrees
+/// (#132). That costs nothing per feature, where transforming the layer to
+/// a Greenwich-based CRS in degrees first would add an `ST_Transform` and
+/// change the coordinates PROJ starts from. `ST_Transform`, whose PROJ
+/// applies the source's prime meridian and unit itself, then needs no CRS
+/// in between.
 pub(crate) fn clip_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> Option<String> {
     if source_crs == target_crs {
         return None;
@@ -759,12 +765,12 @@ pub(crate) fn clip_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> O
     if !source.geographic {
         return None;
     }
-    ProjectionDomain::for_crs(target_crs, source.prime_meridian)
+    ProjectionDomain::for_crs(target_crs, source.prime_meridian, source.degrees_per_unit)
         .map(|domain| domain.clip_sql(geom_sql))
 }
 
-/// Whether `crs` is geographic: longitude and latitude in degrees, as GDAL's
-/// PROJ reads the definition, whatever its spelling (an authority code such
+/// Whether `crs` is geographic: longitude and latitude, in degrees or another
+/// angular unit (grads), as GDAL's PROJ reads the definition, whatever its spelling (an authority code such
 /// as `EPSG:4283`, WKT, PROJJSON or a PROJ string). A derived geographic CRS
 /// (a rotated pole) is not: its degrees are those of another graticule,
 /// which the world's bounds and the projection domains (`crate::domain`) do
@@ -775,9 +781,12 @@ pub(crate) fn clip_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> O
 /// than Greenwich: [`clip_expr`] shifts the projection domain by it (#121),
 /// and the query window and `view_bbox`, which GDAL and DuckDB map into the
 /// layer's CRS with its prime meridian applied, are clamped to a world
-/// widened by its offset on both sides (#136; [`world_lon_reach`]). NTF
-/// (Paris) as EPSG:4807 counts in grads, so it is not geographic here and is
-/// not clipped.
+/// widened by its offset on both sides (#136; [`world_lon_reach`]). It may
+/// also count in another unit than the degree: NTF (Paris) as EPSG:4807
+/// counts in grads (200 to 180°). The domain [`clip_expr`] clips to, and the
+/// world the query window and `view_bbox` are clamped to, are then scaled
+/// into that unit (#132), so the layer is clipped, split and windowed where
+/// the same data in WGS 84 is.
 ///
 /// Answers are kept per thread and CRS string: the scene builder asks for
 /// every rule of every layer it builds.
@@ -794,6 +803,21 @@ pub(crate) struct GeographicInfo {
     /// Greenwich (`crate::domain::prime_meridian_of`); 0 for any other CRS,
     /// or when GDAL does not give it.
     pub(crate) prime_meridian: f64,
+    /// The size of a geographic CRS's angular unit, in degrees: 1 for
+    /// degrees, 0.9 for grads (#132); 1 for any other CRS.
+    pub(crate) degrees_per_unit: f64,
+}
+
+impl GeographicInfo {
+    /// The world of a geographic layer in its own units: how far east and
+    /// west of its prime meridian its data may lie ([`world_lon_reach`])
+    /// and the latitude of its poles.
+    pub(crate) fn world(&self) -> (f64, f64) {
+        (
+            world_lon_reach(self.prime_meridian) / self.degrees_per_unit,
+            90.0 / self.degrees_per_unit,
+        )
+    }
 }
 
 /// How far east and west of a geographic layer's prime meridian its data
@@ -808,7 +832,7 @@ pub(crate) fn world_lon_reach(prime_meridian: f64) -> f64 {
     180.0 + prime_meridian.abs()
 }
 
-/// [`is_geographic`] and the prime meridian, read from one parse of the
+/// [`is_geographic`], the prime meridian and the unit, read from one parse of the
 /// definition and kept per thread and CRS string.
 pub(crate) fn geographic_info(crs: &str) -> GeographicInfo {
     use std::cell::RefCell;
@@ -825,9 +849,14 @@ pub(crate) fn geographic_info(crs: &str) -> GeographicInfo {
         let info = match crate::vector::quiet_spatial_ref(crs) {
             Some(srs) => {
                 let degree = std::f64::consts::PI / 180.0;
+                // Exactly 1 for degrees, so their domains and windows are
+                // those drawn in degrees, unscaled.
+                let unit = srs.angular_units() / degree;
+                let unit = if (unit - 1.0).abs() < 1e-9 { 1.0 } else { unit };
                 let geographic = srs.is_geographic()
                     && !srs.is_derived_geographic()
-                    && (srs.angular_units() / degree - 1.0).abs() < 1e-9;
+                    && unit.is_finite()
+                    && unit > 0.0;
                 let prime_meridian = if geographic {
                     crate::domain::prime_meridian_of(&srs).unwrap_or(0.0)
                 } else {
@@ -836,6 +865,7 @@ pub(crate) fn geographic_info(crs: &str) -> GeographicInfo {
                 GeographicInfo {
                     geographic,
                     prime_meridian,
+                    degrees_per_unit: if geographic { unit } else { 1.0 },
                 }
             }
             None => GeographicInfo {
@@ -844,6 +874,7 @@ pub(crate) fn geographic_info(crs: &str) -> GeographicInfo {
                     "EPSG:4326" | "EPSG:4269" | "EPSG:4258" | "OGC:CRS84"
                 ),
                 prime_meridian: 0.0,
+                degrees_per_unit: 1.0,
             },
         };
         let mut kept = kept.borrow_mut();
@@ -1365,6 +1396,8 @@ mod tests {
             "EPSG:4979",
             WGS84_WKT,
             "+proj=longlat +ellps=GRS80 +no_defs",
+            // NTF (Paris), which counts in grads (#132).
+            "EPSG:4807",
         ] {
             assert!(is_geographic(crs), "{crs}");
             assert!(is_geographic(crs), "{crs}, answered again");
@@ -1373,8 +1406,6 @@ mod tests {
             "EPSG:3857",
             "EPSG:8857",
             "ESRI:54030",
-            // NTF (Paris) counts in grads.
-            "EPSG:4807",
             // A rotated pole.
             "+proj=ob_tran +o_proj=longlat +o_lon_p=0 +o_lat_p=40 +lon_0=10 +datum=WGS84 +no_defs",
             "not a crs",
@@ -1999,7 +2030,7 @@ mod tests {
     }
 
     /// NTF (Paris) in degrees: longitudes east of the Paris meridian.
-    /// EPSG:4807, NTF (Paris) in grads, is not geographic here.
+    /// EPSG:4807 is NTF (Paris) in grads (`PARIS_GRADS`, #132).
     const PARIS_DEGREES: &str = "+proj=longlat +ellps=clrk80ign +pm=paris +type=crs";
 
     /// The Paris meridian, in degrees east of Greenwich: PROJ's 2°20′14.025″.
@@ -2133,7 +2164,7 @@ mod tests {
         }
         // In Greenwich's longitudes, as before #121, the line beyond Paris'
         // 180° was cut there.
-        let greenwich = ProjectionDomain::for_crs(target, 0.0)
+        let greenwich = ProjectionDomain::for_crs(target, 0.0, 1.0)
             .unwrap()
             .clip_sql("\"geom\"");
         let sql = format!("SELECT ST_NumGeometries({greenwich}) AS n FROM beyond_paris");
@@ -2220,6 +2251,218 @@ mod tests {
         assert!((reach - 180.0 - PARIS_PM).abs() < 1e-6, "{reach}");
         for rect in [bbox, window] {
             assert_eq!((rect.min_x, rect.max_x, rect.max_y), (-reach, reach, 90.0));
+        }
+    }
+
+    /// NTF (Paris) in grads, longitude first, as EPSG:4807 is but on a
+    /// datum of its own, so that PROJ maps it to WGS 84 without a datum
+    /// shift, as it does `PARIS_DEGREES`: the same places come back to a
+    /// millimetre.
+    const PARIS_GRADS: &str = r#"GEOGCRS["NTF (Paris) in grads, unshifted",DATUM["Unshifted",ELLIPSOID["Clarke 1880 (IGN)",6378249.2,293.466021293627,LENGTHUNIT["metre",1]]],PRIMEM["Paris",2.5969213,ANGLEUNIT["grad",0.0157079632679489]],CS[ellipsoidal,2],AXIS["longitude",east,ORDER[1],ANGLEUNIT["grad",0.0157079632679489]],AXIS["latitude",north,ORDER[2],ANGLEUNIT["grad",0.0157079632679489]]]"#;
+
+    /// The Paris meridian in grads east of Greenwich, as EPSG gives it.
+    const PARIS_PM_GRADS: f64 = 2.5969213;
+
+    /// Degrees east of Greenwich as grads east of Paris.
+    fn grads_east_of_paris(lon: f64) -> f64 {
+        lon / 0.9 - PARIS_PM_GRADS
+    }
+
+    /// A layer in grads (EPSG:4807, NTF (Paris)) is geographic, on the
+    /// Paris meridian, 0.9° to its unit (#132).
+    #[test]
+    fn geographic_crss_in_grads_know_their_unit() {
+        for crs in ["EPSG:4807", PARIS_GRADS] {
+            let info = geographic_info(crs);
+            assert!(info.geographic, "{crs}");
+            assert!((info.degrees_per_unit - 0.9).abs() < 1e-12, "{info:?}");
+            assert!((info.prime_meridian - PARIS_PM).abs() < 1e-6, "{info:?}");
+            let (reach, pole) = info.world();
+            assert!((reach - (180.0 + PARIS_PM) / 0.9).abs() < 1e-6, "{reach}");
+            assert!((pole - 100.0).abs() < 1e-9, "{pole}");
+        }
+        for crs in ["EPSG:4326", PARIS_DEGREES] {
+            assert_eq!(geographic_info(crs).degrees_per_unit, 1.0, "{crs}");
+            assert_eq!(geographic_info(crs).world().1, 90.0, "{crs}");
+        }
+    }
+
+    /// A geographic layer in grads on the Paris meridian is cut and split
+    /// where the map cuts the globe, as the same data in WGS 84 is (#132):
+    /// the lines of `layers_on_another_prime_meridian_are_cut_where_the_map_is`
+    /// in grads come back as the WGS 84 ones do, to a millimetre. Through
+    /// EPSG:4807 itself, whose datum PROJ shifts by some hundred metres on
+    /// the way to WGS 84, the lines clear of the cut come back whole on the
+    /// same sides, to within a kilometre; the line across the cut is left
+    /// out there, since the shift moves NTF's cut off WGS 84's. Before #132
+    /// grads were not geographic: the line across the map's cut was not
+    /// clipped and streaked across the map.
+    #[test]
+    fn layers_in_grads_are_cut_where_the_map_is() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        let line = |west: f64, east: f64| {
+            format!(
+                "ST_GeomFromText('LINESTRING ({} 0, {} 0)')",
+                grads_east_of_paris(west),
+                grads_east_of_paris(east)
+            )
+        };
+        let wgs84 =
+            |west: f64, east: f64| format!("ST_GeomFromText('LINESTRING ({west} 0, {east} 0)')");
+        for (table, west, east) in [
+            ("across", 177.0, 183.0),
+            ("east", 170.0, 178.0),
+            ("beyond", 181.0, 184.0),
+        ] {
+            db.execute_batch(&format!(
+                "CREATE TABLE {table}_wgs84 AS SELECT {} AS geom; \
+                 CREATE TABLE {table}_grads AS SELECT {} AS geom;",
+                wgs84(west, east),
+                line(west, east),
+            ))
+            .unwrap();
+        }
+        let target = "EPSG:8857";
+        let half_width = x_of(&db, 180.0, target).abs();
+        let alike = |grads: &[Vec<[f64; 2]>], wgs84: &[Vec<[f64; 2]>], tolerance: f64| {
+            assert_eq!(grads.len(), wgs84.len(), "{grads:?} vs {wgs84:?}");
+            for (g, w) in grads.iter().zip(wgs84) {
+                assert_eq!(g.len(), w.len(), "{g:?} vs {w:?}");
+                for (a, b) in g.iter().zip(w) {
+                    assert!(
+                        (a[0] - b[0]).abs() < tolerance && (a[1] - b[1]).abs() < tolerance,
+                        "{g:?} vs {w:?}"
+                    );
+                }
+            }
+        };
+        let across = projected_lines(&db, "across_grads", PARIS_GRADS, target);
+        assert_eq!(across.len(), 1);
+        let pieces = &across[0];
+        assert_eq!(pieces.len(), 2, "{pieces:?}");
+        for piece in pieces {
+            assert!(
+                piece
+                    .iter()
+                    .all(|p| p[0].abs() <= half_width * (1.0 + 1e-9)),
+                "beyond ±{half_width}: {piece:?}"
+            );
+        }
+        alike(
+            pieces,
+            &projected_lines(&db, "across_wgs84", "EPSG:4326", target)[0],
+            1e-3,
+        );
+        for (crs, tolerance) in [(PARIS_GRADS, 1e-3), ("EPSG:4807", 1e3)] {
+            for (table, side) in [("east", 1.0), ("beyond", -1.0)] {
+                let whole = projected_lines(&db, &format!("{table}_grads"), crs, target);
+                assert_eq!(whole.len(), 1, "{crs}: {table}");
+                assert_eq!(whole[0].len(), 1, "{crs}: {table}, whole: {whole:?}");
+                assert!(
+                    whole[0][0].iter().all(|p| p[0].signum() == side),
+                    "{crs}: {table}: {whole:?}"
+                );
+                let wgs84 = projected_lines(&db, &format!("{table}_wgs84"), "EPSG:4326", target);
+                alike(&whole[0], &wgs84[0], tolerance);
+            }
+        }
+    }
+
+    /// The query window and `view_bbox` of a layer in grads on the Paris
+    /// meridian are in its own grads, clamped to its world and reaching its
+    /// poles in its unit (#132), as `layers_on_another_prime_meridian_are_read_in_their_own_longitudes`
+    /// has them in degrees: in an Equal Earth view of 0..10° E and 0..10°
+    /// N, a place 1° E of Greenwich is read and one 1° W is not; in a polar
+    /// stereographic view, a place nearer the pole than any sample of the
+    /// view is read, which only the pole's reaching every longitude does.
+    #[test]
+    fn layers_in_grads_are_read_in_their_own_units() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        let place = |name: &str, lon: f64, lat: f64| {
+            format!(
+                "('{name}', ST_Point({}, {}))",
+                grads_east_of_paris(lon),
+                lat / 0.9
+            )
+        };
+        db.execute_batch(&format!(
+            "CREATE TABLE grads_places AS SELECT * FROM (VALUES {}, {}) t(name, geom); \
+             CREATE TABLE grads_polar AS SELECT * FROM (VALUES {}, {}, {}, {}) t(name, geom);",
+            place("A", 1.0, 5.0),
+            place("B", -1.0, 5.0),
+            place("P", 100.0, 89.9),
+            place("Q", 0.0, 70.0),
+            place("R", 135.0, 75.0),
+            place("S", 10.0, 10.0),
+        ))
+        .unwrap();
+        for crs in [PARIS_GRADS, "EPSG:4807"] {
+            let read = |table: &str, target: &str, view: Bbox| {
+                let source = TableSource {
+                    table,
+                    geometry_column: "geom",
+                    crs,
+                };
+                let params = |window| RenderParams {
+                    target_crs: target,
+                    scale_denominator: 1e8,
+                    view_bbox: view,
+                    window,
+                };
+                let (names, bbox) = view_bbox_in(&db, &source, &params(None));
+                let window = crate::layer_window(view, crs, target)
+                    .unwrap_or_else(|| panic!("{target}: no window"));
+                let (through, _) = view_bbox_in(&db, &source, &params(Some(window)));
+                assert_eq!(through, names, "{crs} → {target}: through the window");
+                (names, bbox, window)
+            };
+
+            let y: serde_json::Value = serde_json::from_str(&one(
+                &db,
+                "SELECT ST_Y(ST_Transform(ST_Point(0, 10), 'EPSG:4326', 'EPSG:8857', true)) AS y",
+            ))
+            .unwrap();
+            let view = Bbox::new(
+                0.0,
+                0.0,
+                x_of(&db, 10.0, "EPSG:8857"),
+                y["y"].as_f64().unwrap(),
+            );
+            let (names, bbox, window) = read("grads_places", "EPSG:8857", view);
+            assert_eq!(names, ["A"], "{crs}");
+            for rect in [bbox, window] {
+                // 0..10° E of Greenwich and 0..10° N, in grads, padded by
+                // less than a degree.
+                let (west, east) = (grads_east_of_paris(0.0), grads_east_of_paris(10.0));
+                assert!(
+                    rect.min_x < west && rect.min_x > west - 1.0 / 0.9,
+                    "{crs}: {rect:?}"
+                );
+                assert!(
+                    rect.max_x > east && rect.max_x < east + 1.0 / 0.9,
+                    "{crs}: {rect:?}"
+                );
+                assert!(
+                    rect.max_y > 10.0 / 0.9 && rect.max_y < 11.0 / 0.9,
+                    "{crs}: {rect:?}"
+                );
+            }
+
+            let polar = Bbox::new(-2.9e6, -3.1e6, 3.3e6, 2.7e6);
+            let (names, bbox, window) = read("grads_polar", "EPSG:3413", polar);
+            assert_eq!(names, ["P", "Q", "R"], "{crs}");
+            let (reach, pole) = geographic_info(crs).world();
+            for rect in [bbox, window] {
+                assert_eq!(
+                    (rect.min_x, rect.max_x, rect.max_y),
+                    (-reach, reach, pole),
+                    "{crs}"
+                );
+            }
         }
     }
 

@@ -29,7 +29,7 @@ use std::collections::HashMap;
 use carto_core::Bbox;
 use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
 
-use crate::db::{geographic_info, world_lon_reach};
+use crate::db::geographic_info;
 use crate::vector::quiet_spatial_ref;
 
 /// Grid segments per side, as for `view_bbox`.
@@ -47,7 +47,10 @@ const GRID: usize = 16;
 /// the world, and the longitudes a pole in the rectangle reaches, are
 /// widened by the meridian's offset on both sides (−182.34..182.34 for
 /// Paris; `world_lon_reach`, #136), which covers the data however it was
-/// written. A Greenwich-based layer is clamped to ±180° as before.
+/// written. A Greenwich-based layer is clamped to ±180° as before. A layer
+/// in grads (NTF (Paris) as EPSG:4807) is clamped to the same world in its
+/// own unit, ±202.6 by ±100 grads, and a pole in the rectangle is ±100
+/// grads (#132).
 pub fn layer_window(rect: Bbox, source_crs: &str, target_crs: &str) -> Option<Bbox> {
     let finite = [rect.min_x, rect.min_y, rect.max_x, rect.max_y]
         .iter()
@@ -60,21 +63,20 @@ pub fn layer_window(rect: Bbox, source_crs: &str, target_crs: &str) -> Option<Bb
     }
     with_transforms(source_crs, target_crs, |to_source, to_target| {
         let source = geographic_info(source_crs);
-        let reach = source
-            .geographic
-            .then(|| world_lon_reach(source.prime_meridian));
-        map_rect(rect, to_source, to_target, reach)
+        let world = source.geographic.then(|| source.world());
+        map_rect(rect, to_source, to_target, world)
     })
     .flatten()
 }
 
-/// `reach` is set for a geographic layer: the longitudes its world spans
-/// east and west of its prime meridian (`world_lon_reach`).
+/// `world` is set for a geographic layer, in its own units: the longitudes
+/// its world spans east and west of its prime meridian (`world_lon_reach`)
+/// and the latitude of its poles (`GeographicInfo::world`).
 fn map_rect(
     rect: Bbox,
     to_source: &CoordTransform,
     to_target: &CoordTransform,
-    reach: Option<f64>,
+    world: Option<(f64, f64)>,
 ) -> Option<Bbox> {
     let n = GRID + 1;
     let (dx, dy) = (rect.width() / GRID as f64, rect.height() / GRID as f64);
@@ -112,12 +114,12 @@ fn map_rect(
     let (mut y0, mut y1) = fold(&sy);
     let (pad_x, pad_y) = ((x1 - x0) / 32.0, (y1 - y0) / 32.0);
     (x0, x1, y0, y1) = (x0 - pad_x, x1 + pad_x, y0 - pad_y, y1 + pad_y);
-    if let Some(reach) = reach {
+    if let Some((reach, pole)) = world {
         (x0, x1) = (x0.max(-reach), x1.min(reach));
-        (y0, y1) = (y0.max(-90.0), y1.min(90.0));
+        (y0, y1) = (y0.max(-pole), y1.min(pole));
         // A pole in the rectangle: every longitude, up to the pole. Mapping
         // it fails where the projection cannot show it (Mercator).
-        for lat in [90.0, -90.0] {
+        for lat in [pole, -pole] {
             let (mut px, mut py) = ([0.0], [lat]);
             let shows_pole = transform(to_target, &mut px, &mut py).is_some()
                 && px[0] >= rect.min_x

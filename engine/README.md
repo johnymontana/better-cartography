@@ -284,7 +284,7 @@ red) to `engine/target/golden-diffs/`, which CI uploads as the `golden-diffs` ar
 
 ## Projection domains
 
-A geographic layer (one whose CRS GDAL reads as geographic in degrees,
+A geographic layer (one whose CRS GDAL reads as geographic, in degrees or grads,
 `carto_data::is_geographic`, however it is spelled: WGS 84, NAD83, ETRS89, OGC:CRS84,
 `EPSG:4283`, a WKT definition; #115) is clipped to the map projection's domain before
 DuckDB projects it, and split where the projection cuts the globe open
@@ -297,8 +297,12 @@ cut where the map is, as the same data in WGS 84 is (#121). Which edge of the cu
 closed follows PROJ, which wraps longitudes at Greenwich's ±180° after applying the
 meridian, so vertices on the layer's copy of Greenwich's antimeridian (−182.34° for
 Paris) need no clip on a Greenwich-centred map, as WGS 84's ±180° vertices do not
-(#136). EPSG:4807, NTF (Paris) in
-grads, is not geographic in degrees and is not clipped (#132).
+(#136). A layer in grads (EPSG:4807, NTF (Paris), 400 grads to the circle from the
+Paris meridian) gets the domain drawn in degrees and scaled into grads, every coordinate
+divided by 0.9, so it too is clipped and split where the same data in WGS 84 is (#132).
+The cut is judged in the layer's own datum: where PROJ shifts the datum on the way to
+the map (EPSG:4807 by some hundred metres), a line across the cut meets it that far
+from where WGS 84 data would.
 
 | Projection method (PROJ) | Domain |
 |--------------------------|--------|
@@ -369,7 +373,8 @@ the same sampling as `view_bbox`) and written as `ST_Intersects(geom,
 ST_MakeEnvelope(…))` with literals, which DuckDB answers from the R-tree index every
 import builds; at a projection's edge the whole table is read. For a geographic layer
 the rectangle is clamped to the world and reaches a pole in view at every longitude, in
-the layer's own degrees (east of its prime meridian, which GDAL applies). On another
+the layer's own units (east of its prime meridian, which GDAL applies; for a layer in
+grads, ±100 grads at the poles and the world below in grads, #132). On another
 prime meridian than Greenwich the world is widened by the meridian's offset on both
 sides (−182.34..182.34 for Paris, `world_lon_reach`), so data stored past that
 meridian's ±180°, as PROJ writes Greenwich's −180..180 for a Paris layer, is read as in
