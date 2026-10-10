@@ -2,10 +2,12 @@
 //! [`Command`] so the UI, the agent and the CLI share one undo stack.
 //! Commands are grouped into transactions; an agent turn is one transaction.
 
+use std::collections::BTreeMap;
+
 use thiserror::Error;
 
 use crate::display_list::BlendMode;
-use crate::project::{Layer, LayerId, LayerKind, Project, View};
+use crate::project::{LabelOverride, Layer, LayerId, LayerKind, Project, View};
 use crate::style::{RasterStyle, VectorStyle};
 
 #[derive(Debug, Error)]
@@ -543,6 +545,108 @@ impl Command for SetRasterStyle {
         if let Some(prev) = self.previous.take() {
             *style = prev;
         }
+        Ok(())
+    }
+}
+
+/// A vector layer's label overrides, for the label override commands.
+fn label_overrides_mut(
+    project: &mut Project,
+    id: LayerId,
+) -> Result<&mut BTreeMap<i64, LabelOverride>, CommandError> {
+    let layer = project
+        .layer_mut(id)
+        .ok_or(CommandError::LayerNotFound(id))?;
+    match &mut layer.kind {
+        LayerKind::Vector {
+            label_overrides, ..
+        } => Ok(label_overrides),
+        _ => Err(CommandError::Other(format!(
+            "layer “{}” is not a vector layer",
+            layer.name
+        ))),
+    }
+}
+
+/// Set or replace one feature's label override (PLAN §3.3), or remove it
+/// (`label_override` `None`).
+#[derive(Debug)]
+pub struct SetLabelOverride {
+    pub layer: LayerId,
+    pub feature_id: i64,
+    pub label_override: Option<LabelOverride>,
+    /// The feature's override before `apply`, once applied.
+    previous: Option<Option<LabelOverride>>,
+}
+
+impl SetLabelOverride {
+    pub fn new(layer: LayerId, feature_id: i64, label_override: Option<LabelOverride>) -> Self {
+        SetLabelOverride {
+            layer,
+            feature_id,
+            label_override,
+            previous: None,
+        }
+    }
+}
+
+impl Command for SetLabelOverride {
+    fn label(&self) -> String {
+        match self.label_override {
+            Some(_) => "Edit label".into(),
+            None => "Reset label".into(),
+        }
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let overrides = label_overrides_mut(project, self.layer)?;
+        self.previous = Some(match &self.label_override {
+            Some(o) => overrides.insert(self.feature_id, o.clone()),
+            None => overrides.remove(&self.feature_id),
+        });
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let overrides = label_overrides_mut(project, self.layer)?;
+        if let Some(previous) = self.previous.take() {
+            match previous {
+                Some(o) => overrides.insert(self.feature_id, o),
+                None => overrides.remove(&self.feature_id),
+            };
+        }
+        Ok(())
+    }
+}
+
+/// Remove every label override of a vector layer.
+#[derive(Debug)]
+pub struct ClearLabelOverrides {
+    pub layer: LayerId,
+    previous: BTreeMap<i64, LabelOverride>,
+}
+
+impl ClearLabelOverrides {
+    pub fn new(layer: LayerId) -> Self {
+        ClearLabelOverrides {
+            layer,
+            previous: BTreeMap::new(),
+        }
+    }
+}
+
+impl Command for ClearLabelOverrides {
+    fn label(&self) -> String {
+        "Reset labels".into()
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        self.previous = std::mem::take(label_overrides_mut(project, self.layer)?);
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        *label_overrides_mut(project, self.layer)? = std::mem::take(&mut self.previous);
         Ok(())
     }
 }
@@ -1198,6 +1302,87 @@ mod tests {
             Err(CommandError::LayerNotFound(_))
         ));
         assert!(h.can_redo(), "failed commands are not recorded");
+    }
+
+    #[test]
+    fn label_override_commands_apply_and_revert() {
+        fn overrides(p: &Project) -> Vec<(i64, LabelOverride)> {
+            p.layers[0]
+                .kind
+                .label_overrides()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (*k, v.clone()))
+                .collect()
+        }
+        let mut p = Project::new("t");
+        let mut h = History::new();
+        let a = layer("A");
+        let id = a.id;
+        p.layers.push(a);
+        let moved = LabelOverride {
+            position: Some([-5.0, 45.5]),
+            ..Default::default()
+        };
+        let hidden = LabelOverride {
+            hidden: true,
+            ..Default::default()
+        };
+
+        // Set, then replace, then remove; each reverts to what was there.
+        h.execute(
+            &mut p,
+            Box::new(SetLabelOverride::new(id, 3, Some(moved.clone()))),
+        )
+        .unwrap();
+        assert_eq!(overrides(&p), [(3, moved.clone())]);
+        h.execute(
+            &mut p,
+            Box::new(SetLabelOverride::new(id, 3, Some(hidden.clone()))),
+        )
+        .unwrap();
+        assert_eq!(overrides(&p), [(3, hidden.clone())]);
+        h.execute(&mut p, Box::new(SetLabelOverride::new(id, 3, None)))
+            .unwrap();
+        assert!(overrides(&p).is_empty());
+        assert_eq!(h.undo(&mut p).unwrap().as_deref(), Some("Reset label"));
+        assert_eq!(overrides(&p), [(3, hidden.clone())]);
+        assert_eq!(h.undo(&mut p).unwrap().as_deref(), Some("Edit label"));
+        assert_eq!(overrides(&p), [(3, moved.clone())]);
+        h.undo(&mut p).unwrap();
+        assert!(overrides(&p).is_empty());
+        h.redo(&mut p).unwrap();
+        assert_eq!(overrides(&p), [(3, moved.clone())]);
+
+        // Clear takes every override and gives them back.
+        h.execute(
+            &mut p,
+            Box::new(SetLabelOverride::new(id, 1, Some(hidden.clone()))),
+        )
+        .unwrap();
+        h.execute(&mut p, Box::new(ClearLabelOverrides::new(id)))
+            .unwrap();
+        assert!(overrides(&p).is_empty());
+        assert_eq!(h.undo(&mut p).unwrap().as_deref(), Some("Reset labels"));
+        assert_eq!(overrides(&p), [(1, hidden.clone()), (3, moved)]);
+        h.redo(&mut p).unwrap();
+        assert!(overrides(&p).is_empty());
+
+        // Not on a group, nor a missing layer.
+        let group = Layer::group("G", Vec::new());
+        let group_id = group.id;
+        p.layers.push(group);
+        let err = h
+            .execute(&mut p, Box::new(ClearLabelOverrides::new(group_id)))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "layer “G” is not a vector layer");
+        assert!(matches!(
+            h.execute(
+                &mut p,
+                Box::new(SetLabelOverride::new(LayerId::new(), 1, None))
+            ),
+            Err(CommandError::LayerNotFound(_))
+        ));
     }
 
     // The layer tree

@@ -415,6 +415,36 @@ polygon, a hole's included, may pass through that band. Where it does not fit th
 it runs straight along the longest chord through the pole within 60° of horizontal,
 when the text along it stays inside the polygon too, and then sits at the pole.
 
+**Overrides.** A label can be placed, turned, hidden or reworded by hand per feature
+(PLAN §3.3) while its text stays live. Overrides are stored on the layer (not its
+style, so `carto style set` and presets leave them alone) keyed by feature id, the
+row's `rowid`; a feature labelled by two label symbol layers gets the same override
+for both. `position` is where the label's anchor (the centre of its first baseline)
+goes, in the layer's CRS (longitude and latitude for Natural Earth), so it stays put
+across zooms and changes of projection: the label is drawn there whatever is in the
+way, other labels keep clear of it, and when the anchor is farther from the feature
+than the text is high (outside its polygon, off its line or point) a leader in the
+placement's leader style joins the feature's nearest point to the label's edge.
+`rotation_deg` (clockwise) turns the label about its anchor, fixed or automatic (text
+along a line keeps to the line); `hidden` drops it with no warning; `text` replaces the
+style's. Each edit is one undo step (`Session::set_label_override`,
+`clear_label_override`, `clear_label_overrides`; `Engine.setLabelOverride` and friends
+in the app). Every label in the SVG export carries its feature's `data-id` and is
+named `<layer>.<fid>` after its layer's labels group (Illustrator profile: the name
+encoded as Illustrator does). After a canvas frame, `Session::placed_labels` lists the
+labels drawn with their boxes in canvas points, and `label_anchor_from_canvas` turns a
+canvas point into a position in a layer's CRS, so the app does no CRS math.
+
+```sh
+fid=$(carto sql --db map.bcarto/data.duckdb \
+  "SELECT rowid FROM ne_110m_admin_0_countries WHERE NAME = 'France'")  # {"rowid":43}
+carto label set map.bcarto <countries-layer> 43 --position=-5,45.5   # into the Bay of Biscay
+carto label set map.bcarto <countries-layer> 43 --rotation 15 --text "République française"
+carto label set map.bcarto <countries-layer> 12 --hide               # --show brings it back
+carto label list map.bcarto <countries-layer>   # 43  position=-5,45.5  rotation=15  text="…"
+carto label clear map.bcarto <countries-layer> 43   # or without a feature id: every label
+```
+
 The plan budgets the label pass at 100 ms for 5 000 candidates. `cargo bench -p
 carto-labels` times and asserts the placement step alone (5 000 point candidates in
 4–6 ms on an M3 Max); CI runs it with `-- --test`. It is also a regression gate against

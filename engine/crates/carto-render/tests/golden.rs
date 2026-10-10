@@ -1459,6 +1459,30 @@ fn the_layer_tree_and_labels_reach_the_svg() {
             "“{}” follows its path: {fill}",
             t.text
         );
+        // Both carry the feature id, and the label is named after it in
+        // its layer's labels group, as the feature's paths are (#21).
+        let fid = t.feature.expect("a label names its feature").feature_id;
+        let fid = fid.to_string();
+        assert_eq!(attribute(halo, "data-id"), Some(fid.as_str()), "{halo}");
+        assert_eq!(attribute(fill, "data-id"), Some(fid.as_str()), "{fill}");
+        let lines: Vec<&str> = svg.lines().collect();
+        let at = lines.iter().position(|l| *l == halo).unwrap();
+        let wrapper = lines[at - 1];
+        assert_eq!(
+            attribute(wrapper, "data-id"),
+            Some(fid.as_str()),
+            "{wrapper}"
+        );
+        let id = attribute(wrapper, "id").unwrap_or_default();
+        assert!(id.ends_with(&format!(".{fid}")), "{wrapper}");
+        assert!(
+            groups
+                .iter()
+                .any(|(_, tag)| attribute(tag, "data-layer").is_some()
+                    && id.starts_with(&format!("{}.", attribute(tag, "id").unwrap()))),
+            "“{}” is named after a layer's labels group: {wrapper}",
+            t.text
+        );
     }
 }
 
@@ -1866,6 +1890,7 @@ fn world_scenes_have_only_finite_coordinates() {
                         crs,
                     },
                 style,
+                ..
             } = &layer.kind
             else {
                 continue;

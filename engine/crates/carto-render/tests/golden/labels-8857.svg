@@ -18,33 +18,33 @@
   </g>
   <g id="labels">
     <g data-layer="polygons" data-name="polygons" id="polygons-2">
-      <g>
-        <text fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="100.78" xml:space="preserve" y="64.36">
+      <g data-id="0" id="polygons-2">
+        <text data-id="0" fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="100.78" xml:space="preserve" y="64.36">
           ring
         </text>
-        <text fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="100.78" xml:space="preserve" y="64.36">
+        <text data-id="0" fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="100.78" xml:space="preserve" y="64.36">
           ring
         </text>
       </g>
-      <g>
-        <text fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="216.06" xml:space="preserve" y="146.49">
+      <g data-id="1" id="polygons-2.1">
+        <text data-id="1" fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="216.06" xml:space="preserve" y="146.49">
           islands
         </text>
-        <text fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="216.06" xml:space="preserve" y="146.49">
+        <text data-id="1" fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="216.06" xml:space="preserve" y="146.49">
           islands
         </text>
       </g>
     </g>
     <g data-layer="roads" data-name="roads" id="roads-2">
-      <g>
-        <text fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" xml:space="preserve">
+      <g data-id="0" id="roads-2">
+        <text data-id="0" fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" xml:space="preserve">
           <textPath startOffset="15.51" xlink:href="#text-path-1">
             <tspan dy="3.78">
               road
             </tspan>
           </textPath>
         </text>
-        <text fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" xml:space="preserve">
+        <text data-id="0" fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" xml:space="preserve">
           <textPath startOffset="15.51" xlink:href="#text-path-1">
             <tspan dy="3.78">
               road
@@ -54,27 +54,27 @@
       </g>
     </g>
     <g data-layer="points" data-name="points" id="points-2">
-      <g>
-        <text fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="109.01" xml:space="preserve" y="100.73">
+      <g data-id="0" id="points-2">
+        <text data-id="0" fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="109.01" xml:space="preserve" y="100.73">
           a
         </text>
-        <text fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="109.01" xml:space="preserve" y="100.73">
+        <text data-id="0" fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="109.01" xml:space="preserve" y="100.73">
           a
         </text>
       </g>
-      <g>
-        <text fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="144.26" xml:space="preserve" y="116.39">
+      <g data-id="1" id="points-2.1">
+        <text data-id="1" fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="144.26" xml:space="preserve" y="116.39">
           b
         </text>
-        <text fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="144.26" xml:space="preserve" y="116.39">
+        <text data-id="1" fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="144.26" xml:space="preserve" y="116.39">
           b
         </text>
       </g>
-      <g>
-        <text fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="222.93" xml:space="preserve" y="46.34">
+      <g data-id="2" id="points-2.2">
+        <text data-id="2" fill="none" font-family="'Helvetica'" font-size="14" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="222.93" xml:space="preserve" y="46.34">
           c
         </text>
-        <text fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="222.93" xml:space="preserve" y="46.34">
+        <text data-id="2" fill="#1a237e" font-family="'Helvetica'" font-size="14" text-anchor="middle" x="222.93" xml:space="preserve" y="46.34">
           c
         </text>
       </g>

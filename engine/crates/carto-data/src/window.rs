@@ -69,6 +69,33 @@ pub fn layer_window(rect: Bbox, source_crs: &str, target_crs: &str) -> Option<Bb
     .flatten()
 }
 
+/// Map points from `from_crs` to `to_crs` (x as easting or longitude in
+/// both, whatever the authorities say), one by one: `None` for a point that
+/// does not map (outside the target projection's valid area, say) or when
+/// either CRS cannot be used. Points in one CRS come back as they are.
+pub fn transform_points(
+    points: &[[f64; 2]],
+    from_crs: &str,
+    to_crs: &str,
+) -> Vec<Option<[f64; 2]>> {
+    if from_crs == to_crs {
+        return points
+            .iter()
+            .map(|p| p.iter().all(|v| v.is_finite()).then_some(*p))
+            .collect();
+    }
+    with_transforms(from_crs, to_crs, |_, to_target| {
+        points
+            .iter()
+            .map(|p| {
+                let (mut x, mut y) = ([p[0]], [p[1]]);
+                transform(to_target, &mut x, &mut y).map(|()| [x[0], y[0]])
+            })
+            .collect()
+    })
+    .unwrap_or_else(|| vec![None; points.len()])
+}
+
 /// `world` is set for a geographic layer, in its own units: the longitudes
 /// its world spans east and west of its prime meridian (`world_lon_reach`)
 /// and the latitude of its poles (`GeographicInfo::world`).
@@ -296,6 +323,39 @@ mod tests {
             );
             assert!(w.min_y > 40.0 && w.min_y < 60.0, "{crs}: {w:?}");
         }
+    }
+
+    /// A point maps as `layer_window` maps a rectangle: the Bay of Biscay
+    /// in Web Mercator and back, a latitude past the pole is `None`, and
+    /// unusable CRSs give `None` for every point.
+    #[test]
+    fn points_map_between_crss() {
+        let biscay = [-5.0, 45.5];
+        let [x, y] = mercator(biscay[0], biscay[1]);
+        let mapped = transform_points(&[biscay, [0.0, 91.0]], "EPSG:4326", "EPSG:3857");
+        let p = mapped[0].expect("Biscay maps");
+        assert!((p[0] - x).abs() < 1e-6 && (p[1] - y).abs() < 1e-6, "{p:?}");
+        assert_eq!(mapped[1], None, "no latitude past the pole");
+        // The same point as the centre of a tiny window.
+        let w = layer_window(
+            Bbox::new(x - 1.0, y - 1.0, x + 1.0, y + 1.0),
+            "EPSG:4326",
+            "EPSG:3857",
+        )
+        .unwrap();
+        let back = transform_points(&[[x, y]], "EPSG:3857", "EPSG:4326")[0].unwrap();
+        assert!(w.min_x < back[0] && back[0] < w.max_x, "{w:?} {back:?}");
+        assert!(w.min_y < back[1] && back[1] < w.max_y, "{w:?} {back:?}");
+        assert!((back[0] - biscay[0]).abs() < 1e-9 && (back[1] - biscay[1]).abs() < 1e-9);
+
+        assert_eq!(
+            transform_points(&[[1.0, 2.0], [f64::NAN, 0.0]], "EPSG:3857", "EPSG:3857"),
+            [Some([1.0, 2.0]), None]
+        );
+        assert_eq!(
+            transform_points(&[[1.0, 2.0]], "EPSG:4326", "not a crs"),
+            [None]
+        );
     }
 
     #[test]
