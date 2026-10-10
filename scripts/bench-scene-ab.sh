@@ -18,10 +18,11 @@
 # rounds of head's time over base's exceeds 1 + TOLERANCE. About a minute on a hosted
 # runner, after the two builds.
 #
-# Why: run one after the other, as this script used to run them, two runs of the same code
-# on a hosted runner came out from 13 % faster to 40 % slower than each other (#120); the
-# runner's speed drifts over seconds, and runs half a minute long each catch different
-# stretches of it.
+# Why: run one after the other, as this script ran them until #120, the second of two runs
+# of the same code on a hosted runner came out from 9 % faster to 31 % slower than the
+# first; the runner's speed drifts over seconds, and runs half a minute long each catch a
+# stretch of their own. Interleaved, two sides of the same code there differed by at most
+# 2.6 %.
 #
 # A BASE without the scene benchmarks, from before the interleaved comparison, or whose
 # benchmarks fail to build or run, has nothing to compare with and passes. Needs jq, and

@@ -41,12 +41,14 @@
 //! regresses when the median over the rounds of head's time over base's is
 //! more than [`TOLERANCE`] above 1.
 //!
-//! Runs of the same code one after the other, as the gate used to compare
-//! them, differ by too much for that: on a hosted runner the medians of
-//! eight runs of `build_scene` in a row spread over 33 %, and two
-//! consecutive runs came out from 13 % faster to 40 % slower (#120). The
-//! runner's speed drifts over seconds; within one run, its odd and even
-//! samples agreed within 2.2 %. A baseline saved by an earlier CI run would
+//! Runs of the same code one after the other, as the gate compared them
+//! until #120, differ by too much for that: on a hosted runner the medians
+//! of eight criterion runs of `build_scene` in a row spread over 33 %, and
+//! the second of two runs came out from 9 % faster to 31 % slower than the
+//! first. The runner's speed drifts over seconds, and a run catches its own
+//! stretch of it, while within one run the medians of the odd and the even
+//! samples agreed within 2.2 %. Interleaved, two sides of the same code
+//! differed by at most 2.6 %. A baseline saved by an earlier CI run would
 //! not do either: hosted runners differ from each other by more still.
 
 use std::ffi::OsStr;
@@ -68,10 +70,11 @@ use criterion::{Criterion, criterion_group};
 const NATURAL_EARTH_BUDGET: Duration = Duration::from_millis(100);
 /// A million points: render thread build and first Metal frame.
 const FIRST_FRAME_BUDGET: Duration = Duration::from_secs(2);
-/// How much slower than base the head may be in the interleaved comparison:
-/// the median of the rounds' ratios, head over base. Twice the largest
-/// difference measured between two sides of the same code on a hosted runner
-/// (#120), so that a deliberate 20 % slowdown still fails.
+/// How much slower than base the head may be in the interleaved comparison,
+/// as the median of the rounds' ratios, head over base. Two sides of the
+/// same code on hosted runners differed by at most 2.6 % (#120); this leaves
+/// room for noisier runners, and a 20 % slowdown of `build_scene` still
+/// fails.
 const TOLERANCE: f64 = 0.10;
 /// How much slower than a saved baseline a benchmark's median may be: runs
 /// one after the other differ by far more than interleaved ones.
@@ -92,9 +95,9 @@ const AB_SERVE_ENV: &str = "SCENE_AB_SERVE";
 /// with each other.
 const AB_PROTOCOL: &str = "scene-ab 1";
 /// The interleaved comparison, per benchmark: iterations per turn, warm-up
-/// turns per side, and measured rounds of one turn per side. About 5 s each
-/// for the Natural Earth benchmarks and 35 s for the first frame on a hosted
-/// runner.
+/// turns per side, and measured rounds of one turn per side. On a hosted
+/// runner about 5 s each for the Natural Earth benchmarks and 35 to 45 s for
+/// the first frame.
 const AB_PLAN: [(&str, u32, u32, usize); 3] = [
     (BUILD, 1, 10, 100),
     (RASTER, 5, 10, 100),

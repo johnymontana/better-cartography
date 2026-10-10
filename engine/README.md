@@ -413,15 +413,23 @@ with DuckDB, which types the geometry column with the file's CRS.
 budgets before criterion runs: `build_scene` and `render_rgba` of the Natural Earth
 1:110 m world view within 100 ms each, and a cold canvas frame of a million-point
 GeoParquet layer (render thread, then Metal when there is a GPU) within PLAN §4.7's two
-seconds, every run cold; CI runs it with `-- --test`. It is also a regression gate that
-fails when a benchmark's median is more than 20 % slower (`TOLERANCE` in
-`benches/scene.rs`). On one machine, `make bench-scene-baseline` saves criterion's
-timings as the baseline `main` (`BASELINE=name` for another) and `make bench-scene`
-compares with it, as the label bench does. `scripts/bench-scene-ab.sh BASE` (`make
-bench-scene-ab BASE=…`, a clean tree) checks out BASE in place, benchmarks it, then
-benchmarks the commit you were on and compares; CI runs it on every pull request that
-changes the engine, against the commit it merges into, since two runs on one runner
-differ far less than runs on different hosted runners.
+seconds, every run cold; CI runs it with `-- --test`. It is also a regression gate. On
+one machine, `make bench-scene-baseline` saves criterion's timings as the baseline `main`
+(`BASELINE=name` for another) and `make bench-scene` compares with it, as the label
+bench does, failing a median more than 20 % slower (`BASELINE_TOLERANCE` in
+`benches/scene.rs`). `scripts/bench-scene-ab.sh BASE` (`make bench-scene-ab BASE=…`, a
+clean tree) builds the bench of BASE, checked out in place, and of the commit you were
+on, then interleaves the two turn by turn: both executables run as servers that set up
+the benchmarks' work, and the commit's asks them for one turn of a benchmark at a time,
+base then head, head then base, 100 rounds of `build_scene` and `render_rgba` and 12 of
+the first frame. A benchmark fails when the median of the rounds' head/base ratios is
+more than 10 % above 1 (`TOLERANCE`). CI runs it on every pull request that changes the
+engine, against the commit it merges into, in about a minute. Until #120 the script
+benchmarked BASE and then the commit, one run after the other, and on a hosted runner
+the second of two runs of the same code came out from 9 % faster to 31 % slower than
+the first: the runner's speed drifts over seconds. Interleaved, two sides of the same
+code differed by at most 2.6 % there, while a `build_scene` 30 % slower (a 6 ms spin)
+failed.
 
 Render threads are not joined. An `atexit` hook stops new builds and waits up to 5 s for
 running ones when the process exits, since a query still running while `exit` tears

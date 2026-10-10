@@ -10,7 +10,7 @@ help:
 	@echo "bench-labels-baseline  save label placement timings as the baseline"
 	@echo "bench-scene            compare scene and canvas frame timings with the saved baseline"
 	@echo "bench-scene-baseline   save scene and canvas frame timings as the baseline"
-	@echo "bench-scene-ab         benchmark BASE (default origin/main), then HEAD, and compare"
+	@echo "bench-scene-ab         compare HEAD's scene timings with BASE's (default origin/main), interleaved"
 	@echo "fixtures    download Natural Earth test data"
 	@echo "bindings    build the engine XCFramework + Swift bindings"
 	@echo "app         generate and build the Xcode project"
@@ -39,10 +39,10 @@ bench-labels-baseline:
 
 # Scene build and canvas frame benchmarks (#10), in the dev profile (optimized dependencies,
 # as the app's debug engine): the same gate on one machine, `make bench-scene-baseline` then
-# `make bench-scene` (TOLERANCE in engine/crates/carto-render/benches/scene.rs), or
-# `make bench-scene-ab BASE=<commit>`, which benchmarks BASE and then HEAD right after it
-# (scripts/bench-scene-ab.sh; a clean tree) and is what CI runs on pull requests. Needs
-# `make fixtures` for the Natural Earth benchmarks.
+# `make bench-scene` (BASELINE_TOLERANCE in engine/crates/carto-render/benches/scene.rs), or
+# `make bench-scene-ab BASE=<commit>`, which runs BASE's benchmarks and HEAD's interleaved
+# turn by turn (scripts/bench-scene-ab.sh; a clean tree; TOLERANCE) and is what CI runs on
+# pull requests. Needs `make fixtures` for the Natural Earth benchmarks.
 BASE ?= origin/main
 
 bench-scene:
