@@ -193,29 +193,75 @@ fn turns_inside(na: [f32; 2], nb: [f32; 2], d: f32) -> bool {
 
 /// Merge the ends of every segment shorter than `|d|` whose corners at both
 /// ends turn towards the offset, until none is left. The ends of an open
-/// line stay.
+/// line stay; at least three points are kept.
+///
+/// Linear in the number of points: the points are a linked list, a scan
+/// moves forward one segment at a time, and a merge (which turns only the
+/// corners at the merged point and its two neighbours) steps back two
+/// segments to re-check those it touched. A ring is scanned until a whole
+/// lap merges nothing.
 fn drop_inside_segments(pts: &mut Vec<[f32; 2]>, d: f32, closed: bool) {
-    let limit = d.abs();
-    loop {
-        let n = pts.len();
-        if n <= 3 {
-            return;
-        }
-        let corner_inside = |i: usize| {
-            let prev = pts[(i + n - 1) % n];
-            let next = pts[(i + 1) % n];
-            turns_inside(left_normal(prev, pts[i]), left_normal(pts[i], next), d)
-        };
-        let (first, last) = if closed { (0, n) } else { (1, n - 2) };
-        let found = (first..last).find(|&i| {
-            let j = (i + 1) % n;
-            dist(pts[i], pts[j]) < limit && corner_inside(i) && corner_inside(j)
-        });
-        let Some(i) = found else { return };
-        let j = (i + 1) % n;
-        pts[i] = lerp(pts[i], pts[j], 0.5);
-        pts.remove(j);
+    let n = pts.len();
+    if n <= 3 {
+        return;
     }
+    let limit = d.abs();
+    let mut next: Vec<usize> = (1..=n).map(|i| i % n).collect();
+    let mut prev: Vec<usize> = (0..n).map(|i| (i + n - 1) % n).collect();
+    let mut live = n;
+    let corner_inside = |pts: &[[f32; 2]], prev: &[usize], next: &[usize], i: usize| {
+        turns_inside(
+            left_normal(pts[prev[i]], pts[i]),
+            left_normal(pts[i], pts[next[i]]),
+            d,
+        )
+    };
+    // An open line's first point is 0 and its last `n - 1`. Neither is ever
+    // removed: a merge keeps `i` and removes `next[i]`, and the scan stays
+    // between them.
+    let mut removed = vec![false; n];
+    let mut i = if closed { 0 } else { 1 };
+    // Checks in a row that merged nothing: once that is a whole lap (or an
+    // open line's scan reaches its end), no segment is left to merge.
+    let mut quiet = 0;
+    while live > 3 && quiet < live {
+        let j = next[i];
+        if !closed && j == n - 1 {
+            break;
+        }
+        let merge = dist(pts[i], pts[j]) < limit
+            && corner_inside(pts, &prev, &next, i)
+            && corner_inside(pts, &prev, &next, j);
+        if !merge {
+            quiet += 1;
+            i = next[i];
+            continue;
+        }
+        pts[i] = lerp(pts[i], pts[j], 0.5);
+        let k = next[j];
+        next[i] = k;
+        prev[k] = i;
+        removed[j] = true;
+        live -= 1;
+        quiet = 0;
+        // The merged point moved, which turns the corners at it and at both
+        // its neighbours: re-check from the segment two back (the scan has
+        // yet to reach the one after `k`), but never an open line's first.
+        for _ in 0..2 {
+            if closed || prev[i] != 0 {
+                i = prev[i];
+            }
+        }
+    }
+    // Start where the points did, or after the first point if it went.
+    let start = removed.iter().position(|r| !r).unwrap_or(0);
+    let mut out = Vec::with_capacity(live);
+    let mut k = start;
+    for _ in 0..live {
+        out.push(pts[k]);
+        k = next[k];
+    }
+    *pts = out;
 }
 
 fn dedup(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
@@ -349,6 +395,101 @@ mod tests {
             &outside,
             &[[0.0, -2.0], [12.0, -2.0], [12.0, 3.0], [0.0, 3.0]],
         );
+    }
+
+    /// The pass as first written: merge the lowest-indexed qualifying
+    /// segment, then search again from the start. Quadratic, kept to check
+    /// the linear pass against.
+    fn drop_inside_segments_reference(pts: &mut Vec<[f32; 2]>, d: f32, closed: bool) {
+        let limit = d.abs();
+        loop {
+            let n = pts.len();
+            if n <= 3 {
+                return;
+            }
+            let corner_inside = |i: usize| {
+                let prev = pts[(i + n - 1) % n];
+                let next = pts[(i + 1) % n];
+                turns_inside(left_normal(prev, pts[i]), left_normal(pts[i], next), d)
+            };
+            let (first, last) = if closed { (0, n) } else { (1, n - 2) };
+            let found = (first..last).find(|&i| {
+                let j = (i + 1) % n;
+                dist(pts[i], pts[j]) < limit && corner_inside(i) && corner_inside(j)
+            });
+            let Some(i) = found else { return };
+            let j = (i + 1) % n;
+            pts[i] = lerp(pts[i], pts[j], 0.5);
+            pts.remove(j);
+        }
+    }
+
+    /// A ring of `n` points round a circle of radius `r`, each moved up to
+    /// `noise` in or out (a fixed pseudo-random sequence): the outline of a
+    /// dense, unsimplified polygon, with many short segments inside sharp
+    /// little bends.
+    fn noisy_ring(n: usize, r: f32, noise: f32) -> Vec<[f32; 2]> {
+        let mut seed: u32 = 0x2545_f491;
+        let mut ring: Vec<[f32; 2]> = (0..n)
+            .map(|i| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let jitter = (seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0;
+                let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                let rr = r + jitter * noise;
+                [400.0 + rr * a.cos(), 400.0 + rr * a.sin()]
+            })
+            .collect();
+        ring.push(ring[0]);
+        ring
+    }
+
+    #[test]
+    fn dropping_inside_segments_matches_the_first_merge_first_pass() {
+        for (n, d) in [(200, 1.5), (200, -1.5), (500, 3.0), (500, -3.0), (60, -8.0)] {
+            for closed in [true, false] {
+                let mut pts = dedup(&noisy_ring(n, 30.0, 3.0));
+                strip_closing_point(&mut pts);
+                let mut expected = pts.clone();
+                drop_inside_segments_reference(&mut expected, d, closed);
+                drop_inside_segments(&mut pts, d, closed);
+                assert!(expected.len() < n, "nothing merged for {n} {d} {closed}");
+                if closed {
+                    // The same ring, though it may start at another point.
+                    assert_eq!(pts.len(), expected.len(), "{n} {d} {closed}");
+                    let s = expected
+                        .iter()
+                        .position(|p| close(*p, pts[0]))
+                        .expect("same points");
+                    let rotated: Vec<_> = expected[s..]
+                        .iter()
+                        .chain(&expected[..s])
+                        .copied()
+                        .collect();
+                    assert_points(&pts, &rotated);
+                } else {
+                    assert_points(&pts, &expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn offsetting_a_dense_ring_takes_linear_time() {
+        // 20 000 short segments, and 80 000 after smoothing. In a debug
+        // build the linear pass takes about 10 ms for all four offsets and
+        // the quadratic reference about 20 s. The budget leaves room for a
+        // slow CI runner.
+        let ring = noisy_ring(20_000, 300.0, 1.0);
+        let smoothed = chaikin(&ring, 2, true);
+        let start = std::time::Instant::now();
+        for d in [1.5, -1.5] {
+            let out = offset_polyline(&ring, d, true);
+            assert_eq!(out.first(), out.last());
+            let out = offset_polyline(&smoothed, d, true);
+            assert_eq!(out.first(), out.last());
+        }
+        let took = start.elapsed();
+        assert!(took.as_millis() < 1500, "offsetting took {took:?}");
     }
 
     #[test]
