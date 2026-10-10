@@ -160,7 +160,9 @@ a `SELECT` (compiled style SQL, which starts with its own `SELECT`, never is) gi
 DuckDB's `json_serialize_sql`, which also refuses a few `SELECT`s it cannot write out,
 such as a `PIVOT` whose `IN` list holds an expression (`IN (CAST(1 + 1 AS INTEGER))`).
 Those are let through: one `SELECT` runs nothing when it is prepared, and DuckDB's binder
-reports anything wrong with it like any other style SQL.
+reports anything wrong with it like any other style SQL. Only that answer (DuckDB's
+`serialization` error) is let through: any other error the serializer gives for a single
+statement is refused in DuckDB's words (`<Class> Error: …`, first line only).
 
 ## Labels
 
