@@ -108,6 +108,9 @@ private struct RasterStyleEditor: View {
             Text("RGB").tag(Mode.rgb)
         }
         .pickerStyle(.segmented)
+        // RGB's default bands depend on how many the raster has: wait for
+        // GDAL's answer rather than guess bands the file may not have.
+        .disabled(info == nil)
         .help("Draw one band through a colour ramp, or three bands as red, green and blue")
     }
 
@@ -127,7 +130,7 @@ private struct RasterStyleEditor: View {
         } else if mode == .singleBand {
             next = .singleBand(band: 1, ramp: .named(name: "viridis"), min: nil, max: nil, interpolate: true)
         } else {
-            let count = max(info?.bands ?? 3, 1)
+            let count = max(info?.bands ?? 1, 1)
             next = .rgb(
                 red: 1, green: min(2, count), blue: min(3, count), alpha: info?.alphaBand,
                 levels: LevelsSpec(black: 0, white: 255, gamma: 1))

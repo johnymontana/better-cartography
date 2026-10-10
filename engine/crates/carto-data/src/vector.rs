@@ -90,7 +90,22 @@ pub struct VectorInfo {
     pub layers: Vec<VectorLayerInfo>,
 }
 
+thread_local! {
+    static VECTOR_INFO_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times [`vector_info`] has run on this thread: lets a test check
+/// that a path (such as routing an import) never counts features.
+#[doc(hidden)]
+pub fn vector_info_calls() -> usize {
+    VECTOR_INFO_CALLS.with(|c| c.get())
+}
+
+/// The layers in the file at `path` and their feature counts. Counting
+/// features reads the whole file for formats without an index (GeoJSON,
+/// KML), so use [`vector_layer_count`] to only tell whether it has layers.
 pub fn vector_info(path: &Path) -> Result<VectorInfo, DataError> {
+    VECTOR_INFO_CALLS.with(|c| c.set(c.get() + 1));
     let ds = Dataset::open(path)?;
     let mut layers = Vec::new();
     for layer in ds.layers() {
@@ -105,6 +120,12 @@ pub fn vector_info(path: &Path) -> Result<VectorInfo, DataError> {
         driver: ds.driver().short_name(),
         layers,
     })
+}
+
+/// How many vector layers GDAL finds in the file at `path`, without reading
+/// any features: the cheap check for routing a file to an importer.
+pub fn vector_layer_count(path: &Path) -> Result<usize, DataError> {
+    Ok(Dataset::open(path)?.layer_count())
 }
 
 /// CRS of the first layer, if GDAL can identify it. An import reads the CRS

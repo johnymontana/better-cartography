@@ -310,8 +310,9 @@ impl Engine {
         self.with(|s| s.layer_raster_info(&layer_id).map(Into::into))
     }
 
-    /// Add a layer for any file, routed by [`file_kind`]: a raster through
-    /// `import_raster`, anything else through `import_vector`. One undo step.
+    /// Add a layer for any file: a raster (`carto_session::is_raster_file`)
+    /// through `import_raster`, anything else through `import_vector`.
+    /// Routing reads no features. One undo step.
     pub fn import_file(
         &self,
         path: String,

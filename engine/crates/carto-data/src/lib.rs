@@ -25,7 +25,10 @@ pub use style_query::{
     ClipRepair, CompiledQuery, Property, RenderParams, Slot, SlotValue, StyledRow, TableSource,
 };
 pub use table::{CellValue, MAX_PAGE_ROWS, SortSpec, TablePage, TableQuery, TableRow};
-pub use vector::{VectorInfo, VectorLayerInfo, validate_crs, vector_crs, vector_info};
+pub use vector::{
+    VectorInfo, VectorLayerInfo, validate_crs, vector_crs, vector_info, vector_info_calls,
+    vector_layer_count,
+};
 pub use window::{layer_window, transform_points};
 
 #[derive(Debug, thiserror::Error)]

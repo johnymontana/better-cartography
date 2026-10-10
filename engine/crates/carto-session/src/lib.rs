@@ -48,8 +48,7 @@ pub use carto_core::style;
 /// layers in it (a GeoPackage with both is imported as vector).
 pub fn is_raster_file(path: &Path) -> bool {
     carto_data::raster_info(path).is_ok_and(|r| r.bands > 0)
-        && carto_data::vector_info(&carto_data::gdal_path(path))
-            .map_or(true, |v| v.layers.is_empty())
+        && carto_data::vector_layer_count(&carto_data::gdal_path(path)).map_or(true, |n| n == 0)
 }
 
 /// What kind of data a file holds, as [`file_kind`] tells it apart.
@@ -66,14 +65,13 @@ pub enum FileKind {
 }
 
 /// Whether the file at `path` is a raster ([`is_raster_file`]), a vector
-/// file GDAL finds layers in, or neither: how File › Import Data… and
-/// `carto add` route a file ([`Session::import_file`]).
+/// file GDAL finds layers in, or neither. Opens the file and counts its
+/// layers; it reads no features. [`Session::import_file`] routes on
+/// [`is_raster_file`] alone.
 pub fn file_kind(path: &Path) -> FileKind {
     if is_raster_file(path) {
         FileKind::Raster
-    } else if carto_data::vector_info(&carto_data::gdal_path(path))
-        .is_ok_and(|v| !v.layers.is_empty())
-    {
+    } else if carto_data::vector_layer_count(&carto_data::gdal_path(path)).is_ok_and(|n| n > 0) {
         FileKind::Vector
     } else {
         FileKind::Unknown
@@ -1533,18 +1531,21 @@ impl Session {
         )
     }
 
-    /// Add a layer for any file: a raster ([`file_kind`]) through
+    /// Add a layer for any file: a raster ([`is_raster_file`]) through
     /// [`import_raster`](Self::import_raster), anything else through
     /// [`import_vector`](Self::import_vector), whose error explains a file
-    /// it cannot read. One undo step.
+    /// it cannot read. Routing opens the file but reads no features (a
+    /// feature count is a full scan of a GeoJSON or KML file, also over
+    /// `/vsicurl/`). One undo step.
     pub fn import_file(
         &mut self,
         path: &Path,
         name: Option<&str>,
     ) -> Result<LayerSummary, SessionError> {
-        match file_kind(path) {
-            FileKind::Raster => self.import_raster(path, name),
-            FileKind::Vector | FileKind::Unknown => self.import_vector(path, name),
+        if is_raster_file(path) {
+            self.import_raster(path, name)
+        } else {
+            self.import_vector(path, name)
         }
     }
 
@@ -8177,9 +8178,15 @@ mod tests {
         )
         .unwrap();
         let missing = dir.path().join("none.tif");
+        let calls = carto_data::vector_info_calls();
         assert_eq!(file_kind(&tif), FileKind::Raster);
         assert_eq!(file_kind(&geojson), FileKind::Vector);
         assert_eq!(file_kind(&missing), FileKind::Unknown);
+        assert_eq!(
+            carto_data::vector_info_calls(),
+            calls,
+            "file_kind counts no features"
+        );
 
         let mut s = Session::new("t");
         let dem = s.import_file(&tif, None).unwrap();
@@ -8189,7 +8196,13 @@ mod tests {
         assert_eq!(s.layer_raster_info(&image.id).unwrap().bands, 3);
         assert!(s.import_file(&missing, None).is_err());
         if spatial_available() {
+            let calls = carto_data::vector_info_calls();
             let points = s.import_file(&geojson, None).unwrap();
+            assert_eq!(
+                carto_data::vector_info_calls(),
+                calls,
+                "routing a vector import must not count its features"
+            );
             assert_eq!(points.kind, "vector");
             let err = s.layer_raster_info(&points.id).unwrap_err();
             assert!(matches!(err, SessionError::NotRasterLayer(_)), "{err}");

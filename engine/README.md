@@ -554,8 +554,9 @@ EOF
 
 `carto add` adds a GDAL raster (a GeoTIFF, or an `http(s)://` URL of a cloud-optimized
 GeoTIFF, read through `/vsicurl/`) as a raster layer that reads the file in place, by its
-absolute path; a file with vector layers is imported as before (`file_kind` tells them apart;
-`Session::import_file`, `Engine.import_file` in the app's File › Import Data…, routes by it).
+absolute path; a file with vector layers is imported as before (`is_raster_file` tells them
+apart without reading features; `Session::import_file`, `Engine.import_file` in the app's
+File › Import Data…, routes by it).
 One or two bands draw the first through viridis, three or more as RGB (with the band GDAL calls
 alpha as the alpha).
 
