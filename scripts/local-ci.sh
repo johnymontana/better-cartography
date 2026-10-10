@@ -53,7 +53,9 @@ ruby -ryaml -e '
       env = (s["env"] || {}).map { |k, v| "#{k}=#{v.to_s.inspect}" }.join(" ")
       wd = s["working-directory"] ? "cd \"$ROOT/#{s["working-directory"]}\"" : "cd \"$ROOT\""
       out << "( #{wd}; #{env.empty? ? "" : "export #{env};"}"
-      out << s["run"]
+      # Never fetch shallow here: the base is local already, and a --depth fetch writes the
+      # shared .git/shallow, which other worktrees see mid-run (#246).
+      out << s["run"].gsub(/\s--depth[= ]\d+/, "")
       out << ") || { echo \"LOCAL CI FAILED at step: #{name}\"; exit 1; }"
       out << "echo \"::endgroup:: #{name} ok ($((SECONDS-start))s)\""
     end
