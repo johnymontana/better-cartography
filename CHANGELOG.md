@@ -374,3 +374,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   `Viewport::scale_denominator` takes the unit's size in degrees
   (`carto_data::geographic_degrees_per_unit`), and the same view in EPSG:4807 and
   EPSG:4326 has the same scale.
+- One invalid geometry no longer fails the import or the render of a geographic layer
+  clipped to the map projection's domain (#178): where GEOS cannot take the difference
+  (`TopologyException: side location conflict`, as for Natural Earth's Russia moved into
+  NTF (Paris) in grads), it is taken again of the geometry made valid (`ST_MakeValid`), or
+  the feature is left out if even that fails, and a render warning counts the features
+  repaired or left out. Geometries GEOS clips as they are, the golden scenes among them,
+  are unchanged.

@@ -428,11 +428,30 @@ impl ProjectionDomain {
     /// when nothing of it is inside. The difference keeps only the parts of
     /// the highest dimension: GEOS's overlay of an invalid polygon (Natural
     /// Earth's United States, Sudan) can add a stray line.
-    pub(crate) fn clip_sql(&self, geom_sql: &str) -> String {
-        let difference = format!(
-            "ST_CollectionExtract(ST_Difference({geom_sql}, ST_GeomFromText('{}')))",
-            self.excluded_wkt
-        );
+    ///
+    /// GEOS cannot overlay some invalid geometries at all (a
+    /// `TopologyException`, as for Russia's polygon once moved into NTF
+    /// (Paris) in grads, #178), and one such feature would fail the whole
+    /// query. The difference is therefore taken under `TRY`, so that such a
+    /// geometry clips to `NULL`. With `repair` it is then taken again of the
+    /// geometry made valid (`ST_MakeValid`), and is `NULL` only if that fails
+    /// too. Geometries GEOS overlays as they are, valid or not, are clipped
+    /// exactly as before.
+    ///
+    /// A render leaves `repair` off and repairs the few `NULL`s in a second
+    /// query (`Database::query_styled`): the SQL of the region outside is
+    /// long (densified edges), and a second copy of it in every query costs
+    /// more to parse and bind than the whole clip of a world map otherwise
+    /// does (#178).
+    pub(crate) fn clip_sql(&self, geom_sql: &str, repair: bool) -> String {
+        let excluded = format!("ST_GeomFromText('{}')", self.excluded_wkt);
+        let mut difference = format!("TRY(ST_Difference({geom_sql}, {excluded}))");
+        if repair {
+            difference = format!(
+                "COALESCE({difference}, TRY(ST_Difference(ST_MakeValid({geom_sql}), {excluded})))"
+            );
+        }
+        let difference = format!("ST_CollectionExtract({difference})");
         match self.safe_sql(geom_sql) {
             Some(safe) => format!("CASE WHEN {safe} THEN {geom_sql} ELSE {difference} END"),
             None => difference,
@@ -1050,10 +1069,10 @@ mod tests {
     #[test]
     fn clip_sql_per_crs() {
         let g = "g";
-        let difference = "ST_CollectionExtract(ST_Difference(g, ST_GeomFromText('";
+        let difference = "ST_CollectionExtract(TRY(ST_Difference(g, ST_GeomFromText('";
         // Mercator: unclipped within a copy of the world between the
         // latitude limits, else minus everything outside the copies.
-        let sql = domain("EPSG:3857").clip_sql(g);
+        let sql = domain("EPSG:3857").clip_sql(g, false);
         let safe = "CASE WHEN ((ST_XMin(g) >= -180 AND ST_XMax(g) <= 180) \
                     OR (ST_XMin(g) >= -540 AND ST_XMax(g) <= -180.0000001) \
                     OR (ST_XMin(g) >= 180.0000001 AND ST_XMax(g) <= 539.9999999)) \
@@ -1069,11 +1088,28 @@ mod tests {
             ),
             "Mercator's straight edges need no densifying: {sql}"
         );
-        assert!(sql.ends_with("'))) END"), "{sql}");
+        assert!(sql.ends_with("')))) END"), "{sql}");
+        // Repairing, where the difference fails it is taken again of the
+        // geometry made valid.
+        let repaired = domain("EPSG:3857").clip_sql(g, true);
+        assert!(
+            repaired.starts_with(&format!(
+                "{safe}ST_CollectionExtract(COALESCE(TRY(ST_Difference(g, ST_GeomFromText('\
+                 POLYGON ((-800 -92, "
+            )),
+            "{repaired}"
+        );
+        assert!(
+            repaired.contains(
+                "'))), TRY(ST_Difference(ST_MakeValid(g), ST_GeomFromText('POLYGON ((-800 -92, "
+            ),
+            "{repaired}"
+        );
+        assert!(repaired.ends_with("'))))) END"), "{repaired}");
 
         // Robinson centred on 150° E: no latitude limit, a cut at 30° W,
         // densified because Robinson's edge is curved.
-        let sql = domain("+proj=robin +lon_0=150").clip_sql(g);
+        let sql = domain("+proj=robin +lon_0=150").clip_sql(g, false);
         assert!(
             sql.starts_with(
                 "CASE WHEN ((ST_XMin(g) >= -30 AND ST_XMax(g) <= 329.9999999) \
@@ -1093,7 +1129,7 @@ mod tests {
 
         // Europe's LAEA: two copies of the disc around the antipode, which
         // a geometry's bounding box must miss to skip the clip.
-        let sql = domain("EPSG:3035").clip_sql(g);
+        let sql = domain("EPSG:3035").clip_sql(g, false);
         assert!(
             sql.contains(&format!("{difference}MULTIPOLYGON (((-170 -42, ")),
             "{sql}"
@@ -1101,7 +1137,7 @@ mod tests {
         assert_eq!(sql.matches("NOT (ST_XMax").count(), 2, "{sql}");
 
         // North polar stereographic: everything south of 52° S.
-        let sql = domain("EPSG:3413").clip_sql(g);
+        let sql = domain("EPSG:3413").clip_sql(g, false);
         assert!(
             sql.starts_with(
                 "CASE WHEN NOT (ST_XMax(g) >= -365 AND ST_XMin(g) <= 365 \
@@ -1112,12 +1148,12 @@ mod tests {
         // The orthographic shows less than a hemisphere, so every geometry
         // is clipped: to the cap's copies, or beyond the curve of a cap
         // around a pole.
-        let sql = domain("+proj=ortho").clip_sql(g);
+        let sql = domain("+proj=ortho").clip_sql(g, false);
         assert!(
             sql.starts_with(&format!("{difference}POLYGON ((-800 -92, ")),
             "{sql}"
         );
-        let sql = domain("+proj=ortho +lat_0=40 +lon_0=-100").clip_sql(g);
+        let sql = domain("+proj=ortho +lat_0=40 +lon_0=-100").clip_sql(g, false);
         assert!(
             sql.starts_with(&format!("{difference}POLYGON ((-365 ")),
             "{sql}"
