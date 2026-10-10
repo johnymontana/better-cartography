@@ -316,6 +316,14 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - `com.bettercartography` is the final organisation prefix (#5).
 
 ### Fixed
+- A reopened package's geometry columns keep their CRS (`carto describe` shows
+  `GEOMETRY('EPSG:4326')`, not `GEOMETRY`): database files are now written in DuckDB's `v1.5.0`
+  storage format, the first that stores it; the default `v1.0.0` dropped it on reopen. Packages
+  from before keep plain `GEOMETRY` (their layers' CRS, in `project.json`, was always right).
+  Imports no longer carry the `OGC_FID` row number GDAL makes up for GeoJSON, Shapefile,
+  FlatGeobuf or CSV; it stays only when it holds the source's own feature ids. Integer columns
+  were already integers: `POP_EST` is `DOUBLE` because Natural Earth has a fractional value in
+  it (#186).
 - An import that fails part way (after its layer is added) no longer leaves its undo
   transaction open: the layer and view it changed are reverted and nothing is recorded, so the
   next edit is its own undo step instead of folding into the "Import" step. Every multi-command

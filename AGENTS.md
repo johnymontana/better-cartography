@@ -87,5 +87,8 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   hidden `std::exception` typeinfo from breaking DuckDB's error handling (#95); a `skia-safe`
   upgrade must re-vendor and re-apply it (`vendor/skia-bindings/PATCH.md`).
 - DuckDB spatial types geometry columns as `GEOMETRY('EPSG:4326')`; read the CRS from the type.
+  Only DuckDB's `v1.5.0` storage format keeps that type in a file, so every database file is
+  written in it (`carto_data::STORAGE_VERSION`, #186). A package from before keeps plain
+  `GEOMETRY` columns; its layers' CRS is still in `project.json`, which is what rendering uses.
 - `NSDocument` writes packages atomically, so the database works on a per-document copy and is
   exported into the package on save (ADR 0003).

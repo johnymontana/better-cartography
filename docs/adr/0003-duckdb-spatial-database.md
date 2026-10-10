@@ -35,5 +35,12 @@ because DuckDB spatial's bundled GDAL is vector-only.
   because `NSDocument` saves packages atomically (the in-package file would
   be swapped out from under an open connection); the working copy is exported
   into the package on every save.
+- Database files are written in DuckDB's `v1.5.0` storage format, the first
+  that keeps a geometry column's CRS in its type (`GEOMETRY('EPSG:4326')`);
+  the default format stores plain `GEOMETRY` (#186). Older DuckDB builds
+  cannot open them.
+- An imported table holds the source's attribute columns and its geometry;
+  the feature id is DuckDB's `rowid`. `ST_Read`'s made-up `OGC_FID` is dropped
+  when it only numbers the rows (#186).
 - DuckDB is compiled from source by the `duckdb` crate (`bundled`), which is
   slow on first build but hermetic.

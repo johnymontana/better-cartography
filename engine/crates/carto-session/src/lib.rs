@@ -2461,8 +2461,6 @@ mod tests {
             .columns
             .iter()
             .map(|c| (c.name.as_str(), c.data_type.as_str()))
-            // GDAL may add its feature id first.
-            .filter(|c| c.0 != "OGC_FID")
             .collect();
         assert_eq!(
             columns,
@@ -2493,6 +2491,87 @@ mod tests {
             bare.check_style_sql(&id, StyleSqlKind::Color, "'#fff'"),
             Err(SessionError::NoDatabase)
         ));
+    }
+
+    /// The acceptance case of #186: what `carto describe` reports for the
+    /// Natural Earth fixtures in a reopened package, whether the layer was
+    /// imported before the first save (the database copied into the
+    /// package) or after (imported into the package's database): the
+    /// geometry typed with its CRS, no made-up `OGC_FID`, integer columns
+    /// as integers. Skipped without the fixtures (`make fixtures`).
+    #[test]
+    fn natural_earth_schemas_survive_a_reopened_package() {
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth");
+        let file = |name: &str| fixtures.join(format!("{name}.geojson"));
+        let before_save = ["ne_110m_admin_0_countries", "ne_110m_populated_places"];
+        let after_save = ["ne_110m_rivers_lake_centerlines", "ne_110m_lakes"];
+        let all = || before_save.iter().chain(&after_save);
+        if all().any(|n| !file(n).exists()) || !spatial_available() {
+            eprintln!(
+                "skipped natural_earth_schemas_survive_a_reopened_package: run `make fixtures`"
+            );
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("world.bcarto");
+        let mut s = Session::new("world");
+        let mut ids = Vec::new();
+        for name in before_save {
+            ids.push(s.import_vector(&file(name), None).unwrap().id);
+        }
+        s.save_package(&dir).unwrap();
+        for name in after_save {
+            ids.push(s.import_vector(&file(name), None).unwrap().id);
+        }
+        s.save_package(&dir).unwrap();
+        drop(s);
+
+        let s = Session::open_package(&dir).unwrap();
+        for (name, id) in all().zip(&ids) {
+            let schema = s.describe_layer(id).unwrap();
+            assert_eq!(schema.table, *name);
+            assert_eq!(schema.crs, "EPSG:4326", "{name}");
+            let geom = schema.columns.last().unwrap();
+            assert_eq!(
+                (geom.name.as_str(), geom.data_type.as_str()),
+                ("geom", "GEOMETRY('EPSG:4326')"),
+                "{name}"
+            );
+            assert!(
+                !schema.columns.iter().any(|c| c.name == "OGC_FID"),
+                "{name}: {:?}",
+                schema.columns[0]
+            );
+        }
+        let type_of = |id: &str, column: &str| {
+            s.describe_layer(id)
+                .unwrap()
+                .columns
+                .into_iter()
+                .find(|c| c.name == column)
+                .unwrap_or_else(|| panic!("no {column}"))
+                .data_type
+        };
+        let (countries, places, rivers, lakes) = (&ids[0], &ids[1], &ids[2], &ids[3]);
+        assert_eq!(
+            s.describe_layer(countries).unwrap().columns[0].name,
+            "featurecla"
+        );
+        for (id, column, ty) in [
+            (countries, "scalerank", "INTEGER"),
+            (countries, "POP_RANK", "INTEGER"),
+            (countries, "GDP_MD", "INTEGER"),
+            // A Real in the source: one country's estimate has a fraction.
+            (countries, "POP_EST", "DOUBLE"),
+            (countries, "NAME", "VARCHAR"),
+            (places, "POP_MAX", "INTEGER"),
+            (places, "LATITUDE", "DOUBLE"),
+            (rivers, "scalerank", "INTEGER"),
+            (lakes, "scalerank", "INTEGER"),
+        ] {
+            assert_eq!(type_of(id, column), ty, "{column}");
+        }
     }
 
     #[test]
