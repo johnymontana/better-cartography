@@ -21,21 +21,44 @@
 //! bindings again for the bench profile would take CI longer than the
 //! benchmarks.
 //!
-//! It is also a regression gate: given a saved baseline (`-- --baseline
-//! <name>`, or `--baseline-lenient`) it fails when a benchmark's median is
-//! more than [`TOLERANCE`] slower than there. On one machine, `make
-//! bench-scene-baseline` saves the baseline `main` and `make bench-scene`
-//! compares with it after a change, as `carto-labels`' place bench does.
-//! `scripts/bench-scene-ab.sh BASE` (`make bench-scene-ab`) benchmarks BASE
-//! and then the commit checked out, one right after the other; CI runs it on
-//! every pull request that changes the engine, against the commit the pull
-//! request merges into. A baseline saved by an earlier CI run would not do:
-//! hosted runners differ from each other by more than the tolerance.
+//! On one machine it is also a regression gate: given a saved baseline
+//! (`-- --baseline <name>`, or `--baseline-lenient`) it fails when a
+//! benchmark's median is more than [`BASELINE_TOLERANCE`] slower than there.
+//! `make bench-scene-baseline` saves the baseline `main` and `make
+//! bench-scene` compares with it after a change, as `carto-labels`' place
+//! bench does.
+//!
+//! # The interleaved comparison
+//!
+//! CI's gate compares two commits on one hosted runner:
+//! `scripts/bench-scene-ab.sh BASE` (`make bench-scene-ab`) builds this bench
+//! for BASE and for the commit checked out, and runs the latter with
+//! [`AB_BASE_ENV`] naming the former. It then measures nothing itself: it
+//! starts both executables as servers ([`AB_SERVE_ENV`]), which set up the
+//! same work as the benchmarks, and asks them for one turn of a benchmark at
+//! a time, alternately, base and head, head and base, so that the two sides
+//! share the runner's every slow and fast moment ([`AB_PLAN`]). A benchmark
+//! regresses when the median over the rounds of head's time over base's is
+//! more than [`TOLERANCE`] above 1.
+//!
+//! Runs of the same code one after the other, as the gate compared them
+//! until #120, differ by too much for that: on a hosted runner the medians
+//! of eight criterion runs of `build_scene` in a row spread over 33 %, and
+//! the second of two runs came out from 9 % faster to 31 % slower than the
+//! first. The runner's speed drifts over seconds, and a run catches its own
+//! stretch of it, while within one run the medians of the odd and the even
+//! samples agreed within 2.2 %. Interleaved, two sides of the same code
+//! differed by at most 2.6 %. A baseline saved by an earlier CI run would
+//! not do either: hosted runners differ from each other by more still.
 
+use std::ffi::OsStr;
 use std::hint::black_box;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use carto_core::display_list::DisplayList;
 use carto_core::{Bbox, Color, Crs, Layer, Project, VectorSource, VectorStyle};
 use carto_data::Database;
 use carto_render::metal::MetalRenderer;
@@ -47,8 +70,15 @@ use criterion::{Criterion, criterion_group};
 const NATURAL_EARTH_BUDGET: Duration = Duration::from_millis(100);
 /// A million points: render thread build and first Metal frame.
 const FIRST_FRAME_BUDGET: Duration = Duration::from_secs(2);
-/// How much slower than the baseline a benchmark's median may be.
-const TOLERANCE: f64 = 0.20;
+/// How much slower than base the head may be in the interleaved comparison,
+/// as the median of the rounds' ratios, head over base. Two sides of the
+/// same code on hosted runners differed by at most 2.6 % (#120); this leaves
+/// room for noisier runners, and a 20 % slowdown of `build_scene` still
+/// fails.
+const TOLERANCE: f64 = 0.10;
+/// How much slower than a saved baseline a benchmark's median may be: runs
+/// one after the other differ by far more than interleaved ones.
+const BASELINE_TOLERANCE: f64 = 0.20;
 /// The criterion group, and its benchmarks, as criterion names them and
 /// their directories.
 const GROUP: &str = "scene";
@@ -56,6 +86,23 @@ const BUILD: &str = "build_scene natural earth 110m";
 const RASTER: &str = "render_rgba natural earth 110m";
 const FIRST_FRAME: &str = "first frame 1M points";
 const POINTS: u64 = 1_000_000;
+
+/// Set to BASE's executable of this bench: compare with it, interleaved.
+const AB_BASE_ENV: &str = "SCENE_AB_BASE";
+/// Set on the interleaved comparison's servers.
+const AB_SERVE_ENV: &str = "SCENE_AB_SERVE";
+/// What a server says once it is ready, and so which servers can be compared
+/// with each other.
+const AB_PROTOCOL: &str = "scene-ab 1";
+/// The interleaved comparison, per benchmark: iterations per turn, warm-up
+/// turns per side, and measured rounds of one turn per side. On a hosted
+/// runner about 5 s each for the Natural Earth benchmarks and 35 to 45 s for
+/// the first frame.
+const AB_PLAN: [(&str, u32, u32, usize); 3] = [
+    (BUILD, 1, 10, 100),
+    (RASTER, 5, 10, 100),
+    (FIRST_FRAME, 1, 1, 12),
+];
 
 /// The 1:110 m countries, rivers and places in Equal Earth at the world
 /// view, 1280 × 800 pt; `None` without the fixtures.
@@ -274,7 +321,7 @@ fn group_home() -> PathBuf {
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .or_else(|| {
-            let output = std::process::Command::new(std::env::var_os("CARGO")?)
+            let output = Command::new(std::env::var_os("CARGO")?)
                 .args(["metadata", "--format-version", "1", "--no-deps"])
                 .output()
                 .ok()?;
@@ -293,9 +340,10 @@ fn median(home: &Path, bench: &str, run: &str) -> Option<f64> {
     json["median"]["point_estimate"].as_f64()
 }
 
-/// Fail when a benchmark's median of this run is over [`TOLERANCE`] slower
-/// than in `baseline`. A benchmark without results (no fixtures) or without
-/// the baseline (with `--baseline-lenient`) is reported and passes.
+/// Fail when a benchmark's median of this run is over
+/// [`BASELINE_TOLERANCE`] slower than in `baseline`. A benchmark without
+/// results (no fixtures) or without the baseline (with
+/// `--baseline-lenient`) is reported and passes.
 fn assert_no_regression(baseline: &str) {
     let home = group_home();
     let mut regressions = Vec::new();
@@ -309,7 +357,7 @@ fn assert_no_regression(baseline: &str) {
             continue;
         };
         let change = now / then - 1.0;
-        let verdict = if change > TOLERANCE {
+        let verdict = if change > BASELINE_TOLERANCE {
             regressions.push(bench);
             "REGRESSED"
         } else {
@@ -321,17 +369,308 @@ fn assert_no_regression(baseline: &str) {
             now / 1e6,
             then / 1e6,
             change * 100.0,
-            TOLERANCE * 100.0
+            BASELINE_TOLERANCE * 100.0
         );
     }
     assert!(
         regressions.is_empty(),
         "slower than baseline “{baseline}” by more than {:.0} %: {regressions:?}",
+        BASELINE_TOLERANCE * 100.0
+    );
+}
+
+/// The benchmarks' work, set up once, for a server of the interleaved
+/// comparison to run one turn at a time.
+struct Work {
+    /// The Natural Earth world view and its display list; `None` without the
+    /// fixtures.
+    natural_earth: Option<(Database, Project, Viewport, DisplayList)>,
+    points: (Database, Project, Viewport, tempfile::TempDir),
+    gpu: Option<Gpu>,
+}
+
+impl Work {
+    fn new() -> Work {
+        let natural_earth = natural_earth().map(|(db, project, vp)| {
+            let dl = build_scene(&db, &project, &vp).expect("scene");
+            (db, project, vp, dl)
+        });
+        Work {
+            natural_earth,
+            points: million_points(),
+            gpu: Gpu::new(),
+        }
+    }
+
+    /// Runs `iters` iterations of benchmark `bench`, as `bench` does, and
+    /// says how long they took; `None` for a benchmark this side cannot run
+    /// (no fixtures).
+    fn run(&mut self, bench: &str, iters: u32) -> Option<Duration> {
+        let start = Instant::now();
+        for _ in 0..iters {
+            match bench {
+                BUILD => {
+                    let (db, project, vp, _) = self.natural_earth.as_ref()?;
+                    black_box(build_scene(db, black_box(project), vp).unwrap());
+                }
+                RASTER => {
+                    let (_, _, vp, dl) = self.natural_earth.as_ref()?;
+                    black_box(render_rgba(black_box(dl), vp.width_px, vp.height_px, None).unwrap());
+                }
+                FIRST_FRAME => {
+                    let (db, project, vp, _) = &self.points;
+                    first_frame(db, black_box(project), *vp, self.gpu.as_mut());
+                }
+                _ => return None,
+            }
+        }
+        Some(start.elapsed())
+    }
+}
+
+/// A server of the interleaved comparison ([`AB_SERVE_ENV`]): sets up the
+/// work, says [`AB_PROTOCOL`] on stdout, then answers each line
+/// `<iterations> <benchmark>` on stdin with `took <nanoseconds>` for the
+/// iterations, or `skip`, until stdin closes.
+fn serve() {
+    let mut work = Work::new();
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{AB_PROTOCOL}").expect("stdout");
+    out.flush().expect("stdout");
+    for line in std::io::stdin().lock().lines() {
+        let line = line.expect("stdin");
+        let Some((iters, bench)) = line.split_once(' ') else {
+            break;
+        };
+        let took = iters.parse().ok().and_then(|iters| work.run(bench, iters));
+        match took {
+            Some(took) => writeln!(out, "took {}", took.as_nanos()),
+            None => writeln!(out, "skip"),
+        }
+        .expect("stdout");
+        out.flush().expect("stdout");
+    }
+}
+
+/// One side of the interleaved comparison: a server process.
+struct Server {
+    side: &'static str,
+    child: Child,
+    /// Closed (taken) to end the server.
+    input: Option<ChildStdin>,
+    output: BufReader<ChildStdout>,
+}
+
+impl Server {
+    /// Starts `exe` as a server; it sets up its work meanwhile.
+    fn spawn(side: &'static str, exe: &OsStr) -> Result<Server, String> {
+        let mut child = Command::new(exe)
+            .env(AB_SERVE_ENV, "1")
+            .env_remove(AB_BASE_ENV)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|err| format!("{}: {err}", Path::new(exe).display()))?;
+        let input = child.stdin.take();
+        let output = BufReader::new(child.stdout.take().expect("piped stdout"));
+        Ok(Server {
+            side,
+            child,
+            input,
+            output,
+        })
+    }
+
+    /// The server's next line on stdout, without the line break.
+    fn line(&mut self) -> Result<String, String> {
+        let mut line = String::new();
+        match self.output.read_line(&mut line) {
+            Ok(0) => Err(format!("the {} benchmarks stopped", self.side)),
+            Ok(_) => Ok(line.trim_end().to_string()),
+            Err(err) => Err(format!("the {} benchmarks: {err}", self.side)),
+        }
+    }
+
+    /// Waits until the server is set up and checks that it speaks
+    /// [`AB_PROTOCOL`]. Anything it prints before is passed on.
+    fn ready(&mut self) -> Result<(), String> {
+        loop {
+            let line = self.line()?;
+            if line == AB_PROTOCOL {
+                return Ok(());
+            }
+            if line.starts_with("scene-ab ") {
+                return Err(format!(
+                    "the {} benchmarks speak “{line}”, not “{AB_PROTOCOL}”",
+                    self.side
+                ));
+            }
+            println!("{}: {line}", self.side);
+        }
+    }
+
+    /// One turn: `iters` iterations of `bench`, and the time each took on
+    /// average, in nanoseconds; `None` when the server cannot run it.
+    /// Anything else the server prints meanwhile is passed on.
+    fn turn(&mut self, bench: &str, iters: u32) -> Result<Option<f64>, String> {
+        let input = self.input.as_mut().expect("open until dropped");
+        writeln!(input, "{iters} {bench}")
+            .and_then(|()| input.flush())
+            .map_err(|err| format!("the {} benchmarks: {err}", self.side))?;
+        loop {
+            let line = self.line()?;
+            if line == "skip" {
+                return Ok(None);
+            }
+            match line.strip_prefix("took ").map(str::parse::<f64>) {
+                Some(Ok(nanos)) => return Ok(Some(nanos / f64::from(iters))),
+                _ => println!("{}: {line}", self.side),
+            }
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // Closing stdin ends the server's loop.
+        drop(self.input.take());
+        let _ = self.child.wait();
+    }
+}
+
+/// One benchmark's time per iteration on each side, round by round, in
+/// nanoseconds.
+struct Rounds {
+    base: Vec<f64>,
+    head: Vec<f64>,
+}
+
+/// The side whose server failed, and how.
+type Failed = (&'static str, String);
+
+/// `bench` on both sides: `rounds` rounds of one turn of `iters` iterations
+/// per side after `warm_up` turns each, the side that goes first
+/// alternating from round to round. `None` when a side cannot run it.
+fn interleave(
+    base: &mut Server,
+    head: &mut Server,
+    bench: &str,
+    (iters, warm_up, rounds): (u32, u32, usize),
+) -> Result<Option<Rounds>, Failed> {
+    let turn = |server: &mut Server| server.turn(bench, iters).map_err(|e| (server.side, e));
+    for _ in 0..warm_up {
+        if turn(base)?.is_none() || turn(head)?.is_none() {
+            return Ok(None);
+        }
+    }
+    let mut times = Rounds {
+        base: Vec::with_capacity(rounds),
+        head: Vec::with_capacity(rounds),
+    };
+    for round in 0..rounds {
+        let (b, h) = if round % 2 == 0 {
+            let b = turn(base)?;
+            (b, turn(head)?)
+        } else {
+            let h = turn(head)?;
+            (turn(base)?, h)
+        };
+        let (Some(b), Some(h)) = (b, h) else {
+            return Ok(None);
+        };
+        times.base.push(b);
+        times.head.push(h);
+    }
+    Ok(Some(times))
+}
+
+/// The `q` quantile of `values` (0.5 the median), interpolated.
+fn quantile(values: &[f64], q: f64) -> f64 {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let at = q * (sorted.len() - 1) as f64;
+    let (lo, hi) = (at.floor() as usize, at.ceil() as usize);
+    sorted[lo] + (sorted[hi] - sorted[lo]) * (at - lo as f64)
+}
+
+/// The regression gate between two commits ([`AB_BASE_ENV`]): BASE's
+/// executable and this one run as servers ([`Server`]), the benchmarks are
+/// interleaved between them ([`AB_PLAN`]), and a benchmark whose median
+/// ratio of head's time to base's in the same round is more than
+/// [`TOLERANCE`] above 1 fails. A base that does not start or speaks
+/// another protocol has nothing to compare with, and one that fails ends
+/// the comparison there; a head that does any of these fails.
+fn compare_interleaved(base_exe: &OsStr) {
+    let head_exe = std::env::current_exe().expect("this executable");
+    let started = Instant::now();
+    // Both set up at once.
+    let base = Server::spawn("base", base_exe);
+    let mut head =
+        Server::spawn("head", head_exe.as_os_str()).unwrap_or_else(|err| panic!("{err}"));
+    let mut base = match base.and_then(|mut base| base.ready().map(|()| base)) {
+        Ok(base) => base,
+        Err(err) => {
+            println!("{err}: nothing to compare with");
+            return;
+        }
+    };
+    head.ready().unwrap_or_else(|err| panic!("{err}"));
+    println!("set up in {:.1} s", started.elapsed().as_secs_f64());
+    let mut regressions = Vec::new();
+    for (bench, iters, warm_up, rounds) in AB_PLAN {
+        let started = Instant::now();
+        let times = match interleave(&mut base, &mut head, bench, (iters, warm_up, rounds)) {
+            Ok(Some(times)) => times,
+            Ok(None) => {
+                println!("{bench}: not run");
+                continue;
+            }
+            Err(("base", err)) => {
+                println!("{err}: nothing more to compare with");
+                break;
+            }
+            Err((_, err)) => panic!("{err}"),
+        };
+        let ratios: Vec<f64> = times
+            .head
+            .iter()
+            .zip(&times.base)
+            .map(|(h, b)| h / b - 1.0)
+            .collect();
+        let change = quantile(&ratios, 0.5);
+        let verdict = if change > TOLERANCE {
+            regressions.push(bench);
+            "REGRESSED"
+        } else {
+            "ok"
+        };
+        println!(
+            "{bench}: median {:.3} ms against {:.3} ms, {rounds} rounds interleaved in {:.0} s: \
+             {:+.1} % (median of the rounds; middle half {:+.1} to {:+.1} %; tolerance +{:.0} %) \
+             {verdict}",
+            quantile(&times.head, 0.5) / 1e6,
+            quantile(&times.base, 0.5) / 1e6,
+            started.elapsed().as_secs_f64(),
+            change * 100.0,
+            quantile(&ratios, 0.25) * 100.0,
+            quantile(&ratios, 0.75) * 100.0,
+            TOLERANCE * 100.0
+        );
+    }
+    assert!(
+        regressions.is_empty(),
+        "slower than base by more than {:.0} %: {regressions:?}",
         TOLERANCE * 100.0
     );
 }
 
 fn main() {
+    if std::env::var_os(AB_SERVE_ENV).is_some() {
+        return serve();
+    }
+    if let Some(base) = std::env::var_os(AB_BASE_ENV) {
+        return compare_interleaved(&base);
+    }
     assert_budgets(Gpu::new());
     benches();
     Criterion::default().configure_from_args().final_summary();

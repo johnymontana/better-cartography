@@ -239,3 +239,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   statement: the query is not a SELECT", a syntax error stays DuckDB's `Parser Error: …`,
   and a single `SELECT` that the serializer cannot write but DuckDB runs (a `PIVOT` whose
   `IN` list holds an expression) is let through instead of refused as several statements.
+- Scene regression gate interleaved (#120): `scripts/bench-scene-ab.sh` runs BASE's and the
+  commit's scene benchmarks as two server processes asked for one turn at a time, base and
+  head alternating, and fails a benchmark whose median per-round ratio is over 10 % slower
+  (`TOLERANCE`; saved-baseline comparisons keep 20 %). Run one after the other, two runs of
+  the same code on a hosted runner differed by up to 31 %; interleaved, by at most 2.6 %.
+  The gate takes about a minute in CI, down from two.
