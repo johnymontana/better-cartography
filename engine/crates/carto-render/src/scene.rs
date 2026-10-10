@@ -481,14 +481,19 @@ struct RuleFeatures<'a> {
 /// What a layer over its vertex budget drew, and left out.
 #[derive(Debug, PartialEq)]
 struct OverBudget {
-    /// Coordinates drawn.
+    /// Coordinates drawn, by every rule: a feature two rules draw counts
+    /// twice, as it is drawn twice.
     vertices: usize,
-    /// Features left out (each counted once, whatever rules draw it) that
-    /// meet the view, and that lie around it.
+    /// Features left out that meet the view, and that lie around it, each
+    /// counted once (by id) however many rules leave it out. A feature one
+    /// rule leaves out counts even when another rule draws it: the canvas
+    /// then lacks that rule's symbol for it, which zooming in or an export
+    /// draws.
     in_view: usize,
     around: usize,
-    /// The feature in view drawn although it alone holds more coordinates
-    /// than the budget: its id and its coordinates.
+    /// The feature in view drawn, by every rule that draws it, although it
+    /// alone holds more coordinates than the budget: its id and its
+    /// coordinates.
     oversized: Option<(i64, usize)>,
 }
 
@@ -526,11 +531,12 @@ impl OverBudget {
 /// same way. `None` when every feature fits.
 ///
 /// A feature in view that alone holds more than the budget would never be
-/// drawn, at any zoom that shows it, so the first such feature in drawing
-/// order (by every rule that draws it) is drawn even so, and the layer is
-/// full after it. Until generalization (#11) simplifies such features, a
-/// layer can draw that one feature beyond its budget, but is never blank
-/// because of it.
+/// drawn, at any zoom that shows it, so the first such feature in the
+/// layer's drawing order, rule after rule, is drawn even so, by every rule
+/// that draws it, and the layer is full after it; any other such feature is
+/// left out by every rule. Until generalization (#11) simplifies such
+/// features, a layer can draw that one feature beyond its budget, but is
+/// never blank because of it.
 fn apply_vertex_budget(
     rules: &mut [RuleFeatures],
     budget: usize,
@@ -1707,16 +1713,10 @@ mod tests {
         );
     }
 
-    /// A feature in view that alone holds more than the budget is drawn
-    /// even so, after the features in view before it that fit: the first
-    /// such feature only, and the layer is full after it. Around the view
-    /// it is left out like any other.
-    #[test]
-    fn one_feature_in_view_over_the_budget_on_its_own_is_drawn_even_so() {
-        let rule = carto_core::VectorStyle::default_line().rules.remove(0);
-        let view = Bbox::new(0.0, 0.0, 10.0, 10.0);
-        // A line of `n` coordinates at `x`: in view below 10.
-        let line = |id: i64, n: usize, x: f64| ReadFeature {
+    /// A line of `n` coordinates at `x`: in [`budget_by_rule`]'s view below
+    /// 10.
+    fn line(id: i64, n: usize, x: f64) -> ReadFeature {
+        ReadFeature {
             id,
             values: Vec::new(),
             geom: Geometry::LineString(LineString::from(
@@ -1724,21 +1724,45 @@ mod tests {
             )),
             vertices: n,
             drawn: true,
-        };
-        let budget = |features: Vec<ReadFeature>| {
-            let mut rules = vec![RuleFeatures {
+        }
+    }
+
+    /// Spend a budget of 12 coordinates, in a view of 0…10 on both axes, on
+    /// a layer with one rule per list of `features`, in that order: the ids
+    /// each rule draws, and what the layer drew and left out.
+    fn budget_by_rule(features: Vec<Vec<ReadFeature>>) -> (Vec<Vec<i64>>, Option<OverBudget>) {
+        let rule = carto_core::VectorStyle::default_line().rules.remove(0);
+        let mut rules: Vec<RuleFeatures> = features
+            .into_iter()
+            .map(|features| RuleFeatures {
                 rule: &rule,
                 slots: Vec::new(),
                 features,
-            }];
-            let over = apply_vertex_budget(&mut rules, 12, &view);
-            let drawn: Vec<i64> = rules[0]
-                .features
-                .iter()
-                .filter(|f| f.drawn)
-                .map(|f| f.id)
-                .collect();
-            (drawn, over)
+            })
+            .collect();
+        let over = apply_vertex_budget(&mut rules, 12, &Bbox::new(0.0, 0.0, 10.0, 10.0));
+        let drawn = rules
+            .iter()
+            .map(|r| {
+                r.features
+                    .iter()
+                    .filter(|f| f.drawn)
+                    .map(|f| f.id)
+                    .collect()
+            })
+            .collect();
+        (drawn, over)
+    }
+
+    /// A feature in view that alone holds more than the budget is drawn
+    /// even so, after the features in view before it that fit: the first
+    /// such feature only, and the layer is full after it. Around the view
+    /// it is left out like any other.
+    #[test]
+    fn one_feature_in_view_over_the_budget_on_its_own_is_drawn_even_so() {
+        let budget = |features| {
+            let (drawn, over) = budget_by_rule(vec![features]);
+            (drawn.concat(), over)
         };
 
         // 1 and 2 fit; 3 alone holds 20 > 12 and is drawn whole; 4 after it
@@ -1788,6 +1812,89 @@ mod tests {
                 vertices: 4,
                 in_view: 0,
                 around: 1,
+                oversized: None,
+            })
+        );
+    }
+
+    /// A layer reads one list of features per rule, so a feature appears
+    /// once for every rule that selects it (#9). The first feature in view
+    /// over the budget on its own, in the layer's drawing order across its
+    /// rules, is drawn by every rule that draws it, and no other such
+    /// feature by any (#115). `vertices` counts every copy drawn; a feature
+    /// left out counts once however many rules leave it out, and counts
+    /// even when another rule draws it.
+    #[test]
+    fn the_oversized_feature_is_drawn_by_every_rule_and_left_out_features_count_once() {
+        // 1 fits; 3 alone holds 20 > 12 and both rules draw it. 6, over the
+        // budget too, is left out, as are 4 in view and 5 around it, each by
+        // both rules and counted once.
+        let (drawn, over) = budget_by_rule(vec![
+            vec![
+                line(1, 4, 1.0),
+                line(3, 20, 3.0),
+                line(4, 2, 4.0),
+                line(5, 2, 50.0),
+            ],
+            vec![
+                line(3, 20, 3.0),
+                line(6, 30, 6.0),
+                line(4, 2, 4.0),
+                line(5, 2, 50.0),
+            ],
+        ]);
+        assert_eq!(drawn, [vec![1, 3], vec![3]]);
+        let over = over.unwrap();
+        assert_eq!(
+            over,
+            OverBudget {
+                vertices: 44,
+                in_view: 2,
+                around: 1,
+                oversized: Some((3, 20)),
+            }
+        );
+        assert_eq!(
+            over.warning("lines", 12),
+            "layer “lines”: drew 44 vertices, the most a layer draws on the canvas is 12, as \
+             feature 3 alone has 20 vertices and is drawn whole, and left out 2 feature(s) in \
+             view and 1 around it; zoom in to see them (exports draw them all)"
+        );
+
+        // The first in the layer's drawing order, not in each rule's: 3,
+        // first met in the second rule once the first has filled the layer,
+        // is drawn even so; the third rule meets 6 before its own copy of 3,
+        // and still draws 3 and leaves out 6.
+        let (drawn, over) = budget_by_rule(vec![
+            vec![line(1, 8, 1.0), line(2, 8, 2.0)],
+            vec![line(3, 20, 3.0)],
+            vec![line(6, 30, 6.0), line(3, 20, 3.0)],
+        ]);
+        assert_eq!(drawn, [vec![1], vec![3], vec![3]]);
+        assert_eq!(
+            over,
+            Some(OverBudget {
+                vertices: 48,
+                in_view: 2,
+                around: 0,
+                oversized: Some((3, 20)),
+            })
+        );
+
+        // 2 fits in the first rule but not in the second, which 7 fills: 2
+        // counts as left out in view, as the canvas lacks the second rule's
+        // symbol for it.
+        let (drawn, over) = budget_by_rule(vec![
+            vec![line(1, 4, 1.0), line(2, 4, 2.0)],
+            vec![line(7, 6, 7.0), line(2, 4, 2.0)],
+        ]);
+        assert_eq!(drawn, [vec![1, 2], vec![]]);
+        assert_eq!(
+            over,
+            Some(OverBudget {
+                vertices: 8,
+                in_view: 2,
+                around: 0,
                 oversized: None,
             })
         );
