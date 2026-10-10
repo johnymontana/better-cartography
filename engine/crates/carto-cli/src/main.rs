@@ -9,7 +9,10 @@ use carto_session::{
     Bbox, Color, ExportSize, RasterExportOptions, RasterFormat, SimpleStyle, SvgExportOptions,
     SvgUnit, TiffCompression,
 };
-use carto_session::{LayerSchema, LayerSummary, Session, StyleSqlKind};
+use carto_session::{
+    CellValue, LayerSchema, LayerSummary, MAX_PAGE_ROWS, Session, SortSpec, StyleSqlKind,
+    TablePage, TableQuery,
+};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
@@ -48,6 +51,30 @@ enum Command {
         package: PathBuf,
         /// Layer id, as printed by `carto layers`.
         layer: String,
+    },
+    /// Print a page of a vector layer's attribute table: the feature id and
+    /// every column but the geometry, sorted and filtered, with a footer
+    /// `rows 1–20 of 177`. The filter is checked as style SQL is and nothing
+    /// is written.
+    Table {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+        /// Rows to print, 1 to 1000.
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_PAGE_ROWS)))]
+        limit: u32,
+        /// Rows to skip first.
+        #[arg(long, default_value_t = 0)]
+        offset: u64,
+        /// Column to sort by, `NULL`s last; `COL:desc` sorts descending.
+        #[arg(long, value_parser = parse_sort)]
+        sort: Option<SortSpec>,
+        /// SQL condition on the layer's columns, e.g. "CONTINENT = 'Africa'".
+        #[arg(long)]
+        filter: Option<String>,
+        /// Print one JSON object per row instead, as `carto sql` does.
+        #[arg(long)]
+        json: bool,
     },
     /// Print a package's map CRS, or change it and zoom to the data.
     Crs {
@@ -778,6 +805,112 @@ fn describe_lines(schema: &LayerSchema) -> Vec<String> {
     lines
 }
 
+/// `COL`, `COL:asc` or `COL:desc`. A column whose name holds a colon is
+/// written with its direction: `a:b:asc`.
+fn parse_sort(s: &str) -> Result<SortSpec, String> {
+    let (column, descending) = match s.rsplit_once(':') {
+        Some((column, direction)) if direction.eq_ignore_ascii_case("desc") => (column, true),
+        Some((column, direction)) if direction.eq_ignore_ascii_case("asc") => (column, false),
+        _ => (s, false),
+    };
+    if column.is_empty() {
+        return Err("expected a column name, e.g. POP_EST or POP_EST:desc".into());
+    }
+    Ok(SortSpec {
+        column: column.to_string(),
+        descending,
+    })
+}
+
+/// Longest text `carto table` prints in a cell, in characters.
+const MAX_CELL_CHARS: usize = 40;
+
+/// A cell as `carto table` prints it: `NULL` as `∅`, text on one line and
+/// cut to [`MAX_CELL_CHARS`] with an ellipsis.
+fn cell_text(cell: &CellValue) -> String {
+    let text = match cell {
+        CellValue::Null => return "∅".into(),
+        CellValue::Boolean(b) => b.to_string(),
+        CellValue::Integer(i) => i.to_string(),
+        CellValue::Real(r) => r.to_string(),
+        CellValue::Text(s) | CellValue::Other(s) => s.replace(['\n', '\r', '\t'], " "),
+    };
+    if text.chars().count() > MAX_CELL_CHARS {
+        let cut: String = text.chars().take(MAX_CELL_CHARS - 1).collect();
+        format!("{cut}…")
+    } else {
+        text
+    }
+}
+
+/// `carto table`'s lines: a header of `feature_id` and the column names,
+/// one line per row with each column padded to its widest cell, then
+/// `rows 1–20 of 177` (`no rows of 177` past the end).
+fn table_lines(page: &TablePage, offset: u64) -> Vec<String> {
+    let mut grid: Vec<Vec<String>> = Vec::with_capacity(page.rows.len() + 1);
+    grid.push(
+        std::iter::once("feature_id".to_string())
+            .chain(page.columns.iter().map(|c| c.name.clone()))
+            .collect(),
+    );
+    for row in &page.rows {
+        grid.push(
+            std::iter::once(row.feature_id.to_string())
+                .chain(row.cells.iter().map(cell_text))
+                .collect(),
+        );
+    }
+    let widths: Vec<usize> = (0..grid[0].len())
+        .map(|i| grid.iter().map(|r| r[i].chars().count()).max().unwrap_or(0))
+        .collect();
+    let mut lines: Vec<String> = grid
+        .iter()
+        .map(|r| {
+            let cells: Vec<String> = r
+                .iter()
+                .zip(&widths)
+                .map(|(cell, &width)| format!("{cell:width$}"))
+                .collect();
+            cells.join("  ").trim_end().to_string()
+        })
+        .collect();
+    lines.push(if page.rows.is_empty() {
+        format!("no rows of {}", page.total)
+    } else {
+        format!(
+            "rows {}–{} of {}",
+            offset + 1,
+            offset + page.rows.len() as u64,
+            page.total
+        )
+    });
+    lines
+}
+
+/// `carto table --json`'s lines: one object per row, `feature_id` then the
+/// columns in table order, as `carto sql` prints rows.
+fn table_json_lines(page: &TablePage) -> Vec<String> {
+    let key = |name: &str| serde_json::Value::from(name).to_string();
+    page.rows
+        .iter()
+        .map(|row| {
+            let mut fields = vec![format!("\"feature_id\":{}", row.feature_id)];
+            for (column, cell) in page.columns.iter().zip(&row.cells) {
+                let value = match cell {
+                    CellValue::Null => serde_json::Value::Null,
+                    CellValue::Boolean(b) => (*b).into(),
+                    CellValue::Integer(i) => (*i).into(),
+                    CellValue::Real(r) => serde_json::Number::from_f64(*r)
+                        .map_or(serde_json::Value::Null, serde_json::Value::Number),
+                    CellValue::Text(s) | CellValue::Other(s) => s.as_str().into(),
+                };
+                fields.push(format!("{}:{value}", key(&column.name)));
+            }
+            format!("{{{}}}", fields.join(","))
+        })
+        .collect()
+}
+
 /// A hex colour with or without the leading `#`, which shells read as the
 /// start of a comment when it is not quoted.
 fn parse_color(s: &str) -> Result<Color, String> {
@@ -883,6 +1016,32 @@ fn main() -> Result<()> {
             let s = Session::open_package(&package).context("opening package")?;
             let schema = s.describe_layer(&layer).context("describing the layer")?;
             for line in describe_lines(&schema) {
+                println!("{line}");
+            }
+        }
+        Command::Table {
+            package,
+            layer,
+            limit,
+            offset,
+            sort,
+            filter,
+            json,
+        } => {
+            let s = Session::open_package(&package).context("opening package")?;
+            let query = TableQuery {
+                offset,
+                limit,
+                sort,
+                filter,
+            };
+            let page = s.query_table(&layer, &query).context("reading the table")?;
+            let lines = if json {
+                table_json_lines(&page)
+            } else {
+                table_lines(&page, offset)
+            };
+            for line in lines {
                 println!("{line}");
             }
         }
@@ -1669,6 +1828,139 @@ mod tests {
                 "geom     GEOMETRY('EPSG:4326')  (geometry, MULTIPOLYGON)",
                 "177 rows in countries, CRS EPSG:4326",
             ]
+        );
+    }
+
+    #[test]
+    fn table_command_parses() {
+        let table = |args: &[&str]| {
+            Cli::try_parse_from([&["carto", "table", "m.bcarto", "id"], args].concat())
+                .map(|cli| cli.command)
+        };
+        let Command::Table {
+            layer,
+            limit,
+            offset,
+            sort,
+            filter,
+            json,
+            ..
+        } = table(&[]).unwrap()
+        else {
+            panic!("not a table command");
+        };
+        assert_eq!((layer.as_str(), limit, offset), ("id", 20, 0));
+        assert_eq!((sort, filter, json), (None, None, false));
+        let Command::Table {
+            limit,
+            offset,
+            sort,
+            filter,
+            json,
+            ..
+        } = table(&[
+            "--limit",
+            "3",
+            "--offset",
+            "40",
+            "--sort",
+            "POP_EST:desc",
+            "--filter",
+            "CONTINENT = 'Africa'",
+            "--json",
+        ])
+        .unwrap()
+        else {
+            panic!("not a table command");
+        };
+        assert_eq!((limit, offset, json), (3, 40, true));
+        assert_eq!(
+            sort,
+            Some(SortSpec {
+                column: "POP_EST".into(),
+                descending: true
+            })
+        );
+        assert_eq!(filter.as_deref(), Some("CONTINENT = 'Africa'"));
+        for bad in [
+            &["--limit", "0"][..],
+            &["--limit", "1001"],
+            &["--sort", ":desc"],
+        ] {
+            assert!(table(bad).is_err(), "{bad:?}");
+        }
+
+        let sort = |s| parse_sort(s).map(|s| (s.column, s.descending));
+        assert_eq!(sort("NAME"), Ok(("NAME".into(), false)));
+        assert_eq!(sort("NAME:ASC"), Ok(("NAME".into(), false)));
+        assert_eq!(sort("a:b"), Ok(("a:b".into(), false)), "not a direction");
+        assert_eq!(sort("a:b:desc"), Ok(("a:b".into(), true)));
+    }
+
+    fn sample_page() -> TablePage {
+        let column = |name: &str, data_type: &str| carto_session::ColumnInfo {
+            name: name.into(),
+            data_type: data_type.into(),
+        };
+        let row = |feature_id, cells| carto_session::TableRow { feature_id, cells };
+        TablePage {
+            columns: vec![
+                column("NAME", "VARCHAR"),
+                column("POP_EST", "DOUBLE"),
+                column("member", "BOOLEAN"),
+            ],
+            rows: vec![
+                row(
+                    12,
+                    vec![
+                        CellValue::Text("Nigeria".into()),
+                        CellValue::Real(200963599.0),
+                        CellValue::Boolean(true),
+                    ],
+                ),
+                row(
+                    7,
+                    vec![
+                        CellValue::Text("A\nname longer than forty characters, cut short".into()),
+                        CellValue::Null,
+                        CellValue::Null,
+                    ],
+                ),
+            ],
+            total: 51,
+        }
+    }
+
+    #[test]
+    fn table_lines_align_columns_and_count_rows() {
+        let lines = table_lines(&sample_page(), 20);
+        assert_eq!(
+            lines,
+            [
+                "feature_id  NAME                                      POP_EST    member",
+                "12          Nigeria                                   200963599  true",
+                "7           A name longer than forty characters, cu…  ∅          ∅",
+                "rows 21–22 of 51",
+            ]
+        );
+        let empty = TablePage {
+            rows: Vec::new(),
+            ..sample_page()
+        };
+        assert_eq!(table_lines(&empty, 60).last().unwrap(), "no rows of 51");
+    }
+
+    #[test]
+    fn table_json_lines_keep_column_order() {
+        let lines = table_json_lines(&sample_page());
+        assert_eq!(
+            lines[0],
+            r#"{"feature_id":12,"NAME":"Nigeria","POP_EST":200963599.0,"member":true}"#
+        );
+        assert!(
+            lines[1].ends_with(r#""POP_EST":null,"member":null}"#),
+            "{}",
+            lines[1]
         );
     }
 
