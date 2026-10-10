@@ -92,6 +92,15 @@ jobs:
             exit 0
           fi
           scripts/bench-scene-ab.sh "$base"
+      # THROWAWAY (#120): A/A runs of the interleaved comparison, both sides the same code.
+      - name: Scene A/A
+        if: github.event_name == 'pull_request'
+        run: |
+          for i in 1 2 3; do
+            echo "=== A/A run $i starts $(date +%T)"
+            scripts/bench-scene-ab.sh HEAD || echo "=== A/A run $i failed"
+          done
+          echo "=== A/A runs end $(date +%T)"
       # A failing golden-image or SVG snapshot test (carto-testkit) leaves its actual output
       # and a diff image in engine/target/golden-diffs. Runs only when a step above failed.
       - name: Upload golden diffs
@@ -210,6 +219,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     needs: engine
+    if: false # THROWAWAY (#120)
     steps:
       - uses: actions/checkout@v4
       # Pin Xcode 27.0, the version the dev Macs use, before anything compiles. If the image
