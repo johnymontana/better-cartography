@@ -646,7 +646,9 @@ pub(crate) fn helper_macros_sql() -> Vec<String> {
     // body when the macro is created, on every connection: written with
     // `__carto_ramp(name)` at each use of the stops (dozens, once nested
     // macros repeat their arguments), creating it took most of a second,
-    // which every new render-thread connection paid (#27).
+    // which every new render-thread connection paid (#27). The test
+    // `helper_macros_expand_to_a_small_multiple_of_their_sql` bounds the
+    // expanded bodies (#193).
     let segment = "least(floor(x), len(r) - 2)";
     let index = format!("CAST({segment} AS BIGINT)");
     vec![
@@ -1244,5 +1246,123 @@ mod tests {
         ];
         let want: Vec<_> = want.iter().map(|c| c.map(str::to_string)).collect();
         assert_eq!(got, want);
+    }
+
+    /// The length of each helper macro's body (each overload's) once DuckDB
+    /// has expanded the macros it calls: the bound expression of a call
+    /// with column arguments of the parameters' types, as `EXPLAIN` prints
+    /// it with the optimizer off (so nothing is folded away).
+    fn expanded_macro_sizes(db: &crate::Database) -> Vec<(String, usize)> {
+        // A connection of its own, so the pragma goes with it.
+        let db = db.try_clone().unwrap();
+        let conn = db.conn();
+        conn.execute_batch("PRAGMA disable_optimizer").unwrap();
+        let mut overloads = conn
+            .prepare(
+                "SELECT function_name, len(parameters), \
+                   array_to_string(parameter_types, '|') \
+                 FROM duckdb_functions() \
+                 WHERE function_type = 'macro' AND database_name = 'temp' \
+                 ORDER BY ALL",
+            )
+            .unwrap();
+        let overloads: Vec<(String, usize, Option<String>)> = overloads
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let helpers: Vec<_> = helper_macros_sql()
+            .iter()
+            .map(|s| macro_name(s).unwrap().to_string())
+            .collect();
+        let mut sizes = Vec::new();
+        for (name, arity, types) in overloads {
+            if !helpers.contains(&name) {
+                continue;
+            }
+            let types: Vec<&str> = types.as_deref().unwrap_or("").split('|').collect();
+            let args: Vec<String> = (0..arity)
+                .map(|i| match types.get(i).filter(|t| !t.is_empty()) {
+                    Some(ty) => format!("CAST(NULL AS {ty}) AS p{i}"),
+                    None => format!("NULL AS p{i}"),
+                })
+                .collect();
+            let params: Vec<String> = (0..arity).map(|i| format!("p{i}")).collect();
+            let sql = format!(
+                "EXPLAIN (FORMAT JSON) SELECT {name}({}) FROM (SELECT {}) AS args",
+                params.join(", "),
+                args.join(", ")
+            );
+            let plan: String = conn
+                .query_row(&sql, [], |r| r.get(1))
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+            let projection = &plan[0]["extra_info"]["Projections"];
+            let size = match projection {
+                serde_json::Value::String(s) => s.len(),
+                other => other.to_string().len(),
+            };
+            sizes.push((name, size));
+        }
+        sizes
+    }
+
+    /// Every connection (`Database::try_clone`: the render thread, each
+    /// layer worker) registers the helper macros, and DuckDB binds a macro's
+    /// body, with the macros it calls expanded by substitution, when the
+    /// macro is created: registering costs in proportion to the expanded
+    /// bodies. A macro that repeats a parameter standing for a large
+    /// argument multiplies it. #183's first `color_ramp` repeated the CASE
+    /// over every library ramp dozens of times and made opening a
+    /// connection a hundred times slower, which only the 1M-point scene
+    /// benchmark noticed (#193). Bound the expanded bodies by a small
+    /// multiple of the SQL that writes them, which grows with the library
+    /// on its own.
+    #[test]
+    fn helper_macros_expand_to_a_small_multiple_of_their_sql() {
+        let Some(db) = ramp_db() else { return };
+        let sizes = expanded_macro_sizes(&db);
+        let names: Vec<_> = sizes.iter().map(|(n, _)| n.as_str()).collect();
+        for statement in helper_macros_sql() {
+            let name = macro_name(&statement).unwrap();
+            assert!(names.contains(&name), "{name} not measured: {names:?}");
+        }
+        let expanded: usize = sizes.iter().map(|(_, s)| s).sum();
+        let written: usize = helper_macros_sql().iter().map(String::len).sum();
+        // About 3.8 today (the bound expressions spell out their casts, and
+        // `color_ramp` holds the ramp CASE that `__carto_ramp` is); passing
+        // `__carto_ramp(name)` to `__carto_ramp_hex` instead of binding it
+        // to a lambda parameter makes it about 136.
+        let limit = 8 * written;
+        eprintln!("expanded {expanded} bytes from {written} written: {sizes:?}");
+        assert!(
+            expanded <= limit,
+            "the helper macros expand to {expanded} bytes, more than {limit} \
+             (8 × the {written} bytes that write them), which every new \
+             connection pays to register: does a macro repeat a parameter \
+             that stands for a large argument? Bind it once (a lambda \
+             parameter, as color_ramp does). Per macro: {sizes:?}"
+        );
+    }
+
+    /// A generous ceiling on opening a connection, which registers the
+    /// helper macros: about 8 ms in a debug build, against 800 ms with the
+    /// repeated ramp of #193. The best of three, to ride out a busy machine;
+    /// the expanded sizes above are the precise check.
+    #[test]
+    fn connections_open_quickly() {
+        let Some(db) = ramp_db() else { return };
+        let best = (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                drop(db.try_clone().unwrap());
+                start.elapsed()
+            })
+            .min()
+            .unwrap();
+        assert!(
+            best < std::time::Duration::from_millis(150),
+            "opening a connection took {best:?}"
+        );
     }
 }
