@@ -340,7 +340,15 @@ for the whole page; it is drawn at `dpi / 72` pixels per point, so a 1-point str
 pixels at 300 dpi. At 72 dpi one pixel is one point, as `carto render` draws. The extent (the
 view, or `--extent`) is grown to the image's aspect ratio and spans the image edge to edge.
 
+**Extent.** Every format exports the package's view unless `--extent` names another one:
+`minx,miny,maxx,maxy` in map CRS units, as `carto render --extent` takes it, or `all`, the
+extent of every layer padded 5 % (`Session::data_extent`, what Zoom to All shows). It is
+widened to the page's aspect ratio around its centre, never cropped, and the package is not
+changed, so the app exports another extent without an undo step or moving the canvas.
+
 ```sh
+carto export map.bcarto -o world.svg --extent all
+carto export map.bcarto -o alps.png --extent=650000,5700000,1800000,6100000
 carto export map.bcarto -o a1.png --page 594x841 --dpi 300 --progress   # 7016 × 9933 px
 carto export map.bcarto -o map.tif --dpi 150 --world-file --compress deflate
 carto export map.bcarto -o map16.tif --bits 16 --compress deflate        # UInt16 bands

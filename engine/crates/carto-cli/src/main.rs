@@ -100,9 +100,10 @@ enum Command {
     /// Change a layer (`carto layer <package> <layer> --opacity 0.5 …`), or
     /// move, group or ungroup layers, and save the package.
     Layer(LayerArgs),
-    /// Export a package's current view to SVG (one group per layer, feature
-    /// ids, real text), PNG, GeoTIFF (8 or 16 bits) or JPEG. Rasters are rendered in tiles, so
-    /// any size works (e.g. --page 594x841 --dpi 300 for A1).
+    /// Export a package's current view (or --extent) to SVG (one group per
+    /// layer, feature ids, real text), PNG, GeoTIFF (8 or 16 bits) or JPEG.
+    /// Rasters are rendered in tiles, so any size works (e.g. --page
+    /// 594x841 --dpi 300 for A1).
     Export {
         package: PathBuf,
         #[arg(long, short)]
@@ -117,6 +118,12 @@ enum Command {
         width: u32,
         #[arg(long, default_value_t = 1000, conflicts_with = "page")]
         height: u32,
+        /// Export this extent instead of the package's view: `all` for every
+        /// layer (the extent Zoom to All shows), or minx,miny,maxx,maxy in
+        /// map CRS units. It is widened to the page's aspect ratio, never
+        /// cropped; the package is not changed.
+        #[arg(long, value_parser = parse_export_extent, allow_hyphen_values = true)]
+        extent: Option<ExportExtent>,
         #[command(flatten)]
         svg: SvgArgs,
         #[command(flatten)]
@@ -166,13 +173,14 @@ impl SvgArgs {
         flags.iter().filter(|f| f.1).map(|f| f.0).collect()
     }
 
-    fn options(&self) -> SvgExportOptions {
+    fn options(&self, extent: Option<Bbox>) -> SvgExportOptions {
         SvgExportOptions {
             precision: self.precision.unwrap_or(Self::DEFAULT_PRECISION).into(),
             unit: self.unit.unwrap_or(Unit::Px).into(),
             illustrator: self.illustrator,
             link_images: self.link_images,
             outline_text: self.outline_text,
+            extent,
         }
     }
 }
@@ -220,11 +228,6 @@ struct RasterArgs {
     /// JPEG: quality, 1 to 100 (default 85).
     #[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
     quality: Option<u8>,
-    /// PNG/TIFF: export this extent instead of the package's view, in map CRS
-    /// units: minx,miny,maxx,maxy. It is widened to the image's aspect ratio;
-    /// the package is not changed.
-    #[arg(long, value_parser = parse_extent, allow_hyphen_values = true)]
-    extent: Option<Bbox>,
     /// PNG/TIFF: print progress on stderr, one line per strip of rows.
     #[arg(long)]
     progress: bool,
@@ -243,7 +246,6 @@ impl RasterArgs {
             ("--compress", self.compress.is_some()),
             ("--bits", self.bits.is_some()),
             ("--quality", self.quality.is_some()),
-            ("--extent", self.extent.is_some()),
             ("--progress", self.progress),
         ];
         flags.iter().filter(|f| f.1).map(|f| f.0).collect()
@@ -254,6 +256,7 @@ impl RasterArgs {
         format: ExportFormat,
         width: u32,
         height: u32,
+        extent: Option<Bbox>,
     ) -> Result<RasterExportOptions> {
         if self.compress.is_some() && format != ExportFormat::Tiff {
             bail!("--compress applies to TIFF only");
@@ -289,7 +292,7 @@ impl RasterArgs {
             bits: self.bits.unwrap_or(8),
             background: (!self.transparent).then_some(Color::WHITE),
             world_file: self.world_file,
-            extent: self.extent,
+            extent,
         })
     }
 }
@@ -786,6 +789,38 @@ fn parse_color(s: &str) -> Result<Color, String> {
     Color::from_hex(&hex).map_err(|e| e.to_string())
 }
 
+/// What `carto export --extent` exports.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ExportExtent {
+    /// Every layer: [`Session::data_extent`].
+    All,
+    Bbox(Bbox),
+}
+
+impl ExportExtent {
+    /// The extent in map CRS units.
+    fn resolve(self, s: &Session) -> Result<Bbox> {
+        match self {
+            ExportExtent::Bbox(b) => Ok(b),
+            ExportExtent::All => s
+                .data_extent()
+                .context("computing the extent of all layers")?
+                .context("--extent all: the package has no layer data to frame"),
+        }
+    }
+}
+
+/// `all`, or `minx,miny,maxx,maxy` as [`parse_extent`] reads it.
+fn parse_export_extent(s: &str) -> Result<ExportExtent, String> {
+    if s.trim().eq_ignore_ascii_case("all") {
+        Ok(ExportExtent::All)
+    } else {
+        parse_extent(s)
+            .map(ExportExtent::Bbox)
+            .map_err(|e| format!("{e} (or `all`)"))
+    }
+}
+
 /// `minx,miny,maxx,maxy`: four finite numbers, each maximum above its minimum.
 fn parse_extent(s: &str) -> Result<Bbox, String> {
     let numbers = s
@@ -1073,15 +1108,17 @@ fn main() -> Result<()> {
             format,
             width,
             height,
+            extent,
             svg,
             raster,
         } => {
             let format = export_format(format, &out)?;
             check_export_flags(format, &svg, &raster)?;
             let s = Session::open_package(&package).context("opening package")?;
+            let extent = extent.map(|e| e.resolve(&s)).transpose()?;
             match format {
                 ExportFormat::Png | ExportFormat::Tiff | ExportFormat::Jpeg => {
-                    let options = raster.options(format, width, height)?;
+                    let options = raster.options(format, width, height, extent)?;
                     let job = s.prepare_raster_export(&options).context("rendering")?;
                     for warning in s.last_render_warnings() {
                         eprintln!("warning: {warning}");
@@ -1100,7 +1137,7 @@ fn main() -> Result<()> {
                     }
                 }
                 ExportFormat::Svg => {
-                    let options = svg.options();
+                    let options = svg.options(extent);
                     let written = s
                         .export_svg(&out, width, height, &options)
                         .context("exporting SVG")?;
@@ -1219,7 +1256,7 @@ mod tests {
             panic!("not an export command");
         };
         assert_eq!((width, svg.precision), (0, Some(7)));
-        assert_eq!(svg.options().precision, 7);
+        assert_eq!(svg.options(None).precision, 7);
     }
 
     #[test]
@@ -1309,8 +1346,9 @@ mod tests {
             panic!("not an export command");
         };
         assert!(svg.given().is_empty());
-        let options = svg.options();
+        let options = svg.options(None);
         assert_eq!(options.precision, 2);
+        assert_eq!(options.extent, None);
         assert!(matches!(options.unit, SvgUnit::Px));
     }
 
@@ -1417,15 +1455,14 @@ mod tests {
             "300",
             "--transparent",
             "--world-file",
-            "--extent",
-            "-1,-2,3,4",
             "--progress",
         ])
         .unwrap();
         assert_eq!((w, h), (1600, 1000), "the defaults, unused");
         assert_eq!(raster.page, Some((594.0, 841.0)));
         assert_eq!(raster.dpi, Some(300.0));
-        let options = raster.options(ExportFormat::Png, w, h).unwrap();
+        let extent = Some(Bbox::new(-1.0, -2.0, 3.0, 4.0));
+        let options = raster.options(ExportFormat::Png, w, h, extent).unwrap();
         assert_eq!(
             options.size,
             ExportSize::Page {
@@ -1436,11 +1473,12 @@ mod tests {
         );
         assert_eq!(options.background, None);
         assert!(options.world_file);
-        assert_eq!(options.extent, Some(Bbox::new(-1.0, -2.0, 3.0, 4.0)));
-        assert_eq!(raster.given().len(), 6);
+        assert_eq!(options.extent, extent);
+        assert_eq!(raster.given().len(), 5);
 
         let (w, h, raster) = export_args(&["--width", "800", "--height", "600"]).unwrap();
-        let options = raster.options(ExportFormat::Tiff, w, h).unwrap();
+        let options = raster.options(ExportFormat::Tiff, w, h, None).unwrap();
+        assert_eq!(options.extent, None);
         assert_eq!(
             options.size,
             ExportSize::Pixels {
@@ -1460,11 +1498,14 @@ mod tests {
 
         let (w, h, raster) = export_args(&["--compress", "deflate"]).unwrap();
         assert!(
-            raster.options(ExportFormat::Png, w, h).is_err(),
+            raster.options(ExportFormat::Png, w, h, None).is_err(),
             "TIFF only"
         );
         assert_eq!(
-            raster.options(ExportFormat::Tiff, w, h).unwrap().format,
+            raster
+                .options(ExportFormat::Tiff, w, h, None)
+                .unwrap()
+                .format,
             RasterFormat::Tiff {
                 compression: TiffCompression::Deflate
             }
@@ -1484,36 +1525,82 @@ mod tests {
     #[test]
     fn bits_quality_and_tfw_parse() {
         let (w, h, raster) = export_args(&["--bits", "16", "--compress", "deflate"]).unwrap();
-        let options = raster.options(ExportFormat::Tiff, w, h).unwrap();
+        let options = raster.options(ExportFormat::Tiff, w, h, None).unwrap();
         assert_eq!(options.bits, 16);
         for format in [ExportFormat::Png, ExportFormat::Jpeg] {
-            let err = raster.options(format, w, h).unwrap_err().to_string();
+            let err = raster.options(format, w, h, None).unwrap_err().to_string();
             assert!(err.contains("TIFF only"), "{err}");
         }
         let (w, h, raster) = export_args(&["--bits", "8"]).unwrap();
-        assert_eq!(raster.options(ExportFormat::Png, w, h).unwrap().bits, 8);
+        assert_eq!(
+            raster.options(ExportFormat::Png, w, h, None).unwrap().bits,
+            8
+        );
         for bad in ["12", "0", "sixteen"] {
             assert!(export_args(&["--bits", bad]).is_err(), "{bad}");
         }
 
         let (w, h, raster) = export_args(&["--quality", "60"]).unwrap();
-        let options = raster.options(ExportFormat::Jpeg, w, h).unwrap();
+        let options = raster.options(ExportFormat::Jpeg, w, h, None).unwrap();
         assert_eq!(options.format, RasterFormat::Jpeg { quality: 60 });
         assert_eq!(options.bits, 8);
-        let err = raster.options(ExportFormat::Png, w, h).unwrap_err();
+        let err = raster.options(ExportFormat::Png, w, h, None).unwrap_err();
         assert!(err.to_string().contains("JPEG only"), "{err}");
         for bad in ["0", "101"] {
             assert!(export_args(&["--quality", bad]).is_err(), "{bad}");
         }
         let (w, h, raster) = export_args(&[]).unwrap();
         assert_eq!(
-            raster.options(ExportFormat::Jpeg, w, h).unwrap().format,
+            raster
+                .options(ExportFormat::Jpeg, w, h, None)
+                .unwrap()
+                .format,
             RasterFormat::Jpeg { quality: 85 }
         );
 
         let (_, _, raster) = export_args(&["--tfw"]).unwrap();
         assert!(raster.world_file);
         assert_eq!(raster.given(), ["--world-file"]);
+    }
+
+    /// `--extent` applies to every export format (#165): `all`, or four
+    /// numbers as `carto render --extent` takes them.
+    #[test]
+    fn export_extent_parses_all_or_four_numbers() {
+        let extent = |out: &str, args: &[&str]| {
+            let cli =
+                Cli::try_parse_from([&["carto", "export", "m.bcarto", "-o", out], args].concat())?;
+            let Command::Export {
+                extent,
+                svg,
+                raster,
+                ..
+            } = cli.command
+            else {
+                panic!("not an export command");
+            };
+            assert!(svg.given().is_empty() && raster.given().is_empty());
+            Ok::<_, clap::Error>(extent)
+        };
+        for out in ["m.svg", "m.png", "m.tif"] {
+            assert_eq!(extent(out, &[]).unwrap(), None);
+            assert_eq!(
+                extent(out, &["--extent", "all"]).unwrap(),
+                Some(ExportExtent::All)
+            );
+            assert_eq!(
+                extent(out, &["--extent", "-1,-2,3,4"]).unwrap(),
+                Some(ExportExtent::Bbox(Bbox::new(-1.0, -2.0, 3.0, 4.0)))
+            );
+            assert!(extent(out, &["--extent", "most"]).is_err());
+        }
+        assert_eq!(parse_export_extent(" ALL "), Ok(ExportExtent::All));
+        let err = parse_export_extent("1,2,3").unwrap_err();
+        assert!(
+            err.contains("four numbers") && err.contains("`all`"),
+            "{err}"
+        );
+        assert!(parse_export_extent("3,0,1,1").is_err());
     }
 
     #[test]

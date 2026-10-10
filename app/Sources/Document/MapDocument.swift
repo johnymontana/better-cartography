@@ -213,7 +213,8 @@ final class MapDocument: NSDocument {
     /// Both start at `<svg`, without the file's XML declaration.
     @IBAction func copyAsSVG(_ sender: Any?) {
         let size = state.canvasSize
-        let options = SvgOptions(precision: 2, unit: .px, illustrator: false, linkPrefix: nil, outlineText: false)
+        let options = SvgOptions(
+            precision: 2, unit: .px, illustrator: false, linkPrefix: nil, outlineText: false, extent: nil)
         do {
             let document = try engine.renderSvg(
                 width: UInt32(max(1, size.width.rounded())),

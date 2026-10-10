@@ -198,7 +198,7 @@ impl From<SvgUnit> for carto_session::SvgUnit {
 }
 
 /// Options of `Engine.render_svg`.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct SvgOptions {
     /// Decimal places of coordinates, `0..=6` (the CLI's default is 2);
     /// `Engine.render_svg` fails for more, as for a zero width or height.
@@ -215,6 +215,9 @@ pub struct SvgOptions {
     /// Write text as glyph outlines instead of `<text>`, for a file that
     /// must look the same where the fonts are not installed.
     pub outline_text: bool,
+    /// The extent to export (grown to the page's aspect, never cropped);
+    /// `None` is the view. The view and the undo history are not changed.
+    pub extent: Option<ViewExtent>,
 }
 
 impl From<SvgOptions> for carto_session::SvgOptions {
@@ -264,7 +267,7 @@ impl From<carto_session::SvgDocument> for SvgDocument {
 }
 
 /// Options of `Engine.export_svg`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, uniffi::Record)]
 pub struct SvgExportOptions {
     /// Decimal places of coordinates, `0..=6` (the CLI's default is 2);
     /// `Engine.export_svg` fails for more, as for a zero width or height,
@@ -280,6 +283,9 @@ pub struct SvgExportOptions {
     /// Write text as glyph outlines instead of `<text>`, for a file that
     /// must look the same where the fonts are not installed.
     pub outline_text: bool,
+    /// The extent to export (grown to the page's aspect, never cropped);
+    /// `None` is the view. The view and the undo history are not changed.
+    pub extent: Option<ViewExtent>,
 }
 
 impl From<SvgExportOptions> for carto_session::SvgExportOptions {
@@ -290,6 +296,7 @@ impl From<SvgExportOptions> for carto_session::SvgExportOptions {
             illustrator: o.illustrator,
             link_images: o.link_images,
             outline_text: o.outline_text,
+            extent: o.extent.map(Into::into),
         }
     }
 }
@@ -713,6 +720,13 @@ impl Engine {
         self.with(|s| s.zoom_to_all())
     }
 
+    /// The extent that shows every layer, in map CRS units and padded 5 %:
+    /// the view `zoom_to_all` sets, and an export's "All layers" extent.
+    /// `None` when there is no data.
+    pub fn data_extent(&self) -> Result<Option<ViewExtent>, EngineError> {
+        self.with(|s| s.data_extent().map(|e| e.map(Into::into)))
+    }
+
     pub fn export_database(&self, path: String) -> Result<bool, EngineError> {
         self.with(|s| s.export_database(Path::new(&path)))
     }
@@ -754,26 +768,30 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    /// The current view as structured SVG on a `width`×`height` page of
-    /// scene units (points): one `<g>` per layer, a `data-id` per feature,
-    /// real `<text>`. For Copy as SVG; `export_svg` writes a file. The
-    /// scene is built under the engine's lock and written without it.
+    /// The current view (or `options.extent`) as structured SVG on a
+    /// `width`×`height` page of scene units (points): one `<g>` per layer, a
+    /// `data-id` per feature, real `<text>`. For Copy as SVG; `export_svg`
+    /// writes a file. The scene is built under the engine's lock and
+    /// written without it.
     pub fn render_svg(
         &self,
         width: u32,
         height: u32,
         options: SvgOptions,
     ) -> Result<SvgDocument, EngineError> {
+        let extent = options.extent.map(Into::into);
         let options: carto_session::SvgOptions = options.into();
         let scene = carto_session::SvgExportOptions {
             precision: options.precision,
+            extent,
             ..carto_session::SvgExportOptions::default()
         };
         let job = self.with(|s| s.prepare_svg_export(width, height, &scene))?;
         Ok(job.render(&options)?.into())
     }
 
-    /// Export the current view to an SVG file at `path`, and with
+    /// Export the current view (or `options.extent`) to an SVG file at
+    /// `path`, and with
     /// `link_images` its images next to it as `<stem>-image-<n>.png`.
     /// Returns the paths written. `prepare_svg_export` and
     /// `SvgExportJob.run` in one call: the lock is held only while the
@@ -1373,6 +1391,7 @@ mod tests {
             illustrator: false,
             link_prefix: Some("map-image-".into()),
             outline_text: false,
+            extent: None,
         };
         let doc = engine.render_svg(160, 100, options.clone()).unwrap();
         assert!(
@@ -1393,6 +1412,7 @@ mod tests {
             illustrator: true,
             link_images: true,
             outline_text: false,
+            extent: None,
         };
         let written = engine
             .export_svg(path.to_string_lossy().into_owned(), 160, 100, export)
@@ -1405,6 +1425,61 @@ mod tests {
             "{svg}"
         );
         assert!(engine.last_render_warnings().is_empty());
+
+        // Another extent (#165): "All layers" from a view zoomed in, with
+        // the view and the undo history left as they were.
+        let all = engine.data_extent().unwrap().expect("the square has data");
+        let zoomed_in = ViewExtent {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 100_000.0,
+            max_y: 100_000.0,
+        };
+        engine.set_view_extent(zoomed_in).unwrap();
+        let undo_steps = |engine: &Engine| {
+            let mut n = 0;
+            while engine.can_undo() {
+                engine.undo().unwrap();
+                n += 1;
+            }
+            for _ in 0..n {
+                engine.redo().unwrap();
+            }
+            n
+        };
+        let steps = undo_steps(&engine);
+        let view = engine.render_svg(160, 100, options.clone()).unwrap().svg;
+        let world = SvgOptions {
+            extent: Some(all),
+            ..options.clone()
+        };
+        let world = engine.render_svg(160, 100, world).unwrap().svg;
+        assert_ne!(world, view);
+        let world_file = dir.path().join("world.svg");
+        engine
+            .export_svg(
+                world_file.to_string_lossy().into_owned(),
+                160,
+                100,
+                SvgExportOptions {
+                    extent: Some(all),
+                    ..export
+                },
+            )
+            .unwrap();
+        assert!(
+            std::fs::read_to_string(&world_file)
+                .unwrap()
+                .contains("<path")
+        );
+        let after = engine.view_extent();
+        assert_eq!(
+            [after.min_x, after.min_y, after.max_x, after.max_y],
+            [0.0, 0.0, 100_000.0, 100_000.0]
+        );
+        assert_eq!(undo_steps(&engine), steps);
+        assert!(!engine.can_redo());
+        assert_eq!(Engine::new().data_extent().unwrap().map(|_| ()), None);
 
         // Text as `<text>`, or outlined: no `<text>`, the label a group of
         // glyph paths that carries its string.
@@ -1699,6 +1774,7 @@ mod tests {
             illustrator: false,
             link_images: false,
             outline_text: false,
+            extent: None,
         };
         let export = {
             let (engine, path) = (engine.clone(), path.to_string_lossy().into_owned());
