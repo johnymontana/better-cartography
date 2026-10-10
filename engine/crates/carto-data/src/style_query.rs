@@ -553,43 +553,6 @@ pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> R
     }
 }
 
-/// Stops per [colour ramp](COLOR_RAMPS).
-const RAMP_STOPS: usize = 9;
-
-/// Named colour ramps for `color_ramp(name, t)`, with evenly spaced stops.
-/// Viridis and magma are matplotlib's, sampled as R's `viridis(9)` and
-/// `magma(9)`; blues and greens are ColorBrewer's 9-class sequential schemes.
-pub const COLOR_RAMPS: &[(&str, [&str; RAMP_STOPS])] = &[
-    (
-        "viridis",
-        [
-            "#440154", "#472d7b", "#3b528b", "#2c728e", "#21908c", "#27ad81", "#5dc863", "#aadc32",
-            "#fde725",
-        ],
-    ),
-    (
-        "magma",
-        [
-            "#000004", "#1d1147", "#51127c", "#822681", "#b63679", "#e65164", "#fb8861", "#fec287",
-            "#fcfdbf",
-        ],
-    ),
-    (
-        "blues",
-        [
-            "#f7fbff", "#deebf7", "#c6dbef", "#9ecae1", "#6baed6", "#4292c6", "#2171b5", "#08519c",
-            "#08306b",
-        ],
-    ),
-    (
-        "greens",
-        [
-            "#f7fcf5", "#e5f5e0", "#c7e9c0", "#a1d99b", "#74c476", "#41ab5d", "#238b45", "#006d2c",
-            "#00441b",
-        ],
-    ),
-];
-
 /// The helper macros, one `CREATE` statement each. They are `TEMP` macros:
 /// they live in the connection, not in the project database, so they are
 /// never saved into a package and every connection gets the current
@@ -602,9 +565,11 @@ pub const COLOR_RAMPS: &[(&str, [&str; RAMP_STOPS])] = &[
 /// - `size_by_scale(base, scale, reference_scale)`: `base` at the reference
 ///   scale denominator, growing as the map zooms in (`base * reference_scale
 ///   / scale`), e.g. `size_by_scale(4, scale_denominator, 5e7)`.
-/// - `color_ramp(name, t)`: a hex colour from a [named ramp](COLOR_RAMPS) at
-///   `t` in 0..1 (clamped), interpolated per channel between neighbouring
-///   stops; `NULL` for an unknown name or a `NULL` `t`.
+/// - `color_ramp(name, t)`: a hex colour from a named ramp of the [style
+///   library](carto_core::library::ramps) (any number of evenly spaced
+///   stops, name matched ignoring case) at `t` in 0..1 (clamped),
+///   interpolated per channel between neighbouring stops; `NULL` for an
+///   unknown name or a `NULL` `t`.
 ///
 /// Numeric parameters are `DOUBLE`, so integer and decimal arguments convert
 /// implicitly while text needs an explicit cast. The parameters are typed
@@ -617,25 +582,23 @@ pub const COLOR_RAMPS: &[(&str, [&str; RAMP_STOPS])] = &[
 /// not clamp to an end.
 pub(crate) fn helper_macros_sql() -> Vec<String> {
     let mut ramps = String::from("CASE lower(name)");
-    for (name, stops) in COLOR_RAMPS {
-        let lists: Vec<String> = stops
+    for ramp in carto_core::library::ramps() {
+        let lists: Vec<String> = ramp
+            .stops
             .iter()
-            .map(|hex| {
-                let c = carto_core::Color::from_hex(hex).expect("ramp stops are valid colours");
-                format!("[{}, {}, {}]", c.r, c.g, c.b)
-            })
+            .map(|c| format!("[{}, {}, {}]", c.r, c.g, c.b))
             .collect();
         ramps.push_str(&format!(
             " WHEN {} THEN [{}]",
-            quote_literal(name),
+            quote_literal(&ramp.name.to_lowercase()),
             lists.join(", ")
         ));
     }
     ramps.push_str(" ELSE CAST(NULL AS INTEGER[][]) END");
-    let last_segment = RAMP_STOPS - 2;
-    let segments = RAMP_STOPS - 1;
-    // The 0-based segment of the ramp that `x` (0..segments) falls in.
-    let segment = format!("least(floor(x), {last_segment})");
+    // A ramp of n stops has n - 1 segments; `x` runs over 0..n - 1 and
+    // falls in the 0-based segment `least(floor(x), n - 2)`.
+    let segments = "(len(__carto_ramp(name)) - 1)";
+    let segment = "least(floor(x), len(__carto_ramp(name)) - 2)";
     let index = format!("CAST({segment} AS BIGINT)");
     vec![
         "CREATE OR REPLACE TEMP MACRO __carto_clamp01(x DOUBLE) AS \
@@ -1101,11 +1064,114 @@ mod tests {
 
     #[test]
     fn ramps_have_valid_stops() {
-        assert!(helper_macros_sql().join(";\n").contains(
+        let sql = helper_macros_sql().join(";\n");
+        assert!(sql.contains(
             "WHEN 'viridis' THEN [[68, 1, 84], [71, 45, 123], [59, 82, 139], [44, 114, 142], \
              [33, 144, 140], [39, 173, 129], [93, 200, 99], [170, 220, 50], [253, 231, 37]]"
         ));
-        let names: Vec<_> = COLOR_RAMPS.iter().map(|(n, _)| *n).collect();
-        assert_eq!(names, ["viridis", "magma", "blues", "greens"]);
+        // Every library ramp, by its lower-cased name.
+        for ramp in carto_core::library::ramps() {
+            let name = ramp.name.to_lowercase();
+            assert!(sql.contains(&format!("WHEN '{name}' THEN [[")), "{name}");
+        }
+    }
+
+    fn ramp_db() -> Option<crate::Database> {
+        crate::Database::open_in_memory()
+            .map_err(|e| eprintln!("skipping: spatial extension unavailable ({e})"))
+            .ok()
+    }
+
+    fn ramp_colors(db: &crate::Database, calls: &[(&str, &str)]) -> Vec<Option<String>> {
+        let columns: Vec<String> = calls
+            .iter()
+            .enumerate()
+            .map(|(i, (name, t))| format!("color_ramp('{name}', {t}) AS c{i}"))
+            .collect();
+        let row = db
+            .query_json(&format!("SELECT {}", columns.join(", ")))
+            .unwrap();
+        let row: serde_json::Value = serde_json::from_str(&row[0]).unwrap();
+        (0..calls.len())
+            .map(|i| row[format!("c{i}")].as_str().map(str::to_string))
+            .collect()
+    }
+
+    /// The four ramps `color_ramp` had before the style library, at points
+    /// between their stops, as the 9-stop macro computed them.
+    #[test]
+    fn the_original_ramps_interpolate_as_before() {
+        let Some(db) = ramp_db() else { return };
+        let expected = [
+            (
+                "viridis",
+                [
+                    "#2d718e", "#21908c", "#472c7a", "#bbde2f", "#440557", "#fce725",
+                ],
+            ),
+            (
+                "magma",
+                [
+                    "#802581", "#b63679", "#1d1146", "#fece92", "#020109", "#fcfdbf",
+                ],
+            ),
+            (
+                "blues",
+                [
+                    "#a0cbe2", "#6baed6", "#deebf7", "#084a92", "#f5fafe", "#08306b",
+                ],
+            ),
+            (
+                "greens",
+                [
+                    "#a3da9c", "#74c476", "#e5f5e0", "#006529", "#f6fbf3", "#00441b",
+                ],
+            ),
+        ];
+        let ts = ["0.37", "0.5", "0.123", "0.9", "0.01", "0.999"];
+        for (name, colors) in expected {
+            let calls: Vec<_> = ts.iter().map(|t| (name, *t)).collect();
+            let got = ramp_colors(&db, &calls);
+            let want: Vec<_> = colors.iter().map(|c| Some(c.to_string())).collect();
+            assert_eq!(got, want, "{name}");
+        }
+    }
+
+    /// Ramps of other lengths than 9: the 11 stops of a diverging scheme,
+    /// the 12 of a qualitative one, names in any case; `NULL` for an unknown
+    /// name.
+    #[test]
+    fn ramps_of_any_length_interpolate() {
+        let Some(db) = ramp_db() else { return };
+        let got = ramp_colors(
+            &db,
+            &[
+                ("RdBu", "0.5"),
+                ("rdbu", "0"),
+                ("RDBU", "1"),
+                // Halfway between the first two of 11 stops.
+                ("RdBu", "0.05"),
+                ("Set3", "1"),
+                ("Set3", "1 / 11"),
+                ("hypsometric-muted", "0"),
+                ("inferno", "1"),
+                ("no-such-ramp", "0.5"),
+                ("RdBu", "NULL"),
+            ],
+        );
+        let want = [
+            Some("#f7f7f7"),
+            Some("#67001f"),
+            Some("#053061"),
+            Some("#8d0c25"),
+            Some("#ffed6f"),
+            Some("#ffffb3"),
+            Some("#a9b89a"),
+            Some("#fcffa4"),
+            None,
+            None,
+        ];
+        let want: Vec<_> = want.iter().map(|c| c.map(str::to_string)).collect();
+        assert_eq!(got, want);
     }
 }

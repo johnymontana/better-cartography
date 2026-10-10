@@ -460,6 +460,25 @@ enum StyleAction {
     /// Check style SQL against a layer's table without running it: print
     /// `ok`, or DuckDB's objection on stderr and exit 1.
     Check(StyleCheck),
+    /// List the style library's presets: id, geometry, name, description.
+    Presets,
+    /// Give a layer the style of a preset and save the package.
+    Apply {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+        /// Preset id, as printed by `carto style presets`.
+        preset: String,
+    },
+    /// List the colour ramps `color_ramp(name, t)` takes: name, kind,
+    /// source and number of stops.
+    Ramps {
+        /// Print each ramp's stops as hex colours too.
+        #[arg(long)]
+        stops: bool,
+    },
+    /// List the swatch palette: group, name, colour.
+    Swatches,
 }
 
 /// `carto style check <package> <layer> (--filter|--color|--number|--text) SQL`.
@@ -767,6 +786,58 @@ fn main() -> Result<()> {
                 }
             }
         }
+        Command::Style {
+            action: StyleAction::Presets,
+        } => {
+            for p in Session::new("presets").list_style_presets() {
+                println!("{}\t{}\t{}\t{}", p.id, p.geometry, p.name, p.description);
+            }
+        }
+        Command::Style {
+            action:
+                StyleAction::Apply {
+                    package,
+                    layer,
+                    preset,
+                },
+        } => {
+            let mut s = Session::open_package(&package).context("opening package")?;
+            let changed = s
+                .apply_style_preset(&layer, &preset)
+                .context("applying style preset")?;
+            if changed {
+                s.save_package(&package).context("saving package")?;
+                println!("applied the {preset} preset to layer {layer}");
+            } else {
+                println!("the style of layer {layer} is unchanged");
+            }
+        }
+        Command::Style {
+            action: StyleAction::Ramps { stops },
+        } => {
+            for r in Session::new("ramps").color_ramps() {
+                let mut line = format!(
+                    "{}\t{}\t{}\t{}",
+                    r.name,
+                    r.kind.as_str(),
+                    r.source,
+                    r.stops.len()
+                );
+                if stops {
+                    let hex: Vec<String> = r.stops.iter().map(Color::to_hex).collect();
+                    line.push('\t');
+                    line.push_str(&hex.join(" "));
+                }
+                println!("{line}");
+            }
+        }
+        Command::Style {
+            action: StyleAction::Swatches,
+        } => {
+            for w in Session::new("swatches").swatches() {
+                println!("{}\t{}\t{}", w.group, w.name, w.color);
+            }
+        }
         Command::Layer(LayerArgs {
             action: Some(action),
             ..
@@ -829,6 +900,42 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    #[test]
+    fn style_library_commands_parse() {
+        let action = |args: &[&str]| match Cli::try_parse_from(args).unwrap().command {
+            Command::Style { action } => action,
+            _ => panic!("{args:?}"),
+        };
+        assert!(matches!(
+            action(&["carto", "style", "presets"]),
+            StyleAction::Presets
+        ));
+        assert!(matches!(
+            action(&["carto", "style", "swatches"]),
+            StyleAction::Swatches
+        ));
+        assert!(matches!(
+            action(&["carto", "style", "ramps"]),
+            StyleAction::Ramps { stops: false }
+        ));
+        assert!(matches!(
+            action(&["carto", "style", "ramps", "--stops"]),
+            StyleAction::Ramps { stops: true }
+        ));
+        match action(&["carto", "style", "apply", "map.bcarto", "L1", "water"]) {
+            StyleAction::Apply {
+                package,
+                layer,
+                preset,
+            } => {
+                assert_eq!(package, Path::new("map.bcarto"));
+                assert_eq!((layer.as_str(), preset.as_str()), ("L1", "water"));
+            }
+            _ => panic!("not style apply"),
+        }
+        assert!(Cli::try_parse_from(["carto", "style", "apply", "map.bcarto", "L1"]).is_err());
+    }
 
     #[test]
     fn extents_parse_from_four_numbers() {

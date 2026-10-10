@@ -8,6 +8,7 @@
 pub mod command;
 pub mod display_list;
 pub mod geo;
+pub mod library;
 pub mod package;
 pub mod project;
 pub mod style;

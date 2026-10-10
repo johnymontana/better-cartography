@@ -1,0 +1,23 @@
+{
+  "id": "line",
+  "name": "Line",
+  "description": "A dark grey 1 pt line: the default for lines.",
+  "geometry": "line",
+  "match": [],
+  "style": {
+    "rules": [
+      {
+        "name": "default",
+        "symbol": {
+          "layers": [
+            {
+              "type": "stroke",
+              "color": "#37474f",
+              "width": 1.0
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

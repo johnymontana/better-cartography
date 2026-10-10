@@ -142,7 +142,7 @@ jobs:
           echo "$out" | grep -q 'Conversion Error'
       # The acceptance case of #8 through the CLI: a data-driven fill evaluated by DuckDB.
       # Style SQL that DuckDB rejects still renders, with a warning on stderr, so fail on
-      # any warning.
+      # any warning but labels that found no room.
       - name: CLI smoke render, SQL style
         working-directory: engine
         run: |
@@ -156,7 +156,8 @@ jobs:
           EOF
           "$carto" render "$pkg" -o "$RUNNER_TEMP/ramp.png" --width 1600 --height 1000 2> "$RUNNER_TEMP/ramp.err"
           cat "$RUNNER_TEMP/ramp.err"
-          if grep -q '^warning:' "$RUNNER_TEMP/ramp.err"; then exit 1; fi
+          # The places are labelled on import (#27), and at world scale some find no room.
+          if grep '^warning:' "$RUNNER_TEMP/ramp.err" | grep -qv 'found no room'; then exit 1; fi
       - name: Upload demo.png
         uses: actions/upload-artifact@v4
         with:

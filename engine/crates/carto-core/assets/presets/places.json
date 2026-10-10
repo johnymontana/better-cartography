@@ -1,0 +1,61 @@
+{
+  "id": "places",
+  "name": "Places",
+  "description": "Small dark dots labelled with their names, larger places first.",
+  "geometry": "point",
+  "match": [
+    "place",
+    "places",
+    "populated",
+    "city",
+    "cities",
+    "town",
+    "towns",
+    "village",
+    "villages",
+    "settlement",
+    "settlements",
+    "capital",
+    "capitals"
+  ],
+  "style": {
+    "rules": [
+      {
+        "name": "default",
+        "symbol": {
+          "layers": [
+            {
+              "type": "marker",
+              "shape": "circle",
+              "size": 4.0,
+              "fill": "#37474f",
+              "stroke": {
+                "color": "#ffffff",
+                "width": 0.75
+              }
+            },
+            {
+              "type": "label",
+              "text": {
+                "sql": "NAME"
+              },
+              "size": 9.0,
+              "color": "#212121",
+              "halo": {
+                "color": "#ffffff",
+                "width": 1.25
+              },
+              "placement": {
+                "type": "point",
+                "offset": 2.0
+              },
+              "priority": {
+                "sql": "POP_MAX"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
