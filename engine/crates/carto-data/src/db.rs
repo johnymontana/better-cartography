@@ -368,9 +368,9 @@ impl Database {
     /// they are sorted here: otherwise overlapping features would stack
     /// differently in a view with a window than in one without.
     pub fn query_styled(&self, query: &CompiledQuery) -> Result<Vec<StyledRow>, DataError> {
-        one_select(self.parser()?, &query.sql)?;
+        one_select(self.parser()?, &query.sql, query.params.len())?;
         let mut rows: Vec<StyledRow> = self.run(|conn| {
-            let mut stmt = conn.prepare(&query.sql)?;
+            let mut stmt = prepare_style(conn, query)?;
             let params = duckdb::params_from_iter(&query.params);
             let rows = stmt.query_map(params, |r| {
                 let mut values = Vec::with_capacity(query.slots.len());
@@ -469,8 +469,8 @@ impl Database {
         property: Option<(Property, &str)>,
     ) -> Result<(), DataError> {
         let query = compile(&probe_rule(filter, property), source, params);
-        one_select(self.parser()?, &query.sql)?;
-        self.run(|conn| conn.prepare(&query.sql).map(drop))
+        one_select(self.parser()?, &query.sql, query.params.len())?;
+        self.run(|conn| prepare_style(conn, &query).map(drop))
     }
 
     /// This connection's own connection to the parse-only database (the
@@ -602,17 +602,39 @@ fn parser_connection() -> Result<Connection, DataError> {
 /// error class let through ([`verdict`]): any other on a single statement,
 /// a `not implemented` other than the type check's or a class a later
 /// DuckDB's serializer reports, is refused in DuckDB's words.
-fn one_select(parser: &Connection, sql: &str) -> Result<(), DataError> {
+///
+/// The compiled query binds its render parameters through `params`
+/// placeholders of its own (`?`, [`CompiledQuery::params`]), and style SQL
+/// may add none (#187): a `?`, `$1` or `$name` of its own would bind a
+/// render value, shift the others, or be left without a value. DuckDB
+/// cannot type a parameter it has no value for, so preparing the query
+/// alone ([`Database::check_style_sql`]) would postpone binding it and pass
+/// what the render then rejects. A statement that holds any other number of
+/// parameters than `params` is therefore [`NO_PARAMETERS`]. They are
+/// counted in DuckDB's own parse: each placeholder is a node of class
+/// `PARAMETER` in the serialized statement, one per occurrence (`$1` twice
+/// is two), while a `'?'` in a string literal is a constant. The nodes are
+/// counted as the text `"class":"PARAMETER"` in the JSON, which no string
+/// value there can hold, as JSON escapes every quote inside one; reading the
+/// JSON as a tree (`json_tree`) answers the same at about seven times the
+/// cost of the whole check. A `$name` beside the compiled query's `?`s does
+/// not parse at all, and is [`NO_PARAMETERS`] too.
+fn one_select(parser: &Connection, sql: &str, params: usize) -> Result<(), DataError> {
     // `statements` lists what was parsed, and is missing when the parse
     // failed or found a statement other than a `SELECT`. The common case
     // reads nothing else, as each look into the JSON parses it again.
-    let statements: Option<i64> = parser
+    let (statements, parameters): (Option<i64>, Option<i64>) = parser
         .prepare_cached(
-            "SELECT json_array_length(json_serialize_sql(CAST(? AS VARCHAR)), '$.statements')",
+            "SELECT json_array_length(j, '$.statements'), \
+             (length(j) - length(replace(j, '\"class\":\"PARAMETER\"', ''))) // 19 \
+             FROM (SELECT json_serialize_sql(CAST(? AS VARCHAR)) AS j)",
         )?
-        .query_row([sql], |r| r.get(0))?;
+        .query_row([sql], |r| Ok((r.get(0)?, r.get(1)?)))?;
     if statements == Some(1) {
-        return Ok(());
+        return match parameters.and_then(|n| usize::try_from(n).ok()) {
+            Some(n) if n == params => Ok(()),
+            _ => Err(refusal(NO_PARAMETERS)),
+        };
     }
     let (kind, message): (Option<String>, Option<String>) = parser.query_row(
         "SELECT json_extract_string(j, '$.error_type'), json_extract_string(j, '$.error_message') \
@@ -627,6 +649,11 @@ fn one_select(parser: &Connection, sql: &str) -> Result<(), DataError> {
         // Where the statements end is unknown when the syntax is wrong.
         (None, Some("parser")) => {
             return Err(refusal(format!("Parser Error: {}", first_line(&message))));
+        }
+        // DuckDB's statement counter fails the same way, so this is
+        // answered before it is asked.
+        (None, Some("not implemented")) if message.starts_with(MIXED_PARAMETERS) => {
+            return Err(refusal(NO_PARAMETERS));
         }
         (None, _) => count_statements(sql)?,
     };
@@ -676,12 +703,42 @@ const NOT_A_SELECT: &str = "style SQL must stay one SELECT statement: the query 
 /// How [`one_select`] refuses SQL that holds no statement (only comments).
 const NO_STATEMENT: &str = "style SQL must stay one SELECT statement: the query holds none";
 
+/// How [`one_select`] and [`prepare_style`] refuse style SQL that holds a
+/// query parameter of its own (#187).
+const NO_PARAMETERS: &str = "style SQL can't use query parameters (?, $1, $name)";
+
+/// How DuckDB's parser refuses a `$name` beside a `?`, which every compiled
+/// query holds.
+const MIXED_PARAMETERS: &str = "Mixing named and positional parameters";
+
 /// A refusal by [`one_select`] with `message`, as DuckDB reports errors.
 fn refusal(message: impl Into<String>) -> DataError {
-    DataError::Db(duckdb::Error::DuckDBFailure(
+    DataError::Db(failure(message))
+}
+
+/// A DuckDB error with `message`, as DuckDB reports errors.
+fn failure(message: impl Into<String>) -> duckdb::Error {
+    duckdb::Error::DuckDBFailure(
         duckdb::ffi::Error::new(duckdb::ffi::DuckDBError),
         Some(message.into()),
-    ))
+    )
+}
+
+/// Prepare `query`, which [`one_select`] has passed, on `conn`: for
+/// [`Database::query_styled`] and [`Database::check_style_sql`] alike, so
+/// that they agree. A `SELECT` the serializer cannot write (a `PIVOT` with
+/// an expression in its `IN` list) passes `one_select` without its
+/// parameters counted, so the prepared statement's count is compared too: a
+/// `?` of the style's own there is [`NO_PARAMETERS`] before anything runs.
+fn prepare_style<'c>(
+    conn: &'c Connection,
+    query: &CompiledQuery,
+) -> duckdb::Result<duckdb::Statement<'c>> {
+    let stmt = conn.prepare(&query.sql)?;
+    if stmt.parameter_count() != query.params.len() {
+        return Err(failure(NO_PARAMETERS));
+    }
+    Ok(stmt)
 }
 
 /// The first line of a DuckDB error message, without the `LINE 1:` excerpt
@@ -1700,6 +1757,21 @@ mod tests {
             unknown.starts_with("Catalog Error: Scalar Function with name nope does not exist"),
             "{unknown}"
         );
+        // A query parameter of the style's own, which preparing alone could
+        // not bind, is refused as the render refuses it (#187), but a `?`
+        // in a string literal is text.
+        for filter in ["pop > ?", "pop > $1", "pop > $1 AND pop < $1", "pop > $p"] {
+            assert_eq!(refused(Some(filter), None), NO_PARAMETERS, "{filter}");
+        }
+        assert_eq!(
+            refused(None, Some((Property::LabelText, "name || ?"))),
+            NO_PARAMETERS
+        );
+        assert_eq!(check(Some("name <> '?' AND name <> '$1'"), None), Ok(()));
+        assert_eq!(
+            check(None, Some((Property::LabelText, "name || ' ?'"))),
+            Ok(())
+        );
 
         // Whatever the map CRS: preparing binds the whole query only when
         // DuckDB can type every render parameter without its value, and
@@ -1782,6 +1854,64 @@ mod tests {
             );
             assert_eq!(db.row_count("squares").unwrap(), 2);
         }
+    }
+
+    /// A render refuses style SQL with a query parameter of its own, as the
+    /// check does (#187), and runs nothing; a `'?'` in a string literal
+    /// draws.
+    #[test]
+    fn style_sql_query_parameters_are_refused_by_the_render() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        let render = |rule: &Rule| {
+            let q = compile(rule, &SQUARES, &params("EPSG:3857"));
+            let (result, statements) = db.statements_run_by(|| db.query_styled(&q)).unwrap();
+            (result, statements)
+        };
+        for rule in [
+            fill_rule(Color::WHITE.into(), 1.0.into(), Some("pop > ?")),
+            fill_rule(Color::WHITE.into(), 1.0.into(), Some("pop > $1")),
+            fill_rule(Color::WHITE.into(), 1.0.into(), Some("pop > $p")),
+            fill_rule(sql("step(pop, '#000000', ?, '#ffffff')"), 1.0.into(), None),
+        ] {
+            let (result, statements) = render(&rule);
+            match result {
+                Err(DataError::Db(e)) => assert_eq!(e.to_string(), NO_PARAMETERS),
+                other => panic!("{rule:?}: {other:?}"),
+            }
+            assert!(statements.is_empty(), "{statements:?}");
+        }
+        let rule = fill_rule(
+            sql("CASE WHEN name <> '?' THEN '#ff0000' END"),
+            1.0.into(),
+            Some("name <> '$1'"),
+        );
+        let (rows, _) = render(&rule);
+        assert_eq!(rows.unwrap().len(), 2);
+    }
+
+    /// A `SELECT` the serializer cannot write passes [`one_select`] with its
+    /// parameters uncounted, so the prepared statement's count catches a
+    /// `?` of the style's own there, for the check and the render alike.
+    #[test]
+    fn unserializable_style_sql_with_a_parameter_is_refused() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        let pivot = "(SELECT CASE WHEN \"2\" = ? THEN '#ff0000' END \
+                     FROM (SELECT 1 AS x, 2 AS y) PIVOT (sum(x) FOR y IN (CAST(1 + 1 AS INTEGER))))";
+        let p = params("EPSG:3857");
+        let q = compile(&fill_rule(sql(pivot), 1.0.into(), None), &SQUARES, &p);
+        let refused = |r: Result<_, DataError>| match r {
+            Err(DataError::Db(e)) => e.to_string(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(refused(db.query_styled(&q).map(drop)), NO_PARAMETERS);
+        assert_eq!(
+            refused(db.check_style_sql(&SQUARES, &p, None, Some((Property::FillColor, pivot)))),
+            NO_PARAMETERS
+        );
     }
 
     /// Style SQL that would make the query more than one statement is
@@ -1943,6 +2073,20 @@ mod tests {
                 Some("Parser Error: SELECT INTO not supported!"),
             ),
             ("-- nothing", None, Some(NO_STATEMENT)),
+            // Query parameters, where the caller binds none (#187); a `$name`
+            // beside a `?` does not even parse into a statement.
+            ("SELECT ? FROM t", None, Some(NO_PARAMETERS)),
+            ("SELECT x FROM t WHERE x > $1", None, Some(NO_PARAMETERS)),
+            (
+                "SELECT x FROM t WHERE x > $a AND y > ?",
+                not_implemented,
+                Some(NO_PARAMETERS),
+            ),
+            (
+                "SELECT '?', '$1', '\"class\":\"PARAMETER\"' FROM t",
+                None,
+                None,
+            ),
             // `SELECT`s, in DuckDB's own syntax too.
             ("FROM t SELECT x", None, None),
             ("SELECT * FROM t PIVOT (sum(x) FOR y IN (1, 2))", None, None),
@@ -1984,7 +2128,7 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(kind.as_deref(), error_type, "{sql}");
-            match (one_select(&parser, sql), refusal) {
+            match (one_select(&parser, sql, 0), refusal) {
                 (Ok(()), None) => {
                     let mut stmt = tables.prepare(sql).unwrap();
                     assert!(stmt.query([]).unwrap().next().unwrap().is_some(), "{sql}");

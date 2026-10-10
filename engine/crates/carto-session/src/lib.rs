@@ -13,21 +13,25 @@ use carto_core::command::{
     SetView, UngroupLayers,
 };
 use carto_core::display_list::{BlendMode, DisplayList};
+use carto_core::library;
 use carto_core::package::{self, Manifest, PackageError};
 use carto_core::{Crs, Layer, LayerId, LayerKind, Project, VectorSource, VectorStyle, View};
-use carto_data::{DataError, Database, sanitize_table_name};
+use carto_data::{DataError, Database, GeoTiffWriter, sanitize_table_name};
 use carto_render::metal::with_shared_renderer;
 use carto_render::{
-    Frame, RenderError, SceneCache, ViewTransform, Viewport, build_scene, render_png, write_svg,
+    DEFAULT_TILE, Frame, PngWriter, RenderError, SceneCache, Strip, ViewTransform, Viewport,
+    build_scene, has_alpha, map_scale_denominator, render_tiled, write_svg,
 };
 use serde::{Deserialize, Serialize};
 
 pub use carto_core::Bbox;
+pub use carto_core::library::{ColorRamp, RampKind, Swatch};
 /// The style model, for callers that convert it (the UniFFI layer's typed
 /// style records).
 pub use carto_core::style;
 pub use carto_core::{Color, SimpleStyle};
 pub use carto_data::ColumnInfo;
+pub use carto_data::TiffCompression;
 pub use carto_render::metal::MetalTarget;
 pub use carto_render::svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit};
 pub use carto_render::{FrameKind, SceneObserver};
@@ -64,6 +68,20 @@ pub enum SessionError {
         path: PathBuf,
         error: std::io::Error,
     },
+    /// A raster export stopped by its progress callback; it left no file.
+    #[error("the export was cancelled")]
+    Cancelled,
+}
+
+/// A style preset of the library, as [`Session::list_style_presets`]
+/// lists it: what a picker shows and `apply_style_preset` takes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StylePresetSummary {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// `polygon`, `line` or `point`: the geometry it is made for.
+    pub geometry: String,
 }
 
 /// One row of the layer tree, as [`Session::list_layers`] lists it: depth
@@ -140,6 +158,16 @@ pub fn style_sql_helpers() -> Vec<String> {
         .iter()
         .map(|n| n.to_string())
         .collect()
+}
+
+/// A layer that draws nothing at the current view because of a scale range,
+/// as [`Session::layers_hidden_by_scale`] lists it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScaleHiddenLayer {
+    pub id: String,
+    /// The layer whose scale range hides it: the layer itself when it is out
+    /// of its own range, otherwise the nearest group containing it that is.
+    pub hidden_by: String,
 }
 
 /// The blend mode names [`Session::set_layer_blend`] takes, in picker order.
@@ -235,6 +263,369 @@ fn write_svg_files(path: &Path, doc: &SvgDocument) -> Result<SvgExport, SessionE
         svg: path.to_path_buf(),
         images,
     })
+}
+
+/// The file format of a raster export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RasterFormat {
+    Png,
+    /// A GeoTIFF: the geotransform and the map CRS are always written.
+    Tiff {
+        compression: TiffCompression,
+    },
+}
+
+/// The size of a raster export. A page is laid out in points (1/72 in), the
+/// unit of every style length; the image has `dpi / 72` pixels per point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ExportSize {
+    /// An image of `width × height` pixels, a page of
+    /// `pixels × 72 / dpi` points. At 72 dpi one pixel is one point, as on
+    /// the screen at 1×.
+    Pixels { width: u32, height: u32, dpi: f64 },
+    /// A page in millimetres (`594 × 841` is A1), and
+    /// `round(mm / 25.4 × dpi)` pixels.
+    Page {
+        width_mm: f64,
+        height_mm: f64,
+        dpi: f64,
+    },
+}
+
+impl ExportSize {
+    fn dpi(&self) -> f64 {
+        match *self {
+            ExportSize::Pixels { dpi, .. } | ExportSize::Page { dpi, .. } => dpi,
+        }
+    }
+
+    /// The image size in pixels, or an error naming what is wrong.
+    fn pixels(&self) -> Result<(u32, u32), SessionError> {
+        let dpi = self.dpi();
+        if !(dpi.is_finite() && dpi > 0.0) {
+            return Err(SessionError::Other(format!(
+                "the resolution must be a positive number of dots per inch, got {dpi}"
+            )));
+        }
+        let (w, h) = match *self {
+            ExportSize::Pixels { width, height, .. } => (width, height),
+            ExportSize::Page {
+                width_mm,
+                height_mm,
+                ..
+            } => {
+                let px = |mm: f64| -> Result<u32, SessionError> {
+                    let px = (mm / 25.4 * dpi).round();
+                    if !(mm.is_finite() && mm > 0.0 && px >= 1.0 && px <= f64::from(u32::MAX)) {
+                        return Err(SessionError::Other(format!(
+                            "a page of {width_mm} × {height_mm} mm at {dpi} dpi is no image"
+                        )));
+                    }
+                    Ok(px as u32)
+                };
+                (px(width_mm)?, px(height_mm)?)
+            }
+        };
+        if w == 0 || h == 0 {
+            return Err(RenderError::Surface(w, h).into());
+        }
+        Ok((w, h))
+    }
+}
+
+/// How [`Session::prepare_raster_export`] renders a PNG or GeoTIFF.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RasterExportOptions {
+    pub format: RasterFormat,
+    pub size: ExportSize,
+    /// The paper colour; `None` is transparent (an alpha channel).
+    pub background: Option<Color>,
+    /// Also write an ESRI world file (`<stem>.pgw` next to a PNG, `.tfw`
+    /// next to a TIFF) and the CRS as `<stem>.prj`.
+    pub world_file: bool,
+    /// The map extent to export, grown to the image's aspect ratio; `None`
+    /// is the view. The project's view is not changed.
+    pub extent: Option<Bbox>,
+}
+
+impl Default for RasterExportOptions {
+    fn default() -> Self {
+        RasterExportOptions {
+            format: RasterFormat::Png,
+            size: ExportSize::Pixels {
+                width: 1600,
+                height: 1000,
+                dpi: 72.0,
+            },
+            background: Some(Color::WHITE),
+            world_file: false,
+            extent: None,
+        }
+    }
+}
+
+/// How far a [`RasterExportJob`] is: strips of rows written of all strips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExportProgress {
+    pub done_rows: u32,
+    pub total_rows: u32,
+}
+
+/// What a [`RasterExportJob`] wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RasterExport {
+    /// The image, then the world file and `.prj` when asked for.
+    pub files: Vec<PathBuf>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A raster export ready to run: the display list built for the page and
+/// everything needed to draw and georeference it, and nothing of the
+/// session, so it runs on any thread while the session (and the app's
+/// engine lock) is free; see [`Session::prepare_raster_export`].
+#[derive(Debug, Clone)]
+pub struct RasterExportJob {
+    dl: DisplayList,
+    options: RasterExportOptions,
+    width: u32,
+    height: u32,
+    pixels_per_point: f64,
+    /// The map extent the image covers exactly, edge to edge.
+    extent: Bbox,
+    /// The map CRS as WKT, for a GeoTIFF.
+    crs_wkt: Option<String>,
+    /// The map CRS as ESRI WKT, for a `.prj`.
+    prj: Option<String>,
+    tile: u32,
+}
+
+impl RasterExportJob {
+    /// The image size in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// The map extent the image covers, from the outer edge of its first
+    /// pixel to the outer edge of its last.
+    pub fn extent(&self) -> Bbox {
+        self.extent
+    }
+
+    /// Map units per pixel, the same across and down.
+    pub fn pixel_size(&self) -> f64 {
+        self.extent.width() / f64::from(self.width)
+    }
+
+    /// GDAL's geotransform of the image: `[min_x, px, 0, max_y, 0, -px]`.
+    pub fn geo_transform(&self) -> [f64; 6] {
+        let px = self.pixel_size();
+        [self.extent.min_x, px, 0.0, self.extent.max_y, 0.0, -px]
+    }
+
+    /// The number of strips [`run`](Self::run) writes, which its progress
+    /// counts.
+    pub fn strips(&self) -> u32 {
+        self.height.div_ceil(self.tile.min(self.height))
+    }
+
+    /// Render and write the image to `path`, strip by strip, replacing a
+    /// file there, then the world file and `.prj` when asked for. After
+    /// each strip `progress` hears how many are done; `false` from it
+    /// cancels: the partial image is deleted and the result is
+    /// [`SessionError::Cancelled`]. A failure deletes the partial image too.
+    pub fn run(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<RasterExport, SessionError> {
+        let written = self.write_image(path, progress);
+        if written.is_err() {
+            let _ = std::fs::remove_file(path);
+        }
+        written?;
+        let mut files = vec![path.to_path_buf()];
+        if self.options.world_file {
+            files.extend(self.write_world_file(path)?);
+        }
+        Ok(RasterExport {
+            files,
+            width: self.width,
+            height: self.height,
+        })
+    }
+
+    fn write_image(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<(), SessionError> {
+        let write_error = |error| SessionError::Write {
+            path: path.to_path_buf(),
+            error,
+        };
+        let total_rows = self.strips();
+        let mut done_rows = 0;
+        let mut step = || {
+            done_rows += 1;
+            progress(ExportProgress {
+                done_rows,
+                total_rows,
+            })
+        };
+        let alpha = has_alpha(self.options.background);
+        // The writers report their own errors through `failure`, so that
+        // `render_tiled` sees only a stop.
+        let mut failure = None;
+        let finished = match self.options.format {
+            RasterFormat::Png => {
+                let file = std::fs::File::create(path).map_err(write_error)?;
+                let out = std::io::BufWriter::new(file);
+                let mut png =
+                    PngWriter::new(out, self.width, self.height, alpha).map_err(write_error)?;
+                let finished = self.render(&mut |strip| match png.write_strip(strip) {
+                    Ok(()) => step(),
+                    Err(e) => {
+                        failure = Some(write_error(e));
+                        false
+                    }
+                })?;
+                if finished && failure.is_none() {
+                    png.finish().map_err(write_error)?;
+                }
+                finished
+            }
+            RasterFormat::Tiff { compression } => {
+                let wkt = self.crs_wkt.as_deref().unwrap_or_default();
+                let mut tiff = GeoTiffWriter::create(
+                    path,
+                    self.width,
+                    self.height,
+                    alpha,
+                    compression,
+                    self.geo_transform(),
+                    wkt,
+                )?;
+                let finished = self.render(&mut |strip| match tiff.write_strip(
+                    strip.y,
+                    strip.height,
+                    &strip.rgba,
+                ) {
+                    Ok(()) => step(),
+                    Err(e) => {
+                        failure = Some(e.into());
+                        false
+                    }
+                })?;
+                if finished && failure.is_none() {
+                    tiff.finish()?;
+                }
+                finished
+            }
+        };
+        match failure {
+            Some(e) => Err(e),
+            None if !finished => Err(SessionError::Cancelled),
+            None => Ok(()),
+        }
+    }
+
+    /// Draw the strips into `sink`; `Ok(false)` when it stopped them.
+    fn render(&self, sink: &mut dyn FnMut(&Strip) -> bool) -> Result<bool, SessionError> {
+        Ok(render_tiled(
+            &self.dl,
+            self.pixels_per_point,
+            (self.width, self.height),
+            self.options.background,
+            self.tile,
+            &mut |strip| Ok(sink(strip)),
+        )?)
+    }
+
+    /// The image as PNG bytes, as [`run`](Self::run) would write it.
+    fn png_bytes(&self) -> Result<Vec<u8>, SessionError> {
+        let mut png = PngWriter::new(
+            Vec::new(),
+            self.width,
+            self.height,
+            has_alpha(self.options.background),
+        )
+        .map_err(|_| RenderError::Encode)?;
+        let mut failed = false;
+        self.render(&mut |strip| {
+            failed = png.write_strip(strip).is_err();
+            !failed
+        })?;
+        if failed {
+            return Err(RenderError::Encode.into());
+        }
+        Ok(png.finish().map_err(|_| RenderError::Encode)?)
+    }
+
+    /// `<stem>.pgw`/`.tfw` and `<stem>.prj` next to `path`.
+    fn write_world_file(&self, path: &Path) -> Result<Vec<PathBuf>, SessionError> {
+        let extension = match self.options.format {
+            RasterFormat::Png => "pgw",
+            RasterFormat::Tiff { .. } => "tfw",
+        };
+        let world = path.with_extension(extension);
+        let prj = path.with_extension("prj");
+        let write = |file: &Path, text: String| {
+            std::fs::write(file, text).map_err(|error| SessionError::Write {
+                path: file.to_path_buf(),
+                error,
+            })
+        };
+        write(&world, world_file_text(&self.geo_transform()))?;
+        write(&prj, self.prj.clone().unwrap_or_default())?;
+        Ok(vec![world, prj])
+    }
+}
+
+/// The viewport, in points, of a `width`×`height`-pixel image of `extent`
+/// (already of the image's aspect) at `pixels_per_point`. A page whose size
+/// in points is not whole gets the next whole number of points, and the
+/// extent is grown to the right and down by the same fraction, so that the
+/// map scale is exactly the page's and `scene × pixels_per_point` puts
+/// every map coordinate on the image's own pixel grid; the extra fraction
+/// of a point falls outside the image. At 72 dpi this is
+/// `Viewport::fit(extent, width, height)`.
+fn page_viewport(extent: Bbox, width: u32, height: u32, pixels_per_point: f64) -> Viewport {
+    let page_w = f64::from(width) / pixels_per_point;
+    let page_h = f64::from(height) / pixels_per_point;
+    // Ignore what is rounding error in the division.
+    let whole = |v: f64| (v - 1e-6).ceil().max(1.0) as u32;
+    let (w, h) = (whole(page_w), whole(page_h));
+    if f64::from(w) == page_w && f64::from(h) == page_h {
+        return Viewport {
+            extent,
+            width_px: w,
+            height_px: h,
+        };
+    }
+    // Map units per point.
+    let unit = extent.width() / page_w;
+    Viewport {
+        extent: Bbox::new(
+            extent.min_x,
+            extent.max_y - f64::from(h) * unit,
+            extent.min_x + f64::from(w) * unit,
+            extent.max_y,
+        ),
+        width_px: w,
+        height_px: h,
+    }
+}
+
+/// An ESRI world file for GDAL's geotransform `gt`: x size, the two
+/// rotations, y size (negative), then the centre of the top-left pixel.
+fn world_file_text(gt: &[f64; 6]) -> String {
+    let centre_x = gt[0] + gt[1] / 2.0 + gt[2] / 2.0;
+    let centre_y = gt[3] + gt[4] / 2.0 + gt[5] / 2.0;
+    [gt[1], gt[4], gt[2], gt[5], centre_x, centre_y]
+        .iter()
+        .map(|v| format!("{v}\n"))
+        .collect()
 }
 
 pub struct Session {
@@ -686,16 +1077,16 @@ impl Session {
         let geometry_column = summary.geometry_column.clone().ok_or_else(|| {
             SessionError::Other(format!("{} has no geometry column", path.display()))
         })?;
-        let style = match summary
-            .geometry_type
-            .as_deref()
-            .map(|t| t.to_ascii_uppercase())
-        {
-            Some(t) if t.contains("POLYGON") => VectorStyle::default_polygon(),
-            Some(t) if t.contains("LINESTRING") => VectorStyle::default_line(),
-            Some(t) if t.contains("POINT") => VectorStyle::default_point(),
-            _ => VectorStyle::default_polygon(),
-        };
+        // The style library's preset for the layer's geometry and name
+        // (its display name and file name both count), fitted to its
+        // columns.
+        let columns = db.describe(&table)?;
+        let columns: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
+        let style = library::default_style_for(
+            &format!("{display_name} {stem}"),
+            summary.geometry_type.as_deref(),
+            &columns,
+        );
         let extent =
             db.extent_transformed(&table, &geometry_column, &crs.to_auth_string(), &target_crs)?;
 
@@ -749,6 +1140,59 @@ impl Session {
         Ok(())
     }
 
+    /// Remove several layers, from anywhere in the tree, as one undo step,
+    /// and return how many were removed: a layer inside a group that is
+    /// removed too goes with its group and is not counted, and a repeated id
+    /// counts once. Nothing is removed when any of them is missing or
+    /// locked (as [`remove_layer`](Self::remove_layer) refuses), and an
+    /// empty list removes nothing and records no step.
+    pub fn remove_layers(&mut self, ids: &[impl AsRef<str>]) -> Result<usize, SessionError> {
+        let ids = ids
+            .iter()
+            .map(|id| self.existing_layer(id.as_ref()))
+            .collect::<Result<Vec<_>, _>>()?;
+        for id in &ids {
+            self.check_unlocked_within(*id)?;
+        }
+        // Only the outermost of the listed layers: the others go with them.
+        let listed: std::collections::HashSet<LayerId> = ids.iter().copied().collect();
+        let mut seen = std::collections::HashSet::new();
+        let roots: Vec<LayerId> = ids
+            .into_iter()
+            .filter(|&id| {
+                let mut parent = self.project.locate(id).and_then(|(p, _)| p);
+                while let Some(p) = parent {
+                    if listed.contains(&p) {
+                        return false;
+                    }
+                    parent = self.project.locate(p).and_then(|(p, _)| p);
+                }
+                seen.insert(id)
+            })
+            .collect();
+        match roots.as_slice() {
+            [] => return Ok(0),
+            [id] => {
+                self.history
+                    .execute(&mut self.project, Box::new(RemoveLayer::new(*id)))?;
+            }
+            _ => {
+                self.history.begin(format!("Remove {} layers", roots.len()));
+                for id in &roots {
+                    if let Err(e) = self
+                        .history
+                        .execute(&mut self.project, Box::new(RemoveLayer::new(*id)))
+                    {
+                        self.history.abort(&mut self.project)?;
+                        return Err(e.into());
+                    }
+                }
+                self.history.end();
+            }
+        }
+        Ok(roots.len())
+    }
+
     pub fn set_view_extent(&mut self, extent: Bbox) -> Result<(), SessionError> {
         let view = View {
             extent,
@@ -761,6 +1205,48 @@ impl Session {
 
     pub fn view_extent(&self) -> Bbox {
         self.project.view.extent
+    }
+
+    /// The map scale denominator (the `N` of 1 : `N`) of the current view
+    /// drawn `width` × `height` points, as the renderer computes it for
+    /// scale ranges, rules and `scale_denominator` in style SQL.
+    pub fn view_scale_denominator(&self, width: u32, height: u32) -> f64 {
+        let vp = Viewport::fit(self.project.view.extent, width, height);
+        map_scale_denominator(&self.project, &vp)
+    }
+
+    /// The layers the current view, drawn `width` × `height` points, leaves
+    /// out because they, or a group they are in, are outside their scale
+    /// range; in [`list_layers`](Self::list_layers) order. Visibility is not
+    /// considered: a hidden layer out of range is listed too.
+    pub fn layers_hidden_by_scale(&self, width: u32, height: u32) -> Vec<ScaleHiddenLayer> {
+        fn walk(
+            layers: &[Layer],
+            scale: f64,
+            inherited: Option<LayerId>,
+            out: &mut Vec<ScaleHiddenLayer>,
+        ) {
+            for l in layers {
+                let cause = if l.shows_at_scale(scale) {
+                    inherited
+                } else {
+                    Some(l.id)
+                };
+                if let Some(cause) = cause {
+                    out.push(ScaleHiddenLayer {
+                        id: l.id.to_string(),
+                        hidden_by: cause.to_string(),
+                    });
+                }
+                if let Some(children) = l.children() {
+                    walk(children, scale, cause, out);
+                }
+            }
+        }
+        let scale = self.view_scale_denominator(width, height);
+        let mut out = Vec::new();
+        walk(&self.project.layers, scale, None, &mut out);
+        out
     }
 
     /// Set the view to the union of every table-backed vector layer's extent.
@@ -852,9 +1338,84 @@ impl Session {
     /// Render the current view to PNG at the given pixel size. Problems that
     /// do not stop the render, such as style SQL DuckDB rejects, are reported
     /// by [`last_render_warnings`](Self::last_render_warnings).
+    ///
+    /// This is a 72-dpi PNG export on white
+    /// ([`prepare_raster_export`](Self::prepare_raster_export)) kept in
+    /// memory: the bytes `export_raster` writes for the same size.
     pub fn render_png(&self, width: u32, height: u32) -> Result<Vec<u8>, SessionError> {
-        let dl = self.export_scene(width, height)?;
-        Ok(render_png(&dl, width, height, Some(Color::WHITE))?)
+        let options = RasterExportOptions {
+            size: ExportSize::Pixels {
+                width,
+                height,
+                dpi: 72.0,
+            },
+            ..RasterExportOptions::default()
+        };
+        self.prepare_raster_export(&options)?.png_bytes()
+    }
+
+    /// Build the display list of a PNG or GeoTIFF export and return the job
+    /// that renders and writes it ([`RasterExportJob::run`]), which needs
+    /// nothing more from the session: the caller can release the session
+    /// (the app's engine lock) while it runs. Records the scene's warnings
+    /// for [`last_render_warnings`](Self::last_render_warnings).
+    ///
+    /// The page is `options.size` in points; the display list is built
+    /// once for it, so style lengths come out `dpi / 72` pixels long, the
+    /// scale denominator is the paper scale and labels are placed once for
+    /// the whole page. The extent (`options.extent` or the view) is grown
+    /// to the image's aspect ratio and covers the image edge to edge; the
+    /// view and the history are not changed. Building the scene is not
+    /// cancellable; only the job's rendering is.
+    pub fn prepare_raster_export(
+        &self,
+        options: &RasterExportOptions,
+    ) -> Result<RasterExportJob, SessionError> {
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        let (width, height) = options.size.pixels()?;
+        let pixels_per_point = options.size.dpi() / 72.0;
+        let extent = options
+            .extent
+            .unwrap_or(self.project.view.extent)
+            .fit_aspect(f64::from(width) / f64::from(height));
+        let vp = page_viewport(extent, width, height, pixels_per_point);
+        let dl = build_scene(db, &self.project, &vp)?;
+        self.last_warnings.replace(dl.warnings.clone());
+        let georeferenced =
+            options.world_file || matches!(options.format, RasterFormat::Tiff { .. });
+        let crs = self.project.crs.to_auth_string();
+        let crs_wkt = if georeferenced {
+            Some(carto_data::crs_wkt(&crs)?)
+        } else {
+            None
+        };
+        let prj = if options.world_file {
+            Some(carto_data::crs_esri_wkt(&crs)?)
+        } else {
+            None
+        };
+        Ok(RasterExportJob {
+            dl,
+            options: *options,
+            width,
+            height,
+            pixels_per_point,
+            extent,
+            crs_wkt,
+            prj,
+            tile: DEFAULT_TILE,
+        })
+    }
+
+    /// [`prepare_raster_export`](Self::prepare_raster_export) and
+    /// [`RasterExportJob::run`] in one call, for the CLI.
+    pub fn export_raster(
+        &self,
+        path: &Path,
+        options: &RasterExportOptions,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<RasterExport, SessionError> {
+        self.prepare_raster_export(options)?.run(path, progress)
     }
 
     /// Export the current view as structured SVG: the scene
@@ -1055,6 +1616,67 @@ impl Session {
             Box::new(SetStyle::new(Self::parse_id(id)?, style)),
         )?;
         Ok(true)
+    }
+
+    /// The style library's presets (PLAN §3.2), in matching order.
+    pub fn list_style_presets(&self) -> Vec<StylePresetSummary> {
+        library::presets()
+            .iter()
+            .map(|p| StylePresetSummary {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                description: p.description.clone(),
+                geometry: p.geometry.as_str().to_string(),
+            })
+            .collect()
+    }
+
+    /// Give a vector layer the style of the preset `preset_id`, as
+    /// [`set_style`](Self::set_style) does: one undo step, `false` when
+    /// unchanged, refused when locked. A preset for another kind of
+    /// geometry still applies: the caller asked for it. The `places`
+    /// preset's label is fitted to the layer's columns as on import.
+    pub fn apply_style_preset(&mut self, id: &str, preset_id: &str) -> Result<bool, SessionError> {
+        let preset = library::preset(preset_id).ok_or_else(|| {
+            let ids: Vec<&str> = library::presets().iter().map(|p| p.id.as_str()).collect();
+            SessionError::Other(format!(
+                "no style preset “{preset_id}” (one of {})",
+                ids.join(", ")
+            ))
+        })?;
+        let columns = self.vector_columns(id)?.unwrap_or_default();
+        let columns: Vec<&str> = columns.iter().map(String::as_str).collect();
+        let style = library::fit_preset(preset, &columns);
+        self.set_style(id, style)
+    }
+
+    /// The column names of a vector layer's table, or `None` when the
+    /// project has no database or the source is not a table there.
+    fn vector_columns(&self, id: &str) -> Result<Option<Vec<String>>, SessionError> {
+        let layer_id = Self::parse_id(id)?;
+        let Some(layer) = self.project.layer(layer_id) else {
+            return Err(SessionError::LayerNotFound(id.to_string()));
+        };
+        let LayerKind::Vector { source, .. } = &layer.kind else {
+            return Err(SessionError::NotVectorLayer(id.to_string()));
+        };
+        let (VectorSource::Table { table, .. }, Some(db)) = (source, self.db.as_ref()) else {
+            return Ok(None);
+        };
+        Ok(Some(
+            db.describe(table)?.into_iter().map(|c| c.name).collect(),
+        ))
+    }
+
+    /// The style library's colour ramps, the names `color_ramp(name, t)`
+    /// takes in style SQL.
+    pub fn color_ramps(&self) -> Vec<ColorRamp> {
+        library::ramps().to_vec()
+    }
+
+    /// The style library's swatches: named colours in groups.
+    pub fn swatches(&self) -> Vec<Swatch> {
+        library::swatches().to_vec()
     }
 
     /// Fill, stroke and stroke width of the layer's first rule, or `None`
@@ -2760,6 +3382,123 @@ mod tests {
         );
     }
 
+    // Scale ranges at the current view
+
+    /// Every group id in a display list, at any depth.
+    fn drawn_group_ids(list: &DisplayList) -> std::collections::HashSet<String> {
+        fn walk(
+            items: &[carto_core::display_list::Item],
+            out: &mut std::collections::HashSet<String>,
+        ) {
+            for item in items {
+                if let carto_core::display_list::Item::Group(g) = item {
+                    out.extend(g.id.clone());
+                    walk(&g.items, out);
+                }
+            }
+        }
+        let mut out = std::collections::HashSet::new();
+        walk(&list.root.items, &mut out);
+        out
+    }
+
+    /// `layers_hidden_by_scale` names exactly the layers the renderer leaves
+    /// out at the view, for a projected and a geographic map, each with the
+    /// layer or group whose range hides it.
+    #[test]
+    fn layers_hidden_by_scale_are_the_ones_the_scene_leaves_out() {
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let (w, h) = (1000, 500);
+        for (crs, extent) in [
+            (
+                Crs::WEB_MERCATOR,
+                Bbox::new(0.0, 0.0, 1_000_000.0, 400_000.0),
+            ),
+            (Crs::WGS84, Bbox::new(0.0, 0.0, 10.0, 4.0)),
+        ] {
+            // The scale this view is drawn at, for the ranges below.
+            let mut project = Project::new("Scale");
+            project.crs = crs.clone();
+            project.view.extent = extent;
+            let scale = map_scale_denominator(&project, &Viewport::fit(extent, w, h));
+            let ranged = |name: &str, min: Option<f64>, max: Option<f64>, children| {
+                let mut g = Layer::group(name, children);
+                (g.min_scale, g.max_scale) = (min, max);
+                g
+            };
+            project.layers = vec![
+                ranged("exact", Some(scale), Some(scale), Vec::new()),
+                ranged("zoom out to see", Some(scale * 2.0), None, Vec::new()),
+                ranged(
+                    "zoom in to see",
+                    None,
+                    Some(scale / 2.0),
+                    vec![ranged(
+                        "inside",
+                        None,
+                        None,
+                        vec![ranged("deeper", None, None, Vec::new())],
+                    )],
+                ),
+                ranged(
+                    "kept",
+                    Some(scale / 2.0),
+                    Some(scale * 2.0),
+                    vec![ranged(
+                        "own range",
+                        Some(scale * 2.0),
+                        None,
+                        vec![ranged("both", None, Some(scale / 2.0), Vec::new())],
+                    )],
+                ),
+            ];
+            let mut s = Session::new("Scale");
+            s.load_project_json(&project.to_json().unwrap()).unwrap();
+            assert_eq!(s.view_scale_denominator(w, h), scale);
+
+            let name = |id: &str| {
+                s.list_layers()
+                    .into_iter()
+                    .find(|l| l.id == id)
+                    .unwrap()
+                    .name
+            };
+            let hidden: Vec<(String, String)> = s
+                .layers_hidden_by_scale(w, h)
+                .iter()
+                .map(|l| (name(&l.id), name(&l.hidden_by)))
+                .collect();
+            let pairs = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+                v.iter()
+                    .map(|(a, b)| (a.to_string(), b.to_string()))
+                    .collect()
+            };
+            assert_eq!(
+                hidden,
+                pairs(&[
+                    ("zoom out to see", "zoom out to see"),
+                    ("zoom in to see", "zoom in to see"),
+                    ("inside", "zoom in to see"),
+                    ("deeper", "zoom in to see"),
+                    ("own range", "own range"),
+                    ("both", "both"),
+                ]),
+                "{crs:?}"
+            );
+
+            // The same layers are missing from the scene the renderer builds.
+            let vp = Viewport::fit(s.view_extent(), w, h);
+            let drawn = drawn_group_ids(&build_scene(&db, s.project(), &vp).unwrap());
+            for l in s.list_layers() {
+                let out = s.layers_hidden_by_scale(w, h).iter().any(|h| h.id == l.id);
+                assert_eq!(!drawn.contains(&l.id), out, "{} in {crs:?}", l.name);
+            }
+        }
+    }
+
     // The layer tree
 
     /// A session over `layers` (no database), and their ids by name.
@@ -2997,6 +3736,64 @@ mod tests {
         assert_eq!(listed(&s), "G A<G B<G H<G X<H D<H E");
         assert!(s.set_layer_locked(h, false).unwrap());
         assert!(s.set_layer_opacity(c, 0.5).unwrap());
+    }
+
+    #[test]
+    fn removing_several_layers_is_one_undo_step() {
+        let (mut s, ids) = nested_session();
+        let original = "A G B<G H<G C<H D<H E";
+        let (a, b, c, e, g, h) = (
+            &ids["A"], &ids["B"], &ids["C"], &ids["E"], &ids["G"], &ids["H"],
+        );
+        let before = s.project_json().unwrap();
+        assert_eq!(s.remove_layers(&[a, c, e]).unwrap(), 3);
+        assert_eq!(listed(&s), "G B<G H<G D<H");
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Remove 3 layers"));
+        assert_eq!(listed(&s), original);
+        assert_eq!(s.project_json().unwrap(), before, "restored as it was");
+        assert!(!s.can_undo());
+        s.redo().unwrap();
+        assert_eq!(listed(&s), "G B<G H<G D<H");
+        s.undo().unwrap();
+
+        // Layers inside a listed group go with it; repeats count once.
+        assert_eq!(s.remove_layers(&[c, g, b, h, g]).unwrap(), 1);
+        assert_eq!(listed(&s), "A E");
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Remove layer “G”"));
+        assert_eq!(listed(&s), original);
+
+        let empty: [&str; 0] = [];
+        assert_eq!(s.remove_layers(&empty).unwrap(), 0);
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn removing_several_layers_refuses_all_for_one_locked_or_missing() {
+        let (mut s, ids) = nested_session();
+        let before = s.project_json().unwrap();
+        let (a, c, g, h) = (&ids["A"], &ids["C"], &ids["G"], &ids["H"]);
+        assert!(s.set_layer_locked(c, true).unwrap());
+        let locked = |r: Result<usize, SessionError>| match r {
+            Err(SessionError::Locked(message)) => message,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(locked(s.remove_layers(&[a, c])), "layer “C” is locked");
+        assert_eq!(locked(s.remove_layers(&[a, g])), "layer “C” is locked");
+        assert!(s.set_layer_locked(c, false).unwrap());
+        assert!(s.set_layer_locked(h, true).unwrap());
+        assert_eq!(
+            locked(s.remove_layers(&[a, c])),
+            "layer “C” is in locked group “H”"
+        );
+        assert!(matches!(
+            s.remove_layers(&[a.as_str(), "nope"]),
+            Err(SessionError::LayerNotFound(_))
+        ));
+        for _ in 0..3 {
+            s.undo().unwrap();
+        }
+        assert_eq!(s.project_json().unwrap(), before);
+        assert!(!s.can_undo());
     }
 
     /// `pop_session` with a second layer "top" over the same squares, A
@@ -3601,6 +4398,145 @@ mod tests {
         }
     }
 
+    /// The style of #184: `marker` and a `label` of the features matching
+    /// `filter`, either in one rule (the label's text `NULL` where the
+    /// filter fails) or split into a marker rule and a filtered label rule,
+    /// in either order.
+    fn marker_and_label(
+        marker: &serde_json::Value,
+        label: &serde_json::Value,
+        filter: &str,
+        split: Option<bool>,
+    ) -> String {
+        let one = |name: &str, layers: Vec<&serde_json::Value>, filter: Option<&str>| {
+            let mut rule = serde_json::json!({"name": name, "symbol": {"layers": layers}});
+            if let Some(f) = filter {
+                rule["filter"] = f.into();
+            }
+            rule
+        };
+        let rules = match split {
+            None => {
+                let mut label = label.clone();
+                let text = label["text"]["sql"].as_str().unwrap().to_owned();
+                label["text"] = serde_json::json!({"sql": format!(
+                    "CASE WHEN {filter} THEN {text} END"
+                )});
+                vec![one("places", vec![marker, &label], None)]
+            }
+            Some(label_first) => {
+                let mut rules = vec![
+                    one("markers", vec![marker], None),
+                    one("labels", vec![label], Some(filter)),
+                ];
+                if label_first {
+                    rules.reverse();
+                }
+                rules
+            }
+        };
+        serde_json::json!({ "rules": rules }).to_string()
+    }
+
+    /// The placed labels' texts and anchors, sorted, and the warnings.
+    fn placements(s: &Session, w: u32, h: u32) -> (Vec<(String, [i32; 2])>, Vec<String>) {
+        let (texts, markers, warnings) = labels_of(s, w, h);
+        assert_no_overlaps(&texts, &markers, w, h);
+        let mut placed: Vec<(String, [i32; 2])> = texts
+            .iter()
+            .map(|t| {
+                let at = [(t.origin[0] * 100.0) as i32, (t.origin[1] * 100.0) as i32];
+                (t.text.clone(), at)
+            })
+            .collect();
+        placed.sort();
+        (placed, warnings)
+    }
+
+    /// #184: a label in a rule of its own is not blocked by its feature's
+    /// marker from another rule of the layer. Splitting the marker and the
+    /// label of a point layer into two rules, in either order, places the
+    /// same labels at the same positions as one rule does.
+    #[test]
+    fn a_label_in_another_rule_sits_beside_its_own_marker() {
+        if !spatial_available() {
+            return;
+        }
+        // A crowded grid of places, one degree (40 points) apart: some
+        // labels find no room among the other places' markers.
+        let features: Vec<String> = (0..35)
+            .map(|i| {
+                let (x, y) = (i % 7 - 3, i / 7 - 2);
+                format!(
+                    r#"{{"type":"Feature","properties":{{"name":"Place {i}","pop":{i}}},
+                    "geometry":{{"type":"Point","coordinates":[{x},{y}]}}}}"#
+                )
+            })
+            .collect();
+        let grid = format!(
+            r#"{{"type":"FeatureCollection","features":[{}]}}"#,
+            features.join(",")
+        );
+        let (mut s, ids, _tmp) = label_session(&[("grid", &grid)]);
+        let marker = serde_json::json!({"type": "marker", "shape": "circle", "size": 6,
+            "fill": "#37474f", "stroke": {"color": "#ffffff", "width": 1}});
+        let label = serde_json::json!({"type": "label", "text": {"sql": "name"}, "size": 12,
+            "halo": {"color": "#ffffff", "width": 1.25},
+            "placement": {"type": "point", "offset": 2}, "priority": {"sql": "pop"}});
+        let filter = "pop % 2 = 0";
+        let (w, h) = (400, 200);
+
+        s.set_style_json(&ids[0], &marker_and_label(&marker, &label, filter, None))
+            .unwrap();
+        let (one_rule, warnings) = placements(&s, w, h);
+        assert!(one_rule.len() >= 5, "{one_rule:?}");
+        assert!(
+            warnings.iter().all(|w| w.contains("found no room")),
+            "{warnings:?}"
+        );
+        for label_first in [false, true] {
+            let style = marker_and_label(&marker, &label, filter, Some(label_first));
+            s.set_style_json(&ids[0], &style).unwrap();
+            let (two_rules, two_warnings) = placements(&s, w, h);
+            assert_eq!(two_rules, one_rule, "label rule first: {label_first}");
+            assert_eq!(two_warnings, warnings, "label rule first: {label_first}");
+        }
+    }
+
+    /// The repro of #184 on Natural Earth's populated places at 1600 × 1000,
+    /// when the fixtures are there (`make fixtures`).
+    #[test]
+    fn natural_earth_label_rule_apart_from_its_markers() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/natural-earth/ne_110m_populated_places.geojson");
+        if !file.exists() || !spatial_available() {
+            eprintln!(
+                "skipped natural_earth_label_rule_apart_from_its_markers: run `make fixtures`"
+            );
+            return;
+        }
+        let mut s = Session::new("places");
+        let id = s.import_vector(&file, None).unwrap().id;
+        s.set_crs("EPSG:8857").unwrap();
+        let marker = serde_json::json!({"type": "marker", "shape": "circle", "size": 4,
+            "fill": "#37474f", "stroke": {"color": "#ffffff", "width": 0.75}});
+        let label = serde_json::json!({"type": "label", "text": {"sql": "NAME"}, "size": 9,
+            "color": "#212121", "halo": {"color": "#ffffff", "width": 1.25},
+            "placement": {"type": "point", "offset": 2}, "priority": {"sql": "POP_MAX"}});
+        let filter = "POP_MAX > 1000000";
+        let (w, h) = (1600, 1000);
+
+        s.set_style_json(&id, &marker_and_label(&marker, &label, filter, None))
+            .unwrap();
+        let (one_rule, warnings) = placements(&s, w, h);
+        assert!(one_rule.len() >= 100, "{} labels placed", one_rule.len());
+        s.set_style_json(&id, &marker_and_label(&marker, &label, filter, Some(false)))
+            .unwrap();
+        let (two_rules, two_warnings) = placements(&s, w, h);
+        assert_eq!(two_rules, one_rule);
+        assert_eq!(two_warnings, warnings);
+    }
+
     /// Even–odd point in polygon.
     fn in_rings(p: [f32; 2], rings: &[Vec<[f32; 2]>]) -> bool {
         let mut inside = false;
@@ -3930,5 +4866,422 @@ mod tests {
         for name in ["CHILE", "ARGENTINA"] {
             assert!(curved.iter().any(|t| t == name), "{name}: {curved:?}");
         }
+    }
+
+    // Style library (#27)
+
+    #[test]
+    fn the_style_library_is_listed() {
+        let s = Session::new("t");
+        let presets = s.list_style_presets();
+        assert!(presets.len() >= 8);
+        let rivers = presets.iter().find(|p| p.id == "rivers").unwrap();
+        assert_eq!(rivers.geometry, "line");
+        assert!(!rivers.description.is_empty());
+        let ramps = s.color_ramps();
+        assert!(
+            ramps
+                .iter()
+                .any(|r| r.name == "RdBu" && r.kind == RampKind::Diverging)
+        );
+        assert!(ramps.iter().all(|r| r.stops.len() >= 2));
+        assert!(s.swatches().iter().any(|w| w.group == "Water"));
+    }
+
+    #[test]
+    fn apply_style_preset_is_one_undo_step() {
+        if !spatial_available() {
+            return;
+        }
+        let mut s = session_with_strips();
+        let id = s.list_layers()[0].id.clone();
+        let before = s.vector_style(&id).unwrap().clone();
+        assert_eq!(before, VectorStyle::default_polygon());
+        assert!(s.apply_style_preset(&id, "water").unwrap());
+        let water = s.vector_style(&id).unwrap().clone();
+        assert_eq!(water, carto_core::library::preset("water").unwrap().style);
+        // Applying it again changes nothing and records nothing.
+        assert!(!s.apply_style_preset(&id, "water").unwrap());
+        s.undo().unwrap();
+        assert_eq!(*s.vector_style(&id).unwrap(), before);
+        s.redo().unwrap();
+        assert_eq!(*s.vector_style(&id).unwrap(), water);
+        // A preset for lines applies to polygons too: the user asked for it.
+        assert!(s.apply_style_preset(&id, "boundaries").unwrap());
+
+        let err = s.apply_style_preset(&id, "no-such-preset").unwrap_err();
+        assert!(err.to_string().contains("no-such-preset"), "{err}");
+        assert!(err.to_string().contains("rivers"), "{err}");
+
+        assert!(s.set_layer_locked(&id, true).unwrap());
+        assert!(matches!(
+            s.apply_style_preset(&id, "admin"),
+            Err(SessionError::Locked(_))
+        ));
+    }
+
+    /// Places without a name column get the preset's marker and no label.
+    #[test]
+    fn the_places_preset_fits_the_columns() {
+        if !spatial_available() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("towns.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[
+              {"type":"Feature","properties":{"id":1},"geometry":{"type":"Point","coordinates":[1,2]}}]}"#,
+        )
+        .unwrap();
+        let mut s = Session::new("t");
+        let id = s.import_vector(&path, None).unwrap().id;
+        let style = s.vector_style(&id).unwrap();
+        assert_eq!(style.rules[0].symbol.layers.len(), 1);
+        assert!(matches!(
+            style.rules[0].symbol.layers[0],
+            carto_core::SymbolLayer::Marker(_)
+        ));
+        assert!(!s.apply_style_preset(&id, "places").unwrap());
+    }
+
+    /// The acceptance case of #27, when the fixtures are there (`make
+    /// fixtures`): Natural Earth imported as is gets the library's presets,
+    /// and renders with no warnings but labels that found no room.
+    #[test]
+    fn natural_earth_imports_get_presets() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth");
+        let file = |name: &str| dir.join(format!("{name}.geojson"));
+        let names = [
+            "ne_110m_admin_0_countries",
+            "ne_110m_lakes",
+            "ne_110m_rivers_lake_centerlines",
+            "ne_110m_populated_places",
+        ];
+        if names.iter().any(|n| !file(n).exists()) || !spatial_available() {
+            eprintln!("skipped natural_earth_imports_get_presets: run `make fixtures`");
+            return;
+        }
+        let mut s = Session::new("world");
+        let ids: Vec<String> = names
+            .iter()
+            .map(|n| s.import_vector(&file(n), None).unwrap().id)
+            .collect();
+        s.set_crs("EPSG:8857").unwrap();
+        let preset = |id: &str| carto_core::library::preset(id).unwrap().style.clone();
+        assert_eq!(*s.vector_style(&ids[0]).unwrap(), preset("admin"));
+        let lakes = s.vector_style(&ids[1]).unwrap();
+        assert_eq!(*lakes, preset("water"));
+        assert!(lakes.obstacle.blocks_fills());
+        let rivers = s.vector_style(&ids[2]).unwrap();
+        assert_eq!(*rivers, preset("rivers"));
+        let carto_core::SymbolLayer::Stroke(stroke) = &rivers.rules[0].symbol.layers[0] else {
+            panic!("{rivers:?}");
+        };
+        assert_eq!(stroke.color, Color::from_hex("#5b9bd5").unwrap().into());
+        let places = s.vector_style(&ids[3]).unwrap();
+        let label = places.rules[0]
+            .symbol
+            .layers
+            .iter()
+            .find_map(|l| match l {
+                carto_core::SymbolLayer::Label(l) => Some(l),
+                _ => None,
+            })
+            .expect("places are labelled");
+        assert_eq!(label.text.sql(), Some("NAME"));
+        assert_eq!(label.priority.sql(), Some("POP_MAX"));
+
+        let (w, h) = (1200, 600);
+        let (texts, _, warnings) = labels_of(&s, w, h);
+        assert!(texts.len() >= 40, "{} labels", texts.len());
+        assert!(
+            warnings.iter().all(|w| w.contains("found no room")),
+            "{warnings:?}"
+        );
+        assert!(s.render_png(w, h).is_ok());
+        assert!(
+            s.last_render_warnings()
+                .iter()
+                .all(|w| w.contains("found no room")),
+            "{:?}",
+            s.last_render_warnings()
+        );
+    }
+
+    // Raster export (#23).
+
+    fn pixels(width: u32, height: u32, dpi: f64) -> RasterExportOptions {
+        RasterExportOptions {
+            size: ExportSize::Pixels { width, height, dpi },
+            ..RasterExportOptions::default()
+        }
+    }
+
+    fn no_progress() -> impl FnMut(ExportProgress) -> bool {
+        |_| true
+    }
+
+    /// `carto render` and `carto export` write the same bytes (CI `cmp`s
+    /// them): `render_png` is the export kept in memory.
+    #[test]
+    fn render_png_is_the_png_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let path = dir.path().join("map.png");
+        let written = s
+            .export_raster(&path, &pixels(160, 100, 72.0), &mut no_progress())
+            .unwrap();
+        assert_eq!(written.files, vec![path.clone()]);
+        assert_eq!((written.width, written.height), (160, 100));
+        assert!(std::fs::read(&path).unwrap() == s.render_png(160, 100).unwrap());
+        let (_, px) = decode_png(&s.render_png(160, 100).unwrap());
+        assert_eq!(pixel(&px, 160, 80, 50), FILL);
+        assert_eq!(pixel(&px, 160, 2, 2), PAPER);
+    }
+
+    #[test]
+    fn a_transparent_export_has_alpha_zero_off_the_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let path = dir.path().join("clear.png");
+        let options = RasterExportOptions {
+            background: None,
+            ..pixels(160, 100, 72.0)
+        };
+        s.export_raster(&path, &options, &mut no_progress())
+            .unwrap();
+        let (_, px) = decode_png(&std::fs::read(&path).unwrap());
+        assert_eq!(pixel(&px, 160, 2, 2)[3], 0, "empty corner");
+        assert_eq!(pixel(&px, 160, 80, 50), FILL);
+    }
+
+    /// At 144 dpi the page is the same 160×100 points, drawn at twice the
+    /// pixels: the same picture, each point two pixels.
+    #[test]
+    fn dpi_scales_pixels_not_the_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let job = s.prepare_raster_export(&pixels(320, 200, 144.0)).unwrap();
+        let at_72 = s.prepare_raster_export(&pixels(160, 100, 72.0)).unwrap();
+        assert_eq!(job.size(), (320, 200));
+        assert_eq!(job.extent(), at_72.extent());
+        assert_eq!(job.pixel_size() * 2.0, at_72.pixel_size());
+        let (width, px) = decode_png(&job.png_bytes().unwrap());
+        assert_eq!(width, 320);
+        assert_eq!(pixel(&px, 320, 160, 100), FILL);
+
+        // A1 at 300 dpi.
+        let a1 = RasterExportOptions {
+            size: ExportSize::Page {
+                width_mm: 594.0,
+                height_mm: 841.0,
+                dpi: 300.0,
+            },
+            ..RasterExportOptions::default()
+        };
+        assert_eq!(a1.size.pixels().unwrap(), (7016, 9933));
+        for bad in [0.0, -1.0, f64::NAN] {
+            let options = pixels(10, 10, bad);
+            assert!(s.prepare_raster_export(&options).is_err(), "{bad} dpi");
+        }
+    }
+
+    /// A page of a fractional number of points: the viewport is whole
+    /// points, and drawn at `dpi / 72` its map coordinates land on the
+    /// image's pixel grid.
+    #[test]
+    fn page_viewport_puts_the_extent_on_the_pixel_grid() {
+        let extent = Bbox::new(100.0, 50.0, 7116.0, 9983.0);
+        let s = 300.0 / 72.0;
+        let vp = page_viewport(extent, 7016, 9933, s);
+        assert_eq!((vp.width_px, vp.height_px), (1684, 2384));
+        let [x, y] = vp.to_px(extent.max_x, extent.min_y);
+        assert!((f64::from(x) * s - 7016.0).abs() < 0.01, "{x}");
+        assert!((f64::from(y) * s - 9933.0).abs() < 0.01, "{y}");
+        assert_eq!(vp.to_px(extent.min_x, extent.max_y), [0.0, 0.0]);
+        let exact = Viewport::fit(extent, 7016, 9933);
+        assert_eq!(page_viewport(extent, 7016, 9933, 1.0), exact);
+    }
+
+    #[test]
+    fn progress_counts_strips_and_cancel_leaves_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        for format in [
+            RasterFormat::Png,
+            RasterFormat::Tiff {
+                compression: TiffCompression::Lzw,
+            },
+        ] {
+            let options = RasterExportOptions {
+                format,
+                world_file: true,
+                ..pixels(160, 100, 72.0)
+            };
+            let mut job = s.prepare_raster_export(&options).unwrap();
+            job.tile = 16;
+            assert_eq!(job.strips(), 7);
+            let path = dir.path().join("progress.out");
+            let mut seen = Vec::new();
+            job.run(&path, &mut |p| {
+                seen.push((p.done_rows, p.total_rows));
+                true
+            })
+            .unwrap();
+            assert_eq!(seen, (1..=7).map(|d| (d, 7)).collect::<Vec<_>>());
+            for file in [&path, &path.with_extension("prj")] {
+                std::fs::remove_file(file).unwrap();
+            }
+
+            let err = job.run(&path, &mut |p| p.done_rows < 1).unwrap_err();
+            assert!(matches!(err, SessionError::Cancelled), "{err}");
+            assert!(!path.exists(), "{format:?}: the partial file is deleted");
+            assert!(!path.with_extension("prj").exists());
+        }
+    }
+
+    /// A GeoTIFF carries the job's geotransform and the map CRS; a world
+    /// file locates the centre of the top-left pixel.
+    #[test]
+    fn tiff_and_world_file_are_georeferenced() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let path = dir.path().join("map.tif");
+        let options = RasterExportOptions {
+            format: RasterFormat::Tiff {
+                compression: TiffCompression::Deflate,
+            },
+            world_file: true,
+            ..pixels(160, 100, 150.0)
+        };
+        let job = s.prepare_raster_export(&options).unwrap();
+        let written = job.run(&path, &mut no_progress()).unwrap();
+        let tfw = path.with_extension("tfw");
+        let prj = path.with_extension("prj");
+        assert_eq!(written.files, [path.clone(), tfw.clone(), prj.clone()]);
+
+        let info = carto_data::raster_info(&path).unwrap();
+        assert_eq!((info.width, info.height, info.bands), (160, 100, 3));
+        let gt = info.geo_transform.unwrap();
+        let extent = job.extent();
+        let px = extent.width() / 160.0;
+        assert_eq!(gt, job.geo_transform());
+        assert_eq!((gt[0], gt[3]), (extent.min_x, extent.max_y));
+        assert!((gt[1] - px).abs() < 1e-9 * px && (gt[5] + px).abs() < 1e-9 * px);
+        assert!(
+            (extent.height() / 100.0 - px).abs() < 1e-9 * px,
+            "square pixels"
+        );
+        let wkt = info.crs_wkt.unwrap();
+        assert!(wkt.contains("Pseudo-Mercator"), "{wkt}");
+        // ESRI WKT1, as ArcGIS writes .prj files.
+        let prj = std::fs::read_to_string(&prj).unwrap();
+        assert!(
+            prj.starts_with("PROJCS[\"WGS_1984_Web_Mercator_Auxiliary_Sphere\""),
+            "{prj}"
+        );
+
+        let numbers: Vec<f64> = std::fs::read_to_string(&tfw)
+            .unwrap()
+            .lines()
+            .map(|l| l.parse().unwrap())
+            .collect();
+        assert_eq!(numbers.len(), 6);
+        assert_eq!(numbers[..4], [px, 0.0, 0.0, -px]);
+        assert!((numbers[4] - (extent.min_x + px / 2.0)).abs() < 1e-6 * px);
+        assert!((numbers[5] - (extent.max_y - px / 2.0)).abs() < 1e-6 * px);
+
+        // A PNG's world file is .pgw.
+        let png = dir.path().join("map.png");
+        let options = RasterExportOptions {
+            world_file: true,
+            ..pixels(160, 100, 72.0)
+        };
+        let written = s.export_raster(&png, &options, &mut no_progress()).unwrap();
+        assert_eq!(written.files[1], png.with_extension("pgw"));
+    }
+
+    /// An export of another extent changes neither the view nor the
+    /// history, and preparing records the scene's warnings.
+    #[test]
+    fn export_extent_and_warnings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, layer) = square_session(dir.path());
+        let view = s.view_extent();
+        let history = (s.can_undo(), s.can_redo());
+        let extent = Bbox::new(0.0, 0.0, 2e6, 1e6);
+        let options = RasterExportOptions {
+            extent: Some(extent),
+            ..pixels(200, 100, 72.0)
+        };
+        let job = s.prepare_raster_export(&options).unwrap();
+        assert_eq!(job.extent(), extent);
+        assert_eq!(s.view_extent(), view);
+        assert_eq!((s.can_undo(), s.can_redo()), history);
+
+        let bad = r#"{"rules": [{"name": "bad", "symbol": {"layers": [
+            {"type": "fill", "color": {"sql": "nope("}}]}}]}"#;
+        s.set_style_json(&layer, bad).unwrap();
+        s.prepare_raster_export(&pixels(160, 100, 72.0)).unwrap();
+        let warnings = s.last_render_warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+    }
+
+    /// Peak resident memory of the process, in bytes (macOS reports
+    /// `ru_maxrss` in bytes).
+    fn peak_rss() -> u64 {
+        // SAFETY: getrusage fills the struct it is given.
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
+        usage.ru_maxrss as u64
+    }
+
+    /// 30 000 × 20 000 pixels, which no single Skia surface takes (and which
+    /// would be 2.4 GB in one), as a transparent PNG and an LZW GeoTIFF:
+    /// memory stays at about one strip (30 000 × 2048 × 4 = 245 MB) plus a
+    /// tile, and the TIFF's blocks for one strip in GDAL's cache. Measured
+    /// on an M3 Max: peak RSS 351 MB for the PNG, 969 MB with the TIFF, the
+    /// same (352, 929) at 30 000 × 40 000, so it does not grow with the
+    /// height. Ignored: it renders 600 M pixels twice; run it with
+    /// `cargo test -p carto-session -- --ignored huge_export_is_bounded
+    /// --nocapture`.
+    #[test]
+    #[ignore]
+    fn huge_export_is_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let before = peak_rss();
+        for (name, format) in [
+            ("huge.png", RasterFormat::Png),
+            (
+                "huge.tif",
+                RasterFormat::Tiff {
+                    compression: TiffCompression::Lzw,
+                },
+            ),
+        ] {
+            let options = RasterExportOptions {
+                format,
+                background: None,
+                ..pixels(30_000, 20_000, 72.0)
+            };
+            let path = dir.path().join(name);
+            let start = std::time::Instant::now();
+            let written = s
+                .export_raster(&path, &options, &mut no_progress())
+                .unwrap();
+            assert_eq!((written.width, written.height), (30_000, 20_000));
+            let mb = |b: u64| b as f64 / 1e6;
+            println!(
+                "{name}: {:.1} s, {:.0} MB file, peak RSS {:.0} MB (before {:.0} MB)",
+                start.elapsed().as_secs_f64(),
+                mb(std::fs::metadata(&path).unwrap().len()),
+                mb(peak_rss()),
+                mb(before),
+            );
+            std::fs::remove_file(&path).unwrap();
+        }
+        assert!(peak_rss() < 1_500_000_000, "{} bytes", peak_rss());
     }
 }

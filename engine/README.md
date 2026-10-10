@@ -121,7 +121,7 @@ bare name ambiguous; write `"<table>".view_bbox` for the column and
 
 | Macro | Result |
 |-------|--------|
-| `color_ramp(name, t)` | Hex colour from `viridis`, `magma`, `blues` or `greens` at `t` in 0..1 (clamped) |
+| `color_ramp(name, t)` | Hex colour from a [library ramp](#style-library) (`viridis`, `RdBu`, `Set3`, `hypsometric`, …; any case) at `t` in 0..1 (clamped); `NULL` for an unknown name |
 | `interpolate_linear(t, t0, v0, t1, v1)` | `v0`…`v1` as `t` goes `t0`…`t1`, clamped |
 | `step(t, v0, t1, v1)` | `v0` below `t1`, else `v1` (numbers or strings) |
 | `size_by_scale(base, scale, reference_scale)` | `base * reference_scale / scale` |
@@ -167,7 +167,12 @@ such as a `PIVOT` whose `IN` list holds an expression (`IN (CAST(1 + 1 AS INTEGE
 Those are let through: one `SELECT` runs nothing when it is prepared, and DuckDB's binder
 reports anything wrong with it like any other style SQL. Only that answer (DuckDB's
 `serialization` error) is let through: any other error the serializer gives for a single
-statement is refused in DuckDB's words (`<Class> Error: …`, first line only).
+statement is refused in DuckDB's words (`<Class> Error: …`, first line only). Style SQL
+can't hold query parameters of its own: a `?`, `$1` or `$name` outside a string literal
+(`POP_EST > ?`) gives `style SQL can't use query parameters (?, $1, $name)`, counted from
+the parameter nodes of DuckDB's own parse, so `name <> '?'` is fine. Such a parameter
+would take one of the render's values or none, and DuckDB can't bind it without a value,
+so the check below refuses it just as the render does.
 
 SQL can be checked before it is in a style. `carto describe` lists the columns an
 expression can use, and `carto style check` compiles a filter or one expression (`--color`,
@@ -191,6 +196,45 @@ Binder Error: Referenced column "POP" not found in FROM clause!     # exit statu
 $ carto style check map.bcarto <layer> --color "color_ramp('viridis', POP_EST / 1e9)"
 ok
 ```
+
+## Style library
+
+`carto_core::library` holds the style library (PLAN §3.2): JSON compiled in from
+`crates/carto-core/assets/`, parsed once and checked by its tests.
+
+- **Colour ramps** (`assets/ramps.json`): matplotlib's `viridis`, `magma`, `inferno`,
+  `plasma` and `cividis` (9 stops); ColorBrewer's sequential (`Blues`, `Greens`, `Greys`,
+  `Oranges`, `Purples`, `Reds`, `YlGnBu`, `YlOrRd`, `BuPu`, `GnBu`, `PuBu`, `PuRd`, `OrRd`,
+  `YlGn`), diverging (`RdBu`, `RdYlGn`, `RdYlBu`, `BrBG`, `PiYG`, `PuOr`, `PRGn`,
+  `Spectral`) and qualitative (`Set1`, `Set2`, `Set3`, `Dark2`, `Paired`, `Pastel1`,
+  `Pastel2`, `Accent`) schemes at their largest class count; and `hypsometric`,
+  `bathymetric` and `hypsometric-muted` for elevation. `color_ramp(name, t)` interpolates
+  any of them, whatever its number of stops; names match ignoring case. `carto style ramps
+  [--stops]` prints them.
+- **Swatches** (`assets/swatches.json`): about 40 named colours that go together, grouped as
+  Water, Land, Vegetation, Roads, Boundaries, Text and Neutrals (`carto style swatches`).
+- **Presets** (`assets/presets/<id>.json`): complete styles for one kind of geometry, each
+  with the words that pick it on import: `admin`, `water` (an obstacle to labels) and `land`
+  for polygons; `rivers` (width by scale), `boundaries` (dashed), `roads` (cased, symbol
+  levels) and `line` for lines; `places` (dot and `NAME` label by `POP_MAX`) and `point` for
+  points. `land`, `line` and `point` are the defaults of their geometry.
+
+An imported layer gets `library::default_style_for(name, geometry_type, columns)`: among the
+presets for its geometry (polygon, line or point by the type's name; anything else polygon)
+the first, in the order above, whose match word is a whole word of the layer's display and
+file names (lower-cased, split on `_`, `-`, spaces and digits), else the geometry's default.
+So `ne_110m_rivers_lake_centerlines` (lines) gets `rivers`, `ne_110m_lakes` gets `water` and
+`ne_110m_admin_0_countries` gets `admin`. The `places` label reads the first column called
+`name` or `name_en` (any case) and is left out when there is none; its priority is a
+`pop_max` column when there is one, else 0.
+
+```sh
+carto style presets                                # id, geometry, name, description
+carto style apply map.bcarto <layer> water         # one undo step; saves the package
+```
+
+`Session::list_style_presets`, `apply_style_preset`, `color_ramps` and `swatches` (and the
+`Engine` methods of the same names) give the app and the agent the same library.
 
 ## Labels
 
@@ -280,6 +324,50 @@ carto style set map.bcarto <lakes-layer> --json - <<'EOF'
   {"type": "fill", "color": "#90caf9"}]}}]}
 EOF
 ```
+
+## Export
+
+`carto export` writes SVG (`carto-render::svg`), PNG or GeoTIFF; the format comes from
+`--format` or the extension of `--out` (`.svg`, `.png`, `.tif`/`.tiff`).
+
+**Geometry.** A map is laid out in points (1/72 in), the unit of every style length. A raster
+export has a page in points and a resolution: `--width/--height` in pixels give a page of
+`pixels × 72 / dpi` points, `--page WxH` in millimetres one of `mm / 25.4 × 72` points and
+`round(mm / 25.4 × dpi)` pixels. The display list is built once for the page, so the scale
+denominator that styles and scale ranges see is the paper scale, and labels are placed once
+for the whole page; it is drawn at `dpi / 72` pixels per point, so a 1-point stroke is 4.2
+pixels at 300 dpi. At 72 dpi one pixel is one point, as `carto render` draws. The extent (the
+view, or `--extent`) is grown to the image's aspect ratio and spans the image edge to edge.
+
+```sh
+carto export map.bcarto -o a1.png --page 594x841 --dpi 300 --progress   # 7016 × 9933 px
+carto export map.bcarto -o map.tif --dpi 150 --world-file --compress deflate
+carto export map.bcarto -o clear.png --transparent
+```
+
+**Tiles.** `render_tiled` draws tiles of at most 2048 px a side on one small surface, under
+whole-pixel offsets, and hands each row of tiles to the writer as a strip: memory is one strip
+(width × 2048 × 4 bytes) plus a tile, whatever the height. An image of one tile is byte for
+byte a single-surface render. With more tiles, anti-aliased edge pixels differ by up to about
+60 of 255 levels, invisibly (`tiled_rendering_matches_one_surface`): Skia chops path edges at
+each tile's bounds before scan conversion, which re-quantizes their slopes. The PNG writer is the
+`png` crate's streaming encoder (RGB on paper, RGBA with `--transparent`); `render_png` goes
+through it too, so `carto render` and `carto export` of the same size write the same bytes.
+
+**GeoTIFF.** Every TIFF is a GeoTIFF: GDAL's GTiff driver, tiled, LZW by default (`--compress
+deflate|none`), BigTIFF when it could pass 4 GB, 3 bands or 4 with unassociated alpha, the
+geotransform `[min_x, px, 0, max_y, 0, -px]` (square pixels) and the map CRS as WKT.
+`--world-file` also writes `<stem>.tfw` (`.pgw` for a PNG), whose last two lines are the centre
+of the top-left pixel, and `<stem>.prj`. The view's rotation is not drawn, so the world file
+describes the image exactly.
+
+**Jobs and cancellation.** `Session::prepare_raster_export` builds the scene (this part is not
+cancellable) and returns a `RasterExportJob` holding the display list and nothing of the
+session; `RasterExportJob::run` renders and writes it, calling back after each strip. Returning
+`false` cancels: the partial file is deleted and the error is `SessionError::Cancelled`. In the
+app, `Engine.prepare_raster_export` takes the engine lock only for the scene, and
+`RasterExportJob.run` runs on a background thread with an `ExportListener`, so the canvas keeps
+drawing during an export.
 
 ## Golden images and SVG snapshots
 

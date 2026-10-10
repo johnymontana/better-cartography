@@ -270,6 +270,39 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   exhaustive matches, read and written by `Engine.styleRules`/`setStyleRules` as one undo step.
   The `view_bbox` grid's bound parameters are now typed, so DuckDB binds the whole query when
   it is prepared instead of deferring it to execution.
+- Style library (#27): `carto_core::library` with 38 colour ramps (matplotlib, ColorBrewer's
+  sequential, diverging and qualitative schemes at their largest class count, three
+  hypsometric sets), 41 swatches in seven groups and nine style presets, all JSON compiled in
+  from `carto-core/assets/`. `color_ramp(name, t)` takes any of the ramps, whatever their stop
+  count (the original four are unchanged). Imported layers get the preset for their geometry
+  and name (`default_style_for`): Natural Earth's rivers come in blue, lakes as label-blocking
+  water, countries as pale admin areas and populated places as labelled dots.
+  `list_style_presets`, `apply_style_preset` (one undo step), `color_ramps` and `swatches` in
+  `carto-session` and `carto-ffi`; `carto style presets|apply|ramps|swatches`; golden scene
+  `presets-8857`.
+- Deleting layers (#151): Delete in the layer list's context menu, Edit › Delete and the
+  Delete key delete the selected layers as one undo step ("Delete N Layers"), refusing locked
+  layers with the engine's message; `remove_layers` in `carto-session` and `carto-ffi` removes
+  several layers in one transaction (all or none), and `carto layer remove` exposes it.
+- Out-of-scale layers in the layer list (#154): a row whose layer, or a group it is in, is
+  outside its scale range at the current view is dimmed, with a help tag naming the range;
+  the eye still shows only the visibility switch. The engine computes it once
+  (`view_scale_denominator`, `layers_hidden_by_scale` in `carto-session` and `carto-ffi`, the
+  renderer's own `map_scale_denominator`); `carto layers --width --height` marks such layers
+  `out-of-scale` and prints the view's scale.
+- PNG and GeoTIFF export at any DPI (#23): `carto_render::render_tiled` draws a display list in
+  tiles of at most 2048 px under whole-pixel offsets (edge anti-aliasing aside, the
+  single-surface picture) and hands
+  rows of tiles to a streaming PNG writer (`png` crate) or `carto_data::GeoTiffWriter` (GDAL
+  GTiff, tiled, LZW/Deflate, geotransform and CRS), so memory stays at one strip whatever the
+  size. `Session::prepare_raster_export` builds the scene once for the page in points and
+  returns a `RasterExportJob` that runs without the session (the app's engine lock is free
+  meanwhile), reports strips and can be cancelled, leaving no file; world files and `.prj` on
+  request. `render_png` is the same path, so `carto render` and `carto export` still write
+  identical bytes. `carto export` gains `--format tiff`, `--dpi`, `--page WxH` (mm),
+  `--transparent`, `--world-file`, `--compress`, `--extent` and `--progress`; carto-ffi adds
+  `Engine.prepare_raster_export`, the `RasterExportJob` object and the `ExportListener`
+  callback.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the
@@ -278,6 +311,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - `com.bettercartography` is the final organisation prefix (#5).
 
 ### Fixed
+- Style SQL with a query parameter of its own (`POP_EST > ?`, `$1`, `$name`) is refused by
+  `carto style check` and the render alike, with "style SQL can't use query parameters"; the
+  check used to pass it, as DuckDB can't bind a parameter it has no value for, and the render
+  then rejected it or bound a render value to it. A `'?'` in a string literal is still fine
+  (#187).
 - Packages saved from the app now hold their database as `data.duckdb`; it was written as
   `export-<UUID>.duckdb`, so a reopened map was empty (#139).
 - A package whose `data.duckdb` is missing no longer opens as an empty map that the next

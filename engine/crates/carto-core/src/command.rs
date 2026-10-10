@@ -60,6 +60,18 @@ impl History {
         }
     }
 
+    /// Revert and drop the commands of the open transaction, if any, so a
+    /// transaction that failed part way leaves neither the project nor the
+    /// undo stack changed.
+    pub fn abort(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        if let Some(mut t) = self.open.take() {
+            for cmd in t.commands.iter_mut().rev() {
+                cmd.revert(project)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Apply a command and record it. Outside a transaction it becomes its
     /// own undo step.
     pub fn execute(
@@ -850,6 +862,32 @@ mod tests {
         assert!(p.layers.is_empty());
         h.redo(&mut p).unwrap();
         assert_eq!(p.layers[0].name, "Renamed");
+    }
+
+    #[test]
+    fn abort_reverts_the_open_transaction() {
+        let mut p = Project::new("t");
+        let mut h = History::new();
+        let a = layer("A");
+        let a_id = a.id;
+        h.execute(
+            &mut p,
+            Box::new(AddLayer {
+                layer: a,
+                index: None,
+            }),
+        )
+        .unwrap();
+        h.begin("Several");
+        h.execute(&mut p, Box::new(RenameLayer::new(a_id, "Renamed")))
+            .unwrap();
+        h.execute(&mut p, Box::new(RemoveLayer::new(a_id))).unwrap();
+        h.abort(&mut p).unwrap();
+        assert_eq!(p.layers[0].name, "A");
+        assert_eq!(h.undo_label(), Some("Add layer “A”"));
+        // Nothing is open any more: the next command is its own step.
+        h.execute(&mut p, Box::new(RemoveLayer::new(a_id))).unwrap();
+        assert_eq!(h.undo_label(), Some("Remove layer “A”"));
     }
 
     #[test]

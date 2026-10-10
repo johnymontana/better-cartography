@@ -66,6 +66,25 @@ impl From<carto_session::LayerSummary> for LayerSummary {
     }
 }
 
+/// A layer the current view leaves out because of a scale range:
+/// `Engine.layers_hidden_by_scale` lists them.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ScaleHiddenLayer {
+    pub id: String,
+    /// The layer whose range hides it: itself, or the nearest group
+    /// containing it that is out of its range.
+    pub hidden_by: String,
+}
+
+impl From<carto_session::ScaleHiddenLayer> for ScaleHiddenLayer {
+    fn from(l: carto_session::ScaleHiddenLayer) -> Self {
+        ScaleHiddenLayer {
+            id: l.id,
+            hidden_by: l.hidden_by,
+        }
+    }
+}
+
 /// The blend mode names `Engine.set_layer_blend` takes, in picker order:
 /// `normal`, `multiply`, `screen`, …
 #[uniffi::export]
@@ -293,6 +312,176 @@ impl From<carto_session::SvgExport> for SvgExport {
     }
 }
 
+/// Compression of a GeoTIFF export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TiffCompression {
+    None,
+    Lzw,
+    Deflate,
+}
+
+impl From<TiffCompression> for carto_session::TiffCompression {
+    fn from(c: TiffCompression) -> Self {
+        match c {
+            TiffCompression::None => carto_session::TiffCompression::None,
+            TiffCompression::Lzw => carto_session::TiffCompression::Lzw,
+            TiffCompression::Deflate => carto_session::TiffCompression::Deflate,
+        }
+    }
+}
+
+/// The file format of a raster export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RasterFormat {
+    Png,
+    /// A GeoTIFF: always georeferenced (geotransform and map CRS).
+    Tiff {
+        compression: TiffCompression,
+    },
+}
+
+impl From<RasterFormat> for carto_session::RasterFormat {
+    fn from(f: RasterFormat) -> Self {
+        match f {
+            RasterFormat::Png => carto_session::RasterFormat::Png,
+            RasterFormat::Tiff { compression } => carto_session::RasterFormat::Tiff {
+                compression: compression.into(),
+            },
+        }
+    }
+}
+
+/// The size of a raster export: pixels at a resolution (the page is
+/// `pixels × 72 / dpi` points), or a page in millimetres at a resolution.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum ExportSize {
+    Pixels {
+        width: u32,
+        height: u32,
+        dpi: f64,
+    },
+    Page {
+        width_mm: f64,
+        height_mm: f64,
+        dpi: f64,
+    },
+}
+
+impl From<ExportSize> for carto_session::ExportSize {
+    fn from(s: ExportSize) -> Self {
+        match s {
+            ExportSize::Pixels { width, height, dpi } => {
+                carto_session::ExportSize::Pixels { width, height, dpi }
+            }
+            ExportSize::Page {
+                width_mm,
+                height_mm,
+                dpi,
+            } => carto_session::ExportSize::Page {
+                width_mm,
+                height_mm,
+                dpi,
+            },
+        }
+    }
+}
+
+/// Options of `Engine.prepare_raster_export`.
+#[derive(Debug, Clone, Copy, uniffi::Record)]
+pub struct RasterExportOptions {
+    pub format: RasterFormat,
+    pub size: ExportSize,
+    /// The paper colour; `None` is transparent.
+    pub background: Option<StyleColor>,
+    /// Also write a world file (`.pgw`/`.tfw`) and `.prj` next to the image.
+    pub world_file: bool,
+    /// The extent to export (grown to the image's aspect); `None` is the
+    /// view, which is not changed either way.
+    pub extent: Option<ViewExtent>,
+}
+
+impl From<RasterExportOptions> for carto_session::RasterExportOptions {
+    fn from(o: RasterExportOptions) -> Self {
+        carto_session::RasterExportOptions {
+            format: o.format.into(),
+            size: o.size.into(),
+            background: o.background.map(Into::into),
+            world_file: o.world_file,
+            extent: o.extent.map(Into::into),
+        }
+    }
+}
+
+/// The files `RasterExportJob.run` wrote: the image, then the world file
+/// and `.prj` when asked for.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RasterExport {
+    pub files: Vec<String>,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl From<carto_session::RasterExport> for RasterExport {
+    fn from(e: carto_session::RasterExport) -> Self {
+        RasterExport {
+            files: e
+                .files
+                .into_iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect(),
+            width: e.width,
+            height: e.height,
+        }
+    }
+}
+
+/// Hears how far a `RasterExportJob.run` is. Implemented in Swift by the
+/// export sheet.
+#[uniffi::export(with_foreign)]
+pub trait ExportListener: Send + Sync {
+    /// `done` of `total` strips are written. Called on the thread running
+    /// the export; return `false` to cancel it (the partial file is
+    /// deleted and `run` fails with "the export was cancelled").
+    fn progress(&self, done: u32, total: u32) -> bool;
+}
+
+/// A raster export with its scene built, from
+/// `Engine.prepare_raster_export`. It holds nothing of the engine: run it
+/// on a background thread and the canvas keeps drawing meanwhile.
+#[derive(uniffi::Object)]
+pub struct RasterExportJob {
+    job: carto_session::RasterExportJob,
+}
+
+#[uniffi::export]
+impl RasterExportJob {
+    /// Image width in pixels.
+    pub fn width(&self) -> u32 {
+        self.job.size().0
+    }
+
+    /// Image height in pixels.
+    pub fn height(&self) -> u32 {
+        self.job.size().1
+    }
+
+    /// Render and write the image to `path` (and the world file and
+    /// `.prj`), reporting each strip to `listener`, which can cancel.
+    /// Blocks until done; call it off the main thread.
+    pub fn run(
+        &self,
+        path: String,
+        listener: Option<std::sync::Arc<dyn ExportListener>>,
+    ) -> Result<RasterExport, EngineError> {
+        let mut progress = |p: carto_session::ExportProgress| {
+            listener
+                .as_ref()
+                .is_none_or(|l| l.progress(p.done_rows, p.total_rows))
+        };
+        Ok(self.job.run(Path::new(&path), &mut progress)?.into())
+    }
+}
+
 /// Whether the canvas view is moving; see `Engine.render_into_texture`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum CanvasFrame {
@@ -431,6 +620,14 @@ impl Engine {
         self.with(|s| s.remove_layer(&id))
     }
 
+    /// Remove layers from anywhere in the tree as one undo step and return
+    /// how many were removed (a layer inside a removed group goes with it
+    /// and is not counted); 0, with no undo step, for an empty list. Nothing
+    /// is removed when any of them is missing or locked.
+    pub fn remove_layers(&self, ids: Vec<String>) -> Result<u32, EngineError> {
+        self.with(|s| s.remove_layers(&ids).map(|n| n as u32))
+    }
+
     pub fn view_extent(&self) -> ViewExtent {
         self.session
             .lock()
@@ -441,6 +638,31 @@ impl Engine {
                 max_x: 1.0,
                 max_y: 1.0,
             })
+    }
+
+    /// The scale denominator (the N of 1 : N) of the current view drawn
+    /// `width` × `height` points (the canvas size, not pixels): the scale the
+    /// renderer checks scale ranges and rules against.
+    pub fn view_scale_denominator(&self, width: u32, height: u32) -> f64 {
+        self.session
+            .lock()
+            .map(|s| s.view_scale_denominator(width, height))
+            .unwrap_or(f64::NAN)
+    }
+
+    /// The layers the current view, drawn `width` × `height` points, leaves
+    /// out because they or a group they are in are outside their scale
+    /// range, in `list_layers` order.
+    pub fn layers_hidden_by_scale(&self, width: u32, height: u32) -> Vec<ScaleHiddenLayer> {
+        self.session
+            .lock()
+            .map(|s| {
+                s.layers_hidden_by_scale(width, height)
+                    .into_iter()
+                    .map(Into::into)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub fn set_view_extent(&self, extent: ViewExtent) -> Result<(), EngineError> {
@@ -515,6 +737,19 @@ impl Engine {
             s.export_svg(Path::new(&path), width, height, &options.into())
                 .map(Into::into)
         })
+    }
+
+    /// Build the scene of a PNG or GeoTIFF export and return the job that
+    /// writes it. The scene is built here, under the engine's lock, and
+    /// cannot be cancelled; `RasterExportJob.run` renders without the
+    /// lock, strip by strip, and can. The scene's warnings are
+    /// `last_render_warnings` afterwards.
+    pub fn prepare_raster_export(
+        &self,
+        options: RasterExportOptions,
+    ) -> Result<std::sync::Arc<RasterExportJob>, EngineError> {
+        let job = self.with(|s| s.prepare_raster_export(&options.into()))?;
+        Ok(std::sync::Arc::new(RasterExportJob { job }))
     }
 
     /// Draw the map at `extent` into a Metal texture, normally the current
@@ -697,11 +932,154 @@ impl Engine {
     }
 }
 
+// Style library (#27) ------------------------------------------------------
+
+/// A style preset of the library: a complete style for one kind of
+/// geometry, applied with `Engine.apply_style_preset`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StylePresetSummary {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// `polygon`, `line` or `point`.
+    pub geometry: String,
+}
+
+impl From<carto_session::StylePresetSummary> for StylePresetSummary {
+    fn from(p: carto_session::StylePresetSummary) -> Self {
+        StylePresetSummary {
+            id: p.id,
+            name: p.name,
+            description: p.description,
+            geometry: p.geometry,
+        }
+    }
+}
+
+/// A named colour ramp: its evenly spaced stops, and the name style SQL's
+/// `color_ramp(name, t)` takes.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ColorRamp {
+    pub name: String,
+    /// `sequential`, `diverging` or `qualitative`.
+    pub kind: String,
+    pub stops: Vec<StyleColor>,
+}
+
+impl From<carto_session::ColorRamp> for ColorRamp {
+    fn from(r: carto_session::ColorRamp) -> Self {
+        ColorRamp {
+            name: r.name,
+            kind: r.kind.as_str().to_string(),
+            stops: r.stops.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// A named colour of the swatch palette, in a group such as `Water`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Swatch {
+    pub group: String,
+    pub name: String,
+    pub color: StyleColor,
+}
+
+impl From<carto_session::Swatch> for Swatch {
+    fn from(s: carto_session::Swatch) -> Self {
+        Swatch {
+            group: s.group,
+            name: s.name,
+            color: s.color.into(),
+        }
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    /// The style library's presets, in the order import matches them.
+    pub fn list_style_presets(&self) -> Vec<StylePresetSummary> {
+        self.session
+            .lock()
+            .map(|s| s.list_style_presets().into_iter().map(Into::into).collect())
+            .unwrap_or_default()
+    }
+
+    /// Give the vector layer the preset's style as one undo step. Returns
+    /// `false` when the style is unchanged (no undo step); an unknown preset
+    /// or a locked layer is an error.
+    pub fn apply_style_preset(
+        &self,
+        layer_id: String,
+        preset_id: String,
+    ) -> Result<bool, EngineError> {
+        self.with(|s| s.apply_style_preset(&layer_id, &preset_id))
+    }
+
+    /// The colour ramps `color_ramp(name, t)` knows.
+    pub fn color_ramps(&self) -> Vec<ColorRamp> {
+        self.session
+            .lock()
+            .map(|s| s.color_ramps().into_iter().map(Into::into).collect())
+            .unwrap_or_default()
+    }
+
+    /// The swatch palette: named colours in groups.
+    pub fn swatches(&self) -> Vec<Swatch> {
+        self.session
+            .lock()
+            .map(|s| s.swatches().into_iter().map(Into::into).collect())
+            .unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const LAYER: &str = "6a1f0f0e-8d3b-4c55-9a51-2b7f1e0c9d41";
+
+    /// The style library through the engine: presets applied as one undo
+    /// step `Engine.undo` reverts, ramps and swatches as records.
+    #[test]
+    fn style_presets_apply_and_undo() {
+        let engine = Engine::new();
+        assert!(engine.list_style_presets().len() >= 8);
+        let viridis = engine
+            .color_ramps()
+            .into_iter()
+            .find(|r| r.name == "viridis")
+            .unwrap();
+        assert_eq!(viridis.stops.len(), 9);
+        assert_eq!(viridis.kind, "sequential");
+        assert!(engine.swatches().iter().any(|s| s.group == "Water"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("countries.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [9, 0], [9, 9], [0, 0]]]}}]}"#,
+        )
+        .unwrap();
+        let Ok(layer) = engine.import_vector(path.to_string_lossy().into_owned(), None) else {
+            eprintln!("skipped style_presets_apply_and_undo: spatial extension unavailable");
+            return;
+        };
+        let imported = engine.get_style(layer.id.clone()).unwrap();
+        assert!(
+            engine
+                .apply_style_preset(layer.id.clone(), "water".into())
+                .unwrap()
+        );
+        assert_ne!(engine.get_style(layer.id.clone()).unwrap(), imported);
+        engine.undo().unwrap();
+        assert_eq!(engine.get_style(layer.id.clone()).unwrap(), imported);
+        assert!(
+            engine
+                .apply_style_preset(layer.id.clone(), "nope".into())
+                .is_err()
+        );
+    }
 
     /// The canvas measures gestures against this extent.
     #[test]
@@ -1017,6 +1395,103 @@ mod tests {
         };
         let err = Engine::new().render_svg(160, 100, embed).unwrap_err();
         assert_eq!(err.to_string(), "the project has no database yet");
+    }
+
+    /// The export sheet's raster path (#23): prepare under the lock, run
+    /// without it, with a listener that counts strips and one that cancels.
+    #[test]
+    fn raster_export_through_the_engine() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU32, Ordering};
+        struct Listener {
+            calls: AtomicU32,
+            cancel_after: u32,
+        }
+        impl ExportListener for Listener {
+            fn progress(&self, done: u32, total: u32) -> bool {
+                assert!(done <= total);
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                done < self.cancel_after
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let geojson = dir.path().join("square.geojson");
+        std::fs::write(
+            &geojson,
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
+            "properties": {}, "geometry": {"type": "Polygon",
+            "coordinates": [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}}]}"#,
+        )
+        .unwrap();
+        let engine = Engine::new();
+        engine
+            .import_vector(geojson.to_string_lossy().into_owned(), None)
+            .unwrap();
+        let options = RasterExportOptions {
+            format: RasterFormat::Tiff {
+                compression: TiffCompression::Deflate,
+            },
+            size: ExportSize::Page {
+                width_mm: 210.0,
+                height_mm: 297.0,
+                dpi: 300.0,
+            },
+            background: None,
+            world_file: true,
+            extent: None,
+        };
+        let job = engine.prepare_raster_export(options).unwrap();
+        assert_eq!((job.width(), job.height()), (2480, 3508));
+        // The engine is free while the job runs.
+        assert!(engine.session.try_lock().is_ok());
+
+        let path = dir.path().join("a4.tif");
+        let path_text = path.to_string_lossy().into_owned();
+        let counting = Arc::new(Listener {
+            calls: AtomicU32::new(0),
+            cancel_after: u32::MAX,
+        });
+        let written = job.run(path_text.clone(), Some(counting.clone())).unwrap();
+        assert_eq!(written.files.len(), 3, "{:?}", written.files);
+        assert_eq!(written.files[0], path_text);
+        assert_eq!(
+            counting.calls.load(Ordering::Relaxed),
+            2,
+            "2 strips of 2048 rows"
+        );
+        std::fs::remove_file(&path).unwrap();
+
+        let cancelling = Arc::new(Listener {
+            calls: AtomicU32::new(0),
+            cancel_after: 1,
+        });
+        let err = job.run(path_text.clone(), Some(cancelling)).unwrap_err();
+        assert_eq!(err.to_string(), "the export was cancelled");
+        assert!(!path.exists());
+
+        let png = dir.path().join("map.png").to_string_lossy().into_owned();
+        let small = RasterExportOptions {
+            format: RasterFormat::Png,
+            size: ExportSize::Pixels {
+                width: 160,
+                height: 100,
+                dpi: 72.0,
+            },
+            background: Some(StyleColor {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: 255,
+            }),
+            world_file: false,
+            extent: None,
+        };
+        let job = engine.prepare_raster_export(small).unwrap();
+        job.run(png.clone(), None).unwrap();
+        assert_eq!(
+            std::fs::read(&png).unwrap(),
+            engine.render_png(160, 100).unwrap()
+        );
     }
 
     /// The style inspector's path for SQL DuckDB rejects: the warning the app

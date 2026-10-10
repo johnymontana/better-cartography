@@ -12,6 +12,8 @@ carto-labels = { workspace = true }
 base64 = "0.22"
 geo-types = "0.7"
 geojson = "0.24"
+# Streaming PNG encoder for exports written strip by strip (`raster::PngWriter`).
+png = "0.18"
 # The render thread builds a scene's layers in parallel (`cache`).
 rayon = "1"
 serde_json = { workspace = true }

@@ -82,6 +82,9 @@ final class MapCanvasViewController: NSViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        // The map scale, which the layer list checks scale ranges at,
+        // depends on the canvas size.
+        document.state.setCanvasSize(view.bounds.size, engine: document.engine)
         redraw()
     }
 

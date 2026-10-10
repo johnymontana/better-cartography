@@ -1,0 +1,33 @@
+{
+  "id": "land",
+  "name": "Land",
+  "description": "Grey-blue polygons with a dark outline: the default for polygons.",
+  "geometry": "polygon",
+  "match": [
+    "land",
+    "continent",
+    "continents",
+    "island",
+    "islands"
+  ],
+  "style": {
+    "rules": [
+      {
+        "name": "default",
+        "symbol": {
+          "layers": [
+            {
+              "type": "fill",
+              "color": "#cfd8dc"
+            },
+            {
+              "type": "stroke",
+              "color": "#455a64",
+              "width": 0.6
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

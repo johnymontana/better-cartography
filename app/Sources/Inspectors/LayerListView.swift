@@ -7,10 +7,11 @@ import UniformTypeIdentifiers
 /// The layer tree in the sidebar: groups disclose their children; rows drag
 /// onto other rows to reorder (upper or lower edge: before or after the row)
 /// or into a group (the middle of a group row); the context menu groups,
-/// ungroups, renames inline (also on double-click), locks and sets opacity
-/// and blend mode. Every edit is one engine call, mirrored into the undo
-/// manager, after which the document refreshes `state` and the canvas
-/// redraws from its revision.
+/// ungroups, renames inline (also on double-click), locks, sets opacity
+/// and blend mode and deletes; Edit › Delete and the Delete key delete the
+/// selection while the list has focus. Every edit is one engine call,
+/// mirrored into the undo manager, after which the document refreshes
+/// `state` and the canvas redraws from its revision.
 struct LayerListView: View {
     @Bindable var state: DocumentState
     let document: MapDocument
@@ -24,11 +25,16 @@ struct LayerListView: View {
             LayerRow(
                 node: node,
                 isRenaming: renamingID == node.id,
+                outOfScale: outOfScaleHelp(node.id),
                 toggleVisibility: { toggle(node.layer) },
                 commitRename: { commitRename(node, $0) },
                 drop: { [document] id, placement in
                     document.dropLayer(id, on: node.id, placement: placement)
                 })
+        }
+        // Edit › Delete and the Delete key, while the list has focus.
+        .onDeleteCommand {
+            document.deleteLayers(state.selectedLayerIDs)
         }
         .contextMenu(forSelectionType: String.self) { ids in
             menu(for: ids)
@@ -46,6 +52,41 @@ struct LayerListView: View {
             }
         }
         .navigationTitle("Layers")
+    }
+
+    // MARK: - Scale ranges
+
+    /// For a layer the current view leaves out by scale range (its own or a
+    /// group's), a help tag naming the range; `nil` when it is in range.
+    private func outOfScaleHelp(_ id: String) -> String? {
+        guard let causeID = state.hiddenByScale[id],
+              let cause = state.layers.first(where: { $0.id == causeID })
+        else { return nil }
+        let range = Self.scaleRangeText(min: cause.minScale, max: cause.maxScale)
+        let scale = state.scaleDenominator
+        let now = scale.isFinite ? "; now 1 : \(Self.scaleText(scale))" : ""
+        if causeID == id {
+            return "Hidden at this scale (\(range)\(now))"
+        }
+        return "Hidden at this scale by the group “\(cause.name)” (\(range)\(now))"
+    }
+
+    /// `shown between 1 : 250,000 and 1 : 5,000,000`, or the one end there is.
+    private static func scaleRangeText(min: Double?, max: Double?) -> String {
+        switch (min, max) {
+        case let (min?, max?):
+            "shown between 1 : \(scaleText(min)) and 1 : \(scaleText(max))"
+        case let (min?, nil):
+            "shown zoomed out to 1 : \(scaleText(min)) or beyond"
+        case let (nil, max?):
+            "shown zoomed in to 1 : \(scaleText(max)) or closer"
+        case (nil, nil):
+            "no scale range"
+        }
+    }
+
+    private static func scaleText(_ denominator: Double) -> String {
+        denominator.formatted(.number.precision(.fractionLength(0)))
     }
 
     // MARK: - Context menu
@@ -104,6 +145,13 @@ struct LayerListView: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
+            }
+            .disabled(anyLocked)
+        }
+        if !targets.isEmpty {
+            Divider()
+            Button(targets.count > 1 ? "Delete \(targets.count) Layers" : "Delete") {
+                document.deleteLayers(ids)
             }
             .disabled(anyLocked)
         }
@@ -203,6 +251,9 @@ enum DropPlacement: Sendable {
 private struct LayerRow: View {
     let node: LayerNode
     let isRenaming: Bool
+    /// The help tag of a row whose layer the current view leaves out by
+    /// scale range, which dims it; `nil` when the layer is in range.
+    let outOfScale: String?
     let toggleVisibility: () -> Void
     /// The edited name, or `nil` when the rename was cancelled.
     let commitRename: (String?) -> Void
@@ -242,9 +293,11 @@ private struct LayerRow: View {
                 Text(layer.name)
                     .lineLimit(1)
                     .foregroundStyle(layer.visible ? .primary : .secondary)
+                    .modifier(OutOfScale(help: outOfScale))
             }
             Spacer(minLength: 4)
             badges
+                .modifier(OutOfScale(help: outOfScale))
         }
         .contentShape(Rectangle())
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
@@ -301,6 +354,21 @@ private struct LayerRow: View {
     }
 }
 
+/// Dims a row's name and badges, and gives them the help tag naming the
+/// range, while the current view leaves the layer out by scale range. The
+/// eye is not dimmed: it shows only the user's visibility switch.
+private struct OutOfScale: ViewModifier {
+    let help: String?
+
+    func body(content: Content) -> some View {
+        if let help {
+            content.opacity(0.45).help(help)
+        } else {
+            content
+        }
+    }
+}
+
 /// Tracks where over a row a layer is dragged, for the indicator, and on
 /// drop reads the dragged layer's id from the drag and hands it on. Text
 /// from elsewhere is ignored: `MapDocument.dropLayer` only moves ids of
@@ -352,6 +420,29 @@ private struct LayerDropDelegate: DropDelegate {
 }
 
 extension MapDocument {
+    /// Delete the layers `ids` (a group with what is in it) as one undo
+    /// step, “Delete Layer” or “Delete N Layers”, N counting the layers
+    /// not inside another one being deleted. Nothing is deleted when any of
+    /// them is locked or in a locked group; the engine says which.
+    func deleteLayers(_ ids: Set<String>) {
+        let layers = state.layers
+        let parents = Dictionary(layers.map { ($0.id, $0.parentId) }, uniquingKeysWith: { a, _ in a })
+        let targets = layers.map(\.id).filter(ids.contains)
+        guard !targets.isEmpty else { return }
+        let outermost = targets.filter { id in
+            var parent = parents[id] ?? nil
+            while let current = parent {
+                if ids.contains(current) { return false }
+                parent = parents[current] ?? nil
+            }
+            return true
+        }
+        let actionName = outermost.count == 1 ? "Delete Layer" : "Delete \(outermost.count) Layers"
+        performEngineEdit(actionName) { engine in
+            try engine.removeLayers(ids: targets) > 0
+        }
+    }
+
     /// Move the layer `id` to where it was dropped on the row of `targetID`,
     /// as one undo step. Ignores ids that are not layers of this document and
     /// drops onto the layer itself or into it; the engine refuses locked

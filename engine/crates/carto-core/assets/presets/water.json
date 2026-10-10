@@ -1,0 +1,44 @@
+{
+  "id": "water",
+  "name": "Water",
+  "description": "Light blue fill with a slightly darker hairline; keeps labels off it.",
+  "geometry": "polygon",
+  "match": [
+    "lake",
+    "lakes",
+    "water",
+    "waterbody",
+    "waterbodies",
+    "ocean",
+    "oceans",
+    "sea",
+    "seas",
+    "reservoir",
+    "reservoirs",
+    "bay",
+    "bays",
+    "glacier",
+    "glaciers"
+  ],
+  "style": {
+    "rules": [
+      {
+        "name": "default",
+        "symbol": {
+          "layers": [
+            {
+              "type": "fill",
+              "color": "#b8dcf5"
+            },
+            {
+              "type": "stroke",
+              "color": "#7fb3db",
+              "width": 0.3
+            }
+          ]
+        }
+      }
+    ],
+    "obstacle": true
+  }
+}

@@ -181,7 +181,7 @@ fn label_style(base: VectorStyle, placement: &str) -> VectorStyle {
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 15] = [
+const SCENES: [&str; 16] = [
     "polygons-3857",
     "lines-3857",
     "points-3857",
@@ -197,6 +197,7 @@ const SCENES: [&str; 15] = [
     "world-3413",
     "world-54030",
     "world-robin150",
+    "presets-8857",
 ];
 
 fn golden_dir() -> PathBuf {
@@ -323,6 +324,7 @@ fn scene(name: &str) -> Project {
             (EQUAL_EARTH, vec![layer("crescent", style)])
         }
         world if world.starts_with(WORLD) => (world_crs(world), world_layers()),
+        PRESETS => (EQUAL_EARTH, preset_layers()),
         _ => panic!("no scene {name}"),
     };
     let mut project = Project::new(name);
@@ -362,8 +364,11 @@ fn viewport(db: &Database, project: &Project) -> Viewport {
 
 fn display_list(db: &Database, project: &Project, vp: &Viewport) -> DisplayList {
     let dl = build_scene(db, project, vp).unwrap();
-    // A style DuckDB rejects still renders, with defaults and a warning.
-    assert!(dl.warnings.is_empty(), "{:?}", dl.warnings);
+    // A style DuckDB rejects still renders, with defaults and a warning. At
+    // 320×200 not every place of the preset scene finds room for its
+    // label, which it says.
+    let expected = |w: &String| project.name == PRESETS && w.contains("found no room");
+    assert!(dl.warnings.iter().all(expected), "{:?}", dl.warnings);
     dl
 }
 
@@ -381,7 +386,7 @@ fn render(db: &Database, project: &Project, vp: &Viewport) -> Vec<u8> {
 fn assert_golden(name: &str, dl: &DisplayList, vp: &Viewport) {
     let rgba = render_rgba(dl, vp.width_px, vp.height_px, Some(Color::WHITE)).unwrap();
     golden::assert_png(&golden_dir(), name, &rgba, WIDTH, HEIGHT);
-    if name.starts_with(WORLD) {
+    if name.starts_with(WORLD) || name == PRESETS {
         return;
     }
     let options = SvgOptions {
@@ -408,6 +413,40 @@ fn assert_scene(name: &str) {
 #[test]
 fn polygons_3857() {
     assert_scene("polygons-3857");
+}
+
+/// The polygons scene exported at 144 dpi (#23): the same 320×200-point
+/// display list drawn at two pixels per point in 2 × 2 tiles of 320×200
+/// pixels, the way a raster export draws, and compared with a 640×400
+/// reference.
+#[test]
+fn polygons_3857_144dpi() {
+    let name = "polygons-3857";
+    let Some(db) = database(name) else {
+        return;
+    };
+    let project = scene(name);
+    let vp = viewport(&db, &project);
+    let dl = display_list(&db, &project, &vp);
+    let (width, height) = (WIDTH * 2, HEIGHT * 2);
+    let mut rgba = Vec::new();
+    let mut strips = 0;
+    let done = carto_render::render_tiled(
+        &dl,
+        2.0,
+        (width, height),
+        Some(Color::WHITE),
+        WIDTH,
+        &mut |strip| {
+            strips += 1;
+            rgba.extend_from_slice(&strip.rgba);
+            Ok(true)
+        },
+    )
+    .unwrap();
+    assert!(done);
+    assert_eq!(strips, 2);
+    golden::assert_png(&golden_dir(), "polygons-3857-144dpi", &rgba, width, height);
 }
 
 #[test]
@@ -1106,12 +1145,17 @@ fn a_missing_label_fails() {
 /// scene scores at most 0.016. Its coordinates come from PROJ unchanged
 /// from run to run, so nothing shifts it in practice, and the Metal check
 /// below, which it passes (0.011), covers the anti-aliasing it does see.
+///
+/// Nor in `presets-8857`, the densest scene by far (some 40 place labels
+/// and 190 markers in 320×200): shifted, it scores 0.024. Its data is as
+/// fixed as the corpus's, and the Metal check covers it too.
 #[test]
 fn sub_pixel_jitter_passes() {
     let Some(db) = database("sub_pixel_jitter_passes") else {
         return;
     };
-    let calibrated = |name: &&str| available(name) && *name != "world-3035";
+    let uncalibrated = ["world-3035", PRESETS];
+    let calibrated = |name: &&str| available(name) && !uncalibrated.contains(name);
     for name in SCENES.into_iter().filter(calibrated) {
         let score = score_change(&db, name, |_, vp| {
             let d = 0.3 / vp.scale();
@@ -1178,10 +1222,13 @@ fn the_metal_backend_passes_against_the_cpu_raster() {
 /// The name prefix of the corpus scenes.
 const WORLD: &str = "world-";
 
-/// Natural Earth's tables in the corpus scenes, and their files.
-const NATURAL_EARTH: [(&str, &str); 2] = [
+/// Natural Earth's tables in the corpus scenes and the preset scene, and
+/// their files.
+const NATURAL_EARTH: [(&str, &str); 4] = [
     ("countries", "ne_110m_admin_0_countries.geojson"),
     ("rivers", "ne_110m_rivers_lake_centerlines.geojson"),
+    ("lakes", "ne_110m_lakes.geojson"),
+    ("places", "ne_110m_populated_places.geojson"),
 ];
 
 fn natural_earth_path(file: &str) -> PathBuf {
@@ -1196,9 +1243,10 @@ fn has_natural_earth() -> bool {
         .all(|(_, file)| natural_earth_path(file).exists())
 }
 
-/// Whether the scene's data is at hand: the corpus needs Natural Earth.
+/// Whether the scene's data is at hand: the corpus and the preset scene
+/// need Natural Earth.
 fn available(scene: &str) -> bool {
-    !scene.starts_with(WORLD) || has_natural_earth()
+    !(scene.starts_with(WORLD) || scene == PRESETS) || has_natural_earth()
 }
 
 /// A corpus scene's map CRS, from its name.
@@ -1222,6 +1270,37 @@ fn world_layers() -> Vec<Layer> {
         layer("countries", VectorStyle::default_polygon()),
         layer("rivers", VectorStyle::default_line()),
     ]
+}
+
+// Style library (#27) -----------------------------------------------------
+//
+// The four Natural Earth 1:110m layers with the styles an import gives them,
+// from the style library's presets: the seed of #28's reference map.
+
+/// The name of the preset scene.
+const PRESETS: &str = "presets-8857";
+
+/// Natural Earth's layers as `Session::import_vector` styles them: the
+/// preset for each file's name and geometry, fitted to its columns (the
+/// populated places have `NAME` and `POP_MAX`).
+fn preset_layers() -> Vec<Layer> {
+    use carto_core::library::default_style_for;
+    let imported = |table: &str, geometry: &str, columns: &[&str]| {
+        let (_, file) = NATURAL_EARTH.iter().find(|(t, _)| *t == table).unwrap();
+        let stem = file.trim_end_matches(".geojson");
+        layer(table, default_style_for(stem, Some(geometry), columns))
+    };
+    vec![
+        imported("countries", "MULTIPOLYGON", &["NAME", "POP_EST"]),
+        imported("lakes", "POLYGON", &["name"]),
+        imported("rivers", "LINESTRING", &["name"]),
+        imported("places", "POINT", &["NAME", "POP_MAX"]),
+    ]
+}
+
+#[test]
+fn presets_8857() {
+    assert_scene(PRESETS);
 }
 
 /// Web Mercator: Antarctica stops at 85.05° S instead of running to

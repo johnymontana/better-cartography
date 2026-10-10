@@ -111,6 +111,15 @@ impl Viewport {
     }
 }
 
+/// The scale denominator `project` is drawn at through `vp`: the one scale
+/// ranges ([`Layer::shows_at_scale`]), rule ranges and style expressions see.
+/// Map units are metres, or degrees when the map CRS is geographic.
+pub fn map_scale_denominator(project: &Project, vp: &Viewport) -> f64 {
+    vp.scale_denominator(carto_data::geographic_degrees_per_unit(
+        &project.crs.to_auth_string(),
+    ))
+}
+
 /// A uniform scale followed by a translation in pixel space:
 /// `p' = p * scale + translate`. Used to draw a scene built for one viewport
 /// into another without rebuilding it, and to go from points to device pixels.
@@ -210,9 +219,7 @@ pub(crate) fn drawn_vector_layers<'a>(project: &'a Project, vp: &Viewport) -> Ve
             }
         }
     }
-    let scale = vp.scale_denominator(carto_data::geographic_degrees_per_unit(
-        &project.crs.to_auth_string(),
-    ));
+    let scale = map_scale_denominator(project, vp);
     let mut out = Vec::new();
     walk(&project.layers, scale, &mut out);
     out
@@ -229,9 +236,7 @@ pub(crate) fn assemble(
     let mut root = Group::named("map");
     let mut warnings = Vec::new();
     let mut labels = LabelPass::default();
-    let scale = vp.scale_denominator(carto_data::geographic_degrees_per_unit(
-        &project.crs.to_auth_string(),
-    ));
+    let scale = map_scale_denominator(project, vp);
     for layer in &project.layers {
         if let Some(g) = assemble_layer(layer, scale, fragment, &mut labels, &mut warnings) {
             root.push(Item::Group(g));
@@ -345,8 +350,7 @@ pub(crate) fn build_fragment(
     };
     let params = RenderParams {
         target_crs: &target_crs,
-        scale_denominator: vp
-            .scale_denominator(carto_data::geographic_degrees_per_unit(&target_crs)),
+        scale_denominator: map_scale_denominator(project, vp),
         view_bbox: vp.extent,
         window: carto_data::layer_window(query_rect(&vp.extent), &source_crs, &target_crs),
     };
