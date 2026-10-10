@@ -446,3 +446,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   the feature is left out if even that fails, and a render warning counts the features
   repaired or left out. Geometries GEOS clips as they are, the golden scenes among them,
   are unchanged.
+- No visible layer draws nothing in silence (#218): a vector layer that reads a file directly
+  (`VectorSource::File`), which the renderer does not draw yet, now adds one render warning
+  naming the layer and its file to every render, canvas and export alike, as raster and
+  terrain layers do until they are drawn; before, all three were skipped without a word.
+  Imports always make table layers, so such a layer only comes from a hand-written
+  `project.json`; drawing it through `ST_Read` is left for later.

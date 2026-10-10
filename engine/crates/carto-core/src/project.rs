@@ -334,7 +334,14 @@ pub enum VectorSource {
         geometry_column: String,
         crs: Crs,
     },
-    /// A file read on demand through GDAL (not imported).
+    /// A file read on demand through GDAL (not imported). Not drawn yet:
+    /// a render leaves the layer empty and warns, naming it.
+    //
+    // Nothing in the engine creates such a layer (imports always make a
+    // `Table`), so rather than reject a project that has one at load, the
+    // renderer warns (#218). Drawing it means reading it through DuckDB's
+    // `ST_Read` on each render, with the same window, clip and style path
+    // as a table.
     File {
         path: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
