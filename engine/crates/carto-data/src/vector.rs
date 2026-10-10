@@ -1,4 +1,4 @@
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::path::Path;
 
 use carto_core::Crs;
@@ -36,13 +36,28 @@ pub fn validate_crs(definition: &str) -> Result<(), DataError> {
     if body.starts_with("dict:") || lower.contains("init=") {
         return Err(invalid("it refers to a file, and CRS files are not read"));
     }
+    // GDAL forwards PROJ's diagnostic through its thread-local CPL error.
+    // Reset it first: a parser refusal can leave no diagnostic of its own.
+    unsafe { gdal_sys::CPLErrorReset() };
     let Some(srs) = spatial_ref_without_io(d) else {
-        // GDAL does not say why it failed; this only picks the message.
         let looks_like_location = body.starts_with(['/', '~', '.']) || body.contains("://");
-        return Err(invalid(if looks_like_location {
-            "file paths and URLs are not accepted"
+        if looks_like_location {
+            return Err(invalid("file paths and URLs are not accepted"));
+        }
+        // SAFETY: CPL owns a NUL-terminated, thread-local error string. Copy
+        // it before another GDAL call can replace it.
+        let message = unsafe {
+            let p = gdal_sys::CPLGetLastErrorMsg();
+            if p.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(p).to_string_lossy().into_owned()
+            }
+        };
+        return Err(invalid(if message.is_empty() {
+            "PROJ cannot parse the definition"
         } else {
-            "PROJ does not recognise it"
+            &message
         }));
     };
     if !(srs.is_geographic() || srs.is_projected()) {
@@ -187,8 +202,8 @@ mod tests {
     fn rejects_unusable_definitions() {
         for (bad, reason) in [
             ("", "empty"),
-            ("EPSG:999999", "recognise"),
-            ("not a projection", "recognise"),
+            ("EPSG:999999", "crs not found"),
+            ("not a projection", "cannot parse"),
             ("EPSG:5703", "geographic or projected"), // vertical (NAVD88 height)
             ("EPSG:4978", "geographic or projected"), // geocentric
             ("/etc/hosts", "file paths"),
@@ -197,8 +212,8 @@ mod tests {
             ("ESRI::/etc/hosts", "file paths"),
             ("ESRI::https://example.com/x", "URLs"),
             ("ESRI::/vsicurl/https://example.com/x.prj", "file paths"),
-            ("etc/hosts", "recognise"),
-            ("crs.prj", "recognise"),
+            ("etc/hosts", "cannot parse"),
+            ("crs.prj", "cannot parse"),
             ("DICT:epsg,4326", "file"),
             ("ESRI::dict:epsg,4326", "file"),
             ("+init=epsg:3857", "file"),
@@ -207,8 +222,25 @@ mod tests {
             assert_rejected(bad, reason);
         }
         let long = format!("+proj=nonsense {}", "x".repeat(200));
-        let msg = validate_crs(&long).unwrap_err().to_string();
-        assert!(msg.chars().count() < 140, "{msg}");
+        let err = validate_crs(&long).unwrap_err();
+        let DataError::InvalidCrs { definition, reason } = err else {
+            panic!("{err}");
+        };
+        assert_eq!(definition.chars().count(), 60);
+        assert!(reason.contains("Unknown projection"), "{reason}");
+    }
+
+    #[test]
+    fn reports_invalid_projection_parameters_and_clears_stale_errors() {
+        let degenerate =
+            "+proj=aea +lat_1=-60 +lat_2=60 +lat_0=0 +lon_0=0 +datum=WGS84 +units=m +no_defs";
+        let err = validate_crs(degenerate).unwrap_err().to_string();
+        assert!(err.contains("Invalid value for lat_1 and lat_2"), "{err}");
+        assert!(err.contains("|lat_1 + lat_2| should be > 0"), "{err}");
+        assert!(!err.contains("does not recognise"), "{err}");
+        // This parser refusal produces no CPL error, and must not reuse
+        // the degenerate conic's diagnostic from the preceding call.
+        assert_rejected("not a projection", "cannot parse the definition");
     }
 
     /// GDAL's plain `SetFromUserInput` opens any definition it does not
