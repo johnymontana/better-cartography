@@ -12,7 +12,7 @@ pub mod window;
 pub use db::{
     ColumnInfo, Database, ImportSummary, TableInfo, geographic_degrees_per_unit, is_geographic,
 };
-pub use raster::{RasterInfo, raster_info};
+pub use raster::{GeoTiffWriter, RasterInfo, TiffCompression, crs_esri_wkt, crs_wkt, raster_info};
 pub use style_query::{
     CompiledQuery, Property, RenderParams, Slot, SlotValue, StyledRow, TableSource,
 };

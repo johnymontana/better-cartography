@@ -1,3 +1,7 @@
+use std::cell::RefCell;
+use std::io::Write;
+use std::rc::Rc;
+
 use carto_core::display_list::{
     BlendMode, DisplayList, FillRule, Group, ImageItem, Item, LineCap, LineJoin, Path, PathCmd,
     PathItem, TextItem,
@@ -5,28 +9,217 @@ use carto_core::display_list::{
 use carto_core::style::Color;
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::{
-    AlphaType, BlendMode as SkBlend, Canvas, ClipOp, Color as SkColor, ColorType, Data,
-    EncodedImageFormat, FilterMode, Image, ImageInfo, MipmapMode, Paint as SkPaint, PaintCap,
-    PaintJoin, PaintStyle, Path as SkPath, PathBuilder, PathEffect, PathFillType, Picture, RSXform,
-    Rect, SamplingOptions, Surface, images, surfaces,
+    AlphaType, BlendMode as SkBlend, Canvas, ClipOp, Color as SkColor, ColorType, Data, FilterMode,
+    Image, ImageInfo, MipmapMode, Paint as SkPaint, PaintCap, PaintJoin, PaintStyle,
+    Path as SkPath, PathBuilder, PathEffect, PathFillType, Picture, RSXform, Rect, SamplingOptions,
+    Surface, images, surfaces,
 };
 
 use crate::{RenderError, text};
 
-/// Render to PNG bytes.
+/// Render to PNG bytes: one point per pixel, through [`render_tiled`] and
+/// [`PngWriter`], so a PNG in memory is byte for byte the PNG an export of
+/// the same size writes to a file.
 pub fn render_png(
     dl: &DisplayList,
     width: u32,
     height: u32,
     background: Option<Color>,
 ) -> Result<Vec<u8>, RenderError> {
-    let mut surface = new_surface(width, height)?;
-    draw(surface.canvas(), dl, background);
-    let image = surface.image_snapshot();
-    let data = image
-        .encode(None, EncodedImageFormat::PNG, 100)
-        .ok_or(RenderError::Encode)?;
-    Ok(data.as_bytes().to_vec())
+    let mut png = PngWriter::new(Vec::new(), width, height, has_alpha(background))
+        .map_err(|_| RenderError::Encode)?;
+    render_tiled(
+        dl,
+        1.0,
+        (width, height),
+        background,
+        DEFAULT_TILE,
+        &mut |strip| {
+            png.write_strip(strip).map_err(|_| RenderError::Encode)?;
+            Ok(true)
+        },
+    )?;
+    png.finish().map_err(|_| RenderError::Encode)
+}
+
+/// Whether an image drawn on `background` can have transparent pixels: an
+/// exported PNG or TIFF then carries an alpha channel.
+pub fn has_alpha(background: Option<Color>) -> bool {
+    background.is_none_or(|c| c.a < 255)
+}
+
+/// Largest tile side [`render_tiled`] draws by default, in pixels: a tile
+/// surface is at most 16 MB, a strip of tiles 8 KB per pixel of width.
+pub const DEFAULT_TILE: u32 = 2048;
+
+/// One band of rows of a tiled rendering, the full image width.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Strip {
+    /// The first row, from the top of the image.
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    /// Unpremultiplied RGBA8, row-major, `width × height × 4` bytes.
+    pub rgba: Vec<u8>,
+}
+
+/// Draw `dl`, laid out in points, at `pixels_per_point` into an image of
+/// `pixels` (width, height) without ever holding the whole image: tiles of
+/// at most `tile` pixels a side are drawn one after the other on one small
+/// surface, under `translate(-x, -y)` then `scale(s, s)`, and each row of
+/// tiles is handed to `sink` as one [`Strip`], top to bottom. Memory is one
+/// strip plus one tile, whatever the image's height.
+///
+/// The tile offsets are whole pixels, so geometry lands on the same pixel
+/// grid in every tile. An image of one tile (up to `tile` a side) is byte
+/// for byte the render of one surface; with more tiles, anti-aliased edge
+/// pixels differ slightly, because Skia chops path edges at each tile's
+/// bounds before scan conversion (`tiled_rendering_matches_one_surface`
+/// bounds the difference). Labels are placed once, when the display list
+/// is built, so every tile draws the same placement.
+///
+/// `sink` returns `false` to stop; the result is then `Ok(false)`, and
+/// `Ok(true)` once every strip was delivered. An image without area is
+/// refused with [`RenderError::Surface`].
+pub fn render_tiled(
+    dl: &DisplayList,
+    pixels_per_point: f64,
+    pixels: (u32, u32),
+    background: Option<Color>,
+    tile: u32,
+    sink: &mut dyn FnMut(&Strip) -> Result<bool, RenderError>,
+) -> Result<bool, RenderError> {
+    let (width, height) = pixels;
+    if width == 0 || height == 0 {
+        return Err(RenderError::Surface(width, height));
+    }
+    let tile = tile.max(1);
+    let (tile_w, tile_h) = (tile.min(width), tile.min(height));
+    let mut surface = new_surface(tile_w, tile_h)?;
+    let scale = pixels_per_point as f32;
+    let row_bytes = width as usize * 4;
+    let mut strip = Strip {
+        y: 0,
+        width,
+        height: 0,
+        rgba: Vec::new(),
+    };
+    let mut y = 0;
+    while y < height {
+        let strip_h = tile_h.min(height - y);
+        strip.y = y;
+        strip.height = strip_h;
+        strip.rgba.resize(row_bytes * strip_h as usize, 0);
+        let mut x = 0;
+        while x < width {
+            let w = tile_w.min(width - x);
+            let canvas = surface.canvas();
+            canvas.save();
+            canvas.reset_matrix();
+            canvas.translate((-(x as f32), -(y as f32)));
+            canvas.scale((scale, scale));
+            draw(canvas, dl, background);
+            canvas.restore();
+            let info = ImageInfo::new(
+                (w as i32, strip_h as i32),
+                ColorType::RGBA8888,
+                AlphaType::Unpremul,
+                None,
+            );
+            let start = x as usize * 4;
+            if !surface.read_pixels(&info, &mut strip.rgba[start..], row_bytes, (0, 0)) {
+                return Err(RenderError::Encode);
+            }
+            x += w;
+        }
+        if !sink(&strip)? {
+            return Ok(false);
+        }
+        y += strip_h;
+    }
+    Ok(true)
+}
+
+/// A PNG written strip by strip with the `png` crate's streaming encoder:
+/// RGBA8, or RGB8 when `alpha` is off (the strips' alpha is then dropped).
+/// Strips come top to bottom, as [`render_tiled`] delivers them;
+/// [`finish`](Self::finish) completes the image and hands the writer back.
+pub struct PngWriter<W: Write + 'static> {
+    stream: png::StreamWriter<'static, Shared<W>>,
+    out: Shared<W>,
+    alpha: bool,
+    row: Vec<u8>,
+}
+
+/// The writer under a [`PngWriter`]: the encoder owns one handle, the
+/// `PngWriter` the other, so that the writer comes back after the encoder
+/// (which writes the last chunk when dropped) is gone.
+struct Shared<W>(Rc<RefCell<W>>);
+
+impl<W: Write> Write for Shared<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.borrow_mut().flush()
+    }
+}
+
+impl<W: Write + 'static> PngWriter<W> {
+    pub fn new(out: W, width: u32, height: u32, alpha: bool) -> std::io::Result<Self> {
+        let out = Rc::new(RefCell::new(out));
+        let mut encoder = png::Encoder::new(Shared(out.clone()), width, height);
+        encoder.set_color(if alpha {
+            png::ColorType::Rgba
+        } else {
+            png::ColorType::Rgb
+        });
+        encoder.set_depth(png::BitDepth::Eight);
+        let stream = encoder
+            .write_header()
+            .and_then(|w| w.into_stream_writer())
+            .map_err(png_io)?;
+        Ok(PngWriter {
+            stream,
+            out: Shared(out),
+            alpha,
+            row: Vec::new(),
+        })
+    }
+
+    pub fn write_strip(&mut self, strip: &Strip) -> std::io::Result<()> {
+        if self.alpha {
+            return self.stream.write_all(&strip.rgba);
+        }
+        for row in strip.rgba.chunks_exact(strip.width as usize * 4) {
+            self.row.clear();
+            self.row
+                .extend(row.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]));
+            self.stream.write_all(&self.row)?;
+        }
+        Ok(())
+    }
+
+    /// Write the end of the image and return the writer, flushed. Fails
+    /// when rows are missing.
+    pub fn finish(self) -> std::io::Result<W> {
+        // The stream writes the image data's last chunk; the encoder it
+        // owns writes IEND as it is dropped, here.
+        self.stream.finish().map_err(png_io)?;
+        let out = Rc::try_unwrap(self.out.0)
+            .map_err(|_| std::io::Error::other("the PNG encoder outlived its stream"))?;
+        let mut out = out.into_inner();
+        out.flush()?;
+        Ok(out)
+    }
+}
+
+fn png_io(e: png::EncodingError) -> std::io::Error {
+    match e {
+        png::EncodingError::IoError(e) => e,
+        e => std::io::Error::other(e),
+    }
 }
 
 /// Render to unpremultiplied RGBA8 pixels (row-major), mainly for tests.
@@ -610,6 +803,182 @@ mod tests {
     fn png_encodes() {
         let png = render_png(&DisplayList::default(), 4, 4, Some(Color::WHITE)).unwrap();
         assert_eq!(&png[1..4], b"PNG");
+    }
+
+    /// A 320×200 point scene with what can differ at a tile seam: fills
+    /// and dashed strokes across seams, a clipped group drawn through a
+    /// layer, markers, and haloed curved text.
+    fn seam_scene() -> DisplayList {
+        let mut root = Group::default();
+        root.push(Item::Path(PathItem {
+            path: Path::polygon(&[[10.3, 12.7], [300.1, 20.5], [250.9, 190.2], [30.4, 170.6]]),
+            fill: Some(Color::rgb(0xcf, 0xd8, 0xdc).into()),
+            stroke: Some(Stroke::new(Color::rgb(0x45, 0x5a, 0x64), 1.3)),
+            feature: None,
+        }));
+        root.push(Item::Path(PathItem {
+            path: Path::polyline(&[[0.0, 100.0], [77.7, 15.2], [160.5, 180.1], [319.0, 33.3]]),
+            fill: None,
+            stroke: Some(Stroke {
+                dash: Some(vec![6.0, 3.5]),
+                ..Stroke::new(Color::rgb(200, 30, 30), 2.7)
+            }),
+            feature: None,
+        }));
+        let mut clipped = Group {
+            clip: Some(Path::circle(170.0, 100.0, 47.3)),
+            opacity: 0.6,
+            blend: BlendMode::Multiply,
+            ..Default::default()
+        };
+        for i in 0..12 {
+            let c = 120.0 + 9.1 * i as f32;
+            clipped.push(Item::Path(PathItem {
+                path: Path::circle(c, 60.0 + 7.3 * i as f32, 3.0),
+                fill: Some(Color::rgb(30, 90, 200).into()),
+                stroke: None,
+                feature: None,
+            }));
+        }
+        root.push(Item::Group(clipped));
+        root.push(Item::Text(sea_on_arc([160.0, 150.0], 90.0)));
+        DisplayList {
+            root,
+            ..Default::default()
+        }
+    }
+
+    /// `dl` drawn at `scale` on one surface of `width`×`height` pixels.
+    fn single_surface(dl: &DisplayList, scale: f32, width: u32, height: u32) -> Vec<u8> {
+        let mut surface = new_surface(width, height).unwrap();
+        surface.canvas().scale((scale, scale));
+        draw(surface.canvas(), dl, None);
+        let info = ImageInfo::new(
+            (width as i32, height as i32),
+            ColorType::RGBA8888,
+            AlphaType::Unpremul,
+            None,
+        );
+        let mut buf = vec![0u8; (width * height * 4) as usize];
+        assert!(surface.read_pixels(&info, &mut buf, (width * 4) as usize, (0, 0)));
+        buf
+    }
+
+    /// The tiles' strips, joined.
+    fn tiled(dl: &DisplayList, scale: f64, width: u32, height: u32, tile: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut next_y = 0;
+        let done = render_tiled(dl, scale, (width, height), None, tile, &mut |strip| {
+            assert_eq!((strip.y, strip.width), (next_y, width));
+            assert!(strip.height <= tile);
+            next_y += strip.height;
+            out.extend_from_slice(&strip.rgba);
+            Ok(true)
+        })
+        .unwrap();
+        assert!(done);
+        assert_eq!(next_y, height);
+        out
+    }
+
+    /// Largest difference of a premultiplied channel, 0–255, between two
+    /// unpremultiplied RGBA renderings.
+    fn max_premultiplied_difference(a: &[u8], b: &[u8]) -> u32 {
+        let pm = |p: &[u8], i: usize| u32::from(p[i]) * u32::from(p[3]) / 255;
+        a.chunks(4)
+            .zip(b.chunks(4))
+            .map(|(a, b)| {
+                (0..3)
+                    .map(|i| pm(a, i).abs_diff(pm(b, i)))
+                    .chain([u32::from(a[3]).abs_diff(u32::from(b[3]))])
+                    .max()
+                    .unwrap_or(0)
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// One tile is the single-surface rendering, byte for byte. Smaller
+    /// tiles are not, and cannot be: Skia's CPU rasterizer chops a path's
+    /// edges at the device bounds before scan conversion, so an edge that
+    /// crosses a tile's edge is re-quantized with a slightly different
+    /// slope, and its anti-aliased pixels (along the whole edge, not only at
+    /// the seam) change by up to about 60 of 255 levels. That is accepted
+    /// (#23); this test pins it at that size and perceptually far below the
+    /// golden-image threshold, at 72 and 144 dpi. A larger difference,
+    /// or any difference with one tile, is a regression.
+    #[test]
+    fn tiled_rendering_matches_one_surface() {
+        let dl = seam_scene();
+        for scale in [1u32, 2] {
+            let (w, h) = (320 * scale, 200 * scale);
+            let one = single_surface(&dl, scale as f32, w, h);
+            assert!(one.chunks(4).any(|p| p[3] == 0), "transparent paper");
+            assert!(one.chunks(4).any(|p| p[3] == 255), "something drawn");
+            assert!(
+                tiled(&dl, scale.into(), w, h, DEFAULT_TILE) == one,
+                "{scale}×: one tile is the single surface"
+            );
+            for tile in [16, 100, 160] {
+                let tiles = tiled(&dl, scale.into(), w, h, tile);
+                let max = max_premultiplied_difference(&one, &tiles);
+                assert!(max <= 80, "{scale}×, {tile}-px tiles: {max} levels");
+                let score = carto_testkit::golden::dssim(&one, &tiles, w, h);
+                assert!(
+                    score < carto_testkit::golden::THRESHOLD / 4.0,
+                    "{scale}×, {tile}-px tiles: dssim {score}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tiled_rendering_stops_when_the_sink_says_so() {
+        let mut strips = 0;
+        let done = render_tiled(&seam_scene(), 1.0, (320, 200), None, 64, &mut |_| {
+            strips += 1;
+            Ok(strips < 2)
+        })
+        .unwrap();
+        assert!(!done);
+        assert_eq!(strips, 2);
+        assert!(matches!(
+            render_tiled(&seam_scene(), 1.0, (0, 200), None, 64, &mut |_| Ok(true)),
+            Err(RenderError::Surface(0, 200))
+        ));
+    }
+
+    /// Decoded with the `png` crate: (colour type, pixels as RGBA).
+    fn decode(png: &[u8]) -> (png::ColorType, Vec<u8>) {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        buf.truncate(info.buffer_size());
+        let rgba = match info.color_type {
+            png::ColorType::Rgb => buf
+                .chunks_exact(3)
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect(),
+            _ => buf,
+        };
+        (info.color_type, rgba)
+    }
+
+    /// An opaque background gives an RGB PNG, none an RGBA one, each with
+    /// the pixels `render_rgba` draws.
+    #[test]
+    fn png_is_rgb_on_paper_and_rgba_without() {
+        let dl = seam_scene();
+        for (background, color_type) in [
+            (Some(Color::WHITE), png::ColorType::Rgb),
+            (None, png::ColorType::Rgba),
+        ] {
+            let (ty, pixels) = decode(&render_png(&dl, 320, 200, background).unwrap());
+            assert_eq!(ty, color_type);
+            assert!(pixels == render_rgba(&dl, 320, 200, background).unwrap());
+        }
     }
 
     // Text. These probe pixels; the golden-image harness (#25) should turn

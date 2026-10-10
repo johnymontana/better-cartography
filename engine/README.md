@@ -325,6 +325,50 @@ carto style set map.bcarto <lakes-layer> --json - <<'EOF'
 EOF
 ```
 
+## Export
+
+`carto export` writes SVG (`carto-render::svg`), PNG or GeoTIFF; the format comes from
+`--format` or the extension of `--out` (`.svg`, `.png`, `.tif`/`.tiff`).
+
+**Geometry.** A map is laid out in points (1/72 in), the unit of every style length. A raster
+export has a page in points and a resolution: `--width/--height` in pixels give a page of
+`pixels × 72 / dpi` points, `--page WxH` in millimetres one of `mm / 25.4 × 72` points and
+`round(mm / 25.4 × dpi)` pixels. The display list is built once for the page, so the scale
+denominator that styles and scale ranges see is the paper scale, and labels are placed once
+for the whole page; it is drawn at `dpi / 72` pixels per point, so a 1-point stroke is 4.2
+pixels at 300 dpi. At 72 dpi one pixel is one point, as `carto render` draws. The extent (the
+view, or `--extent`) is grown to the image's aspect ratio and spans the image edge to edge.
+
+```sh
+carto export map.bcarto -o a1.png --page 594x841 --dpi 300 --progress   # 7016 × 9933 px
+carto export map.bcarto -o map.tif --dpi 150 --world-file --compress deflate
+carto export map.bcarto -o clear.png --transparent
+```
+
+**Tiles.** `render_tiled` draws tiles of at most 2048 px a side on one small surface, under
+whole-pixel offsets, and hands each row of tiles to the writer as a strip: memory is one strip
+(width × 2048 × 4 bytes) plus a tile, whatever the height. An image of one tile is byte for
+byte a single-surface render. With more tiles, anti-aliased edge pixels differ by up to about
+60 of 255 levels, invisibly (`tiled_rendering_matches_one_surface`): Skia chops path edges at
+each tile's bounds before scan conversion, which re-quantizes their slopes. The PNG writer is the
+`png` crate's streaming encoder (RGB on paper, RGBA with `--transparent`); `render_png` goes
+through it too, so `carto render` and `carto export` of the same size write the same bytes.
+
+**GeoTIFF.** Every TIFF is a GeoTIFF: GDAL's GTiff driver, tiled, LZW by default (`--compress
+deflate|none`), BigTIFF when it could pass 4 GB, 3 bands or 4 with unassociated alpha, the
+geotransform `[min_x, px, 0, max_y, 0, -px]` (square pixels) and the map CRS as WKT.
+`--world-file` also writes `<stem>.tfw` (`.pgw` for a PNG), whose last two lines are the centre
+of the top-left pixel, and `<stem>.prj`. The view's rotation is not drawn, so the world file
+describes the image exactly.
+
+**Jobs and cancellation.** `Session::prepare_raster_export` builds the scene (this part is not
+cancellable) and returns a `RasterExportJob` holding the display list and nothing of the
+session; `RasterExportJob::run` renders and writes it, calling back after each strip. Returning
+`false` cancels: the partial file is deleted and the error is `SessionError::Cancelled`. In the
+app, `Engine.prepare_raster_export` takes the engine lock only for the scene, and
+`RasterExportJob.run` runs on a background thread with an `ExportListener`, so the canvas keeps
+drawing during an export.
+
 ## Golden images and SVG snapshots
 
 `carto-render/tests/golden.rs` renders small inline fixtures (polygons with a hole,

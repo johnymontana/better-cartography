@@ -16,11 +16,11 @@ use carto_core::display_list::{BlendMode, DisplayList};
 use carto_core::library;
 use carto_core::package::{self, Manifest, PackageError};
 use carto_core::{Crs, Layer, LayerId, LayerKind, Project, VectorSource, VectorStyle, View};
-use carto_data::{DataError, Database, sanitize_table_name};
+use carto_data::{DataError, Database, GeoTiffWriter, sanitize_table_name};
 use carto_render::metal::with_shared_renderer;
 use carto_render::{
-    Frame, RenderError, SceneCache, ViewTransform, Viewport, build_scene, map_scale_denominator,
-    render_png, write_svg,
+    DEFAULT_TILE, Frame, PngWriter, RenderError, SceneCache, Strip, ViewTransform, Viewport,
+    build_scene, has_alpha, map_scale_denominator, render_tiled, write_svg,
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +31,7 @@ pub use carto_core::library::{ColorRamp, RampKind, Swatch};
 pub use carto_core::style;
 pub use carto_core::{Color, SimpleStyle};
 pub use carto_data::ColumnInfo;
+pub use carto_data::TiffCompression;
 pub use carto_render::metal::MetalTarget;
 pub use carto_render::svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit};
 pub use carto_render::{FrameKind, SceneObserver};
@@ -67,6 +68,9 @@ pub enum SessionError {
         path: PathBuf,
         error: std::io::Error,
     },
+    /// A raster export stopped by its progress callback; it left no file.
+    #[error("the export was cancelled")]
+    Cancelled,
 }
 
 /// A style preset of the library, as [`Session::list_style_presets`]
@@ -259,6 +263,369 @@ fn write_svg_files(path: &Path, doc: &SvgDocument) -> Result<SvgExport, SessionE
         svg: path.to_path_buf(),
         images,
     })
+}
+
+/// The file format of a raster export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RasterFormat {
+    Png,
+    /// A GeoTIFF: the geotransform and the map CRS are always written.
+    Tiff {
+        compression: TiffCompression,
+    },
+}
+
+/// The size of a raster export. A page is laid out in points (1/72 in), the
+/// unit of every style length; the image has `dpi / 72` pixels per point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ExportSize {
+    /// An image of `width × height` pixels, a page of
+    /// `pixels × 72 / dpi` points. At 72 dpi one pixel is one point, as on
+    /// the screen at 1×.
+    Pixels { width: u32, height: u32, dpi: f64 },
+    /// A page in millimetres (`594 × 841` is A1), and
+    /// `round(mm / 25.4 × dpi)` pixels.
+    Page {
+        width_mm: f64,
+        height_mm: f64,
+        dpi: f64,
+    },
+}
+
+impl ExportSize {
+    fn dpi(&self) -> f64 {
+        match *self {
+            ExportSize::Pixels { dpi, .. } | ExportSize::Page { dpi, .. } => dpi,
+        }
+    }
+
+    /// The image size in pixels, or an error naming what is wrong.
+    fn pixels(&self) -> Result<(u32, u32), SessionError> {
+        let dpi = self.dpi();
+        if !(dpi.is_finite() && dpi > 0.0) {
+            return Err(SessionError::Other(format!(
+                "the resolution must be a positive number of dots per inch, got {dpi}"
+            )));
+        }
+        let (w, h) = match *self {
+            ExportSize::Pixels { width, height, .. } => (width, height),
+            ExportSize::Page {
+                width_mm,
+                height_mm,
+                ..
+            } => {
+                let px = |mm: f64| -> Result<u32, SessionError> {
+                    let px = (mm / 25.4 * dpi).round();
+                    if !(mm.is_finite() && mm > 0.0 && px >= 1.0 && px <= f64::from(u32::MAX)) {
+                        return Err(SessionError::Other(format!(
+                            "a page of {width_mm} × {height_mm} mm at {dpi} dpi is no image"
+                        )));
+                    }
+                    Ok(px as u32)
+                };
+                (px(width_mm)?, px(height_mm)?)
+            }
+        };
+        if w == 0 || h == 0 {
+            return Err(RenderError::Surface(w, h).into());
+        }
+        Ok((w, h))
+    }
+}
+
+/// How [`Session::prepare_raster_export`] renders a PNG or GeoTIFF.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RasterExportOptions {
+    pub format: RasterFormat,
+    pub size: ExportSize,
+    /// The paper colour; `None` is transparent (an alpha channel).
+    pub background: Option<Color>,
+    /// Also write an ESRI world file (`<stem>.pgw` next to a PNG, `.tfw`
+    /// next to a TIFF) and the CRS as `<stem>.prj`.
+    pub world_file: bool,
+    /// The map extent to export, grown to the image's aspect ratio; `None`
+    /// is the view. The project's view is not changed.
+    pub extent: Option<Bbox>,
+}
+
+impl Default for RasterExportOptions {
+    fn default() -> Self {
+        RasterExportOptions {
+            format: RasterFormat::Png,
+            size: ExportSize::Pixels {
+                width: 1600,
+                height: 1000,
+                dpi: 72.0,
+            },
+            background: Some(Color::WHITE),
+            world_file: false,
+            extent: None,
+        }
+    }
+}
+
+/// How far a [`RasterExportJob`] is: strips of rows written of all strips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExportProgress {
+    pub done_rows: u32,
+    pub total_rows: u32,
+}
+
+/// What a [`RasterExportJob`] wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RasterExport {
+    /// The image, then the world file and `.prj` when asked for.
+    pub files: Vec<PathBuf>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A raster export ready to run: the display list built for the page and
+/// everything needed to draw and georeference it, and nothing of the
+/// session, so it runs on any thread while the session (and the app's
+/// engine lock) is free; see [`Session::prepare_raster_export`].
+#[derive(Debug, Clone)]
+pub struct RasterExportJob {
+    dl: DisplayList,
+    options: RasterExportOptions,
+    width: u32,
+    height: u32,
+    pixels_per_point: f64,
+    /// The map extent the image covers exactly, edge to edge.
+    extent: Bbox,
+    /// The map CRS as WKT, for a GeoTIFF.
+    crs_wkt: Option<String>,
+    /// The map CRS as ESRI WKT, for a `.prj`.
+    prj: Option<String>,
+    tile: u32,
+}
+
+impl RasterExportJob {
+    /// The image size in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// The map extent the image covers, from the outer edge of its first
+    /// pixel to the outer edge of its last.
+    pub fn extent(&self) -> Bbox {
+        self.extent
+    }
+
+    /// Map units per pixel, the same across and down.
+    pub fn pixel_size(&self) -> f64 {
+        self.extent.width() / f64::from(self.width)
+    }
+
+    /// GDAL's geotransform of the image: `[min_x, px, 0, max_y, 0, -px]`.
+    pub fn geo_transform(&self) -> [f64; 6] {
+        let px = self.pixel_size();
+        [self.extent.min_x, px, 0.0, self.extent.max_y, 0.0, -px]
+    }
+
+    /// The number of strips [`run`](Self::run) writes, which its progress
+    /// counts.
+    pub fn strips(&self) -> u32 {
+        self.height.div_ceil(self.tile.min(self.height))
+    }
+
+    /// Render and write the image to `path`, strip by strip, replacing a
+    /// file there, then the world file and `.prj` when asked for. After
+    /// each strip `progress` hears how many are done; `false` from it
+    /// cancels: the partial image is deleted and the result is
+    /// [`SessionError::Cancelled`]. A failure deletes the partial image too.
+    pub fn run(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<RasterExport, SessionError> {
+        let written = self.write_image(path, progress);
+        if written.is_err() {
+            let _ = std::fs::remove_file(path);
+        }
+        written?;
+        let mut files = vec![path.to_path_buf()];
+        if self.options.world_file {
+            files.extend(self.write_world_file(path)?);
+        }
+        Ok(RasterExport {
+            files,
+            width: self.width,
+            height: self.height,
+        })
+    }
+
+    fn write_image(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<(), SessionError> {
+        let write_error = |error| SessionError::Write {
+            path: path.to_path_buf(),
+            error,
+        };
+        let total_rows = self.strips();
+        let mut done_rows = 0;
+        let mut step = || {
+            done_rows += 1;
+            progress(ExportProgress {
+                done_rows,
+                total_rows,
+            })
+        };
+        let alpha = has_alpha(self.options.background);
+        // The writers report their own errors through `failure`, so that
+        // `render_tiled` sees only a stop.
+        let mut failure = None;
+        let finished = match self.options.format {
+            RasterFormat::Png => {
+                let file = std::fs::File::create(path).map_err(write_error)?;
+                let out = std::io::BufWriter::new(file);
+                let mut png =
+                    PngWriter::new(out, self.width, self.height, alpha).map_err(write_error)?;
+                let finished = self.render(&mut |strip| match png.write_strip(strip) {
+                    Ok(()) => step(),
+                    Err(e) => {
+                        failure = Some(write_error(e));
+                        false
+                    }
+                })?;
+                if finished && failure.is_none() {
+                    png.finish().map_err(write_error)?;
+                }
+                finished
+            }
+            RasterFormat::Tiff { compression } => {
+                let wkt = self.crs_wkt.as_deref().unwrap_or_default();
+                let mut tiff = GeoTiffWriter::create(
+                    path,
+                    self.width,
+                    self.height,
+                    alpha,
+                    compression,
+                    self.geo_transform(),
+                    wkt,
+                )?;
+                let finished = self.render(&mut |strip| match tiff.write_strip(
+                    strip.y,
+                    strip.height,
+                    &strip.rgba,
+                ) {
+                    Ok(()) => step(),
+                    Err(e) => {
+                        failure = Some(e.into());
+                        false
+                    }
+                })?;
+                if finished && failure.is_none() {
+                    tiff.finish()?;
+                }
+                finished
+            }
+        };
+        match failure {
+            Some(e) => Err(e),
+            None if !finished => Err(SessionError::Cancelled),
+            None => Ok(()),
+        }
+    }
+
+    /// Draw the strips into `sink`; `Ok(false)` when it stopped them.
+    fn render(&self, sink: &mut dyn FnMut(&Strip) -> bool) -> Result<bool, SessionError> {
+        Ok(render_tiled(
+            &self.dl,
+            self.pixels_per_point,
+            (self.width, self.height),
+            self.options.background,
+            self.tile,
+            &mut |strip| Ok(sink(strip)),
+        )?)
+    }
+
+    /// The image as PNG bytes, as [`run`](Self::run) would write it.
+    fn png_bytes(&self) -> Result<Vec<u8>, SessionError> {
+        let mut png = PngWriter::new(
+            Vec::new(),
+            self.width,
+            self.height,
+            has_alpha(self.options.background),
+        )
+        .map_err(|_| RenderError::Encode)?;
+        let mut failed = false;
+        self.render(&mut |strip| {
+            failed = png.write_strip(strip).is_err();
+            !failed
+        })?;
+        if failed {
+            return Err(RenderError::Encode.into());
+        }
+        Ok(png.finish().map_err(|_| RenderError::Encode)?)
+    }
+
+    /// `<stem>.pgw`/`.tfw` and `<stem>.prj` next to `path`.
+    fn write_world_file(&self, path: &Path) -> Result<Vec<PathBuf>, SessionError> {
+        let extension = match self.options.format {
+            RasterFormat::Png => "pgw",
+            RasterFormat::Tiff { .. } => "tfw",
+        };
+        let world = path.with_extension(extension);
+        let prj = path.with_extension("prj");
+        let write = |file: &Path, text: String| {
+            std::fs::write(file, text).map_err(|error| SessionError::Write {
+                path: file.to_path_buf(),
+                error,
+            })
+        };
+        write(&world, world_file_text(&self.geo_transform()))?;
+        write(&prj, self.prj.clone().unwrap_or_default())?;
+        Ok(vec![world, prj])
+    }
+}
+
+/// The viewport, in points, of a `width`×`height`-pixel image of `extent`
+/// (already of the image's aspect) at `pixels_per_point`. A page whose size
+/// in points is not whole gets the next whole number of points, and the
+/// extent is grown to the right and down by the same fraction, so that the
+/// map scale is exactly the page's and `scene × pixels_per_point` puts
+/// every map coordinate on the image's own pixel grid; the extra fraction
+/// of a point falls outside the image. At 72 dpi this is
+/// `Viewport::fit(extent, width, height)`.
+fn page_viewport(extent: Bbox, width: u32, height: u32, pixels_per_point: f64) -> Viewport {
+    let page_w = f64::from(width) / pixels_per_point;
+    let page_h = f64::from(height) / pixels_per_point;
+    // Ignore what is rounding error in the division.
+    let whole = |v: f64| (v - 1e-6).ceil().max(1.0) as u32;
+    let (w, h) = (whole(page_w), whole(page_h));
+    if f64::from(w) == page_w && f64::from(h) == page_h {
+        return Viewport {
+            extent,
+            width_px: w,
+            height_px: h,
+        };
+    }
+    // Map units per point.
+    let unit = extent.width() / page_w;
+    Viewport {
+        extent: Bbox::new(
+            extent.min_x,
+            extent.max_y - f64::from(h) * unit,
+            extent.min_x + f64::from(w) * unit,
+            extent.max_y,
+        ),
+        width_px: w,
+        height_px: h,
+    }
+}
+
+/// An ESRI world file for GDAL's geotransform `gt`: x size, the two
+/// rotations, y size (negative), then the centre of the top-left pixel.
+fn world_file_text(gt: &[f64; 6]) -> String {
+    let centre_x = gt[0] + gt[1] / 2.0 + gt[2] / 2.0;
+    let centre_y = gt[3] + gt[4] / 2.0 + gt[5] / 2.0;
+    [gt[1], gt[4], gt[2], gt[5], centre_x, centre_y]
+        .iter()
+        .map(|v| format!("{v}\n"))
+        .collect()
 }
 
 pub struct Session {
@@ -971,9 +1338,84 @@ impl Session {
     /// Render the current view to PNG at the given pixel size. Problems that
     /// do not stop the render, such as style SQL DuckDB rejects, are reported
     /// by [`last_render_warnings`](Self::last_render_warnings).
+    ///
+    /// This is a 72-dpi PNG export on white
+    /// ([`prepare_raster_export`](Self::prepare_raster_export)) kept in
+    /// memory: the bytes `export_raster` writes for the same size.
     pub fn render_png(&self, width: u32, height: u32) -> Result<Vec<u8>, SessionError> {
-        let dl = self.export_scene(width, height)?;
-        Ok(render_png(&dl, width, height, Some(Color::WHITE))?)
+        let options = RasterExportOptions {
+            size: ExportSize::Pixels {
+                width,
+                height,
+                dpi: 72.0,
+            },
+            ..RasterExportOptions::default()
+        };
+        self.prepare_raster_export(&options)?.png_bytes()
+    }
+
+    /// Build the display list of a PNG or GeoTIFF export and return the job
+    /// that renders and writes it ([`RasterExportJob::run`]), which needs
+    /// nothing more from the session: the caller can release the session
+    /// (the app's engine lock) while it runs. Records the scene's warnings
+    /// for [`last_render_warnings`](Self::last_render_warnings).
+    ///
+    /// The page is `options.size` in points; the display list is built
+    /// once for it, so style lengths come out `dpi / 72` pixels long, the
+    /// scale denominator is the paper scale and labels are placed once for
+    /// the whole page. The extent (`options.extent` or the view) is grown
+    /// to the image's aspect ratio and covers the image edge to edge; the
+    /// view and the history are not changed. Building the scene is not
+    /// cancellable; only the job's rendering is.
+    pub fn prepare_raster_export(
+        &self,
+        options: &RasterExportOptions,
+    ) -> Result<RasterExportJob, SessionError> {
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        let (width, height) = options.size.pixels()?;
+        let pixels_per_point = options.size.dpi() / 72.0;
+        let extent = options
+            .extent
+            .unwrap_or(self.project.view.extent)
+            .fit_aspect(f64::from(width) / f64::from(height));
+        let vp = page_viewport(extent, width, height, pixels_per_point);
+        let dl = build_scene(db, &self.project, &vp)?;
+        self.last_warnings.replace(dl.warnings.clone());
+        let georeferenced =
+            options.world_file || matches!(options.format, RasterFormat::Tiff { .. });
+        let crs = self.project.crs.to_auth_string();
+        let crs_wkt = if georeferenced {
+            Some(carto_data::crs_wkt(&crs)?)
+        } else {
+            None
+        };
+        let prj = if options.world_file {
+            Some(carto_data::crs_esri_wkt(&crs)?)
+        } else {
+            None
+        };
+        Ok(RasterExportJob {
+            dl,
+            options: *options,
+            width,
+            height,
+            pixels_per_point,
+            extent,
+            crs_wkt,
+            prj,
+            tile: DEFAULT_TILE,
+        })
+    }
+
+    /// [`prepare_raster_export`](Self::prepare_raster_export) and
+    /// [`RasterExportJob::run`] in one call, for the CLI.
+    pub fn export_raster(
+        &self,
+        path: &Path,
+        options: &RasterExportOptions,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<RasterExport, SessionError> {
+        self.prepare_raster_export(options)?.run(path, progress)
     }
 
     /// Export the current view as structured SVG: the scene
@@ -4509,5 +4951,281 @@ mod tests {
             "{:?}",
             s.last_render_warnings()
         );
+    }
+
+    // Raster export (#23).
+
+    fn pixels(width: u32, height: u32, dpi: f64) -> RasterExportOptions {
+        RasterExportOptions {
+            size: ExportSize::Pixels { width, height, dpi },
+            ..RasterExportOptions::default()
+        }
+    }
+
+    fn no_progress() -> impl FnMut(ExportProgress) -> bool {
+        |_| true
+    }
+
+    /// `carto render` and `carto export` write the same bytes (CI `cmp`s
+    /// them): `render_png` is the export kept in memory.
+    #[test]
+    fn render_png_is_the_png_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let path = dir.path().join("map.png");
+        let written = s
+            .export_raster(&path, &pixels(160, 100, 72.0), &mut no_progress())
+            .unwrap();
+        assert_eq!(written.files, vec![path.clone()]);
+        assert_eq!((written.width, written.height), (160, 100));
+        assert!(std::fs::read(&path).unwrap() == s.render_png(160, 100).unwrap());
+        let (_, px) = decode_png(&s.render_png(160, 100).unwrap());
+        assert_eq!(pixel(&px, 160, 80, 50), FILL);
+        assert_eq!(pixel(&px, 160, 2, 2), PAPER);
+    }
+
+    #[test]
+    fn a_transparent_export_has_alpha_zero_off_the_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let path = dir.path().join("clear.png");
+        let options = RasterExportOptions {
+            background: None,
+            ..pixels(160, 100, 72.0)
+        };
+        s.export_raster(&path, &options, &mut no_progress())
+            .unwrap();
+        let (_, px) = decode_png(&std::fs::read(&path).unwrap());
+        assert_eq!(pixel(&px, 160, 2, 2)[3], 0, "empty corner");
+        assert_eq!(pixel(&px, 160, 80, 50), FILL);
+    }
+
+    /// At 144 dpi the page is the same 160×100 points, drawn at twice the
+    /// pixels: the same picture, each point two pixels.
+    #[test]
+    fn dpi_scales_pixels_not_the_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let job = s.prepare_raster_export(&pixels(320, 200, 144.0)).unwrap();
+        let at_72 = s.prepare_raster_export(&pixels(160, 100, 72.0)).unwrap();
+        assert_eq!(job.size(), (320, 200));
+        assert_eq!(job.extent(), at_72.extent());
+        assert_eq!(job.pixel_size() * 2.0, at_72.pixel_size());
+        let (width, px) = decode_png(&job.png_bytes().unwrap());
+        assert_eq!(width, 320);
+        assert_eq!(pixel(&px, 320, 160, 100), FILL);
+
+        // A1 at 300 dpi.
+        let a1 = RasterExportOptions {
+            size: ExportSize::Page {
+                width_mm: 594.0,
+                height_mm: 841.0,
+                dpi: 300.0,
+            },
+            ..RasterExportOptions::default()
+        };
+        assert_eq!(a1.size.pixels().unwrap(), (7016, 9933));
+        for bad in [0.0, -1.0, f64::NAN] {
+            let options = pixels(10, 10, bad);
+            assert!(s.prepare_raster_export(&options).is_err(), "{bad} dpi");
+        }
+    }
+
+    /// A page of a fractional number of points: the viewport is whole
+    /// points, and drawn at `dpi / 72` its map coordinates land on the
+    /// image's pixel grid.
+    #[test]
+    fn page_viewport_puts_the_extent_on_the_pixel_grid() {
+        let extent = Bbox::new(100.0, 50.0, 7116.0, 9983.0);
+        let s = 300.0 / 72.0;
+        let vp = page_viewport(extent, 7016, 9933, s);
+        assert_eq!((vp.width_px, vp.height_px), (1684, 2384));
+        let [x, y] = vp.to_px(extent.max_x, extent.min_y);
+        assert!((f64::from(x) * s - 7016.0).abs() < 0.01, "{x}");
+        assert!((f64::from(y) * s - 9933.0).abs() < 0.01, "{y}");
+        assert_eq!(vp.to_px(extent.min_x, extent.max_y), [0.0, 0.0]);
+        let exact = Viewport::fit(extent, 7016, 9933);
+        assert_eq!(page_viewport(extent, 7016, 9933, 1.0), exact);
+    }
+
+    #[test]
+    fn progress_counts_strips_and_cancel_leaves_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        for format in [
+            RasterFormat::Png,
+            RasterFormat::Tiff {
+                compression: TiffCompression::Lzw,
+            },
+        ] {
+            let options = RasterExportOptions {
+                format,
+                world_file: true,
+                ..pixels(160, 100, 72.0)
+            };
+            let mut job = s.prepare_raster_export(&options).unwrap();
+            job.tile = 16;
+            assert_eq!(job.strips(), 7);
+            let path = dir.path().join("progress.out");
+            let mut seen = Vec::new();
+            job.run(&path, &mut |p| {
+                seen.push((p.done_rows, p.total_rows));
+                true
+            })
+            .unwrap();
+            assert_eq!(seen, (1..=7).map(|d| (d, 7)).collect::<Vec<_>>());
+            for file in [&path, &path.with_extension("prj")] {
+                std::fs::remove_file(file).unwrap();
+            }
+
+            let err = job.run(&path, &mut |p| p.done_rows < 1).unwrap_err();
+            assert!(matches!(err, SessionError::Cancelled), "{err}");
+            assert!(!path.exists(), "{format:?}: the partial file is deleted");
+            assert!(!path.with_extension("prj").exists());
+        }
+    }
+
+    /// A GeoTIFF carries the job's geotransform and the map CRS; a world
+    /// file locates the centre of the top-left pixel.
+    #[test]
+    fn tiff_and_world_file_are_georeferenced() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let path = dir.path().join("map.tif");
+        let options = RasterExportOptions {
+            format: RasterFormat::Tiff {
+                compression: TiffCompression::Deflate,
+            },
+            world_file: true,
+            ..pixels(160, 100, 150.0)
+        };
+        let job = s.prepare_raster_export(&options).unwrap();
+        let written = job.run(&path, &mut no_progress()).unwrap();
+        let tfw = path.with_extension("tfw");
+        let prj = path.with_extension("prj");
+        assert_eq!(written.files, [path.clone(), tfw.clone(), prj.clone()]);
+
+        let info = carto_data::raster_info(&path).unwrap();
+        assert_eq!((info.width, info.height, info.bands), (160, 100, 3));
+        let gt = info.geo_transform.unwrap();
+        let extent = job.extent();
+        let px = extent.width() / 160.0;
+        assert_eq!(gt, job.geo_transform());
+        assert_eq!((gt[0], gt[3]), (extent.min_x, extent.max_y));
+        assert!((gt[1] - px).abs() < 1e-9 * px && (gt[5] + px).abs() < 1e-9 * px);
+        assert!(
+            (extent.height() / 100.0 - px).abs() < 1e-9 * px,
+            "square pixels"
+        );
+        let wkt = info.crs_wkt.unwrap();
+        assert!(wkt.contains("Pseudo-Mercator"), "{wkt}");
+        // ESRI WKT1, as ArcGIS writes .prj files.
+        let prj = std::fs::read_to_string(&prj).unwrap();
+        assert!(
+            prj.starts_with("PROJCS[\"WGS_1984_Web_Mercator_Auxiliary_Sphere\""),
+            "{prj}"
+        );
+
+        let numbers: Vec<f64> = std::fs::read_to_string(&tfw)
+            .unwrap()
+            .lines()
+            .map(|l| l.parse().unwrap())
+            .collect();
+        assert_eq!(numbers.len(), 6);
+        assert_eq!(numbers[..4], [px, 0.0, 0.0, -px]);
+        assert!((numbers[4] - (extent.min_x + px / 2.0)).abs() < 1e-6 * px);
+        assert!((numbers[5] - (extent.max_y - px / 2.0)).abs() < 1e-6 * px);
+
+        // A PNG's world file is .pgw.
+        let png = dir.path().join("map.png");
+        let options = RasterExportOptions {
+            world_file: true,
+            ..pixels(160, 100, 72.0)
+        };
+        let written = s.export_raster(&png, &options, &mut no_progress()).unwrap();
+        assert_eq!(written.files[1], png.with_extension("pgw"));
+    }
+
+    /// An export of another extent changes neither the view nor the
+    /// history, and preparing records the scene's warnings.
+    #[test]
+    fn export_extent_and_warnings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, layer) = square_session(dir.path());
+        let view = s.view_extent();
+        let history = (s.can_undo(), s.can_redo());
+        let extent = Bbox::new(0.0, 0.0, 2e6, 1e6);
+        let options = RasterExportOptions {
+            extent: Some(extent),
+            ..pixels(200, 100, 72.0)
+        };
+        let job = s.prepare_raster_export(&options).unwrap();
+        assert_eq!(job.extent(), extent);
+        assert_eq!(s.view_extent(), view);
+        assert_eq!((s.can_undo(), s.can_redo()), history);
+
+        let bad = r#"{"rules": [{"name": "bad", "symbol": {"layers": [
+            {"type": "fill", "color": {"sql": "nope("}}]}}]}"#;
+        s.set_style_json(&layer, bad).unwrap();
+        s.prepare_raster_export(&pixels(160, 100, 72.0)).unwrap();
+        let warnings = s.last_render_warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+    }
+
+    /// Peak resident memory of the process, in bytes (macOS reports
+    /// `ru_maxrss` in bytes).
+    fn peak_rss() -> u64 {
+        // SAFETY: getrusage fills the struct it is given.
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
+        usage.ru_maxrss as u64
+    }
+
+    /// 30 000 × 20 000 pixels, which no single Skia surface takes (and which
+    /// would be 2.4 GB in one), as a transparent PNG and an LZW GeoTIFF:
+    /// memory stays at about one strip (30 000 × 2048 × 4 = 245 MB) plus a
+    /// tile, and the TIFF's blocks for one strip in GDAL's cache. Measured
+    /// on an M3 Max: peak RSS 351 MB for the PNG, 969 MB with the TIFF, the
+    /// same (352, 929) at 30 000 × 40 000, so it does not grow with the
+    /// height. Ignored: it renders 600 M pixels twice; run it with
+    /// `cargo test -p carto-session -- --ignored huge_export_is_bounded
+    /// --nocapture`.
+    #[test]
+    #[ignore]
+    fn huge_export_is_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let before = peak_rss();
+        for (name, format) in [
+            ("huge.png", RasterFormat::Png),
+            (
+                "huge.tif",
+                RasterFormat::Tiff {
+                    compression: TiffCompression::Lzw,
+                },
+            ),
+        ] {
+            let options = RasterExportOptions {
+                format,
+                background: None,
+                ..pixels(30_000, 20_000, 72.0)
+            };
+            let path = dir.path().join(name);
+            let start = std::time::Instant::now();
+            let written = s
+                .export_raster(&path, &options, &mut no_progress())
+                .unwrap();
+            assert_eq!((written.width, written.height), (30_000, 20_000));
+            let mb = |b: u64| b as f64 / 1e6;
+            println!(
+                "{name}: {:.1} s, {:.0} MB file, peak RSS {:.0} MB (before {:.0} MB)",
+                start.elapsed().as_secs_f64(),
+                mb(std::fs::metadata(&path).unwrap().len()),
+                mb(peak_rss()),
+                mb(before),
+            );
+            std::fs::remove_file(&path).unwrap();
+        }
+        assert!(peak_rss() < 1_500_000_000, "{} bytes", peak_rss());
     }
 }
