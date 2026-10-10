@@ -1217,6 +1217,171 @@ impl Engine {
     }
 }
 
+// Label overrides (#21) ----------------------------------------------------
+
+/// A point in a layer's CRS: longitude and latitude for a geographic layer.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct MapPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// A point on the canvas, in points from its top left.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct CanvasPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl From<[f32; 2]> for CanvasPoint {
+    fn from(p: [f32; 2]) -> Self {
+        CanvasPoint { x: p[0], y: p[1] }
+    }
+}
+
+/// A hand edit of one feature's label: every field `None` (or `false`)
+/// leaves that aspect automatic.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LabelOverride {
+    /// Where the label's anchor (the centre of its first baseline) goes, in
+    /// the layer's CRS; `Engine.label_anchor_from_canvas` gives it for a
+    /// canvas point. The label is placed there whatever is in the way.
+    pub position: Option<MapPoint>,
+    /// Degrees clockwise from horizontal.
+    pub rotation_deg: Option<f64>,
+    pub hidden: bool,
+    /// Replaces the style's text.
+    pub text: Option<String>,
+}
+
+impl From<carto_session::LabelOverride> for LabelOverride {
+    fn from(o: carto_session::LabelOverride) -> Self {
+        LabelOverride {
+            position: o.position.map(|[x, y]| MapPoint { x, y }),
+            rotation_deg: o.rotation_deg,
+            hidden: o.hidden,
+            text: o.text,
+        }
+    }
+}
+
+impl From<LabelOverride> for carto_session::LabelOverride {
+    fn from(o: LabelOverride) -> Self {
+        carto_session::LabelOverride {
+            position: o.position.map(|p| [p.x, p.y]),
+            rotation_deg: o.rotation_deg,
+            hidden: o.hidden,
+            text: o.text,
+        }
+    }
+}
+
+/// One feature's label override: `Engine.label_overrides` lists them.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FeatureLabelOverride {
+    pub feature_id: i64,
+    pub label_override: LabelOverride,
+}
+
+/// A label the last canvas frame drew, in that frame's canvas points.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PlacedLabel {
+    pub layer_id: String,
+    pub feature_id: i64,
+    pub text: String,
+    /// The box around the glyphs, turned with the text: top left, top
+    /// right, bottom right, bottom left.
+    pub quad: Vec<CanvasPoint>,
+    /// The centre of the first baseline.
+    pub anchor: CanvasPoint,
+    pub rotation_deg: f32,
+    pub overridden: bool,
+}
+
+impl From<carto_session::PlacedLabel> for PlacedLabel {
+    fn from(l: carto_session::PlacedLabel) -> Self {
+        PlacedLabel {
+            layer_id: l.layer_id,
+            feature_id: l.feature_id,
+            text: l.text,
+            quad: l.quad.into_iter().map(Into::into).collect(),
+            anchor: l.anchor.into(),
+            rotation_deg: l.rotation_deg,
+            overridden: l.overridden,
+        }
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    /// Set the label override of feature `feature_id` of a vector layer as
+    /// one undo step. Returns `false` when it is unchanged (no undo step);
+    /// an override with every field unset removes the feature's.
+    pub fn set_label_override(
+        &self,
+        layer_id: String,
+        feature_id: i64,
+        label_override: LabelOverride,
+    ) -> Result<bool, EngineError> {
+        self.with(|s| s.set_label_override(&layer_id, feature_id, label_override.into()))
+    }
+
+    /// Put one feature's label back to automatic placement, as one undo
+    /// step. Returns `false` when it had no override.
+    pub fn clear_label_override(
+        &self,
+        layer_id: String,
+        feature_id: i64,
+    ) -> Result<bool, EngineError> {
+        self.with(|s| s.clear_label_override(&layer_id, feature_id))
+    }
+
+    /// Put every label of a layer back to automatic placement, as one undo
+    /// step. Returns `false` when it had no override.
+    pub fn clear_label_overrides(&self, layer_id: String) -> Result<bool, EngineError> {
+        self.with(|s| s.clear_label_overrides(&layer_id))
+    }
+
+    /// A vector layer's label overrides, in feature-id order.
+    pub fn label_overrides(
+        &self,
+        layer_id: String,
+    ) -> Result<Vec<FeatureLabelOverride>, EngineError> {
+        self.with(|s| {
+            Ok(s.label_overrides(&layer_id)?
+                .into_iter()
+                .map(|(feature_id, o)| FeatureLabelOverride {
+                    feature_id,
+                    label_override: o.into(),
+                })
+                .collect())
+        })
+    }
+
+    /// The labels the last canvas frame drew, in its canvas points; empty
+    /// before the first frame.
+    pub fn placed_labels(&self) -> Vec<PlacedLabel> {
+        self.session
+            .lock()
+            .map(|s| s.placed_labels().into_iter().map(Into::into).collect())
+            .unwrap_or_default()
+    }
+
+    /// The canvas point (`x_pt`, `y_pt`) of the last frame in the layer's
+    /// CRS: the position a label override takes to put its anchor there.
+    pub fn label_anchor_from_canvas(
+        &self,
+        layer_id: String,
+        x_pt: f64,
+        y_pt: f64,
+    ) -> Result<MapPoint, EngineError> {
+        self.with(|s| {
+            let [x, y] = s.label_anchor_from_canvas(&layer_id, x_pt, y_pt)?;
+            Ok(MapPoint { x, y })
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1263,6 +1428,58 @@ mod tests {
             engine
                 .apply_style_preset(layer.id.clone(), "nope".into())
                 .is_err()
+        );
+    }
+
+    /// Label overrides through the engine: the record round-trips, an edit
+    /// is one undo step, an unchanged one `false`; nothing is placed before
+    /// a canvas frame.
+    #[test]
+    fn label_overrides_round_trip_through_the_engine() {
+        let o = LabelOverride {
+            position: Some(MapPoint { x: -5.0, y: 45.5 }),
+            rotation_deg: Some(12.5),
+            hidden: false,
+            text: Some("Gaul".into()),
+        };
+        let core: carto_session::LabelOverride = o.clone().into();
+        assert_eq!(core.position, Some([-5.0, 45.5]));
+        assert_eq!(LabelOverride::from(core), o);
+
+        let engine = Engine::new();
+        assert!(engine.placed_labels().is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("square.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [9, 0], [9, 9], [0, 0]]]}}]}"#,
+        )
+        .unwrap();
+        let Ok(layer) = engine.import_vector(path.to_string_lossy().into_owned(), None) else {
+            eprintln!(
+                "skipped label_overrides_round_trip_through_the_engine: no spatial extension"
+            );
+            return;
+        };
+        let id = layer.id;
+        assert!(engine.set_label_override(id.clone(), 0, o.clone()).unwrap());
+        assert!(!engine.set_label_override(id.clone(), 0, o.clone()).unwrap());
+        assert_eq!(
+            engine.label_overrides(id.clone()).unwrap(),
+            [FeatureLabelOverride {
+                feature_id: 0,
+                label_override: o
+            }]
+        );
+        engine.undo().unwrap();
+        assert!(engine.label_overrides(id.clone()).unwrap().is_empty());
+        engine.redo().unwrap();
+        assert!(engine.clear_label_override(id.clone(), 0).unwrap());
+        assert!(!engine.clear_label_overrides(id.clone()).unwrap());
+        assert!(
+            engine.label_anchor_from_canvas(id, 1.0, 1.0).is_err(),
+            "no frame yet"
         );
     }
 
@@ -1660,7 +1877,7 @@ mod tests {
         let outlined = svg_of(true);
         assert!(!outlined.contains("<text"), "{outlined}");
         assert!(
-            outlined.contains("<g id=\"Square\" data-text=\"Square\">\n<path d=\""),
+            outlined.contains("<g id=\"Square\" data-id=\"0\" data-text=\"Square\">\n<path d=\""),
             "{outlined}"
         );
         let rendered = engine

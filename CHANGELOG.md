@@ -454,6 +454,20 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   `StrokeSpec` gains `cap`, `join`, `offset`, `smooth` and `arrows`; the style inspector's
   stroke shows cap and join (also on a marker's outline), offset, smoothing and arrow heads;
   golden scene `strokes-3857`; style schemas regenerated.
+- Label overrides, engine slice (#21): `LabelOverride` (position in the layer's CRS, rotation,
+  hidden, text) per feature id on `LayerKind::Vector` (`label_overrides`, absent when empty, so
+  schema 1 keeps its shape), with the undoable `SetLabelOverride` and `ClearLabelOverrides`
+  commands. The label pass fixes a label at its position whatever is in the way, keeps
+  automatic labels clear of it, joins it to its feature with a leader when the anchor is off
+  the feature, turns labels about their anchor (text on a two-point path, rotated collision
+  boxes), drops hidden labels without a warning and replaces their text.
+  `carto_data::transform_points` maps points between CRSs. `TextItem.feature` names a label's
+  feature: the SVG export writes `data-id` and an id `<layer>.<fid>` on each label (both
+  profiles). `Session` gains `set_label_override`, `clear_label_override`,
+  `clear_label_overrides`, `label_overrides`, `placed_labels` (the last canvas frame's labels
+  with their boxes in canvas points) and `label_anchor_from_canvas`; carto-ffi mirrors them
+  (`LabelOverride`, `PlacedLabel`, `MapPoint`, `CanvasPoint` records); `carto label
+  list|set|clear`.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

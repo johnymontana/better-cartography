@@ -28,15 +28,15 @@
 //! (`crate::cache`). Generalization (#11) follows.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use carto_core::display_list::{
     DisplayList, FeatureRef, FillRule, Gradient, GradientKind, GradientStop, GradientUnits, Group,
     Item, Paint, Path, PathItem, Stroke,
 };
 use carto_core::{
-    Arrows, Bbox, Color, Expr, GradientShape, GradientSpec, Layer, LayerKind, MarkerPlacement,
-    MarkerShape, Project, Rule, StrokeSymbol, Symbol, SymbolLayer, VectorSource,
+    Arrows, Bbox, Color, Expr, GradientShape, GradientSpec, LabelOverride, Layer, LayerKind,
+    MarkerPlacement, MarkerShape, Project, Rule, StrokeSymbol, Symbol, SymbolLayer, VectorSource,
 };
 use carto_data::style_query::{self, Property, RenderParams, Slot, SlotValue, StyledRow};
 use carto_data::{ClipRepair, DataError, Database, TableSource};
@@ -323,6 +323,7 @@ fn assemble_layer(
         LayerKind::Vector {
             source: VectorSource::Table { .. },
             style,
+            ..
         } => {
             let index = labels.layer(layer, style.obstacle);
             if let Some(f) = fragment(layer) {
@@ -404,6 +405,7 @@ pub(crate) fn build_fragment(
                 crs,
             },
         style,
+        label_overrides,
     } = &layer.kind
     else {
         return Ok(Fragment::default());
@@ -505,6 +507,7 @@ pub(crate) fn build_fragment(
     // label pass.
     let mut labels = LabelPass::default();
     let label_layer = labels.layer(layer, style.obstacle);
+    let anchors = override_anchors(label_overrides, &source_crs, &target_crs, vp);
     for RuleFeatures {
         rule,
         slots,
@@ -542,6 +545,8 @@ pub(crate) fn build_fragment(
                 &feature.geom,
                 &feature.values,
                 vp,
+                label_overrides.get(&feature.id),
+                anchors.get(&feature.id).copied(),
             );
         }
         template.report(&layer.name, &rule.name, &mut warnings);
@@ -584,6 +589,33 @@ pub(crate) fn build_fragment(
         labels: labels.into_layer_labels(),
         warnings,
     })
+}
+
+/// The positions of a layer's label overrides (in `source_crs`, the
+/// layer's) in output pixels, per feature id; a position that does not map
+/// into the map CRS is left out, and its label placed as if it had none.
+fn override_anchors(
+    overrides: &BTreeMap<i64, LabelOverride>,
+    source_crs: &str,
+    target_crs: &str,
+    vp: &Viewport,
+) -> HashMap<i64, [f32; 2]> {
+    let (ids, points): (Vec<i64>, Vec<[f64; 2]>) = overrides
+        .iter()
+        .filter_map(|(id, o)| Some((*id, o.position?)))
+        .unzip();
+    if ids.is_empty() {
+        return HashMap::new();
+    }
+    let mapped = carto_data::transform_points(&points, source_crs, target_crs);
+    ids.into_iter()
+        .zip(mapped)
+        .filter_map(|(id, p)| {
+            let [x, y] = p?;
+            let px = vp.to_px(x, y);
+            px.iter().all(|v| v.is_finite()).then_some((id, px))
+        })
+        .collect()
 }
 
 /// A feature one rule's query read, ready to draw.

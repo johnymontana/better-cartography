@@ -13,35 +13,35 @@
   </g>
   <g id="labels">
     <g data-layer="towns" data-name="towns" id="towns-2">
-      <g>
-        <text fill="none" font-family="'Helvetica'" font-size="11" stroke="#fff59d" stroke-linejoin="round" stroke-width="5" text-anchor="middle" x="95.58" xml:space="preserve" y="131.97">
+      <g data-id="0" id="towns-2">
+        <text data-id="0" fill="none" font-family="'Helvetica'" font-size="11" stroke="#fff59d" stroke-linejoin="round" stroke-width="5" text-anchor="middle" x="95.58" xml:space="preserve" y="131.97">
           Hole
         </text>
-        <text fill="#1a237e" font-family="'Helvetica'" font-size="11" text-anchor="middle" x="95.58" xml:space="preserve" y="131.97">
+        <text data-id="0" fill="#1a237e" font-family="'Helvetica'" font-size="11" text-anchor="middle" x="95.58" xml:space="preserve" y="131.97">
           Hole
         </text>
       </g>
-      <g>
-        <text fill="none" font-family="'Helvetica'" font-size="11" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="166.27" xml:space="preserve" y="184.11">
+      <g data-id="1" id="towns-2.1">
+        <text data-id="1" fill="none" font-family="'Helvetica'" font-size="11" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="166.27" xml:space="preserve" y="184.11">
           Shore
         </text>
-        <text fill="#1a237e" font-family="'Helvetica'" font-size="11" text-anchor="middle" x="166.27" xml:space="preserve" y="184.11">
+        <text data-id="1" fill="#1a237e" font-family="'Helvetica'" font-size="11" text-anchor="middle" x="166.27" xml:space="preserve" y="184.11">
           Shore
         </text>
       </g>
-      <g>
-        <text fill="none" font-family="'Helvetica'" font-size="11" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="155.99" xml:space="preserve" y="45.34">
+      <g data-id="2" id="towns-2.2">
+        <text data-id="2" fill="none" font-family="'Helvetica'" font-size="11" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="155.99" xml:space="preserve" y="45.34">
           Bay
         </text>
-        <text fill="#1a237e" font-family="'Helvetica'" font-size="11" text-anchor="middle" x="155.99" xml:space="preserve" y="45.34">
+        <text data-id="2" fill="#1a237e" font-family="'Helvetica'" font-size="11" text-anchor="middle" x="155.99" xml:space="preserve" y="45.34">
           Bay
         </text>
       </g>
-      <g>
-        <text fill="none" font-family="'Helvetica'" font-size="11" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="276.36" xml:space="preserve" y="97.83">
+      <g data-id="3" id="towns-2.3">
+        <text data-id="3" fill="none" font-family="'Helvetica'" font-size="11" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="276.36" xml:space="preserve" y="97.83">
           Cape
         </text>
-        <text fill="#1a237e" font-family="'Helvetica'" font-size="11" text-anchor="middle" x="276.36" xml:space="preserve" y="97.83">
+        <text data-id="3" fill="#1a237e" font-family="'Helvetica'" font-size="11" text-anchor="middle" x="276.36" xml:space="preserve" y="97.83">
           Cape
         </text>
       </g>

@@ -26,7 +26,7 @@ pub use style_query::{
 };
 pub use table::{CellValue, MAX_PAGE_ROWS, SortSpec, TablePage, TableQuery, TableRow};
 pub use vector::{VectorInfo, VectorLayerInfo, validate_crs, vector_crs, vector_info};
-pub use window::layer_window;
+pub use window::{layer_window, transform_points};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DataError {

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -267,7 +268,14 @@ impl Layer {
     }
 
     pub fn vector(name: impl Into<String>, source: VectorSource, style: VectorStyle) -> Self {
-        Self::new(name, LayerKind::Vector { source, style })
+        Self::new(
+            name,
+            LayerKind::Vector {
+                source,
+                style,
+                label_overrides: BTreeMap::new(),
+            },
+        )
     }
 
     pub fn raster(name: impl Into<String>, source: RasterSource, style: RasterStyle) -> Self {
@@ -305,6 +313,18 @@ pub enum LayerKind {
     Vector {
         source: VectorSource,
         style: VectorStyle,
+        /// Labels placed, turned, hidden or reworded by hand, per feature
+        /// id (the table's `rowid`). Kept on the layer, not the style, so
+        /// replacing the style (a preset, `carto style set`) leaves them
+        /// alone. A feature labelled by several label symbol layers gets
+        /// the same override for each.
+        #[serde(
+            default,
+            skip_serializing_if = "BTreeMap::is_empty",
+            with = "feature_keys"
+        )]
+        #[schemars(with = "BTreeMap<i64, LabelOverride>")]
+        label_overrides: BTreeMap<i64, LabelOverride>,
     },
     Raster {
         source: RasterSource,
@@ -321,7 +341,77 @@ pub enum LayerKind {
     },
 }
 
+/// A hand edit of one feature's label (PLAN §3.3): it keeps the data live,
+/// so the text still comes from the style unless `text` replaces it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LabelOverride {
+    /// Where the label's anchor (the centre of its first baseline) goes, in
+    /// the layer's CRS (longitude and latitude for a geographic layer), so
+    /// that it stays put across zooms and changes of map projection. A
+    /// label with a position is placed there whatever else is in the way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f64; 2]>,
+    /// Degrees clockwise from horizontal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_deg: Option<f64>,
+    /// No label for the feature.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// Replaces the text the style gives the feature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// Feature-id keys written as JSON object keys. `LayerKind` is read through
+/// serde's buffered content (it is flattened into `Layer` and tagged), which
+/// hands map keys over as strings, so they are parsed here.
+mod feature_keys {
+    use std::collections::BTreeMap;
+
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::LabelOverride;
+
+    pub fn serialize<S: Serializer>(
+        map: &BTreeMap<i64, LabelOverride>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        map.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<BTreeMap<i64, LabelOverride>, D::Error> {
+        BTreeMap::<String, LabelOverride>::deserialize(d)?
+            .into_iter()
+            .map(|(k, v)| {
+                k.parse()
+                    .map(|k| (k, v))
+                    .map_err(|_| D::Error::custom(format!("feature id “{k}” is not an integer")))
+            })
+            .collect()
+    }
+}
+
+impl LabelOverride {
+    /// Whether it changes nothing: every field is its default.
+    pub fn is_empty(&self) -> bool {
+        *self == LabelOverride::default()
+    }
+}
+
 impl LayerKind {
+    /// A vector layer's label overrides; `None` for other layers.
+    pub fn label_overrides(&self) -> Option<&BTreeMap<i64, LabelOverride>> {
+        match self {
+            LayerKind::Vector {
+                label_overrides, ..
+            } => Some(label_overrides),
+            _ => None,
+        }
+    }
+
     pub fn type_name(&self) -> &'static str {
         match self {
             LayerKind::Vector { .. } => "vector",
@@ -463,6 +553,70 @@ mod tests {
         assert_eq!(back, p);
         assert_eq!(back.schema_version, SCHEMA_VERSION);
         assert_eq!(SCHEMA_VERSION, 1);
+    }
+
+    /// Label overrides round-trip with only the fields set; a project
+    /// written before them reads with none and writes none, so schema 1
+    /// keeps its shape.
+    #[test]
+    fn label_overrides_default_and_round_trip() {
+        let mut p = sample();
+        let json = p.to_json().unwrap();
+        assert!(!json.contains("label_overrides"), "{json}");
+        let back = Project::from_json(&json).unwrap();
+        assert_eq!(
+            back.layers[0].kind.label_overrides(),
+            Some(&BTreeMap::new())
+        );
+        assert_eq!(back.layers[1].kind.label_overrides(), None);
+
+        let LayerKind::Vector {
+            label_overrides, ..
+        } = &mut p.layers[0].kind
+        else {
+            unreachable!()
+        };
+        label_overrides.insert(
+            42,
+            LabelOverride {
+                position: Some([-5.0, 45.5]),
+                ..Default::default()
+            },
+        );
+        label_overrides.insert(
+            7,
+            LabelOverride {
+                rotation_deg: Some(30.0),
+                hidden: true,
+                text: Some("Gaul".into()),
+                ..Default::default()
+            },
+        );
+        let json = p.to_json().unwrap();
+        assert!(json.contains(r#""label_overrides""#), "{json}");
+        assert!(json.contains(r#""42": {"#), "keyed by feature id: {json}");
+        assert!(json.contains(r#""position": ["#));
+        assert!(
+            !json.contains(r#""hidden": false"#),
+            "defaults are not written"
+        );
+        let back = Project::from_json(&json).unwrap();
+        assert_eq!(back, p);
+        assert_eq!(back.schema_version, 1);
+        let ids: Vec<i64> = back.layers[0]
+            .kind
+            .label_overrides()
+            .unwrap()
+            .keys()
+            .copied()
+            .collect();
+        assert_eq!(ids, [7, 42], "in feature-id order");
+        assert!(LabelOverride::default().is_empty());
+        let hidden = LabelOverride {
+            hidden: true,
+            ..Default::default()
+        };
+        assert!(!hidden.is_empty());
     }
 
     #[test]

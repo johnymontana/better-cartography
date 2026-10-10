@@ -173,6 +173,7 @@ pub fn write_svg(
         defs: String::new(),
         ids: HashSet::new(),
         group_ids: HashMap::new(),
+        label_ids: HashMap::new(),
         clips: 0,
         text_paths: 0,
         gradients: HashMap::new(),
@@ -213,6 +214,12 @@ pub fn write_svg(
     if opts.illustrator {
         for g in &groups {
             w.reserve_inner_group_ids(g, None);
+        }
+    }
+    // Labels before the features and leader lines that share their names.
+    if !opts.outline_text {
+        for g in &groups {
+            w.reserve_label_ids(g, None);
         }
     }
     if plain {
@@ -267,6 +274,9 @@ struct Writer<'a> {
     /// The id of each group that has one, by address, from
     /// [`Writer::reserve_group_ids`].
     group_ids: HashMap<*const Group, String>,
+    /// The id of each label (text naming its feature), by address, from
+    /// [`Writer::reserve_label_ids`].
+    label_ids: HashMap<*const TextItem, String>,
     clips: usize,
     text_paths: usize,
     /// The id of each gradient in the defs, by its definition without the
@@ -305,7 +315,7 @@ impl Writer<'_> {
         match item {
             Item::Group(g) => self.group(g, scope)?,
             Item::Path(p) => self.path(p, scope),
-            Item::Text(t) => self.text(t),
+            Item::Text(t) => self.text(t, scope),
             Item::Image(i) => self.image(i)?,
         }
         Ok(())
@@ -362,6 +372,31 @@ impl Writer<'_> {
         for item in &g.items {
             if let Item::Group(child) = item {
                 self.reserve_inner_group_ids(child, enclosing);
+            }
+        }
+    }
+
+    /// Take an id for each label among `g` and the groups inside it, once
+    /// every group has its id: `<layer>.<fid>`, the layer being the
+    /// innermost enclosing group with a [`Group::id`] (`scope`), as for a
+    /// feature's path. Labels take theirs before the leader lines beside
+    /// them, which name the same feature.
+    fn reserve_label_ids(&mut self, g: &Group, scope: Option<&str>) {
+        let own =
+            g.id.as_ref()
+                .and(self.group_ids.get(&std::ptr::from_ref(g)).cloned());
+        let scope = own.as_deref().or(scope);
+        for item in &g.items {
+            match item {
+                Item::Group(child) => self.reserve_label_ids(child, scope),
+                Item::Text(t) => {
+                    if let Some(f) = t.feature {
+                        let base = format!("{}.{}", scope.unwrap_or("feature"), f.feature_id);
+                        let id = self.unique_id(&base);
+                        self.label_ids.insert(std::ptr::from_ref(t), id);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -580,7 +615,7 @@ impl Writer<'_> {
     ///
     /// With [`SvgOptions::outline_text`] the text is written as
     /// [`Writer::outlined_text`] instead.
-    fn text(&mut self, t: &TextItem) {
+    fn text(&mut self, t: &TextItem, scope: Option<&str>) {
         let lines: Vec<text::Line> = text::lines(t)
             .into_iter()
             .filter(|line| !line.text.is_empty())
@@ -592,6 +627,22 @@ impl Writer<'_> {
             self.outlined_text(t, &lines);
             return;
         }
+        // A label is named after its feature as a path is (`<layer>.<fid>`,
+        // the layer being the label's group in the `labels` group;
+        // `reserve_label_ids`), in both profiles, and carries the feature
+        // id, so that it can be found by feature in Illustrator and in the
+        // file.
+        let id = match self.label_ids.get(&std::ptr::from_ref(t)) {
+            Some(id) => Some(id.clone()),
+            None => t.feature.map(|f| {
+                let base = format!("{}.{}", scope.unwrap_or("feature"), f.feature_id);
+                self.unique_id(&base)
+            }),
+        };
+        let mut data_id = String::new();
+        if let Some(f) = &t.feature {
+            attr(&mut data_id, "data-id", &f.feature_id.to_string());
+        }
         // Each `<text>` to write: its position attributes and content.
         let texts: Vec<(String, String)> = match &t.path {
             None => vec![self.straight_text(t, &lines)],
@@ -602,15 +653,24 @@ impl Writer<'_> {
         let grouped = paints.len() * texts.len() > 1;
         let out = &mut self.body;
         if grouped {
-            out.push_str("<g>\n");
+            out.push_str("<g");
+            if let Some(id) = &id {
+                attr(out, "id", id);
+            }
+            out.push_str(&data_id);
+            out.push_str(">\n");
         }
         for paint in &paints {
             for (position, content) in &texts {
                 out.push_str("<text");
+                if !grouped && let Some(id) = &id {
+                    attr(out, "id", id);
+                }
                 attr(out, "xml:space", "preserve");
                 out.push_str(position);
                 out.push_str(&font);
                 out.push_str(paint);
+                out.push_str(&data_id);
                 out.push('>');
                 out.push_str(content);
                 out.push_str("</text>\n");
@@ -687,6 +747,9 @@ impl Writer<'_> {
         // Line breaks and tabs as character references: an XML parser
         // turns them into spaces in an attribute value otherwise.
         let data = escape(&shown).replace('\n', "&#10;").replace('\t', "&#9;");
+        if let Some(f) = &t.feature {
+            attr(out, "data-id", &f.feature_id.to_string());
+        }
         let _ = writeln!(out, " data-text=\"{data}\">");
         for paint in &paints {
             for d in &outlines {
@@ -1197,6 +1260,10 @@ mod tests {
             }),
             align: TextAlign::Center,
             path: None,
+            feature: Some(FeatureRef {
+                layer: layer_id(),
+                feature_id: 3,
+            }),
         }
     }
 
@@ -1312,10 +1379,10 @@ mod tests {
             fill=\"#cfd8dc\" stroke=\"#0000ff\" stroke-opacity=\"0.502\" stroke-width=\"1.5\" \
             stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-dasharray=\"4 2\" \
             data-id=\"7\"/>\n\
-            <g>\n\
+            <g id=\"layer-0b9d6f5e-2d47-4a51-9f3e-6a1c2b3d4e5f.3\" data-id=\"3\">\n\
             <text {font} fill=\"none\" stroke=\"#ffffff\" stroke-width=\"3\" \
-            stroke-linejoin=\"round\">{lines}</text>\n\
-            <text {font} fill=\"#000000\">{lines}</text>\n\
+            stroke-linejoin=\"round\" data-id=\"3\">{lines}</text>\n\
+            <text {font} fill=\"#000000\" data-id=\"3\">{lines}</text>\n\
             </g>\n\
             <image x=\"0\" y=\"0\" width=\"8\" height=\"8\" preserveAspectRatio=\"none\" \
             xlink:href=\"data:image/png;base64,…\"/>\n\
@@ -1352,6 +1419,11 @@ mod tests {
         );
         assert!(
             svg.contains("<path id=\"Rivers__x26___x22_lakes_x22_.7\" d=\"M4 4L"),
+            "{svg}"
+        );
+        // The label is named after its feature, as the path is.
+        assert!(
+            svg.contains("<g id=\"Rivers__x26___x22_lakes_x22_.3\" data-id=\"3\">\n"),
             "{svg}"
         );
         assert!(!svg.contains("<rect"), "no background was asked for");
@@ -2214,7 +2286,7 @@ mod tests {
         let svg = outlined_body(&dl, 64, 64, &outlined(2, false));
         assert!(!svg.contains("<text"), "{svg}");
         assert!(!svg.contains("<defs>"), "{svg}");
-        assert_eq!(svg.matches("<g data-text=").count(), 2, "{svg}");
+        assert_eq!(svg.matches(" data-text=").count(), 2, "{svg}");
 
         // The label: its halo paths, then its fill paths, the same outlines
         // in the same order, one per run (per line here, at least).
@@ -2224,7 +2296,8 @@ mod tests {
             .iter()
             .map(|p| path_data(&display_path(p), 3))
             .collect();
-        let mut expected = String::from("<g data-text=\"Lake &lt;Geneva&gt;&#10;&amp; co\">\n");
+        let mut expected =
+            String::from("<g data-id=\"3\" data-text=\"Lake &lt;Geneva&gt;&#10;&amp; co\">\n");
         for paint in [
             " fill=\"none\" stroke=\"#ffffff\" stroke-width=\"3\" stroke-linejoin=\"round\"",
             " fill=\"#000000\"",

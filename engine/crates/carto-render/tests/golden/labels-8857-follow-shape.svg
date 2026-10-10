@@ -9,15 +9,15 @@
   </g>
   <g id="labels">
     <g data-layer="crescent" data-name="crescent" id="crescent-2">
-      <g>
-        <text fill="none" font-family="'Helvetica'" font-size="12" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" xml:space="preserve">
+      <g data-id="0" id="crescent-2">
+        <text data-id="0" fill="none" font-family="'Helvetica'" font-size="12" stroke="#ffffff" stroke-linejoin="round" stroke-width="3" text-anchor="middle" xml:space="preserve">
           <textPath startOffset="40.19" xlink:href="#text-path-1">
             <tspan dy="3.24">
               Crescent Lake
             </tspan>
           </textPath>
         </text>
-        <text fill="#1a237e" font-family="'Helvetica'" font-size="12" text-anchor="middle" xml:space="preserve">
+        <text data-id="0" fill="#1a237e" font-family="'Helvetica'" font-size="12" text-anchor="middle" xml:space="preserve">
           <textPath startOffset="40.19" xlink:href="#text-path-1">
             <tspan dy="3.24">
               Crescent Lake

@@ -22,8 +22,8 @@ use carto_core::display_list::{
     TextItem,
 };
 use carto_core::{
-    Color, Expr, LabelHalo, LabelObstacle, LabelSymbol, Layer, LayerId, Placement, Symbol,
-    SymbolLayer,
+    Color, Expr, LabelHalo, LabelObstacle, LabelOverride, LabelSymbol, Layer, LayerId, Placement,
+    Symbol, SymbolLayer,
 };
 use carto_data::style_query::{Property, Slot, SlotValue};
 use carto_labels::{
@@ -60,6 +60,11 @@ pub(crate) struct LabelRequest {
     pub placement: Option<Placement>,
     pub priority: f32,
     pub geometry: LabelGeometry,
+    /// The feature's hand edit (`carto_core::LabelOverride`), if any.
+    pub label_override: Option<LabelOverride>,
+    /// The override's position in output pixels, when it has one that maps
+    /// into the map projection: the label is fixed there.
+    pub anchor_px: Option<[f32; 2]>,
 }
 
 impl LabelRequest {
@@ -311,15 +316,41 @@ impl LabelPass {
         let mut candidates = Vec::new();
         // Per label id: the request it labels.
         let mut owners: Vec<usize> = Vec::new();
+        // Labels fixed by hand: (request, where), drawn whatever is in the
+        // way, and in the way of every automatic label.
+        let mut fixed: Vec<(usize, Position)> = Vec::new();
         for (r, request) in self.requests.iter().enumerate() {
+            let edit = request.label_override.as_ref();
+            if edit.is_some_and(|o| o.hidden) {
+                continue;
+            }
             let Some(extent) = extent_of(request) else {
                 continue;
             };
+            let rotation = rotation_of(request);
+            if let Some(anchor) = request.anchor_px {
+                let position = turned(extent, anchor, rotation.unwrap_or(0.0));
+                if position.boxes.iter().any(|b| meets(b, &view)) {
+                    obstacles.extend(position.boxes.iter().map(|b| Obstacle::new(*b)));
+                    fixed.push((r, position));
+                }
+                continue;
+            }
             let radius = markers.get(&request.feature).copied().unwrap_or(0.0);
             for group in positions(request, extent, radius, &view) {
                 let id = owners.len() as u64;
                 let inside: Vec<Position> = group
                     .into_iter()
+                    .map(|p| match rotation {
+                        // Straight text turns about its anchor; text along
+                        // a line keeps to the line.
+                        Some(angle) if p.path.is_none() => Position {
+                            cost: p.cost,
+                            leader: p.leader,
+                            ..turned(extent, p.anchor, angle)
+                        },
+                        _ => p,
+                    })
                     .filter(|p| p.boxes.iter().all(|b| within(b, &view)))
                     .collect();
                 if inside.is_empty() {
@@ -352,26 +383,43 @@ impl LabelPass {
             .collect();
         let mut texts: Vec<Vec<Item>> = vec![Vec::new(); self.layers.len()];
         let mut placed_per_layer = vec![0usize; self.layers.len()];
+        let mut draw =
+            |request: &LabelRequest, position: &Position, leader: Option<[[f32; 2]; 2]>| {
+                let stroke = request.leader_stroke();
+                if let Some(leader) = leader
+                    && stroke.is_drawn()
+                {
+                    layer_groups[request.layer].push(Item::Path(PathItem {
+                        path: Path::polyline(&leader),
+                        fill: None,
+                        stroke: Some(stroke),
+                        feature: Some(request.feature),
+                    }));
+                }
+                texts[request.layer].push(Item::Text(TextItem {
+                    origin: position.anchor,
+                    path: position.path.as_deref().map(Path::polyline),
+                    ..text_item(request)
+                }));
+            };
+        for (r, position) in &fixed {
+            let request = &self.requests[*r];
+            let leader = match (request.anchor_px, extent_of(request)) {
+                (Some(anchor), Some(extent)) => fixed_leader(
+                    &request.geometry,
+                    extent,
+                    anchor,
+                    rotation_of(request).unwrap_or(0.0),
+                ),
+                _ => None,
+            };
+            draw(request, position, leader);
+        }
         for p in &placed {
             let request = &self.requests[owners[p.label_id as usize]];
             placed_per_layer[request.layer] += 1;
             let position = &candidates[p.candidate_index].position;
-            let stroke = request.leader_stroke();
-            if let Some(leader) = position.leader
-                && stroke.is_drawn()
-            {
-                layer_groups[request.layer].push(Item::Path(PathItem {
-                    path: Path::polyline(&leader),
-                    fill: None,
-                    stroke: Some(stroke),
-                    feature: Some(request.feature),
-                }));
-            }
-            texts[request.layer].push(Item::Text(TextItem {
-                origin: position.anchor,
-                path: position.path.as_deref().map(Path::polyline),
-                ..text_item(request)
-            }));
+            draw(request, position, position.leader);
         }
         let mut group = Group::named("labels");
         for (mut layer_group, texts) in layer_groups.into_iter().zip(texts) {
@@ -534,10 +582,189 @@ fn meets(a: &[f32; 4], b: &[f32; 4]) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
 }
 
-/// The request as a straight text item anchored on its centre at the origin.
+/// The rotation an override gives a label, in degrees clockwise; `None`
+/// for none (or a whole turn).
+fn rotation_of(r: &LabelRequest) -> Option<f32> {
+    r.label_override
+        .as_ref()
+        .and_then(|o| o.rotation_deg)
+        .filter(|d| d.is_finite() && d.rem_euclid(360.0) != 0.0)
+        .map(|d| d as f32)
+}
+
+/// Where straight text with `extent` (around its anchor) goes, anchored at
+/// `anchor` and turned `angle` degrees clockwise about it. Turned, it is
+/// covered by boxes along its baseline, each around a piece of the turned
+/// text about as long as the text is high, and runs along a two-point path
+/// through the anchor (`Position::anchor` then holding the distance along
+/// it), which every backend draws as text on a path.
+fn turned(extent: [f32; 4], anchor: [f32; 2], angle: f32) -> Position {
+    if angle.rem_euclid(360.0) == 0.0 {
+        let bbox = [
+            anchor[0] + extent[0],
+            anchor[1] + extent[1],
+            anchor[0] + extent[2],
+            anchor[1] + extent[3],
+        ];
+        return Position {
+            anchor,
+            ..Position::boxed(bbox, 0.0)
+        };
+    }
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let at = |x: f32, y: f32| [anchor[0] + x * cos - y * sin, anchor[1] + x * sin + y * cos];
+    let (width, height) = (extent[2] - extent[0], extent[3] - extent[1]);
+    let pieces = (width / height.max(1.0)).ceil().clamp(1.0, 256.0) as usize;
+    let step = width / pieces as f32;
+    let boxes = (0..pieces)
+        .map(|i| {
+            let (x0, x1) = (
+                extent[0] + i as f32 * step,
+                extent[0] + (i + 1) as f32 * step,
+            );
+            let corners = [
+                at(x0, extent[1]),
+                at(x1, extent[1]),
+                at(x1, extent[3]),
+                at(x0, extent[3]),
+            ];
+            corners.iter().fold(
+                [
+                    f32::INFINITY,
+                    f32::INFINITY,
+                    f32::NEG_INFINITY,
+                    f32::NEG_INFINITY,
+                ],
+                |b, p| {
+                    [
+                        b[0].min(p[0]),
+                        b[1].min(p[1]),
+                        b[2].max(p[0]),
+                        b[3].max(p[1]),
+                    ]
+                },
+            )
+        })
+        .collect();
+    // Long enough on either side that no glyph falls off its ends.
+    let reach = extent[0].abs().max(extent[2].abs()) + height;
+    Position {
+        boxes,
+        cost: 0.0,
+        anchor: [reach, 0.0],
+        path: Some(vec![at(-reach, 0.0), at(reach, 0.0)]),
+        leader: None,
+    }
+}
+
+/// The leader of a label fixed at `anchor`: from the nearest point of the
+/// feature's geometry to the edge of the label's box (`extent`, turned
+/// `angle` degrees about the anchor), when the anchor is farther from the
+/// feature than the text is high (outside its polygons, off its lines and
+/// points); `None` when it is that close.
+fn fixed_leader(
+    geometry: &LabelGeometry,
+    extent: [f32; 4],
+    anchor: [f32; 2],
+    angle: f32,
+) -> Option<[[f32; 2]; 2]> {
+    let (from, distance) = nearest(geometry, anchor)?;
+    if distance <= extent[3] - extent[1] {
+        return None;
+    }
+    // In the label's own frame (x along the baseline, the anchor at 0),
+    // where the ray from the anchor to the feature leaves the box.
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let (dx, dy) = (from[0] - anchor[0], from[1] - anchor[1]);
+    let local = [dx * cos + dy * sin, -dx * sin + dy * cos];
+    let exit = |d: f32, lo: f32, hi: f32| {
+        if d > 0.0 {
+            hi / d
+        } else if d < 0.0 {
+            lo / d
+        } else {
+            f32::INFINITY
+        }
+    };
+    let t = exit(local[0], extent[0], extent[2]).min(exit(local[1], extent[1], extent[3]));
+    if !(t.is_finite() && (0.0..1.0).contains(&t)) {
+        return None;
+    }
+    Some([from, [anchor[0] + dx * t, anchor[1] + dy * t]])
+}
+
+/// The point of `g` nearest to `p`, and how far it is: `p` itself, at 0,
+/// inside a polygon (holes excepted). `None` for an empty geometry.
+fn nearest(g: &LabelGeometry, p: [f32; 2]) -> Option<([f32; 2], f32)> {
+    let inside = g
+        .polygons
+        .iter()
+        .any(|rings| rings.iter().filter(|ring| crosses_odd(ring, p)).count() % 2 == 1);
+    if inside {
+        return Some((p, 0.0));
+    }
+    let mut best: Option<([f32; 2], f32)> = None;
+    let mut consider = |q: [f32; 2]| {
+        let d = (q[0] - p[0]).hypot(q[1] - p[1]);
+        if d.is_finite() && best.is_none_or(|(_, b)| d < b) {
+            best = Some((q, d));
+        }
+    };
+    for &q in &g.points {
+        consider(q);
+    }
+    let lines = g.lines.iter().map(|l| (l, false));
+    let rings = g.polygons.iter().flatten().map(|r| (r, true));
+    for (line, closed) in lines.chain(rings) {
+        if let [only] = line.as_slice() {
+            consider(*only);
+        }
+        for w in line.windows(2) {
+            consider(closest_on_segment(w[0], w[1], p));
+        }
+        if closed && let (Some(&first), Some(&last)) = (line.first(), line.last()) {
+            consider(closest_on_segment(last, first, p));
+        }
+    }
+    best
+}
+
+/// Whether a ray from `p` to the right crosses `ring` an odd number of
+/// times: `p` is inside it.
+fn crosses_odd(ring: &[[f32; 2]], p: [f32; 2]) -> bool {
+    let mut odd = false;
+    let n = ring.len();
+    for i in 0..n {
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let x = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+            if p[0] < x {
+                odd = !odd;
+            }
+        }
+    }
+    odd
+}
+
+fn closest_on_segment(a: [f32; 2], b: [f32; 2], p: [f32; 2]) -> [f32; 2] {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    if len2 <= 0.0 {
+        return a;
+    }
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0);
+    [a[0] + t * dx, a[1] + t * dy]
+}
+
+/// The request as a straight text item anchored on its centre at the
+/// origin, its text the override's when it has one.
 fn text_item(r: &LabelRequest) -> TextItem {
     TextItem {
-        text: r.text.clone(),
+        text: r
+            .label_override
+            .as_ref()
+            .and_then(|o| o.text.clone())
+            .unwrap_or_else(|| r.text.clone()),
         origin: [0.0, 0.0],
         size: r.size,
         paint: r.color.into(),
@@ -546,6 +773,7 @@ fn text_item(r: &LabelRequest) -> TextItem {
         halo: r.halo.clone(),
         align: TextAlign::Center,
         path: None,
+        feature: Some(r.feature),
     }
 }
 
@@ -735,6 +963,7 @@ impl LabelTemplate<'_> {
 /// gets no label; other unusable values take the default and are counted
 /// for [`LabelTemplate::report`]. Features wholly outside the view are
 /// skipped.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_label(
     pass: &mut LabelPass,
     template: &mut LabelTemplate,
@@ -742,6 +971,8 @@ pub(crate) fn collect_label(
     geom: &Geometry<f64>,
     values: &[Option<SlotValue>],
     vp: &Viewport,
+    label_override: Option<&LabelOverride>,
+    anchor_px: Option<[f32; 2]>,
 ) {
     if matches!(geom, Geometry::Point(_) | Geometry::MultiPoint(_)) {
         pass.points.insert(feature);
@@ -756,11 +987,18 @@ pub(crate) fn collect_label(
             continue;
         };
         let g = geometry.get_or_insert_with(|| LabelGeometry::new(geom, vp));
-        if !g.touches(&[0.0, 0.0, vp.width_px as f32, vp.height_px as f32]) {
+        let view = [0.0, 0.0, vp.width_px as f32, vp.height_px as f32];
+        // A label fixed in view draws though its feature is out of it.
+        let fixed_in_view = anchor_px.is_some_and(|a| {
+            a[0] >= view[0] && a[0] <= view[2] && a[1] >= view[1] && a[1] <= view[3]
+        });
+        if !fixed_in_view && !g.touches(&view) {
             return;
         }
         request.layer = template.layer;
         request.geometry = g.clone();
+        request.label_override = label_override.cloned();
+        request.anchor_px = anchor_px;
         pass.requests.push(request);
     }
 }
@@ -859,6 +1097,8 @@ fn resolve(
         placement: symbol.placement,
         priority: priority as f32,
         geometry: LabelGeometry::default(),
+        label_override: None,
+        anchor_px: None,
     })
 }
 
@@ -1188,7 +1428,330 @@ mod tests {
                 points: vec![at],
                 ..Default::default()
             },
+            label_override: None,
+            anchor_px: None,
         }
+    }
+
+    fn place(requests: Vec<LabelRequest>) -> (Vec<Item>, Vec<String>) {
+        place_around(requests, &[])
+    }
+
+    /// Place `requests` (all of one layer, `cities`) in a 400 × 200 view
+    /// with a marker over each of `markers`, which blocks every label: the
+    /// items of the layer's labels group, and the warnings.
+    fn place_around(requests: Vec<LabelRequest>, markers: &[[f32; 4]]) -> (Vec<Item>, Vec<String>) {
+        let mut pass = LabelPass::default();
+        let dots = named_layer("dots");
+        pass.layer(&named_layer("cities"), LabelObstacle::Off);
+        pass.layer(&dots, LabelObstacle::Off);
+        pass.requests = requests;
+        let mut root = Group::named("map");
+        for (i, b) in markers.iter().enumerate() {
+            let feature = FeatureRef {
+                layer: dots.id,
+                feature_id: i as i64,
+            };
+            pass.points.insert(feature);
+            let ring = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+            root.push(filled(&[&ring], None, feature));
+        }
+        let vp = Viewport {
+            extent: carto_core::Bbox::new(0.0, 0.0, 400.0, 200.0),
+            width_px: 400,
+            height_px: 200,
+        };
+        let mut warnings = Vec::new();
+        let items = match pass.finish(&root, &vp, &mut warnings) {
+            Some(labels) => match labels.items.into_iter().next() {
+                Some(Item::Group(g)) => g.items,
+                other => panic!("a layer group, found {other:?}"),
+            },
+            None => Vec::new(),
+        };
+        (items, warnings)
+    }
+
+    fn texts(items: &[Item]) -> Vec<&TextItem> {
+        items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn leaders(items: &[Item]) -> Vec<&PathItem> {
+        items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Path(p) => Some(p),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The box of straight text as drawn.
+    fn drawn_box(t: &TextItem) -> [f32; 4] {
+        let e = text::measure(t).expect("measurable text");
+        [
+            t.origin[0] + e[0],
+            t.origin[1] + e[1],
+            t.origin[0] + e[2],
+            t.origin[1] + e[3],
+        ]
+    }
+
+    fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+        a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+    }
+
+    fn with_override(
+        mut r: LabelRequest,
+        o: LabelOverride,
+        anchor: Option<[f32; 2]>,
+    ) -> LabelRequest {
+        r.feature.feature_id = 7;
+        r.label_override = Some(o);
+        r.anchor_px = anchor;
+        r
+    }
+
+    /// A label under a marker that covers the view finds no room and is
+    /// dropped with a warning; fixed by hand, it draws exactly there,
+    /// names its feature, and warns of nothing.
+    #[test]
+    fn a_fixed_label_draws_where_the_automatic_pass_dropped_it() {
+        let marker = [[0.0, 0.0, 400.0, 200.0]];
+        let edge = request(0, "Vladivostok", [300.0, 150.0]);
+        let (items, warnings) = place_around(vec![edge.clone()], &marker);
+        assert!(texts(&items).is_empty());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+
+        let moved = LabelOverride {
+            position: Some([0.0, 0.0]),
+            ..Default::default()
+        };
+        let fixed = with_override(edge, moved, Some([200.0, 100.0]));
+        let (items, warnings) = place_around(vec![fixed], &marker);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let [t] = texts(&items)[..] else {
+            panic!("one label: {items:?}");
+        };
+        assert_eq!(
+            (t.text.as_str(), t.origin, t.path.as_ref()),
+            ("Vladivostok", [200.0, 100.0], None)
+        );
+        assert_eq!(t.feature.map(|f| f.feature_id), Some(7));
+        // Near its point (within the text's height of it): no leader.
+        let near = |at: [f32; 2]| {
+            let r = request(0, "Vladivostok", [205.0, 104.0]);
+            let o = LabelOverride {
+                position: Some([0.0, 0.0]),
+                ..Default::default()
+            };
+            place(vec![with_override(r, o, Some(at))]).0
+        };
+        assert!(leaders(&near([200.0, 100.0])).is_empty());
+        let far = near([100.0, 40.0]);
+        let [leader] = leaders(&far)[..] else {
+            panic!("a leader: {far:?}");
+        };
+        // From the point to the label's box, not into the text.
+        let ends: Vec<[f32; 2]> = polylines(&leader.path).concat();
+        assert_eq!(ends[0], [205.0, 104.0]);
+        let label = drawn_box(texts(&far)[0]);
+        let end = ends[1];
+        assert!(
+            (end[0] - label[2]).abs() < 0.01 || (end[1] - label[3]).abs() < 0.01,
+            "{end:?} on the edge of {label:?}"
+        );
+        assert_eq!(leader.feature.map(|f| f.feature_id), Some(7));
+    }
+
+    /// An automatic label keeps clear of a fixed one: placed alone it would
+    /// sit where the fixed label goes, so with it there it moves.
+    #[test]
+    fn automatic_labels_keep_clear_of_fixed_ones() {
+        let auto = request(0, "Linz", [200.0, 100.0]);
+        let (alone, _) = place(vec![auto.clone()]);
+        let first_choice = drawn_box(texts(&alone)[0]);
+
+        let fixed = with_override(
+            request(0, "Upper Austria", [300.0, 150.0]),
+            LabelOverride {
+                position: Some([0.0, 0.0]),
+                ..Default::default()
+            },
+            Some([
+                (first_choice[0] + first_choice[2]) / 2.0,
+                first_choice[3] - 3.0,
+            ]),
+        );
+        let (items, _) = place(vec![auto, fixed]);
+        let texts = texts(&items);
+        let fixed_box = drawn_box(texts.iter().find(|t| t.text == "Upper Austria").unwrap());
+        assert!(
+            overlaps(first_choice, fixed_box),
+            "the test puts it in the way"
+        );
+        if let Some(linz) = texts.iter().find(|t| t.text == "Linz") {
+            assert!(!overlaps(drawn_box(linz), fixed_box), "Linz moved");
+        }
+    }
+
+    /// Hidden: no label and no warning, even where it would find no room.
+    /// Text: replaces the style's.
+    #[test]
+    fn hidden_labels_vanish_and_text_replaces() {
+        let hide = LabelOverride {
+            hidden: true,
+            ..Default::default()
+        };
+        let edge = request(0, "Vladivostok", [300.0, 150.0]);
+        let marker = [[0.0, 0.0, 400.0, 200.0]];
+        let (items, warnings) =
+            place_around(vec![with_override(edge, hide.clone(), None)], &marker);
+        assert!(
+            items.is_empty() && warnings.is_empty(),
+            "{items:?} {warnings:?}"
+        );
+        let fixed_and_hidden = LabelOverride {
+            position: Some([0.0, 0.0]),
+            ..hide
+        };
+        let r = request(0, "Linz", [200.0, 100.0]);
+        let (items, _) = place(vec![with_override(
+            r.clone(),
+            fixed_and_hidden,
+            Some([50.0, 50.0]),
+        )]);
+        assert!(items.is_empty());
+
+        let reworded = LabelOverride {
+            text: Some("Linz an der Donau".into()),
+            ..Default::default()
+        };
+        let (items, _) = place(vec![with_override(r, reworded, None)]);
+        assert_eq!(texts(&items)[0].text, "Linz an der Donau");
+    }
+
+    /// A rotation turns the text about its anchor: a two-point path at the
+    /// angle through the anchor, and boxes that cover the turned text.
+    #[test]
+    fn rotation_turns_text_onto_a_path_at_the_angle() {
+        let turn = LabelOverride {
+            rotation_deg: Some(30.0),
+            ..Default::default()
+        };
+        let r = request(0, "Danube Delta", [200.0, 100.0]);
+        let (items, warnings) = place(vec![with_override(r.clone(), turn.clone(), None)]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let t = texts(&items)[0];
+        let path = polylines(t.path.as_ref().expect("text on a path")).concat();
+        let [a, b] = path[..] else {
+            panic!("two points: {path:?}");
+        };
+        let angle = (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees();
+        assert!((angle - 30.0).abs() < 1e-3, "{angle}");
+        // The anchor, `origin[0]` along the path, is the middle of it.
+        let reach = (b[0] - a[0]).hypot(b[1] - a[1]) / 2.0;
+        assert!(
+            (t.origin[0] - reach).abs() < 1e-3 && t.origin[1] == 0.0,
+            "{t:?}"
+        );
+
+        // Fixed and turned: the path runs through the fixed anchor.
+        let fixed = LabelOverride {
+            position: Some([0.0, 0.0]),
+            ..turn
+        };
+        let (items, _) = place(vec![with_override(r.clone(), fixed, Some([150.0, 120.0]))]);
+        let path = polylines(texts(&items)[0].path.as_ref().unwrap()).concat();
+        let mid = [
+            (path[0][0] + path[1][0]) / 2.0,
+            (path[0][1] + path[1][1]) / 2.0,
+        ];
+        assert!(
+            (mid[0] - 150.0).abs() < 1e-3 && (mid[1] - 120.0).abs() < 1e-3,
+            "{mid:?}"
+        );
+
+        // The boxes of turned text: several along the baseline, together
+        // taller than the straight text and covering both of its ends.
+        let extent = extent_of(&r).unwrap();
+        let straight = turned(extent, [0.0, 0.0], 0.0);
+        assert_eq!(straight.boxes, [extent]);
+        let p = turned(extent, [0.0, 0.0], 30.0);
+        assert!(p.boxes.len() > 1);
+        let all = p.bbox();
+        assert!(all[3] - all[1] > 2.0 * (extent[3] - extent[1]), "{all:?}");
+        let (sin, cos) = 30f32.to_radians().sin_cos();
+        for x in [extent[0] + 0.5, extent[2] - 0.5] {
+            let end = [x * cos, x * sin];
+            assert!(
+                p.boxes
+                    .iter()
+                    .any(|b| b[0] <= end[0] && end[0] <= b[2] && b[1] <= end[1] && end[1] <= b[3]),
+                "{end:?} in {:?}",
+                p.boxes
+            );
+        }
+    }
+
+    /// The leader rule for polygons: none from inside the polygon (or
+    /// within the text's height of its edge), one from its nearest edge
+    /// otherwise; none out of a hole's middle only when near enough.
+    #[test]
+    fn leaders_join_fixed_labels_off_their_polygon() {
+        let square = vec![vec![
+            [100.0, 50.0],
+            [200.0, 50.0],
+            [200.0, 150.0],
+            [100.0, 150.0],
+        ]];
+        let g = LabelGeometry {
+            polygons: vec![square],
+            ..Default::default()
+        };
+        let extent = [-20.0, -10.0, 20.0, 3.0];
+        assert_eq!(
+            fixed_leader(&g, extent, [150.0, 100.0], 0.0),
+            None,
+            "inside"
+        );
+        assert_eq!(
+            fixed_leader(&g, extent, [210.0, 100.0], 0.0),
+            None,
+            "near its edge"
+        );
+        let [from, to] = fixed_leader(&g, extent, [300.0, 100.0], 0.0).expect("far off it");
+        assert_eq!(from, [200.0, 100.0]);
+        assert_eq!(to, [280.0, 100.0], "at the label box's left edge");
+        // Turned a quarter: the box's left edge is now its top.
+        let [_, to] = fixed_leader(&g, extent, [150.0, 300.0], 90.0).unwrap();
+        assert!(
+            (to[0] - 150.0).abs() < 1e-3 && (to[1] - 280.0).abs() < 1e-3,
+            "{to:?}"
+        );
+        // Lines and points.
+        let line = LabelGeometry {
+            lines: vec![vec![[0.0, 0.0], [100.0, 0.0]]],
+            ..Default::default()
+        };
+        assert_eq!(fixed_leader(&line, extent, [50.0, 5.0], 0.0), None);
+        let [from, _] = fixed_leader(&line, extent, [50.0, 100.0], 0.0).unwrap();
+        assert_eq!(from, [50.0, 0.0]);
+        let point = LabelGeometry {
+            points: vec![[10.0, 10.0]],
+            ..Default::default()
+        };
+        assert!(fixed_leader(&point, extent, [10.0, 100.0], 0.0).is_some());
+        assert_eq!(
+            fixed_leader(&LabelGeometry::default(), extent, [0.0, 0.0], 0.0),
+            None
+        );
     }
 
     /// The placed labels come in one group per layer, in layer order,

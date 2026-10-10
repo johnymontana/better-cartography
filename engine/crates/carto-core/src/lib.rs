@@ -18,7 +18,8 @@ pub mod terrain;
 
 pub use geo::{Bbox, Crs};
 pub use project::{
-    Layer, LayerId, LayerKind, Project, RasterSource, SCHEMA_VERSION, VectorSource, View,
+    LabelOverride, Layer, LayerId, LayerKind, Project, RasterSource, SCHEMA_VERSION, VectorSource,
+    View,
 };
 pub use raster_style::{BandStyle, Levels, RampSpec, RasterStyle, Resampling};
 pub use style::{

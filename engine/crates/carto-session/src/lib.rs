@@ -3,6 +3,7 @@
 //! the CLI are both thin wrappers over it, so every capability exists once.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use carto_core::StyleError;
@@ -11,8 +12,8 @@ use carto_core::command::{
     SetCrs, SetLayerBlend, SetLayerLocked, SetLayerOpacity, SetLayerScaleRange, SetLayerVisibility,
     SetView, UngroupLayers,
 };
-use carto_core::command::{SetRasterStyle, SetStyle};
-use carto_core::display_list::{BlendMode, DisplayList};
+use carto_core::command::{ClearLabelOverrides, SetLabelOverride, SetRasterStyle, SetStyle};
+use carto_core::display_list::{BlendMode, DisplayList, FeatureRef, Group, Item, TextItem};
 use carto_core::library;
 use carto_core::package::{self, Manifest, PackageError};
 use carto_core::{
@@ -52,7 +53,7 @@ pub fn is_raster_file(path: &Path) -> bool {
 pub fn raster_info(path: &Path) -> Result<RasterInfo, SessionError> {
     Ok(carto_data::raster_info(path)?)
 }
-pub use carto_core::{Color, SimpleStyle};
+pub use carto_core::{Color, LabelOverride, SimpleStyle};
 pub use carto_data::ColumnInfo;
 pub use carto_data::RasterInfo;
 pub use carto_data::TiffCompression;
@@ -187,6 +188,51 @@ pub fn style_sql_helpers() -> Vec<String> {
         .iter()
         .map(|n| n.to_string())
         .collect()
+}
+
+/// A label drawn on the last canvas frame, as [`Session::placed_labels`]
+/// lists it, for hit testing and the label tool.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlacedLabel {
+    pub layer_id: String,
+    pub feature_id: i64,
+    /// As drawn: the override's text when it has one.
+    pub text: String,
+    /// The box around the drawn glyphs, turned with the text, in canvas
+    /// points: top left, top right, bottom right, bottom left (clockwise
+    /// from the top left of the text).
+    pub quad: [[f32; 2]; 4],
+    /// The centre of the first baseline, in canvas points: where an
+    /// override's position puts it.
+    pub anchor: [f32; 2],
+    /// Degrees clockwise from horizontal of the baseline (from the first
+    /// glyph to the last, for text along a line).
+    pub rotation_deg: f32,
+    /// The feature has a label override.
+    pub overridden: bool,
+}
+
+/// The labels of the scene the last canvas frame drew, and where it drew it.
+#[derive(Debug, Clone, Default)]
+struct CanvasLabels {
+    /// [`carto_render::PictureKeys::scene`] of the scene, to measure the
+    /// labels once per scene rather than per frame.
+    scene: Option<u64>,
+    /// In the scene's points: (feature, quad, anchor, rotation, text).
+    labels: Vec<SceneLabel>,
+    /// Scene points to the frame's canvas points.
+    transform: Option<ViewTransform>,
+    /// The frame's viewport, in canvas points.
+    viewport: Option<Viewport>,
+}
+
+#[derive(Debug, Clone)]
+struct SceneLabel {
+    feature: FeatureRef,
+    text: String,
+    quad: [[f32; 2]; 4],
+    anchor: [f32; 2],
+    rotation_deg: f32,
 }
 
 /// A layer that draws nothing at the current view because of a scale range,
@@ -846,6 +892,9 @@ pub struct Session {
     /// The warnings of the scene drawn last; see
     /// [`last_render_warnings`](Self::last_render_warnings).
     last_warnings: RefCell<Vec<String>>,
+    /// The labels of the last canvas frame; see
+    /// [`placed_labels`](Self::placed_labels).
+    canvas_labels: CanvasLabels,
     /// A command the next [`import_vector`](Self::import_vector) runs last
     /// in its transaction, so tests can make an import fail part way.
     #[cfg(test)]
@@ -861,6 +910,7 @@ impl Session {
             package_dir: None,
             scene: SceneCache::new(),
             last_warnings: RefCell::default(),
+            canvas_labels: CanvasLabels::default(),
             #[cfg(test)]
             import_failure: None,
         }
@@ -927,6 +977,7 @@ impl Session {
             package_dir: Some(dir.to_path_buf()),
             scene: SceneCache::new(),
             last_warnings: RefCell::default(),
+            canvas_labels: CanvasLabels::default(),
             #[cfg(test)]
             import_failure: None,
         })
@@ -2111,6 +2162,159 @@ impl Session {
         Ok(true)
     }
 
+    /// A vector layer's label overrides.
+    fn overrides_of(&self, id: &str) -> Result<&BTreeMap<i64, LabelOverride>, SessionError> {
+        let layer = self
+            .project
+            .layer(Self::parse_id(id)?)
+            .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
+        layer
+            .kind
+            .label_overrides()
+            .ok_or_else(|| SessionError::NotVectorLayer(id.to_string()))
+    }
+
+    /// A vector layer's label overrides (PLAN §3.3), in feature-id order.
+    pub fn label_overrides(&self, id: &str) -> Result<Vec<(i64, LabelOverride)>, SessionError> {
+        Ok(self
+            .overrides_of(id)?
+            .iter()
+            .map(|(fid, o)| (*fid, o.clone()))
+            .collect())
+    }
+
+    /// Set the label override of feature `feature_id` (its `rowid`) of a
+    /// vector layer, replacing any it had, as one undo step. The position
+    /// is in the layer's CRS (see [`label_anchor_from_canvas`]). An
+    /// override that changes nothing (every field its default) removes the
+    /// feature's. Returns `false`, and records nothing, when the feature's
+    /// override would not change. Refused when the layer is locked, and for
+    /// a position or rotation that is not finite.
+    ///
+    /// [`label_anchor_from_canvas`]: Self::label_anchor_from_canvas
+    pub fn set_label_override(
+        &mut self,
+        id: &str,
+        feature_id: i64,
+        label_override: LabelOverride,
+    ) -> Result<bool, SessionError> {
+        let finite = label_override
+            .position
+            .is_none_or(|p| p.iter().all(|v| v.is_finite()))
+            && label_override.rotation_deg.is_none_or(f64::is_finite);
+        if !finite {
+            return Err(SessionError::Other(
+                "a label's position and rotation must be finite numbers".into(),
+            ));
+        }
+        let next = (!label_override.is_empty()).then_some(label_override);
+        self.edit_label_override(id, feature_id, next)
+    }
+
+    /// Remove the label override of one feature of a vector layer, as one
+    /// undo step: its label goes back to automatic placement. Returns
+    /// `false` when it had none. Refused when the layer is locked.
+    pub fn clear_label_override(
+        &mut self,
+        id: &str,
+        feature_id: i64,
+    ) -> Result<bool, SessionError> {
+        self.edit_label_override(id, feature_id, None)
+    }
+
+    fn edit_label_override(
+        &mut self,
+        id: &str,
+        feature_id: i64,
+        next: Option<LabelOverride>,
+    ) -> Result<bool, SessionError> {
+        let current = self.overrides_of(id)?.get(&feature_id).cloned();
+        let layer = Self::parse_id(id)?;
+        self.check_unlocked(layer)?;
+        if current == next {
+            return Ok(false);
+        }
+        self.history.execute(
+            &mut self.project,
+            Box::new(SetLabelOverride::new(layer, feature_id, next)),
+        )?;
+        Ok(true)
+    }
+
+    /// Remove every label override of a vector layer, as one undo step.
+    /// Returns `false` when it had none. Refused when the layer is locked.
+    pub fn clear_label_overrides(&mut self, id: &str) -> Result<bool, SessionError> {
+        let empty = self.overrides_of(id)?.is_empty();
+        let layer = Self::parse_id(id)?;
+        self.check_unlocked(layer)?;
+        if empty {
+            return Ok(false);
+        }
+        self.history
+            .execute(&mut self.project, Box::new(ClearLabelOverrides::new(layer)))?;
+        Ok(true)
+    }
+
+    /// The labels the last canvas frame
+    /// ([`render_into_texture`](Self::render_into_texture)) drew, in drawing
+    /// order, in that frame's canvas points; empty before the first frame.
+    /// For the app's hit testing and label tool (#200).
+    pub fn placed_labels(&self) -> Vec<PlacedLabel> {
+        let Some(t) = self.canvas_labels.transform else {
+            return Vec::new();
+        };
+        let map = |p: [f32; 2]| {
+            let [x, y] = t.apply([f64::from(p[0]), f64::from(p[1])]);
+            [x as f32, y as f32]
+        };
+        self.canvas_labels
+            .labels
+            .iter()
+            .map(|l| {
+                let overridden = self
+                    .project
+                    .layer(l.feature.layer)
+                    .and_then(|layer| layer.kind.label_overrides())
+                    .is_some_and(|o| o.contains_key(&l.feature.feature_id));
+                PlacedLabel {
+                    layer_id: l.feature.layer.to_string(),
+                    feature_id: l.feature.feature_id,
+                    text: l.text.clone(),
+                    quad: l.quad.map(map),
+                    anchor: map(l.anchor),
+                    rotation_deg: l.rotation_deg,
+                    overridden,
+                }
+            })
+            .collect()
+    }
+
+    /// The point at (`x_pt`, `y_pt`) canvas points of the last canvas frame
+    /// in the CRS of vector layer `id`: what a label override's position
+    /// takes to put the label's anchor there. Fails before the first frame,
+    /// and where the point does not map into the layer's CRS.
+    pub fn label_anchor_from_canvas(
+        &self,
+        id: &str,
+        x_pt: f64,
+        y_pt: f64,
+    ) -> Result<[f64; 2], SessionError> {
+        let (_, _, crs) = self.layer_table(id)?;
+        let vp = self
+            .canvas_labels
+            .viewport
+            .ok_or_else(|| SessionError::Other("no canvas frame has been drawn yet".into()))?;
+        let s = vp.scale();
+        let map = [vp.extent.min_x + x_pt / s, vp.extent.max_y - y_pt / s];
+        carto_data::transform_points(&[map], &self.crs(), &crs.to_auth_string())[0].ok_or_else(
+            || {
+                SessionError::Other(format!(
+                    "the point ({x_pt}, {y_pt}) has no position in the layer's CRS"
+                ))
+            },
+        )
+    }
+
     /// The style library's presets (PLAN §3.2), in matching order.
     pub fn list_style_presets(&self) -> Vec<StylePresetSummary> {
         library::presets()
@@ -2278,6 +2482,13 @@ impl Session {
         if *self.last_warnings.borrow() != frame.list.warnings {
             self.last_warnings.replace(frame.list.warnings.clone());
         }
+        let scene = frame.pictures.map(|p| p.scene);
+        if scene.is_none() || scene != self.canvas_labels.scene {
+            self.canvas_labels.labels = scene_labels(frame.list);
+            self.canvas_labels.scene = scene;
+        }
+        self.canvas_labels.transform = Some(frame.transform);
+        self.canvas_labels.viewport = Some(viewport);
         let transform = frame.transform.then_scale(scale);
         // SAFETY: forwarded from the caller.
         unsafe {
@@ -2360,6 +2571,118 @@ fn first_line(message: &str) -> String {
         .unwrap_or_default()
         .trim_end()
         .to_string()
+}
+
+/// The labels of a scene, in its points: every text item naming its feature
+/// in the `labels` group, measured as drawn.
+fn scene_labels(list: &DisplayList) -> Vec<SceneLabel> {
+    fn walk(group: &Group, out: &mut Vec<SceneLabel>) {
+        for item in &group.items {
+            match item {
+                Item::Group(g) => walk(g, out),
+                Item::Text(t) => out.extend(scene_label(t)),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for item in &list.root.items {
+        if let Item::Group(g) = item
+            && g.name.as_deref() == Some("labels")
+        {
+            walk(g, &mut out);
+        }
+    }
+    out
+}
+
+fn scene_label(t: &TextItem) -> Option<SceneLabel> {
+    let feature = t.feature?;
+    let quads = carto_render::text_quads(t);
+    let (first, last) = (quads.first()?, quads.last()?);
+    // Along the baseline: straight text is level; text on a path runs from
+    // the top left of its first glyph to the top right of its last.
+    let direction = match &t.path {
+        None => [1.0, 0.0],
+        Some(_) => {
+            let d = [last[1][0] - first[0][0], last[1][1] - first[0][1]];
+            let len = d[0].hypot(d[1]);
+            if len > 0.0 && len.is_finite() {
+                [d[0] / len, d[1] / len]
+            } else {
+                [1.0, 0.0]
+            }
+        }
+    };
+    let normal = [-direction[1], direction[0]];
+    let anchor = match &t.path {
+        None => t.origin,
+        Some(path) => {
+            let (p, d) = point_along(path, t.origin[0])?;
+            // The baseline's offset, towards the bottom of the glyphs.
+            let n = [-d[1], d[0]];
+            [p[0] + n[0] * t.origin[1], p[1] + n[1] * t.origin[1]]
+        }
+    };
+    let dot = |p: [f32; 2], v: [f32; 2]| (p[0] - anchor[0]) * v[0] + (p[1] - anchor[1]) * v[1];
+    let (mut s0, mut s1, mut n0, mut n1) = (
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+    );
+    for corner in quads.iter().flatten() {
+        let (s, n) = (dot(*corner, direction), dot(*corner, normal));
+        (s0, s1, n0, n1) = (s0.min(s), s1.max(s), n0.min(n), n1.max(n));
+    }
+    let at = |s: f32, n: f32| {
+        [
+            anchor[0] + direction[0] * s + normal[0] * n,
+            anchor[1] + direction[1] * s + normal[1] * n,
+        ]
+    };
+    Some(SceneLabel {
+        feature,
+        text: t.text.clone(),
+        quad: [at(s0, n0), at(s1, n0), at(s1, n1), at(s0, n1)],
+        anchor,
+        rotation_deg: direction[1].atan2(direction[0]).to_degrees(),
+    })
+}
+
+/// The point `distance` along `path` (its subpaths end to end, curves by
+/// their end points), and the unit direction there; `None` for an empty
+/// path. Past either end, the end.
+fn point_along(
+    path: &carto_core::display_list::Path,
+    distance: f32,
+) -> Option<([f32; 2], [f32; 2])> {
+    use carto_core::display_list::PathCmd;
+    let mut points: Vec<[f32; 2]> = Vec::new();
+    for cmd in &path.commands {
+        match *cmd {
+            PathCmd::MoveTo(p) | PathCmd::LineTo(p) => points.push(p),
+            PathCmd::QuadTo(_, p) | PathCmd::CubicTo(_, _, p) => points.push(p),
+            PathCmd::Close => {}
+        }
+    }
+    let mut walked = 0.0;
+    let mut last = None;
+    for w in points.windows(2) {
+        let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+        let len = dx.hypot(dy);
+        if len <= 0.0 {
+            continue;
+        }
+        let direction = [dx / len, dy / len];
+        let t = ((distance - walked) / len).clamp(0.0, 1.0);
+        last = Some(([w[0][0] + dx * t, w[0][1] + dy * t], direction));
+        if walked + len >= distance {
+            return last;
+        }
+        walked += len;
+    }
+    last
 }
 
 /// The extent a `width`×`height` canvas (in any unit, e.g. points) shows for
@@ -5640,6 +5963,295 @@ mod tests {
                 texts.iter().map(|t| &t.text).collect::<Vec<_>>()
             );
         }
+    }
+
+    /// Label overrides through the session: each edit one undo step, an
+    /// unchanged one `false` with nothing recorded, an empty one a removal,
+    /// listed in feature-id order; refused on a locked layer, a group and
+    /// for numbers that are not finite.
+    #[test]
+    fn label_overrides_are_undoable_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, layer) = square_session(dir.path());
+        let moved = LabelOverride {
+            position: Some([12.0, 3.0]),
+            ..Default::default()
+        };
+        let turned = LabelOverride {
+            rotation_deg: Some(-20.0),
+            text: Some("Box".into()),
+            ..Default::default()
+        };
+        assert!(s.label_overrides(&layer).unwrap().is_empty());
+        assert!(s.set_label_override(&layer, 5, moved.clone()).unwrap());
+        assert!(!s.set_label_override(&layer, 5, moved.clone()).unwrap());
+        assert!(s.set_label_override(&layer, 1, turned.clone()).unwrap());
+        assert_eq!(
+            s.label_overrides(&layer).unwrap(),
+            [(1, turned.clone()), (5, moved.clone())]
+        );
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Edit label"));
+        assert_eq!(s.label_overrides(&layer).unwrap(), [(5, moved.clone())]);
+        s.redo().unwrap();
+
+        // Every field default: the override goes.
+        assert!(
+            s.set_label_override(&layer, 5, LabelOverride::default())
+                .unwrap()
+        );
+        assert_eq!(s.label_overrides(&layer).unwrap(), [(1, turned.clone())]);
+        assert!(!s.clear_label_override(&layer, 5).unwrap(), "none left");
+        assert!(s.clear_label_override(&layer, 1).unwrap());
+        assert!(s.label_overrides(&layer).unwrap().is_empty());
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Reset label"));
+        assert_eq!(s.label_overrides(&layer).unwrap(), [(1, turned.clone())]);
+        assert!(s.clear_label_overrides(&layer).unwrap());
+        assert!(!s.clear_label_overrides(&layer).unwrap());
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Reset labels"));
+        assert_eq!(s.label_overrides(&layer).unwrap().len(), 1);
+
+        let bad = LabelOverride {
+            position: Some([f64::NAN, 0.0]),
+            ..Default::default()
+        };
+        assert!(matches!(
+            s.set_label_override(&layer, 2, bad),
+            Err(SessionError::Other(_))
+        ));
+        s.set_layer_locked(&layer, true).unwrap();
+        assert!(matches!(
+            s.set_label_override(&layer, 2, moved.clone()),
+            Err(SessionError::Locked(_))
+        ));
+        assert!(matches!(
+            s.clear_label_overrides(&layer),
+            Err(SessionError::Locked(_))
+        ));
+        s.set_layer_locked(&layer, false).unwrap();
+        let group = s.group_layers(&[layer.as_str()], "G").unwrap();
+        assert!(matches!(
+            s.label_overrides(&group.id),
+            Err(SessionError::NotVectorLayer(_))
+        ));
+        assert!(matches!(
+            s.label_overrides("nope"),
+            Err(SessionError::LayerNotFound(_))
+        ));
+        // The overrides survive a style change, which replaces the style whole.
+        s.set_style(&layer, VectorStyle::default_line()).unwrap();
+        assert_eq!(s.label_overrides(&layer).unwrap().len(), 1);
+    }
+
+    /// The labels of the last canvas frame, in its points: each quad holds
+    /// its anchor, and a canvas point taken into the layer's CRS and given
+    /// to an override puts the label's anchor back there, within a pixel.
+    #[test]
+    fn placed_labels_and_anchors_come_from_the_last_canvas_frame() {
+        let Some(gpu) =
+            Offscreen::for_test("placed_labels_and_anchors_come_from_the_last_canvas_frame")
+        else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, layer) = square_session(dir.path());
+        let style = with_label(
+            VectorStyle::default_polygon(),
+            serde_json::json!({"type": "label", "text": "Square", "size": 12}),
+        );
+        s.set_style_json(&layer, &style).unwrap();
+        assert!(s.placed_labels().is_empty(), "no frame yet");
+        assert!(s.label_anchor_from_canvas(&layer, 1.0, 1.0).is_err());
+
+        // 800 × 400 pixels at 2 pixels per point: a 400 × 200 point canvas.
+        let tex = gpu.texture(800, 400);
+        let target = gpu.target(&tex);
+        let view = Bbox::new(-2_500_000.0, -1_500_000.0, 2_500_000.0, 1_500_000.0);
+        settled_frame(&mut s, &target, 2.0, view);
+        let labels = s.placed_labels();
+        let [label] = &labels[..] else {
+            panic!("one label: {labels:?}");
+        };
+        assert_eq!(
+            (label.layer_id.as_str(), label.feature_id),
+            (layer.as_str(), 0)
+        );
+        assert_eq!((label.text.as_str(), label.overridden), ("Square", false));
+        assert!(contains(&label.quad, label.anchor), "{label:?}");
+        assert!(
+            (label.anchor[0] - 200.0).abs() < 2.0 && (label.anchor[1] - 100.0).abs() < 8.0,
+            "in the square's middle: {label:?}"
+        );
+
+        // Canvas → layer CRS → canvas.
+        let target_pt = [120.0, 60.0];
+        let lonlat = s
+            .label_anchor_from_canvas(&layer, target_pt[0], target_pt[1])
+            .unwrap();
+        let moved = LabelOverride {
+            position: Some(lonlat),
+            rotation_deg: Some(30.0),
+            ..Default::default()
+        };
+        assert!(s.set_label_override(&layer, 0, moved).unwrap());
+        settled_frame(&mut s, &target, 2.0, view);
+        let labels = s.placed_labels();
+        let [label] = &labels[..] else {
+            panic!("one label: {labels:?}");
+        };
+        assert!(label.overridden);
+        assert!(
+            (label.anchor[0] - target_pt[0] as f32).abs() < 1.0
+                && (label.anchor[1] - target_pt[1] as f32).abs() < 1.0,
+            "{label:?}"
+        );
+        assert!((label.rotation_deg - 30.0).abs() < 0.5, "{label:?}");
+        assert!(contains(&label.quad, label.anchor), "{label:?}");
+
+        // A live frame of a panned view moves the labels with the scene.
+        let panned = Bbox::new(
+            view.min_x + 500_000.0,
+            view.min_y,
+            view.max_x + 500_000.0,
+            view.max_y,
+        );
+        unsafe { s.render_into_texture(&target, 2.0, panned, FrameKind::Live) }.unwrap();
+        let shifted = s.placed_labels();
+        // 500 km of the 6 000 km the 2 : 1 canvas shows across 400 points.
+        let shift = (500_000.0 * 400.0 / fit_extent(view, 400.0, 200.0).width()) as f32;
+        assert!(
+            (shifted[0].anchor[0] - (label.anchor[0] - shift)).abs() < 0.5,
+            "{shifted:?}"
+        );
+    }
+
+    /// Whether convex `quad` holds `p`.
+    fn contains(quad: &[[f32; 2]; 4], p: [f32; 2]) -> bool {
+        (0..4).all(|i| {
+            let (a, b) = (quad[i], quad[(i + 1) % 4]);
+            (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >= -1e-3
+        })
+    }
+
+    /// The acceptance case of #21, when the fixtures are there: "France"
+    /// moved into the Bay of Biscay is drawn there with a leader, at the
+    /// world view and over Europe, after a save and reopen, and in another
+    /// projection; undo and clearing the override restore the automatic
+    /// placement.
+    #[test]
+    fn natural_earth_label_override() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/natural-earth/ne_110m_admin_0_countries.geojson");
+        if !file.exists() || !spatial_available() {
+            eprintln!("skipped natural_earth_label_override: run `make fixtures`");
+            return;
+        }
+        let mut s = Session::new("world");
+        let id = s.import_vector(&file, None).unwrap().id;
+        let style = with_label(
+            VectorStyle::default_polygon(),
+            serde_json::json!({"type": "label", "text": {"sql": "NAME"}, "size": 9}),
+        );
+        s.set_style_json(&id, &style).unwrap();
+        let row = s
+            .database()
+            .unwrap()
+            .query_json("SELECT rowid AS fid FROM ne_110m_admin_0_countries WHERE NAME = 'France'")
+            .unwrap();
+        let fid = serde_json::from_str::<serde_json::Value>(&row[0]).unwrap()["fid"]
+            .as_i64()
+            .unwrap();
+        let biscay = [-5.0, 45.5];
+        let (w, h) = (2400, 1200);
+
+        // France's label as drawn, whether a leader joins it, and where the
+        // Bay of Biscay is in the scene.
+        let france = |s: &Session| -> (Option<TextItem>, bool, [f32; 2]) {
+            use carto_core::display_list::{Group, Item};
+            let vp = Viewport::fit(s.view_extent(), w, h);
+            let dl = build_scene(s.database().unwrap(), s.project(), &vp).unwrap();
+            fn walk(g: &Group, fid: i64, text: &mut Option<TextItem>, leader: &mut bool) {
+                for item in &g.items {
+                    match item {
+                        Item::Group(g) => walk(g, fid, text, leader),
+                        Item::Text(t) if t.feature.is_some_and(|f| f.feature_id == fid) => {
+                            *text = Some(t.clone())
+                        }
+                        Item::Path(p) if p.feature.is_some_and(|f| f.feature_id == fid) => {
+                            *leader = true
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let labels = dl.root.items.iter().find_map(|i| match i {
+                Item::Group(g) if g.name.as_deref() == Some("labels") => Some(g),
+                _ => None,
+            });
+            let (mut text, mut leader) = (None, false);
+            if let Some(labels) = labels {
+                walk(labels, fid, &mut text, &mut leader);
+            }
+            let [x, y] = carto_data::transform_points(&[biscay], "EPSG:4326", &s.crs())[0].unwrap();
+            (text, leader, vp.to_px(x, y))
+        };
+        let in_biscay = |s: &Session, place: &str| {
+            let (text, leader, at) = france(s);
+            let text = text.unwrap_or_else(|| panic!("France is labelled {place}"));
+            assert_eq!(text.text, "France");
+            let o = text.origin;
+            assert!(
+                (o[0] - at[0]).abs() < 0.01 && (o[1] - at[1]).abs() < 0.01,
+                "{place}: France at {o:?}, the bay at {at:?}"
+            );
+            assert!(leader, "{place}: a leader joins France");
+        };
+
+        let (automatic, leader, at) = france(&s);
+        let automatic = automatic.expect("France is labelled");
+        assert!(!leader && automatic.origin != at);
+
+        let moved = LabelOverride {
+            position: Some(biscay),
+            ..Default::default()
+        };
+        assert!(s.set_label_override(&id, fid, moved).unwrap());
+        in_biscay(&s, "at the world view");
+        s.undo().unwrap();
+        assert_eq!(france(&s).0.unwrap().origin, automatic.origin, "undone");
+        s.redo().unwrap();
+
+        // Europe.
+        let corners =
+            carto_data::transform_points(&[[-12.0, 34.0], [40.0, 62.0]], "EPSG:4326", &s.crs());
+        let ([x0, y0], [x1, y1]) = (corners[0].unwrap(), corners[1].unwrap());
+        let world = s.view_extent();
+        s.set_view_extent(Bbox::new(x0, y0, x1, y1)).unwrap();
+        in_biscay(&s, "over Europe");
+        s.set_view_extent(world).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("world.bcarto");
+        s.save_package(&package).unwrap();
+        let mut s = Session::open_package(&package).unwrap();
+        in_biscay(&s, "after reopening");
+
+        s.set_crs("ESRI:54030").unwrap();
+        in_biscay(&s, "in Robinson");
+
+        assert!(s.clear_label_override(&id, fid).unwrap());
+        let (text, leader, at) = france(&s);
+        assert!(!leader, "no leader once cleared");
+        if let Some(text) = text {
+            assert!((text.origin[0] - at[0]).abs() > 1.0, "back to automatic");
+        }
+
+        // Hidden: no label, and no warning about it.
+        let hidden = LabelOverride {
+            hidden: true,
+            ..Default::default()
+        };
+        s.set_label_override(&id, fid, hidden).unwrap();
+        assert!(france(&s).0.is_none());
     }
 
     /// The style of #184: `marker` and a `label` of the features matching

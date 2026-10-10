@@ -124,6 +124,12 @@ enum Command {
         #[command(subcommand)]
         action: StyleAction,
     },
+    /// List, set or clear a vector layer's label overrides: labels placed,
+    /// turned, hidden or reworded by hand, per feature.
+    Label {
+        #[command(subcommand)]
+        action: LabelAction,
+    },
     /// Change a layer (`carto layer <package> <layer> --opacity 0.5 …`), or
     /// move, group or ungroup layers, and save the package.
     Layer(LayerArgs),
@@ -829,6 +835,93 @@ enum StyleAction {
     Swatches,
 }
 
+#[derive(Subcommand, Debug, PartialEq)]
+enum LabelAction {
+    /// Print a layer's label overrides, one feature per line: its id, then
+    /// the fields it sets.
+    List {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+    },
+    /// Override one feature's label and save the package. Fields not given
+    /// keep their value.
+    #[command(group(
+        ArgGroup::new("change")
+            .required(true)
+            .multiple(true)
+            .args(["position", "rotation", "hide", "show", "text"])
+    ))]
+    Set {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+        /// Feature id: the row's `rowid` in the layer's table.
+        #[arg(allow_hyphen_values = true)]
+        feature: i64,
+        /// Where the label's anchor (the centre of its first baseline) goes,
+        /// in the layer's CRS: LON,LAT for a geographic layer (e.g.
+        /// --position=-5,45.5). The label is placed there whatever is in the
+        /// way, with a leader to its feature when it is off it.
+        #[arg(long, value_parser = parse_point, allow_hyphen_values = true)]
+        position: Option<[f64; 2]>,
+        /// Degrees clockwise from horizontal.
+        #[arg(long, allow_hyphen_values = true)]
+        rotation: Option<f64>,
+        /// Draw no label for the feature.
+        #[arg(long, conflicts_with = "show")]
+        hide: bool,
+        /// Draw the feature's label again after --hide.
+        #[arg(long)]
+        show: bool,
+        /// Replace the label's text.
+        #[arg(long)]
+        text: Option<String>,
+    },
+    /// Put a feature's label (or every label of the layer, without a
+    /// feature id) back to automatic placement and save the package.
+    Clear {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+        /// Feature id; every feature of the layer when left out.
+        #[arg(allow_hyphen_values = true)]
+        feature: Option<i64>,
+    },
+}
+
+/// `x,y`: two finite numbers.
+fn parse_point(s: &str) -> Result<[f64; 2], String> {
+    let v: Vec<f64> = s
+        .split(',')
+        .map(|p| p.trim().parse::<f64>().map_err(|e| format!("{p:?}: {e}")))
+        .collect::<Result<_, _>>()?;
+    match v[..] {
+        [x, y] if x.is_finite() && y.is_finite() => Ok([x, y]),
+        _ => Err(format!(
+            "expected two finite numbers x,y (e.g. -5,45.5), got {s:?}"
+        )),
+    }
+}
+
+/// One line of `carto label list`: the feature id, then each field set.
+fn label_override_line(fid: i64, o: &carto_session::LabelOverride) -> String {
+    let mut line = fid.to_string();
+    if let Some([x, y]) = o.position {
+        line.push_str(&format!("\tposition={x},{y}"));
+    }
+    if let Some(r) = o.rotation_deg {
+        line.push_str(&format!("\trotation={r}"));
+    }
+    if o.hidden {
+        line.push_str("\thidden");
+    }
+    if let Some(t) = &o.text {
+        line.push_str(&format!("\ttext={t:?}"));
+    }
+    line
+}
+
 /// `carto style check <package> <layer> (--filter|--color|--number|--text) SQL`.
 #[derive(Args)]
 #[command(group(
@@ -1300,6 +1393,84 @@ fn main() -> Result<()> {
                 println!("the style of layer {layer} is unchanged");
             }
         }
+        Command::Label {
+            action: LabelAction::List { package, layer },
+        } => {
+            let s = Session::open_package(&package).context("opening package")?;
+            for (fid, o) in s
+                .label_overrides(&layer)
+                .context("reading label overrides")?
+            {
+                println!("{}", label_override_line(fid, &o));
+            }
+        }
+        Command::Label {
+            action:
+                LabelAction::Set {
+                    package,
+                    layer,
+                    feature,
+                    position,
+                    rotation,
+                    hide,
+                    show,
+                    text,
+                },
+        } => {
+            let mut s = Session::open_package(&package).context("opening package")?;
+            let mut o = s
+                .label_overrides(&layer)
+                .context("reading label overrides")?
+                .into_iter()
+                .find_map(|(fid, o)| (fid == feature).then_some(o))
+                .unwrap_or_default();
+            if position.is_some() {
+                o.position = position;
+            }
+            if rotation.is_some() {
+                o.rotation_deg = rotation;
+            }
+            if hide || show {
+                o.hidden = hide;
+            }
+            if text.is_some() {
+                o.text = text;
+            }
+            let changed = s
+                .set_label_override(&layer, feature, o)
+                .context("setting the label override")?;
+            if changed {
+                s.save_package(&package).context("saving package")?;
+                println!("updated the label of feature {feature} of layer {layer}");
+            } else {
+                println!("the label of feature {feature} of layer {layer} is unchanged");
+            }
+        }
+        Command::Label {
+            action:
+                LabelAction::Clear {
+                    package,
+                    layer,
+                    feature,
+                },
+        } => {
+            let mut s = Session::open_package(&package).context("opening package")?;
+            let changed = match feature {
+                Some(fid) => s.clear_label_override(&layer, fid),
+                None => s.clear_label_overrides(&layer),
+            }
+            .context("clearing label overrides")?;
+            let which = match feature {
+                Some(fid) => format!("the label of feature {fid}"),
+                None => "every label".to_string(),
+            };
+            if changed {
+                s.save_package(&package).context("saving package")?;
+                println!("{which} of layer {layer} is placed automatically again");
+            } else {
+                println!("{which} of layer {layer} had no override");
+            }
+        }
         Command::Style {
             action: StyleAction::Check(check),
         } => {
@@ -1518,6 +1689,108 @@ mod tests {
             _ => panic!("not style apply"),
         }
         assert!(Cli::try_parse_from(["carto", "style", "apply", "map.bcarto", "L1"]).is_err());
+    }
+
+    #[test]
+    fn label_commands_parse() {
+        let action = |args: &[&str]| match Cli::try_parse_from(args).unwrap().command {
+            Command::Label { action } => action,
+            _ => panic!("{args:?}"),
+        };
+        assert_eq!(
+            action(&["carto", "label", "list", "m.bcarto", "L1"]),
+            LabelAction::List {
+                package: "m.bcarto".into(),
+                layer: "L1".into()
+            }
+        );
+        assert_eq!(
+            action(&[
+                "carto",
+                "label",
+                "set",
+                "m.bcarto",
+                "L1",
+                "42",
+                "--position",
+                "-5.0,45.5",
+                "--rotation",
+                "-15",
+                "--text",
+                "Gaul",
+            ]),
+            LabelAction::Set {
+                package: "m.bcarto".into(),
+                layer: "L1".into(),
+                feature: 42,
+                position: Some([-5.0, 45.5]),
+                rotation: Some(-15.0),
+                hide: false,
+                show: false,
+                text: Some("Gaul".into()),
+            }
+        );
+        assert!(matches!(
+            action(&["carto", "label", "set", "m.bcarto", "L1", "7", "--hide"]),
+            LabelAction::Set {
+                hide: true,
+                position: None,
+                ..
+            }
+        ));
+        assert_eq!(
+            action(&["carto", "label", "clear", "m.bcarto", "L1", "7"]),
+            LabelAction::Clear {
+                package: "m.bcarto".into(),
+                layer: "L1".into(),
+                feature: Some(7)
+            }
+        );
+        assert!(matches!(
+            action(&["carto", "label", "clear", "m.bcarto", "L1"]),
+            LabelAction::Clear { feature: None, .. }
+        ));
+        // Something to set; not both --hide and --show; a point is two numbers.
+        for bad in [
+            &["carto", "label", "set", "m.bcarto", "L1", "7"][..],
+            &[
+                "carto", "label", "set", "m.bcarto", "L1", "7", "--hide", "--show",
+            ],
+            &[
+                "carto",
+                "label",
+                "set",
+                "m.bcarto",
+                "L1",
+                "7",
+                "--position",
+                "1,2,3",
+            ],
+            &[
+                "carto",
+                "label",
+                "set",
+                "m.bcarto",
+                "L1",
+                "7",
+                "--position",
+                "1,inf",
+            ],
+            &["carto", "label", "set", "m.bcarto", "L1", "x", "--hide"],
+        ] {
+            assert!(Cli::try_parse_from(bad).is_err(), "{bad:?}");
+        }
+        let o = carto_session::LabelOverride {
+            position: Some([-5.0, 45.5]),
+            rotation_deg: Some(30.0),
+            hidden: true,
+            text: Some("Gaul \"a\"".into()),
+        };
+        assert_eq!(
+            label_override_line(42, &o),
+            "42\tposition=-5,45.5\trotation=30\thidden\ttext=\"Gaul \\\"a\\\"\""
+        );
+        assert_eq!(label_override_line(1, &Default::default()), "1");
     }
 
     #[test]

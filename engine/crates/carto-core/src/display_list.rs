@@ -590,6 +590,9 @@ pub struct TextItem {
     /// start or past the end of the path is not drawn, as in SVG. Moves
     /// between subpaths add no length.
     pub path: Option<Path>,
+    /// The feature a label labels; `None` for other text. Lets the SVG
+    /// writer name a label after its feature and the canvas find it.
+    pub feature: Option<FeatureRef>,
 }
 
 impl TextItem {
@@ -618,6 +621,7 @@ impl Default for TextItem {
             halo: None,
             align: TextAlign::default(),
             path: None,
+            feature: None,
         }
     }
 }
