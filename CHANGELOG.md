@@ -258,6 +258,18 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   (DSSIM 0.026 at worst, at the 30 px curved italic, whose CoreText-drawn stems are a little
   heavier; under the golden threshold elsewhere) and its `<text>` SVG within calibrated looser
   thresholds; the sheet gains a two-line label and moves to `examples/text_sample/sheet.rs`.
+- Style editing API for the inspector (#161): `describe_layer` (a vector layer's columns with
+  their DuckDB types, geometry column, type and CRS, and row count) in `carto-session`,
+  `Engine.describeLayer` and `carto describe`; `check_style_sql`, which compiles a filter or a
+  colour, number or text expression into the query a render would run and only prepares it, so
+  it reports the render warning's message (`Binder Error: …`, `Parser Error: …`, `Multiple
+  statements provided`) before the SQL is in the style and runs nothing, in `carto-data`,
+  `carto-session`, `Engine.checkStyleSql` and `carto style check`; `style_sql_helpers` (the
+  helper macros and render parameters, derived from the macro SQL); and typed UniFFI style
+  records (`StyleRules`, `StyleRule`, `SymbolLayerSpec`, …) converted losslessly in Rust with
+  exhaustive matches, read and written by `Engine.styleRules`/`setStyleRules` as one undo step.
+  The `view_bbox` grid's bound parameters are now typed, so DuckDB binds the whole query when
+  it is prepared instead of deferring it to execution.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

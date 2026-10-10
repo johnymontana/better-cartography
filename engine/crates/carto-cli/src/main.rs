@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use carto_data::Database;
 use carto_session::{Bbox, Color, SimpleStyle, SvgExportOptions, SvgUnit};
-use carto_session::{LayerSummary, Session};
+use carto_session::{LayerSchema, LayerSummary, Session, StyleSqlKind};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
@@ -38,6 +38,14 @@ enum Command {
     /// at the bottom), groups indented, with opacity, blend mode, lock and
     /// scale range where they are not the defaults.
     Layers { package: PathBuf },
+    /// List a vector layer's columns with their DuckDB types (the names
+    /// style SQL can use), the geometry column marked, then its row count
+    /// and CRS.
+    Describe {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+    },
     /// Print a package's map CRS, or change it and zoom to the data.
     Crs {
         package: PathBuf,
@@ -449,6 +457,83 @@ enum StyleAction {
         #[arg(long)]
         width: Option<f64>,
     },
+    /// Check style SQL against a layer's table without running it: print
+    /// `ok`, or DuckDB's objection on stderr and exit 1.
+    Check(StyleCheck),
+}
+
+/// `carto style check <package> <layer> (--filter|--color|--number|--text) SQL`.
+#[derive(Args)]
+#[command(group(
+    ArgGroup::new("sql")
+        .required(true)
+        .args(["filter", "color", "number", "text"])
+))]
+struct StyleCheck {
+    package: PathBuf,
+    /// Layer id, as printed by `carto layers`.
+    layer: String,
+    /// A rule filter (a SQL `WHERE` fragment).
+    #[arg(long)]
+    filter: Option<String>,
+    /// An expression giving a colour, e.g. "color_ramp('viridis', POP_EST / 1e9)".
+    #[arg(long)]
+    color: Option<String>,
+    /// An expression giving a number: a width, a size, a priority.
+    #[arg(long)]
+    number: Option<String>,
+    /// An expression giving a label's text.
+    #[arg(long)]
+    text: Option<String>,
+}
+
+impl StyleCheck {
+    /// What the SQL is, and the SQL.
+    fn sql(&self) -> (StyleSqlKind, &str) {
+        let given = [
+            (StyleSqlKind::Filter, &self.filter),
+            (StyleSqlKind::Color, &self.color),
+            (StyleSqlKind::Number, &self.number),
+            (StyleSqlKind::Text, &self.text),
+        ];
+        given
+            .into_iter()
+            .find_map(|(kind, sql)| sql.as_deref().map(|sql| (kind, sql)))
+            .expect("clap requires one of them")
+    }
+}
+
+/// `carto describe`'s lines: one per column, `NAME  VARCHAR` with the names
+/// padded to one width and the geometry column marked, then the row count
+/// and the CRS.
+fn describe_lines(schema: &LayerSchema) -> Vec<String> {
+    let width = schema
+        .columns
+        .iter()
+        .map(|c| c.name.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut lines: Vec<String> = schema
+        .columns
+        .iter()
+        .map(|c| {
+            let line = format!("{:width$}  {}", c.name, c.data_type);
+            if c.name == schema.geometry_column {
+                let kind = schema.geometry_type.as_deref().unwrap_or("no features");
+                format!("{line}  (geometry, {kind})")
+            } else {
+                line
+            }
+        })
+        .collect();
+    lines.push(format!(
+        "{} {} in {}, CRS {}",
+        schema.row_count,
+        if schema.row_count == 1 { "row" } else { "rows" },
+        schema.table,
+        schema.crs
+    ));
+    lines
 }
 
 /// A hex colour with or without the leading `#`, which shells read as the
@@ -518,6 +603,13 @@ fn main() -> Result<()> {
             let s = Session::open_package(&package).context("opening package")?;
             for l in s.list_layers() {
                 println!("{}", layer_line(&l));
+            }
+        }
+        Command::Describe { package, layer } => {
+            let s = Session::open_package(&package).context("opening package")?;
+            let schema = s.describe_layer(&layer).context("describing the layer")?;
+            for line in describe_lines(&schema) {
+                println!("{line}");
             }
         }
         Command::Crs { package, crs } => {
@@ -657,6 +749,22 @@ fn main() -> Result<()> {
                 println!("updated the style of layer {layer}");
             } else {
                 println!("the style of layer {layer} is unchanged");
+            }
+        }
+        Command::Style {
+            action: StyleAction::Check(check),
+        } => {
+            let s = Session::open_package(&check.package).context("opening package")?;
+            let (kind, sql) = check.sql();
+            match s
+                .check_style_sql(&check.layer, kind, sql)
+                .context("checking style SQL")?
+            {
+                None => println!("ok"),
+                Some(message) => {
+                    eprintln!("{message}");
+                    std::process::exit(1);
+                }
             }
         }
         Command::Layer(LayerArgs {
@@ -870,6 +978,75 @@ mod tests {
         );
         assert_eq!(scale_range_text(Some(2500.5), None), "1:2500.5..");
         assert_eq!(scale_range_text(None, None), "none");
+    }
+
+    #[test]
+    fn describe_and_style_check_parse() {
+        let cli = Cli::try_parse_from(["carto", "describe", "m.bcarto", "id"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Describe { layer, .. } if layer == "id"
+        ));
+        let check = |args: &[&str]| {
+            Cli::try_parse_from([&["carto", "style", "check", "m.bcarto", "id"], args].concat())
+        };
+        let Command::Style {
+            action: StyleAction::Check(c),
+        } = check(&["--color", "color_ramp('viridis', POP_EST / 1e9)"])
+            .unwrap()
+            .command
+        else {
+            panic!("not a style check");
+        };
+        assert_eq!(
+            c.sql(),
+            (StyleSqlKind::Color, "color_ramp('viridis', POP_EST / 1e9)")
+        );
+        assert_eq!(c.layer, "id");
+        for (flag, kind) in [
+            ("--filter", StyleSqlKind::Filter),
+            ("--number", StyleSqlKind::Number),
+            ("--text", StyleSqlKind::Text),
+        ] {
+            let Command::Style {
+                action: StyleAction::Check(c),
+            } = check(&[flag, "x"]).unwrap().command
+            else {
+                panic!("not a style check");
+            };
+            assert_eq!(c.sql(), (kind, "x"), "{flag}");
+        }
+        assert!(check(&[]).is_err(), "no SQL");
+        assert!(check(&["--filter", "a", "--text", "b"]).is_err(), "two");
+    }
+
+    #[test]
+    fn describe_lines_align_names_and_mark_the_geometry() {
+        let column = |name: &str, data_type: &str| carto_session::ColumnInfo {
+            name: name.into(),
+            data_type: data_type.into(),
+        };
+        let schema = LayerSchema {
+            table: "countries".into(),
+            geometry_column: "geom".into(),
+            geometry_type: Some("MULTIPOLYGON".into()),
+            crs: "EPSG:4326".into(),
+            row_count: 177,
+            columns: vec![
+                column("NAME", "VARCHAR"),
+                column("POP_EST", "BIGINT"),
+                column("geom", "GEOMETRY('EPSG:4326')"),
+            ],
+        };
+        assert_eq!(
+            describe_lines(&schema),
+            [
+                "NAME     VARCHAR",
+                "POP_EST  BIGINT",
+                "geom     GEOMETRY('EPSG:4326')  (geometry, MULTIPOLYGON)",
+                "177 rows in countries, CRS EPSG:4326",
+            ]
+        );
     }
 
     #[test]

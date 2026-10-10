@@ -1,0 +1,845 @@
+//! Typed style records and the style inspector's engine calls (#161). The
+//! app edits a style through these records rather than through JSON or a
+//! Swift mirror of it: the conversion lives here, in Rust, where every
+//! `match` on the style model is exhaustive (no `_` arm), so a new symbol
+//! layer kind, placement or obstacle mode fails to compile until it has a
+//! record, instead of being dropped silently by an edit.
+
+use crate::{Engine, EngineError, StyleColor};
+use carto_session::style::{
+    Expr, FillSymbol, LabelFont, LabelHalo, LabelObstacle, LabelSymbol, MarkerShape, MarkerSymbol,
+    Placement, Rule, StrokeSymbol, Symbol, SymbolLayer, VectorStyle,
+};
+
+/// A colour property: a constant, or SQL giving a hex colour per feature.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum ColorValue {
+    Constant(StyleColor),
+    Sql(String),
+}
+
+/// A number property (points, a priority): a constant, or SQL.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum NumberValue {
+    Constant(f64),
+    Sql(String),
+}
+
+/// A text property (a label's text): a constant, or SQL.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum TextValue {
+    Constant(String),
+    Sql(String),
+}
+
+impl From<Expr<carto_session::Color>> for ColorValue {
+    fn from(e: Expr<carto_session::Color>) -> Self {
+        match e {
+            Expr::Constant(c) => ColorValue::Constant(c.into()),
+            Expr::Sql { sql } => ColorValue::Sql(sql),
+        }
+    }
+}
+
+impl From<ColorValue> for Expr<carto_session::Color> {
+    fn from(v: ColorValue) -> Self {
+        match v {
+            ColorValue::Constant(c) => Expr::Constant(c.into()),
+            ColorValue::Sql(sql) => Expr::Sql { sql },
+        }
+    }
+}
+
+impl From<Expr<f64>> for NumberValue {
+    fn from(e: Expr<f64>) -> Self {
+        match e {
+            Expr::Constant(v) => NumberValue::Constant(v),
+            Expr::Sql { sql } => NumberValue::Sql(sql),
+        }
+    }
+}
+
+impl From<NumberValue> for Expr<f64> {
+    fn from(v: NumberValue) -> Self {
+        match v {
+            NumberValue::Constant(v) => Expr::Constant(v),
+            NumberValue::Sql(sql) => Expr::Sql { sql },
+        }
+    }
+}
+
+impl From<Expr<String>> for TextValue {
+    fn from(e: Expr<String>) -> Self {
+        match e {
+            Expr::Constant(v) => TextValue::Constant(v),
+            Expr::Sql { sql } => TextValue::Sql(sql),
+        }
+    }
+}
+
+impl From<TextValue> for Expr<String> {
+    fn from(v: TextValue) -> Self {
+        match v {
+            TextValue::Constant(v) => Expr::Constant(v),
+            TextValue::Sql(sql) => Expr::Sql { sql },
+        }
+    }
+}
+
+/// Which of a layer's symbols keep other layers' labels off them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ObstacleMode {
+    /// Labels may go over the layer.
+    Off,
+    /// No label over the layer's strokes; labels may sit inside its polygons.
+    Outline,
+    /// No label over its strokes or inside its filled polygons.
+    Full,
+}
+
+impl From<LabelObstacle> for ObstacleMode {
+    fn from(o: LabelObstacle) -> Self {
+        match o {
+            LabelObstacle::Off => ObstacleMode::Off,
+            LabelObstacle::Outline => ObstacleMode::Outline,
+            LabelObstacle::Full => ObstacleMode::Full,
+        }
+    }
+}
+
+impl From<ObstacleMode> for LabelObstacle {
+    fn from(o: ObstacleMode) -> Self {
+        match o {
+            ObstacleMode::Off => LabelObstacle::Off,
+            ObstacleMode::Outline => LabelObstacle::Outline,
+            ObstacleMode::Full => LabelObstacle::Full,
+        }
+    }
+}
+
+/// A vector layer's style: rules drawn in order, later ones on top.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct StyleRules {
+    pub rules: Vec<StyleRule>,
+    /// Draw one symbol-layer index at a time across all features (casings
+    /// under all fills).
+    pub symbol_levels: bool,
+    pub obstacle: ObstacleMode,
+}
+
+/// One rule: the features its filter and scale range select, drawn with a
+/// stack of symbol layers, bottom to top.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct StyleRule {
+    pub name: String,
+    /// SQL `WHERE` fragment; `None` selects every feature.
+    pub filter: Option<String>,
+    /// Scale denominators: the rule draws between 1 : `min_scale` and
+    /// 1 : `max_scale`; `None` leaves that end open.
+    pub min_scale: Option<f64>,
+    pub max_scale: Option<f64>,
+    pub layers: Vec<SymbolLayerSpec>,
+}
+
+/// One symbol layer of a rule.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum SymbolLayerSpec {
+    Fill {
+        color: ColorValue,
+    },
+    Stroke {
+        stroke: StrokeSpec,
+    },
+    Marker {
+        shape: MarkerShapeSpec,
+        /// Diameter in points.
+        size: NumberValue,
+        fill: ColorValue,
+        stroke: Option<StrokeSpec>,
+    },
+    /// Text for each feature, placed by the label engine.
+    Label {
+        label: LabelSpec,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct StrokeSpec {
+    pub color: ColorValue,
+    /// Points.
+    pub width: NumberValue,
+    /// Dash and gap lengths in points; `None` is a solid line.
+    pub dash: Option<Vec<f64>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MarkerShapeSpec {
+    Circle,
+    Square,
+    Triangle,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LabelSpec {
+    pub text: TextValue,
+    /// Font size in points.
+    pub size: NumberValue,
+    pub color: ColorValue,
+    pub font: LabelFontSpec,
+    pub halo: Option<HaloSpec>,
+    /// `None` follows the geometry: next to points, along lines, inside
+    /// polygons.
+    pub placement: Option<PlacementSpec>,
+    /// Higher priorities are placed first, across all layers.
+    pub priority: NumberValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LabelFontSpec {
+    /// `None`, or a family that is not installed, uses the system font.
+    pub family: Option<String>,
+    /// CSS weight, 1–1000.
+    pub weight: u16,
+    pub italic: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct HaloSpec {
+    pub color: ColorValue,
+    /// Points beyond the glyphs.
+    pub width: NumberValue,
+}
+
+/// Where a label goes relative to its feature; distances in points.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum PlacementSpec {
+    Point {
+        offset: f64,
+        /// Leader length; `None` draws no leaders.
+        leader: Option<f64>,
+        /// `None` draws leaders in the text's colour.
+        leader_color: Option<StyleColor>,
+        leader_width: f64,
+    },
+    Line {
+        /// Distance between repeats; `None` labels each line once.
+        repeat: Option<f64>,
+        upright: bool,
+    },
+    Polygon {
+        follow_shape: bool,
+    },
+}
+
+impl From<VectorStyle> for StyleRules {
+    fn from(s: VectorStyle) -> Self {
+        let VectorStyle {
+            rules,
+            symbol_levels,
+            obstacle,
+        } = s;
+        StyleRules {
+            rules: rules.into_iter().map(Into::into).collect(),
+            symbol_levels,
+            obstacle: obstacle.into(),
+        }
+    }
+}
+
+impl From<StyleRules> for VectorStyle {
+    fn from(s: StyleRules) -> Self {
+        let StyleRules {
+            rules,
+            symbol_levels,
+            obstacle,
+        } = s;
+        VectorStyle {
+            rules: rules.into_iter().map(Into::into).collect(),
+            symbol_levels,
+            obstacle: obstacle.into(),
+        }
+    }
+}
+
+impl From<Rule> for StyleRule {
+    fn from(r: Rule) -> Self {
+        let Rule {
+            name,
+            filter,
+            min_scale,
+            max_scale,
+            symbol: Symbol { layers },
+        } = r;
+        StyleRule {
+            name,
+            filter,
+            min_scale,
+            max_scale,
+            layers: layers.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<StyleRule> for Rule {
+    fn from(r: StyleRule) -> Self {
+        let StyleRule {
+            name,
+            filter,
+            min_scale,
+            max_scale,
+            layers,
+        } = r;
+        Rule {
+            name,
+            filter,
+            min_scale,
+            max_scale,
+            symbol: Symbol {
+                layers: layers.into_iter().map(Into::into).collect(),
+            },
+        }
+    }
+}
+
+impl From<SymbolLayer> for SymbolLayerSpec {
+    fn from(l: SymbolLayer) -> Self {
+        // No `_` arm: a new kind of symbol layer must get a record.
+        match l {
+            SymbolLayer::Fill(FillSymbol { color }) => SymbolLayerSpec::Fill {
+                color: color.into(),
+            },
+            SymbolLayer::Stroke(s) => SymbolLayerSpec::Stroke { stroke: s.into() },
+            SymbolLayer::Marker(MarkerSymbol {
+                shape,
+                size,
+                fill,
+                stroke,
+            }) => SymbolLayerSpec::Marker {
+                shape: shape.into(),
+                size: size.into(),
+                fill: fill.into(),
+                stroke: stroke.map(Into::into),
+            },
+            SymbolLayer::Label(label) => SymbolLayerSpec::Label {
+                label: label.into(),
+            },
+        }
+    }
+}
+
+impl From<SymbolLayerSpec> for SymbolLayer {
+    fn from(l: SymbolLayerSpec) -> Self {
+        match l {
+            SymbolLayerSpec::Fill { color } => SymbolLayer::Fill(FillSymbol {
+                color: color.into(),
+            }),
+            SymbolLayerSpec::Stroke { stroke } => SymbolLayer::Stroke(stroke.into()),
+            SymbolLayerSpec::Marker {
+                shape,
+                size,
+                fill,
+                stroke,
+            } => SymbolLayer::Marker(MarkerSymbol {
+                shape: shape.into(),
+                size: size.into(),
+                fill: fill.into(),
+                stroke: stroke.map(Into::into),
+            }),
+            SymbolLayerSpec::Label { label } => SymbolLayer::Label(label.into()),
+        }
+    }
+}
+
+impl From<StrokeSymbol> for StrokeSpec {
+    fn from(s: StrokeSymbol) -> Self {
+        let StrokeSymbol { color, width, dash } = s;
+        StrokeSpec {
+            color: color.into(),
+            width: width.into(),
+            dash,
+        }
+    }
+}
+
+impl From<StrokeSpec> for StrokeSymbol {
+    fn from(s: StrokeSpec) -> Self {
+        let StrokeSpec { color, width, dash } = s;
+        StrokeSymbol {
+            color: color.into(),
+            width: width.into(),
+            dash,
+        }
+    }
+}
+
+impl From<MarkerShape> for MarkerShapeSpec {
+    fn from(s: MarkerShape) -> Self {
+        match s {
+            MarkerShape::Circle => MarkerShapeSpec::Circle,
+            MarkerShape::Square => MarkerShapeSpec::Square,
+            MarkerShape::Triangle => MarkerShapeSpec::Triangle,
+        }
+    }
+}
+
+impl From<MarkerShapeSpec> for MarkerShape {
+    fn from(s: MarkerShapeSpec) -> Self {
+        match s {
+            MarkerShapeSpec::Circle => MarkerShape::Circle,
+            MarkerShapeSpec::Square => MarkerShape::Square,
+            MarkerShapeSpec::Triangle => MarkerShape::Triangle,
+        }
+    }
+}
+
+impl From<LabelSymbol> for LabelSpec {
+    fn from(l: LabelSymbol) -> Self {
+        let LabelSymbol {
+            text,
+            size,
+            color,
+            font:
+                LabelFont {
+                    family,
+                    weight,
+                    italic,
+                },
+            halo,
+            placement,
+            priority,
+        } = l;
+        LabelSpec {
+            text: text.into(),
+            size: size.into(),
+            color: color.into(),
+            font: LabelFontSpec {
+                family,
+                weight,
+                italic,
+            },
+            halo: halo.map(|LabelHalo { color, width }| HaloSpec {
+                color: color.into(),
+                width: width.into(),
+            }),
+            placement: placement.map(Into::into),
+            priority: priority.into(),
+        }
+    }
+}
+
+impl From<LabelSpec> for LabelSymbol {
+    fn from(l: LabelSpec) -> Self {
+        let LabelSpec {
+            text,
+            size,
+            color,
+            font:
+                LabelFontSpec {
+                    family,
+                    weight,
+                    italic,
+                },
+            halo,
+            placement,
+            priority,
+        } = l;
+        LabelSymbol {
+            text: text.into(),
+            size: size.into(),
+            color: color.into(),
+            font: LabelFont {
+                family,
+                weight,
+                italic,
+            },
+            halo: halo.map(|HaloSpec { color, width }| LabelHalo {
+                color: color.into(),
+                width: width.into(),
+            }),
+            placement: placement.map(Into::into),
+            priority: priority.into(),
+        }
+    }
+}
+
+impl From<Placement> for PlacementSpec {
+    fn from(p: Placement) -> Self {
+        match p {
+            Placement::Point {
+                offset,
+                leader,
+                leader_color,
+                leader_width,
+            } => PlacementSpec::Point {
+                offset,
+                leader,
+                leader_color: leader_color.map(Into::into),
+                leader_width,
+            },
+            Placement::Line { repeat, upright } => PlacementSpec::Line { repeat, upright },
+            Placement::Polygon { follow_shape } => PlacementSpec::Polygon { follow_shape },
+        }
+    }
+}
+
+impl From<PlacementSpec> for Placement {
+    fn from(p: PlacementSpec) -> Self {
+        match p {
+            PlacementSpec::Point {
+                offset,
+                leader,
+                leader_color,
+                leader_width,
+            } => Placement::Point {
+                offset,
+                leader,
+                leader_color: leader_color.map(Into::into),
+                leader_width,
+            },
+            PlacementSpec::Line { repeat, upright } => Placement::Line { repeat, upright },
+            PlacementSpec::Polygon { follow_shape } => Placement::Polygon { follow_shape },
+        }
+    }
+}
+
+/// One column of a layer's table, with DuckDB's type name.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ColumnInfo {
+    pub name: String,
+    pub data_type: String,
+}
+
+/// What `Engine.describe_layer` tells about a vector layer's table.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LayerSchema {
+    pub table: String,
+    pub geometry_column: String,
+    /// The first feature's geometry type, e.g. `MULTIPOLYGON`.
+    pub geometry_type: Option<String>,
+    /// The geometry column's CRS, e.g. `EPSG:4326`.
+    pub crs: String,
+    pub row_count: i64,
+    /// Every column in table order, the geometry column included.
+    pub columns: Vec<ColumnInfo>,
+}
+
+impl From<carto_session::LayerSchema> for LayerSchema {
+    fn from(s: carto_session::LayerSchema) -> Self {
+        LayerSchema {
+            table: s.table,
+            geometry_column: s.geometry_column,
+            geometry_type: s.geometry_type,
+            crs: s.crs,
+            row_count: s.row_count,
+            columns: s
+                .columns
+                .into_iter()
+                .map(|c| ColumnInfo {
+                    name: c.name,
+                    data_type: c.data_type,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// What style SQL `Engine.check_style_sql` checks: a rule's filter, or an
+/// expression giving a colour, a number or text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum StyleSqlKind {
+    Filter,
+    Color,
+    Number,
+    Text,
+}
+
+impl From<StyleSqlKind> for carto_session::StyleSqlKind {
+    fn from(k: StyleSqlKind) -> Self {
+        match k {
+            StyleSqlKind::Filter => carto_session::StyleSqlKind::Filter,
+            StyleSqlKind::Color => carto_session::StyleSqlKind::Color,
+            StyleSqlKind::Number => carto_session::StyleSqlKind::Number,
+            StyleSqlKind::Text => carto_session::StyleSqlKind::Text,
+        }
+    }
+}
+
+// The style inspector's part of the engine (#161).
+#[uniffi::export]
+impl Engine {
+    /// The vector layer's style as typed records, every property and rule
+    /// included, SQL as written.
+    pub fn style_rules(&self, layer_id: String) -> Result<StyleRules, EngineError> {
+        self.with(|s| s.style(&layer_id).map(Into::into))
+    }
+
+    /// Replace the vector layer's style with `rules` as one undo step,
+    /// validated as `set_style` validates JSON; refused when the layer is
+    /// locked. Returns `false` when the style is unchanged (no undo step).
+    pub fn set_style_rules(
+        &self,
+        layer_id: String,
+        rules: StyleRules,
+    ) -> Result<bool, EngineError> {
+        self.with(|s| s.set_style(&layer_id, rules.into()))
+    }
+
+    /// The columns of the vector layer's table with their DuckDB types, its
+    /// geometry column, type and CRS, and its row count.
+    pub fn describe_layer(&self, layer_id: String) -> Result<LayerSchema, EngineError> {
+        self.with(|s| s.describe_layer(&layer_id).map(Into::into))
+    }
+
+    /// Check style SQL for the layer without running it: `None` when DuckDB
+    /// accepts it, else the one-line message a render warning would end
+    /// with (`Binder Error: Referenced column "POP" not found…`).
+    pub fn check_style_sql(
+        &self,
+        layer_id: String,
+        kind: StyleSqlKind,
+        sql: String,
+    ) -> Result<Option<String>, EngineError> {
+        self.with(|s| s.check_style_sql(&layer_id, kind.into(), &sql))
+    }
+
+    /// The names style SQL may use besides the layer's columns and DuckDB's
+    /// functions (`color_ramp`, `interpolate_linear`, `step`,
+    /// `size_by_scale`, `scale_denominator`, `view_bbox`), for completion.
+    pub fn style_sql_helpers(&self) -> Vec<String> {
+        carto_session::style_sql_helpers()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The README's places label (`style.rs`'s `PLACES_LABEL`): a marker
+    /// and a label with SQL text and priority, a font, a halo and leaders.
+    const PLACES_LABEL: &str = r##"{"rules": [{"name": "places", "symbol": {"layers": [
+        {"type": "marker", "shape": "circle", "size": 4, "fill": "#333333"},
+        {"type": "label", "text": {"sql": "NAME"}, "size": 11, "color": "#222222",
+         "font": {"family": "Helvetica", "weight": 600},
+         "halo": {"color": "#ffffff", "width": 1.5},
+         "placement": {"type": "point", "offset": 3, "leader": 12},
+         "priority": {"sql": "POP_MAX"}}]}}]}"##;
+
+    /// `tests/golden.rs`'s ramp scene: SQL in every property and the filter.
+    const RAMP_STYLE: &str = r##"{"rules": [{"name": "pop", "filter": "pop IS NOT NULL",
+      "symbol": {"layers": [
+        {"type": "fill", "color": {"sql": "color_ramp('viridis', pop / 100)"}},
+        {"type": "stroke", "color": {"sql": "step(pop, '#ffffff', 50, '#000000')"},
+         "width": {"sql": "interpolate_linear(pop, 0, 0.5, 100, 3)"}}]}}]}"##;
+
+    /// `tests/golden.rs`'s rules scene: symbol levels and scale ranges.
+    const RULES_STYLE: &str = r##"{"symbol_levels": true, "rules": [
+      {"name": "streets", "filter": "highway <> 'motorway'", "max_scale": 2e7,
+       "symbol": {"layers": [
+         {"type": "stroke", "color": "#78909c", "width": 7},
+         {"type": "stroke", "color": "#ffffff", "width": 5}]}},
+      {"name": "primary overview", "filter": "highway = 'primary'", "min_scale": 2e7, "max_scale": 8e7,
+       "symbol": {"layers": [
+         {"type": "stroke", "color": "#78909c", "width": 1.5}]}},
+      {"name": "motorway", "filter": "highway = 'motorway'",
+       "symbol": {"layers": [
+         {"type": "stroke", "color": "#bf360c", "width": 9},
+         {"type": "stroke", "color": "#ffb74d", "width": 6}]}}]}"##;
+
+    /// `tests/golden.rs`'s obstacles scene: a marker with an outline and a
+    /// label whose halo is SQL.
+    const TOWNS_STYLE: &str = r##"{"rules": [{"name": "towns", "symbol": {"layers": [
+      {"type": "marker", "shape": "circle", "size": 6, "fill": "#e53935",
+       "stroke": {"color": "#ffffff", "width": 1}},
+      {"type": "label", "text": {"sql": "name"}, "size": 11, "color": "#1a237e",
+       "font": {"family": "Helvetica"},
+       "halo": {"color": {"sql": "CASE WHEN name = 'Hole' THEN '#fff59d' ELSE '#ffffff' END"},
+                "width": {"sql": "CASE WHEN name = 'Hole' THEN 2.5 ELSE 1.5 END"}},
+       "placement": {"type": "point"}}]}}]}"##;
+
+    /// `style.rs`'s SQL halo and leader style.
+    const LEADERS: &str = r##"{"rules": [{"name": "r", "symbol": {"layers": [
+        {"type": "label", "text": {"sql": "NAME"},
+         "halo": {"color": {"sql": "CASE WHEN CAPITAL THEN '#fff59d' ELSE '#ffffff' END"},
+                  "width": {"sql": "POP_MAX / 1e7"}},
+         "placement": {"type": "point", "leader": 20, "leader_color": "#90a4ae",
+                       "leader_width": 1.5}}]}}]}"##;
+
+    /// What no other style here has: an outline obstacle, dashes, square
+    /// and triangle markers with SQL sizes, translucent colours, line and
+    /// polygon placements, an italic constant label, SQL label sizes and
+    /// colours.
+    const EVERYTHING_ELSE: &str = r##"{"obstacle": "outline", "rules": [
+      {"name": "trails", "min_scale": 1000, "symbol": {"layers": [
+        {"type": "stroke", "color": "#6d4c41cc", "width": 1.25, "dash": [4, 2, 0.5, 2]},
+        {"type": "label", "text": "Trail", "size": {"sql": "size_by_scale(9, scale_denominator, 1e6)"},
+         "color": {"sql": "'#3e2723'"}, "font": {"weight": 300, "italic": true},
+         "placement": {"type": "line", "repeat": 200, "upright": false}, "priority": -1}]}},
+      {"name": "lakes", "symbol": {"layers": [
+        {"type": "fill", "color": "#90caf980"},
+        {"type": "label", "text": {"sql": "name"}, "placement": {"type": "polygon", "follow_shape": true}}]}},
+      {"name": "peaks", "filter": "ele > 3000", "symbol": {"layers": [
+        {"type": "marker", "shape": "triangle", "size": {"sql": "ele / 1000"},
+         "fill": {"sql": "color_ramp('magma', ele / 9000)"},
+         "stroke": {"color": {"sql": "'#000000'"}, "width": {"sql": "0.5"}, "dash": [1, 1]}},
+        {"type": "marker", "shape": "square", "size": 2, "fill": "#fff"}]}}]}"##;
+
+    fn styles() -> Vec<(&'static str, VectorStyle)> {
+        let mut styles = vec![
+            ("default polygon", VectorStyle::default_polygon()),
+            ("default line", VectorStyle::default_line()),
+            ("default point", VectorStyle::default_point()),
+            ("empty", VectorStyle::default()),
+        ];
+        let full = VectorStyle {
+            obstacle: LabelObstacle::Full,
+            ..VectorStyle::default_polygon()
+        };
+        styles.push(("full obstacle", full));
+        for (name, json) in [
+            ("places label", PLACES_LABEL),
+            ("ramp", RAMP_STYLE),
+            ("rules", RULES_STYLE),
+            ("towns", TOWNS_STYLE),
+            ("leaders", LEADERS),
+            ("everything else", EVERYTHING_ELSE),
+        ] {
+            let style = VectorStyle::from_json(json).unwrap_or_else(|e| panic!("{name}: {e}"));
+            styles.push((name, style));
+        }
+        styles
+    }
+
+    /// Every style the tests use survives the typed records unchanged, and
+    /// so does its JSON.
+    #[test]
+    fn styles_round_trip_through_the_typed_records() {
+        for (name, style) in styles() {
+            let rules = StyleRules::from(style.clone());
+            let back = VectorStyle::from(rules.clone());
+            assert_eq!(back, style, "{name}");
+            assert_eq!(back.to_json().unwrap(), style.to_json().unwrap(), "{name}");
+            assert_eq!(StyleRules::from(back), rules, "{name}");
+        }
+    }
+
+    #[test]
+    fn records_carry_sql_and_constants_apart() {
+        let rules = StyleRules::from(VectorStyle::from_json(PLACES_LABEL).unwrap());
+        assert_eq!(rules.obstacle, ObstacleMode::Off);
+        let [_, SymbolLayerSpec::Label { label }] = &rules.rules[0].layers[..] else {
+            panic!("a marker and a label: {rules:?}");
+        };
+        assert_eq!(label.text, TextValue::Sql("NAME".into()));
+        assert_eq!(label.size, NumberValue::Constant(11.0));
+        assert_eq!(label.priority, NumberValue::Sql("POP_MAX".into()));
+        assert_eq!(
+            label.placement,
+            Some(PlacementSpec::Point {
+                offset: 3.0,
+                leader: Some(12.0),
+                leader_color: None,
+                leader_width: Placement::DEFAULT_LEADER_WIDTH,
+            })
+        );
+        let rules = StyleRules::from(VectorStyle::from_json(EVERYTHING_ELSE).unwrap());
+        assert_eq!(rules.obstacle, ObstacleMode::Outline);
+    }
+
+    const LAYER: &str = "6a1f0f0e-8d3b-4c55-9a51-2b7f1e0c9d41";
+
+    fn engine_with(style: &str) -> std::sync::Arc<Engine> {
+        let engine = Engine::new();
+        let project = format!(
+            r##"{{"schema_version": 1, "name": "t", "crs": {{"kind": "epsg", "code": 3857}},
+            "view": {{"extent": {{"min_x": 0, "min_y": 0, "max_x": 1, "max_y": 1}}, "rotation_deg": 0}},
+            "layers": [{{"id": "{LAYER}", "name": "Places", "type": "vector",
+                "source": {{"kind": "table", "table": "places", "geometry_column": "geom",
+                    "crs": {{"kind": "epsg", "code": 4326}}}},
+                "style": {style}}}]}}"##
+        );
+        engine.load_project_json(project).unwrap();
+        engine
+    }
+
+    /// The inspector's path: read the places label, write it back
+    /// unchanged (no undo step), change its halo, undo.
+    #[test]
+    fn style_rules_edit_and_undo_through_the_engine() {
+        for (name, style) in styles() {
+            let engine = engine_with(&style.to_json().unwrap());
+            let rules = engine.style_rules(LAYER.into()).unwrap();
+            assert!(
+                !engine.set_style_rules(LAYER.into(), rules).unwrap(),
+                "{name}"
+            );
+            assert!(!engine.can_undo(), "{name}");
+        }
+
+        let engine = engine_with(PLACES_LABEL);
+        let before = engine.style_rules(LAYER.into()).unwrap();
+        let mut edit = before.clone();
+        let SymbolLayerSpec::Label { label } = &mut edit.rules[0].layers[1] else {
+            panic!("a label");
+        };
+        label.halo = Some(HaloSpec {
+            color: ColorValue::Sql("CASE WHEN CAPITAL THEN '#fff59d' ELSE '#ffffff' END".into()),
+            width: NumberValue::Constant(2.0),
+        });
+        edit.obstacle = ObstacleMode::Outline;
+        assert!(engine.set_style_rules(LAYER.into(), edit.clone()).unwrap());
+        assert_eq!(engine.style_rules(LAYER.into()).unwrap(), edit);
+        let json = engine.get_style(LAYER.into()).unwrap();
+        assert!(json.contains("CASE WHEN CAPITAL"), "{json}");
+        assert!(json.contains("\"obstacle\": \"outline\""), "{json}");
+        assert_eq!(engine.undo().unwrap().as_deref(), Some("Change style"));
+        assert_eq!(engine.style_rules(LAYER.into()).unwrap(), before);
+
+        // Validated as JSON is.
+        let mut bad = before;
+        bad.rules[0].min_scale = Some(10.0);
+        bad.rules[0].max_scale = Some(5.0);
+        let err = engine.set_style_rules(LAYER.into(), bad).unwrap_err();
+        assert!(err.to_string().starts_with("invalid style"), "{err}");
+    }
+
+    /// The inspector's schema and SQL check, on an imported layer.
+    #[test]
+    fn describe_and_check_through_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let geojson = dir.path().join("named.geojson");
+        std::fs::write(
+            &geojson,
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
+            "properties": {"NAME": "A", "POP_EST": 5}, "geometry": {"type": "Point",
+            "coordinates": [1, 2]}}]}"#,
+        )
+        .unwrap();
+        let engine = Engine::new();
+        let layer = engine
+            .import_vector(geojson.to_string_lossy().into_owned(), None)
+            .unwrap();
+        let schema = engine.describe_layer(layer.id.clone()).unwrap();
+        assert_eq!(schema.row_count, 1);
+        assert_eq!(schema.geometry_type.as_deref(), Some("POINT"));
+        let names: Vec<_> = schema.columns.iter().map(|c| c.name.as_str()).collect();
+        // GDAL may add its feature id first.
+        assert!(names.ends_with(&["NAME", "POP_EST", "geom"]), "{names:?}");
+
+        let check = |kind, sql: &str| {
+            engine
+                .check_style_sql(layer.id.clone(), kind, sql.into())
+                .unwrap()
+        };
+        assert_eq!(check(StyleSqlKind::Text, "NAME"), None);
+        assert_eq!(check(StyleSqlKind::Number, "POP_EST / 2"), None);
+        let unknown = check(StyleSqlKind::Filter, "POP > 1").unwrap();
+        assert!(
+            unknown.starts_with("Binder Error: Referenced column \"POP\" not found"),
+            "{unknown}"
+        );
+        let helpers = engine.style_sql_helpers();
+        for name in ["color_ramp", "step", "scale_denominator"] {
+            assert!(helpers.iter().any(|h| h == name), "{name}: {helpers:?}");
+        }
+    }
+}

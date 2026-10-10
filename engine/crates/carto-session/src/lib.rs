@@ -23,7 +23,11 @@ use carto_render::{
 use serde::{Deserialize, Serialize};
 
 pub use carto_core::Bbox;
+/// The style model, for callers that convert it (the UniFFI layer's typed
+/// style records).
+pub use carto_core::style;
 pub use carto_core::{Color, SimpleStyle};
+pub use carto_data::ColumnInfo;
 pub use carto_render::metal::MetalTarget;
 pub use carto_render::svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit};
 pub use carto_render::{FrameKind, SceneObserver};
@@ -84,6 +88,58 @@ pub struct LayerSummary {
     /// `min_scale` and 1 : `max_scale`; `None` leaves that end open.
     pub min_scale: Option<f64>,
     pub max_scale: Option<f64>,
+}
+
+/// What [`Session::describe_layer`] tells about a vector layer's table:
+/// the columns style SQL can use, and what the layer reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerSchema {
+    pub table: String,
+    pub geometry_column: String,
+    /// The first feature's geometry type (`POLYGON`, `MULTIPOLYGON`, …);
+    /// `None` when the table has no geometry.
+    pub geometry_type: Option<String>,
+    /// The CRS of the geometry column, e.g. `EPSG:4326`.
+    pub crs: String,
+    pub row_count: i64,
+    /// Every column in table order, the geometry column included, with
+    /// DuckDB's type name (`VARCHAR`, `BIGINT`, `GEOMETRY('EPSG:4326')`).
+    pub columns: Vec<ColumnInfo>,
+}
+
+/// What a piece of style SQL is, for [`Session::check_style_sql`]: a rule's
+/// filter, or an expression giving a colour, a number (a width, a size, a
+/// priority) or text (a label's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StyleSqlKind {
+    Filter,
+    Color,
+    Number,
+    Text,
+}
+
+impl StyleSqlKind {
+    /// The property an expression of this kind is checked as: one read the
+    /// same way (as text, or as a number).
+    fn property(self) -> Option<carto_data::Property> {
+        use carto_data::Property;
+        match self {
+            StyleSqlKind::Filter => None,
+            StyleSqlKind::Color => Some(Property::FillColor),
+            StyleSqlKind::Number => Some(Property::StrokeWidth),
+            StyleSqlKind::Text => Some(Property::LabelText),
+        }
+    }
+}
+
+/// The names style SQL may use besides the layer's columns and DuckDB's
+/// functions: the helper macros (`color_ramp`, `interpolate_linear`, …)
+/// and the render parameters (`scale_denominator`, `view_bbox`).
+pub fn style_sql_helpers() -> Vec<String> {
+    carto_data::style_query::helper_names()
+        .iter()
+        .map(|n| n.to_string())
+        .collect()
 }
 
 /// The blend mode names [`Session::set_layer_blend`] takes, in picker order.
@@ -866,6 +922,111 @@ impl Session {
         }
     }
 
+    /// A vector layer's style.
+    pub fn style(&self, id: &str) -> Result<VectorStyle, SessionError> {
+        Ok(self.vector_style(id)?.clone())
+    }
+
+    /// The table a vector layer reads: its name, geometry column and CRS.
+    /// Groups and rasters are [`SessionError::NotVectorLayer`]; a layer
+    /// that reads a file rather than a table is an error too.
+    fn layer_table(&self, id: &str) -> Result<(&str, &str, &Crs), SessionError> {
+        let layer = self
+            .project
+            .layer(Self::parse_id(id)?)
+            .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
+        match &layer.kind {
+            LayerKind::Vector {
+                source:
+                    VectorSource::Table {
+                        table,
+                        geometry_column,
+                        crs,
+                    },
+                ..
+            } => Ok((table, geometry_column, crs)),
+            LayerKind::Vector {
+                source: VectorSource::File { .. },
+                ..
+            } => Err(SessionError::Other(format!(
+                "layer “{}” reads a file, not a table of the project database",
+                layer.name
+            ))),
+            _ => Err(SessionError::NotVectorLayer(id.to_string())),
+        }
+    }
+
+    /// The schema of a vector layer's table: its columns with their DuckDB
+    /// types, the geometry column, type and CRS, and the row count. What
+    /// style SQL can refer to, for the inspector, `carto describe` and the
+    /// agent's `describe_layer`.
+    pub fn describe_layer(&self, id: &str) -> Result<LayerSchema, SessionError> {
+        let (table, geometry_column, crs) = self.layer_table(id)?;
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        Ok(LayerSchema {
+            table: table.to_string(),
+            geometry_column: geometry_column.to_string(),
+            geometry_type: db.geometry_type(table, geometry_column)?,
+            crs: crs.to_auth_string(),
+            row_count: db.row_count(table)?,
+            columns: db.describe(table)?,
+        })
+    }
+
+    /// Check style SQL for a vector layer before it is in the style: `None`
+    /// when DuckDB accepts it, else DuckDB's objection, the first line of
+    /// the message the render warning would end with (`Binder Error:
+    /// Referenced column "POP" not found in FROM clause!`, `Parser Error:
+    /// …`, `Multiple statements provided`). The SQL is compiled into the
+    /// query a render of the current view would run, as a filter or as an
+    /// expression of `kind`, and prepared, never run
+    /// ([`Database::check_style_sql`]), so errors only running finds (a
+    /// cast that fails for some feature) are not reported. Other failures
+    /// (no database, a missing table) are errors.
+    pub fn check_style_sql(
+        &self,
+        id: &str,
+        kind: StyleSqlKind,
+        sql: &str,
+    ) -> Result<Option<String>, SessionError> {
+        let (table, geometry_column, crs) = self.layer_table(id)?;
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        let source_crs = crs.to_auth_string();
+        let target_crs = self.project.crs.to_auth_string();
+        let view = self.project.view.extent;
+        let vp = Viewport::fit(view, 1000, 1000);
+        let params = carto_data::RenderParams {
+            target_crs: &target_crs,
+            scale_denominator: vp.scale_denominator(carto_data::is_geographic(&target_crs)),
+            view_bbox: view,
+            window: None,
+        };
+        let source = carto_data::TableSource {
+            table,
+            geometry_column,
+            crs: &source_crs,
+        };
+        let (filter, property) = match kind.property() {
+            None => (Some(sql), None),
+            Some(property) => (None, Some((property, sql))),
+        };
+        match db.check_style_sql(&source, &params, filter, property) {
+            Ok(()) => Ok(None),
+            Err(DataError::Db(e)) => {
+                let message = e.to_string();
+                Ok(Some(
+                    message
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .trim_end()
+                        .to_string(),
+                ))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// A vector layer's style as pretty-printed JSON, the editing surface
     /// shared by the CLI and the agent.
     pub fn style_json(&self, id: &str) -> Result<String, SessionError> {
@@ -1579,6 +1740,132 @@ mod tests {
         assert_eq!(s.style_json(&id).unwrap(), json);
         s.redo().unwrap();
         assert_eq!(s.style_json(&id).unwrap(), red);
+    }
+
+    /// Two named, populated squares, for the style inspector's tests (#161).
+    const COUNTRIES: &str = r#"{"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"NAME": "A", "POP_EST": 10},
+         "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]}},
+        {"type": "Feature", "properties": {"NAME": "B", "POP_EST": 20},
+         "geometry": {"type": "Polygon", "coordinates": [[[20, 20], [30, 20], [30, 30], [20, 30], [20, 20]]]}}]}"#;
+
+    fn countries_session(dir: &Path) -> (Session, String) {
+        let path = dir.join("countries.geojson");
+        std::fs::write(&path, COUNTRIES).unwrap();
+        let mut s = Session::new("inspector");
+        let layer = s.import_vector(&path, None).unwrap();
+        (s, layer.id)
+    }
+
+    #[test]
+    fn describe_layer_lists_the_table_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, id) = countries_session(dir.path());
+        let schema = s.describe_layer(&id).unwrap();
+        assert_eq!(schema.table, "countries");
+        assert_eq!(schema.geometry_column, "geom");
+        assert_eq!(schema.geometry_type.as_deref(), Some("POLYGON"));
+        assert_eq!(schema.crs, "EPSG:4326");
+        assert_eq!(schema.row_count, 2);
+        let columns: Vec<_> = schema
+            .columns
+            .iter()
+            .map(|c| (c.name.as_str(), c.data_type.as_str()))
+            // GDAL may add its feature id first.
+            .filter(|c| c.0 != "OGC_FID")
+            .collect();
+        assert_eq!(
+            columns,
+            [
+                ("NAME", "VARCHAR"),
+                ("POP_EST", "INTEGER"),
+                ("geom", "GEOMETRY('EPSG:4326')")
+            ]
+        );
+
+        // Groups have no table; a project without a database has no data.
+        let group = s.group_layers(std::slice::from_ref(&id), "G").unwrap();
+        assert!(matches!(
+            s.describe_layer(&group.id),
+            Err(SessionError::NotVectorLayer(_))
+        ));
+        assert!(matches!(
+            s.check_style_sql(&group.id, StyleSqlKind::Filter, "true"),
+            Err(SessionError::NotVectorLayer(_))
+        ));
+        let mut bare = Session::new("bare");
+        bare.load_project_json(&s.project_json().unwrap()).unwrap();
+        assert!(matches!(
+            bare.describe_layer(&id),
+            Err(SessionError::NoDatabase)
+        ));
+        assert!(matches!(
+            bare.check_style_sql(&id, StyleSqlKind::Color, "'#fff'"),
+            Err(SessionError::NoDatabase)
+        ));
+    }
+
+    #[test]
+    fn check_style_sql_reports_what_the_render_would_warn() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, id) = countries_session(dir.path());
+        // Reprojected, as most maps are.
+        s.set_crs("EPSG:8857").unwrap();
+        let db = s.database().unwrap();
+        let check = |kind, sql: &str| {
+            let (result, statements) = db
+                .statements_run_by(|| s.check_style_sql(&id, kind, sql))
+                .unwrap();
+            // Nothing runs: at most the prepared query (DuckDB logs what it
+            // prepares) and the no-op that recovers the connection.
+            assert!(
+                statements
+                    .iter()
+                    .all(|q| q.starts_with("SELECT \"countries\".rowid") || q == "SELECT 1"),
+                "{statements:?}"
+            );
+            assert_eq!(db.row_count("countries").unwrap(), 2, "{sql}");
+            result.unwrap()
+        };
+        assert_eq!(check(StyleSqlKind::Filter, "POP_EST > 5"), None);
+        assert_eq!(
+            check(StyleSqlKind::Color, "color_ramp('viridis', POP_EST / 20)"),
+            None
+        );
+        assert_eq!(
+            check(
+                StyleSqlKind::Number,
+                "size_by_scale(1, scale_denominator, 1e7)"
+            ),
+            None
+        );
+        assert_eq!(check(StyleSqlKind::Text, "NAME || ' ' || POP_EST"), None);
+
+        let unknown = check(StyleSqlKind::Color, "color_ramp('viridis', POP / 1e9)").unwrap();
+        assert!(
+            unknown.starts_with("Binder Error: Referenced column \"POP\" not found"),
+            "{unknown}"
+        );
+        assert!(!unknown.contains('\n'), "{unknown}");
+        let syntax = check(StyleSqlKind::Filter, "POP_EST >").unwrap();
+        assert!(syntax.starts_with("Parser Error: syntax error"), "{syntax}");
+        let smuggled = check(
+            StyleSqlKind::Filter,
+            "true) ; DROP TABLE countries; SELECT (1",
+        );
+        assert_eq!(smuggled.as_deref(), Some("Multiple statements provided"));
+
+        // The render says the same of the same SQL.
+        let style = r#"{"rules": [{"name": "r", "symbol": {"layers": [
+            {"type": "fill", "color": {"sql": "color_ramp('viridis', POP / 1e9)"}}]}}]}"#;
+        s.set_style_json(&id, style).unwrap();
+        s.render_png(100, 100).unwrap();
+        let warnings = s.last_render_warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].ends_with(&unknown), "{warnings:?}");
+
+        assert!(style_sql_helpers().contains(&"color_ramp".to_string()));
+        assert!(style_sql_helpers().contains(&"view_bbox".to_string()));
     }
 
     #[test]
