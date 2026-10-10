@@ -383,6 +383,7 @@ impl VectorStyle {
                         }
                     }
                     SymbolLayer::Marker(m) => m.validate(name)?,
+                    SymbolLayer::SvgMarker(m) => m.validate(name)?,
                     SymbolLayer::Label(l) => l.validate(name)?,
                 }
             }
@@ -616,6 +617,8 @@ pub enum SymbolLayer {
     Fill(FillSymbol),
     Stroke(StrokeSymbol),
     Marker(MarkerSymbol),
+    /// An SVG file from the package's assets, drawn as a marker.
+    SvgMarker(SvgMarkerSymbol),
     /// Text for each feature, placed by the label engine in one pass over
     /// all layers after their symbols are drawn, wherever this layer sits
     /// in the stack.
@@ -919,33 +922,91 @@ impl MarkerSymbol {
                 ));
             }
         }
-        check_sql(rule, "marker rotation", &self.rotation)?;
-        if let Some(r) = self.rotation.constant()
-            && !r.is_finite()
-        {
+        check_rotation(rule, &self.rotation)?;
+        self.placement.validate(rule)
+    }
+}
+
+fn check_rotation(rule: &str, rotation: &Expr<f64>) -> Result<(), StyleError> {
+    check_sql(rule, "marker rotation", rotation)?;
+    if let Some(r) = rotation.constant()
+        && !r.is_finite()
+    {
+        return Err(StyleError::invalid(
+            rule,
+            format!("marker rotation must be a number, got {r}"),
+        ));
+    }
+    Ok(())
+}
+
+/// An SVG file from the package's `assets/`, drawn as a marker wherever its
+/// [`placement`](Self::placement) puts it, like a [`MarkerSymbol`]:
+/// `{"type": "svg_marker", "asset": "pin.svg", "size": 14}`. The file's
+/// paths keep their colours unless [`fill`](Self::fill) or
+/// [`stroke`](Self::stroke) recolour them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SvgMarkerSymbol {
+    /// The asset's name in the package, a plain file name such as
+    /// `pin.svg` (`carto asset add`).
+    pub asset: String,
+    /// The longer side of the SVG's canvas in points; the other keeps the
+    /// file's aspect ratio.
+    pub size: Expr<f64>,
+    /// Rotation in degrees clockwise about the centre of the SVG's canvas,
+    /// a constant or SQL. With an aligned interval placement it adds to the
+    /// line's direction.
+    #[serde(
+        default = "MarkerSymbol::default_rotation",
+        skip_serializing_if = "MarkerSymbol::is_default_rotation"
+    )]
+    pub rotation: Expr<f64>,
+    /// Where on the feature markers go.
+    #[serde(default, skip_serializing_if = "MarkerPlacement::is_default")]
+    pub placement: MarkerPlacement,
+    /// Recolour every filled path of the SVG with this colour (each keeps
+    /// its own opacity); `None` keeps the file's colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Expr<Color>>,
+    /// Recolour every stroked path's outline, likewise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<Expr<Color>>,
+}
+
+impl SvgMarkerSymbol {
+    /// An unrotated `asset` `size` points across at each point, in the
+    /// file's colours.
+    pub fn new(asset: impl Into<String>, size: Expr<f64>) -> Self {
+        SvgMarkerSymbol {
+            asset: asset.into(),
+            size,
+            rotation: MarkerSymbol::default_rotation(),
+            placement: MarkerPlacement::Point,
+            fill: None,
+            stroke: None,
+        }
+    }
+
+    fn validate(&self, rule: &str) -> Result<(), StyleError> {
+        if !crate::assets::is_plain_name(&self.asset) {
             return Err(StyleError::invalid(
                 rule,
-                format!("marker rotation must be a number, got {r}"),
+                format!(
+                    "SVG marker asset “{}” must be the plain file name of an asset in the \
+                     package, such as “pin.svg”",
+                    self.asset
+                ),
             ));
         }
-        if let MarkerPlacement::Interval {
-            spacing, offset, ..
-        } = self.placement
-        {
-            if !(spacing.is_finite() && spacing > 0.0) {
-                return Err(StyleError::invalid(
-                    rule,
-                    format!("marker spacing must be a positive number, got {spacing}"),
-                ));
-            }
-            if !(offset.is_finite() && offset >= 0.0) {
-                return Err(StyleError::invalid(
-                    rule,
-                    format!("marker offset must be a non-negative number, got {offset}"),
-                ));
-            }
+        check_length(rule, "SVG marker size", &self.size)?;
+        check_rotation(rule, &self.rotation)?;
+        if let Some(fill) = &self.fill {
+            check_sql(rule, "SVG marker fill", fill)?;
         }
-        Ok(())
+        if let Some(stroke) = &self.stroke {
+            check_sql(rule, "SVG marker stroke", stroke)?;
+        }
+        self.placement.validate(rule)
     }
 }
 
@@ -996,6 +1057,27 @@ pub enum MarkerPlacement {
 impl MarkerPlacement {
     fn is_default(&self) -> bool {
         *self == MarkerPlacement::Point
+    }
+
+    fn validate(&self, rule: &str) -> Result<(), StyleError> {
+        if let MarkerPlacement::Interval {
+            spacing, offset, ..
+        } = *self
+        {
+            if !(spacing.is_finite() && spacing > 0.0) {
+                return Err(StyleError::invalid(
+                    rule,
+                    format!("marker spacing must be a positive number, got {spacing}"),
+                ));
+            }
+            if !(offset.is_finite() && offset >= 0.0) {
+                return Err(StyleError::invalid(
+                    rule,
+                    format!("marker offset must be a non-negative number, got {offset}"),
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn is_zero(v: &f64) -> bool {
@@ -1332,6 +1414,86 @@ mod tests {
         let json = serde_json::to_string_pretty(&style).unwrap();
         let back: VectorStyle = serde_json::from_str(&json).unwrap();
         assert_eq!(style, back);
+    }
+
+    /// An SVG marker names its asset; rotation, placement and the
+    /// recolouring are optional and left out of the JSON when unset, and
+    /// it validates its asset name and size.
+    #[test]
+    fn svg_markers_parse_round_trip_and_validate() {
+        let style = |layer: serde_json::Value| {
+            serde_json::json!({"rules": [{"name": "p", "symbol": {"layers": [layer]}}]}).to_string()
+        };
+        let parsed = VectorStyle::from_json(&style(serde_json::json!(
+            {"type": "svg_marker", "asset": "pin.svg", "size": 14, "fill": "#e53935"}
+        )))
+        .unwrap();
+        let SymbolLayer::SvgMarker(m) = &parsed.rules[0].symbol.layers[0] else {
+            panic!("not an SVG marker: {parsed:?}");
+        };
+        assert_eq!(
+            *m,
+            SvgMarkerSymbol {
+                fill: Some(Color::rgb(0xe5, 0x39, 0x35).into()),
+                ..SvgMarkerSymbol::new("pin.svg", 14.0.into())
+            }
+        );
+        let json = serde_json::to_value(&parsed.rules[0].symbol.layers[0]).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "svg_marker", "asset": "pin.svg", "size": 14.0, "fill": "#e53935"})
+        );
+
+        let full = SymbolLayer::SvgMarker(SvgMarkerSymbol {
+            rotation: Expr::Sql {
+                sql: "bearing".into(),
+            },
+            placement: MarkerPlacement::Interval {
+                spacing: 20.0,
+                align: true,
+                offset: 0.0,
+            },
+            stroke: Some(Expr::Sql {
+                sql: "'#000'".into(),
+            }),
+            ..SvgMarkerSymbol::new("arrow.svg", 8.0.into())
+        });
+        let back: SymbolLayer =
+            serde_json::from_str(&serde_json::to_string(&full).unwrap()).unwrap();
+        assert_eq!(back, full);
+
+        for (layer, message) in [
+            (
+                serde_json::json!({"type": "svg_marker", "asset": "../pin.svg", "size": 4}),
+                "plain file name",
+            ),
+            (
+                serde_json::json!({"type": "svg_marker", "asset": "", "size": 4}),
+                "plain file name",
+            ),
+            (
+                serde_json::json!({"type": "svg_marker", "asset": "pin.svg", "size": -1}),
+                "SVG marker size must be a non-negative number",
+            ),
+            (
+                serde_json::json!({"type": "svg_marker", "asset": "pin.svg", "size": 4,
+                    "fill": {"sql": " "}}),
+                "SVG marker fill has an empty SQL expression",
+            ),
+            (
+                serde_json::json!({"type": "svg_marker", "asset": "pin.svg", "size": 4,
+                    "placement": {"type": "interval", "spacing": 0}}),
+                "marker spacing must be a positive number",
+            ),
+        ] {
+            let e = VectorStyle::from_json(&style(layer.clone())).unwrap_err();
+            assert!(e.to_string().contains(message), "{layer}: {e}");
+        }
+        // Missing the asset is a parse error.
+        assert!(
+            VectorStyle::from_json(&style(serde_json::json!({"type": "svg_marker", "size": 4})))
+                .is_err()
+        );
     }
 
     /// Every shape, rotation and placement parses and round-trips; the

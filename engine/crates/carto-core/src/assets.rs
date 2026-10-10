@@ -1,0 +1,296 @@
+//! The files a package keeps under `assets/`: SVG markers now, pattern
+//! images and style presets later (PLAN §4.5).
+//!
+//! Styles refer to an asset by its name only (`"asset": "pin.svg"`), never
+//! by a path, so a package stays portable. An [`Assets`] set is the names
+//! and bytes of a package's assets, held in memory: they are small, and a
+//! session without a package directory (the app's documents, a new map in
+//! the CLI) has nowhere else to keep them until it is saved. It is cheap to
+//! clone (one shared map), so a scene build can take the set it draws with.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::fs;
+use std::hash::{Hash, Hasher};
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::package::PackageError;
+
+/// One asset's bytes, with a hash of them that names this content in
+/// caches of what is derived from it (a parsed symbol).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Asset {
+    pub bytes: Arc<[u8]>,
+    pub hash: u64,
+}
+
+impl Asset {
+    pub fn new(bytes: impl Into<Arc<[u8]>>) -> Self {
+        let bytes = bytes.into();
+        // SipHash with fixed keys: the same in every run.
+        let mut h = std::hash::DefaultHasher::new();
+        bytes.hash(&mut h);
+        Asset {
+            hash: h.finish(),
+            bytes,
+        }
+    }
+
+    /// What the asset is, from its name's extension: `svg`, `png`, `jpeg`,
+    /// or `other`.
+    pub fn kind(name: &str) -> &'static str {
+        let ext = name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        match ext.as_str() {
+            "svg" | "svgz" => "svg",
+            "png" => "png",
+            "jpg" | "jpeg" => "jpeg",
+            _ => "other",
+        }
+    }
+}
+
+impl fmt::Debug for Asset {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Asset({} bytes, {:016x})", self.bytes.len(), self.hash)
+    }
+}
+
+/// Why an asset could not be added.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum AssetError {
+    #[error(
+        "“{0}” is not a usable asset name: it must be a plain file name, without `/`, `\\` or a \
+         leading `.`"
+    )]
+    BadName(String),
+}
+
+/// Whether `name` can name an asset: a plain file name, not empty, without
+/// a path separator, a NUL or a leading `.` (no `..`, no hidden files such
+/// as `.DS_Store`), at most 255 bytes.
+pub fn is_plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', '\0'])
+}
+
+/// A package's assets by name.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Assets {
+    map: Arc<BTreeMap<String, Asset>>,
+}
+
+impl fmt::Debug for Assets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map().entries(self.map.iter()).finish()
+    }
+}
+
+impl Assets {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Asset> {
+        self.map.get(name)
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.map.contains_key(name)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    /// The assets in name order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Asset)> {
+        self.map.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    /// Whether `self` and `other` are the same set, without comparing
+    /// bytes: one is a clone of the other, unchanged since.
+    pub fn same(&self, other: &Assets) -> bool {
+        Arc::ptr_eq(&self.map, &other.map)
+    }
+
+    /// `file_name` if no asset has that name yet, else `stem-2.ext`,
+    /// `stem-3.ext`, … the first that is free.
+    pub fn free_name(&self, file_name: &str) -> String {
+        if !self.contains(file_name) {
+            return file_name.to_string();
+        }
+        let (stem, ext) = match file_name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() => (stem, Some(ext)),
+            _ => (file_name, None),
+        };
+        (2..)
+            .map(|n| match ext {
+                Some(ext) => format!("{stem}-{n}.{ext}"),
+                None => format!("{stem}-{n}"),
+            })
+            .find(|name| !self.contains(name))
+            .expect("some number is free")
+    }
+
+    /// Add `bytes` under `file_name`, or under the [free
+    /// name](Self::free_name) it gets when that is taken; returns the name.
+    pub fn add(&mut self, file_name: &str, bytes: Vec<u8>) -> Result<String, AssetError> {
+        if !is_plain_name(file_name) {
+            return Err(AssetError::BadName(file_name.to_string()));
+        }
+        let name = self.free_name(file_name);
+        Arc::make_mut(&mut self.map).insert(name.clone(), Asset::new(bytes));
+        Ok(name)
+    }
+
+    /// Set the asset `name` to `bytes`, replacing one of that name.
+    pub fn insert(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), AssetError> {
+        if !is_plain_name(name) {
+            return Err(AssetError::BadName(name.to_string()));
+        }
+        Arc::make_mut(&mut self.map).insert(name.to_string(), Asset::new(bytes));
+        Ok(())
+    }
+
+    /// The assets in `dir` (a package's `assets/`): every regular file with
+    /// a [plain name](is_plain_name); subdirectories and hidden files are
+    /// left out. A missing directory is an empty set.
+    pub fn read_dir(dir: &Path) -> Result<Assets, PackageError> {
+        let io = |source| PackageError::Io {
+            path: dir.to_path_buf(),
+            source,
+        };
+        let mut assets = Assets::new();
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(assets),
+            Err(e) => return Err(io(e)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(io)?;
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if !is_plain_name(&name) || !entry.file_type().map_err(io)?.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let bytes = fs::read(&path).map_err(|source| PackageError::Io { path, source })?;
+            assets.insert(&name, bytes).expect("a plain name");
+        }
+        Ok(assets)
+    }
+
+    /// Write every asset into `dir`, creating it if needed; a file of the
+    /// same name and content is left alone. Files in `dir` that are no
+    /// asset are kept.
+    pub fn write_dir(&self, dir: &Path) -> Result<(), PackageError> {
+        fs::create_dir_all(dir).map_err(|source| PackageError::Io {
+            path: dir.to_path_buf(),
+            source,
+        })?;
+        for (name, asset) in self.iter() {
+            let path = dir.join(name);
+            if fs::read(&path).is_ok_and(|b| *b == *asset.bytes) {
+                continue;
+            }
+            fs::write(&path, &asset.bytes).map_err(|source| PackageError::Io { path, source })?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_plain_file_names() {
+        for good in ["pin.svg", "a b.png", "ünïcode.svg", "x"] {
+            assert!(is_plain_name(good), "{good}");
+        }
+        for bad in [
+            "",
+            "a/b.svg",
+            "..",
+            ".hidden",
+            "a\\b",
+            "a\0b",
+            &"x".repeat(256),
+        ] {
+            assert!(!is_plain_name(bad), "{bad:?}");
+        }
+        let mut a = Assets::new();
+        assert_eq!(
+            a.add("../pin.svg", vec![1]),
+            Err(AssetError::BadName("../pin.svg".into()))
+        );
+        assert!(a.is_empty());
+    }
+
+    #[test]
+    fn added_names_are_made_unique() {
+        let mut a = Assets::new();
+        assert_eq!(a.add("pin.svg", b"1".to_vec()).unwrap(), "pin.svg");
+        assert_eq!(a.add("pin.svg", b"2".to_vec()).unwrap(), "pin-2.svg");
+        assert_eq!(a.add("pin.svg", b"3".to_vec()).unwrap(), "pin-3.svg");
+        assert_eq!(a.add("README", b"4".to_vec()).unwrap(), "README");
+        assert_eq!(a.add("README", b"5".to_vec()).unwrap(), "README-2");
+        assert_eq!(a.add("pin-2.svg", b"6".to_vec()).unwrap(), "pin-2-2.svg");
+        assert_eq!(&*a.get("pin-2.svg").unwrap().bytes, b"2");
+        let names: Vec<&str> = a.iter().map(|(n, _)| n).collect();
+        assert_eq!(
+            names,
+            [
+                "README",
+                "README-2",
+                "pin-2-2.svg",
+                "pin-2.svg",
+                "pin-3.svg",
+                "pin.svg"
+            ]
+        );
+        // Clones share the map until one changes.
+        let mut b = a.clone();
+        assert!(a.same(&b));
+        b.insert("pin.svg", b"new".to_vec()).unwrap();
+        assert!(!a.same(&b));
+        assert_eq!(&*a.get("pin.svg").unwrap().bytes, b"1");
+        assert_ne!(
+            a.get("pin.svg").unwrap().hash,
+            b.get("pin.svg").unwrap().hash
+        );
+    }
+
+    #[test]
+    fn assets_round_trip_through_a_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("assets");
+        assert!(
+            Assets::read_dir(&dir).unwrap().is_empty(),
+            "missing is empty"
+        );
+        let mut a = Assets::new();
+        a.add("pin.svg", b"<svg/>".to_vec()).unwrap();
+        a.add("pin.svg", b"<svg></svg>".to_vec()).unwrap();
+        a.write_dir(&dir).unwrap();
+        // Hidden files and directories are no assets.
+        fs::write(dir.join(".DS_Store"), b"x").unwrap();
+        fs::create_dir(dir.join("sub")).unwrap();
+        let back = Assets::read_dir(&dir).unwrap();
+        assert_eq!(back, a);
+        assert_eq!(Asset::kind("pin.SVG"), "svg");
+        assert_eq!(Asset::kind("photo.jpg"), "jpeg");
+        assert_eq!(Asset::kind("notes"), "other");
+    }
+}

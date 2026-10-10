@@ -9,8 +9,8 @@ use crate::{Engine, EngineError, StyleColor};
 use carto_session::style::{
     Arrows, Expr, FillSymbol, GradientShape, GradientSpec as CoreGradientSpec, LabelFont,
     LabelHalo, LabelObstacle, LabelSymbol, LineCap, LineJoin, MarkerPlacement, MarkerShape,
-    MarkerSymbol, Placement, Rule, StopSpec as CoreStopSpec, StrokeSymbol, Symbol, SymbolLayer,
-    VectorStyle,
+    MarkerSymbol, Placement, Rule, StopSpec as CoreStopSpec, StrokeSymbol, SvgMarkerSymbol, Symbol,
+    SymbolLayer, VectorStyle,
 };
 
 /// A colour property: a constant, or SQL giving a hex colour per feature.
@@ -167,6 +167,20 @@ pub enum SymbolLayerSpec {
         /// Degrees clockwise.
         rotation: NumberValue,
         placement: MarkerPlacementSpec,
+    },
+    /// An SVG from the document's assets drawn as a marker.
+    SvgMarker {
+        /// The asset's name, e.g. `pin.svg` (`Engine.import_asset`).
+        asset: String,
+        /// The longer side of the SVG's canvas in points.
+        size: NumberValue,
+        /// Degrees clockwise.
+        rotation: NumberValue,
+        placement: MarkerPlacementSpec,
+        /// Recolours every filled path; `None` keeps the file's colours.
+        fill: Option<ColorValue>,
+        /// Recolours every stroked path; `None` keeps the file's colours.
+        stroke: Option<ColorValue>,
     },
     /// Text for each feature, placed by the label engine.
     Label {
@@ -459,6 +473,21 @@ impl From<SymbolLayer> for SymbolLayerSpec {
                 rotation: rotation.into(),
                 placement: placement.into(),
             },
+            SymbolLayer::SvgMarker(SvgMarkerSymbol {
+                asset,
+                size,
+                rotation,
+                placement,
+                fill,
+                stroke,
+            }) => SymbolLayerSpec::SvgMarker {
+                asset,
+                size: size.into(),
+                rotation: rotation.into(),
+                placement: placement.into(),
+                fill: fill.map(Into::into),
+                stroke: stroke.map(Into::into),
+            },
             SymbolLayer::Label(label) => SymbolLayerSpec::Label {
                 label: label.into(),
             },
@@ -488,6 +517,21 @@ impl From<SymbolLayerSpec> for SymbolLayer {
                 stroke: stroke.map(Into::into),
                 rotation: rotation.into(),
                 placement: placement.into(),
+            }),
+            SymbolLayerSpec::SvgMarker {
+                asset,
+                size,
+                rotation,
+                placement,
+                fill,
+                stroke,
+            } => SymbolLayer::SvgMarker(SvgMarkerSymbol {
+                asset,
+                size: size.into(),
+                rotation: rotation.into(),
+                placement: placement.into(),
+                fill: fill.map(Into::into),
+                stroke: stroke.map(Into::into),
             }),
             SymbolLayerSpec::Label { label } => SymbolLayer::Label(label.into()),
         }
@@ -1049,6 +1093,12 @@ mod tests {
         {"type": "marker", "shape": "star", "size": 3, "fill": "#000",
          "placement": {"type": "point"}}]}}]}"##;
 
+    const SVG_MARKERS: &str = r##"{"rules": [{"name": "pins", "symbol": {"layers": [
+        {"type": "svg_marker", "asset": "pin.svg", "size": 14, "fill": "#e53935"},
+        {"type": "svg_marker", "asset": "arrow.svg", "size": {"sql": "pop / 1e6"},
+         "rotation": 90, "stroke": {"sql": "'#000'"},
+         "placement": {"type": "interval", "spacing": 30, "align": true}}]}}]}"##;
+
     fn styles() -> Vec<(&'static str, VectorStyle)> {
         let mut styles = vec![
             ("default polygon", VectorStyle::default_polygon()),
@@ -1075,6 +1125,7 @@ mod tests {
             ("everything else", EVERYTHING_ELSE),
             ("gradients", GRADIENTS),
             ("markers", MARKERS),
+            ("SVG markers", SVG_MARKERS),
         ] {
             let style = VectorStyle::from_json(json).unwrap_or_else(|e| panic!("{name}: {e}"));
             styles.push((name, style));
@@ -1239,6 +1290,37 @@ mod tests {
             panic!("a triangle turned by SQL: {triangle:?}");
         };
         assert_eq!(sql, "BEARING");
+
+        let rules = StyleRules::from(VectorStyle::from_json(SVG_MARKERS).unwrap());
+        let [pin, arrow] = &rules.rules[0].layers[..] else {
+            panic!("two SVG markers: {rules:?}");
+        };
+        assert_eq!(
+            *pin,
+            SymbolLayerSpec::SvgMarker {
+                asset: "pin.svg".into(),
+                size: NumberValue::Constant(14.0),
+                rotation: NumberValue::Constant(0.0),
+                placement: MarkerPlacementSpec::Point,
+                fill: Some(ColorValue::Constant(StyleColor {
+                    r: 0xe5,
+                    g: 0x39,
+                    b: 0x35,
+                    a: 255
+                })),
+                stroke: None,
+            }
+        );
+        let SymbolLayerSpec::SvgMarker {
+            size: NumberValue::Sql(_),
+            fill: None,
+            stroke: Some(ColorValue::Sql(_)),
+            placement: MarkerPlacementSpec::Interval { align: true, .. },
+            ..
+        } = arrow
+        else {
+            panic!("an aligned arrow sized by SQL: {arrow:?}");
+        };
     }
 
     const LAYER: &str = "6a1f0f0e-8d3b-4c55-9a51-2b7f1e0c9d41";

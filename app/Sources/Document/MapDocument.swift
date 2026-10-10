@@ -22,7 +22,8 @@ final class MapDocument: NSDocument {
     private nonisolated static let packageDatabase = "data.duckdb"
     private nonisolated static let packageProject = "project.json"
     private nonisolated static let packageManifest = "manifest.json"
-    private nonisolated static let carriedOver = ["assets", "cache", "preview.png"]
+    private nonisolated static let packageAssets = "assets"
+    private nonisolated static let carriedOver = ["cache", "preview.png"]
 
     /// Per-document scratch directory holding the working copy of the database.
     private let workingDirectory: URL
@@ -74,6 +75,13 @@ final class MapDocument: NSDocument {
                 NSLocalizedFailureReasonErrorKey: "The map’s data (\(Self.packageDatabase)) is missing from the package.",
             ])
         }
+        // The engine keeps the assets (SVG markers) in memory and they are
+        // written back on save; hidden files and folders are no assets.
+        let assets = (children[Self.packageAssets]?.fileWrappers ?? [:]).compactMap { name, wrapper in
+            wrapper.isRegularFile && !name.hasPrefix(".")
+                ? wrapper.regularFileContents.map { AssetFile(name: name, data: $0) } : nil
+        }
+        try engine.setAssets(files: assets)
         // Reading may happen off the main thread; the UI mirror is main-actor only.
         let state = self.state
         let engine = self.engine
@@ -97,17 +105,31 @@ final class MapDocument: NSDocument {
             try? FileManager.default.removeItem(at: export)
         }
 
-        if let url = fileURL, let existing = try? FileWrapper(url: url, options: []) {
+        let existing = fileURL.flatMap { try? FileWrapper(url: $0, options: []) }
+        if let existing {
             // The database too, when the engine had none to export: never
             // drop data the package already holds.
             for name in Self.carriedOver + [Self.packageDatabase] where children[name] == nil {
                 if let wrapper = existing.fileWrappers?[name] { children[name] = wrapper }
             }
         }
-        for dir in ["assets", "cache"] where children[dir] == nil {
+        children[Self.packageAssets] = try assetsWrapper(keeping: existing?.fileWrappers?[Self.packageAssets])
+        for dir in ["cache"] where children[dir] == nil {
             children[dir] = FileWrapper(directoryWithFileWrappers: [:])
         }
         return FileWrapper(directoryWithFileWrappers: children)
+    }
+
+    /// The package's `assets/`: the engine's assets, over whatever else the
+    /// package's folder held (nothing is dropped).
+    private nonisolated func assetsWrapper(keeping existing: FileWrapper?) throws -> FileWrapper {
+        var files = existing?.fileWrappers ?? [:]
+        for asset in engine.listAssets() {
+            let file = FileWrapper(regularFileWithContents: try engine.assetData(name: asset.name))
+            file.preferredFilename = asset.name
+            files[asset.name] = file
+        }
+        return FileWrapper(directoryWithFileWrappers: files)
     }
 
     /// Builds before #142 wrote the database under its export name,
@@ -129,6 +151,39 @@ final class MapDocument: NSDocument {
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
             importVector(at: url)
+        }
+    }
+
+    /// File › Import Symbol…: copy SVG files into the map's assets, where an
+    /// SVG marker layer (`{"type": "svg_marker", "asset": "pin.svg"}`) draws
+    /// them. Not undoable (the style that uses a symbol is); the document is
+    /// marked edited so the package is saved with it.
+    @IBAction func importSymbol(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.title = "Import Symbol"
+        panel.message = "Choose SVG files to use as map symbols"
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.svg]
+        guard panel.runModal() == .OK else { return }
+        var names: [String] = []
+        for url in panel.urls {
+            do {
+                names.append(try engine.importAsset(path: url.path))
+            } catch {
+                presentEngineError(error, title: "“\(url.lastPathComponent)” couldn’t be imported.")
+            }
+        }
+        guard !names.isEmpty else { return }
+        updateChangeCount(.changeDone)
+        let alert = NSAlert()
+        alert.messageText = names.count == 1 ? "Imported “\(names[0])”" : "Imported \(names.count) symbols"
+        alert.informativeText = "Draw it with an SVG marker in the layer’s style: "
+            + "{\"type\": \"svg_marker\", \"asset\": \"\(names[0])\", \"size\": 14}"
+        if let window = windowForSheet {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
         }
     }
 

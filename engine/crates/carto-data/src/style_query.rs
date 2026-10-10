@@ -69,6 +69,11 @@ pub enum Property {
     MarkerStrokeWidth,
     /// Degrees clockwise; any finite number.
     MarkerRotation,
+    SvgMarkerSize,
+    /// Degrees clockwise; any finite number.
+    SvgMarkerRotation,
+    SvgMarkerFill,
+    SvgMarkerStroke,
     LabelText,
     LabelSize,
     LabelColor,
@@ -91,6 +96,8 @@ impl Property {
                 | Property::StrokeColor
                 | Property::MarkerFill
                 | Property::MarkerStrokeColor
+                | Property::SvgMarkerFill
+                | Property::SvgMarkerStroke
                 | Property::LabelColor
                 | Property::LabelHaloColor
                 | Property::FillGradientStop(_)
@@ -117,6 +124,10 @@ impl Property {
             Property::MarkerStrokeColor => "marker stroke color",
             Property::MarkerStrokeWidth => "marker stroke width",
             Property::MarkerRotation => "marker rotation",
+            Property::SvgMarkerSize => "SVG marker size",
+            Property::SvgMarkerRotation => "SVG marker rotation",
+            Property::SvgMarkerFill => "SVG marker fill",
+            Property::SvgMarkerStroke => "SVG marker stroke",
             Property::LabelText => "label text",
             Property::LabelSize => "label size",
             Property::LabelColor => "label color",
@@ -318,6 +329,20 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
                     add(i, Property::MarkerStrokeWidth, s.width.sql());
                 }
                 add(i, Property::MarkerRotation, m.rotation.sql());
+            }
+            SymbolLayer::SvgMarker(m) => {
+                add(i, Property::SvgMarkerSize, m.size.sql());
+                add(i, Property::SvgMarkerRotation, m.rotation.sql());
+                add(
+                    i,
+                    Property::SvgMarkerFill,
+                    m.fill.as_ref().and_then(|e| e.sql()),
+                );
+                add(
+                    i,
+                    Property::SvgMarkerStroke,
+                    m.stroke.as_ref().and_then(|e| e.sql()),
+                );
             }
             SymbolLayer::Label(l) => {
                 add(i, Property::LabelText, l.text.sql());
@@ -616,7 +641,7 @@ pub(crate) fn macro_name(statement: &str) -> Option<&str> {
 pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> Rule {
     use carto_core::{
         Color, Expr, FillSymbol, GradientShape, LabelHalo, LabelSymbol, MarkerShape, MarkerSymbol,
-        StrokeSymbol, Symbol,
+        StrokeSymbol, SvgMarkerSymbol, Symbol,
     };
     let layers = match property {
         None => Vec::new(),
@@ -679,6 +704,21 @@ pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> R
                 Property::MarkerRotation => SymbolLayer::Marker(MarkerSymbol {
                     rotation: sql(text),
                     ..marker(one(), black(), None)
+                }),
+                Property::SvgMarkerSize => {
+                    SymbolLayer::SvgMarker(SvgMarkerSymbol::new("probe.svg", sql(text)))
+                }
+                Property::SvgMarkerRotation => SymbolLayer::SvgMarker(SvgMarkerSymbol {
+                    rotation: sql(text),
+                    ..SvgMarkerSymbol::new("probe.svg", one())
+                }),
+                Property::SvgMarkerFill => SymbolLayer::SvgMarker(SvgMarkerSymbol {
+                    fill: Some(sql(text)),
+                    ..SvgMarkerSymbol::new("probe.svg", one())
+                }),
+                Property::SvgMarkerStroke => SymbolLayer::SvgMarker(SvgMarkerSymbol {
+                    stroke: Some(sql(text)),
+                    ..SvgMarkerSymbol::new("probe.svg", one())
                 }),
                 Property::LabelText => SymbolLayer::Label(LabelSymbol::new(sql(text))),
                 Property::LabelSize => label(&|l| l.size = sql(text)),
@@ -1374,6 +1414,10 @@ mod tests {
             MarkerStrokeColor,
             MarkerStrokeWidth,
             MarkerRotation,
+            SvgMarkerSize,
+            SvgMarkerRotation,
+            SvgMarkerFill,
+            SvgMarkerStroke,
             LabelText,
             LabelSize,
             LabelColor,

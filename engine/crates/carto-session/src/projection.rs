@@ -116,6 +116,7 @@ impl Session {
         let scene = SceneOptions {
             vertex_budget: PREVIEW_VERTEX_BUDGET,
             labels: false,
+            ..self.export_scene_options()
         };
         raster_job(db, &project, &options, scene)?.png_bytes()
     }

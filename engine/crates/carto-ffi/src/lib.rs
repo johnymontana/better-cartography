@@ -71,6 +71,31 @@ impl From<carto_session::LayerSummary> for LayerSummary {
 
 /// A layer the current view leaves out because of a scale range:
 /// `Engine.layers_hidden_by_scale` lists them.
+/// One of the document's assets (`assets/` in the package).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AssetInfo {
+    /// What styles call it, e.g. `pin.svg`.
+    pub name: String,
+    /// Its size in bytes.
+    pub bytes: u64,
+    /// `svg`, `png`, `jpeg` or `other`.
+    pub kind: String,
+}
+
+impl From<carto_session::AssetInfo> for AssetInfo {
+    fn from(a: carto_session::AssetInfo) -> Self {
+        let carto_session::AssetInfo { name, bytes, kind } = a;
+        AssetInfo { name, bytes, kind }
+    }
+}
+
+/// An asset's name and contents, as a document's `assets/` holds it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AssetFile {
+    pub name: String,
+    pub data: Vec<u8>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ScaleHiddenLayer {
     pub id: String,
@@ -734,6 +759,33 @@ impl Engine {
         self.with(|s| s.export_database(Path::new(&path)))
     }
 
+    /// Copy the file at `path` into the document's assets and return its
+    /// name there (its file name, made unique: `pin-2.svg`), which an SVG
+    /// marker's `asset` refers to. Kept in the engine until the document
+    /// writes its package ([`asset_data`](Self::asset_data)). Not undoable.
+    pub fn import_asset(&self, path: String) -> Result<String, EngineError> {
+        self.with(|s| s.import_asset(Path::new(&path)))
+    }
+
+    /// The document's assets, by name.
+    pub fn list_assets(&self) -> Vec<AssetInfo> {
+        self.session
+            .lock()
+            .map(|s| s.list_assets().into_iter().map(Into::into).collect())
+            .unwrap_or_default()
+    }
+
+    /// The contents of the asset `name`, for writing it into the package.
+    pub fn asset_data(&self, name: String) -> Result<Vec<u8>, EngineError> {
+        self.with(|s| s.asset_data(&name))
+    }
+
+    /// Replace the document's assets with `files`, as read from its
+    /// package's `assets/`.
+    pub fn set_assets(&self, files: Vec<AssetFile>) -> Result<(), EngineError> {
+        self.with(|s| s.set_assets(files.into_iter().map(|f| (f.name, f.data)).collect()))
+    }
+
     pub fn undo(&self) -> Result<Option<String>, EngineError> {
         self.with(|s| s.undo())
     }
@@ -1387,6 +1439,57 @@ mod tests {
     use super::*;
 
     const LAYER: &str = "6a1f0f0e-8d3b-4c55-9a51-2b7f1e0c9d41";
+
+    /// Assets through the engine: imported under a unique name, listed,
+    /// read back, and replaced as a document read does.
+    #[test]
+    fn assets_import_list_and_read_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pin = tmp.path().join("pin.svg");
+        std::fs::write(&pin, b"<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        let engine = Engine::new();
+        let path = pin.to_string_lossy().to_string();
+        assert_eq!(engine.import_asset(path.clone()).unwrap(), "pin.svg");
+        assert_eq!(engine.import_asset(path).unwrap(), "pin-2.svg");
+        let listed = engine.list_assets();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(
+            listed[0],
+            AssetInfo {
+                name: "pin-2.svg".into(),
+                bytes: 41,
+                kind: "svg".into()
+            }
+        );
+        assert_eq!(
+            engine.asset_data("pin.svg".into()).unwrap(),
+            std::fs::read(&pin).unwrap()
+        );
+        assert!(engine.asset_data("nope.svg".into()).is_err());
+        assert!(
+            engine
+                .import_asset(tmp.path().join("missing.svg").to_string_lossy().into())
+                .is_err()
+        );
+
+        engine
+            .set_assets(vec![AssetFile {
+                name: "star.svg".into(),
+                data: b"<svg/>".to_vec(),
+            }])
+            .unwrap();
+        let names: Vec<String> = engine.list_assets().into_iter().map(|a| a.name).collect();
+        assert_eq!(names, ["star.svg"]);
+        assert!(
+            engine
+                .set_assets(vec![AssetFile {
+                    name: "../x.svg".into(),
+                    data: Vec::new(),
+                }])
+                .is_err()
+        );
+        assert_eq!(engine.list_assets().len(), 1, "unchanged on an error");
+    }
 
     /// The style library through the engine: presets applied as one undo
     /// step `Engine.undo` reverts, ramps and swatches as records.

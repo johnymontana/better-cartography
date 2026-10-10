@@ -105,12 +105,15 @@ extension SymbolLayerSpec {
         switch self {
         case .fill: .fill
         case .stroke: .stroke
-        case .marker: .marker
+        // An SVG marker is a marker; the "+" menu does not add one yet.
+        case .marker, .svgMarker: .marker
         case .label: .label
         }
     }
 
-    var title: String { kind.title }
+    var title: String {
+        if case .svgMarker = self { "SVG Marker" } else { kind.title }
+    }
 
     /// The colour a list row shows for the layer: a fill's, a stroke's, a
     /// marker's fill; `nil` for a label, which a swatch would misdescribe.
@@ -119,6 +122,7 @@ extension SymbolLayerSpec {
         case let .fill(color, _): color
         case let .stroke(stroke): stroke.color
         case let .marker(_, _, fill, _, _, _): fill
+        case let .svgMarker(_, _, _, _, fill, _): fill
         case .label: nil
         }
     }

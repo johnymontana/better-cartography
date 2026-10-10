@@ -70,7 +70,7 @@ mod tests {
     use crate::style::{
         Arrows, Color, Expr, FillSymbol, GradientShape, GradientSpec, LabelFont, LabelHalo,
         LabelObstacle, LabelSymbol, LineCap, LineJoin, MarkerPlacement, MarkerShape, MarkerSymbol,
-        Placement, Rule, StopSpec, StrokeSymbol, Symbol, SymbolLayer,
+        Placement, Rule, StopSpec, StrokeSymbol, SvgMarkerSymbol, Symbol, SymbolLayer,
     };
     use crate::terrain::{TerrainNode, TerrainPipeline};
 
@@ -207,6 +207,13 @@ mod tests {
                                     align: true,
                                     offset: 3.0,
                                 },
+                            }),
+                            SymbolLayer::SvgMarker(SvgMarkerSymbol {
+                                rotation: sql("bearing"),
+                                placement: MarkerPlacement::Vertices,
+                                fill: Some(Color::WHITE.into()),
+                                stroke: Some(sql("'#000000'")),
+                                ..SvgMarkerSymbol::new("pin.svg", 14.0.into())
                             }),
                             SymbolLayer::Label(LabelSymbol {
                                 font: LabelFont {

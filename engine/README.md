@@ -174,6 +174,44 @@ carto style set map.bcarto <layer> --json - <<'EOF'
 EOF
 ```
 
+### Assets and SVG markers
+
+A package keeps files styles use in `assets/`: SVG markers now, pattern images later.
+Styles name an asset by its file name only (`"asset": "pin.svg"`), never by a path, so a
+package moves as a whole. `carto asset add` copies a file in under its name, or `pin-2.svg`
+when one has that name, and prints the name to use; `carto asset list` lists them. The app
+imports one with File › Import Symbol…; a document keeps its assets in the engine and
+writes them into the package when it saves.
+
+An `svg_marker` symbol layer draws an asset as a marker, where its `placement` puts it, as
+a `marker` does:
+
+| Property | Default | Meaning |
+|----------|---------|---------|
+| `asset` | required | The asset's name, a plain file name |
+| `size` | required | The longer side of the SVG's canvas (its `viewBox`) in points; constant or SQL |
+| `rotation` | `0` | Degrees clockwise about the canvas's centre; constant or SQL |
+| `placement` | `{"type": "point"}` | As for `marker` |
+| `fill`, `stroke` | none | Recolour every filled path, or every outline, keeping each path's opacity; none keeps the file's colours; constant or SQL |
+
+The SVG is read with `usvg`, which resolves its transforms, `<use>`s and CSS and turns
+`<text>` into glyph outlines (with the system's fonts). A marker has no gradients, patterns
+or images: they are drawn in their average colour (an image as a rectangle), filters,
+clip paths and masks are left out, and a render warning says which. Each marker is a group
+of the SVG's paths, each carrying the feature, so an SVG export writes them as paths
+(named `<layer>.<fid>` in the Illustrator profile) and labels keep off them as off any
+marker. A file is parsed once per name and content in the process. An asset the package
+lacks, or that is no SVG, draws nothing and gives one warning for the layer:
+`layer “places”: asset “pin.svg” is not in the package`. Cost: a marker is as many items
+as its SVG has paths, so hundreds of multi-path markers are thousands of items; the canvas
+records them once into its picture cache, but keep symbols simple.
+
+```sh
+carto asset add map.bcarto pin.svg
+carto style set map.bcarto <layer> --json '{"rules": [{"name": "p", "symbol": {"layers": [
+  {"type": "svg_marker", "asset": "pin.svg", "size": 14, "fill": "#e53935"}]}}]}'
+```
+
 If DuckDB rejects the SQL, whether while preparing it (a syntax error, an unknown
 column) or while running it (a failed cast), the render still completes: the layer is
 drawn with default values (a failing filter draws nothing) and the problem is

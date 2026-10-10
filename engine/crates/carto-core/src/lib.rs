@@ -5,6 +5,7 @@
 //! no dependency on DuckDB, GDAL or Skia and does no I/O beyond reading and
 //! writing the `.bcarto` package on disk.
 
+pub mod assets;
 pub mod command;
 pub mod display_list;
 pub mod geo;
@@ -16,6 +17,7 @@ pub mod schema;
 pub mod style;
 pub mod terrain;
 
+pub use assets::{Asset, AssetError, Assets};
 pub use geo::{Bbox, Crs};
 pub use project::{
     LabelOverride, Layer, LayerId, LayerKind, Project, RasterSource, SCHEMA_VERSION, VectorSource,
@@ -25,6 +27,6 @@ pub use raster_style::{BandStyle, Levels, RampSpec, RasterStyle, Resampling};
 pub use style::{
     Arrows, Color, Expr, FillSymbol, GradientShape, GradientSpec, LabelFont, LabelHalo,
     LabelObstacle, LabelSymbol, LineCap, LineJoin, MarkerPlacement, MarkerShape, MarkerSymbol,
-    Placement, Rule, SimpleStyle, StopSpec, StrokeSymbol, StyleError, Symbol, SymbolLayer,
-    VectorStyle,
+    Placement, Rule, SimpleStyle, StopSpec, StrokeSymbol, StyleError, SvgMarkerSymbol, Symbol,
+    SymbolLayer, VectorStyle,
 };

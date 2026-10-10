@@ -13,6 +13,7 @@ pub mod raster;
 pub mod raster_layer;
 pub mod scene;
 pub mod svg;
+pub mod svg_symbol;
 mod text;
 
 pub use cache::{Frame, FrameKind, SceneCache, SceneObserver};
@@ -26,6 +27,7 @@ pub use scene::{
     map_scale_denominator, query_rect,
 };
 pub use svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit, write_svg};
+pub use svg_symbol::{SvgSymbol, SvgSymbolError};
 pub use text::text_quads;
 
 #[derive(Debug, thiserror::Error)]

@@ -34,7 +34,10 @@ use carto_core::{
     VectorSource, VectorStyle,
 };
 use carto_data::Database;
-use carto_render::{SvgOptions, Viewport, build_scene, render_rgba, text_quads, write_svg};
+use carto_render::{
+    RenderError, SceneOptions, SvgOptions, Viewport, build_scene_with, render_rgba, text_quads,
+    write_svg,
+};
 use carto_testkit::golden::{self, THRESHOLD};
 
 const WIDTH: u32 = 320;
@@ -169,6 +172,68 @@ const SHAPES: &str = r#"{"type":"FeatureCollection","features":[
   {"type":"Feature","properties":{"shape":"turned","BEARING":90},"geometry":{"type":"Point","coordinates":[14,13]}},
   {"type":"Feature","properties":{"shape":"turned","BEARING":200},"geometry":{"type":"Point","coordinates":[19,13]}}
 ]}"#;
+
+/// The SVG markers scene's pin (#207): a body in two colours with a dark
+/// outline, 10 × 16, its tip at the bottom.
+const PIN_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 16">
+  <path d="M5 0.5a4.5 4.5 0 0 1 4.5 4.5c0 3.6-4.5 10.5-4.5 10.5S0.5 8.6 0.5 5A4.5 4.5 0 0 1 5 0.5z"
+    fill="#1e88e5" stroke="#0d47a1" stroke-width="1"/>
+  <circle cx="5" cy="5" r="2" fill="#ffffff"/>
+</svg>"##;
+
+/// An arrow pointing right, 12 × 8, for SVG markers along lines.
+const ARROW_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8">
+  <path d="M0 2h7V0l5 4-5 4V6H0z" fill="#6a1b9a"/>
+</svg>"##;
+
+/// The assets every golden scene is built with.
+fn assets() -> carto_core::Assets {
+    let mut assets = carto_core::Assets::new();
+    assets.add("pin.svg", PIN_SVG.as_bytes().to_vec()).unwrap();
+    assets
+        .add("arrow.svg", ARROW_SVG.as_bytes().to_vec())
+        .unwrap();
+    assets
+}
+
+/// `carto_render::build_scene` with the golden [`assets`].
+fn build_scene(
+    db: &Database,
+    project: &Project,
+    vp: &Viewport,
+) -> Result<DisplayList, RenderError> {
+    let options = SceneOptions {
+        assets: assets(),
+        ..SceneOptions::default()
+    };
+    build_scene_with(db, project, vp, options)
+}
+
+/// The SVG markers scene's styles (#207): the pin in its own colours at
+/// the points, recoloured red and turned by `BEARING` at the shapes'
+/// points, at the parcel's pole over its fill, and arrows aligned along
+/// the railway.
+fn svg_markers_styles() -> [VectorStyle; 4] {
+    let style = |layers: serde_json::Value| {
+        let json = serde_json::json!({"rules": [{"name": "r", "symbol": {"layers": layers}}]});
+        VectorStyle::from_json(&json.to_string()).unwrap()
+    };
+    [
+        style(serde_json::json!([{"type": "svg_marker", "asset": "pin.svg", "size": 16}])),
+        style(
+            serde_json::json!([{"type": "svg_marker", "asset": "pin.svg", "size": 12,
+            "fill": "#e53935", "stroke": "#000000", "rotation": {"sql": "BEARING"}}]),
+        ),
+        style(serde_json::json!([
+            {"type": "fill", "color": "#c8e6c9"},
+            {"type": "stroke", "color": "#2e7d32", "width": 1},
+            {"type": "svg_marker", "asset": "pin.svg", "size": 20}])),
+        style(serde_json::json!([
+            {"type": "stroke", "color": "#9e9e9e", "width": 1},
+            {"type": "svg_marker", "asset": "arrow.svg", "size": 9,
+             "placement": {"type": "interval", "spacing": 24, "offset": 12, "align": true}}])),
+    ]
+}
 
 /// A railway along the bottom of the markers scene.
 const RAIL: &str = r#"{"type":"FeatureCollection","features":[
@@ -308,7 +373,7 @@ fn label_style(base: VectorStyle, placement: &str) -> VectorStyle {
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 21] = [
+const SCENES: [&str; 22] = [
     "polygons-3857",
     "lines-3857",
     "strokes-3857",
@@ -318,6 +383,7 @@ const SCENES: [&str; 21] = [
     "gradients-8857",
     "rules-3857",
     "markers-3857",
+    "svg-markers-3857",
     "labels-8857",
     "labels-8857-obstacles",
     "labels-8857-follow-shape",
@@ -461,6 +527,19 @@ fn scene(name: &str) -> Project {
                 vec![
                     layer("parcel", parcel),
                     layer("rail", rail),
+                    layer("shapes", shapes),
+                ],
+            )
+        }
+        // SVG markers from the package's assets (#207).
+        "svg-markers-3857" => {
+            let [points, shapes, parcel, rail] = svg_markers_styles();
+            (
+                Crs::WEB_MERCATOR,
+                vec![
+                    layer("parcel", parcel),
+                    layer("rail", rail),
+                    layer("points", points),
                     layer("shapes", shapes),
                 ],
             )
@@ -981,6 +1060,153 @@ fn markers_3857() {
     assert_eq!(shapes.len(), 12);
     assert_eq!(shapes.iter().filter(|p| curved(p)).count(), 1);
     assert_scene(name);
+}
+
+/// SVG markers (#207): the pin at every point as a group of its paths, each
+/// carrying its feature; recoloured where the style says, with the file's
+/// colours elsewhere; one at the parcel's pole; arrows along the railway.
+/// A style naming an asset the package lacks draws nothing and warns once.
+#[test]
+fn svg_markers_3857() {
+    use carto_core::display_list::PathItem;
+    let name = "svg-markers-3857";
+    let Some(db) = database(name) else {
+        return;
+    };
+    let project = scene(name);
+    let vp = viewport(&db, &project);
+    let dl = display_list(&db, &project, &vp);
+    let layer_group = |i: usize| match &dl.root.items[i] {
+        Item::Group(g) => g,
+        other => panic!("not a layer group: {other:?}"),
+    };
+    // Each marker is a group of the pin's two paths, each with its feature.
+    let markers = |g: &Group| -> Vec<Vec<PathItem>> {
+        g.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Group(m) => Some(
+                    m.items
+                        .iter()
+                        .map(|i| match i {
+                            Item::Path(p) => p.clone(),
+                            other => panic!("not a path: {other:?}"),
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .collect()
+    };
+    let points = markers(layer_group(2));
+    assert_eq!(points.len(), 3);
+    for pin in &points {
+        assert_eq!(pin.len(), 2);
+        assert_eq!(pin[0].feature, pin[1].feature);
+        assert!(pin[0].feature.is_some());
+        assert_eq!(
+            pin[0].fill.as_ref().unwrap().color,
+            Color::rgb(0x1e, 0x88, 0xe5)
+        );
+        assert_eq!(pin[1].fill.as_ref().unwrap().color, Color::WHITE);
+    }
+    let shapes = markers(layer_group(3));
+    assert_eq!(shapes.len(), 12);
+    assert!(
+        shapes
+            .iter()
+            .flatten()
+            .all(|p| p.fill.as_ref().unwrap().color == Color::rgb(0xe5, 0x39, 0x35))
+    );
+    assert_eq!(
+        shapes[0][0].stroke.as_ref().unwrap().paint.color,
+        Color::BLACK
+    );
+    // The parcel: its fill and outline, then one pin at its pole.
+    let parcel = layer_group(0);
+    assert_eq!(markers(parcel).len(), 1);
+    assert!(markers(layer_group(1)).len() > 5, "arrows along the rail");
+    assert_scene(name);
+
+    // Labels keep off the pins: the points and the shapes labelled, no
+    // glyph meets a pin's box.
+    let mut labelled = project.clone();
+    for i in [2, 3] {
+        if let LayerKind::Vector { style, .. } = &mut labelled.layers[i].kind {
+            style.rules[0].symbol.layers.push(
+                serde_json::from_str(r#"{"type": "label", "text": "'Label'", "size": 9}"#).unwrap(),
+            );
+        }
+    }
+    let dl = display_list(&db, &labelled, &vp);
+    let mut pins = Vec::new();
+    let mut texts = Vec::new();
+    fn walk(g: &Group, pins: &mut Vec<[f32; 4]>, texts: &mut Vec<TextItem>) {
+        for item in &g.items {
+            match item {
+                Item::Group(g) => walk(g, pins, texts),
+                Item::Path(p) => pins.extend(p.path.bounds()),
+                Item::Text(t) => texts.push(t.clone()),
+                _ => {}
+            }
+        }
+    }
+    for i in [2, 3] {
+        if let Item::Group(g) = &dl.root.items[i] {
+            walk(g, &mut pins, &mut texts);
+        }
+    }
+    if let Some(Item::Group(labels)) = dl.root.items.last() {
+        walk(labels, &mut Vec::new(), &mut texts);
+    }
+    assert!(
+        texts.len() >= 8,
+        "most places are labelled: {}",
+        texts.len()
+    );
+    for t in &texts {
+        for quad in text_quads(t) {
+            let xs = quad.map(|p| p[0]);
+            let ys = quad.map(|p| p[1]);
+            let (x0, x1) = (
+                xs.iter().copied().fold(f32::MAX, f32::min),
+                xs.iter().copied().fold(f32::MIN, f32::max),
+            );
+            let (y0, y1) = (
+                ys.iter().copied().fold(f32::MAX, f32::min),
+                ys.iter().copied().fold(f32::MIN, f32::max),
+            );
+            for b in &pins {
+                let meets = x0 < b[2] && x1 > b[0] && y0 < b[3] && y1 > b[1];
+                assert!(
+                    !meets,
+                    "“{}” at {:?} meets a pin at {b:?}",
+                    t.text, t.origin
+                );
+            }
+        }
+    }
+
+    // A missing asset: nothing drawn, one warning for the layer.
+    let mut missing = project.clone();
+    if let LayerKind::Vector { style, .. } = &mut missing.layers[2].kind {
+        let rule = style.rules[0].clone();
+        style.rules.push(rule);
+        for rule in &mut style.rules {
+            if let SymbolLayer::SvgMarker(m) = &mut rule.symbol.layers[0] {
+                m.asset = "nope.svg".into();
+            }
+        }
+    }
+    let dl = build_scene(&db, &missing, &vp).unwrap();
+    assert_eq!(
+        dl.warnings,
+        ["layer “points”: asset “nope.svg” is not in the package"]
+    );
+    let Item::Group(points) = &dl.root.items[2] else {
+        panic!("the points layer");
+    };
+    assert!(points.items.is_empty());
 }
 
 /// Rule filters, scale ranges and symbol levels (#9): each zoom draws the
@@ -1567,7 +1793,7 @@ fn widen_strokes(project: &mut Project, by: f64) {
                 match symbol_layer {
                     SymbolLayer::Stroke(stroke) => widen(stroke),
                     SymbolLayer::Marker(marker) => marker.stroke.iter_mut().for_each(widen),
-                    SymbolLayer::Fill(_) | SymbolLayer::Label(_) => {}
+                    SymbolLayer::Fill(_) | SymbolLayer::SvgMarker(_) | SymbolLayer::Label(_) => {}
                 }
             }
         }

@@ -169,6 +169,20 @@
           ]
         },
         {
+          "description": "An SVG file from the package's assets, drawn as a marker.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "svg_marker"
+            }
+          },
+          "$ref": "#/$defs/SvgMarkerSymbol",
+          "required": [
+            "type"
+          ]
+        },
+        {
           "description": "Text for each feature, placed by the label engine in one pass over\nall layers after their symbols are drawn, wherever this layer sits\nin the stack.",
           "type": "object",
           "properties": {
@@ -568,6 +582,54 @@
         "shape",
         "size",
         "fill"
+      ]
+    },
+    "SvgMarkerSymbol": {
+      "description": "An SVG file from the package's `assets/`, drawn as a marker wherever its\n[`placement`](Self::placement) puts it, like a [`MarkerSymbol`]:\n`{\"type\": \"svg_marker\", \"asset\": \"pin.svg\", \"size\": 14}`. The file's\npaths keep their colours unless [`fill`](Self::fill) or\n[`stroke`](Self::stroke) recolour them.",
+      "type": "object",
+      "properties": {
+        "asset": {
+          "description": "The asset's name in the package, a plain file name such as\n`pin.svg` (`carto asset add`).",
+          "type": "string"
+        },
+        "size": {
+          "description": "The longer side of the SVG's canvas in points; the other keeps the\nfile's aspect ratio.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "rotation": {
+          "description": "Rotation in degrees clockwise about the centre of the SVG's canvas,\na constant or SQL. With an aligned interval placement it adds to the\nline's direction.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "placement": {
+          "description": "Where on the feature markers go.",
+          "$ref": "#/$defs/MarkerPlacement"
+        },
+        "fill": {
+          "description": "Recolour every filled path of the SVG with this colour (each keeps\nits own opacity); `None` keeps the file's colours.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr_of_Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Recolour every stroked path's outline, likewise.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr_of_Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "asset",
+        "size"
       ]
     },
     "Expr_of_string": {

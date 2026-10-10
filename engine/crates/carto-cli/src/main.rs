@@ -130,6 +130,12 @@ enum Command {
         #[command(subcommand)]
         action: LabelAction,
     },
+    /// Add a file to a package's assets (`assets/`), such as an SVG for an
+    /// SVG marker, or list them.
+    Asset {
+        #[command(subcommand)]
+        action: AssetAction,
+    },
     /// Change a layer (`carto layer <package> <layer> --opacity 0.5 …`), or
     /// move, group or ungroup layers, and save the package.
     Layer(LayerArgs),
@@ -391,6 +397,17 @@ struct CrsShow {
     package: Option<PathBuf>,
     /// New CRS, e.g. EPSG:8857 (Equal Earth), ESRI:54030 (Robinson) or a PROJ string.
     crs: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum AssetAction {
+    /// Copy a file into the package's assets under its file name, made
+    /// unique (`pin-2.svg`) when one has that name, and print the name
+    /// styles refer to it by: `{"type": "svg_marker", "asset": "pin.svg",
+    /// "size": 14}`.
+    Add { package: PathBuf, file: PathBuf },
+    /// List the package's assets: name, kind and size in bytes.
+    List { package: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -1544,6 +1561,21 @@ fn main() -> Result<()> {
             ..
         }) => layer_action(action)?,
         Command::Layer(LayerArgs { action: None, edit }) => edit_layer(edit)?,
+        Command::Asset {
+            action: AssetAction::Add { package, file },
+        } => {
+            let mut s = Session::open_package(&package).context("opening package")?;
+            let name = s.import_asset(&file).context("adding the asset")?;
+            println!("{name}");
+        }
+        Command::Asset {
+            action: AssetAction::List { package },
+        } => {
+            let s = Session::open_package(&package).context("opening package")?;
+            for a in s.list_assets() {
+                println!("{}\t{}\t{} bytes", a.name, a.kind, a.bytes);
+            }
+        }
         Command::Export {
             package,
             out,
@@ -1653,6 +1685,29 @@ mod tests {
             panic!("not style set --json");
         };
         assert_eq!(json.to_str(), Some(r#"{"bands":{"type":"rgb"}}"#));
+    }
+
+    #[test]
+    fn asset_commands_parse() {
+        let cli = Cli::try_parse_from(["carto", "asset", "add", "m.bcarto", "pin.svg"]).unwrap();
+        let Command::Asset {
+            action: AssetAction::Add { package, file },
+        } = cli.command
+        else {
+            panic!("asset add");
+        };
+        assert_eq!(
+            (package.to_str(), file.to_str()),
+            (Some("m.bcarto"), Some("pin.svg"))
+        );
+        let cli = Cli::try_parse_from(["carto", "asset", "list", "m.bcarto"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Asset {
+                action: AssetAction::List { .. }
+            }
+        ));
+        assert!(Cli::try_parse_from(["carto", "asset", "add", "m.bcarto"]).is_err());
     }
 
     #[test]

@@ -479,6 +479,22 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   orthographic, Robinson, Equal Earth or plate carrée from centre, standard parallels and
   false easting/northing, prefilled from the data, or takes any code, PROJ string or WKT;
   Map › Projection › Custom… opens it. Apply is one undo step.
+- SVG markers and package assets (#207): `Session::import_asset` copies a file into the
+  package's `assets/` under a unique name (`pin-2.svg`), kept in memory until the first save
+  for a session without a package and read back by `open_package`; `list_assets`,
+  `asset_data`, `set_assets`; `carto asset add|list`; FFI `Engine.importAsset`, `listAssets`,
+  `assetData`, `setAssets`. A `svg_marker` symbol layer (`{"type": "svg_marker", "asset":
+  "pin.svg", "size": 14, "fill": "#e53935"}`, with `rotation`, `placement` and an optional
+  `stroke` recolour, each a constant or SQL) draws an asset parsed by `usvg`
+  (`carto-render::svg_symbol`: transforms resolved, `<text>` as glyph outlines, gradients,
+  patterns and images in their average colour with a warning) as a group of paths per
+  marker carrying its feature, so SVG exports keep them as vectors named `<layer>.<fid>` and
+  labels keep off them. Parsed symbols are cached per name and content. A missing asset
+  draws nothing and warns once per layer (`layer “places”: asset “pin.svg” is not in the
+  package`). carto-ffi's `SymbolLayerSpec.svgMarker`; the app's File › Import Symbol…, and
+  its documents read and write `assets/` through the engine. `SceneOptions` carries the
+  assets (it is no longer `Copy`). Golden scene `svg-markers-3857`. `NOTICE` lists `usvg`
+  (Apache-2.0 OR MIT).
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the
