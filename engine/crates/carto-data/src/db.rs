@@ -55,13 +55,12 @@ fn config() -> Result<duckdb::Config, DataError> {
 /// Databases opened so far in this process, for [`Database::id`].
 static DATABASES_OPENED: AtomicU64 = AtomicU64::new(0);
 
-/// The feature id column of a [generalized copy](Database::generalized_source):
-/// the `rowid` of the table it copies. Its name, and [`GEN_GEOM`]'s, start
-/// with `__carto_` so that a style expression's bare `geom` (or any other
-/// column of the layer's) still names the layer's own column.
-pub const GEN_FID: &str = "__carto_fid";
-
 /// The geometry column of a [generalized copy](Database::generalized_source).
+/// Its name starts with `__carto_` so that a style expression's bare `geom`
+/// (or any other column of the layer's) still names the layer's own column.
+/// The copy's only other column is `rowid`, the `rowid` of the table it
+/// copies, which hides the copy's own: the query joins the two `USING
+/// (rowid)`, so a bare `rowid` in style SQL is one column, the feature id.
 pub const GEN_GEOM: &str = "__carto_geom";
 
 /// What this process knows of the generalized copies of its databases'
@@ -74,6 +73,10 @@ struct GeneralizedState {
     /// Whether a table holds points (and is not generalized), by database
     /// id and table.
     points: HashMap<(u64, String), bool>,
+    /// Counts [`forget`](Self::forget)s, so that what a render learnt of a
+    /// table outside the lock is not remembered when the table was
+    /// imported again meanwhile.
+    epoch: u64,
 }
 
 impl GeneralizedState {
@@ -82,6 +85,7 @@ impl GeneralizedState {
         self.tables
             .retain(|(db, name)| *db != id || !generalization::is_derived_from(name, table));
         self.points.remove(&(id, table.to_string()));
+        self.epoch += 1;
     }
 }
 
@@ -273,7 +277,11 @@ impl Database {
     /// The engine's feature id is the `rowid` either way.
     ///
     /// The table's [generalized copies](Self::generalized_source) are
-    /// dropped first, so a re-import never draws the old geometry.
+    /// dropped once it is replaced, so a re-import never draws the old
+    /// geometry. The file is read without the lock copies are made under,
+    /// so renders, of this project or another, go on meanwhile; a copy a
+    /// render makes of the old table while the file is read is dropped
+    /// with the others.
     pub fn import_vector(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
         let t = quote_ident(table);
         let p = quote_literal(&path.to_string_lossy());
@@ -283,15 +291,17 @@ impl Database {
             e.eq_ignore_ascii_case("parquet") || e.eq_ignore_ascii_case("geoparquet")
         });
         let reader = if parquet { "read_parquet" } else { "ST_Read" };
+        self.execute_batch(&format!(
+            "CREATE OR REPLACE TABLE {t} AS SELECT * FROM {reader}({p});"
+        ))?;
         {
-            // Held until the table is replaced, so that no render thread
-            // makes a copy of the old table meanwhile.
+            // After the table is replaced, under the lock copies are made
+            // under: a copy of the old table goes, even one a render thread
+            // was making while the file was read, and the next render makes
+            // it again from the new table.
             let mut known = generalized_state();
             known.forget(self.id, table);
             self.drop_generalized(table)?;
-            self.execute_batch(&format!(
-                "CREATE OR REPLACE TABLE {t} AS SELECT * FROM {reader}({p});"
-            ))?;
         }
         if !parquet {
             self.drop_row_number_fid(table)?;
@@ -381,13 +391,20 @@ impl Database {
             return Ok(None);
         };
         let key = (self.id, table.to_string());
-        let known = generalized_state().points.get(&key).copied();
+        let (known, epoch) = {
+            let state = generalized_state();
+            (state.points.get(&key).copied(), state.epoch)
+        };
         let points = match known {
             Some(points) => points,
             None => {
+                // Read without the lock, as it reads the table.
                 let kind = self.geometry_type(table, geometry_column)?;
                 let points = matches!(kind.as_deref(), Some("POINT" | "MULTIPOINT"));
-                generalized_state().points.insert(key, points);
+                let mut state = generalized_state();
+                if state.epoch == epoch {
+                    state.points.insert(key, points);
+                }
                 points
             }
         };
@@ -400,8 +417,8 @@ impl Database {
 
     /// The name of `table`'s copy generalized at `bucket`,
     /// `<table>__gen<bucket>` ([`derived_table_name`](generalization::derived_table_name)),
-    /// made if it does not exist yet: the table's `rowid` as [`GEN_FID`]
-    /// and its geometry simplified to `tolerance` (in the units of the
+    /// made if it does not exist yet: the table's `rowid` as a column
+    /// `rowid` and its geometry simplified to `tolerance` (in the units of the
     /// geometry column's CRS, [`bucket_tolerance`](generalization::bucket_tolerance))
     /// by `ST_SimplifyPreserveTopology`, which never collapses a feature to
     /// nothing, as [`GEN_GEOM`], with an R-tree index on it. Only those two
@@ -438,7 +455,7 @@ impl Database {
             let idx = quote_ident(&format!("{name}_rtree"));
             let create = format!(
                 "BEGIN TRANSACTION;\n\
-                 CREATE TABLE {n} AS SELECT rowid AS {GEN_FID}, \
+                 CREATE TABLE {n} AS SELECT rowid AS rowid, \
                  ST_SimplifyPreserveTopology({g}, CAST({tolerance:e} AS DOUBLE)) AS {GEN_GEOM} \
                  FROM {t};\n\
                  CREATE INDEX {idx} ON {n} USING RTREE ({GEN_GEOM});\n\
@@ -4314,7 +4331,7 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(
-            ids("SELECT __carto_fid FROM rings__gen10 ORDER BY 1"),
+            ids("SELECT rowid FROM rings__gen10 ORDER BY 1"),
             ids("SELECT rowid FROM rings ORDER BY 1")
         );
         let pairs = |sql: &str| -> Vec<(i64, String, String)> {
@@ -4326,7 +4343,7 @@ mod tests {
         };
         let rows = pairs(
             "SELECT r.rowid, ST_AsGeoJSON(r.geom), ST_AsGeoJSON(g.__carto_geom) \
-             FROM rings r JOIN rings__gen10 g ON g.__carto_fid = r.rowid ORDER BY r.rowid",
+             FROM rings r JOIN rings__gen10 g USING (rowid) ORDER BY r.rowid",
         );
         assert_eq!(rows.len(), 3);
         for (id, original, simplified) in rows {
@@ -4440,12 +4457,26 @@ mod tests {
     }
 
     /// With a generalized copy the query reads the copy's geometry, through
-    /// its own R-tree index, while feature ids, filters and expressions,
-    /// a bare `geom` included, are the table's.
+    /// its own R-tree index and the table's, while feature ids, filters and
+    /// expressions, a bare `geom` or `rowid` included, are the table's.
     #[test]
     fn generalized_queries_read_the_copy_through_its_rtree_index() {
         let Some((db, _tmp)) = rings() else {
             return;
+        };
+        let explain = |query: &CompiledQuery| -> String {
+            let mut stmt = db
+                .conn()
+                .prepare(&format!("EXPLAIN {}", query.sql))
+                .unwrap();
+            let plan: Vec<String> = stmt
+                .query_map(duckdb::params_from_iter(&query.params), |r| {
+                    r.get::<_, String>(1)
+                })
+                .unwrap()
+                .collect::<duckdb::Result<_>>()
+                .unwrap();
+            plan.join("\n")
         };
         let generalized = db
             .generalized_for_scale("rings", "geom", "EPSG:4326", 1.5e7)
@@ -4461,10 +4492,12 @@ mod tests {
             generalized: Some(&generalized),
             ..raw
         };
+        // A bare `rowid`, in a property and the filter, is the feature id
+        // (the copy has one too, which a careless join made ambiguous).
         let rule = fill_rule(
             sql("CASE WHEN ST_NPoints(geom) > 100 THEN '#ff0000' ELSE '#0000ff' END"),
-            sql("pop / 1000"),
-            Some("ST_GeometryType(geom) = 'POLYGON' AND name <> 'south'"),
+            sql("pop / 1000 + rowid"),
+            Some("ST_GeometryType(geom) = 'POLYGON' AND name <> 'south' AND rowid + pop <> 10001"),
         );
         for target in ["EPSG:4326", "EPSG:8857"] {
             for window in [None, Some(Bbox::new(-20.0, 20.0, 20.0, 60.0))] {
@@ -4483,9 +4516,9 @@ mod tests {
                 let (query, rows) = read(&simplified);
                 assert!(!raw_query.sql.contains(GEN_ALIAS));
                 assert!(
-                    query
-                        .sql
-                        .contains("FROM \"rings\" JOIN \"rings__gen10\" AS __carto_gen ON"),
+                    query.sql.contains(
+                        "FROM \"rings\" JOIN \"rings__gen10\" AS __carto_gen USING (rowid)"
+                    ),
                     "{}",
                     query.sql
                 );
@@ -4494,32 +4527,84 @@ mod tests {
                 let expected: &[i64] = if window.is_some() { &[0] } else { &[0, 2] };
                 assert_eq!(ids(&raw_rows), expected, "{target} {window:?}");
                 assert_eq!(ids(&rows), expected, "{target} {window:?}");
-                // The same values: expressions see the table's geometry.
+                // The same values: expressions see the table's geometry and
+                // its rowid.
                 for (a, b) in raw_rows.iter().zip(&rows) {
                     assert_eq!(a.values, b.values, "{target} {window:?}");
                 }
+                let widths = |rows: &[StyledRow]| -> Vec<f64> {
+                    rows.iter()
+                        .map(|r| match r.values[1] {
+                            Some(SlotValue::Number(n)) => n,
+                            ref other => panic!("{other:?}"),
+                        })
+                        .collect()
+                };
+                let expected_widths: &[f64] = if window.is_some() {
+                    &[10.0]
+                } else {
+                    &[10.0, 2.004]
+                };
+                assert_eq!(widths(&rows), expected_widths, "{target} {window:?}");
                 // Fewer coordinates for the ring.
                 let size = |rows: &[StyledRow]| rows[0].geojson.len();
                 assert!(size(&rows) * 4 < size(&raw_rows), "{target} {window:?}");
                 if window.is_some() {
-                    let mut stmt = db
-                        .conn()
-                        .prepare(&format!("EXPLAIN {}", query.sql))
-                        .unwrap();
-                    let plan: Vec<String> = stmt
-                        .query_map(duckdb::params_from_iter(&query.params), |r| {
-                            r.get::<_, String>(1)
-                        })
-                        .unwrap()
-                        .collect::<duckdb::Result<_>>()
-                        .unwrap();
-                    let plan = plan.join("\n");
+                    // The copy through its R-tree index. (The table is read
+                    // whole: the filter's test of `geom` is pushed into its
+                    // scan beside the window, as it is without a copy.)
+                    let plan = explain(&query);
                     assert!(
-                        plan.contains("RTREE_INDEX_SCAN") && plan.contains("rings__gen10"),
+                        plan.contains("RTREE_INDEX_SCAN") && plan.contains("Table: rings__gen10"),
                         "{target}: {plan}"
                     );
                 }
             }
+        }
+        // With a filter on other columns both tables are read through their
+        // R-tree index (the copy and, as there are two, the table), neither
+        // whole: DuckDB joins two small sets of rows.
+        let windowed_rule = fill_rule(sql("'#ff0000'"), sql("1"), Some("pop > 5 AND name <> 'x'"));
+        for target in ["EPSG:4326", "EPSG:8857"] {
+            let params = RenderParams {
+                target_crs: target,
+                scale_denominator: 1.5e7,
+                view_bbox: Bbox::new(-180.0, -90.0, 180.0, 90.0),
+                window: Some(Bbox::new(-20.0, 20.0, 20.0, 60.0)),
+            };
+            let query = compile(&windowed_rule, &simplified, &params);
+            let plan = explain(&query);
+            assert!(
+                plan.matches("RTREE_INDEX_SCAN").count() == 2
+                    && plan.contains("Table: rings__gen10")
+                    && !plan.contains("SEQ_SCAN"),
+                "{target}: {plan}"
+            );
+            let ids: Vec<i64> = db
+                .query_styled(&query)
+                .unwrap()
+                .iter()
+                .map(|r| r.feature_id)
+                .collect();
+            assert_eq!(ids, [0], "{target}");
+        }
+        // A filter on the feature id alone, as the window draws it. (Without
+        // a window, DuckDB 1.5's R-tree optimizer fails `rowid % 5 = 0`
+        // with an internal error, with or without a copy; with one, it
+        // fails `rowid <> 1`.)
+        let by_id = fill_rule(sql("'#ff0000'"), sql("1"), Some("rowid % 5 = 0"));
+        let windowed = RenderParams {
+            target_crs: "EPSG:8857",
+            scale_denominator: 1.5e7,
+            view_bbox: Bbox::new(-180.0, -90.0, 180.0, 90.0),
+            window: Some(Bbox::new(-180.0, -90.0, 180.0, 90.0)),
+        };
+        for source in [&raw, &simplified] {
+            let rows = db
+                .query_styled(&compile(&by_id, source, &windowed))
+                .unwrap();
+            let ids: Vec<i64> = rows.iter().map(|r| r.feature_id).collect();
+            assert_eq!(ids, [0], "{:?}", source.generalized);
         }
         // Repairs read the copy too.
         let params = RenderParams {
@@ -4530,9 +4615,9 @@ mod tests {
         };
         let repair = compile(&rule, &simplified, &params).repair_sql.unwrap();
         assert!(
-            repair.starts_with("SELECT __carto_gen.__carto_fid, ST_AsGeoJSON(")
+            repair.starts_with("SELECT __carto_gen.rowid, ST_AsGeoJSON(")
                 && repair.contains("FROM \"rings__gen10\" AS __carto_gen")
-                && repair.ends_with("WHERE __carto_gen.__carto_fid IN "),
+                && repair.ends_with("WHERE __carto_gen.rowid IN "),
             "{repair}"
         );
         let sql = format!("{repair}(0, 2)");

@@ -655,18 +655,37 @@ simplified.
 
 Each bucket is a table of its own beside the layer's, `<table>__gen<bucket>`, made by
 the first render that needs it (`Database::generalized_source`): the table's `rowid` as
-`__carto_fid` and `ST_SimplifyPreserveTopology` of its geometry as `__carto_geom`, with
-an R-tree index; nothing else is copied. The style query joins it to the table by
-feature id and reads, windows, clips and projects its geometry, while feature ids,
-filters and every style expression (`geom` included) still see the table, so labels,
-the picture cache and feature ids are as before. Render threads make a copy once, under
-a process-wide lock, and remember which exist. The copies live in `data.duckdb` and are
-saved with the package; they are disposable (dropping one costs one rebuild), and an
-import drops the copies of the table it replaces. A table changed by hand with SQL keeps
-its old copies until they are dropped (`DROP TABLE "<table>__gen<n>"`). `"generalize":
-false` in a layer's style (`carto style set --json`, the style inspector's *Simplify
-when zoomed out*) draws its geometry as stored at every scale. Exports take the same path:
-an SVG of the world carries the simplified coordinates.
+a column `rowid` and `ST_SimplifyPreserveTopology` of its geometry as `__carto_geom`,
+with an R-tree index; nothing else is copied. The style query joins it to the table
+`USING (rowid)` and reads, clips and projects its geometry, while feature ids, filters
+and every style expression (`geom` and `rowid` included) still see the table, so labels,
+the picture cache and feature ids are as before.
+
+The join has a cost, which the query keeps small. Zoomed in to a town, a window is a
+sliver of a large table: joined by feature id alone, DuckDB read the copy through its
+index but the whole table to probe with it, every column the rule reads, which made a
+windowed query on ten million short lines 15 to 30 times slower (about 1 ms raw, 15 to
+30 ms joined). The window is therefore tested against both geometries, each through its
+own table's R-tree index, and DuckDB joins two small sets of rows. On a million short
+lines at 1 : 25 000 (M3 Max, dev profile, under load) `build_scene` then takes about as
+long as from the table as stored (the `build_scene 1M lines 1:25k` bench, which fails at
+1.5 times; joined by id alone it was 2.3 times); at 1 : 200 000 and 1 : 1 000 000, with
+thousands of lines in view, it is 10 to 35 % faster than as stored, and 10 to 20 % slower
+than the join by id alone, which pays for the second test there. A feature that only one of the two geometries meets the
+window with lies within the tolerance of its edge. A filter of the rule that tests
+`geom` is pushed into the table's scan beside the window, and DuckDB then reads the
+table whole, as it does without a copy.
+
+Render threads make a copy once, under a process-wide lock, and remember which exist;
+a render whose copies are known takes the lock only to look them up. The copies live in
+`data.duckdb` and are saved with the package; they are disposable (dropping one costs
+one rebuild), and an import drops the copies of the table it replaces once it has
+replaced it: it reads the file without the lock, so renders of every open document go
+on meanwhile. A table changed by hand with SQL keeps its old copies until they are
+dropped (`DROP TABLE "<table>__gen<n>"`). `"generalize": false` in a layer's style
+(`carto style set --json`, the style inspector's *Simplify when zoomed out*) draws its
+geometry as stored at every scale. Exports take the same path: an SVG of the world
+carries the simplified coordinates.
 
 The Metal backend draws with 4× MSAA, so Ganesh tessellates large paths on the GPU,
 from Skia pictures (`carto_render::picture`): each scene, and each layer the render thread

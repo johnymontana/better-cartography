@@ -14,7 +14,7 @@ pub mod window;
 
 pub use crs_catalog::{CrsEntry, CrsKind};
 pub use db::{
-    ColumnInfo, Database, GEN_FID, GEN_GEOM, ImportSummary, STORAGE_VERSION, TableInfo,
+    ColumnInfo, Database, GEN_GEOM, ImportSummary, STORAGE_VERSION, TableInfo,
     geographic_degrees_per_unit, is_geographic,
 };
 pub use raster::{

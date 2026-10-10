@@ -398,11 +398,15 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   of their table simplified for the scale (`ST_SimplifyPreserveTopology` at 0.3 pt on paper,
   rounded down to a power-of-two bucket of metres, from 2 m), made once per table and bucket
   as `<table>__gen<bucket>` with an R-tree index (`carto_data::generalization`,
-  `Database::generalized_source`) and joined to the table by feature id, so ids, filters,
-  style SQL and labels are unchanged. The 1:10 m countries' world view draws about 85 % fewer
-  coordinates and builds in about 30 ms instead of 170 ms, indistinguishable by the golden
-  threshold. Points, layers in an unknown unit and scales above about 1 : 19 000 read the
-  table as stored; re-importing a table drops its copies. `"generalize": false` in a style
+  `Database::generalized_source`) and joined to the table `USING (rowid)`, so ids, filters,
+  style SQL (a bare `rowid` included) and labels are unchanged. A window is tested against
+  both the copy's geometry and the table's, each through its R-tree index, so that zoomed in
+  to a town a large table is not read whole for the join (`build_scene 1M lines 1:25k` in the
+  scene bench). The 1:10 m countries' world view draws about 85 % fewer coordinates and
+  builds in about 30 ms instead of 170 ms, indistinguishable by the golden threshold. Points,
+  layers in an unknown unit and scales above about 1 : 19 000 read the table as stored;
+  re-importing a table drops its copies once it is replaced, without holding the lock copies
+  are made under while the file is read. `"generalize": false` in a style
   (`StyleRules.generalize`, `carto style set --json`, *Simplify when zoomed out* in the style
   inspector) turns it off for a layer.
 

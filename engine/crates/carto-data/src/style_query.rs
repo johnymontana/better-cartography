@@ -38,7 +38,7 @@
 
 use carto_core::{Bbox, GradientSpec, Rule, StopSpec, SymbolLayer};
 
-use crate::db::{GEN_FID, GEN_GEOM, geographic_info, transform_expr, transform_sql, try_clip_expr};
+use crate::db::{GEN_GEOM, geographic_info, transform_expr, transform_sql, try_clip_expr};
 use crate::{quote_ident, quote_literal};
 
 /// Alias of the one-row subquery that holds the render parameters. Imported
@@ -171,8 +171,8 @@ pub struct TableSource<'a> {
     /// for the render's scale (#11), whose geometry the query reads instead
     /// of the table's, joined by feature id; `None` reads the table's own.
     /// Either way the query's feature ids are the table's `rowid`s and every
-    /// style expression and filter sees the table's columns, `geom`
-    /// included.
+    /// style expression and filter sees the table's columns, `geom` and
+    /// `rowid` included.
     pub generalized: Option<&'a str>,
 }
 
@@ -268,11 +268,15 @@ fn gradient_stops(gradient: Option<&GradientSpec>) -> impl Iterator<Item = (u8, 
 /// read, through the table's R-tree index.
 ///
 /// With a [generalized copy](TableSource::generalized) the table is joined
-/// to it by feature id (`<table> JOIN "<copy>" AS __carto_gen ON …`) and
-/// the copy's geometry is what the window tests (through the copy's own
-/// R-tree index), what is clipped and what is projected; the feature ids,
-/// the filter and every expression still refer to the table. Without one
-/// the SQL is that of a table alone.
+/// to it by feature id (`<table> JOIN "<copy>" AS __carto_gen USING
+/// (rowid)`, so that a bare `rowid` in style SQL is not ambiguous) and the
+/// copy's geometry is what is clipped and projected; the feature ids, the
+/// filter and every expression still refer to the table. A window is
+/// tested against both geometries, each through its own table's R-tree
+/// index: DuckDB then joins two small sets of rows rather than probing the
+/// whole table with the copy's, which costs a scan of every column the
+/// rule reads, however small the window. Without a copy the SQL is that of
+/// a table alone.
 pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> CompiledQuery {
     let mut slots = Vec::new();
     let mut add = |layer: usize, property: Property, sql: Option<&str>| {
@@ -323,18 +327,18 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
     let t = quote_ident(source.table);
     // The table, joined to its generalized copy if it has one, and the
     // geometry the query reads.
+    let table_geom = format!("{t}.{}", quote_ident(source.geometry_column));
     let (from, g) = match source.generalized {
+        // Not a subquery that leaves out the copy's `rowid`: DuckDB then
+        // reads the copy without its R-tree index.
         Some(generalized) => (
             format!(
-                "{t} JOIN {} AS {GEN_ALIAS} ON {GEN_ALIAS}.{GEN_FID} = {t}.rowid",
+                "{t} JOIN {} AS {GEN_ALIAS} USING (rowid)",
                 quote_ident(generalized)
             ),
             format!("{GEN_ALIAS}.{GEN_GEOM}"),
         ),
-        None => (
-            t.clone(),
-            format!("{t}.{}", quote_ident(source.geometry_column)),
-        ),
+        None => (t.clone(), table_geom.clone()),
     };
     // Clipped without the repair, which a second query makes for the
     // features it fails for (#178; `Database::query_styled`).
@@ -360,16 +364,26 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
     // from the R-tree index. It also leaves out `NULL` geometries, and has
     // to: with an `IS NOT NULL` on the column as well, DuckDB scans the
     // whole table.
+    //
+    // With a generalized copy both the copy's geometry and the table's are
+    // tested, each from its own index. A feature only one of them meets
+    // the window with is within the tolerance, under 0.3 pt, of its edge.
     let selection = match params.window {
         Some(w) => {
             let d = double_literal;
-            format!(
-                "ST_Intersects({g}, ST_MakeEnvelope({}, {}, {}, {}))",
+            let window = format!(
+                "ST_MakeEnvelope({}, {}, {}, {})",
                 d(w.min_x),
                 d(w.min_y),
                 d(w.max_x),
                 d(w.max_y)
-            )
+            );
+            match source.generalized {
+                Some(_) => format!(
+                    "ST_Intersects({g}, {window}) AND ST_Intersects({table_geom}, {window})"
+                ),
+                None => format!("ST_Intersects({g}, {window})"),
+            }
         }
         None => format!("{g} IS NOT NULL"),
     };
@@ -404,8 +418,8 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
         let geom = transform_expr(&g, source.crs, params.target_crs);
         match source.generalized {
             Some(generalized) => format!(
-                "SELECT {GEN_ALIAS}.{GEN_FID}, ST_AsGeoJSON({geom}) FROM {} AS {GEN_ALIAS} \
-                 WHERE {GEN_ALIAS}.{GEN_FID} IN ",
+                "SELECT {GEN_ALIAS}.rowid, ST_AsGeoJSON({geom}) FROM {} AS {GEN_ALIAS} \
+                 WHERE {GEN_ALIAS}.rowid IN ",
                 quote_ident(generalized)
             ),
             None => format!("SELECT {t}.rowid, ST_AsGeoJSON({geom}) FROM {t} WHERE {t}.rowid IN "),
@@ -832,6 +846,7 @@ mod tests {
             Symbol {
                 layers: vec![SymbolLayer::Fill(FillSymbol {
                     color: sql("color_ramp('viridis', pop / 1e7)"),
+                    gradient: None,
                 })],
             },
             Some("pop > 5"),
@@ -861,11 +876,12 @@ mod tests {
             q.sql,
             "SELECT \"countries\".rowid, ST_AsGeoJSON(__carto_gen.__carto_geom) AS geom,\n  \
              CAST((color_ramp('viridis', pop / 1e7)\n) AS VARCHAR) AS p0\n\
-             FROM \"countries\" JOIN \"countries__gen6\" AS __carto_gen \
-             ON __carto_gen.__carto_fid = \"countries\".rowid, \
+             FROM \"countries\" JOIN \"countries__gen6\" AS __carto_gen USING (rowid), \
              (SELECT CAST(? AS DOUBLE) AS scale_denominator, \
              ST_MakeEnvelope(?, ?, ?, ?) AS view_bbox) AS __carto_params\n\
              WHERE ST_Intersects(__carto_gen.__carto_geom, \
+             ST_MakeEnvelope(-1e0, -2e0, 1.2e1, 1.25e1)) \
+             AND ST_Intersects(\"countries\".\"geom\", \
              ST_MakeEnvelope(-1e0, -2e0, 1.2e1, 1.25e1)) AND (pop > 5\n)"
         );
         assert_eq!(q.params, raw.params);
