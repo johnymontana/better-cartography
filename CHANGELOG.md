@@ -280,6 +280,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   `list_style_presets`, `apply_style_preset` (one undo step), `color_ramps` and `swatches` in
   `carto-session` and `carto-ffi`; `carto style presets|apply|ramps|swatches`; golden scene
   `presets-8857`.
+- Deleting layers (#151): Delete in the layer list's context menu, Edit › Delete and the
+  Delete key delete the selected layers as one undo step ("Delete N Layers"), refusing locked
+  layers with the engine's message; `remove_layers` in `carto-session` and `carto-ffi` removes
+  several layers in one transaction (all or none), and `carto layer remove` exposes it.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

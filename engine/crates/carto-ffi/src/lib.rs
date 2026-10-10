@@ -431,6 +431,14 @@ impl Engine {
         self.with(|s| s.remove_layer(&id))
     }
 
+    /// Remove layers from anywhere in the tree as one undo step and return
+    /// how many were removed (a layer inside a removed group goes with it
+    /// and is not counted); 0, with no undo step, for an empty list. Nothing
+    /// is removed when any of them is missing or locked.
+    pub fn remove_layers(&self, ids: Vec<String>) -> Result<u32, EngineError> {
+        self.with(|s| s.remove_layers(&ids).map(|n| n as u32))
+    }
+
     pub fn view_extent(&self) -> ViewExtent {
         self.session
             .lock()

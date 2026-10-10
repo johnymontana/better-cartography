@@ -7,10 +7,11 @@ import UniformTypeIdentifiers
 /// The layer tree in the sidebar: groups disclose their children; rows drag
 /// onto other rows to reorder (upper or lower edge: before or after the row)
 /// or into a group (the middle of a group row); the context menu groups,
-/// ungroups, renames inline (also on double-click), locks and sets opacity
-/// and blend mode. Every edit is one engine call, mirrored into the undo
-/// manager, after which the document refreshes `state` and the canvas
-/// redraws from its revision.
+/// ungroups, renames inline (also on double-click), locks, sets opacity
+/// and blend mode and deletes; Edit › Delete and the Delete key delete the
+/// selection while the list has focus. Every edit is one engine call,
+/// mirrored into the undo manager, after which the document refreshes
+/// `state` and the canvas redraws from its revision.
 struct LayerListView: View {
     @Bindable var state: DocumentState
     let document: MapDocument
@@ -29,6 +30,10 @@ struct LayerListView: View {
                 drop: { [document] id, placement in
                     document.dropLayer(id, on: node.id, placement: placement)
                 })
+        }
+        // Edit › Delete and the Delete key, while the list has focus.
+        .onDeleteCommand {
+            document.deleteLayers(state.selectedLayerIDs)
         }
         .contextMenu(forSelectionType: String.self) { ids in
             menu(for: ids)
@@ -104,6 +109,13 @@ struct LayerListView: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
+            }
+            .disabled(anyLocked)
+        }
+        if !targets.isEmpty {
+            Divider()
+            Button(targets.count > 1 ? "Delete \(targets.count) Layers" : "Delete") {
+                document.deleteLayers(ids)
             }
             .disabled(anyLocked)
         }
@@ -352,6 +364,29 @@ private struct LayerDropDelegate: DropDelegate {
 }
 
 extension MapDocument {
+    /// Delete the layers `ids` (a group with what is in it) as one undo
+    /// step, “Delete Layer” or “Delete N Layers”, N counting the layers
+    /// not inside another one being deleted. Nothing is deleted when any of
+    /// them is locked or in a locked group; the engine says which.
+    func deleteLayers(_ ids: Set<String>) {
+        let layers = state.layers
+        let parents = Dictionary(layers.map { ($0.id, $0.parentId) }, uniquingKeysWith: { a, _ in a })
+        let targets = layers.map(\.id).filter(ids.contains)
+        guard !targets.isEmpty else { return }
+        let outermost = targets.filter { id in
+            var parent = parents[id] ?? nil
+            while let current = parent {
+                if ids.contains(current) { return false }
+                parent = parents[current] ?? nil
+            }
+            return true
+        }
+        let actionName = outermost.count == 1 ? "Delete Layer" : "Delete \(outermost.count) Layers"
+        performEngineEdit(actionName) { engine in
+            try engine.removeLayers(ids: targets) > 0
+        }
+    }
+
     /// Move the layer `id` to where it was dropped on the row of `targetID`,
     /// as one undo step. Ignores ids that are not layers of this document and
     /// drops onto the layer itself or into it; the engine refuses locked
