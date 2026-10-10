@@ -72,9 +72,15 @@ jobs:
       # #10's budgets for scenes: building and rasterizing the Natural Earth world view, and
       # a cold canvas frame of a million-point GeoParquet layer (render thread build, then
       # Metal when the runner has a GPU) within PLAN §4.7's two seconds; then each benchmark
-      # once. The dev profile reuses the test build's dependencies.
+      # once. The dev profile reuses the test build's dependencies. The two seconds are for
+      # an M2 MacBook Air: here the frame takes 1.2 to 1.7 s and a slow stretch of the runner
+      # once took it to 2.03 s (#134). So a miss is measured again, and one that persists
+      # only warns up to SCENE_BUDGET_FACTOR × 2 s; 3 s or more fails. Smaller regressions
+      # are the Scene regression gate's to catch, against the base on this same runner.
       - name: Scene budget
         working-directory: engine
+        env:
+          SCENE_BUDGET_FACTOR: "1.5"
         run: cargo bench --workspace --bench scene --profile dev -- --test
       # #10's regression gate: on a pull request that changes the engine, the scene benchmarks
       # of the commit it merges into and of the pull request, interleaved turn by turn on this

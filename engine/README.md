@@ -415,7 +415,12 @@ with DuckDB, which types the geometry column with the file's CRS.
 budgets before criterion runs: `build_scene` and `render_rgba` of the Natural Earth
 1:110 m world view within 100 ms each, and a cold canvas frame of a million-point
 GeoParquet layer (render thread, then Metal when there is a GPU) within PLAN §4.7's two
-seconds, every run cold; CI runs it with `-- --test`. It is also a regression gate. On
+seconds, every run cold; CI runs it with `-- --test`. The frame counts as the best of
+three, and a miss is measured again before it counts. The two seconds are for an M2
+MacBook Air, though, and a hosted runner takes 1.2 to 1.7 s, once 2.03 s in a slow
+stretch (#134), so CI sets `SCENE_BUDGET_FACTOR=1.5`: a frame that misses two seconds
+twice only warns up to 3 s and fails beyond. Without the variable, as `make
+bench-scene*` runs it, two seconds hold. It is also a regression gate. On
 one machine, `make bench-scene-baseline` saves criterion's timings as the baseline `main`
 (`BASELINE=name` for another) and `make bench-scene` compares with it, as the label
 bench does, failing a median more than 20 % slower (`BASELINE_TOLERANCE` in
