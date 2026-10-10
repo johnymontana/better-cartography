@@ -74,15 +74,25 @@ impl PresetGeometry {
         }
     }
 
-    /// The preset geometry for a DuckDB/GDAL geometry type name such as
-    /// `MULTIPOLYGON` or `LINESTRING`: polygons, lines and points by name,
-    /// anything else (unknown, a collection) polygon.
+    /// The preset geometry for a geometry type name, ignoring case: one of
+    /// the library's own names ([`as_str`](Self::as_str): `polygon`, `line`,
+    /// `point`), or a DuckDB/GDAL (OGC) type name such as `MULTIPOLYGON` or
+    /// `LINESTRING Z`, polygons, lines and points by name. Anything else
+    /// (unknown, a collection, none) is polygon.
     pub fn of_type(geometry_type: Option<&str>) -> Self {
-        match geometry_type.map(str::to_ascii_uppercase) {
-            Some(t) if t.contains("POLYGON") => PresetGeometry::Polygon,
-            Some(t) if t.contains("LINESTRING") => PresetGeometry::Line,
-            Some(t) if t.contains("POINT") => PresetGeometry::Point,
-            _ => PresetGeometry::Polygon,
+        let Some(t) = geometry_type.map(|t| t.trim().to_ascii_uppercase()) else {
+            return PresetGeometry::Polygon;
+        };
+        if t == "LINE" {
+            PresetGeometry::Line
+        } else if t.contains("POLYGON") {
+            PresetGeometry::Polygon
+        } else if t.contains("LINESTRING") {
+            PresetGeometry::Line
+        } else if t.contains("POINT") {
+            PresetGeometry::Point
+        } else {
+            PresetGeometry::Polygon
         }
     }
 }
@@ -493,6 +503,46 @@ mod tests {
             );
         }
         assert!(presets().len() >= 8);
+    }
+
+    const KINDS: [PresetGeometry; 3] = [
+        PresetGeometry::Polygon,
+        PresetGeometry::Line,
+        PresetGeometry::Point,
+    ];
+
+    #[test]
+    fn of_type_reads_the_library_names() {
+        for kind in KINDS {
+            assert_eq!(PresetGeometry::of_type(Some(kind.as_str())), kind);
+            let upper = kind.as_str().to_ascii_uppercase();
+            assert_eq!(PresetGeometry::of_type(Some(&upper)), kind);
+            assert_eq!(preset_for("x", Some(kind.as_str())).geometry, kind);
+        }
+        assert_eq!(PresetGeometry::of_type(Some("line")), PresetGeometry::Line);
+    }
+
+    #[test]
+    fn of_type_reads_the_ogc_names() {
+        let cases: &[(&str, PresetGeometry)] = &[
+            ("POINT", PresetGeometry::Point),
+            ("MULTIPOINT", PresetGeometry::Point),
+            ("POINT Z", PresetGeometry::Point),
+            ("LINESTRING", PresetGeometry::Line),
+            ("MULTILINESTRING", PresetGeometry::Line),
+            ("LineString", PresetGeometry::Line),
+            ("LINESTRING ZM", PresetGeometry::Line),
+            ("POLYGON", PresetGeometry::Polygon),
+            ("MULTIPOLYGON", PresetGeometry::Polygon),
+            ("multipolygon", PresetGeometry::Polygon),
+            ("GEOMETRYCOLLECTION", PresetGeometry::Polygon),
+            ("GEOMETRY", PresetGeometry::Polygon),
+            ("", PresetGeometry::Polygon),
+        ];
+        for (name, kind) in cases {
+            assert_eq!(PresetGeometry::of_type(Some(name)), *kind, "{name}");
+        }
+        assert_eq!(PresetGeometry::of_type(None), PresetGeometry::Polygon);
     }
 
     #[test]
