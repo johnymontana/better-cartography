@@ -284,6 +284,12 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   Delete key delete the selected layers as one undo step ("Delete N Layers"), refusing locked
   layers with the engine's message; `remove_layers` in `carto-session` and `carto-ffi` removes
   several layers in one transaction (all or none), and `carto layer remove` exposes it.
+- Out-of-scale layers in the layer list (#154): a row whose layer, or a group it is in, is
+  outside its scale range at the current view is dimmed, with a help tag naming the range;
+  the eye still shows only the visibility switch. The engine computes it once
+  (`view_scale_denominator`, `layers_hidden_by_scale` in `carto-session` and `carto-ffi`, the
+  renderer's own `map_scale_denominator`); `carto layers --width --height` marks such layers
+  `out-of-scale` and prints the view's scale.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

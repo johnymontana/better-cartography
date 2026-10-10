@@ -19,7 +19,8 @@ use carto_core::{Crs, Layer, LayerId, LayerKind, Project, VectorSource, VectorSt
 use carto_data::{DataError, Database, sanitize_table_name};
 use carto_render::metal::with_shared_renderer;
 use carto_render::{
-    Frame, RenderError, SceneCache, ViewTransform, Viewport, build_scene, render_png, write_svg,
+    Frame, RenderError, SceneCache, ViewTransform, Viewport, build_scene, map_scale_denominator,
+    render_png, write_svg,
 };
 use serde::{Deserialize, Serialize};
 
@@ -153,6 +154,16 @@ pub fn style_sql_helpers() -> Vec<String> {
         .iter()
         .map(|n| n.to_string())
         .collect()
+}
+
+/// A layer that draws nothing at the current view because of a scale range,
+/// as [`Session::layers_hidden_by_scale`] lists it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScaleHiddenLayer {
+    pub id: String,
+    /// The layer whose scale range hides it: the layer itself when it is out
+    /// of its own range, otherwise the nearest group containing it that is.
+    pub hidden_by: String,
 }
 
 /// The blend mode names [`Session::set_layer_blend`] takes, in picker order.
@@ -827,6 +838,48 @@ impl Session {
 
     pub fn view_extent(&self) -> Bbox {
         self.project.view.extent
+    }
+
+    /// The map scale denominator (the `N` of 1 : `N`) of the current view
+    /// drawn `width` × `height` points, as the renderer computes it for
+    /// scale ranges, rules and `scale_denominator` in style SQL.
+    pub fn view_scale_denominator(&self, width: u32, height: u32) -> f64 {
+        let vp = Viewport::fit(self.project.view.extent, width, height);
+        map_scale_denominator(&self.project, &vp)
+    }
+
+    /// The layers the current view, drawn `width` × `height` points, leaves
+    /// out because they, or a group they are in, are outside their scale
+    /// range; in [`list_layers`](Self::list_layers) order. Visibility is not
+    /// considered: a hidden layer out of range is listed too.
+    pub fn layers_hidden_by_scale(&self, width: u32, height: u32) -> Vec<ScaleHiddenLayer> {
+        fn walk(
+            layers: &[Layer],
+            scale: f64,
+            inherited: Option<LayerId>,
+            out: &mut Vec<ScaleHiddenLayer>,
+        ) {
+            for l in layers {
+                let cause = if l.shows_at_scale(scale) {
+                    inherited
+                } else {
+                    Some(l.id)
+                };
+                if let Some(cause) = cause {
+                    out.push(ScaleHiddenLayer {
+                        id: l.id.to_string(),
+                        hidden_by: cause.to_string(),
+                    });
+                }
+                if let Some(children) = l.children() {
+                    walk(children, scale, cause, out);
+                }
+            }
+        }
+        let scale = self.view_scale_denominator(width, height);
+        let mut out = Vec::new();
+        walk(&self.project.layers, scale, None, &mut out);
+        out
     }
 
     /// Set the view to the union of every table-backed vector layer's extent.
@@ -2829,6 +2882,123 @@ mod tests {
                 .any(|p| p == FILL || p == DEFAULT_SQL_FILL),
             "no country is drawn with a default fill"
         );
+    }
+
+    // Scale ranges at the current view
+
+    /// Every group id in a display list, at any depth.
+    fn drawn_group_ids(list: &DisplayList) -> std::collections::HashSet<String> {
+        fn walk(
+            items: &[carto_core::display_list::Item],
+            out: &mut std::collections::HashSet<String>,
+        ) {
+            for item in items {
+                if let carto_core::display_list::Item::Group(g) = item {
+                    out.extend(g.id.clone());
+                    walk(&g.items, out);
+                }
+            }
+        }
+        let mut out = std::collections::HashSet::new();
+        walk(&list.root.items, &mut out);
+        out
+    }
+
+    /// `layers_hidden_by_scale` names exactly the layers the renderer leaves
+    /// out at the view, for a projected and a geographic map, each with the
+    /// layer or group whose range hides it.
+    #[test]
+    fn layers_hidden_by_scale_are_the_ones_the_scene_leaves_out() {
+        let Ok(db) = Database::open_in_memory() else {
+            eprintln!("skipped: spatial extension unavailable");
+            return;
+        };
+        let (w, h) = (1000, 500);
+        for (crs, extent) in [
+            (
+                Crs::WEB_MERCATOR,
+                Bbox::new(0.0, 0.0, 1_000_000.0, 400_000.0),
+            ),
+            (Crs::WGS84, Bbox::new(0.0, 0.0, 10.0, 4.0)),
+        ] {
+            // The scale this view is drawn at, for the ranges below.
+            let mut project = Project::new("Scale");
+            project.crs = crs.clone();
+            project.view.extent = extent;
+            let scale = map_scale_denominator(&project, &Viewport::fit(extent, w, h));
+            let ranged = |name: &str, min: Option<f64>, max: Option<f64>, children| {
+                let mut g = Layer::group(name, children);
+                (g.min_scale, g.max_scale) = (min, max);
+                g
+            };
+            project.layers = vec![
+                ranged("exact", Some(scale), Some(scale), Vec::new()),
+                ranged("zoom out to see", Some(scale * 2.0), None, Vec::new()),
+                ranged(
+                    "zoom in to see",
+                    None,
+                    Some(scale / 2.0),
+                    vec![ranged(
+                        "inside",
+                        None,
+                        None,
+                        vec![ranged("deeper", None, None, Vec::new())],
+                    )],
+                ),
+                ranged(
+                    "kept",
+                    Some(scale / 2.0),
+                    Some(scale * 2.0),
+                    vec![ranged(
+                        "own range",
+                        Some(scale * 2.0),
+                        None,
+                        vec![ranged("both", None, Some(scale / 2.0), Vec::new())],
+                    )],
+                ),
+            ];
+            let mut s = Session::new("Scale");
+            s.load_project_json(&project.to_json().unwrap()).unwrap();
+            assert_eq!(s.view_scale_denominator(w, h), scale);
+
+            let name = |id: &str| {
+                s.list_layers()
+                    .into_iter()
+                    .find(|l| l.id == id)
+                    .unwrap()
+                    .name
+            };
+            let hidden: Vec<(String, String)> = s
+                .layers_hidden_by_scale(w, h)
+                .iter()
+                .map(|l| (name(&l.id), name(&l.hidden_by)))
+                .collect();
+            let pairs = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+                v.iter()
+                    .map(|(a, b)| (a.to_string(), b.to_string()))
+                    .collect()
+            };
+            assert_eq!(
+                hidden,
+                pairs(&[
+                    ("zoom out to see", "zoom out to see"),
+                    ("zoom in to see", "zoom in to see"),
+                    ("inside", "zoom in to see"),
+                    ("deeper", "zoom in to see"),
+                    ("own range", "own range"),
+                    ("both", "both"),
+                ]),
+                "{crs:?}"
+            );
+
+            // The same layers are missing from the scene the renderer builds.
+            let vp = Viewport::fit(s.view_extent(), w, h);
+            let drawn = drawn_group_ids(&build_scene(&db, s.project(), &vp).unwrap());
+            for l in s.list_layers() {
+                let out = s.layers_hidden_by_scale(w, h).iter().any(|h| h.id == l.id);
+                assert_eq!(!drawn.contains(&l.id), out, "{} in {crs:?}", l.name);
+            }
+        }
     }
 
     // The layer tree

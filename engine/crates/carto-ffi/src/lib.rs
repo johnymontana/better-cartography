@@ -66,6 +66,25 @@ impl From<carto_session::LayerSummary> for LayerSummary {
     }
 }
 
+/// A layer the current view leaves out because of a scale range:
+/// `Engine.layers_hidden_by_scale` lists them.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ScaleHiddenLayer {
+    pub id: String,
+    /// The layer whose range hides it: itself, or the nearest group
+    /// containing it that is out of its range.
+    pub hidden_by: String,
+}
+
+impl From<carto_session::ScaleHiddenLayer> for ScaleHiddenLayer {
+    fn from(l: carto_session::ScaleHiddenLayer) -> Self {
+        ScaleHiddenLayer {
+            id: l.id,
+            hidden_by: l.hidden_by,
+        }
+    }
+}
+
 /// The blend mode names `Engine.set_layer_blend` takes, in picker order:
 /// `normal`, `multiply`, `screen`, …
 #[uniffi::export]
@@ -449,6 +468,31 @@ impl Engine {
                 max_x: 1.0,
                 max_y: 1.0,
             })
+    }
+
+    /// The scale denominator (the N of 1 : N) of the current view drawn
+    /// `width` × `height` points (the canvas size, not pixels): the scale the
+    /// renderer checks scale ranges and rules against.
+    pub fn view_scale_denominator(&self, width: u32, height: u32) -> f64 {
+        self.session
+            .lock()
+            .map(|s| s.view_scale_denominator(width, height))
+            .unwrap_or(f64::NAN)
+    }
+
+    /// The layers the current view, drawn `width` × `height` points, leaves
+    /// out because they or a group they are in are outside their scale
+    /// range, in `list_layers` order.
+    pub fn layers_hidden_by_scale(&self, width: u32, height: u32) -> Vec<ScaleHiddenLayer> {
+        self.session
+            .lock()
+            .map(|s| {
+                s.layers_hidden_by_scale(width, height)
+                    .into_iter()
+                    .map(Into::into)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub fn set_view_extent(&self, extent: ViewExtent) -> Result<(), EngineError> {
