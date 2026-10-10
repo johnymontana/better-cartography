@@ -278,6 +278,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - `com.bettercartography` is the final organisation prefix (#5).
 
 ### Fixed
+- Style SQL with a query parameter of its own (`POP_EST > ?`, `$1`, `$name`) is refused by
+  `carto style check` and the render alike, with "style SQL can't use query parameters"; the
+  check used to pass it, as DuckDB can't bind a parameter it has no value for, and the render
+  then rejected it or bound a render value to it. A `'?'` in a string literal is still fine
+  (#187).
 - Packages saved from the app now hold their database as `data.duckdb`; it was written as
   `export-<UUID>.duckdb`, so a reopened map was empty (#139).
 - A package whose `data.duckdb` is missing no longer opens as an empty map that the next
