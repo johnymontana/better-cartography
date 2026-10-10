@@ -38,12 +38,20 @@
 //! skips it. The removed region's edges are densified so that clipped edges,
 //! once projected, follow the edge of the map. Data may use longitudes from
 //! −360° to 360° (0..360, or crossing ±180°).
+//!
+//! A domain is written in the longitudes of the data it clips: east of
+//! Greenwich, or of the layer's own prime meridian when its geographic CRS
+//! has another (NTF (Paris) in degrees, Batavia (Jakarta), Madrid 1870), by
+//! whose offset the domain is shifted (#121; [`prime_meridian_of`]). The
+//! cuts, the caps' centres and the bounding-box tests all follow from the
+//! shifted central meridian; latitudes need no shift.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use carto_core::Bbox;
+use gdal::spatial_ref::SpatialRef;
 
 use crate::vector::spatial_ref_without_io;
 
@@ -187,10 +195,13 @@ impl Polygon {
 impl ProjectionDomain {
     /// The domain of `crs` (anything [`validate_crs`](crate::validate_crs)
     /// accepts), or `None` for a geographic CRS, a method without a known
-    /// domain, or a CRS GDAL cannot read. Domains are cached by definition,
-    /// since every render compiles one query per layer.
-    pub(crate) fn for_crs(crs: &str) -> Option<Arc<ProjectionDomain>> {
-        type Cache = Mutex<HashMap<String, Option<Arc<ProjectionDomain>>>>;
+    /// domain, or a CRS GDAL cannot read. Its longitudes are those of data
+    /// on the prime meridian `source_pm`, in degrees east of Greenwich (0
+    /// for most geographic CRSs; see the [module docs](self)). Domains are
+    /// cached by definition and prime meridian, since every render compiles
+    /// one query per layer.
+    pub(crate) fn for_crs(crs: &str, source_pm: f64) -> Option<Arc<ProjectionDomain>> {
+        type Cache = Mutex<HashMap<(String, u64), Option<Arc<ProjectionDomain>>>>;
         static CACHE: OnceLock<Cache> = OnceLock::new();
         const MAX_ENTRIES: usize = 64;
         let cache = CACHE.get_or_init(Cache::default);
@@ -199,13 +210,14 @@ impl ProjectionDomain {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
         };
-        if let Some(domain) = lock().get(crs) {
+        let key = (crs.to_string(), source_pm.to_bits());
+        if let Some(domain) = lock().get(&key) {
             return domain.clone();
         }
-        let domain = Self::from_definition(crs).map(Arc::new);
+        let domain = Self::from_definition(crs, source_pm).map(Arc::new);
         match &domain {
             Some(d) => {
-                tracing::debug!(crs, method = %d.method, shape = ?d.shape, "projection domain")
+                tracing::debug!(crs, source_pm, method = %d.method, shape = ?d.shape, "projection domain")
             }
             None => tracing::debug!(crs, "no projection domain: geometry is not clipped"),
         }
@@ -213,11 +225,11 @@ impl ProjectionDomain {
         if cache.len() >= MAX_ENTRIES {
             cache.clear();
         }
-        cache.insert(crs.to_string(), domain.clone());
+        cache.insert(key, domain.clone());
         domain
     }
 
-    fn from_definition(crs: &str) -> Option<ProjectionDomain> {
+    fn from_definition(crs: &str, source_pm: f64) -> Option<ProjectionDomain> {
         let srs = spatial_ref_without_io(crs)?;
         if !srs.is_projected() {
             return None;
@@ -237,13 +249,18 @@ impl ProjectionDomain {
                 (a.south_lat_degree + a.north_lat_degree) / 2.0,
             )
         });
-        Self::from_proj4(&proj4, area_centre)
+        Self::from_proj4(&proj4, area_centre, source_pm)
     }
 
-    /// The domain of the projection a PROJ string describes. `area_centre`,
-    /// the centre of the CRS's area of use, stands in for `lon_0` or `lat_0`
-    /// when the string leaves them out.
-    fn from_proj4(proj4: &str, area_centre: Option<LonLat>) -> Option<ProjectionDomain> {
+    /// The domain of the projection a PROJ string describes, in longitudes
+    /// east of the prime meridian `source_pm` (degrees east of Greenwich).
+    /// `area_centre`, the centre of the CRS's area of use, stands in for
+    /// `lon_0` or `lat_0` when the string leaves them out.
+    fn from_proj4(
+        proj4: &str,
+        area_centre: Option<LonLat>,
+        source_pm: f64,
+    ) -> Option<ProjectionDomain> {
         let params = ProjParams::parse(proj4);
         let method = params.text("proj")?;
         let prime_meridian = match params.text("pm") {
@@ -259,7 +276,9 @@ impl ProjectionDomain {
             .or(utm_meridian)
             .or(area_centre.map(|c| c.0))
             .unwrap_or(0.0);
-        let lon_0 = normalize_lon(lon_0 + prime_meridian);
+        // East of Greenwich, then of the data's prime meridian: every
+        // longitude of the domain follows from this one.
+        let lon_0 = normalize_lon(lon_0 + prime_meridian - source_pm);
         let lat_0 = params
             .number("lat_0")
             .or(area_centre.map(|c| c.1))
@@ -456,6 +475,18 @@ impl<'a> ProjParams<'a> {
     fn flag(&self, key: &str) -> bool {
         self.0.iter().any(|(k, _)| *k == key)
     }
+}
+
+/// The prime meridian of `srs`, in degrees east of Greenwich, as the PROJ
+/// string GDAL exports for it gives it (`+pm`: a number, or one of PROJ's
+/// named meridians, as for a projection's own `+pm`): 0 without one, `None`
+/// when GDAL cannot export the CRS or names a meridian PROJ does not.
+pub(crate) fn prime_meridian_of(srs: &SpatialRef) -> Option<f64> {
+    let proj4 = srs.to_proj4().ok()?;
+    ProjParams::parse(&proj4)
+        .text("pm")
+        .map_or(Some(0.0), prime_meridian)
+        .filter(|degrees| degrees.is_finite())
 }
 
 /// A `+pm` value in degrees east of Greenwich: a number or one of PROJ's
@@ -832,7 +863,7 @@ mod tests {
     use super::*;
 
     fn domain(crs: &str) -> Arc<ProjectionDomain> {
-        ProjectionDomain::for_crs(crs).unwrap_or_else(|| panic!("{crs} has no domain"))
+        ProjectionDomain::for_crs(crs, 0.0).unwrap_or_else(|| panic!("{crs} has no domain"))
     }
 
     fn sheet(d: &ProjectionDomain) -> (f64, (f64, f64), &[(f64, bool)]) {
@@ -917,24 +948,28 @@ mod tests {
             "+proj=cass +lat_0=50",
             "not a crs",
         ] {
-            assert!(ProjectionDomain::for_crs(none).is_none(), "{none}");
+            assert!(ProjectionDomain::for_crs(none, 0.0).is_none(), "{none}");
         }
     }
 
     #[test]
     fn the_area_of_use_only_stands_in_for_a_missing_centre() {
-        let given =
-            ProjectionDomain::from_proj4("+proj=laea +lat_0=52 +lon_0=10", Some((100.0, -30.0)));
+        let given = ProjectionDomain::from_proj4(
+            "+proj=laea +lat_0=52 +lon_0=10",
+            Some((100.0, -30.0)),
+            0.0,
+        );
         assert_eq!(cap(&given.unwrap()).0, (10.0, 52.0));
-        let missing = ProjectionDomain::from_proj4("+proj=laea", Some((100.0, -30.0))).unwrap();
+        let missing =
+            ProjectionDomain::from_proj4("+proj=laea", Some((100.0, -30.0)), 0.0).unwrap();
         assert_eq!(cap(&missing), ((100.0, -30.0), 170.0));
         assert_eq!(
-            cap(&ProjectionDomain::from_proj4("+proj=laea", None).unwrap()).0,
+            cap(&ProjectionDomain::from_proj4("+proj=laea", None, 0.0).unwrap()).0,
             (0.0, 0.0)
         );
-        assert!(ProjectionDomain::from_proj4("+proj=longlat", None).is_none());
-        assert!(ProjectionDomain::from_proj4("+proj=robin +pm=nowhere", None).is_none());
-        assert!(ProjectionDomain::from_proj4("+no_defs", None).is_none());
+        assert!(ProjectionDomain::from_proj4("+proj=longlat", None, 0.0).is_none());
+        assert!(ProjectionDomain::from_proj4("+proj=robin +pm=nowhere", None, 0.0).is_none());
+        assert!(ProjectionDomain::from_proj4("+no_defs", None, 0.0).is_none());
     }
 
     /// The SQL each kind of domain clips with.
@@ -1078,5 +1113,69 @@ mod tests {
         let (lon, lat) = destination((0.0, 0.0), 90.0, 90.0);
         assert!((lon - 90.0).abs() < 1e-9 && lat.abs() < 1e-9);
         assert!((angular_distance((10.0, 52.0), (-170.0, -52.0)) - 180.0).abs() < 1e-9);
+    }
+
+    /// PROJ's Paris meridian (2°20′14.025″ E), as `prime_meridian` has it.
+    const PARIS: f64 = 2.337229167;
+
+    /// A source's prime meridian is the `+pm` of the PROJ string GDAL
+    /// exports for it, a number or a name, and Greenwich without one (#121).
+    #[test]
+    fn prime_meridians_come_from_the_proj_string() {
+        let pm = |crs: &str| {
+            let srs = crate::vector::quiet_spatial_ref(crs).unwrap_or_else(|| panic!("{crs}"));
+            prime_meridian_of(&srs).unwrap_or_else(|| panic!("{crs}: no prime meridian"))
+        };
+        assert_eq!(pm("EPSG:4326"), 0.0);
+        assert_eq!(pm("OGC:CRS84"), 0.0);
+        assert_eq!(
+            pm("+proj=longlat +ellps=clrk80ign +pm=paris +type=crs"),
+            PARIS
+        );
+        // Madrid 1870 (Madrid) gives its meridian as a number, Batavia
+        // (Jakarta) and NGO 1948 (Oslo) by name.
+        assert_eq!(pm("EPSG:4903"), -3.687375);
+        assert_eq!(pm("EPSG:4813"), 106.807719444);
+        assert_eq!(pm("EPSG:4817"), 10.722916667);
+    }
+
+    /// The domain for data on the Paris meridian is the Greenwich one moved
+    /// 2.34° west, into Paris longitudes: the sheet's cut, a cap's centre
+    /// and the longitudes a geometry needs no clip within (#121).
+    #[test]
+    fn domains_move_to_the_sources_prime_meridian() {
+        let on = |crs: &str, pm: f64| {
+            ProjectionDomain::for_crs(crs, pm).unwrap_or_else(|| panic!("{crs} has no domain"))
+        };
+        for crs in ["EPSG:8857", "EPSG:3857", "+proj=robin +lon_0=150"] {
+            let (greenwich, paris) = (on(crs, 0.0), on(crs, PARIS));
+            let (lon_0, lat_range, _) = sheet(&greenwich);
+            let (shifted, shifted_lat_range, _) = sheet(&paris);
+            assert!((shifted - (lon_0 - PARIS)).abs() < 1e-9, "{crs}: {shifted}");
+            assert_eq!(shifted_lat_range, lat_range, "{crs}");
+            let ranges = |d: &ProjectionDomain| d.safe.as_ref().unwrap().lon_ranges.clone();
+            for (g, p) in ranges(&greenwich).iter().zip(ranges(&paris)) {
+                // Within a slit's width: PROJ wraps ±180° itself, so an
+                // edge is open or closed by where it puts that meridian.
+                assert!(
+                    (p.0 - (g.0 - PARIS)).abs() <= GAP * 1.001,
+                    "{crs}: {g:?} {p:?}"
+                );
+                assert!(
+                    (p.1 - (g.1 - PARIS)).abs() <= GAP * 1.001,
+                    "{crs}: {g:?} {p:?}"
+                );
+            }
+        }
+        // Europe's LAEA is centred on 10° E of Greenwich: 7.66° E of Paris.
+        let (center, radius) = cap(&on("EPSG:3035", PARIS));
+        assert!((center.0 - (10.0 - PARIS)).abs() < 1e-9, "{center:?}");
+        assert_eq!((center.1, radius), (52.0, 170.0));
+        // A projection on the Paris meridian (Lambert II étendu) is centred
+        // on it, and data on it is cut at its own 180°.
+        assert!((sheet(&on("EPSG:27572", 0.0)).0 - PARIS).abs() < 1e-9);
+        assert_eq!(sheet(&on("EPSG:27572", PARIS)).0, 0.0);
+        // Domains are kept per prime meridian.
+        assert_ne!(on("EPSG:8857", 0.0), on("EPSG:8857", PARIS));
     }
 }

@@ -37,6 +37,11 @@ const GRID: usize = 16;
 /// `source_crs`, the layer's CRS, or `None` when it reaches beyond the map
 /// projection's valid area (or either CRS cannot be used), in which case the
 /// whole table is read. See the [module docs](self).
+///
+/// A geographic layer on another prime meridian than Greenwich (NTF (Paris)
+/// in degrees) needs no shift here (#121): GDAL's transform applies the
+/// meridian, and the world the rectangle is clamped to and the longitudes a
+/// pole reaches are the layer's own, as its data's are.
 pub fn layer_window(rect: Bbox, source_crs: &str, target_crs: &str) -> Option<Bbox> {
     let finite = [rect.min_x, rect.min_y, rect.max_x, rect.max_y]
         .iter()

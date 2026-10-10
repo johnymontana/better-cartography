@@ -327,7 +327,9 @@ const VIEW_GRID: u32 = 16;
 /// projection and the rectangle covers everything. For a geographic layer
 /// it is also clamped to the world, and it reaches a pole and all
 /// longitudes when that pole is in view (as in a polar stereographic map,
-/// where no sample need land on the pole itself).
+/// where no sample need land on the pole itself). The world is the layer's,
+/// in longitudes east of its own prime meridian, which DuckDB's PROJ
+/// applies (#121).
 fn view_bbox_sql(
     view: Bbox,
     source_crs: &str,
