@@ -318,6 +318,19 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   appear in the sheet; the result lists the files written and the render warnings, with
   Reveal in Finder and Share. Choices are remembered per format. Edit › Copy as SVG (⌥⌘C)
   puts the view on the clipboard as SVG and as text. Both items need at least one layer.
+- App: style inspector (#14), replacing the fill/stroke/width editor. The selected vector
+  layer's rules are listed top first (add with a copy of the selected rule's symbol, remove,
+  rename in place, drag to reorder), with the selected rule's filter and scale range and its
+  symbol-layer stack (add Fill, Stroke, Marker or Label with the engine's defaults, remove,
+  drag to reorder); each colour and number is a constant (colour well with the library's
+  swatches, field and stepper) or SQL, switched with "ƒ"; Fill, Stroke (colour, width, dash),
+  Marker (shape, size, fill, outline) and a minimal Label (text, size, colour, font family)
+  controls; "Symbol levels" and the "Blocks labels" obstacle picker; a Preset menu and Export
+  and Import Style JSON. Every change is one `setStyleRules` call and one undo step, colour
+  drags and list drags coalesced; outside changes (undo, another window) reload the editor.
+  The sidebar's inspectors scroll under the layer list. `new_symbol_layer` in `carto-core`'s
+  library, `carto-session` and `Engine.newSymbolLayer` gives a symbol layer of a kind with the
+  defaults, a label reading the layer's `name` column.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

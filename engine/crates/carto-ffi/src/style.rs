@@ -608,6 +608,39 @@ impl Engine {
     pub fn style_sql_helpers(&self) -> Vec<String> {
         carto_session::style_sql_helpers()
     }
+
+    /// A new symbol layer of `kind` with the engine's defaults, for the
+    /// vector layer: what the inspector's "+" adds to a rule, and where a
+    /// property switched back from SQL takes its constant from. A label's
+    /// text is the layer's `name` (else `name_en`) column, else the
+    /// constant "Label". Changes nothing.
+    pub fn new_symbol_layer(
+        &self,
+        layer_id: String,
+        kind: SymbolLayerKind,
+    ) -> Result<SymbolLayerSpec, EngineError> {
+        self.with(|s| s.new_symbol_layer(&layer_id, kind.into()).map(Into::into))
+    }
+}
+
+/// The kinds of symbol layer, for `Engine.new_symbol_layer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SymbolLayerKind {
+    Fill,
+    Stroke,
+    Marker,
+    Label,
+}
+
+impl From<SymbolLayerKind> for carto_session::SymbolLayerKind {
+    fn from(k: SymbolLayerKind) -> Self {
+        match k {
+            SymbolLayerKind::Fill => carto_session::SymbolLayerKind::Fill,
+            SymbolLayerKind::Stroke => carto_session::SymbolLayerKind::Stroke,
+            SymbolLayerKind::Marker => carto_session::SymbolLayerKind::Marker,
+            SymbolLayerKind::Label => carto_session::SymbolLayerKind::Label,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -841,5 +874,57 @@ mod tests {
         for name in ["color_ramp", "step", "scale_denominator"] {
             assert!(helpers.iter().any(|h| h == name), "{name}: {helpers:?}");
         }
+
+        // The inspector's "+": a label reads the layer's name column, and
+        // asking changes nothing.
+        let Ok(SymbolLayerSpec::Label { label }) =
+            engine.new_symbol_layer(layer.id.clone(), SymbolLayerKind::Label)
+        else {
+            panic!("a label");
+        };
+        assert_eq!(label.text, TextValue::Sql("NAME".into()));
+        assert_eq!(label.size, NumberValue::Constant(10.0));
+        assert_eq!(
+            engine
+                .new_symbol_layer(layer.id.clone(), SymbolLayerKind::Stroke)
+                .unwrap(),
+            SymbolLayerSpec::Stroke {
+                stroke: StrokeSpec {
+                    color: ColorValue::Constant(StyleColor {
+                        r: 0,
+                        g: 0,
+                        b: 0,
+                        a: 255
+                    }),
+                    width: NumberValue::Constant(1.0),
+                    dash: None,
+                }
+            }
+        );
+        let before = engine.style_rules(layer.id.clone()).unwrap();
+        let mut rules = before.clone();
+        for kind in [
+            SymbolLayerKind::Fill,
+            SymbolLayerKind::Stroke,
+            SymbolLayerKind::Marker,
+            SymbolLayerKind::Label,
+        ] {
+            let added = engine.new_symbol_layer(layer.id.clone(), kind).unwrap();
+            rules.rules[0].layers.push(added);
+        }
+        assert_eq!(engine.style_rules(layer.id.clone()).unwrap(), before);
+        assert!(engine.set_style_rules(layer.id.clone(), rules).unwrap());
+    }
+
+    /// A layer without a name column gets a constant label text.
+    #[test]
+    fn new_label_without_a_name_column_is_constant() {
+        let engine = engine_with(PLACES_LABEL);
+        let Ok(SymbolLayerSpec::Label { label }) =
+            engine.new_symbol_layer(LAYER.into(), SymbolLayerKind::Label)
+        else {
+            panic!("a label");
+        };
+        assert_eq!(label.text, TextValue::Constant("Label".into()));
     }
 }
