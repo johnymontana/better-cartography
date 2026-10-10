@@ -292,3 +292,7 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   layer is clipped, split and windowed where the same data in WGS 84 is. Layers in
   degrees, the golden scenes and the domains of #121/#136 are unchanged; a map whose own
   CRS is in grads now has its scale worked out as for degrees.
+- Named prime meridians (`+pm=<name>`) take PROJ's exact values (#159): Copenhagen was
+  12.57788° rather than 12°34′40.35″ = 12.577875°, and the others were rounded to 9
+  decimals, so a vertex PROJ wrote exactly on the meridian-shifted cut could fall on the
+  wrong side of it. A test checks each against PROJ to 1e-12°.

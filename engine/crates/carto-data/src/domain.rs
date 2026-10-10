@@ -543,26 +543,39 @@ fn prime_meridian(pm: &str) -> Option<f64> {
     if let Ok(degrees) = pm.parse::<f64>() {
         return Some(degrees);
     }
-    let named = [
-        ("greenwich", 0.0),
-        ("lisbon", -9.131906111),
-        ("paris", 2.337229167),
-        ("bogota", -74.080916667),
-        ("madrid", -3.687938889),
-        ("rome", 12.452333333),
-        ("bern", 7.439583333),
-        ("jakarta", 106.807719444),
-        ("ferro", -17.666666667),
-        ("brussels", 4.367975),
-        ("stockholm", 18.058277778),
-        ("athens", 23.7163375),
-        ("oslo", 10.722916667),
-        ("copenhagen", 12.57788),
-    ];
-    named
+    NAMED_PRIME_MERIDIANS
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(pm))
         .map(|(_, degrees)| *degrees)
+}
+
+/// PROJ's named prime meridians in degrees east of Greenwich, exactly as the
+/// CRS PROJ builds for `+pm=<name>` has them: its EPSG prime meridian, the
+/// sexagesimal definitions converted without rounding and Paris's 2.5969213
+/// grads (#159). `sheet_clip` compares PROJ's output with the meridian, so
+/// a rounded value can put a vertex PROJ wrote exactly on the cut on the
+/// wrong side of it. The crate reaches PROJ only through GDAL, so the values
+/// live here and a test checks each against PROJ.
+const NAMED_PRIME_MERIDIANS: [(&str, f64); 14] = [
+    ("greenwich", 0.0),
+    ("lisbon", -dms(9.0, 7.0, 54.862)),
+    ("paris", 2.596_921_3 * 0.9),
+    ("bogota", -dms(74.0, 4.0, 51.3)),
+    ("madrid", -dms(3.0, 41.0, 16.58)),
+    ("rome", dms(12.0, 27.0, 8.4)),
+    ("bern", dms(7.0, 26.0, 22.5)),
+    ("jakarta", dms(106.0, 48.0, 27.79)),
+    ("ferro", -dms(17.0, 40.0, 0.0)),
+    ("brussels", dms(4.0, 22.0, 4.71)),
+    ("stockholm", dms(18.0, 3.0, 29.8)),
+    ("athens", dms(23.0, 42.0, 58.815)),
+    ("oslo", dms(10.0, 43.0, 22.5)),
+    ("copenhagen", dms(12.0, 34.0, 40.35)),
+];
+
+/// Degrees, minutes and seconds, in degrees.
+const fn dms(degrees: f64, minutes: f64, seconds: f64) -> f64 {
+    degrees + minutes / 60.0 + seconds / 3600.0
 }
 
 /// `lon` in −180..180.
@@ -997,7 +1010,7 @@ mod tests {
         assert_eq!(sheet(&domain("ESRI:54052")).2.len(), 4);
         // A Paris-based CRS is centred on the Paris meridian.
         let paris = sheet(&domain("EPSG:27572")).0;
-        assert!((paris - 2.337229167).abs() < 1e-9, "{paris}");
+        assert!((paris - 2.33722917).abs() < 1e-12, "{paris}");
 
         for none in [
             "EPSG:4326",
@@ -1176,8 +1189,31 @@ mod tests {
         assert!((angular_distance((10.0, 52.0), (-170.0, -52.0)) - 180.0).abs() < 1e-9);
     }
 
-    /// PROJ's Paris meridian (2°20′14.025″ E), as `prime_meridian` has it.
-    const PARIS: f64 = 2.337229167;
+    /// PROJ's Paris meridian (2.5969213 grads), as `prime_meridian` has it.
+    const PARIS: f64 = 2.596_921_3 * 0.9;
+
+    /// Every named prime meridian is the one PROJ gives the CRS it builds
+    /// for `+pm=<name>` (through GDAL, which hands `+pm` to PROJ), to 1e-12°
+    /// (#159).
+    #[test]
+    fn named_prime_meridians_are_projs() {
+        for (name, degrees) in NAMED_PRIME_MERIDIANS {
+            let crs = format!("+proj=longlat +ellps=WGS84 +pm={name} +type=crs");
+            let srs = crate::vector::quiet_spatial_ref(&crs).unwrap_or_else(|| panic!("{crs}"));
+            let mut pm_name = std::ptr::null_mut();
+            // SAFETY: `srs` is a live handle, and the name GDAL points
+            // `pm_name` at is owned by it and not read here.
+            let proj = unsafe { gdal_sys::OSRGetPrimeMeridian(srs.to_c_hsrs(), &mut pm_name) };
+            assert!(
+                (degrees - proj).abs() < 1e-12,
+                "{name}: {degrees} vs PROJ's {proj}"
+            );
+            assert_eq!(prime_meridian(name), Some(degrees));
+            assert_eq!(prime_meridian_of(&srs), Some(degrees), "{name}");
+        }
+        assert!((prime_meridian("copenhagen").unwrap() - 12.577875).abs() < 1e-12);
+        assert!((prime_meridian("Paris").unwrap() - 2.33722917).abs() < 1e-12);
+    }
 
     /// A source's prime meridian is the `+pm` of the PROJ string GDAL
     /// exports for it, a number or a name, and Greenwich without one (#121).
@@ -1196,8 +1232,8 @@ mod tests {
         // Madrid 1870 (Madrid) gives its meridian as a number, Batavia
         // (Jakarta) and NGO 1948 (Oslo) by name.
         assert_eq!(pm("EPSG:4903"), -3.687375);
-        assert_eq!(pm("EPSG:4813"), 106.807719444);
-        assert_eq!(pm("EPSG:4817"), 10.722916667);
+        assert_eq!(pm("EPSG:4813"), dms(106.0, 48.0, 27.79));
+        assert_eq!(pm("EPSG:4817"), dms(10.0, 43.0, 22.5));
     }
 
     /// The domain for data on the Paris meridian is the Greenwich one moved
