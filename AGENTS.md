@@ -32,6 +32,7 @@ make fixtures    # Natural Earth test data into testdata/natural-earth
 make bench-labels   # label placement vs. the baseline saved by make bench-labels-baseline
 make bench-scene    # scene build and canvas frame vs. make bench-scene-baseline
 make bench-scene-ab # BASE=<commit>: what CI's scene regression gate runs
+scripts/local-ci.sh <pr>  # CI's steps for a pull request, on this Mac (see below)
 ```
 
 Before opening a PR, from `engine/`: `cargo fmt --all --check`, `cargo clippy --workspace
@@ -45,6 +46,10 @@ renders and a CLI smoke export on Natural Earth, then builds the app. `xcodebuil
 harmless CoreSimulator noise on this toolchain; ignore it. The app links MLX, whose Metal
 shaders need Xcode's Metal toolchain: `xcodebuild -downloadComponent MetalToolchain` once per
 Xcode install.
+When the hosted runners can't be used (an exhausted Actions budget, say), `scripts/local-ci.sh
+<pr>` is the stand-in: it builds the merge commit GitHub would test and runs every `run:` step of
+`ci.yml` from it, both jobs, in a persistent worktree (`.claude/worktrees/localci`). A pull request
+that changes `ci.yml` changes what it runs, so review such changes before relying on it.
 Metal tests print `skipped <test>: no Metal device` and pass where there is no GPU (some
 CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a failure.
 
