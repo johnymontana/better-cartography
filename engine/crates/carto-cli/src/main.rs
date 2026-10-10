@@ -953,7 +953,7 @@ enum ColumnAction {
         package: PathBuf,
         /// Layer id, as printed by `carto layers`.
         layer: String,
-        /// The new column's name: letters, digits, _ and spaces.
+        /// The new column's name: letters, digits, _ and spaces, not rowid.
         name: String,
         /// A SQL expression over the table's columns and DuckDB's functions.
         #[arg(long, allow_hyphen_values = true)]

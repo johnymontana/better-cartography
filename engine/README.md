@@ -376,9 +376,10 @@ was. Feature ids (`rowid`) are kept, so label overrides keep their features, and
 geometry's R-tree index. The canvas rebuilds after each change, its undo and its redo.
 
 Everything is checked before anything runs: the layer and its lock, the name (new, of
-letters, digits, `_` and spaces), the expression (as style SQL is: exactly one `SELECT`
-giving one value, so `1); DROP TABLE t; SELECT (1` is `Multiple statements provided` and
-nothing of it runs), then the type. `Engine.checkColumnExpr` answers the expression check
+letters, digits, `_` and spaces, and not `rowid` in any case, which would hide the feature
+ids; an imported `rowid` column is neither recomputed nor dropped), the expression (as
+style SQL is: exactly one `SELECT` giving one value, so `1); DROP TABLE t; SELECT (1` is
+`Multiple statements provided` and nothing of it runs), then the type. `Engine.checkColumnExpr` answers the expression check
 alone, as `checkStyleSql` does; `Engine.addColumn`, `setColumn` and `dropColumn` make the
 changes.
 

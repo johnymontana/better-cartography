@@ -920,17 +920,32 @@ fn column_check(
 /// Refuse a name for a new column that is empty or holds anything but
 /// letters, digits, `_` and spaces. It is quoted wherever it is used, so
 /// that is a rule for names that read well in SQL (`"per km2"`), not for
-/// safety.
+/// safety. A feature id's name is refused too ([`check_not_feature_id`]).
 fn check_column_name(name: &str) -> Result<(), SessionError> {
     if name.is_empty() {
         return Err(SessionError::Other("a column needs a name".into()));
     }
+    check_not_feature_id(name)?;
     if !name
         .chars()
         .all(|c| c.is_alphanumeric() || c == '_' || c == ' ')
     {
         return Err(SessionError::Other(format!(
             "“{name}” is not a column name: use letters, digits, _ and spaces"
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse `rowid`, in any case, as a column the field calculator adds or
+/// changes. Feature ids are DuckDB's `rowid` pseudo-column, and a table
+/// column of that name shadows it: every `rowid` of the render, the label
+/// overrides and the data commands' backups would then read the column's
+/// values instead of the features' ids.
+fn check_not_feature_id(name: &str) -> Result<(), SessionError> {
+    if name.eq_ignore_ascii_case("rowid") {
+        return Err(SessionError::Other(format!(
+            "“{name}” is the name of the features' ids"
         )));
     }
     Ok(())
@@ -2429,6 +2444,9 @@ impl Session {
                 column.name
             )));
         }
+        // An imported column named `rowid` hides the feature ids that undo
+        // restores by.
+        check_not_feature_id(&column.name)?;
         Ok((table.to_string(), column.name, column.data_type))
     }
 
@@ -8423,6 +8441,13 @@ mod tests {
             ("bad-name", Some("NOPE"), "nope", "is not a column name"),
             ("  ", None, "1", "a column needs a name"),
             ("Pop", None, "1", "already has a column “pop”"),
+            ("rowid", None, "1", "is the name of the features' ids"),
+            (
+                " RowID ",
+                None,
+                "1",
+                "“RowID” is the name of the features' ids",
+            ),
             (
                 "ok",
                 Some("NOPE"),
@@ -8459,6 +8484,36 @@ mod tests {
         assert_eq!(pop_rows(&s), before);
         assert_eq!(s.undo_label().map(str::to_string), label);
         assert!(undo_tables(&s).is_empty());
+    }
+
+    /// An imported column named `rowid` shadows DuckDB's feature ids, so
+    /// the field calculator neither recomputes nor drops it: undo restores
+    /// values by feature id.
+    #[test]
+    fn a_column_named_rowid_is_refused() {
+        if !spatial_available() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("shadow.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type": "FeatureCollection", "features": [
+                {"type": "Feature", "properties": {"rowid": 7, "name": "A"},
+                 "geometry": {"type": "Point", "coordinates": [0, 0]}}
+            ]}"#,
+        )
+        .unwrap();
+        let mut s = Session::new("shadow");
+        let id = s.import_vector(&path, None).unwrap().id;
+        let label = s.undo_label().map(str::to_string);
+        for name in ["rowid", "ROWID"] {
+            let set = s.set_column(&id, name, "1").unwrap_err().to_string();
+            assert!(set.contains("is the name of the features' ids"), "{set}");
+            let drop = s.drop_column(&id, name).unwrap_err().to_string();
+            assert!(drop.contains("is the name of the features' ids"), "{drop}");
+        }
+        assert_eq!(s.undo_label().map(str::to_string), label);
     }
 
     /// The injection case: an expression that closes the query and starts

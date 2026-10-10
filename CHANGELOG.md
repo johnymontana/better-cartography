@@ -502,9 +502,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   restored exactly from `__carto_undo_<n>` backup tables, which a package drops when it opens.
   `Command::touches_data` and `History::last_touched_data` make undo and redo of such a step
   rebuild the canvas scene. `add_column`/`set_column`/`drop_column`/`check_column_expr` in
-  `carto-session` and `carto-ffi` check the lock, the name, the expression (one `SELECT`
-  giving one value, so a smuggled statement is refused before anything runs) and the type
-  first; `carto column add|set|drop` saves the package.
+  `carto-session` and `carto-ffi` check the lock, the name (never `rowid`, which would
+  shadow the feature ids), the expression (one `SELECT` giving one value, so a smuggled
+  statement is refused before anything runs) and the type first; `carto column add|set|drop` saves the package.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the
