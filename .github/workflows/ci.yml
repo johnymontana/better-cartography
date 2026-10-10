@@ -228,6 +228,12 @@ jobs:
             echo "::warning title=Select Xcode::/Applications/Xcode_27.app is missing on $ImageOS; building with the image default $(xcode-select -p)"
           fi
           xcodebuild -version
+      # MLX (the agent's on-device models, ADR 0004) compiles Metal shaders; Xcode 27 ships
+      # the Metal toolchain as a separate component that the image does not preinstall.
+      - name: Metal toolchain
+        run: |
+          xcrun -f metal >/dev/null 2>&1 && xcrun metal --version >/dev/null 2>&1 \
+            || xcodebuild -downloadComponent MetalToolchain
       - uses: dtolnay/rust-toolchain@stable
       - name: Native dependencies
         run: brew install gdal pkgconf xcodegen
