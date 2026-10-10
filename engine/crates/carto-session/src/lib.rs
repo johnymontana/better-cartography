@@ -3544,6 +3544,145 @@ mod tests {
         }
     }
 
+    /// The style of #184: `marker` and a `label` of the features matching
+    /// `filter`, either in one rule (the label's text `NULL` where the
+    /// filter fails) or split into a marker rule and a filtered label rule,
+    /// in either order.
+    fn marker_and_label(
+        marker: &serde_json::Value,
+        label: &serde_json::Value,
+        filter: &str,
+        split: Option<bool>,
+    ) -> String {
+        let one = |name: &str, layers: Vec<&serde_json::Value>, filter: Option<&str>| {
+            let mut rule = serde_json::json!({"name": name, "symbol": {"layers": layers}});
+            if let Some(f) = filter {
+                rule["filter"] = f.into();
+            }
+            rule
+        };
+        let rules = match split {
+            None => {
+                let mut label = label.clone();
+                let text = label["text"]["sql"].as_str().unwrap().to_owned();
+                label["text"] = serde_json::json!({"sql": format!(
+                    "CASE WHEN {filter} THEN {text} END"
+                )});
+                vec![one("places", vec![marker, &label], None)]
+            }
+            Some(label_first) => {
+                let mut rules = vec![
+                    one("markers", vec![marker], None),
+                    one("labels", vec![label], Some(filter)),
+                ];
+                if label_first {
+                    rules.reverse();
+                }
+                rules
+            }
+        };
+        serde_json::json!({ "rules": rules }).to_string()
+    }
+
+    /// The placed labels' texts and anchors, sorted, and the warnings.
+    fn placements(s: &Session, w: u32, h: u32) -> (Vec<(String, [i32; 2])>, Vec<String>) {
+        let (texts, markers, warnings) = labels_of(s, w, h);
+        assert_no_overlaps(&texts, &markers, w, h);
+        let mut placed: Vec<(String, [i32; 2])> = texts
+            .iter()
+            .map(|t| {
+                let at = [(t.origin[0] * 100.0) as i32, (t.origin[1] * 100.0) as i32];
+                (t.text.clone(), at)
+            })
+            .collect();
+        placed.sort();
+        (placed, warnings)
+    }
+
+    /// #184: a label in a rule of its own is not blocked by its feature's
+    /// marker from another rule of the layer. Splitting the marker and the
+    /// label of a point layer into two rules, in either order, places the
+    /// same labels at the same positions as one rule does.
+    #[test]
+    fn a_label_in_another_rule_sits_beside_its_own_marker() {
+        if !spatial_available() {
+            return;
+        }
+        // A crowded grid of places, one degree (40 points) apart: some
+        // labels find no room among the other places' markers.
+        let features: Vec<String> = (0..35)
+            .map(|i| {
+                let (x, y) = (i % 7 - 3, i / 7 - 2);
+                format!(
+                    r#"{{"type":"Feature","properties":{{"name":"Place {i}","pop":{i}}},
+                    "geometry":{{"type":"Point","coordinates":[{x},{y}]}}}}"#
+                )
+            })
+            .collect();
+        let grid = format!(
+            r#"{{"type":"FeatureCollection","features":[{}]}}"#,
+            features.join(",")
+        );
+        let (mut s, ids, _tmp) = label_session(&[("grid", &grid)]);
+        let marker = serde_json::json!({"type": "marker", "shape": "circle", "size": 6,
+            "fill": "#37474f", "stroke": {"color": "#ffffff", "width": 1}});
+        let label = serde_json::json!({"type": "label", "text": {"sql": "name"}, "size": 12,
+            "halo": {"color": "#ffffff", "width": 1.25},
+            "placement": {"type": "point", "offset": 2}, "priority": {"sql": "pop"}});
+        let filter = "pop % 2 = 0";
+        let (w, h) = (400, 200);
+
+        s.set_style_json(&ids[0], &marker_and_label(&marker, &label, filter, None))
+            .unwrap();
+        let (one_rule, warnings) = placements(&s, w, h);
+        assert!(one_rule.len() >= 5, "{one_rule:?}");
+        assert!(
+            warnings.iter().all(|w| w.contains("found no room")),
+            "{warnings:?}"
+        );
+        for label_first in [false, true] {
+            let style = marker_and_label(&marker, &label, filter, Some(label_first));
+            s.set_style_json(&ids[0], &style).unwrap();
+            let (two_rules, two_warnings) = placements(&s, w, h);
+            assert_eq!(two_rules, one_rule, "label rule first: {label_first}");
+            assert_eq!(two_warnings, warnings, "label rule first: {label_first}");
+        }
+    }
+
+    /// The repro of #184 on Natural Earth's populated places at 1600 × 1000,
+    /// when the fixtures are there (`make fixtures`).
+    #[test]
+    fn natural_earth_label_rule_apart_from_its_markers() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/natural-earth/ne_110m_populated_places.geojson");
+        if !file.exists() || !spatial_available() {
+            eprintln!(
+                "skipped natural_earth_label_rule_apart_from_its_markers: run `make fixtures`"
+            );
+            return;
+        }
+        let mut s = Session::new("places");
+        let id = s.import_vector(&file, None).unwrap().id;
+        s.set_crs("EPSG:8857").unwrap();
+        let marker = serde_json::json!({"type": "marker", "shape": "circle", "size": 4,
+            "fill": "#37474f", "stroke": {"color": "#ffffff", "width": 0.75}});
+        let label = serde_json::json!({"type": "label", "text": {"sql": "NAME"}, "size": 9,
+            "color": "#212121", "halo": {"color": "#ffffff", "width": 1.25},
+            "placement": {"type": "point", "offset": 2}, "priority": {"sql": "POP_MAX"}});
+        let filter = "POP_MAX > 1000000";
+        let (w, h) = (1600, 1000);
+
+        s.set_style_json(&id, &marker_and_label(&marker, &label, filter, None))
+            .unwrap();
+        let (one_rule, warnings) = placements(&s, w, h);
+        assert!(one_rule.len() >= 100, "{} labels placed", one_rule.len());
+        s.set_style_json(&id, &marker_and_label(&marker, &label, filter, Some(false)))
+            .unwrap();
+        let (two_rules, two_warnings) = placements(&s, w, h);
+        assert_eq!(two_rules, one_rule);
+        assert_eq!(two_warnings, warnings);
+    }
+
     /// Even–odd point in polygon.
     fn in_rings(p: [f32; 2], rings: &[Vec<[f32; 2]>]) -> bool {
         let mut inside = false;
