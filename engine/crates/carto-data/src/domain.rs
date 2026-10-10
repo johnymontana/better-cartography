@@ -640,16 +640,17 @@ fn prime_meridian(pm: &str) -> Option<f64> {
 }
 
 /// PROJ's named prime meridians in degrees east of Greenwich, exactly as the
-/// CRS PROJ builds for `+pm=<name>` has them: its EPSG prime meridian, the
-/// sexagesimal definitions converted without rounding and Paris's 2.5969213
-/// grads (#159). `sheet_clip` compares PROJ's output with the meridian, so
+/// transformation PROJ builds for `+pm=<name>` uses them: its sexagesimal
+/// definitions converted without rounding (#159, #245). Paris's CRS metadata
+/// rounds to 2.5969213 grads, but its transformation uses 2°20′14.025″.
+/// `sheet_clip` compares PROJ's output with the meridian, so
 /// a rounded value can put a vertex PROJ wrote exactly on the cut on the
 /// wrong side of it. The crate reaches PROJ only through GDAL, so the values
 /// live here and a test checks each against PROJ.
 const NAMED_PRIME_MERIDIANS: [(&str, f64); 14] = [
     ("greenwich", 0.0),
     ("lisbon", -dms(9.0, 7.0, 54.862)),
-    ("paris", 2.596_921_3 * 0.9),
+    ("paris", dms(2.0, 20.0, 14.025)),
     ("bogota", -dms(74.0, 4.0, 51.3)),
     ("madrid", -dms(3.0, 41.0, 16.58)),
     ("rome", dms(12.0, 27.0, 8.4)),
@@ -1361,21 +1362,25 @@ mod tests {
         assert!((angular_distance((10.0, 52.0), (-170.0, -52.0)) - 180.0).abs() < 1e-9);
     }
 
-    /// PROJ's Paris meridian (2.5969213 grads), as `prime_meridian` has it.
-    const PARIS: f64 = 2.596_921_3 * 0.9;
+    /// PROJ's transformation offset for Paris, as `prime_meridian` has it.
+    const PARIS: f64 = dms(2.0, 20.0, 14.025);
 
-    /// Every named prime meridian is the one PROJ gives the CRS it builds
-    /// for `+pm=<name>` (through GDAL, which hands `+pm` to PROJ), to 1e-12°
-    /// (#159).
+    /// Every named meridian matches the longitude PROJ actually transforms
+    /// to Greenwich, to 1e-12° (#159, #245). The CRS metadata is rounded for
+    /// Paris, so checking that metadata alone misses the difference.
     #[test]
     fn named_prime_meridians_are_projs() {
         for (name, degrees) in NAMED_PRIME_MERIDIANS {
-            let crs = format!("+proj=longlat +ellps=WGS84 +pm={name} +type=crs");
+            let crs = format!("+proj=longlat +ellps=clrk80ign +pm={name} +type=crs");
             let srs = crate::vector::quiet_spatial_ref(&crs).unwrap_or_else(|| panic!("{crs}"));
-            let mut pm_name = std::ptr::null_mut();
-            // SAFETY: `srs` is a live handle, and the name GDAL points
-            // `pm_name` at is owned by it and not read here.
-            let proj = unsafe { gdal_sys::OSRGetPrimeMeridian(srs.to_c_hsrs(), &mut pm_name) };
+            let mut target = SpatialRef::from_epsg(4326).unwrap();
+            target.set_axis_mapping_strategy(
+                gdal::spatial_ref::AxisMappingStrategy::TraditionalGisOrder,
+            );
+            let transform = gdal::spatial_ref::CoordTransform::new(&srs, &target).unwrap();
+            let (mut x, mut y) = ([0.0], [0.0]);
+            transform.transform_coords(&mut x, &mut y, &mut []).unwrap();
+            let proj = x[0];
             assert!(
                 (degrees - proj).abs() < 1e-12,
                 "{name}: {degrees} vs PROJ's {proj}"
@@ -1384,7 +1389,7 @@ mod tests {
             assert_eq!(prime_meridian_of(&srs), Some(degrees), "{name}");
         }
         assert!((prime_meridian("copenhagen").unwrap() - 12.577875).abs() < 1e-12);
-        assert!((prime_meridian("Paris").unwrap() - 2.33722917).abs() < 1e-12);
+        assert!((prime_meridian("Paris").unwrap() - PARIS).abs() < 1e-12);
     }
 
     /// A source's prime meridian is the `+pm` of the PROJ string GDAL
