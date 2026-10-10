@@ -60,5 +60,12 @@ ruby -ryaml -e '
   end
   File.write(ARGV[0], out.join("\n") + "\n")
 ' "$script"
+# CI's scene regression gate runs `git fetch --depth=1`; in this worktree that would write the
+# shared repository's .git/shallow and cut the main checkout's history off at that commit.
+shallow=$(git rev-parse --path-format=absolute --git-common-dir)/shallow
+saved=$RUNNER_TEMP/shallow.saved
+if [ -f "$shallow" ]; then cp "$shallow" "$saved"; else : > "$saved.none"; fi
+restore_shallow() { if [ -f "$saved.none" ]; then rm -f "$shallow"; else cp "$saved" "$shallow"; fi; }
+trap restore_shallow EXIT
 bash "$script"
 echo "LOCAL CI PASSED $merge base $base head $head"
