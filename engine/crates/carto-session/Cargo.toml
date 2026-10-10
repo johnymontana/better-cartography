@@ -21,6 +21,8 @@ tracing = { workspace = true }
 offscreen = ["carto-render/offscreen"]
 
 [dev-dependencies]
+# `getrusage` for the peak memory of `huge_export_is_bounded`.
+libc = "0.2"
 carto-render = { workspace = true, features = ["offscreen"] }
 roxmltree = "0.20"
 skia-safe = "0.153"
