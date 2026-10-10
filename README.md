@@ -50,5 +50,20 @@ cd .. && scripts/build-engine.sh
 cd app && xcodegen generate && open BetterCartography.xcodeproj
 ```
 
+## Imported data
+
+`carto add` (and Import Data in the app) copies a vector file into a table of the package's
+`data.duckdb`; `carto describe <package> <layer>` lists what style SQL can use:
+
+- The source's attribute columns, in order, typed as GDAL reads them: an integer field is
+  `INTEGER` (or `BIGINT`), a GeoJSON property with a fractional value anywhere is `DOUBLE`
+  (Natural Earth's `POP_EST` is one), text is `VARCHAR`.
+- The geometry column last, typed with the source's CRS, e.g. `geom GEOMETRY('EPSG:4326')`.
+- No feature id column of the engine's own: features are identified by DuckDB's `rowid`.
+  The `OGC_FID` that GDAL makes up for formats without feature ids (GeoJSON, Shapefile,
+  FlatGeobuf, CSV) is dropped when it only numbers the rows; it stays when it holds ids from
+  the source (GeoJSON features with integer `id`s). A format's own id column, such as a
+  GeoPackage's `fid`, is kept.
+
 `deps/build-static.sh` builds relocatable static GDAL/PROJ/GEOS with vcpkg for release packaging;
 development builds link the Homebrew libraries.

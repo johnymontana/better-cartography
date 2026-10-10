@@ -37,6 +37,19 @@ pub struct Database {
     parser: OnceCell<Connection>,
 }
 
+/// The DuckDB storage format of every database file the engine writes: the
+/// first that keeps a geometry column's CRS (`GEOMETRY('EPSG:4326')`).
+/// DuckDB's default, `v1.0.0`, stores such a column as plain `GEOMETRY`, so
+/// a reopened package forgot its tables' CRS (#186). A file written before
+/// keeps its format when opened, and its columns their plain type.
+pub const STORAGE_VERSION: &str = "v1.5.0";
+
+/// The configuration of every project connection: databases it creates are
+/// written in [`STORAGE_VERSION`].
+fn config() -> Result<duckdb::Config, DataError> {
+    Ok(duckdb::Config::default().with("storage_compatibility_version", STORAGE_VERSION)?)
+}
+
 /// Databases opened so far in this process, for [`Database::id`].
 static DATABASES_OPENED: AtomicU64 = AtomicU64::new(0);
 
@@ -67,14 +80,14 @@ pub struct ImportSummary {
 
 impl Database {
     pub fn open_in_memory() -> Result<Self, DataError> {
-        let conn = Connection::open_in_memory()?;
+        let conn = Connection::open_in_memory_with_flags(config()?)?;
         conn.execute_batch("INSTALL spatial;")
             .map_err(spatial_error)?;
         Self::init(conn, DATABASES_OPENED.fetch_add(1, Ordering::Relaxed) + 1)
     }
 
     pub fn open(path: &Path) -> Result<Self, DataError> {
-        let conn = Connection::open(path)?;
+        let conn = Connection::open_with_flags(path, config()?)?;
         conn.execute_batch("INSTALL spatial;")
             .map_err(spatial_error)?;
         Self::init(conn, DATABASES_OPENED.fetch_add(1, Ordering::Relaxed) + 1)
@@ -198,6 +211,17 @@ impl Database {
     /// Import any OGR-readable vector file, or a GeoParquet file
     /// (`.parquet`, `.geoparquet`), into `table` (replacing it) and build an
     /// R-tree index on its geometry column.
+    ///
+    /// The table has the source's columns with the types its reader gives
+    /// them (GDAL's `Integer` is `INTEGER`, `Integer64` `BIGINT`, `Real`
+    /// `DOUBLE`; a GeoJSON property is `Real` when any feature's value has a
+    /// fraction, as one of Natural Earth's `POP_EST` does), and the geometry
+    /// column is typed with the source's CRS when it has one,
+    /// `GEOMETRY('EPSG:4326')`. `ST_Read` puts a feature id column first: the
+    /// format's own (a GeoPackage's `fid`) is kept, and the `OGC_FID` it
+    /// makes up for a format without one is
+    /// [dropped](Self::drop_row_number_fid) when it only numbers the rows.
+    /// The engine's feature id is the `rowid` either way.
     pub fn import_vector(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
         let t = quote_ident(table);
         let p = quote_literal(&path.to_string_lossy());
@@ -210,6 +234,9 @@ impl Database {
         self.execute_batch(&format!(
             "CREATE OR REPLACE TABLE {t} AS SELECT * FROM {reader}({p});"
         ))?;
+        if !parquet {
+            self.drop_row_number_fid(table)?;
+        }
         let rows = self.row_count(table)?;
         let geometry_column = self.geometry_column(table)?;
         let crs = match &geometry_column {
@@ -235,6 +262,28 @@ impl Database {
             extent,
             geometry_type,
         })
+    }
+
+    /// Drop the `OGC_FID` column `ST_Read` adds for a format with no feature
+    /// id of its own (GeoJSON, Shapefile, FlatGeobuf, CSV) when all it holds
+    /// is the row number, from 0 or 1 as the driver counts: it says nothing
+    /// the `rowid` does not. It is kept when it holds ids from the source,
+    /// GeoJSON features' integer `id`s. Returns whether it was dropped.
+    fn drop_row_number_fid(&self, table: &str) -> Result<bool, DataError> {
+        const FID: &str = "OGC_FID";
+        if !self.describe(table)?.iter().any(|c| c.name == FID) {
+            return Ok(false);
+        }
+        let (t, f) = (quote_ident(table), quote_ident(FID));
+        let sql = format!(
+            "SELECT count(*) = 0 OR (count(DISTINCT {f} - rowid) = 1 AND min({f}) IN (0, 1)) \
+             FROM {t}"
+        );
+        let row_number: bool = self.run(|conn| conn.query_row(&sql, [], |r| r.get(0)))?;
+        if row_number {
+            self.execute_batch(&format!("ALTER TABLE {t} DROP COLUMN {f};"))?;
+        }
+        Ok(row_number)
     }
 
     /// Extent of a geometry column in its own CRS.
@@ -506,7 +555,8 @@ impl Database {
         let p = quote_literal(&path.to_string_lossy());
         let cur = quote_ident(&current);
         self.execute_batch(&format!(
-            "ATTACH {p} AS __copy_target; COPY FROM DATABASE {cur} TO __copy_target; DETACH __copy_target;"
+            "ATTACH {p} AS __copy_target (STORAGE_VERSION '{STORAGE_VERSION}'); \
+             COPY FROM DATABASE {cur} TO __copy_target; DETACH __copy_target;"
         ))
     }
 }
@@ -2228,6 +2278,206 @@ mod tests {
             )
             .unwrap();
         assert_eq!(macros, 0);
+    }
+
+    fn column_names(db: &Database, table: &str) -> Vec<String> {
+        db.describe(table)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.name)
+            .collect()
+    }
+
+    /// A database file, written directly or copied from memory, keeps the
+    /// CRS in the geometry column's type once reopened: DuckDB's default
+    /// storage format dropped it (#186).
+    #[test]
+    fn database_files_keep_the_geometry_crs() {
+        let Some(mem) = spatial_available() else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let geojson = tmp.path().join("squares.geojson");
+        std::fs::write(&geojson, GEOJSON).unwrap();
+        let file = tmp.path().join("direct.duckdb");
+        Database::open(&file)
+            .unwrap()
+            .import_vector(&geojson, "squares")
+            .unwrap();
+        mem.import_vector(&geojson, "squares").unwrap();
+        let copy = tmp.path().join("copy.duckdb");
+        mem.copy_to_file(&copy).unwrap();
+        for path in [&file, &copy] {
+            let db = Database::open(path).unwrap();
+            let storage: String = db
+                .conn()
+                .query_row(
+                    "SELECT tags['storage_version'] FROM duckdb_databases() \
+                     WHERE database_name = current_database()",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(storage, format!("{STORAGE_VERSION}+"), "{path:?}");
+            assert_eq!(
+                db.geometry_crs("squares", "geom").unwrap().as_deref(),
+                Some("EPSG:4326"),
+                "{path:?}"
+            );
+        }
+
+        // A file in DuckDB's default format still opens, in its format.
+        let old = tmp.path().join("old.duckdb");
+        Connection::open(&old)
+            .unwrap()
+            .execute_batch("CREATE TABLE t AS SELECT 1 AS x")
+            .unwrap();
+        assert_eq!(Database::open(&old).unwrap().row_count("t").unwrap(), 1);
+    }
+
+    /// The `OGC_FID` that `ST_Read` makes up for a format without feature
+    /// ids goes when it is the row number, from 0 (GeoJSON) or from 1
+    /// (CSV), and stays when it holds the GeoJSON features' own ids.
+    #[test]
+    fn made_up_feature_ids_are_dropped() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |name: &str, body: &str| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, body).unwrap();
+            path
+        };
+        let plain = write("plain.geojson", GEOJSON);
+        db.import_vector(&plain, "plain").unwrap();
+        assert_eq!(column_names(&db, "plain"), ["name", "pop", "geom"]);
+
+        let csv = write("points.csv", "name,WKT\na,POINT (1 2)\nb,POINT (3 4)\n");
+        db.import_vector(&csv, "points").unwrap();
+        assert!(
+            !column_names(&db, "points").contains(&"OGC_FID".to_string()),
+            "{:?}",
+            column_names(&db, "points")
+        );
+
+        let ids = write(
+            "ids.geojson",
+            r#"{"type":"FeatureCollection","features":[
+              {"type":"Feature","id":7,"properties":{"name":"A"},"geometry":{"type":"Point","coordinates":[1,2]}},
+              {"type":"Feature","id":9,"properties":{"name":"B"},"geometry":{"type":"Point","coordinates":[3,4]}}]}"#,
+        );
+        db.import_vector(&ids, "ids").unwrap();
+        assert_eq!(column_names(&db, "ids"), ["OGC_FID", "name", "geom"]);
+        assert_eq!(
+            db.query_json("SELECT OGC_FID FROM ids ORDER BY rowid")
+                .unwrap(),
+            [r#"{"OGC_FID":7}"#, r#"{"OGC_FID":9}"#]
+        );
+    }
+
+    /// Each Natural Earth fixture imports with the columns GDAL declares, in
+    /// order and with the matching DuckDB types (an `Integer` field is an
+    /// `INTEGER` column), no made-up `OGC_FID`, and the geometry typed
+    /// `GEOMETRY('EPSG:4326')` after the database is reopened. Skipped
+    /// without the fixtures (`make fixtures`; CI fetches them).
+    #[test]
+    fn natural_earth_imports_with_the_declared_schema() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth");
+        let names = [
+            "ne_110m_admin_0_countries",
+            "ne_110m_populated_places",
+            "ne_110m_rivers_lake_centerlines",
+            "ne_110m_lakes",
+        ];
+        if !names
+            .iter()
+            .all(|n| dir.join(format!("{n}.geojson")).exists())
+        {
+            eprintln!(
+                "skipped natural_earth_imports_with_the_declared_schema: run `make fixtures`"
+            );
+            return;
+        }
+        if spatial_available().is_none() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("data.duckdb");
+        let mut declared = Vec::new();
+        {
+            let db = Database::open(&file).unwrap();
+            for name in names {
+                let path = dir.join(format!("{name}.geojson"));
+                db.import_vector(&path, name).unwrap();
+                let meta = db
+                    .query_json(&format!(
+                        "SELECT layers[1].fields AS fields FROM ST_Read_Meta({})",
+                        quote_literal(&path.to_string_lossy())
+                    ))
+                    .unwrap();
+                let meta: serde_json::Value = serde_json::from_str(&meta[0]).unwrap();
+                let fields: Vec<(String, String)> = meta["fields"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| {
+                        let gdal = f["type"].as_str().unwrap();
+                        let duckdb = match gdal {
+                            "Integer" => "INTEGER",
+                            "Integer64" => "BIGINT",
+                            "Real" => "DOUBLE",
+                            "String" => "VARCHAR",
+                            other => panic!("{name}: a {other} field"),
+                        };
+                        (f["name"].as_str().unwrap().to_string(), duckdb.to_string())
+                    })
+                    .collect();
+                declared.push(fields);
+            }
+        }
+        let db = Database::open(&file).unwrap();
+        for (name, fields) in names.iter().zip(declared) {
+            let columns: Vec<(String, String)> = db
+                .describe(name)
+                .unwrap()
+                .into_iter()
+                .map(|c| (c.name, c.data_type))
+                .collect();
+            let (geom, rest) = columns.split_last().unwrap();
+            assert_eq!(
+                geom,
+                &("geom".to_string(), "GEOMETRY('EPSG:4326')".to_string()),
+                "{name}"
+            );
+            assert_eq!(rest, fields.as_slice(), "{name}");
+        }
+        // Integers stay integers; POP_EST is a Real in the source, where
+        // one country's estimate has a fraction.
+        let types: std::collections::HashMap<String, String> = db
+            .describe("ne_110m_admin_0_countries")
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.name, c.data_type))
+            .collect();
+        for (column, ty) in [
+            ("scalerank", "INTEGER"),
+            ("POP_RANK", "INTEGER"),
+            ("GDP_MD", "INTEGER"),
+            ("POP_EST", "DOUBLE"),
+            ("NAME", "VARCHAR"),
+        ] {
+            assert_eq!(types[column], ty, "{column}");
+        }
+        let fractional: i64 = db
+            .conn()
+            .query_row(
+                "SELECT count(*) FROM ne_110m_admin_0_countries WHERE POP_EST <> round(POP_EST)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(fractional > 0);
     }
 
     /// The coordinates of every polygon in a GeoJSON geometry, one list per

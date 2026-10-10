@@ -107,7 +107,11 @@ pub fn vector_info(path: &Path) -> Result<VectorInfo, DataError> {
     })
 }
 
-/// CRS of the first layer, if GDAL can identify it.
+/// CRS of the first layer, if GDAL can identify it. An import reads the CRS
+/// from the geometry column's type ([`ImportSummary::crs`]) and asks this
+/// only when the type has none (a source without a CRS DuckDB recognises).
+///
+/// [`ImportSummary::crs`]: crate::ImportSummary::crs
 pub fn vector_crs(path: &Path) -> Option<Crs> {
     vector_info(path).ok()?.layers.into_iter().next()?.crs
 }
