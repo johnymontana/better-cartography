@@ -77,7 +77,12 @@ final class MapDocument: NSDocument {
 
         let export = workingDirectory.appendingPathComponent("export-\(UUID().uuidString).duckdb")
         if try engine.exportDatabase(path: export.path) {
-            children[Self.packageDatabase] = try FileWrapper(url: export, options: .immediate)
+            let database = try FileWrapper(url: export, options: .immediate)
+            // A child wrapper is written under its preferred filename, not its
+            // dictionary key; without this the package holds `export-….duckdb`
+            // and `read(from:)` finds no `data.duckdb`.
+            database.preferredFilename = Self.packageDatabase
+            children[Self.packageDatabase] = database
             try? FileManager.default.removeItem(at: export)
         }
 
