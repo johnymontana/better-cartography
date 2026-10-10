@@ -17,7 +17,7 @@ final class ExportRunner {
         /// did not finish (an error, or a cancel), shown in the sheet.
         case editing(message: String?)
         /// `fraction` is `nil` while the progress is unknown (the scene is
-        /// being built, or an SVG is written).
+        /// being built).
         case running(status: String, fraction: Double?, cancellable: Bool)
         case finished(files: [URL], warnings: [String])
     }
@@ -107,10 +107,10 @@ final class ExportRunner {
     }
 
     private func runRaster(_ rasterOptions: RasterExportOptions, to url: URL) {
-        let relay = ExportProgressRelay { [weak self] done, total in
-            Task { @MainActor in self?.showProgress(done: done, total: total) }
+        let relay = makeRelay { done, total in
+            let strip = min(done + 1, total)
+            return done >= total ? "Finishing…" : "Writing strip \(strip) of \(total)"
         }
-        self.relay = relay
         phase = .running(status: "Rendering…", fraction: nil, cancellable: true)
         let engine = self.engine
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -131,28 +131,48 @@ final class ExportRunner {
     }
 
     private func runSvg(_ svgOptions: SvgExportOptions, to url: URL) {
-        relay = nil
-        phase = .running(status: "Writing SVG…", fraction: nil, cancellable: false)
+        let relay = makeRelay { done, total in
+            // Steps: the document, each linked image, the file.
+            if done >= total { return "Finishing…" }
+            return done + 1 < total ? "Writing image \(done) of \(total - 2)" : "Writing the SVG…"
+        }
+        phase = .running(status: "Building the map…", fraction: nil, cancellable: true)
         let engine = self.engine
         let width = UInt32(max(1, canvasSize.width.rounded()))
         let height = UInt32(max(1, canvasSize.height.rounded()))
         Task.detached(priority: .userInitiated) { [weak self] in
             let outcome: Result<([URL], [String]), Error>
             do {
-                let result = try engine.exportSvg(path: url.path, width: width, height: height, options: svgOptions)
+                // As for a raster: the scene and its labels are built under
+                // the engine's lock, the SVG is written without it.
+                let job = try engine.prepareSvgExport(width: width, height: height, options: svgOptions)
+                let warnings = engine.lastRenderWarnings()
+                let result = try job.run(path: url.path, listener: relay)
                 let files = [result.svg] + result.images
-                outcome = .success((files.map { URL(fileURLWithPath: $0) }, engine.lastRenderWarnings()))
+                outcome = .success((files.map { URL(fileURLWithPath: $0) }, warnings))
             } catch {
                 outcome = .failure(error)
             }
-            await self?.finish(outcome, cancelled: false)
+            let cancelled = relay.isCancelled
+            await self?.finish(outcome, cancelled: cancelled)
         }
     }
 
-    private func showProgress(done: UInt32, total: UInt32) {
+    /// A listener for the job about to run, which shows its progress with
+    /// the status `describe` gives for `done` of `total` steps.
+    private func makeRelay(
+        _ describe: @escaping @Sendable (UInt32, UInt32) -> String
+    ) -> ExportProgressRelay {
+        let relay = ExportProgressRelay { [weak self] done, total in
+            let status = describe(done, total)
+            Task { @MainActor in self?.showProgress(done: done, total: total, status: status) }
+        }
+        self.relay = relay
+        return relay
+    }
+
+    private func showProgress(done: UInt32, total: UInt32, status: String) {
         guard case let .running(_, _, cancellable) = phase, total > 0 else { return }
-        let strip = min(done + 1, total)
-        let status = done >= total ? "Finishing…" : "Writing strip \(strip) of \(total)"
         phase = .running(status: status, fraction: Double(done) / Double(total), cancellable: cancellable)
     }
 
