@@ -40,16 +40,15 @@ jobs:
       # The key also carries the Homebrew GDAL version: gdal-sys's build script bakes the
       # Cellar path (/opt/homebrew/Cellar/gdal/<version>/lib) into the cached artifacts, and a
       # cache built against one bottle revision fails to link ("library 'gdal' not found")
-      # once the runner image ships another. And it carries the runner's macOS major version
-      # and the engine's MACOSX_DEPLOYMENT_TARGET: the cc-built C/C++ dependencies rebuild
-      # when the target changes, so a cache built for another OS or target would be restored
-      # as a full match, rebuilt every run and never replaced (#148).
+      # once the runner image ships another. And it carries the runner's macOS major version,
+      # so a cache built on another macOS is never restored (#148). rust-cache already hashes
+      # engine/.cargo/config.toml, and with it MACOSX_DEPLOYMENT_TARGET.
       - name: Cargo profile key
         id: profile
         run: |
           echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
           echo "gdal=$(brew list --versions gdal | tr ' ' '-')" >> "$GITHUB_OUTPUT"
-          echo "os=macos$(sw_vers -productVersion | cut -d. -f1)-target$(sed -n 's/^MACOSX_DEPLOYMENT_TARGET *= *"\(.*\)"/\1/p' engine/.cargo/config.toml)" >> "$GITHUB_OUTPUT"
+          echo "os=macos$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
       # Caches ~/.cargo and the dependency artifacts in engine/target.
       - uses: Swatinem/rust-cache@v2
         with:
@@ -244,7 +243,7 @@ jobs:
         run: |
           echo "hash=$(awk '/^\[/{p = /^\[profile/} p && !/^[[:space:]]*(#|$)/' engine/Cargo.toml | shasum | cut -c1-8)" >> "$GITHUB_OUTPUT"
           echo "gdal=$(brew list --versions gdal | tr ' ' '-')" >> "$GITHUB_OUTPUT"
-          echo "os=macos$(sw_vers -productVersion | cut -d. -f1)-target$(sed -n 's/^MACOSX_DEPLOYMENT_TARGET *= *"\(.*\)"/\1/p' engine/.cargo/config.toml)" >> "$GITHUB_OUTPUT"
+          echo "os=macos$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
       # Release artifacts: a cache of its own, never mixed with the engine job's debug cache
       # (the job id already separates them; the key names it). The key's parts are the Engine
       # job's.
