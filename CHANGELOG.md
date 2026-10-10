@@ -322,6 +322,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   step in `carto-session` (import, projection change, removing several layers) now runs through
   `History::transaction`, which reverts and closes the step on any error; a failed projection
   change used to record a half-applied step (#168).
+- `carto export` to PNG or TIFF refuses `--precision` and `--unit`, naming them ("--precision
+  applies to SVG only"), as it refused `--illustrator`; it used to accept them and ignore them.
+  Flags that do not apply to the format are now checked before the package is opened (#169).
 - An imported layer of more than one kind of geometry (points and polygons in one GeoJSON) draws
   every kind: its default style has each kind's preset, polygons under lines under points, each
   rule filtered by `ST_GeometryType`. The style used to follow the first feature's type alone,
