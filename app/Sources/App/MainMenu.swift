@@ -53,6 +53,7 @@ enum MainMenu {
         m.addItem(withTitle: "Revert to Saved…", action: #selector(NSDocument.revertToSaved(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Import Data…", action: #selector(MapDocument.importData(_:)), keyEquivalent: "i")
+        m.addItem(withTitle: "Export…", action: #selector(MapDocument.exportMap(_:)), keyEquivalent: "E")
         return item("File", m)
     }
 
@@ -64,6 +65,8 @@ enum MainMenu {
         m.addItem(.separator())
         m.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         m.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        let copySvg = m.addItem(withTitle: "Copy as SVG", action: #selector(MapDocument.copyAsSVG(_:)), keyEquivalent: "c")
+        copySvg.keyEquivalentModifierMask = [.command, .option]
         m.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         // `delete:` goes to the focused view: text fields delete the
         // selected text, the layer list the selected layers.
