@@ -165,8 +165,12 @@ pub fn build_scene(
     project: &Project,
     vp: &Viewport,
 ) -> Result<DisplayList, RenderError> {
-    // THROWAWAY (#120): slow build_scene down by about 30 % on a hosted runner.
-    std::thread::sleep(std::time::Duration::from_millis(6));
+    // THROWAWAY (#120): slow build_scene down by about 30 % on a hosted runner (about
+    // 19 ms there). A sleep of 6 ms took 20 to 65 ms on the runner's VM; spin instead.
+    let until = std::time::Instant::now() + std::time::Duration::from_micros(6000);
+    while std::time::Instant::now() < until {
+        std::hint::spin_loop();
+    }
     let mut fragments = HashMap::new();
     for layer in drawn_vector_layers(project, vp) {
         fragments.insert(
