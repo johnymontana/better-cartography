@@ -953,6 +953,60 @@ mod tests {
         }
     }
 
+    /// The app's label editor (#163) writes a placement switched to Point
+    /// as `offset 2, leader width 0.75` and a halo switched on as 1 point
+    /// wide, then edits fields: the README's places label built that way
+    /// is the README's JSON, with nothing extra written for the defaults.
+    #[test]
+    fn label_built_as_the_editor_builds_it_is_the_readme_example() {
+        let readme = VectorStyle::from_json(
+            r##"{"rules": [{"name": "places", "symbol": {"layers": [
+              {"type": "marker", "shape": "circle", "size": 4, "fill": "#e53935"},
+              {"type": "label", "text": {"sql": "NAME"}, "size": 11, "color": "#222222",
+               "font": {"family": "Helvetica", "weight": 600},
+               "halo": {"color": {"sql": "CASE WHEN ADM0CAP = 1 THEN '#fff59d' ELSE '#ffffff' END"},
+                        "width": 1.5},
+               "placement": {"type": "point", "leader": 14, "leader_color": "#e53935"},
+               "priority": {"sql": "POP_MAX"}}]}}]}"##,
+        )
+        .unwrap();
+        let mut rules = StyleRules::from(readme.clone());
+        let SymbolLayerSpec::Label { label } = &mut rules.rules[0].layers[1] else {
+            panic!("a label: {rules:?}");
+        };
+        // The editor's defaults are the engine's.
+        let editor_point = PlacementSpec::Point {
+            offset: 2.0,
+            leader: None,
+            leader_color: None,
+            leader_width: 0.75,
+        };
+        assert_eq!(PlacementSpec::from(Placement::point()), editor_point);
+        assert_eq!(LabelHalo::DEFAULT_WIDTH, 1.0);
+        let PlacementSpec::Point {
+            offset,
+            leader_width,
+            ..
+        } = editor_point
+        else {
+            unreachable!()
+        };
+        label.placement = Some(PlacementSpec::Point {
+            offset,
+            leader: Some(14.0),
+            leader_color: Some(StyleColor {
+                r: 0xe5,
+                g: 0x39,
+                b: 0x35,
+                a: 255,
+            }),
+            leader_width,
+        });
+        let built = VectorStyle::from(rules);
+        assert_eq!(built, readme);
+        assert_eq!(built.to_json().unwrap(), readme.to_json().unwrap());
+    }
+
     #[test]
     fn records_carry_sql_and_constants_apart() {
         let rules = StyleRules::from(VectorStyle::from_json(PLACES_LABEL).unwrap());

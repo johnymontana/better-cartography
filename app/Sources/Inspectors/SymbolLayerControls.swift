@@ -3,8 +3,9 @@ import CartoEngine
 import SwiftUI
 
 /// The properties of one symbol layer. Each colour and number is a constant
-/// or SQL ("ƒ" switches); everything the controls do not show (a label's
-/// halo, placement, priority) is carried through the edit untouched.
+/// or SQL ("ƒ" switches); everything the controls do not show (a marker's
+/// rotation and placement) is carried through the edit untouched. A label
+/// layer's editor is `LabelLayerEditor`.
 struct SymbolLayerControls: View {
     @Binding var layer: SymbolLayerSpec
     let defaults: SymbolDefaults
@@ -39,7 +40,7 @@ struct SymbolLayerControls: View {
                         .padding(.leading, 12)
                 }
             case .label:
-                LabelControls(label: label, defaults: defaults.label, swatches: swatches)
+                LabelLayerEditor(label: label, defaults: defaults.label, swatches: swatches)
             }
         }
     }
@@ -183,43 +184,6 @@ private struct StrokeControls: View {
         if parts.isEmpty { return .some(nil) }
         let lengths = parts.compactMap { Double($0) }.filter { $0.isFinite && $0 >= 0 }
         return lengths.count == parts.count ? .some(lengths) : nil
-    }
-}
-
-/// A label's text, size, colour and font family. The rest of the label
-/// editor (halo, placement, priority, weight) is #163's.
-private struct LabelControls: View {
-    @Binding var label: LabelSpec
-    let defaults: LabelSpec?
-    let swatches: [Swatch]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextProperty(
-                title: "Text", value: $label.text,
-                defaultText: defaults?.text.constantValue ?? "Label")
-            NumberProperty(
-                title: "Size", unit: "pt", value: $label.size,
-                defaultValue: defaults?.size.constantValue ?? 10, range: 0...500, step: 0.5)
-            ColorProperty(
-                title: "Color", value: $label.color,
-                defaultColor: defaults?.color.constantValue ?? .black, swatches: swatches)
-            LabeledContent("Font") {
-                CommitTextField(
-                    title: "Font", text: label.font.family ?? "", prompt: "System",
-                    commit: { text in
-                        let family = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        label.font.family = family.isEmpty ? nil : family
-                        return true
-                    })
-                    .frame(maxWidth: 120)
-            }
-            .help("A font family installed on this Mac; empty for the system font")
-            Text("More label options (halo, placement, priority) arrive with #163.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 }
 

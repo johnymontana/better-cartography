@@ -433,6 +433,14 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   `BandStyleSpec`, `RampSpec`, `LevelsSpec`, `Resampling` and `Engine.raster_info`. Zoom to All,
   the "All layers" extent and a CRS change frame raster layers too. `project.json` keeps schema
   1: a raster layer written before reads with the default style.
+- App: label layer editor in the style inspector (#163). A `label` symbol layer edits its
+  text, size, colour and priority (constants or SQL), font family (installed families, or the
+  system font), weight (Thin…Black) and italic, halo on/off with colour and width (constants or
+  SQL, 1 pt when switched on), and placement: by geometry, point (offset, leader length,
+  leader colour or the text's, leader width), line (repeat, upright) or polygon (follow shape);
+  switching the type starts from the engine's defaults. Lengths clamp to non-negative values
+  with two decimals; every control has help from the engine README's "Labels" table. Each
+  change is one style edit and one undo step.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the
