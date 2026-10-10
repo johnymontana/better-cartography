@@ -59,9 +59,16 @@ final class MapDocument: NSDocument {
               let json = String(data: data, encoding: .utf8)
         else { throw CocoaError(.fileReadCorruptFile) }
         try engine.loadProjectJson(json: json)
-        if let db = fileWrapper.fileWrappers?[Self.packageDatabase]?.regularFileContents {
+        let children = fileWrapper.fileWrappers ?? [:]
+        if let db = (children[Self.packageDatabase] ?? Self.legacyDatabase(in: children))?.regularFileContents {
             try db.write(to: workingDatabase, options: .atomic)
             try engine.attachDatabase(path: workingDatabase.path)
+        } else if engine.listLayers().contains(where: { $0.kind == "vector" }) {
+            // Opening the layers over an empty map would let the next
+            // autosave write the package without its data.
+            throw CocoaError(.fileReadCorruptFile, userInfo: [
+                NSLocalizedFailureReasonErrorKey: "The map’s data (\(Self.packageDatabase)) is missing from the package.",
+            ])
         }
         // Reading may happen off the main thread; the UI mirror is main-actor only.
         let state = self.state
@@ -87,7 +94,9 @@ final class MapDocument: NSDocument {
         }
 
         if let url = fileURL, let existing = try? FileWrapper(url: url, options: []) {
-            for name in Self.carriedOver {
+            // The database too, when the engine had none to export: never
+            // drop data the package already holds.
+            for name in Self.carriedOver + [Self.packageDatabase] where children[name] == nil {
                 if let wrapper = existing.fileWrappers?[name] { children[name] = wrapper }
             }
         }
@@ -95,6 +104,13 @@ final class MapDocument: NSDocument {
             children[dir] = FileWrapper(directoryWithFileWrappers: [:])
         }
         return FileWrapper(directoryWithFileWrappers: children)
+    }
+
+    /// Builds before #142 wrote the database under its export name,
+    /// `export-<UUID>.duckdb`; read such a package's database from there.
+    private nonisolated static func legacyDatabase(in children: [String: FileWrapper]) -> FileWrapper? {
+        let legacy = children.filter { $0.key.hasPrefix("export-") && $0.key.hasSuffix(".duckdb") }
+        return legacy.count == 1 ? legacy.first?.value : nil
     }
 
     // MARK: - Actions
