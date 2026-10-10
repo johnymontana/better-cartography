@@ -1,25 +1,38 @@
 #!/usr/bin/env bash
-# The scene benchmarks' regression gate (#10): benchmark BASE and then the commit checked
-# out, one right after the other on this machine, and fail when a benchmark's median is
-# more than 20 % slower than BASE's (TOLERANCE in engine/crates/carto-render/benches/scene.rs).
-# CI runs it on every pull request that changes the engine, with BASE the branch it merges
-# into: two runs on one runner minutes apart differ far less than runs on different hosted
-# runners do.
+# The scene benchmarks' regression gate (#10, #120): compare BASE with the commit checked
+# out on this machine, the two interleaved turn by turn, and fail when a benchmark of the
+# commit is more than TOLERANCE slower than BASE's (engine/crates/carto-render/benches/
+# scene.rs). CI runs it on every pull request that changes the engine, with BASE the
+# branch it merges into.
 #
 #   scripts/bench-scene-ab.sh BASE      # BASE: a commit or ref, e.g. origin/main
 #
-# BASE is checked out in place, so that only the workspace crates it changes are compiled
-# again, and the commit (or branch) checked out now is restored at the end, even on failure;
-# the working tree must therefore be clean. A BASE without the scene benchmarks, or one
-# whose benchmarks fail, has nothing to compare with and passes. Criterion's results go to
-# $CRITERION_HOME (a temporary directory unless set). Needs `make fixtures` for the Natural
-# Earth benchmarks, which are otherwise skipped on both sides.
+# The bench of each side is built once: BASE's first, checked out in place so that only the
+# workspace crates it changes are compiled again, its executable copied aside, and the
+# commit (or branch) checked out now restored right after, even on failure; the working
+# tree must therefore be clean. The commit's executable then runs with SCENE_AB_BASE naming
+# BASE's: it starts both as servers, which set up the benchmarks' work, and asks them for
+# one turn of a benchmark at a time, base and head, then head and base, round after round
+# (100 rounds of build_scene and render_rgba, 12 of the first frame), so that both sides
+# share the runner's every slow and fast moment. A benchmark fails when the median over the
+# rounds of head's time over base's exceeds 1 + TOLERANCE. About a minute on a hosted
+# runner, after the two builds.
+#
+# Why: run one after the other, as this script used to run them, two runs of the same code
+# on a hosted runner came out from 13 % faster to 40 % slower than each other (#120); the
+# runner's speed drifts over seconds, and runs half a minute long each catch different
+# stretches of it.
+#
+# A BASE without the scene benchmarks, from before the interleaved comparison, or whose
+# benchmarks fail to build or run, has nothing to compare with and passes. Needs jq, and
+# `make fixtures` for the Natural Earth benchmarks, which are otherwise skipped on both
+# sides.
 
 # Everything runs from a function, which bash reads whole before running: checking out BASE
 # may rewrite this very file.
 main() {
   set -euo pipefail
-  local root base bench start home
+  local root base bench start dir cleanup exe
   root=$(cd "$(dirname "$0")/.." && pwd)
   base=${1:?usage: scripts/bench-scene-ab.sh BASE}
   bench=engine/crates/carto-render/benches/scene.rs
@@ -29,27 +42,48 @@ main() {
     echo "$base has no scene benchmarks ($bench): nothing to compare with"
     return 0
   fi
+  if ! git show "$base:$bench" | grep -q SCENE_AB_SERVE; then
+    echo "$base predates the interleaved comparison (#120): nothing to compare with"
+    return 0
+  fi
   if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     echo "bench-scene-ab: commit or stash your changes first; it checks out $base in place" >&2
     return 2
   fi
   # The branch to come back to, or the commit when detached (as in CI).
   start=$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)
-  home=${CRITERION_HOME:-$(mktemp -d "${TMPDIR:-/tmp}/bench-scene-ab.XXXXXX")}
-  export CRITERION_HOME=$home
-  trap 'git -C "$root" checkout --quiet "$start"' EXIT
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/bench-scene-ab.XXXXXX")
 
-  echo "::group::scene benchmarks of $base"
+  # The traps run after main has returned, without its locals: they get the values now.
+  cleanup="rm -rf $(printf %q "$dir")"
+  echo "::group::build the scene benchmarks of $base"
+  trap "git -C $(printf %q "$root") checkout --quiet $(printf %q "$start"); $cleanup" EXIT
   git checkout --quiet --detach "$base"
-  if ! (cd engine && cargo bench --workspace --bench scene --profile dev -- --save-baseline ab-base); then
-    echo "the benchmarks of $base failed: nothing to compare with"
+  # The commit's build writes its executable to the same path: keep a copy.
+  if exe=$(build_bench "$root") && [ -n "$exe" ]; then
+    cp "$exe" "$dir/scene-base"
   fi
-  echo "::endgroup::"
   git checkout --quiet "$start"
-  trap - EXIT
+  trap "$cleanup" EXIT
+  echo "::endgroup::"
+  if [ ! -x "$dir/scene-base" ]; then
+    echo "the benchmarks of $base failed to build: nothing to compare with"
+    return 0
+  fi
+  echo "::group::build the scene benchmarks of $start"
+  exe=$(build_bench "$root")
+  echo "::endgroup::"
 
-  echo "scene benchmarks of $start, against $base:"
-  (cd engine && cargo bench --workspace --bench scene --profile dev -- --baseline-lenient ab-base)
+  echo "scene benchmarks of $start against $base, interleaved:"
+  # From the crate's directory, as `cargo bench` runs benchmarks.
+  (cd engine/crates/carto-render && SCENE_AB_BASE="$dir/scene-base" "$exe")
+}
+
+# Builds the scene bench of the commit checked out and prints its executable's path.
+build_bench() {
+  (cd "$1/engine" && cargo bench --workspace --bench scene --profile dev --no-run \
+    --message-format=json-render-diagnostics) |
+    jq -r 'select(.reason == "compiler-artifact" and .target.name == "scene") | .executable // empty'
 }
 
 main "$@"
