@@ -167,7 +167,12 @@ such as a `PIVOT` whose `IN` list holds an expression (`IN (CAST(1 + 1 AS INTEGE
 Those are let through: one `SELECT` runs nothing when it is prepared, and DuckDB's binder
 reports anything wrong with it like any other style SQL. Only that answer (DuckDB's
 `serialization` error) is let through: any other error the serializer gives for a single
-statement is refused in DuckDB's words (`<Class> Error: …`, first line only).
+statement is refused in DuckDB's words (`<Class> Error: …`, first line only). Style SQL
+can't hold query parameters of its own: a `?`, `$1` or `$name` outside a string literal
+(`POP_EST > ?`) gives `style SQL can't use query parameters (?, $1, $name)`, counted from
+the parameter nodes of DuckDB's own parse, so `name <> '?'` is fine. Such a parameter
+would take one of the render's values or none, and DuckDB can't bind it without a value,
+so the check below refuses it just as the render does.
 
 SQL can be checked before it is in a style. `carto describe` lists the columns an
 expression can use, and `carto style check` compiles a filter or one expression (`--color`,
