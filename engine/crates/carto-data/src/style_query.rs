@@ -38,7 +38,7 @@
 
 use carto_core::{Bbox, Rule, SymbolLayer};
 
-use crate::db::{clip_expr, geographic_info, transform_expr};
+use crate::db::{geographic_info, transform_expr, transform_sql, try_clip_expr};
 use crate::{quote_ident, quote_literal};
 
 /// Alias of the one-row subquery that holds the render parameters. Imported
@@ -124,6 +124,12 @@ pub struct Slot {
 /// as GeoJSON, then one column per [`Slot`] in order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompiledQuery {
+    /// For a layer clipped to the map projection's domain, the start of a
+    /// query for the `rowid` and geometry of the features whose clip failed
+    /// in [`sql`](Self::sql) (`NULL` geometry; see [`ClipRepair`]), clipped
+    /// once made valid: it ends with `rowid IN `, and the feature ids in
+    /// parentheses complete it.
+    pub repair_sql: Option<String>,
     /// The `SELECT`, which [`Database::query_styled`](crate::Database::query_styled)
     /// prepares as one statement and runs with [`params`](Self::params)
     /// bound.
@@ -177,6 +183,25 @@ pub struct StyledRow {
     /// One value per [`Slot`], `None` where the expression gave `NULL` (or,
     /// for a length, something that is not a number).
     pub values: Vec<Option<SlotValue>>,
+    /// How clipping to the map projection's domain went for this feature.
+    pub repair: ClipRepair,
+}
+
+/// How a feature of a clipped layer got through the clip (#178). GEOS
+/// cannot overlay some invalid geometries (a `TopologyException`); rather
+/// than fail the whole query, such a feature is clipped once made valid
+/// (`ST_MakeValid`), or, if that fails too, comes back without a geometry
+/// so the scene builder can count it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ClipRepair {
+    /// Clipped as it is, or not clipped at all.
+    #[default]
+    None,
+    /// Clipped once made valid.
+    Repaired,
+    /// Not clipped even once made valid: it has no geometry
+    /// ([`StyledRow::geojson`] is empty) and is not drawn.
+    Skipped,
 }
 
 /// Compile `rule` against `source` into a single query.
@@ -246,7 +271,14 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
 
     let t = quote_ident(source.table);
     let g = format!("{t}.{}", quote_ident(source.geometry_column));
-    let geom = transform_expr(&g, source.crs, params.target_crs);
+    // Clipped without the repair, which a second query makes for the
+    // features it fails for (#178; `Database::query_styled`).
+    let clipped = try_clip_expr(&g, source.crs, params.target_crs);
+    let geom = transform_sql(
+        clipped.as_deref().unwrap_or(&g),
+        source.crs,
+        params.target_crs,
+    );
     let mut sql = format!("SELECT {t}.rowid, ST_AsGeoJSON({geom}) AS geom");
     for (i, slot) in slots.iter().enumerate() {
         // The newline ends a trailing `--` comment in the expression before
@@ -288,20 +320,29 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
     // also refers to the parameters (`view_bbox` is never NULL, so this
     // changes no result): a second test of the geometry column alone would
     // be pushed into the table scan beside the window, and DuckDB 1.5 then
-    // scans the whole table instead of the index.
-    if let Some(clipped) = clip_expr(&g, source.crs, params.target_crs) {
+    // scans the whole table instead of the index. A feature the clip fails
+    // for is `NULL` and stays, without a geometry, to be repaired (#178).
+    if let Some(clipped) = &clipped {
+        let kept = format!("NOT coalesce(ST_IsEmpty({clipped}), false)");
         if params.window.is_some() {
             sql.push_str(&format!(
-                " AND (NOT ST_IsEmpty({clipped}) OR {PARAMS_ALIAS}.view_bbox IS NULL)"
+                " AND ({kept} OR {PARAMS_ALIAS}.view_bbox IS NULL)"
             ));
         } else {
-            sql.push_str(&format!(" AND NOT ST_IsEmpty({clipped})"));
+            sql.push_str(&format!(" AND {kept}"));
         }
     }
     if let Some(filter) = rule.filter.as_deref().filter(|f| !f.trim().is_empty()) {
         sql.push_str(&format!(" AND ({filter}\n)"));
     }
+    let repair_sql = clipped.is_some().then(|| {
+        format!(
+            "SELECT {t}.rowid, ST_AsGeoJSON({}) FROM {t} WHERE {t}.rowid IN ",
+            transform_expr(&g, source.crs, params.target_crs)
+        )
+    });
     CompiledQuery {
+        repair_sql,
         sql,
         params: values,
         slots,
@@ -715,15 +756,31 @@ mod tests {
         assert!(q.slots.is_empty());
         assert!(!q.sql.contains(" AS p0"), "{}", q.sql);
         // The geometry is clipped to Equal Earth's domain, then projected.
-        let clipped = clip_expr("\"countries\".\"geom\"", "EPSG:4326", "EPSG:8857").unwrap();
+        // The clip has no repair, which a second query makes where it fails
+        // (#178).
+        let g = "\"countries\".\"geom\"";
+        let clipped = try_clip_expr(g, "EPSG:4326", "EPSG:8857").unwrap();
         assert!(
             q.sql.starts_with(&format!(
                 "SELECT \"countries\".rowid, ST_AsGeoJSON(ST_Transform({clipped}, \
-                 'EPSG:4326', 'EPSG:8857', true)) AS geom"
+                 'EPSG:4326', 'EPSG:8857', true)) AS geom\nFROM"
             )),
             "{}",
             q.sql
         );
+        assert!(!q.sql.contains("ST_MakeValid"));
+        assert_eq!(
+            q.repair_sql.as_deref(),
+            Some(
+                format!(
+                    "SELECT \"countries\".rowid, ST_AsGeoJSON({}) FROM \"countries\" \
+                     WHERE \"countries\".rowid IN ",
+                    crate::db::transform_expr(g, "EPSG:4326", "EPSG:8857")
+                )
+                .as_str()
+            )
+        );
+        assert!(q.repair_sql.as_ref().unwrap().contains("ST_MakeValid"));
         // The map CRS differs, so `view_bbox` is the view mapped into the
         // layer's CRS (evaluated in the db tests).
         assert!(
@@ -751,11 +808,12 @@ mod tests {
             "{}",
             q.sql
         );
-        // Features wholly outside the domain are left out.
+        // Features wholly outside the domain are left out; those the clip
+        // fails for stay, to be counted.
         assert!(
             q.sql.ends_with(&format!(
                 " AS view_bbox) AS __carto_params\nWHERE \"countries\".\"geom\" IS NOT NULL \
-                 AND NOT ST_IsEmpty({clipped})"
+                 AND NOT coalesce(ST_IsEmpty({clipped}), false)"
             )),
             "{}",
             q.sql
@@ -827,7 +885,7 @@ mod tests {
              CAST(('#000000'\n) AS VARCHAR) AS p3\nFROM"
         ));
         assert!(
-            q.sql.ends_with("END) AND (pop > 5 -- big ones\n)"),
+            q.sql.ends_with("END), false) AND (pop > 5 -- big ones\n)"),
             "{}",
             q.sql
         );
@@ -1011,13 +1069,14 @@ mod tests {
         assert!(
             q.sql.contains(
                 "\nWHERE ST_Intersects(\"countries\".\"geom\", \
-                 ST_MakeEnvelope(-1e1, 3.5e1, 3e1, 6.05e1)) AND (NOT ST_IsEmpty("
+                 ST_MakeEnvelope(-1e1, 3.5e1, 3e1, 6.05e1)) AND (NOT coalesce(ST_IsEmpty("
             ),
             "{}",
             q.sql
         );
         assert!(q.sql.contains("OR __carto_params.view_bbox IS NULL)"));
-        assert!(!q.sql.contains("IS NOT NULL"));
+        let filter = &q.sql[q.sql.find("\nWHERE").unwrap()..];
+        assert!(!filter.contains("IS NOT NULL"), "{filter}");
         let whole = compile(
             &rule(style.rules[0].symbol.clone(), None),
             &SOURCE,
@@ -1026,9 +1085,9 @@ mod tests {
         // The window is written in, not bound: the parameters are the same.
         assert_eq!(q.params, whole.params);
         assert!(
-            whole
-                .sql
-                .contains("\nWHERE \"countries\".\"geom\" IS NOT NULL AND NOT ST_IsEmpty(")
+            whole.sql.contains(
+                "\nWHERE \"countries\".\"geom\" IS NOT NULL AND NOT coalesce(ST_IsEmpty("
+            )
         );
         assert!(!whole.sql.contains("ST_Intersects(\"countries\".\"geom\""));
     }

@@ -8,7 +8,7 @@ use duckdb::Connection;
 
 use crate::domain::ProjectionDomain;
 use crate::style_query::{
-    CompiledQuery, Property, RenderParams, SlotValue, StyledRow, TableSource, compile,
+    ClipRepair, CompiledQuery, Property, RenderParams, SlotValue, StyledRow, TableSource, compile,
     helper_macros_sql, macro_name, probe_rule,
 };
 use crate::{DataError, quote_ident, quote_literal};
@@ -382,19 +382,71 @@ impl Database {
                         r.get::<_, Option<f64>>(column)?.map(SlotValue::Number)
                     });
                 }
+                // Without a geometry where the clip failed (#178); repaired
+                // below if it can be.
+                let geojson: Option<String> = r.get(1)?;
                 Ok(StyledRow {
                     feature_id: r.get(0)?,
-                    geojson: r.get(1)?,
+                    repair: if geojson.is_none() && query.repair_sql.is_some() {
+                        ClipRepair::Skipped
+                    } else {
+                        ClipRepair::None
+                    },
+                    geojson: geojson.unwrap_or_default(),
                     values,
                 })
             })?;
             rows.collect()
         })?;
+        self.repair_clipped(query, &mut rows)?;
         // A table scan gives them in order already.
         if !rows.is_sorted_by_key(|r| r.feature_id) {
             rows.sort_unstable_by_key(|r| r.feature_id);
         }
         Ok(rows)
+    }
+
+    /// Give the rows of [`query_styled`](Self::query_styled) whose clip
+    /// failed (an invalid geometry GEOS cannot overlay, #178) their geometry
+    /// clipped once made valid, by one more query for just those features
+    /// ([`CompiledQuery::repair_sql`]), and mark them
+    /// [`Repaired`](ClipRepair::Repaired); those that fail even then stay
+    /// [`Skipped`](ClipRepair::Skipped). Usually there are none, and no
+    /// query runs.
+    fn repair_clipped(
+        &self,
+        query: &CompiledQuery,
+        rows: &mut [StyledRow],
+    ) -> Result<(), DataError> {
+        let failed: Vec<String> = rows
+            .iter()
+            .filter(|r| r.repair == ClipRepair::Skipped)
+            .map(|r| r.feature_id.to_string())
+            .collect();
+        let Some(repair_sql) = query.repair_sql.as_deref().filter(|_| !failed.is_empty()) else {
+            return Ok(());
+        };
+        let sql = format!("{repair_sql}({})", failed.join(", "));
+        let repaired: std::collections::HashMap<i64, String> = self.run(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+            })?;
+            let mut repaired = std::collections::HashMap::new();
+            for row in rows {
+                if let (id, Some(geojson)) = row? {
+                    repaired.insert(id, geojson);
+                }
+            }
+            Ok(repaired)
+        })?;
+        for row in rows.iter_mut().filter(|r| r.repair == ClipRepair::Skipped) {
+            if let Some(geojson) = repaired.get(&row.feature_id) {
+                row.geojson = geojson.clone();
+                row.repair = ClipRepair::Repaired;
+            }
+        }
+        Ok(())
     }
 
     /// Check style SQL against `source` without running it: a rule's
@@ -781,7 +833,25 @@ fn spatial_error(e: duckdb::Error) -> DataError {
 /// change the coordinates PROJ starts from. `ST_Transform`, whose PROJ
 /// applies the source's prime meridian and unit itself, then needs no CRS
 /// in between.
+///
+/// A geometry GEOS cannot overlay as it is (an invalid polygon it throws a
+/// `TopologyException` for) is clipped once made valid, or else is `NULL`
+/// and left out, rather than failing the query (#178).
 pub(crate) fn clip_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> Option<String> {
+    clip_domain(source_crs, target_crs).map(|domain| domain.clip_sql(geom_sql, true))
+}
+
+/// [`clip_expr`] without the repair: a geometry GEOS cannot overlay as it
+/// is clips to `NULL`. A render clips with this, which keeps one copy of
+/// the domain's SQL in its query, and repairs those features in a second
+/// query (`CompiledQuery::repair_sql`; #178).
+pub(crate) fn try_clip_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> Option<String> {
+    clip_domain(source_crs, target_crs).map(|domain| domain.clip_sql(geom_sql, false))
+}
+
+/// The domain [`clip_expr`] clips a layer in `source_crs` to for a map in
+/// `target_crs`, if any.
+fn clip_domain(source_crs: &str, target_crs: &str) -> Option<std::sync::Arc<ProjectionDomain>> {
     if source_crs == target_crs {
         return None;
     }
@@ -790,7 +860,6 @@ pub(crate) fn clip_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> O
         return None;
     }
     ProjectionDomain::for_crs(target_crs, source.prime_meridian, source.degrees_per_unit)
-        .map(|domain| domain.clip_sql(geom_sql))
 }
 
 /// Whether `crs` is geographic: longitude and latitude, in degrees or another
@@ -927,8 +996,17 @@ pub(crate) fn transform_expr(geom_sql: &str, source_crs: &str, target_crs: &str)
         return geom_sql.to_string();
     }
     let clipped = clip_expr(geom_sql, source_crs, target_crs).unwrap_or_else(|| geom_sql.into());
+    transform_sql(&clipped, source_crs, target_crs)
+}
+
+/// SQL that reprojects `geom_sql`, already clipped if need be, from
+/// `source_crs` to `target_crs`: unchanged in the same CRS.
+pub(crate) fn transform_sql(geom_sql: &str, source_crs: &str, target_crs: &str) -> String {
+    if source_crs == target_crs {
+        return geom_sql.to_string();
+    }
     format!(
-        "ST_Transform({clipped}, {}, {}, true)",
+        "ST_Transform({geom_sql}, {}, {}, true)",
         quote_literal(source_crs),
         quote_literal(target_crs)
     )
@@ -2312,7 +2390,7 @@ mod tests {
         // 180° was cut there.
         let greenwich = ProjectionDomain::for_crs(target, 0.0, 1.0)
             .unwrap()
-            .clip_sql("\"geom\"");
+            .clip_sql("\"geom\"", true);
         let sql = format!("SELECT ST_NumGeometries({greenwich}) AS n FROM beyond_paris");
         let v: serde_json::Value = serde_json::from_str(&one(&db, &sql)).unwrap();
         assert_eq!(v["n"], 2, "{v}");

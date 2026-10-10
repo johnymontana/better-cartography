@@ -37,7 +37,7 @@ use carto_core::{
     VectorSource,
 };
 use carto_data::style_query::{self, Property, RenderParams, Slot, SlotValue, StyledRow};
-use carto_data::{DataError, Database, TableSource};
+use carto_data::{ClipRepair, DataError, Database, TableSource};
 use geo_types::{Coord, Geometry, LineString, Point, Polygon};
 
 use crate::RenderError;
@@ -355,6 +355,7 @@ pub(crate) fn build_fragment(
     // before any is drawn, so that the vertex budget goes to those in view
     // first.
     let mut skipped = HashSet::new();
+    let (mut repaired, mut unclippable) = (HashSet::new(), HashSet::new());
     let mut rules = Vec::new();
     let in_range = |rule: &&Rule| rule.applies_at(params.scale_denominator);
     for rule in style.rules.iter().filter(in_range) {
@@ -362,6 +363,18 @@ pub(crate) fn build_fragment(
         let features = rows
             .into_iter()
             .filter_map(|row| {
+                // An invalid geometry GEOS could not clip as it is was
+                // clipped once made valid, or else comes without one (#178).
+                match row.repair {
+                    ClipRepair::None => {}
+                    ClipRepair::Repaired => {
+                        repaired.insert(row.feature_id);
+                    }
+                    ClipRepair::Skipped => {
+                        unclippable.insert(row.feature_id);
+                        return None;
+                    }
+                }
                 // Features that do not survive projection come back with
                 // non-finite coordinates; skip them rather than failing
                 // the whole layer. Geographic layers are clipped to the
@@ -448,6 +461,22 @@ pub(crate) fn build_fragment(
             level.name = Some(format!("symbol level {}", i + 1));
             group.push(Item::Group(level));
         }
+    }
+    if !repaired.is_empty() {
+        warnings.push(format!(
+            "layer “{}”: repaired {} feature(s) with invalid geometry to clip them to the map \
+             projection",
+            layer.name,
+            repaired.len()
+        ));
+    }
+    if !unclippable.is_empty() {
+        warnings.push(format!(
+            "layer “{}”: skipped {} feature(s) with invalid geometry that could not be clipped \
+             to the map projection",
+            layer.name,
+            unclippable.len()
+        ));
     }
     if !skipped.is_empty() {
         warnings.push(format!(

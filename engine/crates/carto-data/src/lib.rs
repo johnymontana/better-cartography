@@ -14,7 +14,7 @@ pub use db::{
 };
 pub use raster::{RasterInfo, raster_info};
 pub use style_query::{
-    CompiledQuery, Property, RenderParams, Slot, SlotValue, StyledRow, TableSource,
+    ClipRepair, CompiledQuery, Property, RenderParams, Slot, SlotValue, StyledRow, TableSource,
 };
 pub use vector::{VectorInfo, VectorLayerInfo, validate_crs, vector_crs, vector_info};
 pub use window::layer_window;

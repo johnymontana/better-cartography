@@ -1970,6 +1970,62 @@ mod tests {
         }
     }
 
+    /// One invalid geometry the clip to the map projection's domain cannot
+    /// overlay (GEOS throws a `TopologyException` for a self-intersecting
+    /// polygon) neither fails the import nor the render (#178): the
+    /// feature is clipped once made valid and drawn, the rest as before,
+    /// and a warning says how many were repaired.
+    #[test]
+    fn an_invalid_geometry_is_repaired_for_the_clip() {
+        use carto_core::display_list::{Group, Item};
+        use std::collections::BTreeSet;
+        if !spatial_available() {
+            return;
+        }
+        // A square safely inside Web Mercator's latitudes, which skips the
+        // clip; a valid square and a bow tie that both reach past 85.05° N,
+        // so are clipped.
+        const SHAPES: &str = r#"{"type":"FeatureCollection","features":[
+          {"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}},
+          {"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[20,80],[30,80],[30,89],[20,89],[20,80]]]}},
+          {"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[0,80],[10,89],[10,80],[0,89],[0,80]]]}}
+        ]}"#;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("shapes.geojson");
+        std::fs::write(&path, SHAPES).unwrap();
+        let mut s = Session::new("t");
+        assert_eq!(s.crs(), "EPSG:3857");
+        // The import zooms to the clipped data, through the same clip.
+        s.import_vector(&path, None).unwrap();
+        let top = s.view_extent().max_y;
+        assert!(top > 1.5e7, "the clipped squares reach the top: {top}");
+
+        fn features(g: &Group, out: &mut BTreeSet<i64>) {
+            for item in &g.items {
+                match item {
+                    Item::Group(g) => features(g, out),
+                    Item::Path(p) => out.extend(p.feature.map(|f| f.feature_id)),
+                    _ => {}
+                }
+            }
+        }
+        let vp = Viewport::fit(s.view_extent(), 400, 400);
+        let dl = build_scene(s.database().unwrap(), s.project(), &vp).unwrap();
+        let mut drawn = BTreeSet::new();
+        features(&dl.root, &mut drawn);
+        assert_eq!(drawn.len(), 3, "every feature is drawn: {drawn:?}");
+        assert_eq!(
+            dl.warnings,
+            [
+                "layer “shapes”: repaired 1 feature(s) with invalid geometry to clip them to the \
+              map projection"
+            ]
+        );
+        // The PNG reports it too.
+        s.render_png(200, 200).unwrap();
+        assert_eq!(s.last_render_warnings(), dl.warnings);
+    }
+
     #[test]
     fn set_crs_is_one_undo_step() {
         if !spatial_available() {
