@@ -223,3 +223,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   usable value quote the property's SQL with each run of whitespace collapsed to one
   space (style SQL written over several lines) and escape control characters in the
   example value (`“Graz\n”`).
+- Geographic layers on another prime meridian (#121): a layer whose geographic CRS counts
+  longitudes from Paris (in degrees), Jakarta, Madrid or another meridian is clipped to the
+  map projection's domain shifted by that meridian's offset, which GDAL gives
+  (`carto_data::domain::prime_meridian_of`, read once per CRS with `is_geographic`), so it is
+  cut and split where the map is, as the same data in WGS 84 is, rather than at
+  Greenwich-based longitudes. The query window and `view_bbox` were already in the layer's
+  own degrees. Greenwich-based layers and the golden scenes are unchanged.
