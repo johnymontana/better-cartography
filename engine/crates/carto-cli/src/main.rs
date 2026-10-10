@@ -5,7 +5,10 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use carto_data::Database;
-use carto_session::{Bbox, Color, SimpleStyle, SvgExportOptions, SvgUnit};
+use carto_session::{
+    Bbox, Color, ExportSize, RasterExportOptions, RasterFormat, SimpleStyle, SvgExportOptions,
+    SvgUnit, TiffCompression,
+};
 use carto_session::{LayerSchema, LayerSummary, Session, StyleSqlKind};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
@@ -98,7 +101,8 @@ enum Command {
     /// move, group or ungroup layers, and save the package.
     Layer(LayerArgs),
     /// Export a package's current view to SVG (one group per layer, feature
-    /// ids, real text) or PNG.
+    /// ids, real text), PNG or GeoTIFF. Rasters are rendered in tiles, so
+    /// any size works (e.g. --page 594x841 --dpi 300 for A1).
     Export {
         package: PathBuf,
         #[arg(long, short)]
@@ -106,12 +110,12 @@ enum Command {
         /// Output format; by default taken from the extension of --out.
         #[arg(long, value_enum)]
         format: Option<ExportFormat>,
-        /// Page width in scene units: pixels for PNG, points (or CSS pixels) for SVG.
-        /// The engine refuses a zero width or height, as `Engine.export_svg`
+        /// Page width in scene units: pixels for PNG and TIFF, points (or CSS pixels)
+        /// for SVG. The engine refuses a zero width or height, as `Engine.export_svg`
         /// does, so the rule is not repeated here.
-        #[arg(long, default_value_t = 1600)]
+        #[arg(long, default_value_t = 1600, conflicts_with = "page")]
         width: u32,
-        #[arg(long, default_value_t = 1000)]
+        #[arg(long, default_value_t = 1000, conflicts_with = "page")]
         height: u32,
         /// SVG: decimal places of coordinates, 0 to 6; the engine
         /// (`SvgOptions::MAX_PRECISION`) refuses more.
@@ -133,7 +137,128 @@ enum Command {
         /// longer be edited as text).
         #[arg(long)]
         outline_text: bool,
+        #[command(flatten)]
+        raster: RasterArgs,
     },
+}
+
+/// `carto export`'s PNG and TIFF options.
+#[derive(Args, Debug, Clone, PartialEq)]
+struct RasterArgs {
+    /// PNG/TIFF: resolution in dots per inch (default 72). With --width and
+    /// --height the page is width × 72 / dpi points; style lengths are in
+    /// points, so a higher dpi draws the same map with more pixels.
+    #[arg(long)]
+    dpi: Option<f64>,
+    /// PNG/TIFF: page size in millimetres, WxH (e.g. 594x841 for A1), instead
+    /// of --width and --height; needs --dpi.
+    #[arg(long, value_parser = parse_page, requires = "dpi", value_name = "WxH")]
+    page: Option<(f64, f64)>,
+    /// PNG/TIFF: transparent instead of white paper (an alpha channel).
+    #[arg(long)]
+    transparent: bool,
+    /// PNG/TIFF: also write a world file (<stem>.pgw or .tfw) and <stem>.prj.
+    #[arg(long)]
+    world_file: bool,
+    /// TIFF: compression (default lzw).
+    #[arg(long, value_enum)]
+    compress: Option<Compress>,
+    /// PNG/TIFF: export this extent instead of the package's view, in map CRS
+    /// units: minx,miny,maxx,maxy. It is widened to the image's aspect ratio;
+    /// the package is not changed.
+    #[arg(long, value_parser = parse_extent, allow_hyphen_values = true)]
+    extent: Option<Bbox>,
+    /// PNG/TIFF: print progress on stderr, one line per strip of rows.
+    #[arg(long)]
+    progress: bool,
+}
+
+impl RasterArgs {
+    /// The flags given that only rasters take, for refusing them with SVG.
+    fn given(&self) -> Vec<&'static str> {
+        let flags = [
+            ("--dpi", self.dpi.is_some()),
+            ("--page", self.page.is_some()),
+            ("--transparent", self.transparent),
+            ("--world-file", self.world_file),
+            ("--compress", self.compress.is_some()),
+            ("--extent", self.extent.is_some()),
+            ("--progress", self.progress),
+        ];
+        flags.iter().filter(|f| f.1).map(|f| f.0).collect()
+    }
+
+    fn options(
+        &self,
+        format: ExportFormat,
+        width: u32,
+        height: u32,
+    ) -> Result<RasterExportOptions> {
+        let format = match format {
+            ExportFormat::Png => {
+                if self.compress.is_some() {
+                    bail!("--compress applies to TIFF only");
+                }
+                RasterFormat::Png
+            }
+            ExportFormat::Tiff => RasterFormat::Tiff {
+                compression: self.compress.unwrap_or(Compress::Lzw).into(),
+            },
+            ExportFormat::Svg => bail!("SVG is not a raster format"),
+        };
+        let dpi = self.dpi.unwrap_or(72.0);
+        let size = match self.page {
+            Some((width_mm, height_mm)) => ExportSize::Page {
+                width_mm,
+                height_mm,
+                dpi,
+            },
+            None => ExportSize::Pixels { width, height, dpi },
+        };
+        Ok(RasterExportOptions {
+            format,
+            size,
+            background: (!self.transparent).then_some(Color::WHITE),
+            world_file: self.world_file,
+            extent: self.extent,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Compress {
+    Lzw,
+    Deflate,
+    None,
+}
+
+impl From<Compress> for TiffCompression {
+    fn from(c: Compress) -> Self {
+        match c {
+            Compress::Lzw => TiffCompression::Lzw,
+            Compress::Deflate => TiffCompression::Deflate,
+            Compress::None => TiffCompression::None,
+        }
+    }
+}
+
+/// `WxH` in millimetres, e.g. `594x841`.
+fn parse_page(s: &str) -> Result<(f64, f64), String> {
+    let (w, h) = s
+        .split_once(['x', 'X', '×'])
+        .ok_or_else(|| format!("expected WxH in millimetres, e.g. 594x841, got {s:?}"))?;
+    let mm = |v: &str| -> Result<f64, String> {
+        let v: f64 = v
+            .trim()
+            .parse()
+            .map_err(|e| format!("expected WxH in millimetres: {e}"))?;
+        if v.is_finite() && v > 0.0 {
+            Ok(v)
+        } else {
+            Err("the page sides must be positive".into())
+        }
+    };
+    Ok((mm(w)?, mm(h)?))
 }
 
 #[derive(Args)]
@@ -224,6 +349,13 @@ enum LayerAction {
         package: PathBuf,
         /// The group's id, as printed by `carto layers`.
         layer: String,
+    },
+    /// Remove layers (a group with what is in it), as one undo step.
+    Remove {
+        package: PathBuf,
+        /// Layer ids, as printed by `carto layers`.
+        #[arg(required = true)]
+        layers: Vec<String>,
     },
 }
 
@@ -379,6 +511,12 @@ fn layer_action(action: LayerAction) -> Result<()> {
             s.save_package(&package).context("saving package")?;
             println!("ungrouped “{name}”");
         }
+        LayerAction::Remove { package, layers } => {
+            let mut s = Session::open_package(&package).context("opening package")?;
+            let n = s.remove_layers(&layers).context("removing")?;
+            s.save_package(&package).context("saving package")?;
+            println!("removed {n} layer{}", if n == 1 { "" } else { "s" });
+        }
     }
     Ok(())
 }
@@ -387,6 +525,7 @@ fn layer_action(action: LayerAction) -> Result<()> {
 enum ExportFormat {
     Svg,
     Png,
+    Tiff,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -417,8 +556,9 @@ fn export_format(format: Option<ExportFormat>, out: &std::path::Path) -> Result<
     match ext.as_deref() {
         Some("svg") => Ok(ExportFormat::Svg),
         Some("png") => Ok(ExportFormat::Png),
+        Some("tif" | "tiff") => Ok(ExportFormat::Tiff),
         _ => bail!(
-            "cannot tell the format of {} from its extension; pass --format svg or --format png",
+            "cannot tell the format of {} from its extension; pass --format svg, png or tiff",
             out.display()
         ),
     }
@@ -854,20 +994,35 @@ fn main() -> Result<()> {
             illustrator,
             link_images,
             outline_text,
+            raster,
         } => {
             let s = Session::open_package(&package).context("opening package")?;
-            match export_format(format, &out)? {
-                ExportFormat::Png => {
+            let format = export_format(format, &out)?;
+            if format == ExportFormat::Svg && !raster.given().is_empty() {
+                bail!("{} apply to PNG and TIFF only", raster.given().join(", "));
+            }
+            match format {
+                ExportFormat::Png | ExportFormat::Tiff => {
                     if illustrator || link_images || outline_text {
                         bail!("--illustrator, --link-images and --outline-text apply to SVG only");
                     }
-                    let png = s.render_png(width, height).context("rendering")?;
-                    std::fs::write(&out, png)
-                        .with_context(|| format!("writing {}", out.display()))?;
+                    let options = raster.options(format, width, height)?;
+                    let job = s.prepare_raster_export(&options).context("rendering")?;
                     for warning in s.last_render_warnings() {
                         eprintln!("warning: {warning}");
                     }
-                    println!("wrote {} ({width}×{height} px)", out.display());
+                    let mut progress = |p: carto_session::ExportProgress| {
+                        if raster.progress {
+                            eprintln!("rendered {}/{} strips", p.done_rows, p.total_rows);
+                        }
+                        true
+                    };
+                    let written = job.run(&out, &mut progress).context("exporting")?;
+                    let (w, h) = (written.width, written.height);
+                    println!("wrote {} ({w}×{h} px)", out.display());
+                    for file in &written.files[1..] {
+                        println!("wrote {}", file.display());
+                    }
                 }
                 ExportFormat::Svg => {
                     let options = SvgExportOptions {
@@ -1053,6 +1208,15 @@ mod tests {
             Some(LayerAction::Group { layers, name, .. }) if layers == ["a", "b"] && name == "Water"
         ));
         assert!(parse(&["move", "m.bcarto", "id", "--index", "2"]).is_ok());
+        let Command::Layer(remove) = parse(&["remove", "m.bcarto", "a", "b"]).unwrap().command
+        else {
+            panic!("not a layer command");
+        };
+        assert!(matches!(
+            remove.action,
+            Some(LayerAction::Remove { layers, .. }) if layers == ["a", "b"]
+        ));
+        assert!(parse(&["remove", "m.bcarto"]).is_err(), "no layer");
         assert!(parse(&["m.bcarto", "id"]).is_err(), "nothing to change");
         assert!(parse(&["m.bcarto", "id", "--lock", "--unlock"]).is_err());
         assert!(parse(&["move", "m.bcarto", "id"]).is_err(), "no --index");
@@ -1085,6 +1249,91 @@ mod tests {
         );
         assert_eq!(scale_range_text(Some(2500.5), None), "1:2500.5..");
         assert_eq!(scale_range_text(None, None), "none");
+    }
+
+    fn export_args(args: &[&str]) -> Result<(u32, u32, RasterArgs), clap::Error> {
+        let cli =
+            Cli::try_parse_from([&["carto", "export", "m.bcarto", "-o", "m.png"], args].concat())?;
+        let Command::Export {
+            width,
+            height,
+            raster,
+            ..
+        } = cli.command
+        else {
+            panic!("not an export command");
+        };
+        Ok((width, height, raster))
+    }
+
+    #[test]
+    fn raster_export_flags_parse() {
+        let (w, h, raster) = export_args(&[
+            "--page",
+            "594x841",
+            "--dpi",
+            "300",
+            "--transparent",
+            "--world-file",
+            "--extent",
+            "-1,-2,3,4",
+            "--progress",
+        ])
+        .unwrap();
+        assert_eq!((w, h), (1600, 1000), "the defaults, unused");
+        assert_eq!(raster.page, Some((594.0, 841.0)));
+        assert_eq!(raster.dpi, Some(300.0));
+        let options = raster.options(ExportFormat::Png, w, h).unwrap();
+        assert_eq!(
+            options.size,
+            ExportSize::Page {
+                width_mm: 594.0,
+                height_mm: 841.0,
+                dpi: 300.0
+            }
+        );
+        assert_eq!(options.background, None);
+        assert!(options.world_file);
+        assert_eq!(options.extent, Some(Bbox::new(-1.0, -2.0, 3.0, 4.0)));
+        assert_eq!(raster.given().len(), 6);
+
+        let (w, h, raster) = export_args(&["--width", "800", "--height", "600"]).unwrap();
+        let options = raster.options(ExportFormat::Tiff, w, h).unwrap();
+        assert_eq!(
+            options.size,
+            ExportSize::Pixels {
+                width: 800,
+                height: 600,
+                dpi: 72.0
+            }
+        );
+        assert_eq!(options.background, Some(Color::WHITE));
+        assert_eq!(
+            options.format,
+            RasterFormat::Tiff {
+                compression: TiffCompression::Lzw
+            }
+        );
+        assert!(raster.given().is_empty());
+
+        let (w, h, raster) = export_args(&["--compress", "deflate"]).unwrap();
+        assert!(
+            raster.options(ExportFormat::Png, w, h).is_err(),
+            "TIFF only"
+        );
+        assert_eq!(
+            raster.options(ExportFormat::Tiff, w, h).unwrap().format,
+            RasterFormat::Tiff {
+                compression: TiffCompression::Deflate
+            }
+        );
+
+        assert!(export_args(&["--page", "594x841"]).is_err(), "needs --dpi");
+        assert!(export_args(&["--page", "594x841", "--dpi", "300", "--width", "10"]).is_err());
+        for bad in ["594", "0x841", "ax841", "594x-1"] {
+            assert!(parse_page(bad).is_err(), "{bad}");
+        }
+        assert_eq!(parse_page("210×297"), Ok((210.0, 297.0)));
     }
 
     #[test]
@@ -1162,6 +1411,8 @@ mod tests {
         assert_eq!(format(None, "map.svg").unwrap(), ExportFormat::Svg);
         assert_eq!(format(None, "out/Map.SVG").unwrap(), ExportFormat::Svg);
         assert_eq!(format(None, "map.Png").unwrap(), ExportFormat::Png);
+        assert_eq!(format(None, "map.tif").unwrap(), ExportFormat::Tiff);
+        assert_eq!(format(None, "map.TIFF").unwrap(), ExportFormat::Tiff);
         assert_eq!(
             format(Some(ExportFormat::Png), "map.svg").unwrap(),
             ExportFormat::Png,

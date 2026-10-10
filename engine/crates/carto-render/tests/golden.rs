@@ -415,6 +415,40 @@ fn polygons_3857() {
     assert_scene("polygons-3857");
 }
 
+/// The polygons scene exported at 144 dpi (#23): the same 320×200-point
+/// display list drawn at two pixels per point in 2 × 2 tiles of 320×200
+/// pixels, the way a raster export draws, and compared with a 640×400
+/// reference.
+#[test]
+fn polygons_3857_144dpi() {
+    let name = "polygons-3857";
+    let Some(db) = database(name) else {
+        return;
+    };
+    let project = scene(name);
+    let vp = viewport(&db, &project);
+    let dl = display_list(&db, &project, &vp);
+    let (width, height) = (WIDTH * 2, HEIGHT * 2);
+    let mut rgba = Vec::new();
+    let mut strips = 0;
+    let done = carto_render::render_tiled(
+        &dl,
+        2.0,
+        (width, height),
+        Some(Color::WHITE),
+        WIDTH,
+        &mut |strip| {
+            strips += 1;
+            rgba.extend_from_slice(&strip.rgba);
+            Ok(true)
+        },
+    )
+    .unwrap();
+    assert!(done);
+    assert_eq!(strips, 2);
+    golden::assert_png(&golden_dir(), "polygons-3857-144dpi", &rgba, width, height);
+}
+
 #[test]
 fn lines_3857() {
     assert_scene("lines-3857");
