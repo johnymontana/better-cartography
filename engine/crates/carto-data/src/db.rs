@@ -794,6 +794,15 @@ pub fn is_geographic(crs: &str) -> bool {
     geographic_info(crs).geographic
 }
 
+/// The size of a geographic CRS's angular unit in degrees (1 for degrees,
+/// 0.9 for grads), or `None` when the CRS is not [geographic](is_geographic).
+/// The map scale reads it to turn a geographic map's units into ground
+/// distance (#179).
+pub fn geographic_degrees_per_unit(crs: &str) -> Option<f64> {
+    let info = geographic_info(crs);
+    info.geographic.then_some(info.degrees_per_unit)
+}
+
 /// What clipping and the query windows need to know of a layer's CRS.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GeographicInfo {

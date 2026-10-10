@@ -478,7 +478,7 @@ fn rules_3857() {
         unreachable!("the rules scene is one vector layer")
     };
     for (golden, vp, expected) in rules_views(viewport(&db, &project)) {
-        let scale = vp.scale_denominator(false);
+        let scale = vp.scale_denominator(None);
         let applicable: Vec<_> = style.rules.iter().filter(|r| r.applies_at(scale)).collect();
         let names: Vec<_> = applicable.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, expected, "{golden} at 1 : {scale:.3e}");
