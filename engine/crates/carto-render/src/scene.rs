@@ -288,8 +288,23 @@ fn assemble_layer(
                 warnings.extend(f.warnings);
             }
         }
-        // File-backed vectors (M1), rasters (M1) and terrain (M2) are not drawn yet.
-        LayerKind::Vector { .. } | LayerKind::Raster { .. } | LayerKind::Terrain { .. } => {}
+        // Layers the renderer cannot draw yet keep their (empty) group, so
+        // the scene still mirrors the layer tree, and say so: a layer never
+        // draws nothing without a warning saying why (#218).
+        LayerKind::Vector {
+            source: VectorSource::File { path, .. },
+            ..
+        } => warnings.push(format!(
+            "layer “{}” was not drawn: it reads the file {} directly, which the renderer \
+             does not support yet; import the file into the project to draw it",
+            layer.name,
+            path.display()
+        )),
+        LayerKind::Raster { .. } | LayerKind::Terrain { .. } => warnings.push(format!(
+            "layer “{}” was not drawn: {} layers are not supported by the renderer yet",
+            layer.name,
+            layer.kind.type_name()
+        )),
     }
     Some(group)
 }
@@ -1660,6 +1675,124 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// A file-backed vector layer is not drawn yet; the scene has an empty
+    /// group for it and exactly one warning naming it, and the table-backed
+    /// layers beside it draw as before (#218).
+    #[test]
+    fn a_file_backed_vector_layer_warns_once_by_name() {
+        let Some(db) = test_db() else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("squares.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}}]}"#,
+        )
+        .unwrap();
+        db.import_vector(&path, "squares").unwrap();
+        let mut project = Project::new("file");
+        project.crs = carto_core::Crs::WGS84;
+        project.layers.push(table_layer(
+            "squares",
+            carto_core::VectorStyle::default_polygon(),
+        ));
+        project.layers.push(Layer::vector(
+            "Squares from disk",
+            VectorSource::File {
+                path: path.clone(),
+                layer: None,
+                crs: None,
+            },
+            carto_core::VectorStyle::default_polygon(),
+        ));
+        let vp = Viewport::fit(Bbox::new(-5.0, -5.0, 15.0, 15.0), 200, 200);
+        let dl = build_scene(&db, &project, &vp).unwrap();
+        let file_warnings: Vec<_> = dl
+            .warnings
+            .iter()
+            .filter(|w| w.contains("Squares from disk"))
+            .collect();
+        assert_eq!(file_warnings.len(), 1, "{:?}", dl.warnings);
+        assert!(
+            file_warnings[0].contains("squares.geojson"),
+            "{file_warnings:?}"
+        );
+        assert_eq!(dl.warnings.len(), 1, "{:?}", dl.warnings);
+        let groups: Vec<&Group> = dl
+            .root
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Group(g) => Some(g),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(drawn_ids(&groups[0].items), [0], "the table layer draws");
+        assert_eq!(groups[1].name.as_deref(), Some("Squares from disk"));
+        assert!(groups[1].items.is_empty());
+    }
+
+    /// No visible layer draws nothing in silence: every kind the renderer
+    /// cannot draw yet, at any depth of the tree, gets one warning naming
+    /// it; hidden layers and those out of scale range get none.
+    #[test]
+    fn every_undrawable_visible_layer_warns_once() {
+        let raster = || carto_core::RasterSource {
+            path: "dem.tif".into(),
+        };
+        let file = |name: &str| {
+            Layer::vector(
+                name,
+                VectorSource::File {
+                    path: "roads.geojson".into(),
+                    layer: Some("roads".into()),
+                    crs: None,
+                },
+                carto_core::VectorStyle::default_line(),
+            )
+        };
+        let mut hidden = file("Hidden file");
+        hidden.visible = false;
+        let mut out_of_range = Layer::new("Far raster", LayerKind::Raster { source: raster() });
+        out_of_range.max_scale = Some(1.0);
+        let mut project = Project::new("undrawable");
+        project.layers = vec![
+            Layer::new("Imagery", LayerKind::Raster { source: raster() }),
+            Layer::group(
+                "Base",
+                vec![
+                    file("Roads file"),
+                    Layer::new(
+                        "Relief",
+                        LayerKind::Terrain {
+                            source: raster(),
+                            pipeline: carto_core::terrain::TerrainPipeline::default(),
+                        },
+                    ),
+                    hidden,
+                    out_of_range,
+                ],
+            ),
+        ];
+        let vp = Viewport::fit(Bbox::new(0.0, 0.0, 10.0, 10.0), 100, 100);
+        let dl = assemble(&project, &vp, &mut |_| None);
+        assert_eq!(dl.warnings.len(), 3, "{:?}", dl.warnings);
+        for (name, kind) in [
+            ("Imagery", "raster"),
+            ("Roads file", "roads.geojson"),
+            ("Relief", "terrain"),
+        ] {
+            let matching: Vec<_> = dl
+                .warnings
+                .iter()
+                .filter(|w| w.contains(&format!("“{name}”")))
+                .collect();
+            assert_eq!(matching.len(), 1, "{name}: {:?}", dl.warnings);
+            assert!(matching[0].contains(kind), "{matching:?}");
+        }
     }
 
     /// A layer reads what lies within one view size around the view. Over
