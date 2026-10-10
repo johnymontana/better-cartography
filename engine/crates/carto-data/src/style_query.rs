@@ -595,10 +595,18 @@ pub(crate) fn helper_macros_sql() -> Vec<String> {
         ));
     }
     ramps.push_str(" ELSE CAST(NULL AS INTEGER[][]) END");
-    // A ramp of n stops has n - 1 segments; `x` runs over 0..n - 1 and
-    // falls in the 0-based segment `least(floor(x), n - 2)`.
-    let segments = "(len(__carto_ramp(name)) - 1)";
-    let segment = "least(floor(x), len(__carto_ramp(name)) - 2)";
+    // A ramp of n stops (`r`, a list of [r, g, b]) has n - 1 segments; `x`
+    // runs over 0..n - 1 and falls in the 0-based segment
+    // `least(floor(x), n - 2)`.
+    //
+    // `__carto_ramp(name)`, the CASE over every library ramp, appears once
+    // in the expanded body of `color_ramp`, bound to a lambda parameter.
+    // A macro is expanded by substitution, and DuckDB binds the expanded
+    // body when the macro is created, on every connection: written with
+    // `__carto_ramp(name)` at each use of the stops (dozens, once nested
+    // macros repeat their arguments), creating it took most of a second,
+    // which every new render-thread connection paid (#27).
+    let segment = "least(floor(x), len(r) - 2)";
     let index = format!("CAST({segment} AS BIGINT)");
     vec![
         "CREATE OR REPLACE TEMP MACRO __carto_clamp01(x DOUBLE) AS \
@@ -620,20 +628,24 @@ pub(crate) fn helper_macros_sql() -> Vec<String> {
            CASE WHEN scale > 0 THEN base * reference_scale / scale ELSE base END"
             .to_string(),
         format!("CREATE OR REPLACE TEMP MACRO __carto_ramp(name VARCHAR) AS {ramps}"),
-        // Channel `c` (1–3) of ramp `name` at `x` in 0..segments.
+        // Channel `c` (1–3) of the stops `r` at `x` in 0..len(r) - 1.
         format!(
-            "CREATE OR REPLACE TEMP MACRO __carto_ramp_channel(name VARCHAR, x DOUBLE, c BIGINT) AS \
+            "CREATE OR REPLACE TEMP MACRO __carto_ramp_channel(r INTEGER[][], x DOUBLE, c BIGINT) AS \
                CAST(round(interpolate_linear(x, \
-                 {segment}, CAST(__carto_ramp(name)[{index} + 1][c] AS DOUBLE), \
-                 {segment} + 1, CAST(__carto_ramp(name)[{index} + 2][c] AS DOUBLE))) AS INTEGER)"
+                 {segment}, CAST(r[{index} + 1][c] AS DOUBLE), \
+                 {segment} + 1, CAST(r[{index} + 2][c] AS DOUBLE))) AS INTEGER)"
         ),
-        format!(
-            "CREATE OR REPLACE TEMP MACRO color_ramp(name VARCHAR, t DOUBLE) AS \
-               printf('#%02x%02x%02x', \
-                 __carto_ramp_channel(name, __carto_clamp01(t) * {segments}, 1), \
-                 __carto_ramp_channel(name, __carto_clamp01(t) * {segments}, 2), \
-                 __carto_ramp_channel(name, __carto_clamp01(t) * {segments}, 3))"
-        ),
+        // The hex colour of the stops `r` at `x` in 0..len(r) - 1.
+        "CREATE OR REPLACE TEMP MACRO __carto_ramp_hex(r INTEGER[][], x DOUBLE) AS \
+           printf('#%02x%02x%02x', \
+             __carto_ramp_channel(r, x, 1), \
+             __carto_ramp_channel(r, x, 2), \
+             __carto_ramp_channel(r, x, 3))"
+            .to_string(),
+        "CREATE OR REPLACE TEMP MACRO color_ramp(name VARCHAR, t DOUBLE) AS \
+           list_transform([__carto_ramp(name)], \
+             lambda r: __carto_ramp_hex(r, __carto_clamp01(t) * (len(r) - 1)))[1]"
+            .to_string(),
     ]
 }
 
