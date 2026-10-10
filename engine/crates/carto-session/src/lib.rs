@@ -1010,7 +1010,8 @@ impl Session {
         let vp = Viewport::fit(view, 1000, 1000);
         let params = carto_data::RenderParams {
             target_crs: &target_crs,
-            scale_denominator: vp.scale_denominator(carto_data::is_geographic(&target_crs)),
+            scale_denominator: vp
+                .scale_denominator(carto_data::geographic_degrees_per_unit(&target_crs)),
             view_bbox: view,
             window: None,
         };
