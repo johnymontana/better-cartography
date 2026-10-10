@@ -117,29 +117,77 @@ enum Command {
         width: u32,
         #[arg(long, default_value_t = 1000, conflicts_with = "page")]
         height: u32,
-        /// SVG: decimal places of coordinates, 0 to 6; the engine
-        /// (`SvgOptions::MAX_PRECISION`) refuses more.
-        #[arg(long, default_value_t = 2)]
-        precision: u8,
-        /// SVG: unit of the page size; the viewBox stays in scene units.
-        #[arg(long, value_enum, default_value_t = Unit::Px)]
-        unit: Unit,
-        /// SVG: Illustrator profile (ids named after layers, and
-        /// `<layer>.<feature id>`, which Illustrator shows in its Layers panel).
-        #[arg(long)]
-        illustrator: bool,
-        /// SVG: write images as PNG files next to the SVG and link them,
-        /// instead of embedding them.
-        #[arg(long)]
-        link_images: bool,
-        /// SVG: write text as glyph outlines instead of `<text>`, for a file
-        /// that must look the same without the fonts (the text can then no
-        /// longer be edited as text).
-        #[arg(long)]
-        outline_text: bool,
+        #[command(flatten)]
+        svg: SvgArgs,
         #[command(flatten)]
         raster: RasterArgs,
     },
+}
+
+/// `carto export`'s SVG options. Those with a default are `Option`s so that
+/// giving them with PNG or TIFF is refused rather than silently ignored.
+#[derive(Args, Debug, Clone, PartialEq)]
+struct SvgArgs {
+    /// SVG: decimal places of coordinates, 0 to 6 (default 2); the engine
+    /// (`SvgOptions::MAX_PRECISION`) refuses more.
+    #[arg(long)]
+    precision: Option<u8>,
+    /// SVG: unit of the page size (default px); the viewBox stays in scene
+    /// units.
+    #[arg(long, value_enum)]
+    unit: Option<Unit>,
+    /// SVG: Illustrator profile (ids named after layers, and
+    /// `<layer>.<feature id>`, which Illustrator shows in its Layers panel).
+    #[arg(long)]
+    illustrator: bool,
+    /// SVG: write images as PNG files next to the SVG and link them,
+    /// instead of embedding them.
+    #[arg(long)]
+    link_images: bool,
+    /// SVG: write text as glyph outlines instead of `<text>`, for a file
+    /// that must look the same without the fonts (the text can then no
+    /// longer be edited as text).
+    #[arg(long)]
+    outline_text: bool,
+}
+
+impl SvgArgs {
+    const DEFAULT_PRECISION: u8 = 2;
+
+    /// The flags given that only SVG takes, for refusing them with rasters.
+    fn given(&self) -> Vec<&'static str> {
+        let flags = [
+            ("--precision", self.precision.is_some()),
+            ("--unit", self.unit.is_some()),
+            ("--illustrator", self.illustrator),
+            ("--link-images", self.link_images),
+            ("--outline-text", self.outline_text),
+        ];
+        flags.iter().filter(|f| f.1).map(|f| f.0).collect()
+    }
+
+    fn options(&self) -> SvgExportOptions {
+        SvgExportOptions {
+            precision: self.precision.unwrap_or(Self::DEFAULT_PRECISION).into(),
+            unit: self.unit.unwrap_or(Unit::Px).into(),
+            illustrator: self.illustrator,
+            link_images: self.link_images,
+            outline_text: self.outline_text,
+        }
+    }
+}
+
+/// Refuses the flags that an export to `format` would ignore, naming them.
+fn check_export_flags(format: ExportFormat, svg: &SvgArgs, raster: &RasterArgs) -> Result<()> {
+    let (ignored, applies_to) = match format {
+        ExportFormat::Svg => (raster.given(), "PNG and TIFF"),
+        ExportFormat::Png | ExportFormat::Tiff => (svg.given(), "SVG"),
+    };
+    match ignored.as_slice() {
+        [] => Ok(()),
+        [flag] => bail!("{flag} applies to {applies_to} only"),
+        flags => bail!("{} apply to {applies_to} only", flags.join(", ")),
+    }
 }
 
 /// `carto export`'s PNG and TIFF options.
@@ -528,7 +576,7 @@ enum ExportFormat {
     Tiff,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 enum Unit {
     Px,
     Pt,
@@ -989,23 +1037,14 @@ fn main() -> Result<()> {
             format,
             width,
             height,
-            precision,
-            unit,
-            illustrator,
-            link_images,
-            outline_text,
+            svg,
             raster,
         } => {
-            let s = Session::open_package(&package).context("opening package")?;
             let format = export_format(format, &out)?;
-            if format == ExportFormat::Svg && !raster.given().is_empty() {
-                bail!("{} apply to PNG and TIFF only", raster.given().join(", "));
-            }
+            check_export_flags(format, &svg, &raster)?;
+            let s = Session::open_package(&package).context("opening package")?;
             match format {
                 ExportFormat::Png | ExportFormat::Tiff => {
-                    if illustrator || link_images || outline_text {
-                        bail!("--illustrator, --link-images and --outline-text apply to SVG only");
-                    }
                     let options = raster.options(format, width, height)?;
                     let job = s.prepare_raster_export(&options).context("rendering")?;
                     for warning in s.last_render_warnings() {
@@ -1025,13 +1064,7 @@ fn main() -> Result<()> {
                     }
                 }
                 ExportFormat::Svg => {
-                    let options = SvgExportOptions {
-                        precision: precision.into(),
-                        unit: unit.into(),
-                        illustrator,
-                        link_images,
-                        outline_text,
-                    };
+                    let options = svg.options();
                     let written = s
                         .export_svg(&out, width, height, &options)
                         .context("exporting SVG")?;
@@ -1146,13 +1179,11 @@ mod tests {
             "7",
         ])
         .unwrap();
-        let Command::Export {
-            width, precision, ..
-        } = cli.command
-        else {
+        let Command::Export { width, svg, .. } = cli.command else {
             panic!("not an export command");
         };
-        assert_eq!((width, precision), (0, 7));
+        assert_eq!((width, svg.precision), (0, Some(7)));
+        assert_eq!(svg.options().precision, 7);
     }
 
     #[test]
@@ -1162,14 +1193,81 @@ mod tests {
                 [&["carto", "export", "map.bcarto", "-o", "map.svg"], args].concat(),
             )
             .unwrap();
-            let Command::Export { outline_text, .. } = cli.command else {
+            let Command::Export { svg, .. } = cli.command else {
                 panic!("not an export command");
             };
-            outline_text
+            svg.outline_text
         };
         assert!(!outline_text(&[]));
         assert!(outline_text(&["--outline-text"]));
         assert!(outline_text(&["--illustrator", "--outline-text"]));
+    }
+
+    /// Parses `carto export map.bcarto -o <out> <args…>` and returns what
+    /// `check_export_flags` says about it.
+    fn export_flags_check(out: &str, args: &[&str]) -> Result<()> {
+        let cli =
+            Cli::try_parse_from([&["carto", "export", "map.bcarto", "-o", out], args].concat())
+                .unwrap();
+        let Command::Export {
+            out,
+            format,
+            svg,
+            raster,
+            ..
+        } = cli.command
+        else {
+            panic!("not an export command");
+        };
+        check_export_flags(export_format(format, &out)?, &svg, &raster)
+    }
+
+    /// #169: SVG-only flags given for a raster are refused, naming them,
+    /// instead of being ignored; the defaults alone are not "given".
+    #[test]
+    fn raster_export_refuses_svg_only_flags() {
+        let refused = |out, args: &[&str]| {
+            export_flags_check(out, args)
+                .expect_err("should be refused")
+                .to_string()
+        };
+        assert_eq!(
+            refused("out.png", &["--precision", "2"]),
+            "--precision applies to SVG only"
+        );
+        assert_eq!(
+            refused("out.png", &["--unit", "px"]),
+            "--unit applies to SVG only"
+        );
+        assert_eq!(
+            refused("out.tif", &["--unit", "mm", "--precision", "3"]),
+            "--precision, --unit apply to SVG only"
+        );
+        assert_eq!(
+            refused(
+                "out.png",
+                &["--illustrator", "--link-images", "--outline-text"]
+            ),
+            "--illustrator, --link-images, --outline-text apply to SVG only"
+        );
+        export_flags_check("out.png", &["--dpi", "300"]).unwrap();
+        export_flags_check("out.svg", &["--precision", "3", "--unit", "mm"]).unwrap();
+        assert_eq!(
+            refused("out.svg", &["--dpi", "300", "--transparent"]),
+            "--dpi, --transparent apply to PNG and TIFF only"
+        );
+    }
+
+    #[test]
+    fn svg_export_defaults_to_two_decimals_in_pixels() {
+        let cli = Cli::try_parse_from(["carto", "export", "map.bcarto", "-o", "map.svg"]).unwrap();
+        let Command::Export { svg, .. } = cli.command else {
+            panic!("not an export command");
+        };
+        assert!(svg.given().is_empty());
+        let options = svg.options();
+        assert_eq!(options.precision, 2);
+        assert!(matches!(options.unit, SvgUnit::Px));
     }
 
     #[test]
