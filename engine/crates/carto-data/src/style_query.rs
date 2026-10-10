@@ -38,7 +38,7 @@
 
 use carto_core::{Bbox, Rule, SymbolLayer};
 
-use crate::db::{clip_expr, is_geographic, transform_expr};
+use crate::db::{clip_expr, geographic_info, transform_expr, world_lon_reach};
 use crate::{quote_ident, quote_literal};
 
 /// Alias of the one-row subquery that holds the render parameters. Imported
@@ -327,9 +327,14 @@ const VIEW_GRID: u32 = 16;
 /// projection and the rectangle covers everything. For a geographic layer
 /// it is also clamped to the world, and it reaches a pole and all
 /// longitudes when that pole is in view (as in a polar stereographic map,
-/// where no sample need land on the pole itself). The world is the layer's,
-/// in longitudes east of its own prime meridian, which DuckDB's PROJ
-/// applies (#121).
+/// where no sample need land on the pole itself). The rectangle is in
+/// longitudes east of the layer's own prime meridian, which DuckDB's PROJ
+/// applies (#121). On another meridian than Greenwich the layer's data may
+/// lie past its own ±180° (PROJ writes Greenwich's −180..180 as
+/// −182.34..177.66 east of Paris), so the world it is clamped to, and the
+/// longitudes a pole in view reaches, are widened by the meridian's offset
+/// on both sides (`world_lon_reach`, #136), as the query window's are. A
+/// Greenwich-based layer's world is −180..180, as before.
 fn view_bbox_sql(
     view: Bbox,
     source_crs: &str,
@@ -348,12 +353,14 @@ fn view_bbox_sql(
     // How far a sample may move on the way back, in map units: the error of
     // iterative inverses (Equal Earth, Robinson), not a different place.
     let tolerance = view.width().max(view.height()) * 1e-3;
-    let geographic = is_geographic(source_crs);
+    let source = geographic_info(source_crs);
+    let geographic = source.geographic;
+    let reach = world_lon_reach(source.prime_meridian);
     // Everything: the world for a geographic layer, else a rectangle far
     // larger than any projected CRS's extent but small enough that
     // intersection tests stay exact in doubles.
     let (lo_x, lo_y, hi_x, hi_y) = if geographic {
-        (-180.0, -90.0, 180.0, 90.0)
+        (-reach, -90.0, reach, 90.0)
     } else {
         (-1e12, -1e12, 1e12, 1e12)
     };
@@ -368,9 +375,11 @@ fn view_bbox_sql(
     let poles = if geographic {
         format!(
             "\n      UNION ALL SELECT x, lat, true FROM (VALUES (90.0), (-90.0)) AS p(lat), \
-             (VALUES (-180.0), (180.0)) AS q(x) \
+             (VALUES ({lx0}), ({lx1})) AS q(x) \
              WHERE ST_Intersects(ST_MakeEnvelope(?, ?, ?, ?), \
-             ST_Transform(ST_Point(0, lat), {src}, {tgt}, true))"
+             ST_Transform(ST_Point(0, lat), {src}, {tgt}, true))",
+            lx0 = d(lo_x),
+            lx1 = d(hi_x),
         )
     } else {
         String::new()

@@ -229,7 +229,7 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   (`carto_data::domain::prime_meridian_of`, read once per CRS with `is_geographic`), so it is
   cut and split where the map is, as the same data in WGS 84 is, rather than at
   Greenwich-based longitudes. The query window and `view_bbox` were already in the layer's
-  own degrees. Greenwich-based layers and the golden scenes are unchanged.
+  own degrees (but see #136). Greenwich-based layers and the golden scenes are unchanged.
 - The style query guard names each refusal after its cause (#123): `json_serialize_sql`
   gives the same `not implemented` answer for a lone non-`SELECT` and for one smuggled
   between two `SELECT`s, so on a refusal the statements are counted with DuckDB's
@@ -270,3 +270,16 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   wrote it or reported `serialization` (a `SELECT` it cannot write) (#137): any other error
   class for one statement, such as one a later DuckDB's serializer reports, is refused in
   DuckDB's words (`<Class> Error: …`, first line only) instead of passed to the binder.
+- Geographic layers on another prime meridian past their own ±180° (#136): data PROJ
+  wrote from WGS 84 onto the Paris meridian keeps Greenwich's −180..180, −182.34..177.66
+  east of Paris, so the query window (`layer_window`) and `view_bbox`, clamped to the
+  layer's −180..180, left out the parts of Chukotka, Fiji and Antarctica west of
+  Greenwich's antimeridian: the canvas lacked them while an export drew them. Both now
+  clamp to a world widened by the meridian's offset on both sides
+  (`carto_data::db::world_lon_reach`), and a pole in view reaches those longitudes. The
+  projection domain's cut is also judged where PROJ wraps: `projected_lon` takes the
+  source's prime meridian and wraps at Greenwich's ±180°, not the layer's, so vertices on
+  Paris −182.34° (Greenwich −180°) need no clip on a Greenwich-centred map, as WGS 84's
+  do not, and a geometry reaching that meridian from the other copy's side is clipped a
+  slit short of it rather than streaking. Greenwich-based layers and the golden scenes
+  are unchanged.

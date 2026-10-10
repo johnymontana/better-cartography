@@ -16,10 +16,12 @@
 //! error, and a rectangle that reaches there reads the whole table (`None`).
 //! The samples' bounding box is padded by 1/32 of its size for the
 //! curvature between samples; for a geographic layer (as GDAL reads its CRS,
-//! [`is_geographic`], whatever the spelling) it is clamped to the world, and
-//! reaches a pole and every longitude when that pole is in the
-//! rectangle. GDAL's PROJ and the one inside DuckDB may differ in the last
-//! digits; callers pad the rectangle by far more than that.
+//! [`is_geographic`](crate::is_geographic), whatever the spelling) it is
+//! clamped to the world, and reaches a pole and every longitude when that
+//! pole is in the rectangle; on another prime meridian than Greenwich the
+//! world's longitudes are widened by the meridian's offset (#136). GDAL's
+//! PROJ and the one inside DuckDB may differ in the last digits; callers
+//! pad the rectangle by far more than that.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,7 +29,7 @@ use std::collections::HashMap;
 use carto_core::Bbox;
 use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
 
-use crate::db::is_geographic;
+use crate::db::{geographic_info, world_lon_reach};
 use crate::vector::quiet_spatial_ref;
 
 /// Grid segments per side, as for `view_bbox`.
@@ -39,9 +41,13 @@ const GRID: usize = 16;
 /// whole table is read. See the [module docs](self).
 ///
 /// A geographic layer on another prime meridian than Greenwich (NTF (Paris)
-/// in degrees) needs no shift here (#121): GDAL's transform applies the
-/// meridian, and the world the rectangle is clamped to and the longitudes a
-/// pole reaches are the layer's own, as its data's are.
+/// in degrees) is mapped in its own degrees, since GDAL's transform applies
+/// the meridian (#121). Its data may lie past its own ±180°: PROJ writes
+/// Greenwich's −180..180 as −182.34..177.66 east of Paris. So the clamp to
+/// the world, and the longitudes a pole in the rectangle reaches, are
+/// widened by the meridian's offset on both sides (−182.34..182.34 for
+/// Paris; `world_lon_reach`, #136), which covers the data however it was
+/// written. A Greenwich-based layer is clamped to ±180° as before.
 pub fn layer_window(rect: Bbox, source_crs: &str, target_crs: &str) -> Option<Bbox> {
     let finite = [rect.min_x, rect.min_y, rect.max_x, rect.max_y]
         .iter()
@@ -53,16 +59,22 @@ pub fn layer_window(rect: Bbox, source_crs: &str, target_crs: &str) -> Option<Bb
         return Some(rect);
     }
     with_transforms(source_crs, target_crs, |to_source, to_target| {
-        map_rect(rect, to_source, to_target, is_geographic(source_crs))
+        let source = geographic_info(source_crs);
+        let reach = source
+            .geographic
+            .then(|| world_lon_reach(source.prime_meridian));
+        map_rect(rect, to_source, to_target, reach)
     })
     .flatten()
 }
 
+/// `reach` is set for a geographic layer: the longitudes its world spans
+/// east and west of its prime meridian (`world_lon_reach`).
 fn map_rect(
     rect: Bbox,
     to_source: &CoordTransform,
     to_target: &CoordTransform,
-    geographic: bool,
+    reach: Option<f64>,
 ) -> Option<Bbox> {
     let n = GRID + 1;
     let (dx, dy) = (rect.width() / GRID as f64, rect.height() / GRID as f64);
@@ -100,8 +112,8 @@ fn map_rect(
     let (mut y0, mut y1) = fold(&sy);
     let (pad_x, pad_y) = ((x1 - x0) / 32.0, (y1 - y0) / 32.0);
     (x0, x1, y0, y1) = (x0 - pad_x, x1 + pad_x, y0 - pad_y, y1 + pad_y);
-    if geographic {
-        (x0, x1) = (x0.max(-180.0), x1.min(180.0));
+    if let Some(reach) = reach {
+        (x0, x1) = (x0.max(-reach), x1.min(reach));
         (y0, y1) = (y0.max(-90.0), y1.min(90.0));
         // A pole in the rectangle: every longitude, up to the pole. Mapping
         // it fails where the projection cannot show it (Mercator).
@@ -113,7 +125,7 @@ fn map_rect(
                 && py[0] >= rect.min_y
                 && py[0] <= rect.max_y;
             if shows_pole {
-                (x0, x1) = (-180.0, 180.0);
+                (x0, x1) = (-reach, reach);
                 (y0, y1) = (y0.min(lat), y1.max(lat));
             }
         }
