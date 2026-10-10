@@ -1079,12 +1079,16 @@ impl Session {
         })?;
         // The style library's preset for the layer's geometry and name
         // (its display name and file name both count), fitted to its
-        // columns.
+        // columns: for every kind of geometry in the table, not only the
+        // first feature's, so that a table of points and polygons draws both.
         let columns = db.describe(&table)?;
         let columns: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
+        let geometry_types = db.geometry_types(&table, &geometry_column)?;
+        let geometry_types: Vec<&str> = geometry_types.iter().map(String::as_str).collect();
         let style = library::default_style_for(
             &format!("{display_name} {stem}"),
-            summary.geometry_type.as_deref(),
+            &geometry_types,
+            &geometry_column,
             &columns,
         );
         let extent =
@@ -2363,6 +2367,63 @@ mod tests {
         assert_eq!(s.style_json(&id).unwrap(), json);
         s.redo().unwrap();
         assert_eq!(s.style_json(&id).unwrap(), red);
+    }
+
+    /// A table whose first feature is a point and the rest polygons gets a
+    /// style that draws both (#170): the first feature's type alone gave it
+    /// the point style, which draws nothing for a polygon.
+    #[test]
+    fn mixed_geometry_imports_draw_every_kind() {
+        use carto_core::display_list::{Group, Item, PathItem};
+        use carto_core::style::{Color, SymbolLayer};
+        const MIXED: &str = r#"{"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"id": 1},
+             "geometry": {"type": "Point", "coordinates": [5, 5]}},
+            {"type": "Feature", "properties": {"id": 2},
+             "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]}},
+            {"type": "Feature", "properties": {"id": 3},
+             "geometry": {"type": "MultiPolygon", "coordinates": [[[[20, 20], [30, 20], [30, 30], [20, 30], [20, 20]]]]}}]}"#;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("features.geojson");
+        std::fs::write(&path, MIXED).unwrap();
+        let mut s = Session::new("mixed");
+        let id = s.import_vector(&path, None).unwrap().id;
+        let schema = s.describe_layer(&id).unwrap();
+        assert_eq!(schema.geometry_type.as_deref(), Some("POINT"), "first");
+
+        let style = VectorStyle::from_json(&s.style_json(&id).unwrap()).unwrap();
+        let names: Vec<_> = style.rules.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["polygons", "points"]);
+
+        // Every feature is drawn: the polygons filled, the point marked,
+        // and each by its own kind's rule only.
+        let vp = Viewport::fit(s.view_extent(), 400, 400);
+        let dl = build_scene(s.database().unwrap(), s.project(), &vp).unwrap();
+        fn paths<'a>(g: &'a Group, out: &mut Vec<&'a PathItem>) {
+            for item in &g.items {
+                match item {
+                    Item::Group(g) => paths(g, out),
+                    Item::Path(p) => out.push(p),
+                    _ => {}
+                }
+            }
+        }
+        let mut all = Vec::new();
+        paths(&dl.root, &mut all);
+        let land = VectorStyle::default_polygon().simple_style().unwrap();
+        let marker = match &VectorStyle::default_point().rules[0].symbol.layers[0] {
+            SymbolLayer::Marker(m) => *m.fill.constant().unwrap(),
+            other => panic!("the point style is a marker: {other:?}"),
+        };
+        let mut drawn: Vec<(i64, Color)> = all
+            .iter()
+            .filter_map(|p| Some((p.feature?.feature_id, p.fill.as_ref()?.color)))
+            .collect();
+        drawn.sort_by_key(|(f, _)| *f);
+        drawn.dedup();
+        let fill = land.fill.unwrap();
+        // The table's rowids, in the file's order.
+        assert_eq!(drawn, [(0, marker), (1, fill), (2, fill)]);
     }
 
     /// Two named, populated squares, for the style inspector's tests (#161).

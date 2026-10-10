@@ -326,6 +326,26 @@ impl Database {
         })
     }
 
+    /// Every geometry type in a geometry column, e.g. `["MULTIPOLYGON",
+    /// "POINT", "POLYGON"]`, sorted; empty when it holds no geometry. One
+    /// scan of the table: what an import runs to pick a default style.
+    pub fn geometry_types(
+        &self,
+        table: &str,
+        geometry_column: &str,
+    ) -> Result<Vec<String>, DataError> {
+        let (t, g) = (quote_ident(table), quote_ident(geometry_column));
+        let sql = format!(
+            "SELECT DISTINCT CAST(ST_GeometryType({g}) AS VARCHAR) AS t FROM {t} \
+             WHERE {g} IS NOT NULL ORDER BY t"
+        );
+        self.run(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect()
+        })
+    }
+
     /// Run any query and return one JSON object per row (column names as keys).
     pub fn query_json(&self, sql: &str) -> Result<Vec<String>, DataError> {
         let inner = sql.trim().trim_end_matches(';');
@@ -3083,6 +3103,28 @@ mod tests {
         assert_eq!(indexes, [r#"{"index_name":"points_geom_rtree"}"#]);
     }
 
+    /// `geometry_types` lists every type in the column, where the import
+    /// summary's `geometry_type` is the first feature's.
+    #[test]
+    fn geometry_types_lists_every_type() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        db.execute_batch(
+            "CREATE TABLE mixed AS SELECT ST_GeomFromText(w) AS geom FROM (VALUES \
+             ('POINT (1 1)'), ('POLYGON ((0 0, 1 0, 1 1, 0 0))'), (NULL), \
+             ('MULTIPOLYGON (((0 0, 1 0, 1 1, 0 0)))'), ('POINT (2 2)')) v(w); \
+             CREATE TABLE empty AS SELECT * FROM mixed WHERE false;",
+        )
+        .unwrap();
+        assert_eq!(
+            db.geometry_types("mixed", "geom").unwrap(),
+            ["MULTIPOLYGON", "POINT", "POLYGON"]
+        );
+        assert_eq!(db.geometry_type("mixed", "geom").unwrap().unwrap(), "POINT");
+        assert!(db.geometry_types("empty", "geom").unwrap().is_empty());
+    }
+
     /// A query window reads only what intersects it, through the R-tree
     /// index that the import built.
     #[test]
@@ -3092,13 +3134,20 @@ mod tests {
         };
         // The map CRS decides whether the geometry is clipped to a domain
         // (Web Mercator, Equal Earth) as well; filters on other columns or on
-        // the geometry and the parameters come on top.
+        // the geometry and the parameters come on top, as does the geometry
+        // type filter of a mixed table's default style (#170).
+        let polygons = carto_core::library::geometry_filter(
+            carto_core::library::PresetGeometry::Polygon,
+            "geom",
+        );
         for (target, filter) in [
             ("EPSG:4326", None),
             ("EPSG:3857", None),
             ("EPSG:8857", None),
             ("EPSG:8857", Some("pop > 5")),
             ("EPSG:8857", Some("ST_Intersects(geom, view_bbox)")),
+            ("EPSG:4326", Some(polygons.as_str())),
+            ("EPSG:8857", Some(polygons.as_str())),
         ] {
             let mut rule = VectorStyle::default_polygon().rules[0].clone();
             rule.filter = filter.map(str::to_string);

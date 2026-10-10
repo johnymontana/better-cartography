@@ -1288,7 +1288,7 @@ fn preset_layers() -> Vec<Layer> {
     let imported = |table: &str, geometry: &str, columns: &[&str]| {
         let (_, file) = NATURAL_EARTH.iter().find(|(t, _)| *t == table).unwrap();
         let stem = file.trim_end_matches(".geojson");
-        layer(table, default_style_for(stem, Some(geometry), columns))
+        layer(table, default_style_for(stem, &[geometry], "geom", columns))
     };
     vec![
         imported("countries", "MULTIPOLYGON", &["NAME", "POP_EST"]),
