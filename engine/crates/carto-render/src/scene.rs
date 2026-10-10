@@ -1881,19 +1881,19 @@ mod tests {
             })
         );
 
-        // 2 fits in the first rule but not in the second, which 7 fills: 2
-        // counts as left out in view, as the canvas lacks the second rule's
-        // symbol for it.
+        // 2 fits in the first rule but not in the second, which 7 fills (12
+        // of 12): 2 counts once as left out in view, as the canvas lacks the
+        // second rule's symbol for it.
         let (drawn, over) = budget_by_rule(vec![
             vec![line(1, 4, 1.0), line(2, 4, 2.0)],
-            vec![line(7, 6, 7.0), line(2, 4, 2.0)],
+            vec![line(7, 4, 7.0), line(2, 4, 2.0)],
         ]);
-        assert_eq!(drawn, [vec![1, 2], vec![]]);
+        assert_eq!(drawn, [vec![1, 2], vec![7]]);
         assert_eq!(
             over,
             Some(OverBudget {
-                vertices: 8,
-                in_view: 2,
+                vertices: 12,
+                in_view: 1,
                 around: 0,
                 oversized: None,
             })
