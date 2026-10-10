@@ -435,14 +435,43 @@ impl From<carto_session::RasterExport> for RasterExport {
     }
 }
 
-/// Hears how far a `RasterExportJob.run` is. Implemented in Swift by the
-/// export sheet.
+/// Hears how far a `RasterExportJob.run` or `SvgExportJob.run` is.
+/// Implemented in Swift by the export sheet.
 #[uniffi::export(with_foreign)]
 pub trait ExportListener: Send + Sync {
-    /// `done` of `total` strips are written. Called on the thread running
-    /// the export; return `false` to cancel it (the partial file is
-    /// deleted and `run` fails with "the export was cancelled").
+    /// `done` of `total` steps are finished: strips of a raster export;
+    /// for an SVG the document, each linked image, then the file. Called
+    /// on the thread running the export; return `false` to cancel it (the
+    /// files it wrote are deleted and `run` fails with "the export was
+    /// cancelled").
     fn progress(&self, done: u32, total: u32) -> bool;
+}
+
+/// An SVG export with its scene built, from `Engine.prepare_svg_export`.
+/// It holds nothing of the engine: run it on a background thread and the
+/// canvas keeps drawing meanwhile.
+#[derive(uniffi::Object)]
+pub struct SvgExportJob {
+    job: carto_session::SvgExportJob,
+}
+
+#[uniffi::export]
+impl SvgExportJob {
+    /// Write the SVG to `path` (and its linked images next to it),
+    /// reporting each step to `listener`, which can cancel. Blocks until
+    /// done; call it off the main thread.
+    pub fn run(
+        &self,
+        path: String,
+        listener: Option<std::sync::Arc<dyn ExportListener>>,
+    ) -> Result<SvgExport, EngineError> {
+        let mut progress = |p: carto_session::ExportProgress| {
+            listener
+                .as_ref()
+                .is_none_or(|l| l.progress(p.done_rows, p.total_rows))
+        };
+        Ok(self.job.run(Path::new(&path), &mut progress)?.into())
+    }
 }
 
 /// A raster export with its scene built, from
@@ -695,8 +724,11 @@ impl Engine {
 
     /// Render the current view to PNG. The Metal path replaces this for the
     /// interactive canvas; this stays for previews, Quick Look and the agent.
+    /// The scene is built under the engine's lock and drawn without it, so
+    /// the canvas keeps drawing meanwhile.
     pub fn render_png(&self, width: u32, height: u32) -> Result<Vec<u8>, EngineError> {
-        self.with(|s| s.render_png(width, height))
+        let job = self.with(|s| s.prepare_render_png(width, height))?;
+        Ok(job.png_bytes()?)
     }
 
     /// Problems in the last scene drawn by `render_png`, `render_svg`,
@@ -713,19 +745,28 @@ impl Engine {
 
     /// The current view as structured SVG on a `width`×`height` page of
     /// scene units (points): one `<g>` per layer, a `data-id` per feature,
-    /// real `<text>`. For Copy as SVG; `export_svg` writes a file.
+    /// real `<text>`. For Copy as SVG; `export_svg` writes a file. The
+    /// scene is built under the engine's lock and written without it.
     pub fn render_svg(
         &self,
         width: u32,
         height: u32,
         options: SvgOptions,
     ) -> Result<SvgDocument, EngineError> {
-        self.with(|s| s.render_svg(width, height, &options.into()).map(Into::into))
+        let options: carto_session::SvgOptions = options.into();
+        let scene = carto_session::SvgExportOptions {
+            precision: options.precision,
+            ..carto_session::SvgExportOptions::default()
+        };
+        let job = self.with(|s| s.prepare_svg_export(width, height, &scene))?;
+        Ok(job.render(&options)?.into())
     }
 
     /// Export the current view to an SVG file at `path`, and with
     /// `link_images` its images next to it as `<stem>-image-<n>.png`.
-    /// Returns the paths written.
+    /// Returns the paths written. `prepare_svg_export` and
+    /// `SvgExportJob.run` in one call: the lock is held only while the
+    /// scene is built.
     pub fn export_svg(
         &self,
         path: String,
@@ -733,10 +774,24 @@ impl Engine {
         height: u32,
         options: SvgExportOptions,
     ) -> Result<SvgExport, EngineError> {
-        self.with(|s| {
-            s.export_svg(Path::new(&path), width, height, &options.into())
-                .map(Into::into)
-        })
+        self.prepare_svg_export(width, height, options)?
+            .run(path, None)
+    }
+
+    /// Build the scene of an SVG export (placing its labels) and return
+    /// the job that writes it. The scene is built here, under the engine's
+    /// lock, and cannot be cancelled; `SvgExportJob.run` writes the SVG
+    /// without the lock and can. A zero width or height or a precision
+    /// above 6 fails here. The scene's warnings are `last_render_warnings`
+    /// afterwards.
+    pub fn prepare_svg_export(
+        &self,
+        width: u32,
+        height: u32,
+        options: SvgExportOptions,
+    ) -> Result<std::sync::Arc<SvgExportJob>, EngineError> {
+        let job = self.with(|s| s.prepare_svg_export(width, height, &options.into()))?;
+        Ok(std::sync::Arc::new(SvgExportJob { job }))
     }
 
     /// Build the scene of a PNG or GeoTIFF export and return the job that
@@ -1553,5 +1608,132 @@ mod tests {
         );
         assert_eq!(engine.crs(), "EPSG:3857");
         assert!(!engine.can_undo());
+    }
+
+    /// #172: while an SVG export of the Natural Earth countries (1:10 m
+    /// when fetched with `testdata/fetch.sh --10m`, else 1:110 m) is being
+    /// written on one thread, the canvas's `render_into_texture` (or,
+    /// without a GPU, any call that takes the engine's lock) returns at
+    /// once on another: the export holds the lock only while its scene is
+    /// built. The export is held mid-write by its listener until the
+    /// canvas has drawn, so with the lock still held the frame would wait
+    /// out the listener's timeout and fail the budget. Skipped without the
+    /// fixtures (`make fixtures`).
+    #[test]
+    fn the_canvas_draws_while_an_svg_export_is_written() {
+        use carto_render::metal::offscreen::Offscreen;
+        use std::sync::{Arc, Mutex as StdMutex, mpsc};
+        use std::time::{Duration, Instant};
+
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth");
+        let Some(countries) = ["ne_10m_admin_0_countries", "ne_110m_admin_0_countries"]
+            .iter()
+            .map(|name| fixtures.join(format!("{name}.geojson")))
+            .find(|p| p.exists())
+        else {
+            eprintln!(
+                "skipped the_canvas_draws_while_an_svg_export_is_written: run `make fixtures`"
+            );
+            return;
+        };
+        let engine = Engine::new();
+        let Ok(layer) = engine.import_vector(countries.to_string_lossy().into_owned(), None) else {
+            eprintln!(
+                "skipped the_canvas_draws_while_an_svg_export_is_written: spatial extension unavailable"
+            );
+            return;
+        };
+        let labelled = r##"{"rules": [{"name": "all", "symbol": {"layers": [
+            {"type": "fill", "color": "#cfd8dc"},
+            {"type": "stroke", "color": "#455a64", "width": 0.5},
+            {"type": "label", "text": {"sql": "NAME"}, "size": 9}]}}]}"##;
+        engine.set_style(layer.id, labelled.into()).unwrap();
+
+        /// Tells the test the export is mid-write, then holds it there
+        /// until the canvas has drawn.
+        struct Hold {
+            reached: StdMutex<Option<mpsc::Sender<()>>>,
+            resume: StdMutex<mpsc::Receiver<()>>,
+        }
+        impl ExportListener for Hold {
+            fn progress(&self, done: u32, _total: u32) -> bool {
+                if done == 1
+                    && let Some(reached) = self.reached.lock().unwrap().take()
+                {
+                    reached.send(()).unwrap();
+                    let _ = self
+                        .resume
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(10));
+                }
+                true
+            }
+        }
+        let (reached_tx, reached_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        let hold = Arc::new(Hold {
+            reached: StdMutex::new(Some(reached_tx)),
+            resume: StdMutex::new(resume_rx),
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("world.svg");
+        let options = SvgExportOptions {
+            precision: 2,
+            unit: SvgUnit::Px,
+            illustrator: false,
+            link_images: false,
+            outline_text: false,
+        };
+        let export = {
+            let (engine, path) = (engine.clone(), path.to_string_lossy().into_owned());
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                let job = engine.prepare_svg_export(1600, 1000, options)?;
+                let locked = started.elapsed();
+                job.run(path, Some(hold)).map(|e| (e, locked))
+            })
+        };
+        reached_rx
+            .recv_timeout(Duration::from_secs(300))
+            .expect("the export reaches its first step");
+
+        let gpu = Offscreen::for_test("the_canvas_draws_while_an_svg_export_is_written");
+        let started = Instant::now();
+        match &gpu {
+            Some(gpu) => {
+                let tex = gpu.texture(64, 32);
+                let t = gpu.target(&tex);
+                let handle = |p: *const std::ffi::c_void| p.expose_provenance() as u64;
+                engine
+                    .render_into_texture(
+                        handle(t.device),
+                        handle(t.queue),
+                        handle(t.texture),
+                        64,
+                        32,
+                        1.0,
+                        engine.view_extent(),
+                        CanvasFrame::Settled,
+                    )
+                    .unwrap();
+            }
+            None => drop(engine.view_extent()),
+        }
+        let frame = started.elapsed();
+        resume_tx.send(()).unwrap();
+        let (written, locked) = export.join().unwrap().unwrap();
+        eprintln!(
+            "{}: lock held {locked:?} to build the scene; the canvas frame took {frame:?}",
+            countries.display()
+        );
+        assert!(
+            frame < Duration::from_millis(500),
+            "the canvas waited {frame:?} for the export"
+        );
+        let svg = std::fs::read_to_string(&written.svg).unwrap();
+        assert!(svg.contains("</text>"), "the labels were placed");
     }
 }

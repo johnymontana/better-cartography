@@ -68,7 +68,7 @@ pub enum SessionError {
         path: PathBuf,
         error: std::io::Error,
     },
-    /// A raster export stopped by its progress callback; it left no file.
+    /// An export stopped by its progress callback; it left no file.
     #[error("the export was cancelled")]
     Cancelled,
 }
@@ -242,27 +242,106 @@ pub struct SvgExport {
     pub images: Vec<PathBuf>,
 }
 
-/// Write `doc` to `path`, and its linked images next to it. The images go
-/// first, so the SVG never references a file that is not there yet.
-fn write_svg_files(path: &Path, doc: &SvgDocument) -> Result<SvgExport, SessionError> {
-    let write = |file: &Path, bytes: &[u8]| {
-        std::fs::write(file, bytes).map_err(|error| SessionError::Write {
-            path: file.to_path_buf(),
-            error,
-        })
-    };
-    let dir = path.parent().unwrap_or(Path::new(""));
-    let mut images = Vec::with_capacity(doc.linked_images.len());
-    for image in &doc.linked_images {
-        let file = dir.join(&image.path);
-        write(&file, &image.png)?;
-        images.push(file);
+/// An SVG export ready to run: the display list built (labels placed) for
+/// the page and nothing of the session, so the SVG is written on any
+/// thread while the session (and the app's engine lock) is free; see
+/// [`Session::prepare_svg_export`].
+#[derive(Debug, Clone)]
+pub struct SvgExportJob {
+    dl: DisplayList,
+    width: u32,
+    height: u32,
+    options: SvgExportOptions,
+}
+
+impl SvgExportJob {
+    /// The page size in scene units (points).
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
     }
-    write(path, doc.svg.as_bytes())?;
-    Ok(SvgExport {
-        svg: path.to_path_buf(),
-        images,
-    })
+
+    /// The SVG in memory with any writer options, for Copy as SVG: what
+    /// [`Session::render_svg`] returns for the same page.
+    pub fn render(&self, options: &SvgOptions) -> Result<SvgDocument, SessionError> {
+        Ok(write_svg(
+            &self.dl,
+            self.width,
+            self.height,
+            Some(Color::WHITE),
+            options,
+        )?)
+    }
+
+    /// Write the SVG to `path`, and with
+    /// [`link_images`](SvgExportOptions::link_images) its images next to it
+    /// as `<stem>-image-<n>.png`, replacing files there. The images go
+    /// before the SVG, so it never references a file that is not there
+    /// yet. Progress counts steps: the document written in memory, each
+    /// linked image, then the SVG file. `false` from `progress` after a
+    /// step cancels: the files this run wrote are deleted and the result is
+    /// [`SessionError::Cancelled`]. A failure deletes them too.
+    pub fn run(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<SvgExport, SessionError> {
+        let mut written = Vec::new();
+        let result = self.write(path, progress, &mut written);
+        if result.is_err() {
+            for file in &written {
+                let _ = std::fs::remove_file(file);
+            }
+        }
+        result
+    }
+
+    fn write(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+        written: &mut Vec<PathBuf>,
+    ) -> Result<SvgExport, SessionError> {
+        let doc = self.render(&self.options.writer_options(path))?;
+        let total_rows = u32::try_from(doc.linked_images.len())
+            .unwrap_or(u32::MAX)
+            .saturating_add(2);
+        let mut done_rows = 0;
+        let mut step = || {
+            done_rows += 1;
+            let go_on = progress(ExportProgress {
+                done_rows,
+                total_rows,
+            });
+            if go_on {
+                Ok(())
+            } else {
+                Err(SessionError::Cancelled)
+            }
+        };
+        step()?;
+        let mut write = |file: &Path, bytes: &[u8]| {
+            // Recorded first: a failed write may leave part of the file.
+            written.push(file.to_path_buf());
+            std::fs::write(file, bytes).map_err(|error| SessionError::Write {
+                path: file.to_path_buf(),
+                error,
+            })
+        };
+        let dir = path.parent().unwrap_or(Path::new(""));
+        let mut images = Vec::with_capacity(doc.linked_images.len());
+        for image in &doc.linked_images {
+            let file = dir.join(&image.path);
+            write(&file, &image.png)?;
+            images.push(file);
+            step()?;
+        }
+        write(path, doc.svg.as_bytes())?;
+        step()?;
+        Ok(SvgExport {
+            svg: path.to_path_buf(),
+            images,
+        })
+    }
 }
 
 /// The file format of a raster export.
@@ -543,7 +622,7 @@ impl RasterExportJob {
     }
 
     /// The image as PNG bytes, as [`run`](Self::run) would write it.
-    fn png_bytes(&self) -> Result<Vec<u8>, SessionError> {
+    pub fn png_bytes(&self) -> Result<Vec<u8>, SessionError> {
         let mut png = PngWriter::new(
             Vec::new(),
             self.width,
@@ -1353,6 +1432,16 @@ impl Session {
     /// ([`prepare_raster_export`](Self::prepare_raster_export)) kept in
     /// memory: the bytes `export_raster` writes for the same size.
     pub fn render_png(&self, width: u32, height: u32) -> Result<Vec<u8>, SessionError> {
+        self.prepare_render_png(width, height)?.png_bytes()
+    }
+
+    /// The job [`render_png`](Self::render_png) runs, its scene built:
+    /// [`RasterExportJob::png_bytes`] draws it without the session.
+    pub fn prepare_render_png(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> Result<RasterExportJob, SessionError> {
         let options = RasterExportOptions {
             size: ExportSize::Pixels {
                 width,
@@ -1361,7 +1450,7 @@ impl Session {
             },
             ..RasterExportOptions::default()
         };
-        self.prepare_raster_export(&options)?.png_bytes()
+        self.prepare_raster_export(&options)
     }
 
     /// Build the display list of a PNG or GeoTIFF export and return the job
@@ -1457,8 +1546,36 @@ impl Session {
         height: u32,
         options: &SvgExportOptions,
     ) -> Result<SvgExport, SessionError> {
-        let doc = self.render_svg(width, height, &options.writer_options(path))?;
-        write_svg_files(path, &doc)
+        self.prepare_svg_export(width, height, options)?
+            .run(path, &mut |_| true)
+    }
+
+    /// Build the display list of an SVG export (placing its labels) and
+    /// return the job that writes it ([`SvgExportJob::run`]), which needs
+    /// nothing more from the session: the caller can release the session
+    /// (the app's engine lock) while the SVG is written. A page without
+    /// area or a precision above 6 is refused here, before the scene is
+    /// built. Records the scene's warnings for
+    /// [`last_render_warnings`](Self::last_render_warnings).
+    pub fn prepare_svg_export(
+        &self,
+        width: u32,
+        height: u32,
+        options: &SvgExportOptions,
+    ) -> Result<SvgExportJob, SessionError> {
+        if width == 0 || height == 0 {
+            return Err(RenderError::Surface(width, height).into());
+        }
+        if options.precision > SvgOptions::MAX_PRECISION {
+            return Err(RenderError::SvgPrecision(options.precision).into());
+        }
+        let dl = self.export_scene(width, height)?;
+        Ok(SvgExportJob {
+            dl,
+            width,
+            height,
+            options: *options,
+        })
     }
 
     /// The display list of the current view on a `width`×`height` page, for
@@ -2177,6 +2294,44 @@ mod tests {
         ));
     }
 
+    /// #172: the app builds the scene under its engine lock and writes the
+    /// SVG without it, so the job must need nothing of the session: it
+    /// writes the scene as prepared after the session has changed and
+    /// gone, the same bytes `export_svg` writes.
+    #[test]
+    fn svg_export_job_outlives_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, layer) = square_session(dir.path());
+        let options = SvgExportOptions::default();
+        let path = dir.path().join("map.svg");
+        s.export_svg(&path, 160, 100, &options).unwrap();
+        let direct = std::fs::read_to_string(&path).unwrap();
+
+        let job = s.prepare_svg_export(160, 100, &options).unwrap();
+        assert_eq!(job.size(), (160, 100));
+        let red = r##"{"rules": [{"name": "red", "symbol": {"layers": [
+            {"type": "fill", "color": "#ff0000"}]}}]}"##;
+        assert!(s.set_style_json(&layer, red).unwrap());
+        let restyled = s.render_svg(160, 100, &options.writer_options(&path));
+        assert_ne!(restyled.unwrap().svg, direct, "the session moved on");
+        drop(s);
+        let mut steps = Vec::new();
+        let written = job
+            .run(&path, &mut |p| {
+                steps.push((p.done_rows, p.total_rows));
+                true
+            })
+            .unwrap();
+        assert_eq!(steps, [(1, 2), (2, 2)], "the document, then the file");
+        assert_eq!(written.svg, path);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), direct);
+        assert_eq!(
+            job.render(&options.writer_options(&path)).unwrap().svg,
+            direct,
+            "Copy as SVG's path"
+        );
+    }
+
     #[test]
     fn export_svg_writes_the_view_to_a_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -2294,22 +2449,48 @@ mod tests {
                 dest: [0.0, 0.0, 4.0, 4.0],
             }));
         }
-        let doc = write_svg(
-            &DisplayList {
+        let job = SvgExportJob {
+            dl: DisplayList {
                 root,
                 ..Default::default()
             },
-            4,
-            4,
-            None,
-            &link.writer_options(&path),
-        )
-        .unwrap();
-        let written = write_svg_files(&path, &doc).unwrap();
+            width: 4,
+            height: 4,
+            options: link,
+        };
         let expected: Vec<PathBuf> = ["Europe 1914-image-1.png", "Europe 1914-image-2.png"]
             .iter()
             .map(|name| dir.path().join(name))
             .collect();
+
+        // Cancelled after each step in turn: the document, either image,
+        // the SVG. Nothing the run wrote is left.
+        for cancel_at in 1..=4 {
+            let mut seen = Vec::new();
+            let err = job
+                .run(&path, &mut |p| {
+                    seen.push((p.done_rows, p.total_rows));
+                    p.done_rows < cancel_at
+                })
+                .unwrap_err();
+            assert!(matches!(err, SessionError::Cancelled), "{err}");
+            let steps: Vec<_> = (1..=cancel_at).map(|d| (d, 4)).collect();
+            assert_eq!(seen, steps);
+            assert!(!path.exists(), "cancelled at {cancel_at}");
+            assert!(
+                expected.iter().all(|i| !i.exists()),
+                "cancelled at {cancel_at}"
+            );
+        }
+
+        let mut steps = 0;
+        let written = job
+            .run(&path, &mut |p| {
+                steps = p.done_rows;
+                true
+            })
+            .unwrap();
+        assert_eq!(steps, 4, "the document, two images, the SVG");
         assert_eq!(written.images, expected);
         for image in &expected {
             let png = std::fs::read(image).unwrap();

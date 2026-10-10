@@ -339,6 +339,12 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - `com.bettercartography` is the final organisation prefix (#5).
 
 ### Fixed
+- SVG and PNG export no longer freeze the canvas (#172): the engine's lock is held only while the
+  scene is built and its labels placed. `Session::prepare_svg_export` returns an `SvgExportJob`
+  that writes the SVG and its linked images without the session, with step progress and cancel
+  (`Engine.prepare_svg_export`, `SvgExportJob.run`); `Engine.export_svg`, `render_svg` and
+  `render_png` release the lock the same way. The export sheet's SVG export shows progress and
+  can be cancelled; a cancelled or failed SVG export deletes the files it wrote.
 - A reopened package's geometry columns keep their CRS (`carto describe` shows
   `GEOMETRY('EPSG:4326')`, not `GEOMETRY`): database files are now written in DuckDB's `v1.5.0`
   storage format, the first that stores it; the default `v1.0.0` dropped it on reopen. Packages

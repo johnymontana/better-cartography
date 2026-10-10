@@ -56,7 +56,7 @@ struct ExportSheet: View {
                 Button("Cancel", role: .cancel) { runner.cancel() }
                     .keyboardShortcut(.cancelAction)
                     .disabled(!cancellable)
-                    .help(cancellable ? "Stop the export; nothing is written" : "An SVG export can’t be cancelled")
+                    .help(cancellable ? "Stop the export; nothing is written" : "This export can’t be cancelled")
             }
         }
     }
