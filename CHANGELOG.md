@@ -359,6 +359,13 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - `PresetGeometry::of_type` reads the library's own geometry names (`polygon`, `line`, `point`)
   as well as OGC type names, so `preset_for(name, Some("line"))` picks a line preset rather
   than a polygon one (#198).
+- A geographic layer on another datum than the map's (NAD27, NTF with `+towgs84`) is cut where
+  the map cuts the globe even though PROJ moves it by the datum shift after the cut: its slits
+  along the map's seams are as wide as the shift (measured once per layer and map CRS), wider
+  towards the poles, and its sheet stops a few hundredths of a degree short of the poles. The
+  clip makes such a layer's geometry valid first. Natural Earth countries written by `ogr2ogr
+  -t_srs EPSG:4267` used to fail on Robinson 150 with a `TopologyException`, and pieces cut at a
+  seam could land on the far edge of the map as a streak (#177).
 - An imported layer of more than one kind of geometry (points and polygons in one GeoJSON) draws
   every kind: its default style has each kind's preset, polygons under lines under points, each
   rule filtered by `ST_GeometryType`. The style used to follow the first feature's type alone,

@@ -964,6 +964,27 @@ fn spatial_error(e: duckdb::Error) -> DataError {
 /// A geometry GEOS cannot overlay as it is (an invalid polygon it throws a
 /// `TopologyException` for) is clipped once made valid, or else is `NULL`
 /// and left out, rather than failing the query (#178).
+///
+/// A source on another datum than the map's (NAD27, NTF with `+towgs84`)
+/// is clipped in its own coordinates as well, but then PROJ moves them by
+/// the datum shift on its way to the map, tens to hundreds of metres, far
+/// more than the 1e-7° slit along a cut, and a piece cut on one side of the
+/// seam would land on the other and streak across the map (#177). Its slits
+/// are therefore widened to the size of the shift ([`datum_slit`]), and
+/// more towards the poles, and its sheet stops short of the poles, where
+/// the shift moves points around the pole (`domain::sheet_clip`). That was
+/// chosen over clipping after a datum-only `ST_Transform` to the map's
+/// geographic CRS: PROJ wraps the longitudes such a transform writes into
+/// −180..180, which breaks polygons that cross ±180° (Fiji, Russia, data
+/// stored 0..360°) before the clip can split them, and moves the vertices
+/// along a pole edge onto one point, which leaves polygons GEOS's overlay
+/// can refuse (a `TopologyException` fails the whole query); it would also
+/// cost a second `ST_Transform` per feature. The wider slit drops a strip
+/// a few hundred metres wide along the map's cut, and the sheet the last
+/// few hundredths of a degree around the poles, neither visible unless the
+/// map is zoomed into that corner. A layer that PROJ does not shift is
+/// clipped as before. A shifted layer is made valid before its clip
+/// (`ProjectionDomain::clip_sql`), so it needs no repair.
 pub(crate) fn clip_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> Option<String> {
     clip_domain(source_crs, target_crs).map(|domain| domain.clip_sql(geom_sql, true))
 }
@@ -986,7 +1007,140 @@ fn clip_domain(source_crs: &str, target_crs: &str) -> Option<std::sync::Arc<Proj
     if !source.geographic {
         return None;
     }
-    ProjectionDomain::for_crs(target_crs, source.prime_meridian, source.degrees_per_unit)
+    ProjectionDomain::for_crs(
+        target_crs,
+        source.prime_meridian,
+        source.degrees_per_unit,
+        datum_slit(source_crs, target_crs),
+    )
+}
+
+/// Half the width of the slit a layer in the geographic `source_crs` needs
+/// along the cuts of the projection `target_crs`, in degrees at the
+/// equator: 0 when PROJ does not shift the layer's datum on the way to the
+/// map (the same datum, or one PROJ only relabels, as WGS 84 and a PROJ
+/// string's unnamed datum, or NTF (Paris) without `+towgs84`), else twice
+/// the largest shift, and at least [`MIN_DATUM_SLIT`]. See [`clip_expr`]
+/// (#177).
+///
+/// The shift is PROJ's: GDAL's transformation from the source to the map's
+/// geographic CRS is applied to a grid of points over the globe (PROJ picks
+/// a transformation by area, so NAD27 moves in North America only) and
+/// compared with the change of prime meridian and unit alone. The margin
+/// covers where GDAL's PROJ and DuckDB's pick different transformations.
+/// When GDAL cannot build or apply the transformation the slit is the
+/// least one: clipping with a wider slit is right either way. Answers are
+/// kept per thread and pair of CRS strings.
+pub(crate) fn datum_slit(source_crs: &str, target_crs: &str) -> f64 {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static SLIT: RefCell<HashMap<(String, String), f64>> = RefCell::new(HashMap::new());
+    }
+    /// Most answers kept per thread: a map's CRS and its layers' few more.
+    const MAX_KEPT: usize = 64;
+    let key = (source_crs.to_string(), target_crs.to_string());
+    if let Some(slit) = SLIT.with(|kept| kept.borrow().get(&key).copied()) {
+        return slit;
+    }
+    let slit = match largest_datum_shift(source_crs, target_crs) {
+        Some(shift) if shift <= DATUM_TOLERANCE => 0.0,
+        Some(shift) => (2.0 * shift).max(MIN_DATUM_SLIT),
+        None => MIN_DATUM_SLIT,
+    };
+    if slit > 0.0 {
+        tracing::debug!(source_crs, target_crs, slit, "datum shift: wider slits");
+    }
+    SLIT.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if kept.len() >= MAX_KEPT {
+            kept.clear();
+        }
+        kept.insert(key, slit);
+    });
+    slit
+}
+
+/// How far, in degrees, a point may move between a geographic source and
+/// the map's geographic CRS and still count as not shifted: about a
+/// millimetre, a tenth of the slit along a cut, above the rounding of a
+/// change of prime meridian or unit (NTF (Paris) without `+towgs84` comes
+/// back 3e-9° off) and far below any datum shift.
+const DATUM_TOLERANCE: f64 = 1e-8;
+
+/// The least half slit for a layer on another datum, in degrees: about
+/// 550 m at the equator, above most datum shifts.
+const MIN_DATUM_SLIT: f64 = 0.005;
+
+/// The largest distance, in degrees of arc, GDAL's PROJ moves a point of
+/// the geographic `source_crs` going to the geographic CRS of the
+/// projection `target_crs`, over a 15° grid up to 75° north and south;
+/// `Some(0.0)` when `target_crs` is not projected or either CRS is not
+/// geographic (nothing to clip), `None` when the transformation fails.
+fn largest_datum_shift(source_crs: &str, target_crs: &str) -> Option<f64> {
+    use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
+    let Some(target) = crate::vector::quiet_spatial_ref(target_crs) else {
+        return Some(0.0);
+    };
+    if !target.is_projected() {
+        return Some(0.0);
+    }
+    // SAFETY: `target` owns a valid handle. OSRCloneGeogCS returns a new
+    // reference, which `from_c_obj` copies and which is then released.
+    let mut base = unsafe {
+        let raw = gdal_sys::OSRCloneGeogCS(target.to_c_hsrs());
+        if raw.is_null() {
+            return None;
+        }
+        let base = SpatialRef::from_c_obj(raw);
+        gdal_sys::OSRRelease(raw);
+        base.ok()?
+    };
+    let Some(mut source) = crate::vector::quiet_spatial_ref(source_crs) else {
+        return Some(0.0);
+    };
+    if !base.is_geographic() || !is_geographic(source_crs) {
+        return Some(0.0);
+    }
+    let from = geographic_info(source_crs);
+    let to = GeographicInfo {
+        geographic: true,
+        prime_meridian: crate::domain::prime_meridian_of(&base)?,
+        degrees_per_unit: {
+            let unit = base.angular_units().to_degrees();
+            if (unit - 1.0).abs() < 1e-9 { 1.0 } else { unit }
+        },
+    };
+    source.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    base.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    let transform = CoordTransform::new(&source, &base).ok()?;
+    // Degrees east of Greenwich and north.
+    let probes: Vec<(f64, f64)> = (-12..12)
+        .flat_map(|i| (-5..=5).map(move |j| (f64::from(i) * 15.0, f64::from(j) * 15.0)))
+        .collect();
+    let mut x: Vec<f64> = probes
+        .iter()
+        .map(|p| (p.0 - from.prime_meridian) / from.degrees_per_unit)
+        .collect();
+    let mut y: Vec<f64> = probes.iter().map(|p| p.1 / from.degrees_per_unit).collect();
+    // SAFETY: CPLQuietErrorHandler is a valid handler, and the push is
+    // popped on this thread right after the call (handlers are per thread).
+    // A point PROJ cannot transform is an answer here, not a message.
+    unsafe { gdal_sys::CPLPushErrorHandler(Some(gdal_sys::CPLQuietErrorHandler)) };
+    let result = transform.transform_coords(&mut x, &mut y, &mut []);
+    unsafe { gdal_sys::CPLPopErrorHandler() };
+    result.ok()?;
+    probes
+        .iter()
+        .zip(x.iter().zip(&y))
+        .map(|(p, (x, y))| {
+            let lon = x * to.degrees_per_unit + to.prime_meridian;
+            let lat = y * to.degrees_per_unit;
+            let d_lon = (lon - p.0 + 180.0).rem_euclid(360.0) - 180.0;
+            let shift = (d_lon * p.1.to_radians().cos()).hypot(lat - p.1);
+            shift.is_finite().then_some(shift)
+        })
+        .try_fold(0.0, |max: f64, shift| Some(max.max(shift?)))
 }
 
 /// Whether `crs` is geographic: longitude and latitude, in degrees or another
@@ -2802,12 +2956,97 @@ mod tests {
         }
         // In Greenwich's longitudes, as before #121, the line beyond Paris'
         // 180° was cut there.
-        let greenwich = ProjectionDomain::for_crs(target, 0.0, 1.0)
+        let greenwich = ProjectionDomain::for_crs(target, 0.0, 1.0, 0.0)
             .unwrap()
             .clip_sql("\"geom\"", true);
         let sql = format!("SELECT ST_NumGeometries({greenwich}) AS n FROM beyond_paris");
         let v: serde_json::Value = serde_json::from_str(&one(&db, &sql)).unwrap();
         assert_eq!(v["n"], 2, "{v}");
+    }
+
+    /// NTF (Paris) in degrees with a datum shift to WGS 84 (#177).
+    const PARIS_TOWGS84: &str =
+        "+proj=longlat +ellps=clrk80ign +pm=paris +towgs84=-168,-60,320 +no_defs +type=crs";
+
+    /// How far PROJ shifts a layer's datum on its way to the map decides
+    /// its slit (#177): nothing between WGS 84 and a WGS 84 map, a PROJ
+    /// string's unnamed datum, or NTF (Paris) without `+towgs84`, which PROJ
+    /// only relabels; about twice the shift, a few hundred metres, for NTF
+    /// with `+towgs84` and for NAD27; nothing for a geographic map, which
+    /// has no domain.
+    #[test]
+    fn datum_slits_follow_projs_datum_shift() {
+        for (source, target) in [
+            ("EPSG:4326", "EPSG:8857"),
+            ("EPSG:4326", "+proj=robin +lon_0=150"),
+            ("OGC:CRS84", "EPSG:3857"),
+            (PARIS_DEGREES, "EPSG:8857"),
+            (PARIS_GRADS, "EPSG:8857"),
+            (PARIS_TOWGS84, "EPSG:4326"),
+            ("EPSG:2056", "EPSG:8857"),
+        ] {
+            assert_eq!(datum_slit(source, target), 0.0, "{source} → {target}");
+        }
+        for target in ["EPSG:8857", "+proj=robin +lon_0=150", "EPSG:3857"] {
+            let ntf = datum_slit(PARIS_TOWGS84, target);
+            // The shift is about 370 m, 0.0033° on the equator.
+            assert!(ntf > MIN_DATUM_SLIT && ntf < 0.02, "{target}: {ntf}");
+            let nad27 = datum_slit("EPSG:4267", target);
+            assert!((MIN_DATUM_SLIT..0.02).contains(&nad27), "{target}: {nad27}");
+        }
+        // A wider slit is a different domain.
+        let ntf = clip_expr("\"geom\"", PARIS_TOWGS84, "EPSG:8857").unwrap();
+        let paris = clip_expr("\"geom\"", PARIS_DEGREES, "EPSG:8857").unwrap();
+        assert_ne!(ntf, paris);
+        assert!(
+            ntf.contains("ST_Difference(ST_MakeValid(\"geom\"), "),
+            "{ntf}"
+        );
+        assert!(paris.contains("ST_Difference(\"geom\", "), "{paris}");
+    }
+
+    /// A layer on another datum is cut where the map cuts the globe even
+    /// though PROJ moves it after the cut (#177). With NTF's `+towgs84`, a
+    /// line along 60° N or S across the map's seam (Greenwich's 180° on
+    /// Equal Earth, 30° W on Robinson centred on 150° E) moves 60 to 140 m
+    /// east or west at the seam. Cut a slit of 1e-7° (a centimetre) from
+    /// the seam, one end of a piece crossed it and was put on the far edge
+    /// of the map: a streak across the map. Now each piece stays on its
+    /// side, one at each edge, as from WGS 84.
+    #[test]
+    fn layers_on_another_datum_are_cut_where_the_map_is() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        for (target, seam) in [("EPSG:8857", 180.0), ("+proj=robin +lon_0=150", -30.0)] {
+            let half_width = x_of(&db, seam, target).abs();
+            for lat in [60.0, 0.0, -60.0] {
+                let (west, east) = (seam - 10.0 - PARIS_PM, seam + 10.0 - PARIS_PM);
+                db.execute_batch(&format!(
+                    "CREATE OR REPLACE TABLE seam AS SELECT \
+                     ST_GeomFromText('LINESTRING ({west} {lat}, {east} {lat})') AS geom"
+                ))
+                .unwrap();
+                let lines = projected_lines(&db, "seam", PARIS_TOWGS84, target);
+                assert_eq!(lines.len(), 1, "{target}, {lat}");
+                let pieces = &lines[0];
+                assert_eq!(pieces.len(), 2, "{target}, {lat}: {pieces:?}");
+                let mut sides = Vec::new();
+                for piece in pieces {
+                    let side = piece[0][0].signum();
+                    assert!(
+                        piece
+                            .iter()
+                            .all(|p| p[0].signum() == side
+                                && p[0].abs() <= half_width * (1.0 + 1e-9)),
+                        "{target}, {lat}: a piece across the map: {piece:?}"
+                    );
+                    sides.push(side);
+                }
+                sides.sort_by(f64::total_cmp);
+                assert_eq!(sides, [-1.0, 1.0], "{target}, {lat}: one piece per edge");
+            }
+        }
     }
 
     /// The query window and `view_bbox` of a layer on the Paris meridian
