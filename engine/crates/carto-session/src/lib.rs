@@ -3528,6 +3528,96 @@ mod tests {
         );
     }
 
+    /// NTF (Paris) in degrees with a datum shift to WGS 84, as in #177.
+    const NTF_TOWGS84: &str =
+        "+proj=longlat +ellps=clrk80ign +pm=paris +towgs84=-168,-60,320 +no_defs +type=crs";
+
+    /// The acceptance case of #177 on Natural Earth, when the fixtures and
+    /// `ogr2ogr` are there (`make fixtures`; GDAL's tools come with the
+    /// `gdal` the engine builds against): the countries written by `ogr2ogr
+    /// -t_srs` on another datum than the map's, NAD27 and NTF (Paris) with
+    /// `+towgs84`, render on Equal Earth and on Robinson centred on 150° E
+    /// like the same data in WGS 84, in the same view. PROJ moves them by
+    /// the datum shift on the way to the map, tens to hundreds of metres, a
+    /// fraction of a pixel here, so only antialiasing may differ. Before,
+    /// NAD27 failed on Robinson with a `TopologyException` (`ogr2ogr`'s
+    /// shift folds Russia, and the clip ran GEOS's overlay on it) and NTF
+    /// failed to import.
+    ///
+    /// `ogr2ogr` wraps the NTF longitudes into the Paris meridian's
+    /// −180..180, which breaks the polygons that cross Greenwich's 177.66°
+    /// E (Fiji, Russia, Antarctica) in the file itself, so the NTF case
+    /// leaves them out, from the WGS 84 copy too. Its cut is then tested on
+    /// Robinson, whose seam at 30° W crosses Greenland.
+    #[test]
+    fn natural_earth_on_another_datum_renders_like_wgs84() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/natural-earth/ne_110m_admin_0_countries.geojson");
+        let ogr2ogr = std::process::Command::new("ogr2ogr")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !path.exists() || !ogr2ogr || !spatial_available() {
+            eprintln!(
+                "skipped natural_earth_on_another_datum_renders_like_wgs84: \
+                 run `make fixtures`, and put GDAL's ogr2ogr on the PATH"
+            );
+            return;
+        }
+        const W: u32 = 800;
+        const H: u32 = 400;
+        let dir = tempfile::tempdir().unwrap();
+        // The table under the same name in every copy, so that it gets the
+        // same style.
+        let copy = |datum: &str, crs: Option<&str>, filter: Option<&str>| {
+            let folder = dir.path().join(datum);
+            std::fs::create_dir(&folder).unwrap();
+            let copy = folder.join("ne_110m_admin_0_countries.gpkg");
+            let mut ogr2ogr = std::process::Command::new("ogr2ogr");
+            if let Some(crs) = crs {
+                ogr2ogr.args(["-t_srs", crs]);
+            }
+            if let Some(filter) = filter {
+                ogr2ogr.args(["-where", filter]);
+            }
+            let status = ogr2ogr.arg(&copy).arg(&path).status().unwrap();
+            assert!(status.success(), "ogr2ogr {datum}");
+            copy
+        };
+        let wrapped = "NAME NOT IN ('Fiji', 'Russia', 'Antarctica')";
+        let cases = [
+            ("nad27", "EPSG:4267", None),
+            ("ntf", NTF_TOWGS84, Some(wrapped)),
+        ];
+        for (datum, crs, filter) in cases {
+            let wgs84 = copy(&format!("{datum}-wgs84"), None, filter);
+            let shifted = copy(datum, Some(crs), filter);
+            for target in ["EPSG:8857", "+proj=robin +lon_0=150"] {
+                let mut expected = Session::new("wgs84");
+                expected.import_vector(&wgs84, None).unwrap();
+                expected.set_crs(target).unwrap();
+                let view = expected.project.view.extent;
+                let (_, expected) = decode_png(&expected.render_png(W, H).unwrap());
+                let mut s = Session::new(datum);
+                s.import_vector(&shifted, None).unwrap();
+                s.set_crs(target).unwrap();
+                s.set_view_extent(view).unwrap();
+                let (_, px) = decode_png(&s.render_png(W, H).unwrap());
+                assert!(s.last_render_warnings().is_empty(), "{datum} on {target}");
+                // Pixels that differ by more than antialiasing does.
+                let differing = expected
+                    .chunks_exact(4)
+                    .zip(px.chunks_exact(4))
+                    .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 64))
+                    .count();
+                assert!(
+                    differing < 20,
+                    "{datum} on {target}: {differing} pixels differ from WGS 84"
+                );
+            }
+        }
+    }
+
     // Scale ranges at the current view
 
     /// Every group id in a display list, at any depth.
