@@ -25,25 +25,38 @@
 # 2.6 %.
 #
 # A BASE without the scene benchmarks, from before the interleaved comparison, or whose
-# benchmarks fail to build or run, has nothing to compare with and passes. Needs jq, and
-# `make fixtures` for the Natural Earth benchmarks, which are otherwise skipped on both
-# sides.
+# benchmarks fail to build or run, has nothing to compare with and passes: a broken BASE is
+# not the pull request's regression, and failing the gate for it would block every pull
+# request until BASE is fixed. A BASE that fails to build says the gate was skipped, and
+# under GitHub Actions also leaves a warning on the run (#135). Needs cargo and jq, and
+# exits 2 naming the one missing before checking anything out; and `make fixtures` for the
+# Natural Earth benchmarks, which are otherwise skipped on both sides.
 
 # Everything runs from a function, which bash reads whole before running: checking out BASE
 # may rewrite this very file.
 main() {
   set -euo pipefail
-  local root base bench start dir cleanup exe
+  local root base bench start dir cleanup exe tool skipped
   root=$(cd "$(dirname "$0")/.." && pwd)
   base=${1:?usage: scripts/bench-scene-ab.sh BASE}
   bench=engine/crates/carto-render/benches/scene.rs
   cd "$root"
 
+  # Checked first: without jq, build_bench prints no executable, which would read as a BASE
+  # that failed to build and pass the gate.
+  for tool in cargo jq; do
+    if ! command -v "$tool" >/dev/null; then
+      echo "bench-scene-ab: $tool is not on PATH; it is needed to build the benchmarks" >&2
+      return 2
+    fi
+  done
   if ! git cat-file -e "$base:$bench" 2>/dev/null; then
     echo "$base has no scene benchmarks ($bench): nothing to compare with"
     return 0
   fi
-  if ! git show "$base:$bench" | grep -q SCENE_AB_SERVE; then
+  # Not `git show | grep -q`: grep exits at its first match, git show can then die of
+  # SIGPIPE, and under pipefail that reads as no match (#135).
+  if ! git grep -q SCENE_AB_SERVE "$base" -- "$bench"; then
     echo "$base predates the interleaved comparison (#120): nothing to compare with"
     return 0
   fi
@@ -68,7 +81,12 @@ main() {
   trap "$cleanup" EXIT
   echo "::endgroup::"
   if [ ! -x "$dir/scene-base" ]; then
-    echo "the benchmarks of $base failed to build: nothing to compare with"
+    skipped="the benchmarks of $base failed to build: nothing to compare with,"
+    skipped+=" the scene regression gate was skipped"
+    echo "$skipped"
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then
+      echo "::warning title=Scene regression gate skipped::$skipped"
+    fi
     return 0
   fi
   echo "::group::build the scene benchmarks of $start"

@@ -83,7 +83,9 @@ jobs:
       # same code here differed by up to 31 %; interleaved, by at most 2.6 %. A saved baseline
       # from another run would not do: hosted runners differ from each other by more still.
       # Checking out the base in place recompiles only the workspace crates the pull request
-      # changes. About a minute (two runs one after the other took about two).
+      # changes. About a minute (two runs one after the other took about two). A base whose
+      # benchmarks fail to build passes, since a broken base is not the pull request's
+      # regression, but the step says the gate was skipped and leaves a warning (#135).
       - name: Scene regression gate
         if: github.event_name == 'pull_request'
         run: |
