@@ -15,8 +15,9 @@
 //! valid area PROJ returns plausible but wrong coordinates rather than an
 //! error, and a rectangle that reaches there reads the whole table (`None`).
 //! The samples' bounding box is padded by 1/32 of its size for the
-//! curvature between samples; for a geographic layer it is clamped to the
-//! world, and reaches a pole and every longitude when that pole is in the
+//! curvature between samples; for a geographic layer (as GDAL reads its CRS,
+//! [`is_geographic`], whatever the spelling) it is clamped to the world, and
+//! reaches a pole and every longitude when that pole is in the
 //! rectangle. GDAL's PROJ and the one inside DuckDB may differ in the last
 //! digits; callers pad the rectangle by far more than that.
 
@@ -27,7 +28,7 @@ use carto_core::Bbox;
 use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
 
 use crate::db::is_geographic;
-use crate::vector::spatial_ref_without_io;
+use crate::vector::quiet_spatial_ref;
 
 /// Grid segments per side, as for `view_bbox`.
 const GRID: usize = 16;
@@ -171,11 +172,8 @@ fn with_transforms<T>(
 
 /// A CRS with x as easting or longitude, whatever its authority says.
 fn srs(definition: &str) -> Option<SpatialRef> {
-    // SAFETY: as in `transform`; an unknown CRS is an answer, not a message.
-    unsafe { gdal_sys::CPLPushErrorHandler(Some(gdal_sys::CPLQuietErrorHandler)) };
-    let srs = spatial_ref_without_io(definition);
-    unsafe { gdal_sys::CPLPopErrorHandler() };
-    let mut srs = srs?;
+    // An unknown CRS is an answer here, not a message.
+    let mut srs = quiet_spatial_ref(definition)?;
     srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
     Some(srs)
 }
@@ -215,18 +213,42 @@ mod tests {
         );
     }
 
+    /// WGS 84 as WKT, without an authority code.
+    const WGS84_WKT: &str = r#"GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]"#;
+
+    /// Geographic CRSs by other names than the common ones: GDA94, and WGS
+    /// 84 as WKT. They take the geographic rules too.
+    const OTHER_GEOGRAPHIC: [&str; 2] = ["EPSG:4283", WGS84_WKT];
+
     /// 0..30 E, 0..30 N in Web Mercator is that rectangle in degrees, padded
     /// by 1/32 for the curvature between samples.
     #[test]
     fn a_view_maps_into_the_layers_crs() {
         let [x0, y0] = mercator(0.0, 0.0);
         let [x1, y1] = mercator(30.0, 30.0);
-        let w = layer_window(Bbox::new(x0, y0, x1, y1), "EPSG:4326", "EPSG:3857").unwrap();
+        let view = Bbox::new(x0, y0, x1, y1);
+        let w = layer_window(view, "EPSG:4326", "EPSG:3857").unwrap();
         let pad = 30.0 / 32.0;
-        assert!(
-            close(w, [-pad, -pad, 30.0 + pad, 30.0 + pad], 1e-6),
-            "{w:?}"
-        );
+        let expected = [-pad, -pad, 30.0 + pad, 30.0 + pad];
+        assert!(close(w, expected, 1e-6), "{w:?}");
+        for crs in OTHER_GEOGRAPHIC {
+            let w = layer_window(view, crs, "EPSG:3857").unwrap();
+            // GDA94 is a metre or so from WGS 84.
+            assert!(close(w, expected, 1e-4), "{crs}: {w:?}");
+        }
+    }
+
+    /// The whole Web Mercator world reaches 85° N and S: padded, it is
+    /// clamped to the world in degrees, whatever the geographic CRS is
+    /// called.
+    #[test]
+    fn geographic_windows_are_clamped_to_the_world() {
+        let edge = 20_037_508.342_789_244;
+        let world = Bbox::new(-edge, -edge, edge, edge);
+        for crs in ["EPSG:4326"].into_iter().chain(OTHER_GEOGRAPHIC) {
+            let w = layer_window(world, crs, "EPSG:3857").unwrap();
+            assert_eq!(w, Bbox::new(-180.0, -90.0, 180.0, 90.0), "{crs}");
+        }
     }
 
     /// The whole world in Equal Earth reaches beyond the projection's edge:
@@ -246,9 +268,15 @@ mod tests {
     #[test]
     fn a_pole_in_view_takes_every_longitude() {
         let polar = Bbox::new(-2.9e6, -3.1e6, 3.3e6, 2.7e6);
-        let w = layer_window(polar, "EPSG:4326", "EPSG:3413").unwrap();
-        assert_eq!((w.min_x, w.max_x, w.max_y), (-180.0, 180.0, 90.0), "{w:?}");
-        assert!(w.min_y > 40.0 && w.min_y < 60.0, "{w:?}");
+        for crs in ["EPSG:4326"].into_iter().chain(OTHER_GEOGRAPHIC) {
+            let w = layer_window(polar, crs, "EPSG:3413").unwrap();
+            assert_eq!(
+                (w.min_x, w.max_x, w.max_y),
+                (-180.0, 180.0, 90.0),
+                "{crs}: {w:?}"
+            );
+            assert!(w.min_y > 40.0 && w.min_y < 60.0, "{crs}: {w:?}");
+        }
     }
 
     #[test]

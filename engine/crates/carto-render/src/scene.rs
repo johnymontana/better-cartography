@@ -19,7 +19,8 @@
 //! grown by its own size on every side, mapped into the layer's CRS
 //! ([`carto_data::layer_window`]): DuckDB answers that from the table's
 //! R-tree index. On the canvas a layer draws at most [`VERTEX_BUDGET`]
-//! coordinates; exports draw everything. Each
+//! coordinates, but for one feature in view that alone holds more; exports
+//! draw everything. Each
 //! table-backed vector layer is built on its own (a [`Fragment`]) and the
 //! scene assembled from them, so the canvas's render thread can build layers
 //! in parallel and keep them between scenes (`crate::cache`). Generalization
@@ -145,7 +146,9 @@ impl ViewTransform {
 /// layer whose features in the query window hold more draws those in view
 /// first, then those around it, up to here, with a warning, so that one huge
 /// layer cannot stall the canvas (PLAN §4.7 targets 60 fps with about 2 M
-/// vertices in view). Exports ([`build_scene`]) draw every feature.
+/// vertices in view); one feature in view that alone holds more is drawn
+/// even so (`build_fragment`). Exports ([`build_scene`]) draw every
+/// feature.
 pub const VERTEX_BUDGET: usize = 2_000_000;
 
 /// Build the display list of `project` for `vp`: one style-compiled query per
@@ -304,9 +307,10 @@ pub fn query_rect(view: &Bbox) -> Bbox {
 /// passes [`VERTEX_BUDGET`], exports `usize::MAX`) draws those that meet the
 /// view first, in drawing order, until the next would take it over the
 /// budget; if they all fit, then the rest of the window (what a live pan
-/// uncovers before the next scene) the same way. What it draws stays in
-/// drawing order, and a warning says how many features it left out in view
-/// and around it.
+/// uncovers before the next scene) the same way. The first feature in view
+/// that alone holds more than the budget is drawn even so. What it draws
+/// stays in drawing order, and a warning says how many features it left out
+/// in view and around it, and names a feature drawn beyond the budget.
 pub(crate) fn build_fragment(
     db: &Database,
     project: &Project,
@@ -483,6 +487,9 @@ struct OverBudget {
     /// meet the view, and that lie around it.
     in_view: usize,
     around: usize,
+    /// The feature in view drawn although it alone holds more coordinates
+    /// than the budget: its id and its coordinates.
+    oversized: Option<(i64, usize)>,
 }
 
 impl OverBudget {
@@ -491,18 +498,24 @@ impl OverBudget {
             vertices,
             in_view,
             around,
+            oversized,
         } = self;
-        let drew = format!(
+        let mut drew = format!(
             "layer “{layer}”: drew {vertices} vertices, the most a layer draws on the canvas is \
              {budget}"
         );
+        if let Some((id, n)) = oversized {
+            drew = format!("{drew}, as feature {id} alone has {n} vertices and is drawn whole");
+        }
         if *in_view > 0 {
             format!(
                 "{drew}, and left out {in_view} feature(s) in view and {around} around it; zoom \
                  in to see them (exports draw them all)"
             )
-        } else {
+        } else if *around > 0 {
             format!("{drew}, and left out {around} feature(s) just outside the view")
+        } else {
+            drew
         }
     }
 }
@@ -511,6 +524,13 @@ impl OverBudget {
 /// those that meet `view` come first, in drawing order, until the next would
 /// take the layer over the budget; then, if they all fit, the others the
 /// same way. `None` when every feature fits.
+///
+/// A feature in view that alone holds more than the budget would never be
+/// drawn, at any zoom that shows it, so the first such feature in drawing
+/// order (by every rule that draws it) is drawn even so, and the layer is
+/// full after it. Until generalization (#11) simplifies such features, a
+/// layer can draw that one feature beyond its budget, but is never blank
+/// because of it.
 fn apply_vertex_budget(
     rules: &mut [RuleFeatures],
     budget: usize,
@@ -530,13 +550,21 @@ fn apply_vertex_budget(
         .collect();
     let mut vertices = 0usize;
     let mut full = false;
+    let mut oversized: Option<(i64, usize)> = None;
     for in_view in [true, false] {
         for (rule, inside) in rules.iter_mut().zip(&inside) {
             for (feature, &meets_view) in rule.features.iter_mut().zip(inside) {
                 if meets_view != in_view {
                     continue;
                 }
-                if full || vertices + feature.vertices > budget {
+                let alone_over = in_view
+                    && feature.vertices > budget
+                    && oversized.is_none_or(|(id, _)| id == feature.id);
+                if alone_over {
+                    oversized = Some((feature.id, feature.vertices));
+                    vertices += feature.vertices;
+                    full = true;
+                } else if full || vertices + feature.vertices > budget {
                     full = true;
                     feature.drawn = false;
                 } else {
@@ -557,6 +585,7 @@ fn apply_vertex_budget(
         vertices,
         in_view: left_out[0].len(),
         around: left_out[1].len(),
+        oversized,
     })
 }
 
@@ -1553,7 +1582,10 @@ mod tests {
         );
     }
 
-    /// The vertex budget is the canvas's: exports draw every feature.
+    /// The vertex budget is the canvas's: exports draw every feature. On the
+    /// canvas a feature in view that alone holds more than the budget is
+    /// drawn too, rather than leave its layer blank at every zoom (#115),
+    /// and the warning names it.
     #[test]
     fn exports_draw_layers_beyond_the_vertex_budget() {
         let Some(db) = test_db() else {
@@ -1577,15 +1609,150 @@ mod tests {
         assert!(export.warnings.is_empty(), "{:?}", export.warnings);
         assert_eq!(export.root.leaf_count(), 1);
         let canvas = build_fragment(&db, &project, &project.layers[0], &vp, VERTEX_BUDGET).unwrap();
-        assert!(canvas.items.is_empty());
+        assert_eq!(drawn_ids(&canvas.items), [0], "the line is on the canvas");
+        let n = VERTEX_BUDGET + 1;
         assert_eq!(
             canvas.warnings,
             [format!(
-                "layer “line”: drew 0 vertices, the most a layer draws on the canvas is \
-                 {VERTEX_BUDGET}, and left out 1 feature(s) in view and 0 around it; zoom in to \
-                 see them (exports draw them all)"
+                "layer “line”: drew {n} vertices, the most a layer draws on the canvas is \
+                 {VERTEX_BUDGET}, as feature 0 alone has {n} vertices and is drawn whole"
             )]
         );
+    }
+
+    /// A feature in view that alone holds more than the budget is drawn
+    /// even so, after the features in view before it that fit: the first
+    /// such feature only, and the layer is full after it. Around the view
+    /// it is left out like any other.
+    #[test]
+    fn one_feature_in_view_over_the_budget_on_its_own_is_drawn_even_so() {
+        let rule = carto_core::VectorStyle::default_line().rules.remove(0);
+        let view = Bbox::new(0.0, 0.0, 10.0, 10.0);
+        // A line of `n` coordinates at `x`: in view below 10.
+        let line = |id: i64, n: usize, x: f64| ReadFeature {
+            id,
+            values: Vec::new(),
+            geom: Geometry::LineString(LineString::from(
+                (0..n).map(|i| (x, i as f64 / n as f64)).collect::<Vec<_>>(),
+            )),
+            vertices: n,
+            drawn: true,
+        };
+        let budget = |features: Vec<ReadFeature>| {
+            let mut rules = vec![RuleFeatures {
+                rule: &rule,
+                slots: Vec::new(),
+                features,
+            }];
+            let over = apply_vertex_budget(&mut rules, 12, &view);
+            let drawn: Vec<i64> = rules[0]
+                .features
+                .iter()
+                .filter(|f| f.drawn)
+                .map(|f| f.id)
+                .collect();
+            (drawn, over)
+        };
+
+        // 1 and 2 fit; 3 alone holds 20 > 12 and is drawn whole; 4 after it
+        // in view, and 5 around the view, are left out.
+        let (drawn, over) = budget(vec![
+            line(1, 4, 1.0),
+            line(2, 4, 2.0),
+            line(3, 20, 3.0),
+            line(4, 2, 4.0),
+            line(5, 2, 50.0),
+        ]);
+        assert_eq!(drawn, [1, 2, 3]);
+        let over = over.unwrap();
+        assert_eq!(
+            over,
+            OverBudget {
+                vertices: 28,
+                in_view: 1,
+                around: 1,
+                oversized: Some((3, 20)),
+            }
+        );
+        assert_eq!(
+            over.warning("lines", 12),
+            "layer “lines”: drew 28 vertices, the most a layer draws on the canvas is 12, as \
+             feature 3 alone has 20 vertices and is drawn whole, and left out 1 feature(s) in \
+             view and 1 around it; zoom in to see them (exports draw them all)"
+        );
+
+        // 2 does not fit after 1, which fills the layer; 3 is drawn even so,
+        // and 6, over the budget too, is not.
+        let (drawn, over) = budget(vec![
+            line(1, 8, 1.0),
+            line(2, 8, 2.0),
+            line(3, 20, 3.0),
+            line(6, 30, 6.0),
+        ]);
+        assert_eq!(drawn, [1, 3]);
+        assert_eq!(over.unwrap().oversized, Some((3, 20)));
+
+        // Around the view it is left out.
+        let (drawn, over) = budget(vec![line(1, 4, 1.0), line(7, 20, 50.0)]);
+        assert_eq!(drawn, [1]);
+        assert_eq!(
+            over,
+            Some(OverBudget {
+                vertices: 4,
+                in_view: 0,
+                around: 1,
+                oversized: None,
+            })
+        );
+    }
+
+    /// A geographic layer draws the same features on the canvas and in an
+    /// export whatever its CRS is called (#115): in a polar stereographic
+    /// map whose window has the pole in the middle of a cell of its sample
+    /// grid, P lies nearer the pole than the window reaches but for the
+    /// geographic rules, which take the pole when it is in view.
+    #[test]
+    fn geographic_layers_draw_alike_whatever_their_crs_string() {
+        let Some(db) = test_db() else {
+            return;
+        };
+        // Small squares around P (100° E, 89.9° N), Q and R, all in view.
+        db.execute_batch(
+            "CREATE TABLE polar AS SELECT name, ST_Buffer(ST_Point(x, y), 0.05, 1) AS geom \
+             FROM (VALUES ('P', 100, 89.9), ('Q', 0, 85), ('R', 135, 84)) t(name, x, y)",
+        )
+        .unwrap();
+        let wgs84_wkt = r#"GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]"#;
+        // The window, three times the view, has samples every 300 km, at
+        // ±150 km around the pole: they reach about 88° N, 89° padded.
+        let vp = Viewport::fit(Bbox::new(-650e3, -650e3, 950e3, 950e3), 400, 400);
+        for crs in [
+            carto_core::Crs::WGS84,
+            carto_core::Crs::Epsg { code: 4283 },
+            carto_core::Crs::Proj {
+                definition: wgs84_wkt.into(),
+            },
+        ] {
+            let mut project = Project::new("polar");
+            project.crs = carto_core::Crs::Epsg { code: 3413 };
+            project.layers.push(Layer::vector(
+                "polar",
+                VectorSource::Table {
+                    table: "polar".into(),
+                    geometry_column: "geom".into(),
+                    crs: crs.clone(),
+                },
+                carto_core::VectorStyle::default_polygon(),
+            ));
+            let layer = &project.layers[0];
+            let canvas = build_fragment(&db, &project, layer, &vp, VERTEX_BUDGET).unwrap();
+            assert_eq!(drawn_ids(&canvas.items), [0, 1, 2], "{crs:?} on the canvas");
+            let export = build_scene(&db, &project, &vp).unwrap();
+            let Some(Item::Group(group)) = export.root.items.first() else {
+                panic!("{export:?}")
+            };
+            assert_eq!(drawn_ids(&group.items), [0, 1, 2], "{crs:?} in an export");
+        }
     }
 
     #[test]

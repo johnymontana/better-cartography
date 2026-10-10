@@ -25,6 +25,18 @@
 //!   newest request is built: one that is superseded while it waits is
 //!   dropped, and a scene older than the one drawn is never swapped in.
 //!
+//! A build can also finish late: after a newer request (a pinch past
+//! [`MAX_ZOOM_DRIFT`] asks for a scene on every frame), or after the frames
+//! stopped wanting it (one drew the scene on screen without asking for
+//! another, as after an undo or a pan back, which withdraws the request and
+//! drops it if it has not started). A late build reaches the screen only
+//! when it shows the map the newest request asks for (the same project but
+//! for the view, and the same data) somewhere else, which makes it a closer
+//! stale picture than the one it replaces: that is how a scene lands in the
+//! middle of a gesture. Any other late build is dropped, so a state no frame
+//! asks for any more (an undone edit, an edit superseded by the next) never
+//! shows, however briefly.
+//!
 //! On the render thread the layers missing from the per-layer cache are built
 //! in parallel (rayon), each table-backed vector layer on its own
 //! (`scene::Fragment`), and then assembled with the label pass, which needs
@@ -100,7 +112,8 @@ pub struct Frame<'a> {
 pub struct SceneCache {
     /// The scene drawn last.
     current: Option<Entry>,
-    /// The newest scene asked of the render thread.
+    /// The newest scene asked of the render thread, until a frame withdraws
+    /// it ([`withdraw`](Self::withdraw)).
     requested: Option<Key>,
     /// The newest request whose build failed, and why: frames asking for
     /// it fail too, rather than ask again.
@@ -113,7 +126,8 @@ pub struct SceneCache {
     /// shares, are never another cache's or older data's.
     data_version: u64,
     /// Of the newest scene asked for; a scene carries the generation of its
-    /// request.
+    /// request. Withdrawing a request moves it on too: a build of an older
+    /// generation is late ([`collect`](Self::collect)).
     generation: u64,
     worker: Option<Worker>,
     observer: Option<SceneObserver>,
@@ -154,6 +168,25 @@ struct Key {
 impl Key {
     fn is(&self, project: &Project, viewport: &Viewport, data_version: u64) -> bool {
         self.data_version == data_version && self.viewport == *viewport && self.project == *project
+    }
+
+    /// Whether a scene of `other` shows the map a scene of `self` shows,
+    /// perhaps somewhere else: the same data, and the same project but for
+    /// the view committed in it, which only says where the map is looked at
+    /// (the scene's viewport does that).
+    fn same_map(&self, other: &Key) -> bool {
+        let Project {
+            schema_version,
+            name,
+            crs,
+            view: _,
+            layers,
+        } = &self.project;
+        self.data_version == other.data_version
+            && *schema_version == other.project.schema_version
+            && *name == other.project.name
+            && *crs == other.project.crs
+            && *layers == other.project.layers
     }
 }
 
@@ -300,6 +333,8 @@ impl SceneCache {
             };
             if live.is_none() {
                 self.request(project, viewport);
+            } else {
+                self.withdraw();
             }
             self.last_stale = live.is_none();
             // A scene of another map CRS is in other units (degrees and
@@ -329,6 +364,7 @@ impl SceneCache {
                 },
             });
         }
+        self.withdraw();
         self.last_stale = false;
         let e = self.current.as_ref().expect("fresh means current");
         Ok(Frame {
@@ -427,8 +463,30 @@ impl SceneCache {
         worker.shared.wake.notify_all();
     }
 
+    /// The frame draws the scene on screen without asking for another: a
+    /// request still pending is not wanted any more. It is dropped if the
+    /// render thread has not started it, and is late when it lands if it
+    /// has, so it never replaces the scene this frame chose.
+    fn withdraw(&mut self) {
+        let pending = self.requested.is_some()
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|e| e.generation < self.generation);
+        if !pending {
+            return;
+        }
+        self.requested = None;
+        self.generation += 1;
+        if let Some(worker) = &self.worker {
+            lock(&worker.shared.state).job = None;
+        }
+    }
+
     /// Take the render thread's newest scene, if it is newer than the one
-    /// drawn.
+    /// drawn and still wanted: one that is late (older than the newest
+    /// request, or withdrawn) only when it shows the newest request's map
+    /// ([`Key::same_map`]), and none that is the scene drawn already.
     fn collect(&mut self) {
         let Some(worker) = &self.worker else { return };
         let Some(built) = lock(&worker.shared.state).done.take() else {
@@ -437,7 +495,17 @@ impl SceneCache {
         if self
             .current
             .as_ref()
-            .is_some_and(|e| e.generation >= built.generation)
+            .is_some_and(|e| e.generation >= built.generation || e.key == built.key)
+        {
+            return;
+        }
+        let late = built.generation < self.generation;
+        if late
+            && !(built.result.is_ok()
+                && self
+                    .requested
+                    .as_ref()
+                    .is_some_and(|newest| newest.same_map(&built.key)))
         {
             return;
         }
@@ -963,6 +1031,193 @@ mod tests {
         cache.wait();
         assert_eq!(cache.builds(), 4);
         assert!(!cache.frame(&other, &project, view, Settled).unwrap().stale);
+    }
+
+    /// A render thread the test plays: requests wait as the job until the
+    /// test starts them, and builds land when it finishes them, in the
+    /// order it chooses. Each scene says which it is in its one warning.
+    struct Manual(Arc<Shared>);
+
+    impl Manual {
+        fn install(cache: &mut SceneCache, db: &Database) -> Manual {
+            let shared = Arc::new(Shared {
+                state: Mutex::default(),
+                wake: Condvar::new(),
+                idle: Condvar::new(),
+                observer: Mutex::new(None),
+            });
+            cache.worker = Some(Worker {
+                shared: shared.clone(),
+                database: db.id(),
+            });
+            Manual(shared)
+        }
+
+        /// Take the newest request, as the render thread does when it
+        /// starts a build.
+        fn start(&self) -> Job {
+            lock(&self.0.state).job.take().expect("a request waits")
+        }
+
+        fn waiting(&self) -> bool {
+            lock(&self.0.state).job.is_some()
+        }
+
+        /// Publish `job`'s scene, named `name`.
+        fn finish(&self, job: Job, name: &str) {
+            let list = DisplayList {
+                warnings: vec![name.to_string()],
+                ..DisplayList::default()
+            };
+            lock(&self.0.state).done = Some(Built {
+                generation: job.generation,
+                key: job.key,
+                result: Ok((list, HashMap::new())),
+            });
+        }
+    }
+
+    /// The name of the scene a frame draws (or "paper"), and whether the
+    /// frame is stale.
+    fn drawn(frame: Result<Frame<'_>, RenderError>) -> (String, bool) {
+        let f = frame.unwrap();
+        let name = f.list.warnings.first().map_or("paper", String::as_str);
+        (name.to_string(), f.stale)
+    }
+
+    fn named(name: &str, stale: bool) -> (String, bool) {
+        (name.to_string(), stale)
+    }
+
+    /// Two requests queued, the older one finishing first: by then no frame
+    /// asks for its map (an edit superseded by the next), so it never
+    /// reaches the screen; the frames keep drawing the scene they had until
+    /// the newest lands.
+    #[test]
+    fn late_builds_of_another_map_never_reach_the_screen() {
+        let db = Database::open_in_memory().unwrap();
+        let mut cache = SceneCache::new();
+        let thread = Manual::install(&mut cache, &db);
+        let view = vp(Bbox::new(0.0, 0.0, 100.0, 50.0));
+        // Each name stands for any edit of the project.
+        let [one, two, three] = ["one", "two", "three"].map(Project::new);
+
+        let frame = |cache: &mut SceneCache, project: &Project, kind| {
+            drawn(cache.frame(&db, project, view, kind))
+        };
+        assert_eq!(frame(&mut cache, &one, Settled), named("paper", true));
+        thread.finish(thread.start(), "one");
+        assert_eq!(frame(&mut cache, &one, Settled), named("one", false));
+
+        // An edit asks for "two", which the render thread starts; the next
+        // edit asks for "three" meanwhile.
+        assert_eq!(frame(&mut cache, &two, Settled), named("one", true));
+        let building = thread.start();
+        assert_eq!(frame(&mut cache, &three, Settled), named("one", true));
+
+        // "two" lands: late, and of a map no frame wants.
+        thread.finish(building, "two");
+        assert_eq!(frame(&mut cache, &three, Settled), named("one", true));
+        assert_eq!(frame(&mut cache, &three, Live), named("one", true));
+        assert!(thread.waiting(), "\"three\" is asked for, once");
+
+        thread.finish(thread.start(), "three");
+        assert_eq!(frame(&mut cache, &three, Settled), named("three", false));
+        assert!(!thread.waiting());
+    }
+
+    /// A frame that draws the scene on screen without asking for another
+    /// (an undo before the edit's scene is built) withdraws the request:
+    /// dropped if the render thread has not started it, and never drawn if
+    /// it has.
+    #[test]
+    fn withdrawn_requests_never_reach_the_screen() {
+        let db = Database::open_in_memory().unwrap();
+        let mut cache = SceneCache::new();
+        let thread = Manual::install(&mut cache, &db);
+        let view = vp(Bbox::new(0.0, 0.0, 100.0, 50.0));
+        let [before, edited] = ["before", "edited"].map(Project::new);
+        let frame = |cache: &mut SceneCache, project: &Project, kind| {
+            drawn(cache.frame(&db, project, view, kind))
+        };
+        frame(&mut cache, &before, Settled);
+        thread.finish(thread.start(), "before");
+
+        // Edit and undo before the render thread starts: nothing to build.
+        assert_eq!(frame(&mut cache, &edited, Settled), named("before", true));
+        assert_eq!(frame(&mut cache, &before, Settled), named("before", false));
+        assert!(!thread.waiting(), "the request was withdrawn");
+
+        // Edit and undo while it builds: the edit lands, and is dropped.
+        frame(&mut cache, &edited, Settled);
+        let building = thread.start();
+        assert_eq!(frame(&mut cache, &before, Live), named("before", false));
+        thread.finish(building, "edited");
+        assert_eq!(frame(&mut cache, &before, Settled), named("before", false));
+        assert_eq!(frame(&mut cache, &before, Live), named("before", false));
+
+        // Redo asks for it again.
+        assert_eq!(frame(&mut cache, &edited, Settled), named("before", true));
+        thread.finish(thread.start(), "edited again");
+        assert_eq!(
+            frame(&mut cache, &edited, Settled),
+            named("edited again", false)
+        );
+    }
+
+    /// A late build of the map the frames ask for, at another view, is a
+    /// closer picture than the scene on screen, and is drawn moved into
+    /// place: a pinch past the drift bound asks for a scene on every frame,
+    /// and the first one built lands mid-gesture.
+    #[test]
+    fn late_builds_of_the_same_map_are_drawn_moved_into_place() {
+        let db = Database::open_in_memory().unwrap();
+        let mut cache = SceneCache::new();
+        let thread = Manual::install(&mut cache, &db);
+        let project = Project::new("map");
+        let zoomed = |zoom: f64| {
+            let (hw, hh) = (50.0 / zoom, 25.0 / zoom);
+            vp(Bbox::new(50.0 - hw, 25.0 - hh, 50.0 + hw, 25.0 + hh))
+        };
+        let frame = |cache: &mut SceneCache, zoom: f64| {
+            drawn(cache.frame(&db, &project, zoomed(zoom), Live))
+        };
+        cache.frame(&db, &project, zoomed(1.0), Settled).unwrap();
+        thread.finish(thread.start(), "1×");
+
+        // Within the drift bound the pinch draws the scene it has; past it,
+        // every frame asks for its own.
+        assert_eq!(frame(&mut cache, 1.8), named("1×", false));
+        assert_eq!(frame(&mut cache, 2.2), named("1×", true));
+        let building = thread.start();
+        assert_eq!(frame(&mut cache, 2.6), named("1×", true));
+        thread.finish(building, "2.2×");
+        let f = cache.frame(&db, &project, zoomed(3.0), Live).unwrap();
+        assert_eq!(f.list.warnings, ["2.2×"]);
+        assert!(!f.stale, "within the drift bound of the new scene");
+        assert!((f.transform.scale - 3.0 / 2.2).abs() < 1e-9, "{f:?}");
+        assert!(!thread.waiting(), "the 2.6× request is not wanted any more");
+
+        // Settled pans commit each view to the project: the scene of the
+        // first is the stale picture of the second while its own is built.
+        let mut first = project.clone();
+        first.view.extent = Bbox::new(20.0, 0.0, 120.0, 50.0);
+        let mut second = project.clone();
+        second.view.extent = Bbox::new(40.0, 0.0, 140.0, 50.0);
+        let (v1, v2) = (vp(first.view.extent), vp(second.view.extent));
+        cache.frame(&db, &first, v1, Settled).unwrap();
+        let building = thread.start();
+        cache.frame(&db, &second, v2, Settled).unwrap();
+        thread.finish(building, "first");
+        let f = cache.frame(&db, &second, v2, Settled).unwrap();
+        assert_eq!(f.list.warnings, ["first"]);
+        assert!(f.stale);
+        assert_eq!(f.transform, v1.transform_to(&v2));
+        thread.finish(thread.start(), "second");
+        assert_eq!(
+            drawn(cache.frame(&db, &second, v2, Settled)),
+            named("second", false)
+        );
     }
 
     const POLYGONS: &str = r#"{"type":"FeatureCollection","features":[

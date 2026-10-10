@@ -175,3 +175,15 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   (`RenderError::Surface`, as `render_png` does) and a precision above 6
   (`RenderError::SvgPrecision`); `carto export` has no bounds of its own on these, so it
   reports the engine's message.
+- Render thread follow-ups (#115): a canvas scene that finishes after a newer request, or
+  after the frames stopped asking for it (a frame that draws the scene it has without
+  asking for another withdraws a pending request, and one not started is dropped), reaches
+  the screen only when it shows the map the newest request asks for at another view, as
+  mid-pinch past 2×; an edit superseded by the next or undone before its scene is built
+  never shows. `carto_data::is_geographic` asks GDAL whether the CRS is geographic in
+  degrees, whatever its spelling (`EPSG:4283`, WKT), and keeps the name list only for
+  definitions GDAL cannot parse, so such layers get the geographic query window (clamped
+  to the world, every longitude with a pole in view), `view_bbox` and projection-domain
+  clipping. A feature in view that alone holds more than the canvas's 2 M-vertex layer
+  budget is drawn even so, and the warning names it. `canvas_frame_time` adds a pinch past
+  2× and reports the frame on which its rebuild arrives mid-gesture.
