@@ -311,6 +311,12 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - `com.bettercartography` is the final organisation prefix (#5).
 
 ### Fixed
+- An import that fails part way (after its layer is added) no longer leaves its undo
+  transaction open: the layer and view it changed are reverted and nothing is recorded, so the
+  next edit is its own undo step instead of folding into the "Import" step. Every multi-command
+  step in `carto-session` (import, projection change, removing several layers) now runs through
+  `History::transaction`, which reverts and closes the step on any error; a failed projection
+  change used to record a half-applied step (#168).
 - An imported layer of more than one kind of geometry (points and polygons in one GeoJSON) draws
   every kind: its default style has each kind's preset, polygons under lines under points, each
   rule filtered by `ST_GeometryType`. The style used to follow the first feature's type alone,

@@ -72,6 +72,43 @@ impl History {
         Ok(())
     }
 
+    /// Whether a transaction is open.
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// Run `f` as one undo step labelled `label`: its commands are recorded
+    /// together when it succeeds, and reverted and dropped when it fails, so
+    /// an error never leaves a transaction open or a half-applied step on the
+    /// undo stack. When a transaction is already open (an agent turn), `f`'s
+    /// commands join it and the error is left to that transaction's owner.
+    ///
+    /// The error returned is `f`'s; the transaction is closed even when
+    /// reverting one of its commands fails.
+    pub fn transaction<T, E>(
+        &mut self,
+        project: &mut Project,
+        label: impl Into<String>,
+        f: impl FnOnce(&mut History, &mut Project) -> Result<T, E>,
+    ) -> Result<T, E> {
+        if self.is_open() {
+            return f(self, project);
+        }
+        self.begin(label);
+        match f(self, project) {
+            Ok(value) => {
+                self.end();
+                Ok(value)
+            }
+            Err(error) => {
+                // `abort` takes the transaction before reverting, so it is
+                // closed even when a revert fails; `f`'s error is the cause.
+                let _ = self.abort(project);
+                Err(error)
+            }
+        }
+    }
+
     /// Apply a command and record it. Outside a transaction it becomes its
     /// own undo step.
     pub fn execute(
@@ -888,6 +925,111 @@ mod tests {
         // Nothing is open any more: the next command is its own step.
         h.execute(&mut p, Box::new(RemoveLayer::new(a_id))).unwrap();
         assert_eq!(h.undo_label(), Some("Remove layer “A”"));
+    }
+
+    /// A command whose `apply` always fails.
+    #[derive(Debug)]
+    struct Fails;
+
+    impl Command for Fails {
+        fn label(&self) -> String {
+            "Fail".into()
+        }
+        fn apply(&mut self, _: &mut Project) -> Result<(), CommandError> {
+            Err(CommandError::Other("refused".into()))
+        }
+        fn revert(&mut self, _: &mut Project) -> Result<(), CommandError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn transaction_records_one_step_on_success() {
+        let mut p = Project::new("t");
+        let mut h = History::new();
+        let a = layer("A");
+        let a_id = a.id;
+        let n = h
+            .transaction(&mut p, "Both", |h, p| {
+                h.execute(
+                    p,
+                    Box::new(AddLayer {
+                        layer: a,
+                        index: None,
+                    }),
+                )?;
+                h.execute(p, Box::new(RenameLayer::new(a_id, "B")))?;
+                Ok::<_, CommandError>(2)
+            })
+            .unwrap();
+        assert_eq!(n, 2);
+        assert!(!h.is_open());
+        assert_eq!(h.undo_label(), Some("Both"));
+        h.undo(&mut p).unwrap();
+        assert!(p.layers.is_empty());
+        assert!(!h.can_undo());
+    }
+
+    #[test]
+    fn transaction_reverts_and_closes_on_error() {
+        let mut p = Project::new("t");
+        let mut h = History::new();
+        let a = layer("A");
+        let a_id = a.id;
+        h.execute(
+            &mut p,
+            Box::new(AddLayer {
+                layer: a,
+                index: None,
+            }),
+        )
+        .unwrap();
+        let result = h.transaction(&mut p, "Half", |h, p| {
+            h.execute(p, Box::new(RenameLayer::new(a_id, "Renamed")))?;
+            h.execute(p, Box::new(Fails))
+        });
+        assert!(matches!(result, Err(CommandError::Other(m)) if m == "refused"));
+        assert!(!h.is_open());
+        assert_eq!(p.layers[0].name, "A");
+        assert_eq!(h.undo_label(), Some("Add layer “A”"));
+        // The next command is its own step, not folded into "Half".
+        h.execute(&mut p, Box::new(RenameLayer::new(a_id, "Next")))
+            .unwrap();
+        assert_eq!(h.undo_label(), Some("Rename layer"));
+        h.undo(&mut p).unwrap();
+        assert_eq!(p.layers[0].name, "A");
+        assert_eq!(h.undo_label(), Some("Add layer “A”"));
+    }
+
+    #[test]
+    fn nested_transaction_joins_the_open_one() {
+        let mut p = Project::new("t");
+        let mut h = History::new();
+        let a = layer("A");
+        let a_id = a.id;
+        h.begin("Agent turn");
+        h.execute(
+            &mut p,
+            Box::new(AddLayer {
+                layer: a,
+                index: None,
+            }),
+        )
+        .unwrap();
+        h.transaction(&mut p, "Inner", |h, p| {
+            h.execute(p, Box::new(RenameLayer::new(a_id, "B")))
+        })
+        .unwrap();
+        // The inner error is left to the outer transaction's owner.
+        assert!(
+            h.transaction(&mut p, "Inner", |h, p| h.execute(p, Box::new(Fails)))
+                .is_err()
+        );
+        assert!(h.is_open());
+        h.end();
+        assert_eq!(h.undo_label(), Some("Agent turn"));
+        h.undo(&mut p).unwrap();
+        assert!(p.layers.is_empty());
     }
 
     #[test]
