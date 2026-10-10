@@ -8,7 +8,7 @@
 use crate::{Engine, EngineError, StyleColor};
 use carto_session::style::{
     Expr, FillSymbol, GradientShape, GradientSpec as CoreGradientSpec, LabelFont, LabelHalo,
-    LabelObstacle, LabelSymbol, MarkerShape, MarkerSymbol, Placement, Rule,
+    LabelObstacle, LabelSymbol, MarkerPlacement, MarkerShape, MarkerSymbol, Placement, Rule,
     StopSpec as CoreStopSpec, StrokeSymbol, Symbol, SymbolLayer, VectorStyle,
 };
 
@@ -163,6 +163,9 @@ pub enum SymbolLayerSpec {
         size: NumberValue,
         fill: ColorValue,
         stroke: Option<StrokeSpec>,
+        /// Degrees clockwise.
+        rotation: NumberValue,
+        placement: MarkerPlacementSpec,
     },
     /// Text for each feature, placed by the label engine.
     Label {
@@ -247,6 +250,27 @@ pub enum MarkerShapeSpec {
     Circle,
     Square,
     Triangle,
+    Diamond,
+    Cross,
+    X,
+    Star,
+    Bar,
+}
+
+/// Where a marker layer puts markers on a feature; distances in points.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum MarkerPlacementSpec {
+    /// At points; a line's midpoint, a polygon's pole.
+    Point,
+    /// At every vertex of lines and rings.
+    Vertices,
+    /// Along lines and rings every `spacing`, the first `offset` from the
+    /// start, turned to the line when `align`.
+    Interval {
+        spacing: f64,
+        align: bool,
+        offset: f64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -389,11 +413,15 @@ impl From<SymbolLayer> for SymbolLayerSpec {
                 size,
                 fill,
                 stroke,
+                rotation,
+                placement,
             }) => SymbolLayerSpec::Marker {
                 shape: shape.into(),
                 size: size.into(),
                 fill: fill.into(),
                 stroke: stroke.map(Into::into),
+                rotation: rotation.into(),
+                placement: placement.into(),
             },
             SymbolLayer::Label(label) => SymbolLayerSpec::Label {
                 label: label.into(),
@@ -415,11 +443,15 @@ impl From<SymbolLayerSpec> for SymbolLayer {
                 size,
                 fill,
                 stroke,
+                rotation,
+                placement,
             } => SymbolLayer::Marker(MarkerSymbol {
                 shape: shape.into(),
                 size: size.into(),
                 fill: fill.into(),
                 stroke: stroke.map(Into::into),
+                rotation: rotation.into(),
+                placement: placement.into(),
             }),
             SymbolLayerSpec::Label { label } => SymbolLayer::Label(label.into()),
         }
@@ -466,6 +498,11 @@ impl From<MarkerShape> for MarkerShapeSpec {
             MarkerShape::Circle => MarkerShapeSpec::Circle,
             MarkerShape::Square => MarkerShapeSpec::Square,
             MarkerShape::Triangle => MarkerShapeSpec::Triangle,
+            MarkerShape::Diamond => MarkerShapeSpec::Diamond,
+            MarkerShape::Cross => MarkerShapeSpec::Cross,
+            MarkerShape::X => MarkerShapeSpec::X,
+            MarkerShape::Star => MarkerShapeSpec::Star,
+            MarkerShape::Bar => MarkerShapeSpec::Bar,
         }
     }
 }
@@ -476,6 +513,47 @@ impl From<MarkerShapeSpec> for MarkerShape {
             MarkerShapeSpec::Circle => MarkerShape::Circle,
             MarkerShapeSpec::Square => MarkerShape::Square,
             MarkerShapeSpec::Triangle => MarkerShape::Triangle,
+            MarkerShapeSpec::Diamond => MarkerShape::Diamond,
+            MarkerShapeSpec::Cross => MarkerShape::Cross,
+            MarkerShapeSpec::X => MarkerShape::X,
+            MarkerShapeSpec::Star => MarkerShape::Star,
+            MarkerShapeSpec::Bar => MarkerShape::Bar,
+        }
+    }
+}
+
+impl From<MarkerPlacement> for MarkerPlacementSpec {
+    fn from(p: MarkerPlacement) -> Self {
+        match p {
+            MarkerPlacement::Point => MarkerPlacementSpec::Point,
+            MarkerPlacement::Vertices => MarkerPlacementSpec::Vertices,
+            MarkerPlacement::Interval {
+                spacing,
+                align,
+                offset,
+            } => MarkerPlacementSpec::Interval {
+                spacing,
+                align,
+                offset,
+            },
+        }
+    }
+}
+
+impl From<MarkerPlacementSpec> for MarkerPlacement {
+    fn from(p: MarkerPlacementSpec) -> Self {
+        match p {
+            MarkerPlacementSpec::Point => MarkerPlacement::Point,
+            MarkerPlacementSpec::Vertices => MarkerPlacement::Vertices,
+            MarkerPlacementSpec::Interval {
+                spacing,
+                align,
+                offset,
+            } => MarkerPlacement::Interval {
+                spacing,
+                align,
+                offset,
+            },
         }
     }
 }
@@ -814,6 +892,21 @@ mod tests {
          "stroke": {"color": {"sql": "'#000000'"}, "width": {"sql": "0.5"}, "dash": [1, 1]}},
         {"type": "marker", "shape": "square", "size": 2, "fill": "#fff"}]}}]}"##;
 
+    /// Every marker shape, SQL and constant rotation, and every placement.
+    const MARKERS: &str = r##"{"symbol_levels": true, "rules": [{"name": "rail", "symbol": {"layers": [
+        {"type": "stroke", "color": "#37474f", "width": 3},
+        {"type": "marker", "shape": "bar", "size": 5, "fill": "#37474f",
+         "placement": {"type": "interval", "spacing": 12, "align": true}},
+        {"type": "marker", "shape": "triangle", "size": 8, "fill": "#000",
+         "rotation": {"sql": "BEARING"}},
+        {"type": "marker", "shape": "diamond", "size": 3, "fill": "#000", "rotation": -30,
+         "placement": {"type": "vertices"}},
+        {"type": "marker", "shape": "cross", "size": 3, "fill": "#000",
+         "placement": {"type": "interval", "spacing": 40, "offset": 20}},
+        {"type": "marker", "shape": "x", "size": 3, "fill": "#000"},
+        {"type": "marker", "shape": "star", "size": 3, "fill": "#000",
+         "placement": {"type": "point"}}]}}]}"##;
+
     fn styles() -> Vec<(&'static str, VectorStyle)> {
         let mut styles = vec![
             ("default polygon", VectorStyle::default_polygon()),
@@ -839,6 +932,7 @@ mod tests {
             ("leaders", LEADERS),
             ("everything else", EVERYTHING_ELSE),
             ("gradients", GRADIENTS),
+            ("markers", MARKERS),
         ] {
             let style = VectorStyle::from_json(json).unwrap_or_else(|e| panic!("{name}: {e}"));
             styles.push((name, style));
@@ -903,6 +997,34 @@ mod tests {
         let stroke_gradient = stroke.gradient.as_ref().unwrap();
         assert_eq!(stroke_gradient.kind, GradientKindSpec::Radial);
         assert_eq!(stroke_gradient.stops.len(), 3);
+
+        let rules = StyleRules::from(VectorStyle::from_json(MARKERS).unwrap());
+        let [_, bar, triangle, ..] = &rules.rules[0].layers[..] else {
+            panic!("markers: {rules:?}");
+        };
+        let SymbolLayerSpec::Marker {
+            shape: MarkerShapeSpec::Bar,
+            rotation: NumberValue::Constant(0.0),
+            placement:
+                MarkerPlacementSpec::Interval {
+                    spacing: 12.0,
+                    align: true,
+                    offset: 0.0,
+                },
+            ..
+        } = bar
+        else {
+            panic!("aligned bars every 12 pt: {bar:?}");
+        };
+        let SymbolLayerSpec::Marker {
+            rotation: NumberValue::Sql(sql),
+            placement: MarkerPlacementSpec::Point,
+            ..
+        } = triangle
+        else {
+            panic!("a triangle turned by SQL: {triangle:?}");
+        };
+        assert_eq!(sql, "BEARING");
     }
 
     const LAYER: &str = "6a1f0f0e-8d3b-4c55-9a51-2b7f1e0c9d41";

@@ -145,6 +145,35 @@ EOF
 carto render map.bcarto --out city.png --extent=1.9e6,1.0e6,2.6e6,1.5e6   # not saved
 ```
 
+A `marker` symbol layer draws a shape at points, and on lines and polygons where its
+placement puts it. Each marker is a path in the display list with its feature's id (a
+`data-id` in SVG), drawn in its symbol level like any other symbol layer.
+
+| Property | Default | Meaning |
+|----------|---------|---------|
+| `shape` | required | `circle`, `square`, `triangle`, `diamond`, `cross` (a plus), `x`, `star` (five points) or `bar` (a rectangle `size` long and `size / 4` wide, upright) |
+| `size` | required | Diameter in points of the circle the shape is inscribed in (a bar's length); constant or SQL |
+| `fill`, `stroke` | required, none | Fill colour; outline `{"color", "width", "dash"}`; constants or SQL |
+| `rotation` | `0` | Degrees clockwise about the centre, e.g. `{"sql": "BEARING"}`; a triangle points up unturned |
+| `placement` | `{"type": "point"}` | `point`: at points, a line's midpoint (of its longest part), a polygon's pole of inaccessibility (of its largest part); `{"type": "vertices"}`: every vertex of lines and rings; `{"type": "interval", "spacing": 12, "align": true, "offset": 0}`: along lines and polygon rings every `spacing` points from `offset`, at least one per part, turned to the line's direction (added to `rotation`) when `align` |
+
+Points take one marker whatever the placement. Markers along lines are made only within
+the area a scene reads around the view, and closer than half a point apart are drawn
+half a point apart. The canvas draws runs of identical circles as one sprite atlas; other
+shapes are drawn path by path. Markers on lines and polygons block labels as their layer's
+`obstacle` says; markers of points always do.
+
+```sh
+# A railway: a dark line, white dashes over it, and ticks across it every 12 pt.
+carto style set map.bcarto <layer> --json - <<'EOF'
+{"symbol_levels": true, "rules": [{"name": "rail", "symbol": {"layers": [
+  {"type": "stroke", "color": "#37474f", "width": 3},
+  {"type": "stroke", "color": "#ffffff", "width": 1.6, "dash": [6, 6]},
+  {"type": "marker", "shape": "bar", "size": 5, "fill": "#37474f",
+   "placement": {"type": "interval", "spacing": 12, "align": true}}]}}]}
+EOF
+```
+
 If DuckDB rejects the SQL, whether while preparing it (a syntax error, an unknown
 column) or while running it (a failed cast), the render still completes: the layer is
 drawn with default values (a failing filter draws nothing) and the problem is

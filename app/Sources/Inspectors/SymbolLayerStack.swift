@@ -118,7 +118,7 @@ extension SymbolLayerSpec {
         switch self {
         case let .fill(color, _): color
         case let .stroke(stroke): stroke.color
-        case let .marker(_, _, fill, _): fill
+        case let .marker(_, _, fill, _, _, _): fill
         case .label: nil
         }
     }

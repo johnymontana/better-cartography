@@ -534,9 +534,10 @@ pub fn polygon_candidates(
     out
 }
 
-/// The pole of inaccessibility of the polygon `rings`, or `None` when it is
-/// degenerate.
-fn pole(rings: &[Vec<[f32; 2]>]) -> Option<[f32; 2]> {
+/// The pole of inaccessibility of the polygon `rings` (the exterior, then
+/// its holes), to half a unit, or `None` when it is degenerate: where a
+/// polygon's label and its point-placed marker go.
+pub fn pole(rings: &[Vec<[f32; 2]>]) -> Option<[f32; 2]> {
     let ring = |r: &Vec<[f32; 2]>| {
         LineString::from(
             r.iter()

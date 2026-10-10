@@ -34,8 +34,8 @@ use carto_core::display_list::{
     Stroke,
 };
 use carto_core::{
-    Bbox, Color, Expr, GradientShape, GradientSpec, Layer, LayerKind, Project, Rule, StrokeSymbol,
-    Symbol, SymbolLayer, VectorSource,
+    Bbox, Color, Expr, GradientShape, GradientSpec, Layer, LayerKind, MarkerPlacement, MarkerShape,
+    Project, Rule, StrokeSymbol, Symbol, SymbolLayer, VectorSource,
 };
 use carto_data::style_query::{self, Property, RenderParams, Slot, SlotValue, StyledRow};
 use carto_data::{ClipRepair, DataError, Database, TableSource};
@@ -43,6 +43,7 @@ use geo_types::{Coord, Geometry, LineString, Point, Polygon};
 
 use crate::RenderError;
 use crate::labels::{LabelPass, LayerLabels, collect_label};
+use crate::markers::{self, Anchor, marker_path};
 
 /// Metres per point (1/72 in): scenes are laid out in points, one per
 /// viewport pixel.
@@ -895,10 +896,14 @@ enum ResolvedLayer {
 
 #[derive(Debug, Clone, PartialEq)]
 struct Marker {
+    shape: MarkerShape,
     /// Diameter in points.
     size: f32,
     fill: Paint,
     stroke: Option<Stroke>,
+    /// Degrees clockwise.
+    rotation: f32,
+    placement: MarkerPlacement,
 }
 
 /// Values for SQL properties that give nothing usable for a feature.
@@ -973,6 +978,7 @@ impl ResolvedSymbol {
                 )),
                 SymbolLayer::Stroke(s) => ResolvedLayer::Stroke(stroke_of(s)),
                 SymbolLayer::Marker(m) => ResolvedLayer::Marker(Marker {
+                    shape: m.shape,
                     size: number_of(&m.size, DEFAULT_MARKER_SIZE) as f32,
                     fill: color_of(&m.fill, DEFAULT_MARKER_FILL).into(),
                     // Validation refuses a gradient on a marker's outline.
@@ -980,6 +986,8 @@ impl ResolvedSymbol {
                         paint: Paint::from(color_of(&s.color, DEFAULT_STROKE)),
                         ..stroke_of(s)
                     }),
+                    rotation: number_of(&m.rotation, 0.0) as f32,
+                    placement: m.placement,
                 }),
                 SymbolLayer::Label(_) => ResolvedLayer::Label,
             })
@@ -1020,6 +1028,7 @@ impl ResolvedSymbol {
                     s.width = w;
                 }
             }
+            (L::Marker(m), Property::MarkerRotation, Value::Angle(a)) => m.rotation = a,
             _ => {}
         }
     }
@@ -1060,7 +1069,9 @@ fn has_property(layer: &SymbolLayer, property: Property) -> bool {
             matches!(layer, SymbolLayer::Stroke(s) if has_stop(s.gradient.as_ref(), n))
         }
         Property::StrokeColor | Property::StrokeWidth => matches!(layer, SymbolLayer::Stroke(_)),
-        Property::MarkerSize | Property::MarkerFill => matches!(layer, SymbolLayer::Marker(_)),
+        Property::MarkerSize | Property::MarkerFill | Property::MarkerRotation => {
+            matches!(layer, SymbolLayer::Marker(_))
+        }
         Property::MarkerStrokeColor | Property::MarkerStrokeWidth => {
             matches!(layer, SymbolLayer::Marker(m) if m.stroke.is_some())
         }
@@ -1080,14 +1091,23 @@ enum Value {
     Color(Color),
     /// Points: finite and non-negative.
     Length(f32),
+    /// Degrees: finite.
+    Angle(f32),
 }
 
 impl Value {
     /// `value` as a value of `property`'s kind, if it is a usable one: a
-    /// colour `Color::from_hex` accepts, or a finite, non-negative length.
+    /// colour `Color::from_hex` accepts, a finite angle, or a finite,
+    /// non-negative length.
     fn parse(property: Property, value: Option<&SlotValue>) -> Option<Value> {
         match (property.is_color(), value?) {
             (true, SlotValue::Text(s)) => Color::from_hex(s).ok().map(Value::Color),
+            (false, SlotValue::Number(n)) if property == Property::MarkerRotation => {
+                // Whole turns off first, so a large angle keeps its
+                // precision in f32.
+                n.is_finite()
+                    .then(|| Value::Angle(n.rem_euclid(360.0) as f32))
+            }
             (false, SlotValue::Number(n)) if n.is_finite() && *n >= 0.0 => {
                 Some(Value::Length(*n as f32))
             }
@@ -1236,7 +1256,8 @@ fn passes(layers: &[ResolvedLayer]) -> Vec<Pass<'_>> {
 
 /// Draw one feature with `layers`, one symbol layer (or merged fill and
 /// stroke, see [`Pass`]) at a time over all of its parts. Polygons take
-/// fills and strokes, lines strokes and points markers; a symbol layer that
+/// fills and strokes, lines strokes, and every geometry markers, where the
+/// marker's placement puts them (`crate::markers`); a symbol layer that
 /// does not apply to the geometry draws nothing.
 fn push_geometry(
     group: &mut Group,
@@ -1301,6 +1322,23 @@ fn push_polygons(
     vp: &Viewport,
     fref: FeatureRef,
 ) {
+    if let Some(marker) = pass.marker {
+        let parts: Vec<Vec<Vec<[f32; 2]>>> = polys
+            .iter()
+            .map(|poly| {
+                std::iter::once(poly.exterior())
+                    .chain(poly.interiors())
+                    .map(|ring| ring_px(&ring.0, vp))
+                    .collect()
+            })
+            .collect();
+        let anchors = match marker.placement {
+            MarkerPlacement::Point => largest_part_pole(&parts, vp).into_iter().collect(),
+            _ => line_anchors(parts.iter().flatten(), marker, vp),
+        };
+        push_markers(group, marker, &anchors, fref);
+        return;
+    }
     if pass.fill.is_none() && pass.stroke.is_none() {
         return;
     }
@@ -1331,6 +1369,25 @@ fn push_lines(
     vp: &Viewport,
     fref: FeatureRef,
 ) {
+    if let Some(marker) = pass.marker {
+        let parts: Vec<Vec<[f32; 2]>> = lines.iter().map(|l| ring_px(&l.0, vp)).collect();
+        let anchors = match marker.placement {
+            // The midpoint of the longest part, as one marker per point.
+            MarkerPlacement::Point => parts
+                .iter()
+                .max_by(|a, b| markers::length(a).total_cmp(&markers::length(b)))
+                .and_then(|line| markers::midpoint(line))
+                .map(|a| Anchor {
+                    direction: 0.0,
+                    ..a
+                })
+                .into_iter()
+                .collect(),
+            _ => line_anchors(parts.iter(), marker, vp),
+        };
+        push_markers(group, marker, &anchors, fref);
+        return;
+    }
     let Some(stroke) = pass.stroke else { return };
     let mut path = Path::new();
     for line in lines {
@@ -1350,13 +1407,87 @@ fn push_point(group: &mut Group, p: &Point<f64>, pass: &Pass, vp: &Viewport, fre
     let Some(marker) = pass.marker else {
         return;
     };
-    let [x, y] = vp.to_px(p.x(), p.y());
-    group.push(Item::Path(PathItem {
-        path: Path::circle(x, y, marker.size / 2.0),
-        fill: Some(marker.fill.clone()),
-        stroke: marker.stroke.clone(),
-        feature: Some(fref),
-    }));
+    let at = vp.to_px(p.x(), p.y());
+    push_markers(group, marker, &[Anchor { at, direction: 0.0 }], fref);
+}
+
+/// One path item per anchor, turned by the marker's rotation and, when an
+/// interval placement aligns it, by the line's direction.
+fn push_markers(group: &mut Group, marker: &Marker, anchors: &[Anchor], fref: FeatureRef) {
+    let align = matches!(
+        marker.placement,
+        MarkerPlacement::Interval { align: true, .. }
+    );
+    for anchor in anchors {
+        let rotation = marker.rotation + if align { anchor.direction } else { 0.0 };
+        group.push(Item::Path(PathItem {
+            path: marker_path(marker.shape, anchor.at, marker.size, rotation),
+            fill: Some(marker.fill.clone()),
+            stroke: marker.stroke.clone(),
+            feature: Some(fref),
+        }));
+    }
+}
+
+/// Where vertex and interval placements put markers on `lines` (lines, or
+/// polygon rings), in pixels; only those within the area the scene reads
+/// around the view ([`query_rect`]), grown by the marker, are made.
+fn line_anchors<'a>(
+    lines: impl Iterator<Item = &'a Vec<[f32; 2]>>,
+    marker: &Marker,
+    vp: &Viewport,
+) -> Vec<Anchor> {
+    let (w, h) = (vp.width_px as f32, vp.height_px as f32);
+    let reach = marker.size + marker.stroke.as_ref().map_or(0.0, |s| s.width.max(0.0));
+    let clip = [-w - reach, -h - reach, 2.0 * w + reach, 2.0 * h + reach];
+    let mut out = Vec::new();
+    for line in lines {
+        match marker.placement {
+            MarkerPlacement::Vertices => out.extend(markers::vertices(line, &clip)),
+            MarkerPlacement::Interval {
+                spacing, offset, ..
+            } => out.extend(markers::along(line, spacing as f32, offset as f32, &clip)),
+            MarkerPlacement::Point => {}
+        }
+    }
+    out
+}
+
+/// The pole of inaccessibility of the largest of `parts` (each its exterior
+/// ring, then its holes) within the view, where a polygon's point-placed
+/// marker goes, as the label pass places a polygon's label.
+///
+/// The rings are clipped to the view first: polylabel's cost grows with the
+/// polygon's size in pixels, and a country or a lake at street scale is
+/// 1e7 px across, which would take seconds on every scene build. Clipped,
+/// the pole also lands on the visible part rather than off screen.
+fn largest_part_pole(parts: &[Vec<Vec<[f32; 2]>>], vp: &Viewport) -> Option<Anchor> {
+    let view = [0.0, 0.0, vp.width_px as f32, vp.height_px as f32];
+    let area = |rings: &Vec<Vec<[f32; 2]>>| {
+        let mut rings = rings.iter().map(|r| carto_labels::ring_area(r));
+        let outer = rings.next().unwrap_or(0.0);
+        outer - rings.sum::<f32>()
+    };
+    let rings = parts
+        .iter()
+        .filter_map(|part| {
+            let (exterior, holes) = part.split_first()?;
+            let exterior = carto_labels::clip_ring(exterior, &view);
+            if exterior.len() < 3 {
+                return None;
+            }
+            let mut rings = vec![exterior];
+            rings.extend(
+                holes
+                    .iter()
+                    .map(|hole| carto_labels::clip_ring(hole, &view))
+                    .filter(|hole| hole.len() >= 3),
+            );
+            Some(rings)
+        })
+        .max_by(|a, b| area(a).total_cmp(&area(b)))?;
+    let at = carto_labels::pole(&rings)?;
+    Some(Anchor { at, direction: 0.0 })
 }
 
 #[cfg(test)]
@@ -1658,6 +1789,8 @@ mod tests {
                         dash: None,
                         gradient: None,
                     }),
+                    rotation: sql("r"),
+                    placement: MarkerPlacement::Point,
                 }),
             ],
         };
@@ -1705,11 +1838,275 @@ mod tests {
     }
 
     fn marker_layer(size: f32) -> ResolvedLayer {
+        placed_marker(MarkerShape::Circle, size, MarkerPlacement::Point)
+    }
+
+    fn placed_marker(shape: MarkerShape, size: f32, placement: MarkerPlacement) -> ResolvedLayer {
         ResolvedLayer::Marker(Marker {
+            shape,
             size,
             fill: Paint::from(RED),
             stroke: None,
+            rotation: 0.0,
+            placement,
         })
+    }
+
+    /// The paths `layers` draws for `geom` in a 200 × 100 view of 100 × 50
+    /// map units (2 px per unit, y down).
+    fn drawn_paths(geom: &Geometry<f64>, layers: &[ResolvedLayer]) -> Vec<PathItem> {
+        let vp = Viewport::fit(Bbox::new(0.0, 0.0, 100.0, 50.0), 200, 100);
+        let fref = FeatureRef {
+            layer: carto_core::LayerId::new(),
+            feature_id: 7,
+        };
+        let mut group = Group::default();
+        push_geometry(&mut group, geom, layers, &vp, fref);
+        group
+            .items
+            .into_iter()
+            .map(|item| match item {
+                Item::Path(p) => {
+                    assert_eq!(p.feature, Some(fref), "markers carry their feature");
+                    p
+                }
+                other => panic!("not a path: {other:?}"),
+            })
+            .collect()
+    }
+
+    fn centre(p: &PathItem) -> [f32; 2] {
+        let b = p.path.bounds().unwrap();
+        [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]
+    }
+
+    fn close(a: [f32; 2], b: [f32; 2]) -> bool {
+        (a[0] - b[0]).abs() < 0.5 && (a[1] - b[1]).abs() < 0.5
+    }
+
+    /// A polygon's point-placed marker goes on its part in view, and a
+    /// polygon millions of pixels across (a country at street scale) costs
+    /// no more than one that fits: its rings are clipped to the view before
+    /// the pole is found, as the label pass does (unclipped, polylabel took
+    /// seconds here).
+    #[test]
+    fn polygon_markers_at_deep_zoom_go_on_the_part_in_view() {
+        // A 2000-gon of radius `r` map units round `centre`; the view is
+        // 0..100 × 0..50 units, 200 × 100 px.
+        let disc = |centre: (f64, f64), r: f64| {
+            let n = 2000;
+            let ring: Vec<(f64, f64)> = (0..=n)
+                .map(|i| {
+                    let a = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+                    (centre.0 + r * a.cos(), centre.1 + r * a.sin())
+                })
+                .collect();
+            Geometry::Polygon(Polygon::new(LineString::from(ring), vec![]))
+        };
+        let pole_of = |geom: &Geometry<f64>| {
+            let start = std::time::Instant::now();
+            let drawn = drawn_paths(geom, &[marker_layer(4.0)]);
+            let elapsed = start.elapsed();
+            assert!(elapsed.as_secs_f64() < 1.0, "took {elapsed:?}");
+            assert_eq!(drawn.len(), 1);
+            centre(&drawn[0])
+        };
+
+        // 2e7 px across, covering the view, its centre 1e7 px to the right:
+        // the marker is as far from the view's edges as can be (on its
+        // midline, any x from 50 to 150 px), not at the polygon's pole.
+        let c = pole_of(&disc((5e6, 25.0), 5e6));
+        assert!(
+            (49.5..=150.5).contains(&c[0]) && (c[1] - 50.0).abs() < 0.5,
+            "{c:?}"
+        );
+        // Its edge through the middle of the view: on the left half, in view.
+        let c = pole_of(&disc((-5e6, 25.0), 5e6 + 50.0));
+        assert!(
+            (0.0..100.0).contains(&c[0]) && (0.0..=100.0).contains(&c[1]),
+            "{c:?}"
+        );
+        // Wholly out of view: no marker.
+        let off = drawn_paths(&disc((5e6, 25.0), 1e3), &[marker_layer(4.0)]);
+        assert!(off.is_empty(), "{off:?}");
+    }
+
+    /// A marker's shape is drawn (a square was drawn as a circle), turned
+    /// by its rotation.
+    #[test]
+    fn markers_draw_their_shape_and_rotation() {
+        let point = Geometry::Point(Point::new(50.0, 25.0));
+        let square = drawn_paths(
+            &point,
+            &[placed_marker(
+                MarkerShape::Square,
+                8.0,
+                MarkerPlacement::Point,
+            )],
+        );
+        assert_eq!(square.len(), 1);
+        assert_eq!(
+            square[0].path,
+            marker_path(MarkerShape::Square, [100.0, 50.0], 8.0, 0.0)
+        );
+        assert_ne!(square[0].path, Path::circle(100.0, 50.0, 4.0));
+        let mut turned = placed_marker(MarkerShape::Triangle, 8.0, MarkerPlacement::Point);
+        if let ResolvedLayer::Marker(m) = &mut turned {
+            m.rotation = 90.0;
+        }
+        let triangle = drawn_paths(&point, &[turned]);
+        assert_eq!(
+            triangle[0].path,
+            marker_path(MarkerShape::Triangle, [100.0, 50.0], 8.0, 90.0)
+        );
+    }
+
+    /// Markers on lines and polygons: point placement at a line's
+    /// midpoint and a polygon's pole, vertex placement at every vertex,
+    /// interval placement along lines and rings, turned to the line when
+    /// aligned.
+    #[test]
+    fn markers_go_on_lines_and_polygons_by_placement() {
+        // 100 px right, then 40 px down (y up in the map).
+        let line = Geometry::LineString(LineString::from(vec![
+            (10.0, 40.0),
+            (60.0, 40.0),
+            (60.0, 20.0),
+        ]));
+        let mid = drawn_paths(&line, &[marker_layer(4.0)]);
+        assert_eq!(mid.len(), 1);
+        assert!(
+            close(centre(&mid[0]), [90.0, 20.0]),
+            "{:?}",
+            centre(&mid[0])
+        );
+
+        let vertices = drawn_paths(
+            &line,
+            &[placed_marker(
+                MarkerShape::X,
+                4.0,
+                MarkerPlacement::Vertices,
+            )],
+        );
+        let at: Vec<_> = vertices.iter().map(centre).collect();
+        assert_eq!(at.len(), 3);
+        assert!(
+            close(at[0], [20.0, 20.0]) && close(at[2], [120.0, 60.0]),
+            "{at:?}"
+        );
+
+        let interval = |align| MarkerPlacement::Interval {
+            spacing: 12.0,
+            align,
+            offset: 0.0,
+        };
+        // 140 px of line: markers at 0, 12, … 132.
+        let ticks = drawn_paths(
+            &line,
+            &[placed_marker(MarkerShape::Bar, 6.0, interval(true))],
+        );
+        assert_eq!(ticks.len(), 12);
+        let size = |p: &PathItem| {
+            let b = p.path.bounds().unwrap();
+            [b[2] - b[0], b[3] - b[1]]
+        };
+        // Across the line: upright on the horizontal run, lying on the
+        // vertical one.
+        assert!(close(size(&ticks[0]), [1.5, 6.0]), "{:?}", size(&ticks[0]));
+        assert!(
+            close(size(&ticks[11]), [6.0, 1.5]),
+            "{:?}",
+            size(&ticks[11])
+        );
+        let unaligned = drawn_paths(
+            &line,
+            &[placed_marker(MarkerShape::Bar, 6.0, interval(false))],
+        );
+        assert!(close(size(&unaligned[11]), [1.5, 6.0]));
+
+        // A square ring with a hole; a second, smaller part.
+        let ring = |x0: f64, y0: f64, s: f64| {
+            LineString::from(vec![
+                (x0, y0),
+                (x0 + s, y0),
+                (x0 + s, y0 + s),
+                (x0, y0 + s),
+                (x0, y0),
+            ])
+        };
+        let polygons = Geometry::MultiPolygon(
+            vec![
+                Polygon::new(ring(70.0, 0.0, 5.0), vec![]),
+                Polygon::new(ring(10.0, 10.0, 30.0), vec![ring(11.0, 11.0, 4.0)]),
+            ]
+            .into(),
+        );
+        let pole = drawn_paths(&polygons, &[marker_layer(4.0)]);
+        assert_eq!(pole.len(), 1, "one marker, in the largest part");
+        let c = centre(&pole[0]);
+        assert!(
+            (20.0..=80.0).contains(&c[0]) && (20.0..=80.0).contains(&c[1]),
+            "{c:?}"
+        );
+        let corners = drawn_paths(
+            &polygons,
+            &[placed_marker(
+                MarkerShape::Diamond,
+                2.0,
+                MarkerPlacement::Vertices,
+            )],
+        );
+        assert_eq!(corners.len(), 12, "four per ring, holes included");
+        // Every 12 px round the small part's 40 px ring (4), the large
+        // part's 240 px one (20, its start marked once) and the hole's 32 px
+        // one (3).
+        let along = drawn_paths(
+            &polygons,
+            &[placed_marker(MarkerShape::Star, 2.0, interval(true))],
+        );
+        assert_eq!(along.len(), 4 + 20 + 3);
+        // A point takes one marker whatever the placement.
+        let point = Geometry::Point(Point::new(5.0, 5.0));
+        assert_eq!(
+            drawn_paths(
+                &point,
+                &[placed_marker(MarkerShape::Star, 2.0, interval(true))]
+            )
+            .len(),
+            1
+        );
+    }
+
+    /// Rotation from SQL: any finite angle, negative ones included; a
+    /// `NULL` keeps the constant's default and is reported.
+    #[test]
+    fn rotation_reads_sql() {
+        let symbol = Symbol {
+            layers: vec![SymbolLayer::Marker(MarkerSymbol {
+                rotation: sql("bearing"),
+                ..MarkerSymbol::new(MarkerShape::Triangle, 6.0.into(), RED.into())
+            })],
+        };
+        let slots = [slot(0, Property::MarkerRotation)];
+        let mut t = SymbolTemplate::new(&symbol, &slots);
+        let rotation = |s: &ResolvedSymbol| match &s.layers[0] {
+            ResolvedLayer::Marker(m) => m.rotation,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            rotation(&t.resolve(&[Some(SlotValue::Number(-45.0))])),
+            315.0
+        );
+        assert_eq!(
+            rotation(&t.resolve(&[Some(SlotValue::Number(720.0 + 30.0))])),
+            30.0
+        );
+        assert_eq!(rotation(&t.resolve(&[None])), 0.0);
+        let mut warnings = Vec::new();
+        t.report("l", "r", &mut warnings);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("marker rotation"), "{warnings:?}");
     }
 
     /// Each pass as (fill, stroke width, marker size).
@@ -1797,13 +2194,14 @@ mod tests {
         };
         assert_eq!(
             drawn(&square),
-            [(None, Some(6.0)), (Some(RED), Some(4.0))],
-            "polygons take fills and strokes, merging a fill with the stroke above it"
+            [(None, Some(6.0)), (Some(RED), Some(4.0)), (Some(RED), None)],
+            "polygons take fills and strokes, merging a fill with the stroke above it, and \
+             a marker"
         );
         assert_eq!(
             drawn(&road),
-            [(None, Some(6.0)), (None, Some(4.0))],
-            "lines take strokes"
+            [(None, Some(6.0)), (None, Some(4.0)), (Some(RED), None)],
+            "lines take strokes and a marker"
         );
         assert_eq!(
             drawn(&place),

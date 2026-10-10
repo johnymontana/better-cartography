@@ -69,8 +69,8 @@ mod tests {
     use crate::project::{Layer, LayerKind, RasterSource, VectorSource};
     use crate::style::{
         Color, Expr, FillSymbol, GradientShape, GradientSpec, LabelFont, LabelHalo, LabelObstacle,
-        LabelSymbol, MarkerShape, MarkerSymbol, Placement, Rule, StopSpec, StrokeSymbol, Symbol,
-        SymbolLayer,
+        LabelSymbol, MarkerPlacement, MarkerShape, MarkerSymbol, Placement, Rule, StopSpec,
+        StrokeSymbol, Symbol, SymbolLayer,
     };
     use crate::terrain::{TerrainNode, TerrainPipeline};
 
@@ -191,6 +191,14 @@ mod tests {
                                 size: 6.0.into(),
                                 fill: Color::WHITE.into(),
                                 stroke: Some(StrokeSymbol::default()),
+                                rotation: Expr::Sql {
+                                    sql: "bearing".into(),
+                                },
+                                placement: MarkerPlacement::Interval {
+                                    spacing: 12.0,
+                                    align: true,
+                                    offset: 3.0,
+                                },
                             }),
                             SymbolLayer::Label(LabelSymbol {
                                 font: LabelFont {
@@ -336,7 +344,15 @@ mod tests {
             rule(json!({"type": "fill", "color": "#12345"})),
             rule(json!({"type": "hatch", "color": "#123"})),
             rule(json!({"type": "stroke", "color": "#123"})),
-            rule(json!({"type": "marker", "shape": "star", "size": 4, "fill": "#123"})),
+            rule(json!({"type": "marker", "shape": "hexagon", "size": 4, "fill": "#123"})),
+            rule(
+                json!({"type": "marker", "shape": "bar", "size": 4, "fill": "#123",
+                        "placement": {"type": "interval", "align": true}}),
+            ),
+            rule(
+                json!({"type": "marker", "shape": "bar", "size": 4, "fill": "#123",
+                        "placement": {"type": "along"}}),
+            ),
             rule(json!({"type": "label", "text": "x", "placement": {"type": "curved"}})),
             json!({"rules": [], "obstacle": "inside"}),
             json!({"rules": [{"name": "r"}]}),
