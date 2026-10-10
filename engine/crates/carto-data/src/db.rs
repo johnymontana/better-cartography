@@ -326,6 +326,51 @@ impl Database {
             .map_err(|_| DataError::invalid_crs(crs, "DuckDB spatial cannot project into it"))
     }
 
+    /// The extent of the whole globe in `target_crs`, as far as the map can
+    /// show it: a WGS 84 polygon of the world, its edges a degree apart,
+    /// [clipped](clip_expr) to the projection's domain and reprojected.
+    /// `None` when nothing of it survives. What a map with no data shows.
+    pub fn world_extent(&self, target_crs: &str) -> Result<Option<Bbox>, DataError> {
+        let mut ring = Vec::with_capacity(4 * 360 + 1);
+        let step = |from: f64, to: f64| {
+            let n = (to - from).abs().round() as i32;
+            (0..n).map(move |i| from + f64::from(i) * (to - from).signum())
+        };
+        ring.extend(step(-180.0, 180.0).map(|x| (x, -90.0)));
+        ring.extend(step(-90.0, 90.0).map(|y| (180.0, y)));
+        ring.extend(step(180.0, -180.0).map(|x| (x, 90.0)));
+        ring.extend(step(90.0, -90.0).map(|y| (-180.0, y)));
+        ring.push((-180.0, -90.0));
+        let wkt = format!(
+            "POLYGON (({}))",
+            ring.iter()
+                .map(|(x, y)| format!("{x} {y}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let geom = format!("ST_GeomFromText({})", quote_literal(&wkt));
+        let expr = transform_expr(&geom, "EPSG:4326", target_crs);
+        let sql = format!(
+            "SELECT ST_XMin(g), ST_YMin(g), ST_XMax(g), ST_YMax(g) \
+             FROM (SELECT {expr} AS g) WHERE NOT ST_IsEmpty(g)"
+        );
+        let r: Option<(f64, f64, f64, f64)> = self.run(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query([])?;
+            Ok(match rows.next()? {
+                Some(r) => Some((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                None => None,
+            })
+        })?;
+        Ok(r.map(|(a, b, c, d)| Bbox::new(a, b, c, d))
+            .filter(|b| {
+                [b.min_x, b.min_y, b.max_x, b.max_y]
+                    .iter()
+                    .all(|v| v.is_finite())
+            })
+            .filter(Bbox::is_valid))
+    }
+
     /// Extent of a geometry column after reprojection to `target_crs`: of
     /// what the map shows, so a geographic layer is [clipped](clip_expr)
     /// to the projection's domain first and features outside it count for
@@ -3697,6 +3742,36 @@ mod tests {
                 assert_eq!(rows.len(), shown, "{target}");
             }
         }
+    }
+
+    #[test]
+    fn world_extent_is_the_globe_as_the_map_shows_it() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        let near = |a: f64, b: f64, tol: f64| (a - b).abs() <= tol;
+        let wgs84 = db.world_extent("EPSG:4326").unwrap().unwrap();
+        assert!(
+            near(wgs84.min_x, -180.0, 1e-6) && near(wgs84.max_y, 90.0, 1e-6),
+            "{wgs84:?}"
+        );
+        // Equal Earth spans about ±17 243 km by ±8 392 km.
+        let ee = db.world_extent("EPSG:8857").unwrap().unwrap();
+        assert!(near(ee.max_x, 17_243_959.0, 50_000.0), "{ee:?}");
+        assert!(near(ee.max_y, 8_392_927.0, 50_000.0), "{ee:?}");
+        // Web Mercator stops at ±85.05°, not at infinity.
+        let merc = db.world_extent("EPSG:3857").unwrap().unwrap();
+        assert!(near(merc.max_y, 20_037_508.0, 50_000.0), "{merc:?}");
+        // An azimuthal equal-area projection: the globe but the antipode's
+        // cap, finite.
+        let laea = db
+            .world_extent("+proj=laea +lat_0=45 +lon_0=10 +datum=WGS84 +units=m")
+            .unwrap()
+            .unwrap();
+        assert!(
+            laea.width() > 20_000_000.0 && laea.width() < 26_000_000.0,
+            "{laea:?}"
+        );
     }
 
     #[test]

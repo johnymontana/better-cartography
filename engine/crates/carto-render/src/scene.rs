@@ -160,6 +160,29 @@ impl ViewTransform {
 /// feature.
 pub const VERTEX_BUDGET: usize = 2_000_000;
 
+/// How [`build_scene_with`] builds a scene.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SceneOptions {
+    /// Most coordinates one layer draws, as [`VERTEX_BUDGET`] is for the
+    /// canvas: features in view first, then those around it, with a warning
+    /// when some are left out. `usize::MAX`, the default, draws every
+    /// feature, as an export must.
+    pub vertex_budget: usize,
+    /// Run the label pass. Off for thumbnails such as the projection
+    /// picker's previews, where labels are unreadable and the pass costs
+    /// more than the geometry.
+    pub labels: bool,
+}
+
+impl Default for SceneOptions {
+    fn default() -> Self {
+        SceneOptions {
+            vertex_budget: usize::MAX,
+            labels: true,
+        }
+    }
+}
+
 /// Build the display list of `project` for `vp`: one style-compiled query per
 /// visible vector layer. Problems that do not stop the build, such as style
 /// SQL that DuckDB rejects, are collected in [`DisplayList::warnings`].
@@ -169,19 +192,32 @@ pub const VERTEX_BUDGET: usize = 2_000_000;
 /// canvas builds on a render thread with its layers in parallel and kept
 /// between scenes (`crate::cache`); both give the same display list, except
 /// that the canvas stops each layer at [`VERTEX_BUDGET`].
+///
+/// This is [`build_scene_with`] and [`SceneOptions::default`].
 pub fn build_scene(
     db: &Database,
     project: &Project,
     vp: &Viewport,
 ) -> Result<DisplayList, RenderError> {
+    build_scene_with(db, project, vp, SceneOptions::default())
+}
+
+/// [`build_scene`] with a vertex budget per layer and the label pass
+/// optional; see [`SceneOptions`].
+pub fn build_scene_with(
+    db: &Database,
+    project: &Project,
+    vp: &Viewport,
+    options: SceneOptions,
+) -> Result<DisplayList, RenderError> {
     let mut fragments = HashMap::new();
     for layer in drawn_vector_layers(project, vp) {
         fragments.insert(
             layer.id,
-            build_fragment(db, project, layer, vp, usize::MAX)?,
+            build_fragment(db, project, layer, vp, options.vertex_budget)?,
         );
     }
-    Ok(assemble(project, vp, &mut |layer| {
+    Ok(assemble(project, vp, options.labels, &mut |layer| {
         fragments.remove(&layer.id)
     }))
 }
@@ -227,10 +263,12 @@ pub(crate) fn drawn_vector_layers<'a>(project: &'a Project, vp: &Viewport) -> Ve
 
 /// Put a scene together from its layers' fragments: the layer tree as
 /// groups, each table-backed vector layer's from `fragment` (`None` draws
-/// it empty), then the label pass over every layer's labels.
+/// it empty), then, when `label_pass` is set, the label pass over every
+/// layer's labels.
 pub(crate) fn assemble(
     project: &Project,
     vp: &Viewport,
+    label_pass: bool,
     fragment: &mut dyn FnMut(&Layer) -> Option<Fragment>,
 ) -> DisplayList {
     let mut root = Group::named("map");
@@ -243,7 +281,7 @@ pub(crate) fn assemble(
         }
     }
     // The label pass: every layer's labels placed together, above them all.
-    if let Some(g) = labels.finish(&root, vp, &mut warnings) {
+    if label_pass && let Some(g) = labels.finish(&root, vp, &mut warnings) {
         root.push(Item::Group(g));
     }
     DisplayList { root, warnings }
@@ -1778,7 +1816,7 @@ mod tests {
             ),
         ];
         let vp = Viewport::fit(Bbox::new(0.0, 0.0, 10.0, 10.0), 100, 100);
-        let dl = assemble(&project, &vp, &mut |_| None);
+        let dl = assemble(&project, &vp, true, &mut |_| None);
         assert_eq!(dl.warnings.len(), 3, "{:?}", dl.warnings);
         for (name, kind) in [
             ("Imagery", "raster"),
@@ -1899,6 +1937,64 @@ mod tests {
                  {VERTEX_BUDGET}, as feature 0 alone has {n} vertices and is drawn whole"
             )]
         );
+    }
+
+    /// `build_scene_with` without labels draws the layers `build_scene` draws
+    /// and no label group; its vertex budget is the canvas's.
+    #[test]
+    fn scene_options_skip_the_label_pass_and_cap_layers() {
+        let Some(db) = test_db() else {
+            return;
+        };
+        let points = r#"{"type":"FeatureCollection","features":[
+          {"type":"Feature","properties":{"name":"Alpha"},"geometry":{"type":"Point","coordinates":[5,5]}},
+          {"type":"Feature","properties":{"name":"Beta"},"geometry":{"type":"Point","coordinates":[25,25]}}
+        ]}"#;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("points.geojson");
+        std::fs::write(&path, points).unwrap();
+        db.import_vector(&path, "points").unwrap();
+        let style = carto_core::VectorStyle::from_json(
+            r##"{"rules": [{"name": "places", "symbol": {"layers": [
+              {"type": "marker", "shape": "circle", "size": 6, "fill": "#e53935"},
+              {"type": "label", "text": {"sql": "name"}, "size": 11}]}}]}"##,
+        )
+        .unwrap();
+        let mut project = Project::new("labels");
+        project.crs = carto_core::Crs::WGS84;
+        project.layers.push(table_layer("points", style));
+        let vp = Viewport::fit(Bbox::new(0.0, 0.0, 30.0, 30.0), 400, 400);
+        let names = |dl: &DisplayList| -> Vec<Option<String>> {
+            dl.root
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Group(g) => Some(g.name.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let full = build_scene(&db, &project, &vp).unwrap();
+        assert_eq!(
+            names(&full),
+            [Some("points".to_string()), Some("labels".to_string())]
+        );
+        let preview = SceneOptions {
+            vertex_budget: 1,
+            labels: false,
+        };
+        let bare = build_scene_with(&db, &project, &vp, preview).unwrap();
+        assert_eq!(names(&bare), [Some("points".to_string())]);
+        let Item::Group(layer) = &bare.root.items[0] else {
+            panic!("a layer group");
+        };
+        assert_eq!(
+            drawn_ids(&layer.items),
+            [0],
+            "one point within the budget of 1"
+        );
+        assert_eq!(bare.warnings.len(), 1, "{:?}", bare.warnings);
     }
 
     /// A line of `n` coordinates at `x`: in [`budget_by_rule`]'s view below

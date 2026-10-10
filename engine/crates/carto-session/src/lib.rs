@@ -20,10 +20,12 @@ use carto_data::{DataError, Database, GeoTiffLayout, GeoTiffWriter, sanitize_tab
 use carto_render::metal::with_shared_renderer;
 use carto_render::{
     DEFAULT_TILE, Frame, JPEG_MAX_SIDE, JpegError, PngWriter, RenderError, SampleDepth, SceneCache,
-    Strip, StripRenderer, ViewTransform, Viewport, build_scene, has_alpha, map_scale_denominator,
-    render_tiled, write_jpeg, write_svg,
+    SceneOptions, Strip, StripRenderer, ViewTransform, Viewport, build_scene, build_scene_with,
+    has_alpha, map_scale_denominator, render_tiled, write_jpeg, write_svg,
 };
 use serde::{Deserialize, Serialize};
+
+mod projection;
 
 pub use carto_core::Bbox;
 pub use carto_core::library::{ColorRamp, RampKind, Swatch, SymbolLayerKind};
@@ -34,9 +36,11 @@ pub use carto_core::{Color, SimpleStyle};
 pub use carto_data::ColumnInfo;
 pub use carto_data::TiffCompression;
 pub use carto_data::{CellValue, MAX_PAGE_ROWS, SortSpec, TablePage, TableQuery, TableRow};
+pub use carto_data::{CrsEntry, CrsKind};
 pub use carto_render::metal::MetalTarget;
 pub use carto_render::svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit};
 pub use carto_render::{FrameKind, SceneObserver};
+pub use projection::{CrsSuggestion, search_crs};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -1463,6 +1467,12 @@ impl Session {
     /// The view extent that shows every table-backed vector layer in
     /// `target_crs`, padded by 5 %, or `None` when there is no data to show.
     fn data_extent_in(&self, target_crs: &str) -> Result<Option<Bbox>, SessionError> {
+        Ok(self.data_bounds(target_crs)?.map(|ext| ext.padded(0.05)))
+    }
+
+    /// The union of every table-backed vector layer's extent in
+    /// `target_crs`, unpadded, or `None` when there is no data.
+    fn data_bounds(&self, target_crs: &str) -> Result<Option<Bbox>, SessionError> {
         let Some(db) = self.db.as_ref() else {
             return Ok(None);
         };
@@ -1500,7 +1510,7 @@ impl Session {
                 }
             }
         }
-        Ok(union.filter(Bbox::is_valid).map(|ext| ext.padded(0.05)))
+        Ok(union.filter(Bbox::is_valid))
     }
 
     /// Copy the project database to `path`. Returns `false` when the project
@@ -1581,45 +1591,9 @@ impl Session {
         options: &RasterExportOptions,
     ) -> Result<RasterExportJob, SessionError> {
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
-        let (width, height) = options.size.pixels()?;
-        if let Some(problem) = options.problem((width, height)) {
-            return Err(SessionError::Other(problem));
-        }
-        let mut options = *options;
-        // A JPEG has no tags to hold its georeferencing.
-        options.world_file |= matches!(options.format, RasterFormat::Jpeg { .. });
-        let pixels_per_point = options.size.dpi() / 72.0;
-        let extent = options
-            .extent
-            .unwrap_or(self.project.view.extent)
-            .fit_aspect(f64::from(width) / f64::from(height));
-        let vp = page_viewport(extent, width, height, pixels_per_point);
-        let dl = build_scene(db, &self.project, &vp)?;
-        self.last_warnings.replace(dl.warnings.clone());
-        let georeferenced =
-            options.world_file || matches!(options.format, RasterFormat::Tiff { .. });
-        let crs = self.project.crs.to_auth_string();
-        let crs_wkt = if georeferenced {
-            Some(carto_data::crs_wkt(&crs)?)
-        } else {
-            None
-        };
-        let prj = if options.world_file {
-            Some(carto_data::crs_esri_wkt(&crs)?)
-        } else {
-            None
-        };
-        Ok(RasterExportJob {
-            dl,
-            options,
-            width,
-            height,
-            pixels_per_point,
-            extent,
-            crs_wkt,
-            prj,
-            tile: DEFAULT_TILE,
-        })
+        let job = raster_job(db, &self.project, options, SceneOptions::default())?;
+        self.last_warnings.replace(job.dl.warnings.clone());
+        Ok(job)
     }
 
     /// [`prepare_raster_export`](Self::prepare_raster_export) and
@@ -1632,7 +1606,57 @@ impl Session {
     ) -> Result<RasterExport, SessionError> {
         self.prepare_raster_export(options)?.run(path, progress)
     }
+}
 
+/// The raster export job of `project` (its CRS, and its view unless
+/// `options.extent` says otherwise) built from `db` with `scene`; see
+/// [`Session::prepare_raster_export`]. Records nothing.
+fn raster_job(
+    db: &Database,
+    project: &Project,
+    options: &RasterExportOptions,
+    scene: SceneOptions,
+) -> Result<RasterExportJob, SessionError> {
+    let (width, height) = options.size.pixels()?;
+    if let Some(problem) = options.problem((width, height)) {
+        return Err(SessionError::Other(problem));
+    }
+    let mut options = *options;
+    // A JPEG has no tags to hold its georeferencing.
+    options.world_file |= matches!(options.format, RasterFormat::Jpeg { .. });
+    let pixels_per_point = options.size.dpi() / 72.0;
+    let extent = options
+        .extent
+        .unwrap_or(project.view.extent)
+        .fit_aspect(f64::from(width) / f64::from(height));
+    let vp = page_viewport(extent, width, height, pixels_per_point);
+    let dl = build_scene_with(db, project, &vp, scene)?;
+    let georeferenced = options.world_file || matches!(options.format, RasterFormat::Tiff { .. });
+    let crs = project.crs.to_auth_string();
+    let crs_wkt = if georeferenced {
+        Some(carto_data::crs_wkt(&crs)?)
+    } else {
+        None
+    };
+    let prj = if options.world_file {
+        Some(carto_data::crs_esri_wkt(&crs)?)
+    } else {
+        None
+    };
+    Ok(RasterExportJob {
+        dl,
+        options,
+        width,
+        height,
+        pixels_per_point,
+        extent,
+        crs_wkt,
+        prj,
+        tile: DEFAULT_TILE,
+    })
+}
+
+impl Session {
     /// Export `extent` (the current view when `None`) as structured SVG: the
     /// scene [`render_png`](Self::render_png) draws, on a `width`×`height`
     /// page of scene units, with one `<g>` per layer. The extent is grown to
@@ -6443,5 +6467,120 @@ mod tests {
         };
         assert_eq!(huge_export("huge.jpg", jpeg)[..2], [0xff, 0xd8]);
         assert!(peak_rss() < 1_000_000_000, "{} bytes", peak_rss());
+    }
+
+    /// The Natural Earth countries in a new session, or `None` without the
+    /// fixture (`make fixtures`) or the spatial extension.
+    fn natural_earth_countries() -> Option<Session> {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/natural-earth/ne_110m_admin_0_countries.geojson");
+        if !file.exists() || !spatial_available() {
+            eprintln!("skipped: run `make fixtures`");
+            return None;
+        }
+        let mut s = Session::new("world");
+        s.import_vector(&file, None).unwrap();
+        Some(s)
+    }
+
+    /// The share of a PNG's pixels that are not white paper.
+    fn inked(png: &[u8]) -> f64 {
+        let (_, px) = decode_png(png);
+        let n = px.len() / 4;
+        let inked = px
+            .chunks_exact(4)
+            .filter(|p| p[..3] != [255, 255, 255])
+            .count();
+        inked as f64 / n as f64
+    }
+
+    #[test]
+    fn suggestions_follow_the_data() {
+        // No data: the world's.
+        let empty = Session::new("t");
+        let world = ["EPSG:8857", "ESRI:54030", "ESRI:54042"];
+        let crss = |s: &Session| -> Vec<String> {
+            s.suggest_crs()
+                .unwrap()
+                .into_iter()
+                .map(|s| s.crs)
+                .collect()
+        };
+        assert_eq!(crss(&empty), world);
+        if !spatial_available() {
+            return;
+        }
+        // Switzerland, roughly: LV95 first.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("ch.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
+            "properties": {}, "geometry": {"type": "Polygon", "coordinates":
+            [[[5.96, 45.82], [10.49, 45.82], [10.49, 47.80], [5.96, 47.80], [5.96, 45.82]]]}}]}"#,
+        )
+        .unwrap();
+        let mut ch = Session::new("ch");
+        ch.import_vector(&path, None).unwrap();
+        assert_eq!(crss(&ch)[0], "EPSG:2056");
+        // The suggestion does not depend on the map's CRS.
+        ch.set_crs("EPSG:8857").unwrap();
+        assert_eq!(crss(&ch)[0], "EPSG:2056");
+
+        if let Some(ne) = natural_earth_countries() {
+            assert_eq!(crss(&ne)[0], "EPSG:8857");
+        }
+    }
+
+    #[test]
+    fn previews_change_nothing() {
+        let Some(mut s) = natural_earth_countries() else {
+            return;
+        };
+        s.zoom_to_all().unwrap();
+        let before = s.project_json().unwrap();
+        let (undo, builds) = (s.can_undo(), s.scene_builds());
+        s.render_png(64, 40).unwrap();
+        let warnings = s.last_render_warnings();
+
+        let start = std::time::Instant::now();
+        let png = s.preview_in_crs("EPSG:8857", 240, 150).unwrap();
+        println!("Equal Earth preview: {:?}", start.elapsed());
+        let (width, px) = decode_png(&png);
+        assert_eq!((width, px.len()), (240, 240 * 150 * 4));
+        let land = inked(&png);
+        assert!(land > 0.1, "{land}");
+        let laea = "+proj=laea +lat_0=45 +lon_0=10 +datum=WGS84 +units=m";
+        let png = s.preview_in_crs(laea, 480, 300).unwrap();
+        assert_eq!(decode_png(&png).0, 480);
+        let land = inked(&png);
+        assert!(land > 0.1, "{land}");
+
+        for bad in ["EPSG:999999", "nonsense", "EPSGA:4326"] {
+            let err = s.preview_in_crs(bad, 240, 150).unwrap_err();
+            assert!(
+                matches!(err, SessionError::Data(DataError::InvalidCrs { .. })),
+                "{bad}: {err:?}"
+            );
+        }
+        assert!(s.preview_in_crs("EPSG:8857", 0, 150).is_err());
+
+        assert_eq!(s.project_json().unwrap(), before);
+        assert_eq!(s.crs(), "EPSG:3857");
+        assert_eq!((s.can_undo(), s.scene_builds()), (undo, builds));
+        assert_eq!(s.last_render_warnings(), warnings);
+    }
+
+    /// Without data a preview shows the projected globe's frame: blank paper
+    /// of the asked size, from a scratch database.
+    #[test]
+    fn a_preview_without_data_is_the_paper() {
+        if !spatial_available() {
+            return;
+        }
+        let s = Session::new("t");
+        let png = s.preview_in_crs("EPSG:3031", 120, 80).unwrap();
+        assert_eq!(decode_png(&png).0, 120);
+        assert!(s.database().is_none(), "no database is kept");
     }
 }

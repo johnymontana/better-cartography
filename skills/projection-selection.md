@@ -7,7 +7,8 @@ triggers: [projection, CRS, distortion, "which projection", reproject]
 # Choosing a projection
 
 1. Find the extent with `describe_layer` or `get_warnings`. Note the width in
-   degrees of longitude and the centre latitude.
+   degrees of longitude and the centre latitude. When you have `suggest_crs`,
+   start from its list (it applies the rules below to the data's extent).
 2. Pick by extent and purpose:
    - **World**: Equal Earth (`EPSG:8857`) for thematic maps; Robinson for
      general reference; Winkel Tripel for a classic atlas look. Never Web

@@ -2,6 +2,7 @@
 //! the style-to-SQL compiler and GDAL access for rasters and for vector
 //! metadata.
 
+pub mod crs_catalog;
 pub mod db;
 mod domain;
 pub mod raster;
@@ -10,6 +11,7 @@ pub mod table;
 pub mod vector;
 pub mod window;
 
+pub use crs_catalog::{CrsEntry, CrsKind};
 pub use db::{
     ColumnInfo, Database, ImportSummary, STORAGE_VERSION, TableInfo, geographic_degrees_per_unit,
     is_geographic,

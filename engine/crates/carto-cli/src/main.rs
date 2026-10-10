@@ -76,12 +76,10 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Print a package's map CRS, or change it and zoom to the data.
-    Crs {
-        package: PathBuf,
-        /// New CRS, e.g. EPSG:8857 (Equal Earth), ESRI:54030 (Robinson) or a PROJ string.
-        crs: Option<String>,
-    },
+    /// Print a package's map CRS, or change it and zoom to the data
+    /// (`carto crs <package> [crs]`); or search the CRS catalog, suggest
+    /// projections for a package's data, or preview one.
+    Crs(CrsArgs),
     /// Render a package's current view to PNG.
     Render {
         package: PathBuf,
@@ -367,6 +365,102 @@ fn parse_page(s: &str) -> Result<(f64, f64), String> {
         }
     };
     Ok((mm(w)?, mm(h)?))
+}
+
+#[derive(Args)]
+#[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+struct CrsArgs {
+    #[command(subcommand)]
+    action: Option<CrsAction>,
+    #[command(flatten)]
+    show: CrsShow,
+}
+
+/// `carto crs <package> [crs]`.
+#[derive(Args)]
+struct CrsShow {
+    #[arg(required = true)]
+    package: Option<PathBuf>,
+    /// New CRS, e.g. EPSG:8857 (Equal Earth), ESRI:54030 (Robinson) or a PROJ string.
+    crs: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum CrsAction {
+    /// Search the CRSs of the PROJ database by code (2056, EPSG:2056) or by
+    /// words of the name or area of use, best first.
+    Search {
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Suggest projections for a package's data, best first.
+    Suggest { package: PathBuf },
+    /// Render a package's data in a CRS to PNG without changing the package.
+    Preview {
+        package: PathBuf,
+        /// E.g. EPSG:3031 or "+proj=laea +lat_0=45 +lon_0=10".
+        crs: String,
+        #[arg(long, short)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 480)]
+        width: u32,
+        #[arg(long, default_value_t = 300)]
+        height: u32,
+    },
+}
+
+/// One line of `carto crs search`: the code, name, kind, then the area of
+/// use, two spaces apart.
+fn crs_line(e: &carto_session::CrsEntry) -> String {
+    let mut line = format!("{}  {}  {}", e.crs, e.name, e.kind.as_str());
+    if e.deprecated {
+        line.push_str(" (deprecated)");
+    }
+    if let Some(area) = &e.area {
+        line.push_str("  ");
+        line.push_str(area);
+    }
+    line
+}
+
+fn crs_action(action: CrsAction) -> Result<()> {
+    match action {
+        CrsAction::Search { query, limit } => {
+            let hits = carto_session::search_crs(&query.join(" "), limit);
+            if hits.is_empty() {
+                bail!("no CRS matches “{}”", query.join(" "));
+            }
+            for e in hits {
+                println!("{}", crs_line(&e));
+            }
+        }
+        CrsAction::Suggest { package } => {
+            let s = Session::open_package(&package).context("opening package")?;
+            for suggestion in s.suggest_crs().context("suggesting projections")? {
+                println!(
+                    "{}  {}  {}",
+                    suggestion.crs, suggestion.name, suggestion.reason
+                );
+            }
+        }
+        CrsAction::Preview {
+            package,
+            crs,
+            out,
+            width,
+            height,
+        } => {
+            let s = Session::open_package(&package).context("opening package")?;
+            let png = s
+                .preview_in_crs(&crs, width, height)
+                .context("rendering the preview")?;
+            std::fs::write(&out, png).with_context(|| format!("writing {}", out.display()))?;
+            println!("wrote {} ({width}×{height})", out.display());
+        }
+    }
+    Ok(())
 }
 
 #[derive(Args)]
@@ -1045,7 +1139,15 @@ fn main() -> Result<()> {
                 println!("{line}");
             }
         }
-        Command::Crs { package, crs } => {
+        Command::Crs(CrsArgs {
+            action: Some(action),
+            ..
+        }) => crs_action(action)?,
+        Command::Crs(CrsArgs {
+            action: None,
+            show: CrsShow { package, crs },
+        }) => {
+            let package = package.context("a package is required")?;
             let mut s = Session::open_package(&package).context("opening package")?;
             match crs {
                 None => println!("{}", s.crs()),
@@ -1559,6 +1661,58 @@ mod tests {
         assert!(parse(&["m.bcarto", "id"]).is_err(), "nothing to change");
         assert!(parse(&["m.bcarto", "id", "--lock", "--unlock"]).is_err());
         assert!(parse(&["move", "m.bcarto", "id"]).is_err(), "no --index");
+    }
+
+    /// `carto crs <package> [crs]` keeps working beside `carto crs search`,
+    /// `suggest` and `preview`.
+    #[test]
+    fn crs_commands_parse() {
+        let parse = |args: &[&str]| Cli::try_parse_from([&["carto", "crs"], args].concat());
+        let crs = |args: &[&str]| match parse(args).unwrap().command {
+            Command::Crs(c) => c,
+            _ => panic!("not a crs command"),
+        };
+        let bare = crs(&["m.bcarto"]);
+        assert!(bare.action.is_none());
+        assert_eq!(bare.show.package, Some(PathBuf::from("m.bcarto")));
+        assert_eq!(bare.show.crs, None);
+        let set = crs(&["m.bcarto", "EPSG:8857"]);
+        assert_eq!(set.show.crs.as_deref(), Some("EPSG:8857"));
+        assert!(parse(&[]).is_err(), "no package");
+
+        let search = crs(&["search", "british", "national", "--limit", "3"]);
+        assert!(matches!(
+            search.action,
+            Some(CrsAction::Search { query, limit: 3 }) if query == ["british", "national"]
+        ));
+        assert!(matches!(
+            crs(&["search", "2056"]).action,
+            Some(CrsAction::Search { limit: 20, .. })
+        ));
+        assert!(parse(&["search"]).is_err(), "no query");
+        assert!(matches!(
+            crs(&["suggest", "m.bcarto"]).action,
+            Some(CrsAction::Suggest { package }) if package.as_os_str() == "m.bcarto"
+        ));
+        let preview = crs(&["preview", "m.bcarto", "+proj=laea +lat_0=45", "-o", "p.png"]);
+        assert!(matches!(
+            preview.action,
+            Some(CrsAction::Preview { crs, width: 480, height: 300, .. })
+                if crs == "+proj=laea +lat_0=45"
+        ));
+        assert!(
+            parse(&["preview", "m.bcarto", "EPSG:3031"]).is_err(),
+            "no -o"
+        );
+    }
+
+    #[test]
+    fn crs_search_lines() {
+        let hits = carto_session::search_crs("lv95", 1);
+        assert_eq!(
+            crs_line(&hits[0]),
+            "EPSG:2056  CH1903+ / LV95  projected  Liechtenstein; Switzerland."
+        );
     }
 
     #[test]
