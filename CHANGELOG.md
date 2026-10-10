@@ -251,8 +251,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   `MLXLanguageModel` (weights in Application Support) or `SystemLanguageModel`.
 
 ### Changed
-- The app targets macOS 27.0 (ADR 0006); the engine stays on 26.0 until its CI job moves to
-  macOS 27 (#148). The app links mlx-swift-lm 3.32.3, swift-huggingface and
+- The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the
+  macOS 27 image (#148). The app links mlx-swift-lm 3.32.3, swift-huggingface and
   swift-transformers; building it needs Xcode's Metal toolchain.
 - `com.bettercartography` is the final organisation prefix (#5).
 

@@ -1,0 +1,21 @@
+name: Select Xcode
+description: >
+  Pin Xcode 27.0, the version the dev Macs use, on the `xcode-27` image (macOS 27), before
+  anything compiles. If the image stops carrying Xcode_27.app (a relabel or a new layout),
+  keep the image's default Xcode rather than the newest one, which is usually a beta, and flag
+  it on the run.
+runs:
+  using: composite
+  steps:
+    - name: Select Xcode
+      shell: bash
+      run: |
+        echo "Installed Xcodes:"
+        ls -d /Applications/Xcode*.app || true
+        if [ -d /Applications/Xcode_27.app ]; then
+          sudo xcode-select -s /Applications/Xcode_27.app/Contents/Developer
+        else
+          echo "::warning title=Select Xcode::/Applications/Xcode_27.app is missing on $ImageOS; building with the image default $(xcode-select -p)"
+        fi
+        xcodebuild -version
+        sw_vers

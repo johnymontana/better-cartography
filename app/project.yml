@@ -10,8 +10,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    # ADR 0006. The engine still targets 26.0 (engine/.cargo/config.toml)
-    # while its CI job runs on macOS 26; objects for an older OS link fine.
+    # ADR 0006. Keep equal to the engine's target (engine/.cargo/config.toml).
     MACOSX_DEPLOYMENT_TARGET: "27.0"
     SWIFT_STRICT_CONCURRENCY: complete
     ENABLE_HARDENED_RUNTIME: YES
