@@ -7,6 +7,17 @@
 //! - the Natural Earth 1:110 m countries, rivers and populated places at the
 //!   world view in Equal Earth, 1280 × 800 pt: `build_scene` and the CPU
 //!   raster (`render_rgba`), each within [`NATURAL_EARTH_BUDGET`];
+//! - the Natural Earth 1:10 m countries at the world view in Equal Earth,
+//!   1600 × 1000 pt: `build_scene`, from the copy simplified for the scale
+//!   (#11), within [`COUNTRIES_10M_BUDGET`] (only with
+//!   `testdata/fetch.sh --10m`, so not on CI);
+//! - a million short lines in a 10° square, as a roads layer, at about
+//!   1 : 25 000 over a small part of it, 1280 × 800 pt, where the layer is
+//!   already read from its copy simplified for the scale (#11) joined to the
+//!   table: its `build_scene` is printed beside that of the table as
+//!   stored, and may be at most [`MID_SCALE_LINES_FACTOR`] times slower (a
+//!   join that read the whole table made it 2.5 times slower, and each
+//!   query 15 to 30 times);
 //! - a cold canvas frame of a GeoParquet layer of a million points, as the
 //!   app gets it: the render thread builds the scene
 //!   ([`SceneCache::settled_scene`]) and, with a Metal device, the Metal
@@ -68,7 +79,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use carto_core::display_list::DisplayList;
-use carto_core::{Bbox, Color, Crs, Layer, Project, VectorSource, VectorStyle};
+use carto_core::{Bbox, Color, Crs, Layer, LayerKind, Project, VectorSource, VectorStyle};
 use carto_data::Database;
 use carto_render::metal::MetalRenderer;
 use carto_render::metal::offscreen::Offscreen;
@@ -77,6 +88,12 @@ use criterion::{Criterion, criterion_group};
 
 /// `build_scene` or `render_rgba` of the Natural Earth world view.
 const NATURAL_EARTH_BUDGET: Duration = Duration::from_millis(100);
+/// `build_scene` of the 1:10 m countries at the world view, once their copy
+/// simplified for the scale exists (#11).
+const COUNTRIES_10M_BUDGET: Duration = Duration::from_millis(50);
+/// How many times slower than the table as stored `build_scene` of the
+/// million lines at 1 : 25 000 may be, read from its simplified copy.
+const MID_SCALE_LINES_FACTOR: f64 = 1.5;
 /// A million points: render thread build and first Metal frame.
 const FIRST_FRAME_BUDGET: Duration = Duration::from_secs(2);
 /// A multiple of [`FIRST_FRAME_BUDGET`], at least 1, that a first frame may
@@ -100,7 +117,9 @@ const GROUP: &str = "scene";
 const BUILD: &str = "build_scene natural earth 110m";
 const RASTER: &str = "render_rgba natural earth 110m";
 const FIRST_FRAME: &str = "first frame 1M points";
+const MID_SCALE_LINES: &str = "build_scene 1M lines 1:25k";
 const POINTS: u64 = 1_000_000;
+const LINES: u64 = 1_000_000;
 
 /// Set to BASE's executable of this bench: compare with it, interleaved.
 const AB_BASE_ENV: &str = "SCENE_AB_BASE";
@@ -113,9 +132,10 @@ const AB_PROTOCOL: &str = "scene-ab 1";
 /// turns per side, and measured rounds of one turn per side. On a hosted
 /// runner about 5 s each for the Natural Earth benchmarks and 35 to 45 s for
 /// the first frame.
-const AB_PLAN: [(&str, u32, u32, usize); 3] = [
+const AB_PLAN: [(&str, u32, u32, usize); 4] = [
     (BUILD, 1, 10, 100),
     (RASTER, 5, 10, 100),
+    (MID_SCALE_LINES, 1, 10, 100),
     (FIRST_FRAME, 1, 1, 12),
 ];
 
@@ -146,6 +166,28 @@ fn natural_earth() -> Option<(Database, Project, Viewport)> {
     Some((db, project, Viewport::fit(world, 1280, 800)))
 }
 
+/// The 1:10 m countries in Equal Earth at the world view, 1600 × 1000 pt
+/// (#11); `None` without the fixture (`testdata/fetch.sh --10m`).
+fn countries_10m() -> Option<(Database, Project, Viewport)> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/natural-earth/ne_10m_admin_0_countries.geojson");
+    if !path.exists() {
+        println!("skipped the 1:10 m countries budget: run `testdata/fetch.sh --10m`");
+        return None;
+    }
+    let db = Database::open_in_memory().expect("database");
+    let mut project = Project::new("natural earth 10m");
+    project.crs = Crs::parse_auth_string("EPSG:8857");
+    db.import_vector(&path, "countries").expect("import");
+    project.layers.push(table_layer(
+        "countries",
+        Crs::WGS84,
+        VectorStyle::default_polygon(),
+    ));
+    let world = Bbox::new(-1.75e7, -9e6, 1.75e7, 9e6);
+    Some((db, project, Viewport::fit(world, 1600, 1000)))
+}
+
 /// A GeoParquet file of a million random points, as DuckDB writes it,
 /// imported into a Web Mercator map at the world view, 1280 × 800 pt.
 fn million_points() -> (Database, Project, Viewport, tempfile::TempDir) {
@@ -167,6 +209,48 @@ fn million_points() -> (Database, Project, Viewport, tempfile::TempDir) {
         .push(table_layer("points", crs, VectorStyle::default_point()));
     let world = Bbox::new(-2.0e7, -1.6e7, 2.0e7, 1.9e7);
     (db, project, Viewport::fit(world, 1280, 800), tmp)
+}
+
+/// A million short lines, of six coordinates over about a kilometre, in the
+/// 10° square north-east of (0°, 0°), with an integer `kind` the style's
+/// filter reads, imported from GeoParquet into a Web Mercator map at about
+/// 1 : 25 000 over (5°, 5°), 1280 × 800 pt: some 60 lines in view, as of a
+/// roads layer zoomed in to a town. `generalize` is the style's (#11).
+fn mid_scale_lines(generalize: bool) -> (Database, Project, Viewport, tempfile::TempDir) {
+    let tmp = tempfile::tempdir().expect("temporary directory");
+    let path = tmp.path().join("lines.parquet");
+    let db = Database::open_in_memory().expect("database");
+    db.execute_batch(&format!(
+        "COPY (SELECT ST_MakeLine(list_transform(range(6), \
+         k -> ST_Point(x + k * 0.002, y + 0.0005 * (k % 2)))) AS geom, \
+         i % 7 AS kind \
+         FROM (SELECT i, random() * 10 AS x, random() * 10 AS y FROM range({LINES}) r(i))) \
+         TO '{}' (FORMAT parquet)",
+        path.display()
+    ))
+    .expect("write GeoParquet");
+    let summary = db.import_vector(&path, "lines").expect("import");
+    let crs = Crs::parse_auth_string(summary.crs.as_deref().unwrap_or("EPSG:4326"));
+    let mut project = Project::new("lines");
+    project.crs = Crs::WEB_MERCATOR;
+    let mut style = VectorStyle::default_line();
+    style.generalize = generalize;
+    style.rules[0].filter = Some("kind >= 0".into());
+    project
+        .layers
+        .push(table_layer("lines", crs.clone(), style));
+    // 11.3 × 7.1 km around (5°, 5°) in Web Mercator.
+    let (x, y) = (556_597.0, 557_305.0);
+    let view = Bbox::new(x - 5_645.0, y - 3_528.0, x + 5_645.0, y + 3_528.0);
+    let vp = Viewport::fit(view, 1280, 800);
+    // The first build makes the simplified copy, if the scale has one.
+    build_scene(&db, &project, &vp).expect("scene");
+    let scale = carto_render::map_scale_denominator(&project, &vp);
+    let copy = db
+        .generalized_for_scale("lines", "geom", &crs.to_auth_string(), scale)
+        .expect("copy");
+    assert!(copy.is_some(), "1 : {scale:.0} reads the lines as stored");
+    (db, project, vp, tmp)
 }
 
 fn table_layer(table: &str, crs: Crs, style: VectorStyle) -> Layer {
@@ -263,6 +347,46 @@ fn assert_budgets(mut gpu: Option<Gpu>) {
         assert!(
             build < NATURAL_EARTH_BUDGET && raster < NATURAL_EARTH_BUDGET,
             "over the {NATURAL_EARTH_BUDGET:?} budget"
+        );
+    }
+    if let Some((db, project, vp)) = countries_10m() {
+        // The first build makes the copy simplified for the scale (#11).
+        let first = best_of(1, || {
+            black_box(build_scene(&db, &project, &vp).expect("scene"));
+        });
+        let build = best_of(5, || {
+            black_box(build_scene(&db, &project, &vp).expect("scene"));
+        });
+        println!(
+            "Natural Earth 1:10 m countries: build_scene {build:?} (budget {COUNTRIES_10M_BUDGET:?}; \
+             the first build, which simplifies them, {first:?})"
+        );
+        assert!(
+            build < COUNTRIES_10M_BUDGET,
+            "over the {COUNTRIES_10M_BUDGET:?} budget"
+        );
+    }
+    {
+        let (db, project, vp, _tmp) = mid_scale_lines(true);
+        let scale = carto_render::map_scale_denominator(&project, &vp);
+        let mut stored = project.clone();
+        if let LayerKind::Vector { style, .. } = &mut stored.layers[0].kind {
+            style.generalize = false;
+        }
+        let measure = |project: &Project| {
+            best_of(5, || {
+                black_box(build_scene(&db, project, &vp).expect("scene"));
+            })
+        };
+        let (simplified, as_stored) = (measure(&project), measure(&stored));
+        let ratio = simplified.as_secs_f64() / as_stored.as_secs_f64();
+        println!(
+            "{LINES} lines at 1 : {scale:.0}: build_scene {simplified:?} from the simplified \
+             copy, {as_stored:?} as stored ({ratio:.2}×; at most {MID_SCALE_LINES_FACTOR}×)"
+        );
+        assert!(
+            ratio <= MID_SCALE_LINES_FACTOR,
+            "the simplified copy is {ratio:.2} times slower than the table as stored"
         );
     }
     let (db, project, vp, _tmp) = million_points();
@@ -384,6 +508,12 @@ fn bench(c: &mut Criterion) {
             b.iter(|| render_rgba(black_box(&dl), vp.width_px, vp.height_px, None).unwrap())
         });
     }
+    {
+        let (db, project, vp, _tmp) = mid_scale_lines(true);
+        group.bench_function(MID_SCALE_LINES, |b| {
+            b.iter(|| build_scene(&db, black_box(&project), &vp).unwrap())
+        });
+    }
     let (db, project, vp, _tmp) = million_points();
     group.sample_size(10);
     group.bench_function(FIRST_FRAME, |b| {
@@ -491,6 +621,7 @@ struct Work {
     /// fixtures.
     natural_earth: Option<(Database, Project, Viewport, DisplayList)>,
     points: (Database, Project, Viewport, tempfile::TempDir),
+    lines: (Database, Project, Viewport, tempfile::TempDir),
     gpu: Option<Gpu>,
 }
 
@@ -503,6 +634,7 @@ impl Work {
         Work {
             natural_earth,
             points: million_points(),
+            lines: mid_scale_lines(true),
             gpu: Gpu::new(),
         }
     }
@@ -521,6 +653,10 @@ impl Work {
                 RASTER => {
                     let (_, _, vp, dl) = self.natural_earth.as_ref()?;
                     black_box(render_rgba(black_box(dl), vp.width_px, vp.height_px, None).unwrap());
+                }
+                MID_SCALE_LINES => {
+                    let (db, project, vp, _) = &self.lines;
+                    black_box(build_scene(db, black_box(project), vp).unwrap());
                 }
                 FIRST_FRAME => {
                     let (db, project, vp, _) = &self.points;

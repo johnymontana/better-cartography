@@ -1843,6 +1843,8 @@ impl Session {
             table,
             geometry_column,
             crs: &source_crs,
+            // The table's own columns are what style SQL sees either way.
+            generalized: None,
         };
         let (filter, property) = match kind.property() {
             None => (Some(sql), None),
@@ -4093,6 +4095,11 @@ mod tests {
         };
         let styled = |table: &str| format!("SELECT \"{table}\".rowid, ST_AsGeoJSON(");
 
+        // The first render at this scale also makes each layer's copy
+        // simplified for it (#11), once.
+        let first = statements(&s);
+        let creates = first.iter().filter(|q| q.contains("CREATE TABLE")).count();
+        assert_eq!(creates, 2, "{first:#?}");
         let ran = statements(&s);
         assert_eq!(ran.len(), 2, "two visible layers: {ran:#?}");
         let pop_query = ran.iter().find(|q| q.starts_with(&styled("pop_squares")));
@@ -4138,6 +4145,107 @@ mod tests {
         let [bx, by] = vp.to_px(x(11.0), 0.0);
         assert_eq!(pixel(&px, W, bx as u32, by as u32), rgb("#ff0000"));
         assert!(s.last_render_warnings().is_empty());
+    }
+
+    /// Coordinates and feature ids of every path in `group`, in drawing
+    /// order.
+    fn path_coordinates_and_ids(group: &carto_core::display_list::Group) -> (usize, Vec<i64>) {
+        use carto_core::display_list::{Item, PathCmd};
+        let (mut coordinates, mut ids) = (0, Vec::new());
+        for item in &group.items {
+            match item {
+                Item::Group(g) => {
+                    let (n, more) = path_coordinates_and_ids(g);
+                    coordinates += n;
+                    ids.extend(more);
+                }
+                Item::Path(p) => {
+                    coordinates += p
+                        .path
+                        .commands
+                        .iter()
+                        .filter(|c| !matches!(c, PathCmd::Close))
+                        .count();
+                    ids.extend(p.feature.map(|f| f.feature_id));
+                }
+                _ => {}
+            }
+        }
+        (coordinates, ids)
+    }
+
+    /// The acceptance case of #11 on the 1:10 m countries, when the fixtures
+    /// are there (`testdata/fetch.sh --10m`): at the world view the display
+    /// list holds at least 80 % fewer coordinates than with `"generalize":
+    /// false`, for the same features; zoomed in to 1 : 10 000 the raw
+    /// geometry is read and no simplified copy is made.
+    #[test]
+    fn natural_earth_10m_world_view_is_generalized() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/natural-earth/ne_10m_admin_0_countries.geojson");
+        if !path.exists() || !spatial_available() {
+            eprintln!(
+                "skipped natural_earth_10m_world_view_is_generalized: run `testdata/fetch.sh --10m`"
+            );
+            return;
+        }
+        let mut s = Session::new("world");
+        s.set_crs("EPSG:8857").unwrap();
+        let id = s.import_vector(&path, None).unwrap().id;
+        s.zoom_to_all().unwrap();
+        let derived = |s: &Session| -> Vec<String> {
+            s.database()
+                .unwrap()
+                .query_json(
+                    "SELECT table_name FROM duckdb_tables() \
+                     WHERE table_name LIKE '%\\_\\_gen%' ESCAPE '\\' ORDER BY 1",
+                )
+                .unwrap()
+        };
+        const SIZE: (u32, u32) = (1600, 1000);
+        let scene = |s: &Session, extent: Bbox| {
+            let vp = Viewport::fit(extent, SIZE.0, SIZE.1);
+            let dl = build_scene(s.database().unwrap(), s.project(), &vp).unwrap();
+            let (n, ids) = path_coordinates_and_ids(&dl.root);
+            let rgba = carto_render::render_rgba(&dl, SIZE.0, SIZE.1, Some(Color::WHITE)).unwrap();
+            (n, ids, rgba)
+        };
+        let world = s.project().view.extent;
+        // Zoomed in on Paris, 5 km across 1600 px, about 1 : 8 900: the raw
+        // table.
+        let rows = s
+            .database()
+            .unwrap()
+            .query_json(
+                "SELECT ST_X(p) AS x, ST_Y(p) AS y FROM (SELECT ST_Transform(ST_Point(2.35, \
+                 48.86), 'EPSG:4326', 'EPSG:8857', true) AS p)",
+            )
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&rows[0]).unwrap();
+        let (x, y) = (v["x"].as_f64().unwrap(), v["y"].as_f64().unwrap());
+        let paris = Bbox::new(x - 2_500.0, y - 1_500.0, x + 2_500.0, y + 1_500.0);
+        let (n, _, _) = scene(&s, paris);
+        assert!(n > 0, "Paris draws");
+        assert!(derived(&s).is_empty(), "{:?}", derived(&s));
+
+        let (generalized, generalized_ids, generalized_px) = scene(&s, world);
+        assert_eq!(derived(&s).len(), 1, "{:?}", derived(&s));
+        let mut style = s.style(&id).unwrap();
+        style.generalize = false;
+        s.set_style(&id, style).unwrap();
+        let (raw, raw_ids, raw_px) = scene(&s, world);
+        let score = carto_testkit::golden::dssim(&raw_px, &generalized_px, SIZE.0, SIZE.1);
+        eprintln!(
+            "1:10 m countries at the world view: {raw} coordinates raw, {generalized} \
+             generalized, DSSIM {score:.5}"
+        );
+        assert!(
+            generalized * 5 <= raw,
+            "{generalized} coordinates generalized, {raw} raw"
+        );
+        assert_eq!(generalized_ids, raw_ids);
+        // Indistinguishable by the golden tests' measure.
+        assert!(score <= carto_testkit::golden::THRESHOLD, "DSSIM {score}");
     }
 
     /// The acceptance case of #8 on Natural Earth, when the fixtures are

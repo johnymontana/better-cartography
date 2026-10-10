@@ -397,14 +397,32 @@ pub(crate) fn build_fragment(
     let mut warnings = Vec::new();
     let source_crs = crs.to_auth_string();
     let target_crs = project.crs.to_auth_string();
+    let scale_denominator = map_scale_denominator(project, vp);
+    // The geometry simplified for the scale (#11), unless the style asks for
+    // it as stored. If the simplified copy cannot be made the layer draws
+    // its own geometry, with a warning.
+    let generalized = if style.generalize {
+        db.generalized_for_scale(table, geometry_column, &source_crs, scale_denominator)
+            .unwrap_or_else(|e| {
+                warnings.push(format!(
+                    "layer “{}”: drew the geometry unsimplified, as its simplified copy could \
+                     not be made: {e}",
+                    layer.name
+                ));
+                None
+            })
+    } else {
+        None
+    };
     let source = TableSource {
         table,
         geometry_column,
         crs: &source_crs,
+        generalized: generalized.as_deref(),
     };
     let params = RenderParams {
         target_crs: &target_crs,
-        scale_denominator: map_scale_denominator(project, vp),
+        scale_denominator,
         view_bbox: vp.extent,
         window: carto_data::layer_window(query_rect(&vp.extent), &source_crs, &target_crs),
     };
@@ -2145,9 +2163,13 @@ mod tests {
         .unwrap();
         let mut project = Project::new("dense");
         project.crs = carto_core::Crs::WGS84;
-        project
-            .layers
-            .push(table_layer("line", carto_core::VectorStyle::default_line()));
+        // As stored: simplified for the scale (#11) the zigzag would be a
+        // handful of coordinates.
+        let style = carto_core::VectorStyle {
+            generalize: false,
+            ..carto_core::VectorStyle::default_line()
+        };
+        project.layers.push(table_layer("line", style));
         let vp = Viewport::fit(Bbox::new(-1.0, -1.0, 21.0, 1.0), 400, 200);
 
         let export = build_scene(&db, &project, &vp).unwrap();
@@ -2163,6 +2185,13 @@ mod tests {
                  {VERTEX_BUDGET}, as feature 0 alone has {n} vertices and is drawn whole"
             )]
         );
+
+        // Simplified for the scale, the zigzag (1e-3° high, under the
+        // tolerance) fits the budget.
+        project.layers[0] = table_layer("line", carto_core::VectorStyle::default_line());
+        let canvas = build_fragment(&db, &project, &project.layers[0], &vp, VERTEX_BUDGET).unwrap();
+        assert_eq!(drawn_ids(&canvas.items), [0]);
+        assert!(canvas.warnings.is_empty(), "{:?}", canvas.warnings);
     }
 
     /// `build_scene_with` without labels draws the layers `build_scene` draws

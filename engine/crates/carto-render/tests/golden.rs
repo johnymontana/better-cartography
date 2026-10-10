@@ -1530,6 +1530,7 @@ fn world_scenes_have_only_finite_coordinates() {
                 table,
                 geometry_column,
                 crs: &source_crs,
+                generalized: None,
             };
             let params = carto_data::RenderParams {
                 target_crs: &target,

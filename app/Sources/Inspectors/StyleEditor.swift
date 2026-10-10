@@ -33,7 +33,8 @@ struct StyleEditor: View {
     private static let debounceDelay = Duration.milliseconds(100)
 
     /// The style being edited: the engine's, plus any edit not yet sent.
-    @State private var rules = StyleRules(rules: [], symbolLevels: false, obstacle: .off)
+    @State private var rules = StyleRules(
+        rules: [], symbolLevels: false, obstacle: .off, generalize: true)
     /// The style as the engine last reported it; `nil` before the first
     /// read, or when it failed.
     @State private var committed: StyleRules?
@@ -129,6 +130,9 @@ struct StyleEditor: View {
             Toggle("Symbol levels", isOn: edited.symbolLevels)
                 .help("Draw one symbol layer at a time across all rules and features, so the "
                     + "first layers (casings) lie under all the second ones (fills)")
+            Toggle("Simplify when zoomed out", isOn: edited.generalize)
+                .help("Draw lines and polygons simplified for the scale, by less than a pixel, "
+                    + "so large layers stay fast at small scales; off draws every vertex")
             Picker("Blocks labels", selection: edited.obstacle) {
                 Text("Off").tag(ObstacleMode.off)
                 Text("Outlines only").tag(ObstacleMode.outline)
