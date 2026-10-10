@@ -18,11 +18,16 @@ struct SymbolLayerControls: View {
                 ColorProperty(title: "Color", value: fillColor, defaultColor: defaults.fillColor, swatches: swatches)
             case .stroke:
                 StrokeControls(stroke: stroke, defaults: defaults.stroke, swatches: swatches)
-            case let .marker(_, _, _, outline):
+            case let .marker(_, _, _, outline, _, _):
                 Picker("Shape", selection: markerShape) {
                     Text("Circle").tag(MarkerShapeSpec.circle)
                     Text("Square").tag(MarkerShapeSpec.square)
                     Text("Triangle").tag(MarkerShapeSpec.triangle)
+                    Text("Diamond").tag(MarkerShapeSpec.diamond)
+                    Text("Cross").tag(MarkerShapeSpec.cross)
+                    Text("X").tag(MarkerShapeSpec.x)
+                    Text("Star").tag(MarkerShapeSpec.star)
+                    Text("Bar").tag(MarkerShapeSpec.bar)
                 }
                 NumberProperty(
                     title: "Size", unit: "pt", value: markerSize, defaultValue: defaults.markerSize,
@@ -65,42 +70,49 @@ struct SymbolLayerControls: View {
         }
     }
 
+    // A marker's rotation and placement have no controls yet; every edit
+    // rebuilds the case with them as they were.
+
     private var markerShape: Binding<MarkerShapeSpec> {
         part(.circle) {
-            if case let .marker(shape, _, _, _) = $0 { shape } else { nil }
+            if case let .marker(shape, _, _, _, _, _) = $0 { shape } else { nil }
         } set: { layer, value in
-            if case let .marker(_, size, fill, stroke) = layer {
-                .marker(shape: value, size: size, fill: fill, stroke: stroke)
+            if case let .marker(_, size, fill, stroke, rotation, placement) = layer {
+                .marker(shape: value, size: size, fill: fill, stroke: stroke,
+                        rotation: rotation, placement: placement)
             } else { nil }
         }
     }
 
     private var markerSize: Binding<NumberValue> {
         part(.constant(defaults.markerSize)) {
-            if case let .marker(_, size, _, _) = $0 { size } else { nil }
+            if case let .marker(_, size, _, _, _, _) = $0 { size } else { nil }
         } set: { layer, value in
-            if case let .marker(shape, _, fill, stroke) = layer {
-                .marker(shape: shape, size: value, fill: fill, stroke: stroke)
+            if case let .marker(shape, _, fill, stroke, rotation, placement) = layer {
+                .marker(shape: shape, size: value, fill: fill, stroke: stroke,
+                        rotation: rotation, placement: placement)
             } else { nil }
         }
     }
 
     private var markerFill: Binding<ColorValue> {
         part(.constant(defaults.markerFill)) {
-            if case let .marker(_, _, fill, _) = $0 { fill } else { nil }
+            if case let .marker(_, _, fill, _, _, _) = $0 { fill } else { nil }
         } set: { layer, value in
-            if case let .marker(shape, size, _, stroke) = layer {
-                .marker(shape: shape, size: size, fill: value, stroke: stroke)
+            if case let .marker(shape, size, _, stroke, rotation, placement) = layer {
+                .marker(shape: shape, size: size, fill: value, stroke: stroke,
+                        rotation: rotation, placement: placement)
             } else { nil }
         }
     }
 
     private var markerOutlineSpec: Binding<StrokeSpec?> {
         part(nil) {
-            if case let .marker(_, _, _, stroke) = $0 { .some(stroke) } else { nil }
+            if case let .marker(_, _, _, stroke, _, _) = $0 { .some(stroke) } else { nil }
         } set: { layer, value in
-            if case let .marker(shape, size, fill, _) = layer {
-                .marker(shape: shape, size: size, fill: fill, stroke: value)
+            if case let .marker(shape, size, fill, _, rotation, placement) = layer {
+                .marker(shape: shape, size: size, fill: fill, stroke: value,
+                        rotation: rotation, placement: placement)
             } else { nil }
         }
     }

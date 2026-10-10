@@ -65,6 +65,8 @@ pub enum Property {
     MarkerFill,
     MarkerStrokeColor,
     MarkerStrokeWidth,
+    /// Degrees clockwise; any finite number.
+    MarkerRotation,
     LabelText,
     LabelSize,
     LabelColor,
@@ -111,6 +113,7 @@ impl Property {
             Property::MarkerFill => "marker fill",
             Property::MarkerStrokeColor => "marker stroke color",
             Property::MarkerStrokeWidth => "marker stroke width",
+            Property::MarkerRotation => "marker rotation",
             Property::LabelText => "label text",
             Property::LabelSize => "label size",
             Property::LabelColor => "label color",
@@ -310,6 +313,7 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
                     add(i, Property::MarkerStrokeColor, s.color.sql());
                     add(i, Property::MarkerStrokeWidth, s.width.sql());
                 }
+                add(i, Property::MarkerRotation, m.rotation.sql());
             }
             SymbolLayer::Label(l) => {
                 add(i, Property::LabelText, l.text.sql());
@@ -625,10 +629,8 @@ pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> R
                 gradient: None,
             };
             let marker = |size, fill, stroke| MarkerSymbol {
-                shape: MarkerShape::Circle,
-                size,
-                fill,
                 stroke,
+                ..MarkerSymbol::new(MarkerShape::Circle, size, fill)
             };
             let label = |f: &dyn Fn(&mut LabelSymbol)| {
                 let mut label = LabelSymbol::new(Expr::Constant("label".into()));
@@ -667,6 +669,10 @@ pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> R
                 Property::MarkerStrokeWidth => {
                     SymbolLayer::Marker(marker(one(), black(), Some(stroke(black(), sql(text)))))
                 }
+                Property::MarkerRotation => SymbolLayer::Marker(MarkerSymbol {
+                    rotation: sql(text),
+                    ..marker(one(), black(), None)
+                }),
                 Property::LabelText => SymbolLayer::Label(LabelSymbol::new(sql(text))),
                 Property::LabelSize => label(&|l| l.size = sql(text)),
                 Property::LabelColor => label(&|l| l.color = sql(text)),
@@ -805,7 +811,9 @@ pub(crate) fn helper_macros_sql() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use carto_core::{Color, Expr, FillSymbol, MarkerShape, MarkerSymbol, StrokeSymbol, Symbol};
+    use carto_core::{
+        Color, Expr, FillSymbol, MarkerPlacement, MarkerShape, MarkerSymbol, StrokeSymbol, Symbol,
+    };
 
     fn sql<T>(s: &str) -> Expr<T> {
         Expr::Sql { sql: s.into() }
@@ -1014,6 +1022,8 @@ mod tests {
                         dash: None,
                         gradient: None,
                     }),
+                    rotation: sql("bearing"),
+                    placement: MarkerPlacement::Vertices,
                 }),
             ],
         };
@@ -1030,13 +1040,15 @@ mod tests {
                 (1, Property::StrokeWidth),
                 (2, Property::MarkerFill),
                 (2, Property::MarkerStrokeColor),
+                (2, Property::MarkerRotation),
             ]
         );
         assert!(q.sql.contains(
             "CAST((color_ramp('viridis', pop / 20)\n) AS VARCHAR) AS p0,\n  \
              TRY_CAST((size_by_scale(1, scale_denominator, 1e7) -- thinner out\n) AS DOUBLE) AS p1,\n  \
              CAST(('#ff0000'\n) AS VARCHAR) AS p2,\n  \
-             CAST(('#000000'\n) AS VARCHAR) AS p3\nFROM"
+             CAST(('#000000'\n) AS VARCHAR) AS p3,\n  \
+             TRY_CAST((bearing\n) AS DOUBLE) AS p4\nFROM"
         ));
         assert!(
             q.sql.ends_with("END), false) AND (pop > 5 -- big ones\n)"),
@@ -1356,6 +1368,7 @@ mod tests {
             MarkerFill,
             MarkerStrokeColor,
             MarkerStrokeWidth,
+            MarkerRotation,
             LabelText,
             LabelSize,
             LabelColor,

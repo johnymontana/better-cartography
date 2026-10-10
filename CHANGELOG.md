@@ -409,6 +409,16 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   are made under while the file is read. `"generalize": false` in a style
   (`StyleRules.generalize`, `carto style set --json`, *Simplify when zoomed out* in the style
   inspector) turns it off for a layer.
+- Markers (#206): `diamond`, `cross`, `x`, `star` and `bar` shapes beside `circle`, `square`
+  and `triangle`, each inscribed in the circle of its size (`carto-render::markers`);
+  `rotation` in degrees clockwise, a constant or SQL (`{"sql": "BEARING"}`, the
+  `Property::MarkerRotation` column); and `placement`: `point` (points; a line's midpoint, a
+  polygon's pole of inaccessibility), `vertices`, or `interval` (`spacing`, `align`,
+  `offset`) along lines and polygon rings, which draws a railway's ticks. Markers on lines and
+  polygons follow symbol levels and carry their feature. carto-ffi's `SymbolLayerSpec.marker`
+  gains `rotation` and `placement` (`MarkerPlacementSpec`) and `MarkerShapeSpec` the new
+  shapes; the app's marker inspector offers every shape and keeps rotation and placement.
+  `carto_labels::pole` is public. Golden scene `markers-3857`.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the
@@ -417,6 +427,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - `com.bettercartography` is the final organisation prefix (#5).
 
 ### Fixed
+- `square` and `triangle` markers draw their shape; every marker was drawn as a circle (#206).
+  A marker layer on lines or polygons, which drew nothing, now marks them by its placement.
 - SVG and PNG export no longer freeze the canvas (#172): the engine's lock is held only while the
   scene is built and its labels placed. `Session::prepare_svg_export` returns an `SvgExportJob`
   that writes the SVG and its linked images without the session, with step progress and cancel

@@ -150,6 +150,74 @@ const TOWNS: &str = r#"{"type":"FeatureCollection","features":[
   {"type":"Feature","properties":{"name":"Cape"},"geometry":{"type":"Point","coordinates":[36.5,11]}}
 ]}"#;
 
+/// The markers scene's points (#206): one of each shape along the top, and
+/// four triangles below them that a `BEARING` column turns.
+const SHAPES: &str = r#"{"type":"FeatureCollection","features":[
+  {"type":"Feature","properties":{"shape":"circle","BEARING":0},"geometry":{"type":"Point","coordinates":[3,19]}},
+  {"type":"Feature","properties":{"shape":"square","BEARING":0},"geometry":{"type":"Point","coordinates":[7,19]}},
+  {"type":"Feature","properties":{"shape":"triangle","BEARING":0},"geometry":{"type":"Point","coordinates":[11,19]}},
+  {"type":"Feature","properties":{"shape":"diamond","BEARING":0},"geometry":{"type":"Point","coordinates":[15,19]}},
+  {"type":"Feature","properties":{"shape":"cross","BEARING":0},"geometry":{"type":"Point","coordinates":[19,19]}},
+  {"type":"Feature","properties":{"shape":"x","BEARING":0},"geometry":{"type":"Point","coordinates":[23,19]}},
+  {"type":"Feature","properties":{"shape":"star","BEARING":0},"geometry":{"type":"Point","coordinates":[27,19]}},
+  {"type":"Feature","properties":{"shape":"bar","BEARING":0},"geometry":{"type":"Point","coordinates":[31,19]}},
+  {"type":"Feature","properties":{"shape":"turned","BEARING":0},"geometry":{"type":"Point","coordinates":[4,13]}},
+  {"type":"Feature","properties":{"shape":"turned","BEARING":45},"geometry":{"type":"Point","coordinates":[9,13]}},
+  {"type":"Feature","properties":{"shape":"turned","BEARING":90},"geometry":{"type":"Point","coordinates":[14,13]}},
+  {"type":"Feature","properties":{"shape":"turned","BEARING":200},"geometry":{"type":"Point","coordinates":[19,13]}}
+]}"#;
+
+/// A railway along the bottom of the markers scene.
+const RAIL: &str = r#"{"type":"FeatureCollection","features":[
+  {"type":"Feature","properties":{"name":"rail"},"geometry":{"type":"LineString","coordinates":
+    [[1,3],[12,8],[24,2],[38,6]]}}
+]}"#;
+
+/// A parcel for the markers scene: a ring marked at each vertex and at its
+/// pole.
+const PARCEL: &str = r#"{"type":"FeatureCollection","features":[
+  {"type":"Feature","properties":{"name":"parcel"},"geometry":{"type":"Polygon","coordinates":
+    [[[26,10],[38,11],[37,17],[30,16],[26,10]]]}}
+]}"#;
+
+/// The markers scene's styles (#206): every shape at 8 pt, triangles turned
+/// by `BEARING`; the railway look (a dark line, white dashes over it, bars
+/// aligned across it every 12 pt) with symbol levels; the parcel's
+/// vertices and its pole.
+fn markers_styles() -> [VectorStyle; 3] {
+    let shapes = [
+        "circle", "square", "triangle", "diamond", "cross", "x", "star", "bar",
+    ];
+    let mut rules: Vec<serde_json::Value> = shapes
+        .iter()
+        .map(|shape| {
+            serde_json::json!({"name": shape, "filter": format!("shape = '{shape}'"),
+                "symbol": {"layers": [{"type": "marker", "shape": shape, "size": 8,
+                    "fill": "#e53935", "stroke": {"color": "#1a237e", "width": 0.75}}]}})
+        })
+        .collect();
+    rules.push(
+        serde_json::json!({"name": "turned", "filter": "shape = 'turned'",
+        "symbol": {"layers": [{"type": "marker", "shape": "triangle", "size": 12,
+            "fill": "#43a047", "rotation": {"sql": "BEARING"}}]}}),
+    );
+    let shapes = serde_json::json!({ "rules": rules });
+    let rail = serde_json::json!({"symbol_levels": true, "rules": [{"name": "rail",
+        "symbol": {"layers": [
+            {"type": "stroke", "color": "#37474f", "width": 3},
+            {"type": "stroke", "color": "#ffffff", "width": 1.6, "dash": [6, 6]},
+            {"type": "marker", "shape": "bar", "size": 5, "fill": "#37474f",
+             "placement": {"type": "interval", "spacing": 12, "align": true}}]}}]});
+    let parcel = serde_json::json!({"rules": [{"name": "parcel", "symbol": {"layers": [
+        {"type": "fill", "color": "#c8e6c9"},
+        {"type": "stroke", "color": "#2e7d32", "width": 1},
+        {"type": "marker", "shape": "square", "size": 5, "fill": "#2e7d32",
+         "placement": {"type": "vertices"}},
+        {"type": "marker", "shape": "star", "size": 12, "fill": "#fdd835",
+         "stroke": {"color": "#2e7d32", "width": 0.75}}]}}]});
+    [shapes, rail, parcel].map(|json| VectorStyle::from_json(&json.to_string()).unwrap())
+}
+
 /// The towns' style in the obstacles scene: markers, and 11 pt labels whose
 /// halo takes its colour and width from SQL (#106).
 const TOWNS_STYLE: &str = r##"{"rules": [{"name": "towns", "symbol": {"layers": [
@@ -203,7 +271,7 @@ fn label_style(base: VectorStyle, placement: &str) -> VectorStyle {
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 17] = [
+const SCENES: [&str; 18] = [
     "polygons-3857",
     "lines-3857",
     "points-3857",
@@ -211,6 +279,7 @@ const SCENES: [&str; 17] = [
     "ramp-8857",
     "gradients-8857",
     "rules-3857",
+    "markers-3857",
     "labels-8857",
     "labels-8857-obstacles",
     "labels-8857-follow-shape",
@@ -248,6 +317,9 @@ fn database(test: &str) -> Option<Database> {
         ("streets", STREETS),
         ("towns", TOWNS),
         ("crescent", crescent.as_str()),
+        ("shapes", SHAPES),
+        ("rail", RAIL),
+        ("parcel", PARCEL),
     ] {
         let path = dir.path().join(format!("{table}.geojson"));
         std::fs::write(&path, geojson).unwrap();
@@ -304,6 +376,18 @@ fn scene(name: &str) -> Project {
             ],
         ),
         "rules-3857" => (Crs::WEB_MERCATOR, vec![streets()]),
+        // Marker shapes, rotation and placement (#206).
+        "markers-3857" => {
+            let [shapes, rail, parcel] = markers_styles();
+            (
+                Crs::WEB_MERCATOR,
+                vec![
+                    layer("parcel", parcel),
+                    layer("rail", rail),
+                    layer("shapes", shapes),
+                ],
+            )
+        }
         // Labels (#20): the polygons at their poles, the road along a
         // straight stretch between its sharp bends, the points beside their
         // markers.
@@ -641,6 +725,66 @@ fn rules_views(region: Viewport) -> [(&'static str, Viewport, &'static [&'static
             &["streets", "motorway"],
         ),
     ]
+}
+
+/// Marker shapes, rotation by SQL and placement on lines and rings (#206):
+/// each point draws its own shape, the railway's bars lie in their own
+/// symbol level above its dashes, and the parcel takes a marker at each of
+/// its four corners and one at its pole.
+#[test]
+fn markers_3857() {
+    let name = "markers-3857";
+    let Some(db) = database(name) else {
+        return;
+    };
+    let project = scene(name);
+    let vp = viewport(&db, &project);
+    let dl = display_list(&db, &project, &vp);
+    let layer_group = |i: usize| match &dl.root.items[i] {
+        Item::Group(g) => g,
+        other => panic!("not a layer group: {other:?}"),
+    };
+    let paths = |g: &Group| -> Vec<carto_core::display_list::PathItem> {
+        fn walk(g: &Group, out: &mut Vec<carto_core::display_list::PathItem>) {
+            for item in &g.items {
+                match item {
+                    Item::Group(g) => walk(g, out),
+                    Item::Path(p) => out.push(p.clone()),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(g, &mut out);
+        out
+    };
+    let curved = |p: &carto_core::display_list::PathItem| {
+        p.path
+            .commands
+            .iter()
+            .any(|c| matches!(c, PathCmd::CubicTo(..)))
+    };
+    // Parcel: its fill and outline, four vertices, the pole's star.
+    let parcel = paths(layer_group(0));
+    assert_eq!(parcel.len(), 1 + 4 + 1);
+    // Rail: the line, the dashes, then the bars in a level of their own.
+    let rail = layer_group(1);
+    let levels: Vec<&Group> = rail
+        .items
+        .iter()
+        .map(|item| match item {
+            Item::Group(g) => g,
+            other => panic!("not a symbol level: {other:?}"),
+        })
+        .collect();
+    assert_eq!(levels.len(), 3);
+    let bars = paths(levels[2]);
+    assert!(bars.len() > 10, "a bar every 12 pt: {}", bars.len());
+    // Shapes: eight, one of them a circle, and four turned triangles.
+    let shapes = paths(layer_group(2));
+    assert_eq!(shapes.len(), 12);
+    assert_eq!(shapes.iter().filter(|p| curved(p)).count(), 1);
+    assert_scene(name);
 }
 
 /// Rule filters, scale ranges and symbol levels (#9): each zoom draws the

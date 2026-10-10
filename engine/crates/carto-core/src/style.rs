@@ -334,6 +334,8 @@ impl VectorStyle {
                     dash: None,
                     gradient: None,
                 }),
+                rotation: 0.0.into(),
+                placement: MarkerPlacement::Point,
             })],
         })
     }
@@ -380,19 +382,7 @@ impl VectorStyle {
                             g.validate(name, "stroke")?;
                         }
                     }
-                    SymbolLayer::Marker(m) => {
-                        check_length(name, "marker size", &m.size)?;
-                        check_sql(name, "marker fill", &m.fill)?;
-                        if let Some(s) = &m.stroke {
-                            check_stroke(name, s)?;
-                            if s.gradient.is_some() {
-                                return Err(StyleError::invalid(
-                                    name,
-                                    "a marker's stroke takes no gradient",
-                                ));
-                            }
-                        }
-                    }
+                    SymbolLayer::Marker(m) => m.validate(name)?,
                     SymbolLayer::Label(l) => l.validate(name)?,
                 }
             }
@@ -751,14 +741,91 @@ pub struct StopSpec {
     pub color: Expr<Color>,
 }
 
+/// A shape drawn at points, and on lines and polygons where its
+/// [`placement`](Self::placement) puts it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MarkerSymbol {
     pub shape: MarkerShape,
-    /// Diameter in points.
+    /// Diameter in points: the shape is inscribed in a circle this wide (a
+    /// bar is this long).
     pub size: Expr<f64>,
     pub fill: Expr<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<StrokeSymbol>,
+    /// Rotation in degrees clockwise about the marker's centre, a constant
+    /// or SQL such as `{"sql": "BEARING"}`. With an aligned interval
+    /// placement it adds to the line's direction.
+    #[serde(
+        default = "MarkerSymbol::default_rotation",
+        skip_serializing_if = "MarkerSymbol::is_default_rotation"
+    )]
+    pub rotation: Expr<f64>,
+    /// Where on the feature markers go.
+    #[serde(default, skip_serializing_if = "MarkerPlacement::is_default")]
+    pub placement: MarkerPlacement,
+}
+
+impl MarkerSymbol {
+    /// An unrotated marker at each point, with no outline.
+    pub fn new(shape: MarkerShape, size: Expr<f64>, fill: Expr<Color>) -> Self {
+        MarkerSymbol {
+            shape,
+            size,
+            fill,
+            stroke: None,
+            rotation: Self::default_rotation(),
+            placement: MarkerPlacement::Point,
+        }
+    }
+
+    fn default_rotation() -> Expr<f64> {
+        Expr::Constant(0.0)
+    }
+
+    fn is_default_rotation(rotation: &Expr<f64>) -> bool {
+        rotation.constant() == Some(&0.0)
+    }
+
+    fn validate(&self, rule: &str) -> Result<(), StyleError> {
+        check_length(rule, "marker size", &self.size)?;
+        check_sql(rule, "marker fill", &self.fill)?;
+        if let Some(s) = &self.stroke {
+            check_stroke(rule, s)?;
+            if s.gradient.is_some() {
+                return Err(StyleError::invalid(
+                    rule,
+                    "a marker's stroke takes no gradient",
+                ));
+            }
+        }
+        check_sql(rule, "marker rotation", &self.rotation)?;
+        if let Some(r) = self.rotation.constant()
+            && !r.is_finite()
+        {
+            return Err(StyleError::invalid(
+                rule,
+                format!("marker rotation must be a number, got {r}"),
+            ));
+        }
+        if let MarkerPlacement::Interval {
+            spacing, offset, ..
+        } = self.placement
+        {
+            if !(spacing.is_finite() && spacing > 0.0) {
+                return Err(StyleError::invalid(
+                    rule,
+                    format!("marker spacing must be a positive number, got {spacing}"),
+                ));
+            }
+            if !(offset.is_finite() && offset >= 0.0) {
+                return Err(StyleError::invalid(
+                    rule,
+                    format!("marker offset must be a non-negative number, got {offset}"),
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -767,6 +834,52 @@ pub enum MarkerShape {
     Circle,
     Square,
     Triangle,
+    /// A square standing on a corner.
+    Diamond,
+    /// A plus sign.
+    Cross,
+    /// A diagonal cross.
+    X,
+    /// A five-pointed star.
+    Star,
+    /// A rectangle `size` long and `size / 4` wide, lying across the line
+    /// when aligned to it: railway ticks, hatching-like effects.
+    Bar,
+}
+
+/// Where a marker symbol layer puts its markers on a feature.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MarkerPlacement {
+    /// One marker per point; a line is marked at its midpoint, a polygon at
+    /// the pole of inaccessibility of its largest part.
+    #[default]
+    Point,
+    /// A marker at every vertex of lines and polygon rings (a point: at the
+    /// point).
+    Vertices,
+    /// Markers along lines and polygon rings at a fixed distance, at least
+    /// one per part (a point: at the point).
+    Interval {
+        /// Distance between markers along the line, in points.
+        spacing: f64,
+        /// Turn each marker to the line's direction (added to `rotation`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        align: bool,
+        /// Distance along the line of the first marker, in points.
+        #[serde(default, skip_serializing_if = "MarkerPlacement::is_zero")]
+        offset: f64,
+    },
+}
+
+impl MarkerPlacement {
+    fn is_default(&self) -> bool {
+        *self == MarkerPlacement::Point
+    }
+
+    fn is_zero(v: &f64) -> bool {
+        *v == 0.0
+    }
 }
 
 /// Text for each feature (PLAN §3.3). Labels are not drawn with the rest
@@ -1098,6 +1211,101 @@ mod tests {
         let json = serde_json::to_string_pretty(&style).unwrap();
         let back: VectorStyle = serde_json::from_str(&json).unwrap();
         assert_eq!(style, back);
+    }
+
+    /// Every shape, rotation and placement parses and round-trips; the
+    /// defaults (no rotation, point placement) are left out of the JSON and
+    /// a marker that does not say gets them.
+    #[test]
+    fn markers_take_shapes_rotation_and_placement() {
+        let marker = |json: serde_json::Value| -> MarkerSymbol {
+            let mut layer = json;
+            layer["type"] = "marker".into();
+            match serde_json::from_value(layer).unwrap() {
+                SymbolLayer::Marker(m) => m,
+                other => panic!("not a marker: {other:?}"),
+            }
+        };
+        let plain = marker(serde_json::json!({"shape": "circle", "size": 4, "fill": "#000"}));
+        assert_eq!(plain.rotation, Expr::Constant(0.0));
+        assert_eq!(plain.placement, MarkerPlacement::Point);
+        let json = serde_json::to_value(SymbolLayer::Marker(plain)).unwrap();
+        assert!(json.get("rotation").is_none() && json.get("placement").is_none());
+
+        for (name, shape) in [
+            ("circle", MarkerShape::Circle),
+            ("square", MarkerShape::Square),
+            ("triangle", MarkerShape::Triangle),
+            ("diamond", MarkerShape::Diamond),
+            ("cross", MarkerShape::Cross),
+            ("x", MarkerShape::X),
+            ("star", MarkerShape::Star),
+            ("bar", MarkerShape::Bar),
+        ] {
+            let m = marker(serde_json::json!({"shape": name, "size": 4, "fill": "#000"}));
+            assert_eq!(m.shape, shape);
+        }
+
+        let rail = r##"{"rules":[{"name":"rail","symbol":{"layers":[
+            {"type":"marker","shape":"bar","size":5,"fill":"#37474f",
+             "rotation":{"sql":"BEARING"},
+             "placement":{"type":"interval","spacing":12,"align":true}},
+            {"type":"marker","shape":"x","size":3,"fill":"#000","rotation":45,
+             "placement":{"type":"vertices"}}]}}]}"##;
+        let style = VectorStyle::from_json(rail).unwrap();
+        let SymbolLayer::Marker(bar) = &style.rules[0].symbol.layers[0] else {
+            panic!("a marker");
+        };
+        assert_eq!(bar.rotation.sql(), Some("BEARING"));
+        assert_eq!(
+            bar.placement,
+            MarkerPlacement::Interval {
+                spacing: 12.0,
+                align: true,
+                offset: 0.0
+            }
+        );
+        assert_eq!(
+            VectorStyle::from_json(&style.to_json().unwrap()).unwrap(),
+            style
+        );
+        let json = style.to_json().unwrap();
+        assert!(
+            !json.contains("offset"),
+            "a zero offset is left out: {json}"
+        );
+
+        let bad = |layer: &str| {
+            let json = format!(r#"{{"rules":[{{"name":"r","symbol":{{"layers":[{layer}]}}}}]}}"#);
+            VectorStyle::from_json(&json).unwrap_err().to_string()
+        };
+        let m = r##""type":"marker","shape":"star","size":4,"fill":"#000""##;
+        assert!(
+            bad(&format!(
+                r#"{{{m},"placement":{{"type":"interval","spacing":0}}}}"#
+            ))
+            .contains("marker spacing must be a positive number, got 0")
+        );
+        assert!(
+            bad(&format!(
+                r#"{{{m},"placement":{{"type":"interval","spacing":5,"offset":-1}}}}"#
+            ))
+            .contains("marker offset")
+        );
+        assert!(bad(&format!(r#"{{{m},"rotation":{{"sql":""}}}}"#)).contains("empty SQL"));
+        assert!(
+            bad(&format!(r#"{{{m},"placement":{{"type":"interval"}}}}"#))
+                .starts_with("invalid style JSON"),
+            "an interval needs its spacing"
+        );
+        let mut nan = MarkerSymbol::new(MarkerShape::Star, 4.0.into(), Color::BLACK.into());
+        nan.rotation = f64::NAN.into();
+        assert!(
+            nan.validate("r")
+                .unwrap_err()
+                .to_string()
+                .contains("marker rotation must be a number")
+        );
     }
 
     #[test]

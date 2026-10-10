@@ -5,6 +5,7 @@
 
 pub mod cache;
 mod labels;
+mod markers;
 pub mod metal;
 pub mod picture;
 pub mod raster;

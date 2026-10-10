@@ -31,7 +31,7 @@ mod geom;
 pub mod obstacles;
 
 pub use candidates::{
-    LineOptions, PointOptions, PolygonOptions, Position, line_candidates, point_candidates,
+    LineOptions, PointOptions, PolygonOptions, Position, line_candidates, point_candidates, pole,
     polygon_candidates,
 };
 pub use geom::{clip_polyline, clip_ring};

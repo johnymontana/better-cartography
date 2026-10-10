@@ -364,21 +364,110 @@
       ]
     },
     "MarkerShape": {
-      "type": "string",
-      "enum": [
-        "circle",
-        "square",
-        "triangle"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "circle",
+            "square",
+            "triangle"
+          ]
+        },
+        {
+          "description": "A square standing on a corner.",
+          "type": "string",
+          "const": "diamond"
+        },
+        {
+          "description": "A plus sign.",
+          "type": "string",
+          "const": "cross"
+        },
+        {
+          "description": "A diagonal cross.",
+          "type": "string",
+          "const": "x"
+        },
+        {
+          "description": "A five-pointed star.",
+          "type": "string",
+          "const": "star"
+        },
+        {
+          "description": "A rectangle `size` long and `size / 4` wide, lying across the line\nwhen aligned to it: railway ticks, hatching-like effects.",
+          "type": "string",
+          "const": "bar"
+        }
+      ]
+    },
+    "MarkerPlacement": {
+      "description": "Where a marker symbol layer puts its markers on a feature.",
+      "oneOf": [
+        {
+          "description": "One marker per point; a line is marked at its midpoint, a polygon at\nthe pole of inaccessibility of its largest part.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "point"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A marker at every vertex of lines and polygon rings (a point: at the\npoint).",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "vertices"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Markers along lines and polygon rings at a fixed distance, at least\none per part (a point: at the point).",
+          "type": "object",
+          "properties": {
+            "spacing": {
+              "description": "Distance between markers along the line, in points.",
+              "type": "number",
+              "format": "double"
+            },
+            "align": {
+              "description": "Turn each marker to the line's direction (added to `rotation`).",
+              "type": "boolean"
+            },
+            "offset": {
+              "description": "Distance along the line of the first marker, in points.",
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "interval"
+            }
+          },
+          "required": [
+            "type",
+            "spacing"
+          ]
+        }
       ]
     },
     "MarkerSymbol": {
+      "description": "A shape drawn at points, and on lines and polygons where its\n[`placement`](Self::placement) puts it.",
       "type": "object",
       "properties": {
         "shape": {
           "$ref": "#/$defs/MarkerShape"
         },
         "size": {
-          "description": "Diameter in points.",
+          "description": "Diameter in points: the shape is inscribed in a circle this wide (a\nbar is this long).",
           "$ref": "#/$defs/Expr_of_double"
         },
         "fill": {
@@ -393,6 +482,14 @@
               "type": "null"
             }
           ]
+        },
+        "rotation": {
+          "description": "Rotation in degrees clockwise about the marker's centre, a constant\nor SQL such as `{\"sql\": \"BEARING\"}`. With an aligned interval\nplacement it adds to the line's direction.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "placement": {
+          "description": "Where on the feature markers go.",
+          "$ref": "#/$defs/MarkerPlacement"
         }
       },
       "required": [

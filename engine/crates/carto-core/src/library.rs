@@ -389,6 +389,7 @@ pub fn new_symbol_layer(kind: SymbolLayerKind, columns: &[&str]) -> SymbolLayer 
                 color: Color::WHITE.into(),
                 ..StrokeSymbol::default()
             }),
+            ..MarkerSymbol::new(MarkerShape::Circle, 6.0.into(), Color::BLACK.into())
         }),
         SymbolLayerKind::Label => {
             SymbolLayer::Label(LabelSymbol::new(match label_column(columns) {

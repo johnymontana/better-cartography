@@ -21,6 +21,6 @@ pub use project::{
 };
 pub use style::{
     Color, Expr, FillSymbol, GradientShape, GradientSpec, LabelFont, LabelHalo, LabelObstacle,
-    LabelSymbol, MarkerShape, MarkerSymbol, Placement, Rule, SimpleStyle, StopSpec, StrokeSymbol,
-    StyleError, Symbol, SymbolLayer, VectorStyle,
+    LabelSymbol, MarkerPlacement, MarkerShape, MarkerSymbol, Placement, Rule, SimpleStyle,
+    StopSpec, StrokeSymbol, StyleError, Symbol, SymbolLayer, VectorStyle,
 };

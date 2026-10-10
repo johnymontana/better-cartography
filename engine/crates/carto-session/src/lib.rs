@@ -5238,6 +5238,49 @@ mod tests {
         assert!(texts.iter().any(|t| t.text == "Road" && t.path.is_some()));
     }
 
+    /// A label keeps off a marker of any shape, by its drawn outline: a big
+    /// square and a rotated star push the label out past their corners.
+    #[test]
+    fn labels_keep_off_shaped_markers() {
+        use carto_core::display_list::{Group, Item};
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, ids, _tmp) = label_session(&[("dot", DOT)]);
+        let (w, h) = (400, 200);
+        for marker in [
+            serde_json::json!({"type": "marker", "shape": "square", "size": 30, "fill": "#e53935"}),
+            serde_json::json!({"type": "marker", "shape": "star", "size": 30, "fill": "#e53935",
+                               "rotation": {"sql": "length(name) * 10"}}),
+        ] {
+            let style = serde_json::json!({"rules": [{"name": "dot", "symbol": {"layers": [
+                marker,
+                {"type": "label", "text": {"sql": "name"}, "size": 12}]}}]});
+            s.set_style_json(&ids[0], &style.to_string()).unwrap();
+            let vp = Viewport::fit(s.view_extent(), w, h);
+            let dl = build_scene(s.database().unwrap(), s.project(), &vp).unwrap();
+            assert!(dl.warnings.is_empty(), "{:?}", dl.warnings);
+            // The dot's marker is the scene's only path.
+            fn walk(g: &Group, paths: &mut Vec<[f32; 4]>, texts: &mut Vec<TextItem>) {
+                for item in &g.items {
+                    match item {
+                        Item::Group(g) => walk(g, paths, texts),
+                        Item::Path(p) => paths.extend(p.path.bounds()),
+                        Item::Text(t) => texts.push(t.clone()),
+                        _ => {}
+                    }
+                }
+            }
+            let (mut paths, mut texts) = (Vec::new(), Vec::new());
+            walk(&dl.root, &mut paths, &mut texts);
+            assert_eq!(paths.len(), 1, "{style}");
+            let b = paths[0];
+            assert!(b[2] - b[0] > 20.0, "drawn at its size: {b:?}");
+            assert_eq!(texts.len(), 1, "labelled: {style}");
+            assert_no_overlaps(&texts, &paths, w, h);
+        }
+    }
+
     /// Labels belong to rules: a rule out of its scale range labels
     /// nothing, and every label layer of a symbol labels the feature.
     #[test]
