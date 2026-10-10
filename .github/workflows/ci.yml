@@ -84,14 +84,32 @@ jobs:
       - name: Scene regression gate
         if: github.event_name == 'pull_request'
         run: |
-          # The checkout is GitHub's merge commit; its first parent is the base.
-          base=$(git cat-file -p HEAD | awk '/^parent /{ print $2; exit }')
-          git fetch --no-tags --depth=1 origin "$base"
-          if git diff --quiet "$base" HEAD -- engine vendor; then
-            echo "The engine is unchanged against $base: nothing to compare."
-            exit 0
-          fi
-          scripts/bench-scene-ab.sh "$base"
+          # THROWAWAY (#120): the noise's structure. One build of the bench, then eight
+          # runs in a row of the same executable, as the new gate runs it; every run's
+          # criterion results (per-sample times included) are uploaded.
+          cd engine
+          exe=$(cargo bench --workspace --bench scene --profile dev --no-run --message-format=json-render-diagnostics |
+            jq -r 'select(.reason == "compiler-artifact" and .target.name == "scene") | .executable // empty')
+          echo "executable: $exe"
+          cd crates/carto-render
+          export CRITERION_HOME="$RUNNER_TEMP/criterion"
+          for i in 1 2 3 4 5 6 7 8; do
+            echo "=== leg $i starts $(date +%T)"
+            SCENE_SKIP_BUDGETS=1 "$exe" --bench --warm-up-time 1 --measurement-time 3 --save-baseline "leg-$i"
+          done
+          echo "=== legs end $(date +%T)"
+          for i in 1 2 3 4 5 6 7 8; do
+            for b in "build_scene natural earth 110m" "render_rgba natural earth 110m" "first frame 1M points"; do
+              printf '=== leg %s: %s median %s ms\n' "$i" "$b" \
+                "$(jq '.median.point_estimate / 1e6' "$CRITERION_HOME/scene/$b/leg-$i/estimates.json")"
+            done
+          done
+      - name: Upload criterion results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: criterion-aa
+          path: ${{ runner.temp }}/criterion
       # A failing golden-image or SVG snapshot test (carto-testkit) leaves its actual output
       # and a diff image in engine/target/golden-diffs. Runs only when a step above failed.
       - name: Upload golden diffs
@@ -210,6 +228,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     needs: engine
+    if: false # THROWAWAY (#120)
     steps:
       - uses: actions/checkout@v4
       # Pin Xcode 27.0, the version the dev Macs use, before anything compiles. If the image
