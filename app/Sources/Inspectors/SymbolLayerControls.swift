@@ -40,6 +40,13 @@ struct SymbolLayerControls: View {
                         stroke: markerOutline, defaults: defaults.markerOutline, swatches: swatches, isLine: false)
                         .padding(.leading, 12)
                 }
+            case let .svgMarker(asset, _, _, _, _, _):
+                // Only the size for now: the file, colours, rotation and
+                // placement are carried through edits as they are.
+                LabeledContent("Symbol", value: asset)
+                NumberProperty(
+                    title: "Size", unit: "pt", value: svgMarkerSize, defaultValue: defaults.markerSize,
+                    range: 0...500, step: 0.5)
             case .label:
                 LabelLayerEditor(label: label, defaults: defaults.label, swatches: swatches)
             }
@@ -82,6 +89,17 @@ struct SymbolLayerControls: View {
             if case let .marker(_, size, fill, stroke, rotation, placement) = layer {
                 .marker(shape: value, size: size, fill: fill, stroke: stroke,
                         rotation: rotation, placement: placement)
+            } else { nil }
+        }
+    }
+
+    private var svgMarkerSize: Binding<NumberValue> {
+        part(.constant(defaults.markerSize)) {
+            if case let .svgMarker(_, size, _, _, _, _) = $0 { size } else { nil }
+        } set: { layer, value in
+            if case let .svgMarker(asset, _, rotation, placement, fill, stroke) = layer {
+                .svgMarker(asset: asset, size: value, rotation: rotation, placement: placement,
+                           fill: fill, stroke: stroke)
             } else { nil }
         }
     }

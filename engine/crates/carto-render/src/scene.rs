@@ -35,8 +35,9 @@ use carto_core::display_list::{
     Item, Paint, Path, PathItem, Stroke,
 };
 use carto_core::{
-    Arrows, Bbox, Color, Expr, GradientShape, GradientSpec, LabelOverride, Layer, LayerKind,
-    MarkerPlacement, MarkerShape, Project, Rule, StrokeSymbol, Symbol, SymbolLayer, VectorSource,
+    Arrows, Assets, Bbox, Color, Expr, GradientShape, GradientSpec, LabelOverride, Layer,
+    LayerKind, MarkerPlacement, MarkerShape, Project, Rule, StrokeSymbol, Symbol, SymbolLayer,
+    VectorSource,
 };
 use carto_data::style_query::{self, Property, RenderParams, Slot, SlotValue, StyledRow};
 use carto_data::{ClipRepair, DataError, Database, TableSource};
@@ -46,6 +47,7 @@ use crate::RenderError;
 use crate::geometry::{arrow_head, chaikin, length, offset_polyline, trim_end};
 use crate::labels::{LabelPass, LayerLabels, collect_label};
 use crate::markers::{self, Anchor, marker_path};
+use crate::svg_symbol::{self, ParsedSymbol, SvgSymbol};
 
 /// Metres per point (1/72 in): scenes are laid out in points, one per
 /// viewport pixel.
@@ -165,7 +167,7 @@ impl ViewTransform {
 pub const VERTEX_BUDGET: usize = 2_000_000;
 
 /// How [`build_scene_with`] builds a scene.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneOptions {
     /// Most coordinates one layer draws, as [`VERTEX_BUDGET`] is for the
     /// canvas: features in view first, then those around it, with a warning
@@ -176,6 +178,9 @@ pub struct SceneOptions {
     /// picker's previews, where labels are unreadable and the pass costs
     /// more than the geometry.
     pub labels: bool,
+    /// The package's assets, which SVG markers draw (`carto_core::assets`).
+    /// None by default: a style's SVG markers then draw nothing and warn.
+    pub assets: Assets,
 }
 
 impl Default for SceneOptions {
@@ -183,6 +188,7 @@ impl Default for SceneOptions {
         SceneOptions {
             vertex_budget: usize::MAX,
             labels: true,
+            assets: Assets::new(),
         }
     }
 }
@@ -218,7 +224,14 @@ pub fn build_scene_with(
     for layer in drawn_layers(project, vp) {
         fragments.insert(
             layer.id,
-            build_fragment(db, project, layer, vp, options.vertex_budget)?,
+            build_fragment(
+                db,
+                project,
+                layer,
+                vp,
+                options.vertex_budget,
+                &options.assets,
+            )?,
         );
     }
     Ok(assemble(project, vp, options.labels, &mut |layer| {
@@ -385,12 +398,16 @@ pub fn query_rect(view: &Bbox) -> Bbox {
 /// that alone holds more than the budget is drawn even so. What it draws
 /// stays in drawing order, and a warning says how many features it left out
 /// in view and around it, and names a feature drawn beyond the budget.
+///
+/// SVG markers draw the symbols of `assets`; one the package does not have,
+/// or cannot draw, gets one warning for the layer however many rules use it.
 pub(crate) fn build_fragment(
     db: &Database,
     project: &Project,
     layer: &Layer,
     vp: &Viewport,
     budget: usize,
+    assets: &Assets,
 ) -> Result<Fragment, RenderError> {
     if let LayerKind::Raster { .. } = layer.kind {
         return Ok(crate::raster_layer::build_raster_fragment(
@@ -508,13 +525,19 @@ pub(crate) fn build_fragment(
     let mut labels = LabelPass::default();
     let label_layer = labels.layer(layer, style.obstacle);
     let anchors = override_anchors(label_overrides, &source_crs, &target_crs, vp);
+    let mut asset_problems: Vec<String> = Vec::new();
     for RuleFeatures {
         rule,
         slots,
         features,
     } in &rules
     {
-        let mut template = SymbolTemplate::new(&rule.symbol, slots);
+        let mut template = SymbolTemplate::new(&rule.symbol, slots, assets);
+        for problem in template.asset_problems() {
+            if !asset_problems.contains(&problem) {
+                asset_problems.push(problem);
+            }
+        }
         let mut label = labels.template(label_layer, &rule.symbol, slots);
         for feature in features.iter().filter(|f| f.drawn) {
             let fref = FeatureRef {
@@ -551,6 +574,9 @@ pub(crate) fn build_fragment(
         }
         template.report(&layer.name, &rule.name, &mut warnings);
         label.report(&layer.name, &rule.name, &mut warnings);
+    }
+    for problem in asset_problems {
+        warnings.push(format!("layer “{}”: {problem}", layer.name));
     }
     for (i, mut level) in levels.into_iter().enumerate() {
         if !level.is_empty() {
@@ -935,6 +961,7 @@ enum ResolvedLayer {
     Fill(Paint),
     Stroke(LineSymbol),
     Marker(Marker),
+    SvgMarker(SvgMarker),
     /// A label, which the label pass draws (`crate::labels`); here it only
     /// keeps the indices of the symbol's layers.
     Label,
@@ -969,6 +996,20 @@ struct Marker {
     /// Degrees clockwise.
     rotation: f32,
     placement: MarkerPlacement,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct SvgMarker {
+    /// The asset's symbol; `None` when the package has no such asset.
+    symbol: Option<ParsedSymbol>,
+    /// The longer side of the symbol's box, in points.
+    size: f32,
+    /// Degrees clockwise.
+    rotation: f32,
+    placement: MarkerPlacement,
+    /// Recolour the symbol's fills and strokes; `None` keeps its own.
+    fill: Option<Color>,
+    stroke: Option<Color>,
 }
 
 /// Values for SQL properties that give nothing usable for a feature.
@@ -1042,8 +1083,9 @@ fn line_symbol_of(s: &StrokeSymbol) -> LineSymbol {
 }
 
 impl ResolvedSymbol {
-    /// The constants of `symbol`, with SQL properties at their defaults.
-    fn constants(symbol: &Symbol) -> Self {
+    /// The constants of `symbol`, with SQL properties at their defaults and
+    /// SVG markers' symbols from `assets`.
+    fn constants(symbol: &Symbol, assets: &Assets) -> Self {
         let layers = symbol
             .layers
             .iter()
@@ -1064,6 +1106,18 @@ impl ResolvedSymbol {
                     }),
                     rotation: number_of(&m.rotation, 0.0) as f32,
                     placement: m.placement,
+                }),
+                SymbolLayer::SvgMarker(m) => ResolvedLayer::SvgMarker(SvgMarker {
+                    symbol: assets
+                        .get(&m.asset)
+                        .map(|asset| svg_symbol::symbol_for(&m.asset, asset)),
+                    size: number_of(&m.size, DEFAULT_MARKER_SIZE) as f32,
+                    rotation: number_of(&m.rotation, 0.0) as f32,
+                    placement: m.placement,
+                    // SQL colours keep the file's until a feature's value
+                    // is set.
+                    fill: m.fill.as_ref().and_then(|e| e.constant().copied()),
+                    stroke: m.stroke.as_ref().and_then(|e| e.constant().copied()),
                 }),
                 SymbolLayer::Label(_) => ResolvedLayer::Label,
             })
@@ -1106,6 +1160,10 @@ impl ResolvedSymbol {
                 }
             }
             (L::Marker(m), Property::MarkerRotation, Value::Angle(a)) => m.rotation = a,
+            (L::SvgMarker(m), Property::SvgMarkerSize, Value::Length(size)) => m.size = size,
+            (L::SvgMarker(m), Property::SvgMarkerRotation, Value::Angle(a)) => m.rotation = a,
+            (L::SvgMarker(m), Property::SvgMarkerFill, Value::Color(c)) => m.fill = Some(c),
+            (L::SvgMarker(m), Property::SvgMarkerStroke, Value::Color(c)) => m.stroke = Some(c),
             _ => {}
         }
     }
@@ -1154,6 +1212,13 @@ fn has_property(layer: &SymbolLayer, property: Property) -> bool {
         Property::MarkerStrokeColor | Property::MarkerStrokeWidth => {
             matches!(layer, SymbolLayer::Marker(m) if m.stroke.is_some())
         }
+        Property::SvgMarkerSize | Property::SvgMarkerRotation => {
+            matches!(layer, SymbolLayer::SvgMarker(_))
+        }
+        Property::SvgMarkerFill => matches!(layer, SymbolLayer::SvgMarker(m) if m.fill.is_some()),
+        Property::SvgMarkerStroke => {
+            matches!(layer, SymbolLayer::SvgMarker(m) if m.stroke.is_some())
+        }
         // Resolved by the label pass's own template (`crate::labels`).
         Property::LabelText
         | Property::LabelSize
@@ -1182,7 +1247,12 @@ impl Value {
         let signed = property == Property::StrokeOffset;
         match (property.is_color(), value?) {
             (true, SlotValue::Text(s)) => Color::from_hex(s).ok().map(Value::Color),
-            (false, SlotValue::Number(n)) if property == Property::MarkerRotation => {
+            (false, SlotValue::Number(n))
+                if matches!(
+                    property,
+                    Property::MarkerRotation | Property::SvgMarkerRotation
+                ) =>
+            {
                 // Whole turns off first, so a large angle keeps its
                 // precision in f32.
                 n.is_finite()
@@ -1203,6 +1273,9 @@ impl Value {
 /// [`report`](Self::report).
 struct SymbolTemplate<'a> {
     slots: &'a [Slot],
+    /// The index and asset of each SVG marker of the symbol, for
+    /// [`asset_problems`](Self::asset_problems).
+    svg_assets: Vec<(usize, String)>,
     base: ResolvedSymbol,
     /// Per slot: whether it indexes a symbol layer that has its property,
     /// as every slot of the rule's own compiled query does.
@@ -1213,7 +1286,7 @@ struct SymbolTemplate<'a> {
 }
 
 impl<'a> SymbolTemplate<'a> {
-    fn new(symbol: &Symbol, slots: &'a [Slot]) -> Self {
+    fn new(symbol: &Symbol, slots: &'a [Slot], assets: &Assets) -> Self {
         let active = slots
             .iter()
             .map(|slot| {
@@ -1225,11 +1298,43 @@ impl<'a> SymbolTemplate<'a> {
             .collect();
         SymbolTemplate {
             slots,
-            base: ResolvedSymbol::constants(symbol),
+            svg_assets: symbol
+                .layers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, l)| match l {
+                    SymbolLayer::SvgMarker(m) => Some((i, m.asset.clone())),
+                    _ => None,
+                })
+                .collect(),
+            base: ResolvedSymbol::constants(symbol, assets),
             active,
             invalid: vec![(0, String::new()); slots.len()],
             resolved: 0,
         }
+    }
+
+    /// What is wrong with the assets of the symbol's SVG markers, one line
+    /// per asset and problem, without the layer's name: a missing asset,
+    /// one that is no SVG, and what of one is drawn simplified.
+    fn asset_problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (i, asset) in &self.svg_assets {
+            let Some(ResolvedLayer::SvgMarker(r)) = self.base.layers.get(*i) else {
+                continue;
+            };
+            match r.symbol.as_deref() {
+                None => out.push(format!("asset “{asset}” is not in the package")),
+                Some(Err(e)) => out.push(format!("asset “{asset}” is not a usable SVG: {e}")),
+                Some(Ok(symbol)) => out.extend(
+                    symbol
+                        .warnings
+                        .iter()
+                        .map(|w| format!("SVG marker “{asset}”: {w}")),
+                ),
+            }
+        }
+        out
     }
 
     /// The symbol for one feature, from its row's values (one per slot).
@@ -1294,7 +1399,33 @@ impl<'a> SymbolTemplate<'a> {
 struct Pass<'a> {
     fill: Option<&'a Paint>,
     stroke: Option<&'a LineSymbol>,
-    marker: Option<&'a Marker>,
+    marker: Option<PassMarker<'a>>,
+}
+
+/// The marker a [`Pass`] draws: a shape, or an SVG marker with its symbol.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PassMarker<'a> {
+    Shape(&'a Marker),
+    Svg(&'a SvgMarker, &'a SvgSymbol),
+}
+
+impl PassMarker<'_> {
+    fn placement(&self) -> MarkerPlacement {
+        match self {
+            PassMarker::Shape(m) => m.placement,
+            PassMarker::Svg(m, _) => m.placement,
+        }
+    }
+
+    /// How far the marker reaches from its anchor, at most.
+    fn reach(&self) -> f32 {
+        match self {
+            PassMarker::Shape(m) => m.size + m.stroke.as_ref().map_or(0.0, |s| s.width.max(0.0)),
+            // The box's half diagonal is under its longer side, its strokes
+            // (rarely wider than the box) aside.
+            PassMarker::Svg(m, _) => 2.0 * m.size,
+        }
+    }
 }
 
 /// The passes that draw `layers`, bottom to top.
@@ -1322,8 +1453,19 @@ fn passes(layers: &[ResolvedLayer]) -> Vec<Pass<'_>> {
                 ..Default::default()
             },
             (ResolvedLayer::Marker(marker), _) => Pass {
-                marker: Some(marker),
+                marker: Some(PassMarker::Shape(marker)),
                 ..Default::default()
+            },
+            (ResolvedLayer::SvgMarker(marker), _) => match marker.symbol.as_deref() {
+                Some(Ok(symbol)) => Pass {
+                    marker: Some(PassMarker::Svg(marker, symbol)),
+                    ..Default::default()
+                },
+                // Missing or unreadable: reported once for the layer.
+                _ => {
+                    i += 1;
+                    continue;
+                }
             },
             // Drawn by the label pass.
             (ResolvedLayer::Label, _) => {
@@ -1425,7 +1567,7 @@ fn push_polygons(
                     .collect()
             })
             .collect();
-        let anchors = match marker.placement {
+        let anchors = match marker.placement() {
             MarkerPlacement::Point => largest_part_pole(&parts, vp).into_iter().collect(),
             _ => line_anchors(parts.iter().flatten(), marker, vp),
         };
@@ -1470,7 +1612,7 @@ fn push_lines(
 ) {
     if let Some(marker) = pass.marker {
         let parts: Vec<Vec<[f32; 2]>> = lines.iter().map(|l| ring_px(&l.0, vp)).collect();
-        let anchors = match marker.placement {
+        let anchors = match marker.placement() {
             // The midpoint of the longest part, as one marker per point.
             MarkerPlacement::Point => parts
                 .iter()
@@ -1663,21 +1805,59 @@ fn push_point(group: &mut Group, p: &Point<f64>, pass: &Pass, vp: &Viewport, fre
     push_markers(group, marker, &[Anchor { at, direction: 0.0 }], fref);
 }
 
-/// One path item per anchor, turned by the marker's rotation and, when an
-/// interval placement aligns it, by the line's direction.
-fn push_markers(group: &mut Group, marker: &Marker, anchors: &[Anchor], fref: FeatureRef) {
+/// One marker per anchor, turned by the marker's rotation and, when an
+/// interval placement aligns it, by the line's direction: a path item for
+/// a shape, a group of the symbol's path items for an SVG marker, each
+/// path carrying the feature.
+fn push_markers(group: &mut Group, marker: PassMarker, anchors: &[Anchor], fref: FeatureRef) {
     let align = matches!(
-        marker.placement,
+        marker.placement(),
         MarkerPlacement::Interval { align: true, .. }
     );
-    for anchor in anchors {
-        let rotation = marker.rotation + if align { anchor.direction } else { 0.0 };
-        group.push(Item::Path(PathItem {
-            path: marker_path(marker.shape, anchor.at, marker.size, rotation),
-            fill: Some(marker.fill.clone()),
-            stroke: marker.stroke.clone(),
-            feature: Some(fref),
-        }));
+    let turn = |anchor: &Anchor| if align { anchor.direction } else { 0.0 };
+    match marker {
+        PassMarker::Shape(marker) => {
+            for anchor in anchors {
+                let rotation = marker.rotation + turn(anchor);
+                group.push(Item::Path(PathItem {
+                    path: marker_path(marker.shape, anchor.at, marker.size, rotation),
+                    fill: Some(marker.fill.clone()),
+                    stroke: marker.stroke.clone(),
+                    feature: Some(fref),
+                }));
+            }
+        }
+        PassMarker::Svg(marker, symbol) => {
+            if marker.size.is_nan() || marker.size <= 0.0 {
+                return;
+            }
+            for anchor in anchors {
+                let rotation = marker.rotation + turn(anchor);
+                let items = symbol
+                    .place(anchor.at, marker.size, rotation, marker.fill, marker.stroke)
+                    .map(|p| {
+                        Item::Path(PathItem {
+                            path: p.path,
+                            fill: p.fill.map(Paint::from),
+                            stroke: p.stroke.map(|s| Stroke {
+                                paint: s.color.into(),
+                                width: s.width,
+                                cap: s.cap,
+                                join: s.join,
+                                dash: s.dash,
+                            }),
+                            feature: Some(fref),
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                if !items.is_empty() {
+                    group.push(Item::Group(Group {
+                        items,
+                        ..Group::default()
+                    }));
+                }
+            }
+        }
     }
 }
 
@@ -1686,15 +1866,15 @@ fn push_markers(group: &mut Group, marker: &Marker, anchors: &[Anchor], fref: Fe
 /// around the view ([`query_rect`]), grown by the marker, are made.
 fn line_anchors<'a>(
     lines: impl Iterator<Item = &'a Vec<[f32; 2]>>,
-    marker: &Marker,
+    marker: PassMarker,
     vp: &Viewport,
 ) -> Vec<Anchor> {
     let (w, h) = (vp.width_px as f32, vp.height_px as f32);
-    let reach = marker.size + marker.stroke.as_ref().map_or(0.0, |s| s.width.max(0.0));
+    let reach = marker.reach();
     let clip = [-w - reach, -h - reach, 2.0 * w + reach, 2.0 * h + reach];
     let mut out = Vec::new();
     for line in lines {
-        match marker.placement {
+        match marker.placement() {
             MarkerPlacement::Vertices => out.extend(markers::vertices(line, &clip)),
             MarkerPlacement::Interval {
                 spacing, offset, ..
@@ -1782,7 +1962,7 @@ mod tests {
             ],
         };
         let slots = [slot(0, Property::FillColor), slot(1, Property::StrokeWidth)];
-        let mut template = SymbolTemplate::new(&symbol, &slots);
+        let mut template = SymbolTemplate::new(&symbol, &slots, &Assets::new());
 
         let a = template
             .resolve(&[text("#21908c"), Some(SlotValue::Number(2.5))])
@@ -1828,7 +2008,7 @@ mod tests {
         let symbol = carto_core::VectorStyle::default_point().rules[0]
             .symbol
             .clone();
-        let mut template = SymbolTemplate::new(&symbol, &[]);
+        let mut template = SymbolTemplate::new(&symbol, &[], &Assets::new());
         assert!(
             matches!(template.resolve(&[]), Cow::Borrowed(_)),
             "constant styles are not copied per feature"
@@ -1873,7 +2053,7 @@ mod tests {
                 sql: "  name ||\n  '#'  ".into(),
             },
         ];
-        let mut template = SymbolTemplate::new(&symbol, &slots);
+        let mut template = SymbolTemplate::new(&symbol, &slots, &Assets::new());
         template.resolve(&[None, text("Graz\n#\u{2028}\u{7}")]);
         let mut warnings = Vec::new();
         template.report("Places", "default", &mut warnings);
@@ -1943,7 +2123,7 @@ mod tests {
             },
             slot(1, Property::StrokeGradientStop(0)),
         ];
-        let mut template = SymbolTemplate::new(&symbol, &slots);
+        let mut template = SymbolTemplate::new(&symbol, &slots, &Assets::new());
         let stops = |p: &Paint| -> Vec<(f32, Color)> {
             let g = p.gradient.as_ref().expect("a gradient");
             g.stops.iter().map(|s| (s.offset, s.color)).collect()
@@ -1997,7 +2177,7 @@ mod tests {
 
         // Constants alone: the stops are resolved once, an SQL stop at the
         // layer's colour until a feature sets it.
-        let constants = ResolvedSymbol::constants(&symbol);
+        let constants = ResolvedSymbol::constants(&symbol, &Assets::new());
         assert_eq!(
             stops(fill(&constants, 0)),
             [(0.0, Color::WHITE), (1.0, DEFAULT_FILL)]
@@ -2049,7 +2229,7 @@ mod tests {
             slot(2, Property::MarkerSize),
             slot(2, Property::MarkerStrokeColor),
         ];
-        let mut template = SymbolTemplate::new(&symbol, &slots);
+        let mut template = SymbolTemplate::new(&symbol, &slots, &Assets::new());
         let r = template
             .resolve(&[
                 text("#000000"),
@@ -2069,11 +2249,11 @@ mod tests {
         // A slot that does not match its layer (not one `compile` makes) is
         // ignored rather than written into another layer.
         let stray = [slot(1, Property::StrokeWidth), slot(7, Property::FillColor)];
-        let mut template = SymbolTemplate::new(&symbol, &stray);
+        let mut template = SymbolTemplate::new(&symbol, &stray, &Assets::new());
         let r = template
             .resolve(&[Some(SlotValue::Number(3.0)), text("#000000")])
             .into_owned();
-        assert_eq!(r, ResolvedSymbol::constants(&symbol));
+        assert_eq!(r, ResolvedSymbol::constants(&symbol, &Assets::new()));
         let mut warnings = Vec::new();
         template.report("Places", "default", &mut warnings);
         assert!(warnings.is_empty());
@@ -2344,7 +2524,7 @@ mod tests {
             })],
         };
         let slots = [slot(0, Property::MarkerRotation)];
-        let mut t = SymbolTemplate::new(&symbol, &slots);
+        let mut t = SymbolTemplate::new(&symbol, &slots, &Assets::new());
         let rotation = |s: &ResolvedSymbol| match &s.layers[0] {
             ResolvedLayer::Marker(m) => m.rotation,
             other => panic!("{other:?}"),
@@ -2372,7 +2552,10 @@ mod tests {
                 (
                     p.fill.map(|f| f.color),
                     p.stroke.map(|s| s.stroke.width),
-                    p.marker.map(|m| m.size),
+                    p.marker.map(|m| match m {
+                        PassMarker::Shape(m) => m.size,
+                        PassMarker::Svg(m, _) => m.size,
+                    }),
                 )
             })
             .collect()
@@ -2542,7 +2725,7 @@ mod tests {
             })],
         };
         let slots = [slot(0, Property::StrokeOffset)];
-        let mut template = SymbolTemplate::new(&symbol, &slots);
+        let mut template = SymbolTemplate::new(&symbol, &slots, &Assets::new());
         let line = |r: &ResolvedSymbol| match &r.layers[0] {
             ResolvedLayer::Stroke(l) => l.clone(),
             other => panic!("not a stroke: {other:?}"),
@@ -2830,6 +3013,62 @@ mod tests {
                 && at.iter().any(|&p| close(p, [50.0, 50.0])),
             "{at:?}"
         );
+    }
+
+    /// SVG markers share the shape markers' placements and alignment: along
+    /// a line drawn by a smoothed, offset stroke with arrow heads, each sits
+    /// on the feature's own line and turns with it.
+    #[test]
+    fn svg_markers_along_a_reshaped_stroke_follow_the_feature() {
+        let vp = unit_view();
+        let rail = Geometry::LineString(LineString::from(vec![
+            (10.0, 50.0),
+            (50.0, 50.0),
+            (50.0, 90.0),
+        ]));
+        // A bar twice as wide as it is tall, centred in its canvas.
+        let symbol: ParsedSymbol = std::sync::Arc::new(SvgSymbol::parse(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="black"/></svg>"#,
+        ));
+        let svg = ResolvedLayer::SvgMarker(SvgMarker {
+            symbol: Some(symbol),
+            size: 4.0,
+            rotation: 0.0,
+            placement: MarkerPlacement::Interval {
+                spacing: 10.0,
+                align: true,
+                offset: 0.0,
+            },
+            fill: None,
+            stroke: None,
+        });
+        let layers = [line_layer(2.0, 3.0, 4, Some(Arrows::default())), svg];
+        let mut group = Group::default();
+        push_geometry(&mut group, &rail, &layers, &vp, fref());
+        let markers: Vec<&PathItem> = group
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Group(g) => Some(paths(g)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert!(markers.len() >= 6, "{group:?}");
+        let (mut along, mut down) = (0, 0);
+        for m in markers {
+            let [x, y] = centre(m);
+            let b = m.path.bounds().unwrap();
+            let (w, h) = (b[2] - b[0], b[3] - b[1]);
+            if (y - 50.0).abs() < 0.5 && (9.5..=50.5).contains(&x) && w > h {
+                along += 1;
+            } else if (x - 50.0).abs() < 0.5 && (9.5..=50.5).contains(&y) && h > w {
+                down += 1;
+            } else {
+                panic!("a marker off the feature or not aligned: {x}, {y}, {w} × {h}");
+            }
+        }
+        assert!(along > 0 && down > 0, "{along} along, {down} down");
     }
 
     #[test]
@@ -3214,7 +3453,8 @@ mod tests {
         project.layers.push(table_layer("squares", style));
         let vp = Viewport::fit(Bbox::new(0.0, 0.0, 40.0, 40.0), 400, 400);
         let layer = &project.layers[0];
-        let fragment = |budget| build_fragment(&db, &project, layer, &vp, budget).unwrap();
+        let fragment =
+            |budget| build_fragment(&db, &project, layer, &vp, budget, &Assets::new()).unwrap();
         let (a, b, c) = (0, 1, 2);
 
         // The first rule's A and B, then the second rule's C; D is not read.
@@ -3279,7 +3519,15 @@ mod tests {
         let export = build_scene(&db, &project, &vp).unwrap();
         assert!(export.warnings.is_empty(), "{:?}", export.warnings);
         assert_eq!(export.root.leaf_count(), 1);
-        let canvas = build_fragment(&db, &project, &project.layers[0], &vp, VERTEX_BUDGET).unwrap();
+        let canvas = build_fragment(
+            &db,
+            &project,
+            &project.layers[0],
+            &vp,
+            VERTEX_BUDGET,
+            &Assets::new(),
+        )
+        .unwrap();
         assert_eq!(drawn_ids(&canvas.items), [0], "the line is on the canvas");
         let n = VERTEX_BUDGET + 1;
         assert_eq!(
@@ -3293,7 +3541,15 @@ mod tests {
         // Simplified for the scale, the zigzag (1e-3° high, under the
         // tolerance) fits the budget.
         project.layers[0] = table_layer("line", carto_core::VectorStyle::default_line());
-        let canvas = build_fragment(&db, &project, &project.layers[0], &vp, VERTEX_BUDGET).unwrap();
+        let canvas = build_fragment(
+            &db,
+            &project,
+            &project.layers[0],
+            &vp,
+            VERTEX_BUDGET,
+            &Assets::new(),
+        )
+        .unwrap();
         assert_eq!(drawn_ids(&canvas.items), [0]);
         assert!(canvas.warnings.is_empty(), "{:?}", canvas.warnings);
     }
@@ -3342,6 +3598,7 @@ mod tests {
         let preview = SceneOptions {
             vertex_budget: 1,
             labels: false,
+            ..SceneOptions::default()
         };
         let bare = build_scene_with(&db, &project, &vp, preview).unwrap();
         assert_eq!(names(&bare), [Some("points".to_string())]);
@@ -3582,7 +3839,8 @@ mod tests {
                 carto_core::VectorStyle::default_polygon(),
             ));
             let layer = &project.layers[0];
-            let canvas = build_fragment(&db, &project, layer, &vp, VERTEX_BUDGET).unwrap();
+            let canvas =
+                build_fragment(&db, &project, layer, &vp, VERTEX_BUDGET, &Assets::new()).unwrap();
             assert_eq!(drawn_ids(&canvas.items), [0, 1, 2], "{crs:?} on the canvas");
             let export = build_scene(&db, &project, &vp).unwrap();
             let Some(Item::Group(group)) = export.root.items.first() else {

@@ -21,6 +21,9 @@ rayon = "1"
 serde_json = { workspace = true }
 skia-safe = { version = "0.153", features = ["metal", "ganesh", "textlayout"] }
 thiserror = { workspace = true }
+# Reads SVG assets into marker paths (`svg_symbol`); MPL-2.0. The features
+# resvg (a dev-dependency) builds it with: `<text>` becomes glyph outlines.
+usvg = { version = "0.48", default-features = false, features = ["text", "system-fonts"] }
 # Only for the `offscreen` feature (offscreen Metal targets).
 objc2 = { version = "0.6", optional = true }
 objc2-metal = { version = "0.3", optional = true }

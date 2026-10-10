@@ -26,7 +26,8 @@ read [AGENTS.md](AGENTS.md) first.
 | `vendor/` | Third-party crates patched for the engine (`skia-bindings`, #95), each with a `PATCH.md` | upstream's (MIT) |
 
 The root `LICENSE` (Apache-2.0) applies to every directory except `app/` and the
-third-party code in `vendor/`.
+third-party code in `vendor/`. `NOTICE` lists third-party components linked into the engine
+that carry notices of their own (`usvg`).
 
 ## Building
 

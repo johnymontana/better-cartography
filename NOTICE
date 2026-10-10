@@ -1,0 +1,16 @@
+Better Cartography
+Copyright (c) 2026 the Better Cartography authors.
+
+The engine is licensed under the Apache License 2.0 (LICENSE); app/ is
+proprietary (app/LICENSE); vendor/ holds patched third-party crates under
+their own licenses (see each PATCH.md). See docs/adr/0007.
+
+Third-party components linked into the engine that carry notices of their
+own, beyond the Apache-2.0/MIT crates listed by `cargo tree`:
+
+- usvg 0.48 (https://github.com/linebender/resvg), SVG parsing for SVG
+  markers (carto-render::svg_symbol, #207). Apache-2.0 OR MIT; used under
+  Apache-2.0, unmodified, from crates.io. Releases before 0.38 were MPL-2.0;
+  this project does not use them. Its dependencies tiny-skia-path
+  (BSD-3-Clause), fontdb, harfrust and imagesize (MIT) are likewise linked
+  unmodified.

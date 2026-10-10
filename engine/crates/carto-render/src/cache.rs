@@ -60,7 +60,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use carto_core::display_list::DisplayList;
-use carto_core::{Layer, LayerId, Project};
+use carto_core::{Assets, Layer, LayerId, Project};
 use carto_data::Database;
 use rayon::prelude::*;
 
@@ -136,6 +136,8 @@ pub struct SceneCache {
     last_stale: bool,
     /// Drawn before the first scene is built.
     empty: DisplayList,
+    /// The package's assets, which SVG markers draw.
+    assets: Assets,
 }
 
 impl std::fmt::Debug for SceneCache {
@@ -264,6 +266,17 @@ impl SceneCache {
             builds: Arc::default(),
             last_stale: false,
             empty: DisplayList::default(),
+            assets: Assets::new(),
+        }
+    }
+
+    /// The assets scenes draw SVG markers with (none at first). A set
+    /// other than the one the cache has rebuilds every layer, as
+    /// [`invalidate`](Self::invalidate) does.
+    pub fn set_assets(&mut self, assets: &Assets) {
+        if !self.assets.same(assets) && self.assets != *assets {
+            self.assets = assets.clone();
+            self.invalidate();
         }
     }
 
@@ -459,6 +472,7 @@ impl SceneCache {
         state.job = Some(Job {
             generation: self.generation,
             key,
+            assets: self.assets.clone(),
         });
         worker.shared.wake.notify_all();
     }
@@ -556,6 +570,9 @@ struct State {
 struct Job {
     generation: u64,
     key: Key,
+    /// What SVG markers draw; a change of it changes the key's data
+    /// version.
+    assets: Assets,
 }
 
 struct Built {
@@ -707,6 +724,7 @@ fn run(shared: &Shared, db: Database, builds: &Counters) {
                 project,
                 viewport,
                 *data_version,
+                &job.assets,
                 &builds.layers,
             )
         }))
@@ -810,6 +828,7 @@ impl LayerCache {
         project: &Project,
         vp: &Viewport,
         data_version: u64,
+        assets: &Assets,
         layer_builds: &AtomicU64,
     ) -> Result<(DisplayList, HashMap<String, u64>), RenderError> {
         self.scenes += 1;
@@ -830,7 +849,8 @@ impl LayerCache {
         let built: Vec<Result<Fragment, RenderError>> = missing
             .par_iter()
             .map(|&i| {
-                connections.with(|db| build_fragment(db, project, layers[i], vp, VERTEX_BUDGET))
+                connections
+                    .with(|db| build_fragment(db, project, layers[i], vp, VERTEX_BUDGET, assets))
             })
             .collect();
         // Keep what was built; fail with the first error in drawing order.
@@ -1409,7 +1429,7 @@ mod tests {
             // A pan: every view is new.
             let dx = i as f64 * 1e5;
             let view = Viewport::fit(Bbox::new(x0 + dx, y0, x1 + dx, y1), 400, 300);
-            let err = layers.build(&connections, &project, &view, 1, &built);
+            let err = layers.build(&connections, &project, &view, 1, &Assets::new(), &built);
             assert!(err.is_err());
             assert_eq!(built.load(Ordering::Relaxed), 4 * (i + 1));
             assert!(

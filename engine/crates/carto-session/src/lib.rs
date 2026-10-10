@@ -17,15 +17,17 @@ use carto_core::display_list::{BlendMode, DisplayList, FeatureRef, Group, Item, 
 use carto_core::library;
 use carto_core::package::{self, Manifest, PackageError};
 use carto_core::{
-    Crs, Layer, LayerId, LayerKind, Project, RasterSource, RasterStyle, VectorSource, VectorStyle,
-    View,
+    Asset, Assets, Crs, Layer, LayerId, LayerKind, Project, RasterSource, RasterStyle,
+    VectorSource, VectorStyle, View,
 };
 use carto_data::{DataError, Database, GeoTiffLayout, GeoTiffWriter, sanitize_table_name};
+#[cfg(test)]
+use carto_render::build_scene;
 use carto_render::metal::with_shared_renderer;
 use carto_render::{
     DEFAULT_TILE, Frame, JPEG_MAX_SIDE, JpegError, PngWriter, RenderError, SampleDepth, SceneCache,
-    SceneOptions, Strip, StripRenderer, ViewTransform, Viewport, build_scene, build_scene_with,
-    has_alpha, map_scale_denominator, render_tiled, write_jpeg, write_svg,
+    SceneOptions, Strip, StripRenderer, ViewTransform, Viewport, build_scene_with, has_alpha,
+    map_scale_denominator, render_tiled, write_jpeg, write_svg,
 };
 use serde::{Deserialize, Serialize};
 
@@ -115,6 +117,17 @@ pub struct StylePresetSummary {
 }
 
 /// One row of the layer tree, as [`Session::list_layers`] lists it: depth
+/// One of the package's assets, as [`Session::list_assets`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssetInfo {
+    /// What styles call it, e.g. `pin.svg`.
+    pub name: String,
+    /// Its size in bytes.
+    pub bytes: u64,
+    /// `svg`, `png`, `jpeg` or `other`, by its extension.
+    pub kind: String,
+}
+
 /// first, in drawing order (first drawn first, at the bottom), each group
 /// followed by its children.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -889,6 +902,10 @@ pub struct Session {
     package_dir: Option<PathBuf>,
     /// The canvas scene, reused across frames while only the view moves.
     scene: SceneCache,
+    /// The package's assets (`assets/`), in memory: written into a package
+    /// directory as they are imported when the session has one, and by
+    /// [`save_package`](Self::save_package).
+    assets: Assets,
     /// The warnings of the scene drawn last; see
     /// [`last_render_warnings`](Self::last_render_warnings).
     last_warnings: RefCell<Vec<String>>,
@@ -909,6 +926,7 @@ impl Session {
             db: None,
             package_dir: None,
             scene: SceneCache::new(),
+            assets: Assets::new(),
             last_warnings: RefCell::default(),
             canvas_labels: CanvasLabels::default(),
             #[cfg(test)]
@@ -964,6 +982,7 @@ impl Session {
 
     pub fn open_package(dir: &Path) -> Result<Self, SessionError> {
         let project = package::load(dir)?;
+        let assets = Assets::read_dir(&dir.join(package::ASSETS_DIR))?;
         let db_path = package::database_path(dir);
         let db = if db_path.exists() {
             Some(Database::open(&db_path)?)
@@ -976,6 +995,7 @@ impl Session {
             db,
             package_dir: Some(dir.to_path_buf()),
             scene: SceneCache::new(),
+            assets,
             last_warnings: RefCell::default(),
             canvas_labels: CanvasLabels::default(),
             #[cfg(test)]
@@ -984,9 +1004,11 @@ impl Session {
     }
 
     /// Save into a package directory, creating it if needed. The database is
-    /// copied into the package on first save and on Save As.
+    /// copied into the package on first save and on Save As; the assets are
+    /// written into its `assets/` (files there that are no asset are kept).
     pub fn save_package(&mut self, dir: &Path) -> Result<Manifest, SessionError> {
         let manifest = package::save(&self.project, dir)?;
+        self.assets.write_dir(&dir.join(package::ASSETS_DIR))?;
         let db_path = package::database_path(dir);
         let needs_copy = self.package_dir.as_deref() != Some(dir) || !db_path.exists();
         if needs_copy && let Some(db) = &self.db {
@@ -1002,6 +1024,87 @@ impl Session {
 
     pub fn project(&self) -> &Project {
         &self.project
+    }
+
+    /// Copy the file at `path` into the package's assets, under its file
+    /// name, or `name-2.ext` (`-3`, …) when an asset has that name already;
+    /// returns the asset's name, which styles refer to it by (an SVG
+    /// marker's `asset`). With a package directory the file is written into
+    /// its `assets/` at once; without one it is kept in memory until
+    /// [`save_package`](Self::save_package). Not an undoable edit: assets
+    /// are not part of the project model, and one no style uses is
+    /// harmless.
+    pub fn import_asset(&mut self, path: &Path) -> Result<String, SessionError> {
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| SessionError::Other(format!("{} names no file", path.display())))?;
+        let bytes = std::fs::read(path)
+            .map_err(|e| SessionError::Other(format!("reading {}: {e}", path.display())))?;
+        self.add_asset(file_name, bytes)
+    }
+
+    /// [`import_asset`](Self::import_asset) of `bytes` named `file_name`
+    /// (de-duplicated likewise), for callers that hold the file's contents
+    /// (the app's document reading, a drop).
+    pub fn add_asset(&mut self, file_name: &str, bytes: Vec<u8>) -> Result<String, SessionError> {
+        let mut assets = self.assets.clone();
+        let name = assets
+            .add(file_name, bytes)
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        if let (Some(dir), Some(asset)) = (&self.package_dir, assets.get(&name)) {
+            let dir = dir.join(package::ASSETS_DIR);
+            std::fs::create_dir_all(&dir)
+                .and_then(|()| std::fs::write(dir.join(&name), &asset.bytes))
+                .map_err(|error| SessionError::Write {
+                    path: dir.join(&name),
+                    error,
+                })?;
+        }
+        self.assets = assets;
+        Ok(name)
+    }
+
+    /// Replace every asset with `files` (name and bytes), as when the app
+    /// reads a document's `assets/`. Names must be plain file names; on an
+    /// error nothing changes.
+    pub fn set_assets(&mut self, files: Vec<(String, Vec<u8>)>) -> Result<(), SessionError> {
+        let mut assets = Assets::new();
+        for (name, bytes) in files {
+            assets
+                .insert(&name, bytes)
+                .map_err(|e| SessionError::Other(e.to_string()))?;
+        }
+        self.assets = assets;
+        Ok(())
+    }
+
+    /// The package's assets, by name.
+    pub fn list_assets(&self) -> Vec<AssetInfo> {
+        self.assets
+            .iter()
+            .map(|(name, asset)| AssetInfo {
+                name: name.to_string(),
+                bytes: asset.bytes.len() as u64,
+                kind: Asset::kind(name).to_string(),
+            })
+            .collect()
+    }
+
+    /// The bytes of the asset `name`.
+    pub fn asset_data(&self, name: &str) -> Result<Vec<u8>, SessionError> {
+        self.assets
+            .get(name)
+            .map(|a| a.bytes.to_vec())
+            .ok_or_else(|| SessionError::Other(format!("no asset named “{name}” in the package")))
+    }
+
+    /// How scenes are built for exports: every feature, labels, the assets.
+    fn export_scene_options(&self) -> SceneOptions {
+        SceneOptions {
+            assets: self.assets.clone(),
+            ..SceneOptions::default()
+        }
     }
 
     pub fn package_dir(&self) -> Option<&Path> {
@@ -1736,7 +1839,7 @@ impl Session {
         options: &RasterExportOptions,
     ) -> Result<RasterExportJob, SessionError> {
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
-        let job = raster_job(db, &self.project, options, SceneOptions::default())?;
+        let job = raster_job(db, &self.project, options, self.export_scene_options())?;
         self.last_warnings.replace(job.dl.warnings.clone());
         Ok(job)
     }
@@ -1878,7 +1981,7 @@ impl Session {
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         let extent = extent.unwrap_or(self.project.view.extent);
         let vp = Viewport::fit(extent, width, height);
-        let dl = build_scene(db, &self.project, &vp)?;
+        let dl = build_scene_with(db, &self.project, &vp, self.export_scene_options())?;
         self.last_warnings.replace(dl.warnings.clone());
         Ok(dl)
     }
@@ -2469,6 +2572,7 @@ impl Session {
         let points = |px: u32| ((px as f64 / scale).round() as u32).max(1);
         let viewport = Viewport::fit(extent, points(target.width), points(target.height));
         let empty = DisplayList::default();
+        self.scene.set_assets(&self.assets);
         let frame = match (&self.db, kind) {
             (Some(db), Some(kind)) => self.scene.frame(db, &self.project, viewport, kind)?,
             (Some(db), None) => self.scene.settled_scene(db, &self.project, viewport)?,
@@ -2946,6 +3050,166 @@ mod tests {
             s.render_png_gpu(0, 100),
             Err(SessionError::Render(RenderError::Surface(0, 100)))
         ));
+    }
+
+    /// Three places in Web Mercator's range.
+    const PLACES: &str = r#"{"type":"FeatureCollection","features":[
+      {"type":"Feature","properties":{"name":"A"},"geometry":{"type":"Point","coordinates":[-20,10]}},
+      {"type":"Feature","properties":{"name":"B"},"geometry":{"type":"Point","coordinates":[0,0]}},
+      {"type":"Feature","properties":{"name":"C"},"geometry":{"type":"Point","coordinates":[20,-10]}}
+    ]}"#;
+
+    /// The pin of the issue (#207): a dark body and a white dot.
+    const PIN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 16"><path d="M5 0a5 5 0 0 1 5 5c0 4-5 11-5 11S0 9 0 5a5 5 0 0 1 5-5z" fill="#333"/><circle cx="5" cy="5" r="2" fill="#fff"/></svg>"##;
+
+    /// A session with `PLACES` imported, and `pin.svg` written next to it.
+    fn places_session(dir: &Path) -> (Session, String, PathBuf) {
+        let data = dir.join("places.geojson");
+        std::fs::write(&data, PLACES).unwrap();
+        let pin = dir.join("pin.svg");
+        std::fs::write(&pin, PIN).unwrap();
+        let mut s = Session::new("places");
+        let id = s.import_vector(&data, None).unwrap().id;
+        (s, id, pin)
+    }
+
+    /// Assets are imported under unique names, kept in memory until the
+    /// first save, written by it, read back by `open_package`, and written
+    /// at once into a session's package.
+    #[test]
+    fn assets_are_named_uniquely_and_saved_with_the_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let pin = dir.path().join("pin.svg");
+        std::fs::write(&pin, PIN).unwrap();
+        let mut s = Session::new("assets");
+        assert_eq!(s.import_asset(&pin).unwrap(), "pin.svg");
+        assert_eq!(s.import_asset(&pin).unwrap(), "pin-2.svg");
+        assert!(s.import_asset(&dir.path().join("missing.svg")).is_err());
+        assert_eq!(
+            s.list_assets(),
+            [
+                AssetInfo {
+                    name: "pin-2.svg".into(),
+                    bytes: PIN.len() as u64,
+                    kind: "svg".into(),
+                },
+                AssetInfo {
+                    name: "pin.svg".into(),
+                    bytes: PIN.len() as u64,
+                    kind: "svg".into(),
+                },
+            ]
+        );
+
+        let package = dir.path().join("Map.bcarto");
+        s.save_package(&package).unwrap();
+        let assets = package.join(package::ASSETS_DIR);
+        assert_eq!(
+            std::fs::read(assets.join("pin-2.svg")).unwrap(),
+            PIN.as_bytes()
+        );
+
+        let mut reopened = Session::open_package(&package).unwrap();
+        assert_eq!(reopened.list_assets(), s.list_assets());
+        assert_eq!(reopened.asset_data("pin.svg").unwrap(), PIN.as_bytes());
+        // With a package, an import is written at once.
+        assert_eq!(reopened.import_asset(&pin).unwrap(), "pin-3.svg");
+        assert!(assets.join("pin-3.svg").is_file());
+        // Save As writes every asset into the new package.
+        let copy = dir.path().join("Copy.bcarto");
+        reopened.save_package(&copy).unwrap();
+        assert_eq!(Session::open_package(&copy).unwrap().list_assets().len(), 3);
+        assert!(reopened.asset_data("nope.svg").is_err());
+    }
+
+    /// The acceptance case of #207: an imported pin drawn at every place,
+    /// recoloured, as paths carrying the feature (named `<layer>.<fid>` in
+    /// the Illustrator profile), and one warning for a missing asset
+    /// however many rules use it.
+    #[test]
+    fn svg_markers_draw_the_package_asset() {
+        if !spatial_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, id, pin) = places_session(dir.path());
+        assert_eq!(s.import_asset(&pin).unwrap(), "pin.svg");
+        let style = r##"{"rules":[{"name":"p","symbol":{"layers":[
+            {"type":"svg_marker","asset":"pin.svg","size":14,"fill":"#e53935"}]}}]}"##;
+        s.set_style_json(&id, style).unwrap();
+
+        let options = SvgOptions {
+            illustrator: true,
+            ..SvgOptions::default()
+        };
+        let doc = s.render_svg(400, 200, None, &options).unwrap();
+        assert!(
+            s.last_render_warnings().is_empty(),
+            "{:?}",
+            s.last_render_warnings()
+        );
+        // Three pins of two paths each, all recoloured, each named after
+        // its feature.
+        assert_eq!(doc.svg.matches("id=\"places.").count(), 6, "{}", doc.svg);
+        assert_eq!(
+            doc.svg.matches("fill=\"#e53935\"").count(),
+            6,
+            "{}",
+            doc.svg
+        );
+
+        let (width, px) = decode_png(&s.render_png(400, 200).unwrap());
+        let vp = Viewport::fit(s.view_extent(), 400, 200);
+        let [x, y] = vp.to_px(0.0, 0.0);
+        // The pin's body, 2 pt above its centre.
+        assert_eq!(
+            pixel(&px, width as u32, x as u32, y as u32 - 2),
+            rgb("#e53935")
+        );
+
+        let missing = r##"{"rules":[
+            {"name":"a","symbol":{"layers":[{"type":"svg_marker","asset":"nope.svg","size":14}]}},
+            {"name":"b","symbol":{"layers":[{"type":"svg_marker","asset":"nope.svg","size":9}]}}]}"##;
+        s.set_style_json(&id, missing).unwrap();
+        let doc = s.render_svg(400, 200, None, &options).unwrap();
+        assert_eq!(
+            s.last_render_warnings(),
+            ["layer “places”: asset “nope.svg” is not in the package"]
+        );
+        assert!(!doc.svg.contains("id=\"places."), "nothing drawn");
+    }
+
+    /// The canvas draws SVG markers from the session's assets too, and
+    /// picks up an asset imported after its first scene.
+    #[cfg(feature = "offscreen")]
+    #[test]
+    fn the_canvas_draws_svg_markers() {
+        if Offscreen::for_test("the_canvas_draws_svg_markers").is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, id, pin) = places_session(dir.path());
+        let style = r##"{"rules":[{"name":"p","symbol":{"layers":[
+            {"type":"svg_marker","asset":"pin.svg","size":14,"fill":"#e53935"}]}}]}"##;
+        s.set_style_json(&id, style).unwrap();
+        s.render_png_gpu(400, 200).unwrap();
+        assert_eq!(
+            s.last_render_warnings(),
+            ["layer “places”: asset “pin.svg” is not in the package"]
+        );
+        s.import_asset(&pin).unwrap();
+        let (width, px) = decode_png(&s.render_png_gpu(400, 200).unwrap());
+        assert!(
+            s.last_render_warnings().is_empty(),
+            "{:?}",
+            s.last_render_warnings()
+        );
+        let vp = Viewport::fit(s.view_extent(), 400, 200);
+        let [x, y] = vp.to_px(0.0, 0.0);
+        assert_eq!(
+            pixel(&px, width as u32, x as u32, y as u32 - 2),
+            rgb("#e53935")
+        );
     }
 
     #[test]
