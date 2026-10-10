@@ -141,7 +141,10 @@ impl Database {
     }
 
     /// Run `f` on the connection and [recover](Self::recover) if it fails.
-    fn run<T>(&self, f: impl FnOnce(&Connection) -> duckdb::Result<T>) -> Result<T, DataError> {
+    pub(crate) fn run<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> duckdb::Result<T>,
+    ) -> Result<T, DataError> {
         let result = f(&self.conn);
         if result.is_err() {
             self.recover();
@@ -544,7 +547,7 @@ impl Database {
 
     /// This connection's own connection to the parse-only database (the
     /// `parser` field), made on first use.
-    fn parser(&self) -> Result<&Connection, DataError> {
+    pub(crate) fn parser(&self) -> Result<&Connection, DataError> {
         if let Some(parser) = self.parser.get() {
             return Ok(parser);
         }
@@ -689,7 +692,7 @@ fn parser_connection() -> Result<Connection, DataError> {
 /// JSON as a tree (`json_tree`) answers the same at about seven times the
 /// cost of the whole check. A `$name` beside the compiled query's `?`s does
 /// not parse at all, and is [`NO_PARAMETERS`] too.
-fn one_select(parser: &Connection, sql: &str, params: usize) -> Result<(), DataError> {
+pub(crate) fn one_select(parser: &Connection, sql: &str, params: usize) -> Result<(), DataError> {
     // `statements` lists what was parsed, and is missing when the parse
     // failed or found a statement other than a `SELECT`. The common case
     // reads nothing else, as each look into the JSON parses it again.
@@ -775,7 +778,7 @@ const NO_STATEMENT: &str = "style SQL must stay one SELECT statement: the query 
 
 /// How [`one_select`] and [`prepare_style`] refuse style SQL that holds a
 /// query parameter of its own (#187).
-const NO_PARAMETERS: &str = "style SQL can't use query parameters (?, $1, $name)";
+pub(crate) const NO_PARAMETERS: &str = "style SQL can't use query parameters (?, $1, $name)";
 
 /// How DuckDB's parser refuses a `$name` beside a `?`, which every compiled
 /// query holds.
@@ -787,7 +790,7 @@ fn refusal(message: impl Into<String>) -> DataError {
 }
 
 /// A DuckDB error with `message`, as DuckDB reports errors.
-fn failure(message: impl Into<String>) -> duckdb::Error {
+pub(crate) fn failure(message: impl Into<String>) -> duckdb::Error {
     duckdb::Error::DuckDBFailure(
         duckdb::ffi::Error::new(duckdb::ffi::DuckDBError),
         Some(message.into()),

@@ -9,6 +9,7 @@ use carto_session::{MetalTarget, Session, SessionError};
 uniffi::setup_scaffolding!();
 
 mod style;
+mod table;
 pub use style::*;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -93,7 +94,7 @@ pub fn blend_modes() -> Vec<String> {
 }
 
 /// Visible extent in map CRS units.
-#[derive(Debug, Clone, Copy, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct ViewExtent {
     pub min_x: f64,
     pub min_y: f64,

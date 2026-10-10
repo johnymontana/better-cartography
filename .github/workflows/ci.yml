@@ -146,6 +146,15 @@ jobs:
           out=$("$carto" sql --db "$pkg/data.duckdb" "SELECT CAST('abc' AS INTEGER)" 2>&1 || true)
           echo "$out"
           echo "$out" | grep -q 'Conversion Error'
+          # #202: the attribute table pages, sorts and filters, and a smuggled statement in
+          # the filter is refused with the table intact.
+          countries=$("$carto" layers "$pkg" | awk '$2 == "ne_110m_admin_0_countries" { print $NF }')
+          out=$("$carto" table "$pkg" "$countries" --filter "CONTINENT = 'Africa'" --sort POP_EST:desc --limit 3)
+          echo "$out"
+          echo "$out" | sed -n 2p | grep -q 'Nigeria'
+          echo "$out" | tail -1 | grep -q '^rows 1–3 of 51$'
+          if "$carto" table "$pkg" "$countries" --filter "true); DROP TABLE ne_110m_admin_0_countries; SELECT (1"; then exit 1; fi
+          "$carto" describe "$pkg" "$countries" | tail -1 | grep -q '^177 rows'
       # The acceptance case of #8 through the CLI: a data-driven fill evaluated by DuckDB.
       # Style SQL that DuckDB rejects still renders, with a warning on stderr, so fail on
       # any warning but labels that found no room.

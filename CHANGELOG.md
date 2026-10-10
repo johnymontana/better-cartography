@@ -349,6 +349,15 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   `all` as well as `minx,miny,maxx,maxy`. The export sheet's Extent picker offers Current view,
   All layers and Custom (four fields in map units, filled from the view the canvas shows) and
   shows the map units per pixel (or point) of the result.
+- Attribute table engine (#202): `Database::query_table` reads a page (1–1000 rows) of a
+  layer's table with typed cells (`CellValue`: null, boolean, integer, real, text, or DuckDB's
+  text for other types) and feature ids, sorted by a column with `NULL`s last and filtered by
+  user SQL that is guarded as style SQL is (one `SELECT`, prepared before it runs, nothing
+  written), with the filtered row count; `check_filter` checks a filter without running it and
+  `features_extent` gives chosen features' extent in the map CRS. `carto-session` and
+  `carto-ffi` add `query_table`, `check_table_filter`, `features_extent` and
+  `zoom_to_features` (one undo step), and `carto table <pkg> <layer> [--limit] [--offset]
+  [--sort COL[:desc]] [--filter SQL] [--json]` prints a page.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

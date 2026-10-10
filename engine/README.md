@@ -197,6 +197,32 @@ $ carto style check map.bcarto <layer> --color "color_ramp('viridis', POP_EST / 
 ok
 ```
 
+## Attribute table
+
+A vector layer's rows are read a page at a time (`Database::query_table`, the session's
+and `Engine.queryTable`): every column but the geometry, each cell typed by its DuckDB
+column (boolean, integer, real, text, or DuckDB's own text for dates, lists and the rest),
+with the row's `rowid` as its feature id and the number of rows the filter keeps. A page
+holds 1 to 1000 rows from an offset; a sort column must be one of the table's, sorts
+`NULL`s last either way and keeps ties in table order, so pages never overlap. The filter is
+user SQL and is guarded as style SQL is: each statement built from it must parse as exactly
+one `SELECT` before anything runs, and is prepared, then run, with no parameters, so a
+smuggled `DROP TABLE` is `Multiple statements provided` and the table is untouched. A
+filter is checked against the table alone (`check_table_filter`), so the render's
+`view_bbox` means nothing there. `features_extent` and `zoom_to_features` (one undo step)
+frame the chosen feature ids in the map CRS. Reads need no unlocked layer.
+
+```sh
+$ carto table map.bcarto <layer> --filter "CONTINENT = 'Africa'" --sort POP_EST:desc --limit 3
+feature_id  featurecla       …  NAME      …
+…           Admin-0 country  …  Nigeria   …
+rows 1–3 of 51
+$ carto table map.bcarto <layer> --limit 3 --json     # one object per row, as `carto sql`
+```
+
+The text form pads each column to its widest cell, cuts text at 40 characters and prints
+`NULL` as `∅`.
+
 ## Style library
 
 `carto_core::library` holds the style library (PLAN §3.2): JSON compiled in from

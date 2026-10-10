@@ -33,6 +33,7 @@ pub use carto_core::style;
 pub use carto_core::{Color, SimpleStyle};
 pub use carto_data::ColumnInfo;
 pub use carto_data::TiffCompression;
+pub use carto_data::{CellValue, MAX_PAGE_ROWS, SortSpec, TablePage, TableQuery, TableRow};
 pub use carto_render::metal::MetalTarget;
 pub use carto_render::svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit};
 pub use carto_render::{FrameKind, SceneObserver};
@@ -1825,19 +1826,90 @@ impl Session {
         };
         match db.check_style_sql(&source, &params, filter, property) {
             Ok(()) => Ok(None),
-            Err(DataError::Db(e)) => {
-                let message = e.to_string();
-                Ok(Some(
-                    message
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .trim_end()
-                        .to_string(),
-                ))
-            }
+            Err(DataError::Db(e)) => Ok(Some(first_line(&e.to_string()))),
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// One page of a vector layer's attribute table: its columns but the
+    /// geometry, typed cells and feature ids, and the rows the filter
+    /// keeps ([`Database::query_table`]). The filter is guarded as style
+    /// SQL is, and nothing is written, so a locked layer may be read.
+    pub fn query_table(&self, id: &str, query: &TableQuery) -> Result<TablePage, SessionError> {
+        let (table, geometry_column, _) = self.layer_table(id)?;
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        Ok(db.query_table(table, geometry_column, query)?)
+    }
+
+    /// Check an attribute-table filter for a vector layer without running
+    /// it: `None` when DuckDB accepts it, else the first line of its
+    /// objection, as [`check_style_sql`](Self::check_style_sql) answers.
+    /// Unlike a style filter it is checked against the table alone
+    /// ([`Database::check_filter`]), so the render's `view_bbox` and
+    /// `scale_denominator` are unknown columns.
+    pub fn check_table_filter(
+        &self,
+        id: &str,
+        filter: &str,
+    ) -> Result<Option<String>, SessionError> {
+        let (table, _, _) = self.layer_table(id)?;
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        match db.check_filter(table, filter) {
+            Ok(()) => Ok(None),
+            Err(DataError::Db(e)) => Ok(Some(first_line(&e.to_string()))),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The extent, in the map CRS, of a vector layer's features with these
+    /// ids (`rowid`s, as [`query_table`](Self::query_table) gives them), or
+    /// `None` when none is found or none shows on the map.
+    pub fn features_extent(
+        &self,
+        id: &str,
+        feature_ids: &[i64],
+    ) -> Result<Option<Bbox>, SessionError> {
+        let (table, geometry_column, crs) = self.layer_table(id)?;
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        Ok(db.features_extent(
+            table,
+            geometry_column,
+            feature_ids,
+            &crs.to_auth_string(),
+            &self.project.crs.to_auth_string(),
+        )?)
+    }
+
+    /// Set the view to the [features' extent](Self::features_extent), padded
+    /// by 5 % as [`zoom_to_all`](Self::zoom_to_all) pads, as one undo step.
+    /// The extent of one point has no size: the view then keeps its size
+    /// and is centred on the point. Returns `false`, leaving the view, when
+    /// no feature is found.
+    pub fn zoom_to_features(
+        &mut self,
+        id: &str,
+        feature_ids: &[i64],
+    ) -> Result<bool, SessionError> {
+        let Some(extent) = self.features_extent(id, feature_ids)? else {
+            return Ok(false);
+        };
+        let extent = if extent.width() <= 0.0 && extent.height() <= 0.0 {
+            let view = self.project.view.extent;
+            let (half_w, half_h) = (view.width() / 2.0, view.height() / 2.0);
+            Bbox::new(
+                extent.min_x - half_w,
+                extent.min_y - half_h,
+                extent.min_x + half_w,
+                extent.min_y + half_h,
+            )
+        } else {
+            extent.padded(0.05)
+        };
+        if !extent.is_valid() {
+            return Ok(false);
+        }
+        self.set_view_extent(extent)?;
+        Ok(true)
     }
 
     /// A vector layer's style as pretty-printed JSON, the editing surface
@@ -2107,6 +2179,17 @@ impl Session {
     pub fn layer_builds(&self) -> u64 {
         self.scene.layer_builds()
     }
+}
+
+/// The first line of a DuckDB error message, without the excerpt of the
+/// query that may follow it.
+fn first_line(message: &str) -> String {
+    message
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_string()
 }
 
 /// The extent a `width`×`height` canvas (in any unit, e.g. points) shows for
@@ -2943,6 +3026,110 @@ mod tests {
             bare.check_style_sql(&id, StyleSqlKind::Color, "'#fff'"),
             Err(SessionError::NoDatabase)
         ));
+    }
+
+    /// The attribute table through the session: pages of a locked layer,
+    /// filters checked against the table, and a zoom to chosen features
+    /// that is one undo step and leaves the view when none is found (#202).
+    #[test]
+    fn attribute_table_reads_checks_and_zooms() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, id) = countries_session(dir.path());
+        assert!(s.set_layer_locked(&id, true).unwrap(), "reads need no lock");
+        let page = s
+            .query_table(
+                &id,
+                &TableQuery {
+                    sort: Some(SortSpec {
+                        column: "POP_EST".into(),
+                        descending: true,
+                    }),
+                    ..TableQuery::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(page.total, 2);
+        assert_eq!(page.columns.len(), 2, "no geometry column");
+        assert_eq!(
+            page.rows[0].cells,
+            [CellValue::Text("B".into()), CellValue::Integer(20)]
+        );
+        let filtered = TableQuery {
+            filter: Some("POP_EST < 15".into()),
+            ..TableQuery::default()
+        };
+        assert_eq!(s.query_table(&id, &filtered).unwrap().total, 1);
+
+        assert_eq!(s.check_table_filter(&id, "NAME = 'A'").unwrap(), None);
+        let refusal = s.check_table_filter(&id, "POP > 1").unwrap().unwrap();
+        assert!(refusal.starts_with("Binder Error"), "{refusal}");
+        assert!(!refusal.contains('\n'), "{refusal}");
+        let refusal = s
+            .check_table_filter(&id, "true); DROP TABLE countries; SELECT (1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(refusal, "Multiple statements provided");
+        assert_eq!(s.describe_layer(&id).unwrap().row_count, 2);
+
+        // Feature 1 is the square at 20–30° E and N, in Web Mercator.
+        let extent = s.features_extent(&id, &[1]).unwrap().unwrap();
+        assert!((extent.min_x - 2_226_389.8).abs() < 1.0, "{extent:?}");
+        assert!((extent.max_y - 3_503_549.8).abs() < 1.0, "{extent:?}");
+        assert_eq!(s.features_extent(&id, &[7]).unwrap(), None);
+
+        s.set_layer_locked(&id, false).unwrap();
+        let before = s.view_extent();
+        let undoable = s.can_undo();
+        assert!(!s.zoom_to_features(&id, &[7]).unwrap());
+        assert_eq!(s.view_extent(), before);
+        assert_eq!(s.can_undo(), undoable, "no undo step");
+        assert!(s.zoom_to_features(&id, &[1]).unwrap());
+        assert_eq!(s.view_extent(), extent.padded(0.05));
+        assert!(s.undo().unwrap().is_some());
+        assert_eq!(s.view_extent(), before, "one undo step");
+
+        // Groups have no table; a project without a database has no data.
+        let group = s.group_layers(std::slice::from_ref(&id), "G").unwrap();
+        assert!(matches!(
+            s.query_table(&group.id, &TableQuery::default()),
+            Err(SessionError::NotVectorLayer(_))
+        ));
+        assert!(matches!(
+            s.zoom_to_features(&group.id, &[0]),
+            Err(SessionError::NotVectorLayer(_))
+        ));
+        let mut bare = Session::new("bare");
+        bare.load_project_json(&s.project_json().unwrap()).unwrap();
+        assert!(matches!(
+            bare.check_table_filter(&id, "true"),
+            Err(SessionError::NoDatabase)
+        ));
+    }
+
+    /// A point's extent has no size: the zoom keeps the view's size and
+    /// centres it on the point.
+    #[test]
+    fn zoom_to_one_point_centres_the_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("points.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[
+              {"type":"Feature","properties":{"n":1},"geometry":{"type":"Point","coordinates":[0,0]}},
+              {"type":"Feature","properties":{"n":2},"geometry":{"type":"Point","coordinates":[10,0]}}
+            ]}"#,
+        )
+        .unwrap();
+        let mut s = Session::new("points");
+        let id = s.import_vector(&path, None).unwrap().id;
+        s.set_view_extent(Bbox::new(-500.0, -300.0, 500.0, 300.0))
+            .unwrap();
+        assert!(s.zoom_to_features(&id, &[0]).unwrap());
+        assert_eq!(s.view_extent(), Bbox::new(-500.0, -300.0, 500.0, 300.0));
+        // Two points on the equator: as wide as they are apart, padded.
+        assert!(s.zoom_to_features(&id, &[0, 1]).unwrap());
+        let v = s.view_extent();
+        assert!(v.width() > 1_113_194.0 && v.height() > 100_000.0, "{v:?}");
     }
 
     /// The acceptance case of #186: what `carto describe` reports for the
