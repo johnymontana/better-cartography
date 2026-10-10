@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoEngine
+import CoreGraphics
 import Observation
 
 /// Observable mirror of the parts of the engine's project the UI shows.
@@ -14,6 +15,16 @@ final class DocumentState {
     /// Map CRS as the engine reports it, e.g. `EPSG:3857`.
     var crs = "EPSG:3857"
     var revision = 0
+    /// The canvas size in points, which the map scale depends on; the canvas
+    /// sets it on layout (`setCanvasSize`).
+    private(set) var canvasSize = CGSize(width: 900, height: 600)
+    /// The scale denominator (the N of 1 : N) of the engine's view at
+    /// `canvasSize`, as the renderer checks scale ranges against it.
+    private(set) var scaleDenominator = Double.nan
+    /// The layers the engine's view leaves out by scale range, by id, each
+    /// with the id of the layer whose range hides it (itself or a group it
+    /// is in). Follows the committed view, not one a gesture is moving.
+    private(set) var hiddenByScale: [String: String] = [:]
     /// The layers selected in the sidebar.
     var selectedLayerIDs: Set<String> = []
 
@@ -31,7 +42,23 @@ final class DocumentState {
         }
         extent = engine.viewExtent()
         crs = engine.crs()
+        refreshScale(from: engine)
         revision += 1
+    }
+
+    /// The canvas was laid out at `size` (points): recheck scale ranges.
+    func setCanvasSize(_ size: CGSize, engine: Engine) {
+        guard size.width >= 1, size.height >= 1, size != canvasSize else { return }
+        canvasSize = size
+        refreshScale(from: engine)
+    }
+
+    private func refreshScale(from engine: Engine) {
+        let width = UInt32(canvasSize.width.rounded())
+        let height = UInt32(canvasSize.height.rounded())
+        scaleDenominator = engine.viewScaleDenominator(width: width, height: height)
+        let hidden = engine.layersHiddenByScale(width: width, height: height)
+        hiddenByScale = Dictionary(hidden.map { ($0.id, $0.hiddenBy) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Whether the engine refuses edits to the layer other than showing,

@@ -179,6 +179,20 @@ jobs:
           svg="$RUNNER_TEMP/demo.svg"
           "$carto" export "$pkg" -o "$RUNNER_TEMP/export.png" --width 1600 --height 1000
           cmp "$RUNNER_TEMP/ramp.png" "$RUNNER_TEMP/export.png"
+          # A 150-dpi GeoTIFF (#23) of an A4 landscape page: GDAL reads back its size, the
+          # pixel size of the world file and the map CRS.
+          tif="$RUNNER_TEMP/demo.tif"
+          "$carto" export "$pkg" -o "$tif" --page 297x210 --dpi 150 --world-file --progress
+          test -s "$RUNNER_TEMP/demo.tfw" && test -s "$RUNNER_TEMP/demo.prj"
+          info=$(gdalinfo "$tif")
+          echo "$info" | head -30
+          px=$(head -1 "$RUNNER_TEMP/demo.tfw")
+          if ! echo "$info" | grep -q "^Size is 1754, 1240" ||
+             ! echo "$info" | grep -q "Pixel Size = (${px:0:8}" ||
+             ! echo "$info" | grep -q 'Equal Earth'; then
+            echo "::error title=CLI smoke export::the GeoTIFF lacks the expected size, pixel size or CRS"
+            exit 1
+          fi
           places=$("$carto" layers "$pkg" | awk '$2 == "ne_110m_populated_places" { print $NF }')
           "$carto" style set "$pkg" "$places" --json - <<'EOF'
           {"rules": [{"name": "places", "symbol": {"layers": [
