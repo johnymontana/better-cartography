@@ -16,11 +16,12 @@ use carto_core::display_list::{BlendMode, DisplayList};
 use carto_core::library;
 use carto_core::package::{self, Manifest, PackageError};
 use carto_core::{Crs, Layer, LayerId, LayerKind, Project, VectorSource, VectorStyle, View};
-use carto_data::{DataError, Database, GeoTiffWriter, sanitize_table_name};
+use carto_data::{DataError, Database, GeoTiffLayout, GeoTiffWriter, sanitize_table_name};
 use carto_render::metal::with_shared_renderer;
 use carto_render::{
-    DEFAULT_TILE, Frame, PngWriter, RenderError, SceneCache, Strip, ViewTransform, Viewport,
-    build_scene, has_alpha, map_scale_denominator, render_tiled, write_svg,
+    DEFAULT_TILE, Frame, JPEG_MAX_SIDE, JpegError, PngWriter, RenderError, SampleDepth, SceneCache,
+    Strip, StripRenderer, ViewTransform, Viewport, build_scene, has_alpha, map_scale_denominator,
+    render_tiled, write_jpeg, write_svg,
 };
 use serde::{Deserialize, Serialize};
 
@@ -352,6 +353,24 @@ pub enum RasterFormat {
     Tiff {
         compression: TiffCompression,
     },
+    /// A baseline JPEG at `quality` 1–100 (85 is a good default), with the
+    /// world file (`.jgw`) and `.prj` always written, since a JPEG carries
+    /// no georeferencing. It has no alpha channel, so a transparent
+    /// background is refused.
+    Jpeg {
+        quality: u8,
+    },
+}
+
+impl RasterFormat {
+    /// The extension of the format's ESRI world file.
+    fn world_file_extension(self) -> &'static str {
+        match self {
+            RasterFormat::Png => "pgw",
+            RasterFormat::Tiff { .. } => "tfw",
+            RasterFormat::Jpeg { .. } => "jgw",
+        }
+    }
 }
 
 /// The size of a raster export. A page is laid out in points (1/72 in), the
@@ -412,15 +431,19 @@ impl ExportSize {
     }
 }
 
-/// How [`Session::prepare_raster_export`] renders a PNG or GeoTIFF.
+/// How [`Session::prepare_raster_export`] renders a PNG, GeoTIFF or JPEG.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RasterExportOptions {
     pub format: RasterFormat,
     pub size: ExportSize,
+    /// Bits per sample, 8 or 16. 16 bits are for a GeoTIFF only: the map
+    /// is drawn into a 16-bit surface and written as `UInt16` bands.
+    pub bits: u8,
     /// The paper colour; `None` is transparent (an alpha channel).
     pub background: Option<Color>,
     /// Also write an ESRI world file (`<stem>.pgw` next to a PNG, `.tfw`
-    /// next to a TIFF) and the CRS as `<stem>.prj`.
+    /// next to a TIFF) and the CRS as `<stem>.prj`. A JPEG always has
+    /// them (`.jgw`).
     pub world_file: bool,
     /// The map extent to export, grown to the image's aspect ratio; `None`
     /// is the view. The project's view is not changed.
@@ -436,10 +459,45 @@ impl Default for RasterExportOptions {
                 height: 1000,
                 dpi: 72.0,
             },
+            bits: 8,
             background: Some(Color::WHITE),
             world_file: false,
             extent: None,
         }
+    }
+}
+
+impl RasterExportOptions {
+    /// Why these options make no image, or `None` when they can; `size` is
+    /// the image in pixels.
+    fn problem(&self, (width, height): (u32, u32)) -> Option<String> {
+        match (self.bits, self.format) {
+            (8, _) | (16, RasterFormat::Tiff { .. }) => {}
+            (16, _) => return Some("16 bits a sample are for a TIFF export only".into()),
+            (bits, _) => {
+                return Some(format!("an export has 8 or 16 bits a sample, not {bits}"));
+            }
+        }
+        let RasterFormat::Jpeg { quality } = self.format else {
+            return None;
+        };
+        if !(1..=100).contains(&quality) {
+            return Some(format!("the JPEG quality must be 1 to 100, got {quality}"));
+        }
+        if has_alpha(self.background) {
+            return Some(
+                "a JPEG has no alpha channel, so it cannot have a transparent background; \
+                 export on an opaque background, or as PNG or TIFF"
+                    .into(),
+            );
+        }
+        if width > JPEG_MAX_SIDE || height > JPEG_MAX_SIDE {
+            return Some(format!(
+                "a JPEG is at most {JPEG_MAX_SIDE} pixels a side, not {width} × {height}; \
+                 export as PNG or TIFF"
+            ));
+        }
+        None
     }
 }
 
@@ -505,7 +563,18 @@ impl RasterExportJob {
     /// The number of strips [`run`](Self::run) writes, which its progress
     /// counts.
     pub fn strips(&self) -> u32 {
-        self.height.div_ceil(self.tile.min(self.height))
+        let tile = self.tile_side();
+        self.height.div_ceil(tile.min(self.height))
+    }
+
+    /// The side of the tiles: half at 16 bits, so that a strip, of twice
+    /// the bytes a pixel, holds as many bytes as at 8 (and GDAL's cache
+    /// the same strip's worth of blocks).
+    fn tile_side(&self) -> u32 {
+        match self.options.bits {
+            16 => (self.tile / 2).max(1),
+            _ => self.tile,
+        }
     }
 
     /// Render and write the image to `path`, strip by strip, replacing a
@@ -554,7 +623,7 @@ impl RasterExportJob {
         };
         let alpha = has_alpha(self.options.background);
         // The writers report their own errors through `failure`, so that
-        // `render_tiled` sees only a stop.
+        // the renderer sees only a stop.
         let mut failure = None;
         let finished = match self.options.format {
             RasterFormat::Png => {
@@ -576,30 +645,45 @@ impl RasterExportJob {
             }
             RasterFormat::Tiff { compression } => {
                 let wkt = self.crs_wkt.as_deref().unwrap_or_default();
-                let mut tiff = GeoTiffWriter::create(
-                    path,
-                    self.width,
-                    self.height,
+                let layout = GeoTiffLayout {
+                    width: self.width,
+                    height: self.height,
                     alpha,
+                    bits: self.options.bits,
                     compression,
-                    self.geo_transform(),
-                    wkt,
-                )?;
-                let finished = self.render(&mut |strip| match tiff.write_strip(
-                    strip.y,
-                    strip.height,
-                    &strip.rgba,
-                ) {
-                    Ok(()) => step(),
-                    Err(e) => {
+                };
+                let mut tiff = GeoTiffWriter::create(path, layout, self.geo_transform(), wkt)?;
+                let mut strips = self.strip_renderer()?;
+                let mut finished = true;
+                while let Some(strip) = strips.next_strip()? {
+                    if let Err(e) = tiff.write_strip(strip.y, strip.height, &strip.rgba) {
                         failure = Some(e.into());
-                        false
                     }
-                })?;
-                if finished && failure.is_none() {
+                    if failure.is_some() || !step() {
+                        finished = false;
+                        break;
+                    }
+                }
+                if finished {
                     tiff.finish()?;
                 }
                 finished
+            }
+            RasterFormat::Jpeg { quality } => {
+                let file = std::fs::File::create(path).map_err(write_error)?;
+                let out = std::io::BufWriter::new(file);
+                let mut strips = self.strip_renderer()?;
+                match write_jpeg(
+                    &mut strips,
+                    out,
+                    quality,
+                    self.options.size.dpi(),
+                    &mut |_| step(),
+                ) {
+                    Ok(finished) => finished,
+                    Err(JpegError::Render(e)) => return Err(e.into()),
+                    Err(JpegError::Write(e)) => return Err(write_error(e)),
+                }
             }
         };
         match failure {
@@ -607,6 +691,22 @@ impl RasterExportJob {
             None if !finished => Err(SessionError::Cancelled),
             None => Ok(()),
         }
+    }
+
+    /// The renderer of the strips, at the export's bits.
+    fn strip_renderer(&self) -> Result<StripRenderer<'_>, SessionError> {
+        let depth = match self.options.bits {
+            16 => SampleDepth::Sixteen,
+            _ => SampleDepth::Eight,
+        };
+        Ok(StripRenderer::new(
+            &self.dl,
+            self.pixels_per_point,
+            (self.width, self.height),
+            self.options.background,
+            self.tile_side(),
+            depth,
+        )?)
     }
 
     /// Draw the strips into `sink`; `Ok(false)` when it stopped them.
@@ -641,13 +741,9 @@ impl RasterExportJob {
         Ok(png.finish().map_err(|_| RenderError::Encode)?)
     }
 
-    /// `<stem>.pgw`/`.tfw` and `<stem>.prj` next to `path`.
+    /// `<stem>.pgw`/`.tfw`/`.jgw` and `<stem>.prj` next to `path`.
     fn write_world_file(&self, path: &Path) -> Result<Vec<PathBuf>, SessionError> {
-        let extension = match self.options.format {
-            RasterFormat::Png => "pgw",
-            RasterFormat::Tiff { .. } => "tfw",
-        };
-        let world = path.with_extension(extension);
+        let world = path.with_extension(self.options.format.world_file_extension());
         let prj = path.with_extension("prj");
         let write = |file: &Path, text: String| {
             std::fs::write(file, text).map_err(|error| SessionError::Write {
@@ -1472,6 +1568,12 @@ impl Session {
     ) -> Result<RasterExportJob, SessionError> {
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         let (width, height) = options.size.pixels()?;
+        if let Some(problem) = options.problem((width, height)) {
+            return Err(SessionError::Other(problem));
+        }
+        let mut options = *options;
+        // A JPEG has no tags to hold its georeferencing.
+        options.world_file |= matches!(options.format, RasterFormat::Jpeg { .. });
         let pixels_per_point = options.size.dpi() / 72.0;
         let extent = options
             .extent
@@ -1495,7 +1597,7 @@ impl Session {
         };
         Ok(RasterExportJob {
             dl,
-            options: *options,
+            options,
             width,
             height,
             pixels_per_point,
@@ -5594,6 +5696,7 @@ mod tests {
             RasterFormat::Tiff {
                 compression: TiffCompression::Lzw,
             },
+            RasterFormat::Jpeg { quality: 85 },
         ] {
             let options = RasterExportOptions {
                 format,
@@ -5619,6 +5722,8 @@ mod tests {
             assert!(matches!(err, SessionError::Cancelled), "{err}");
             assert!(!path.exists(), "{format:?}: the partial file is deleted");
             assert!(!path.with_extension("prj").exists());
+            let world = path.with_extension(format.world_file_extension());
+            std::fs::remove_file(world).unwrap();
         }
     }
 
@@ -5683,6 +5788,186 @@ mod tests {
         assert_eq!(written.files[1], png.with_extension("pgw"));
     }
 
+    /// Bands 1–3 of a raster, read as `T`, interleaved as RGB.
+    fn read_rgb<T: gdal::raster::GdalType + Copy>(path: &Path) -> (usize, usize, Vec<T>) {
+        let ds = gdal::Dataset::open(path).unwrap();
+        let (w, h) = ds.raster_size();
+        let bands: Vec<Vec<T>> = (1..=3)
+            .map(|b| {
+                let band = ds.rasterband(b).unwrap();
+                band.read_as::<T>((0, 0), (w, h), (w, h), None)
+                    .unwrap()
+                    .into_shape_and_vec()
+                    .1
+            })
+            .collect();
+        let rgb = (0..w * h)
+            .flat_map(|i| [bands[0][i], bands[1][i], bands[2][i]])
+            .collect();
+        (w, h, rgb)
+    }
+
+    /// RGB as opaque RGBA.
+    fn opaque(rgb: &[u8]) -> Vec<u8> {
+        rgb.chunks_exact(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect()
+    }
+
+    /// A JPEG export (#164) writes the image, `.jgw` and `.prj` without
+    /// being asked: the world file is the TIFF's for the same job, and the
+    /// image the PNG export within the golden threshold.
+    #[test]
+    fn jpeg_export_writes_its_world_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let path = dir.path().join("map.jpg");
+        let options = RasterExportOptions {
+            format: RasterFormat::Jpeg { quality: 85 },
+            ..pixels(160, 100, 150.0)
+        };
+        let job = s.prepare_raster_export(&options).unwrap();
+        let written = job.run(&path, &mut no_progress()).unwrap();
+        let jgw = path.with_extension("jgw");
+        let prj = path.with_extension("prj");
+        assert_eq!(written.files, [path.clone(), jgw.clone(), prj.clone()]);
+        let info = carto_data::raster_info(&path).unwrap();
+        assert_eq!(info.driver, "JPEG");
+        assert_eq!((info.width, info.height, info.bands), (160, 100, 3));
+        assert_eq!(info.band_type.as_deref(), Some("Byte"));
+        assert_eq!(
+            std::fs::read_to_string(&jgw).unwrap(),
+            world_file_text(&job.geo_transform())
+        );
+        assert!(
+            std::fs::read_to_string(&prj)
+                .unwrap()
+                .starts_with("PROJCS[")
+        );
+
+        let (w, h, rgb) = read_rgb::<u8>(&path);
+        assert_eq!((w, h), (160, 100));
+        let png = s
+            .prepare_raster_export(&pixels(160, 100, 150.0))
+            .unwrap()
+            .png_bytes()
+            .unwrap();
+        let (_, reference) = decode_png(&png);
+        let score = carto_testkit::golden::dssim(&reference, &opaque(&rgb), 160, 100);
+        assert!(score < carto_testkit::golden::THRESHOLD, "dssim {score}");
+    }
+
+    /// A 16-bit GeoTIFF (#164) has `UInt16` bands, georeferenced like an
+    /// 8-bit one, whose levels rounded to 8 bits are the 8-bit export's
+    /// within the golden threshold.
+    #[test]
+    fn sixteen_bit_tiff_export_has_uint16_bands() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let tiff = |bits: u8, name: &str| {
+            let path = dir.path().join(name);
+            let options = RasterExportOptions {
+                format: RasterFormat::Tiff {
+                    compression: TiffCompression::Deflate,
+                },
+                bits,
+                ..pixels(160, 100, 72.0)
+            };
+            s.export_raster(&path, &options, &mut no_progress())
+                .unwrap();
+            path
+        };
+        let (path16, path8) = (tiff(16, "map16.tif"), tiff(8, "map8.tif"));
+        let (info16, info8) = (
+            carto_data::raster_info(&path16).unwrap(),
+            carto_data::raster_info(&path8).unwrap(),
+        );
+        assert_eq!(info16.band_type.as_deref(), Some("UInt16"));
+        assert_eq!(info8.band_type.as_deref(), Some("Byte"));
+        assert_eq!(info16.geo_transform, info8.geo_transform);
+        assert_eq!(info16.crs_wkt, info8.crs_wkt);
+        let (_, _, wide) = read_rgb::<u16>(&path16);
+        let (_, _, narrow) = read_rgb::<u8>(&path8);
+        assert_eq!(wide[(50 * 160 + 80) * 3], 0xcfcf, "the fill, at 16 bits");
+        let rounded: Vec<u8> = wide
+            .iter()
+            .map(|&v| ((u32::from(v) + 128) / 257) as u8)
+            .collect();
+        let score = carto_testkit::golden::dssim(&opaque(&narrow), &opaque(&rounded), 160, 100);
+        assert!(score < carto_testkit::golden::THRESHOLD, "dssim {score}");
+    }
+
+    /// What no export can write is refused before the scene is built, with
+    /// a message that says why.
+    #[test]
+    fn impossible_raster_exports_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let jpeg = |quality| RasterExportOptions {
+            format: RasterFormat::Jpeg { quality },
+            ..pixels(160, 100, 72.0)
+        };
+        let tiff = RasterFormat::Tiff {
+            compression: TiffCompression::Lzw,
+        };
+        for (options, message) in [
+            (
+                RasterExportOptions {
+                    background: None,
+                    ..jpeg(85)
+                },
+                "no alpha channel",
+            ),
+            (
+                RasterExportOptions {
+                    background: Some(Color::rgba(255, 255, 255, 128)),
+                    ..jpeg(85)
+                },
+                "no alpha channel",
+            ),
+            (jpeg(0), "quality must be 1 to 100"),
+            (jpeg(101), "quality must be 1 to 100"),
+            (
+                RasterExportOptions {
+                    size: ExportSize::Pixels {
+                        width: 70_000,
+                        height: 10,
+                        dpi: 72.0,
+                    },
+                    ..jpeg(85)
+                },
+                "at most 65535 pixels",
+            ),
+            (
+                RasterExportOptions {
+                    bits: 16,
+                    ..pixels(160, 100, 72.0)
+                },
+                "TIFF export only",
+            ),
+            (
+                RasterExportOptions {
+                    bits: 16,
+                    ..jpeg(85)
+                },
+                "TIFF export only",
+            ),
+            (
+                RasterExportOptions {
+                    format: tiff,
+                    bits: 12,
+                    ..pixels(160, 100, 72.0)
+                },
+                "8 or 16 bits",
+            ),
+        ] {
+            let err = s.prepare_raster_export(&options).unwrap_err().to_string();
+            assert!(err.contains(message), "{options:?}: {err}");
+        }
+        assert!(s.prepare_raster_export(&jpeg(1)).is_ok());
+        assert!(s.prepare_raster_export(&jpeg(100)).is_ok());
+    }
+
     /// An export of another extent changes neither the view nor the
     /// history, and preparing records the scene's warnings.
     #[test]
@@ -5718,51 +6003,103 @@ mod tests {
         usage.ru_maxrss as u64
     }
 
+    /// Export `options` at 30 000 × 20 000 px to `name`, print the time,
+    /// the file size and the process's peak RSS, and return the first four
+    /// bytes of the file (a TIFF's says whether it is BigTIFF).
+    fn huge_export(name: &str, options: RasterExportOptions) -> [u8; 4] {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        let before = peak_rss();
+        let options = RasterExportOptions {
+            size: pixels(30_000, 20_000, 72.0).size,
+            ..options
+        };
+        let path = dir.path().join(name);
+        let start = std::time::Instant::now();
+        let written = s
+            .export_raster(&path, &options, &mut no_progress())
+            .unwrap();
+        assert_eq!((written.width, written.height), (30_000, 20_000));
+        let mb = |b: u64| b as f64 / 1e6;
+        println!(
+            "{name}: {:.1} s, {:.0} MB file, peak RSS {:.0} MB (before {:.0} MB)",
+            start.elapsed().as_secs_f64(),
+            mb(std::fs::metadata(&path).unwrap().len()),
+            mb(peak_rss()),
+            mb(before),
+        );
+        let mut magic = [0; 4];
+        std::io::Read::read_exact(&mut std::fs::File::open(&path).unwrap(), &mut magic).unwrap();
+        magic
+    }
+
+    /// A little-endian BigTIFF header (a classic TIFF's is `II*\0`).
+    const BIG_TIFF: [u8; 4] = *b"II+\0";
+
     /// 30 000 × 20 000 pixels, which no single Skia surface takes (and which
     /// would be 2.4 GB in one), as a transparent PNG and an LZW GeoTIFF:
     /// memory stays at about one strip (30 000 × 2048 × 4 = 245 MB) plus a
     /// tile, and the TIFF's blocks for one strip in GDAL's cache. Measured
     /// on an M3 Max: peak RSS 351 MB for the PNG, 969 MB with the TIFF, the
     /// same (352, 929) at 30 000 × 40 000, so it does not grow with the
-    /// height. Ignored: it renders 600 M pixels twice; run it with
-    /// `cargo test -p carto-session -- --ignored huge_export_is_bounded
-    /// --nocapture`.
+    /// height; with `PREDICTOR=2` (#164), 353 and 930–1010 MB. The TIFF, 2.4 GB
+    /// uncompressed, is a BigTIFF: `BIGTIFF=IF_SAFER` takes one for a
+    /// compressed image past 2 GB uncompressed, which could pass 4 GB.
+    /// Ignored: it renders 600 M pixels twice; run it with `cargo test -p
+    /// carto-session -- --ignored huge_export_is_bounded --nocapture`.
     #[test]
     #[ignore]
     fn huge_export_is_bounded() {
-        let dir = tempfile::tempdir().unwrap();
-        let (s, _) = square_session(dir.path());
-        let before = peak_rss();
-        for (name, format) in [
-            ("huge.png", RasterFormat::Png),
-            (
-                "huge.tif",
-                RasterFormat::Tiff {
-                    compression: TiffCompression::Lzw,
-                },
-            ),
-        ] {
-            let options = RasterExportOptions {
-                format,
-                background: None,
-                ..pixels(30_000, 20_000, 72.0)
-            };
-            let path = dir.path().join(name);
-            let start = std::time::Instant::now();
-            let written = s
-                .export_raster(&path, &options, &mut no_progress())
-                .unwrap();
-            assert_eq!((written.width, written.height), (30_000, 20_000));
-            let mb = |b: u64| b as f64 / 1e6;
-            println!(
-                "{name}: {:.1} s, {:.0} MB file, peak RSS {:.0} MB (before {:.0} MB)",
-                start.elapsed().as_secs_f64(),
-                mb(std::fs::metadata(&path).unwrap().len()),
-                mb(peak_rss()),
-                mb(before),
-            );
-            std::fs::remove_file(&path).unwrap();
-        }
+        let png = RasterExportOptions {
+            background: None,
+            ..RasterExportOptions::default()
+        };
+        huge_export("huge.png", png);
+        let tiff = RasterExportOptions {
+            format: RasterFormat::Tiff {
+                compression: TiffCompression::Lzw,
+            },
+            ..png
+        };
+        assert_eq!(huge_export("huge.tif", tiff), BIG_TIFF);
         assert!(peak_rss() < 1_500_000_000, "{} bytes", peak_rss());
+    }
+
+    /// As [`huge_export_is_bounded`], a transparent 16-bit DEFLATE GeoTIFF
+    /// (#164): strips of 1024 rows, 30 000 × 1024 × 8 = 245 MB as at 8
+    /// bits, and the image, 4.8 GB uncompressed, is a BigTIFF. Measured on
+    /// an M3 Max: peak RSS 1000 MB in 18 s (1805 MB with strips of 2048
+    /// rows). Run it alone (its own process, for its own peak RSS): `cargo
+    /// test -p carto-session -- --ignored --exact
+    /// tests::huge_16_bit_tiff_is_bounded --nocapture`.
+    #[test]
+    #[ignore]
+    fn huge_16_bit_tiff_is_bounded() {
+        let tiff = RasterExportOptions {
+            format: RasterFormat::Tiff {
+                compression: TiffCompression::Deflate,
+            },
+            bits: 16,
+            background: None,
+            ..RasterExportOptions::default()
+        };
+        assert_eq!(huge_export("huge16.tif", tiff), BIG_TIFF);
+        assert!(peak_rss() < 1_500_000_000, "{} bytes", peak_rss());
+    }
+
+    /// As [`huge_export_is_bounded`], a quality-85 JPEG (#164): one strip
+    /// (245 MB) plus a tile and the encoder's one row of MCUs (30 000 × 16
+    /// × 3 bytes). Measured on an M3 Max: peak RSS 356 MB in 13 s. Run it
+    /// alone: `cargo test -p carto-session -- --ignored --exact
+    /// tests::huge_jpeg_is_bounded --nocapture`.
+    #[test]
+    #[ignore]
+    fn huge_jpeg_is_bounded() {
+        let jpeg = RasterExportOptions {
+            format: RasterFormat::Jpeg { quality: 85 },
+            ..RasterExportOptions::default()
+        };
+        assert_eq!(huge_export("huge.jpg", jpeg)[..2], [0xff, 0xd8]);
+        assert!(peak_rss() < 1_000_000_000, "{} bytes", peak_rss());
     }
 }

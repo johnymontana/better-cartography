@@ -129,19 +129,57 @@ private struct ExportOptionsForm: View {
             let size = options.pixelSize
             Text("\(size.width) × \(size.height) px").monospacedDigit().foregroundStyle(.secondary)
         }
-        Picker("Background", selection: $runner.options.background) {
-            ForEach(ExportBackground.allCases, id: \.self) { Text($0.title).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        Toggle("Write a world file and .prj", isOn: $runner.options.worldFile)
+        if options.format == .jpeg {
+            LabeledContent("Background") {
+                Text("White").foregroundStyle(.secondary)
+                    .help("A JPEG has no transparency")
+            }
+            Toggle("Write a world file and .prj", isOn: .constant(true))
+                .disabled(true)
+                .help("A JPEG holds no georeferencing, so .jgw and .prj are always written next to it")
+            jpegQualityControl
+        } else {
+            Picker("Background", selection: $runner.options.background) {
+                ForEach(ExportBackground.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Toggle("Write a world file and .prj", isOn: $runner.options.worldFile)
+                .help(options.format == .tiff
+                      ? "A GeoTIFF is georeferenced anyway; the .tfw is for software that ignores its tags"
+                      : "Write .\(options.format.worldFileExtension) and .prj next to the image")
+            Picker("Compression", selection: $runner.options.compression) {
+                ForEach(ExportCompression.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .disabled(options.format != .tiff)
+            .help(options.format == .tiff ? "GeoTIFF compression" : "PNG is always compressed")
+            Picker("Bits", selection: $runner.options.bits) {
+                ForEach(ExportOptions.tiffBits, id: \.self) { Text("\($0)-bit").tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(options.format != .tiff)
             .help(options.format == .tiff
-                  ? "A GeoTIFF is georeferenced anyway; the world file is for software that reads only those"
-                  : "Write \(options.format == .png ? ".pgw" : ".tfw") and .prj next to the image")
-        Picker("Compression", selection: $runner.options.compression) {
-            ForEach(ExportCompression.allCases, id: \.self) { Text($0.title).tag($0) }
+                  ? "Bits per sample: 16 draws the map with 16-bit precision, for further processing"
+                  : "16 bits a sample are for GeoTIFF only")
         }
-        .disabled(options.format != .tiff)
-        .help(options.format == .tiff ? "GeoTIFF compression" : "PNG is always compressed")
+    }
+
+    /// The JPEG quality, 1 to 100, as a slider and its value.
+    private var jpegQualityControl: some View {
+        LabeledContent("Quality") {
+            HStack(spacing: 6) {
+                Slider(
+                    value: Binding(
+                        get: { Double(options.jpegQuality) },
+                        set: { runner.options.jpegQuality = Int($0.rounded()) }),
+                    in: Double(ExportOptions.qualityRange.lowerBound)...Double(ExportOptions.qualityRange.upperBound),
+                    step: 1
+                ) { Text("Quality") }
+                    .labelsHidden()
+                    .frame(width: 180)
+                Text("\(options.jpegQuality)").monospacedDigit().frame(width: 30, alignment: .trailing)
+            }
+            .help("JPEG quality: higher is sharper and larger; below 90 colour is stored at half resolution")
+        }
     }
 
     /// The presets, plus a custom resolution typed in the field.

@@ -331,6 +331,16 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   The sidebar's inspectors scroll under the layer list. `new_symbol_layer` in `carto-core`'s
   library, `carto-session` and `Engine.newSymbolLayer` gives a symbol layer of a kind with the
   defaults, a label reading the layer's `name` column.
+- Raster export follow-ups (#164): 16-bit GeoTIFF (`RasterExportOptions.bits`, `carto export
+  --bits 16`), drawn into a 16-bit Skia surface (`carto_render::StripRenderer`,
+  `SampleDepth::Sixteen`) and written as `UInt16` bands; JPEG (`RasterFormat::Jpeg { quality }`,
+  `carto export -o map.jpg --quality 85`) encoded strip by strip with the `jpeg-encoder` crate
+  (`carto_render::write_jpeg`), always with `.jgw` and `.prj`, refusing a transparent
+  background; `PREDICTOR=2` for LZW and DEFLATE TIFFs; `--tfw` as another name for
+  `--world-file`; `RasterInfo.band_type` (`carto info` prints `type=`). A 30 000 × 20 000 px
+  export peaks at 356 MB as JPEG and 1000 MB as 16-bit DEFLATE TIFF. The export sheet gains
+  JPEG in the format picker, a Quality slider and the GeoTIFF Bits choice; carto-ffi adds
+  `RasterFormat.jpeg` and `RasterExportOptions.bits`.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the
@@ -345,6 +355,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   (`Engine.prepare_svg_export`, `SvgExportJob.run`); `Engine.export_svg`, `render_svg` and
   `render_png` release the lock the same way. The export sheet's SVG export shows progress and
   can be cancelled; a cancelled or failed SVG export deletes the files it wrote.
+- GeoTIFF exports with an alpha band ask GDAL for `ALPHA=NON-PREMULTIPLIED`; the
+  `ALPHA=UNASSOCIATED` they passed is not a value GDAL knows, and it warned on every export
+  (#164).
 - A reopened package's geometry columns keep their CRS (`carto describe` shows
   `GEOMETRY('EPSG:4326')`, not `GEOMETRY`): database files are now written in DuckDB's `v1.5.0`
   storage format, the first that stores it; the default `v1.0.0` dropped it on reopen. Packages

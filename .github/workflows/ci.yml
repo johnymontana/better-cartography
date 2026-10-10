@@ -199,6 +199,18 @@ jobs:
             echo "::error title=CLI smoke export::the GeoTIFF lacks the expected size, pixel size or CRS"
             exit 1
           fi
+          # #164: a 16-bit DEFLATE GeoTIFF has UInt16 bands in the map CRS, and a JPEG comes
+          # with its .jgw world file.
+          tif16="$RUNNER_TEMP/demo16.tif"
+          "$carto" export "$pkg" -o "$tif16" --bits 16 --compress deflate
+          info=$(gdalinfo "$tif16")
+          if ! echo "$info" | grep -q 'Type=UInt16' || ! echo "$info" | grep -q 'Equal Earth'; then
+            echo "::error title=CLI smoke export::the 16-bit GeoTIFF lacks UInt16 bands or the CRS"
+            exit 1
+          fi
+          "$carto" export "$pkg" -o "$RUNNER_TEMP/demo.jpg" --quality 85
+          test -s "$RUNNER_TEMP/demo.jgw"
+          gdalinfo "$RUNNER_TEMP/demo.jpg" | grep -q '^Driver: JPEG/'
           places=$("$carto" layers "$pkg" | awk '$2 == "ne_110m_populated_places" { print $NF }')
           "$carto" style set "$pkg" "$places" --json - <<'EOF'
           {"rules": [{"name": "places", "symbol": {"layers": [

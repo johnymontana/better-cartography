@@ -13,7 +13,9 @@ pub use db::{
     ColumnInfo, Database, ImportSummary, STORAGE_VERSION, TableInfo, geographic_degrees_per_unit,
     is_geographic,
 };
-pub use raster::{GeoTiffWriter, RasterInfo, TiffCompression, crs_esri_wkt, crs_wkt, raster_info};
+pub use raster::{
+    GeoTiffLayout, GeoTiffWriter, RasterInfo, TiffCompression, crs_esri_wkt, crs_wkt, raster_info,
+};
 pub use style_query::{
     ClipRepair, CompiledQuery, Property, RenderParams, Slot, SlotValue, StyledRow, TableSource,
 };

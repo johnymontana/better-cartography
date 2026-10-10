@@ -15,7 +15,8 @@ mod text;
 pub use cache::{Frame, FrameKind, SceneCache, SceneObserver};
 pub use picture::PictureKeys;
 pub use raster::{
-    DEFAULT_TILE, PngWriter, Strip, has_alpha, render_png, render_rgba, render_tiled,
+    DEFAULT_TILE, JPEG_MAX_SIDE, JpegError, PngWriter, SampleDepth, Strip, StripRenderer,
+    has_alpha, render_png, render_rgba, render_tiled, write_jpeg,
 };
 pub use scene::{
     VERTEX_BUDGET, ViewTransform, Viewport, build_scene, map_scale_denominator, query_rect,

@@ -6,13 +6,14 @@ import UniformTypeIdentifiers
 
 /// The file format File › Export… writes.
 enum ExportFormat: String, CaseIterable, Codable, Sendable {
-    case svg, png, tiff
+    case svg, png, tiff, jpeg
 
     var title: String {
         switch self {
         case .svg: "SVG"
         case .png: "PNG"
         case .tiff: "GeoTIFF"
+        case .jpeg: "JPEG"
         }
     }
 
@@ -21,6 +22,7 @@ enum ExportFormat: String, CaseIterable, Codable, Sendable {
         case .svg: "svg"
         case .png: "png"
         case .tiff: "tif"
+        case .jpeg: "jpg"
         }
     }
 
@@ -29,6 +31,16 @@ enum ExportFormat: String, CaseIterable, Codable, Sendable {
         case .svg: .svg
         case .png: .png
         case .tiff: .tiff
+        case .jpeg: .jpeg
+        }
+    }
+
+    /// The extension of the world file the engine writes next to the image.
+    var worldFileExtension: String {
+        switch self {
+        case .svg, .png: "pgw"
+        case .tiff: "tfw"
+        case .jpeg: "jgw"
         }
     }
 
@@ -156,6 +168,12 @@ enum ExportSvgUnit: String, CaseIterable, Codable, Sendable {
 struct ExportOptions: Codable, Equatable, Sendable {
     /// The resolutions offered in the sheet; any positive value is valid.
     static let dpiPresets: [Double] = [72, 144, 150, 300, 600]
+    /// The bits per sample a GeoTIFF can have; the other rasters have 8.
+    static let tiffBits = [8, 16]
+    /// The JPEG quality range the engine accepts.
+    static let qualityRange = 1...100
+    /// The largest JPEG side, a limit of the format.
+    static let jpegMaxSide = 65_535
     /// The SVG coordinate precision range the engine accepts.
     static let precisionRange = 0...6
 
@@ -176,6 +194,9 @@ struct ExportOptions: Codable, Equatable, Sendable {
     var background: ExportBackground = .white
     var worldFile = false
     var compression: ExportCompression = .lzw
+    /// Bits per sample of a GeoTIFF, 8 or 16.
+    var bits = 8
+    var jpegQuality = 85
 
     // SVG
     var svgUnit: ExportSvgUnit = .px
@@ -244,6 +265,15 @@ struct ExportOptions: Codable, Equatable, Sendable {
             guard size.width <= Int(UInt32.max), size.height <= Int(UInt32.max) else {
                 return "The image is too large."
             }
+            if format == .tiff, !Self.tiffBits.contains(bits) {
+                return "A GeoTIFF has 8 or 16 bits a sample."
+            }
+            if format == .jpeg {
+                guard Self.qualityRange.contains(jpegQuality) else { return "The quality must be 1 to 100." }
+                guard size.width <= Self.jpegMaxSide, size.height <= Self.jpegMaxSide else {
+                    return "A JPEG is at most \(Self.jpegMaxSide) pixels a side; export PNG or GeoTIFF."
+                }
+            }
         } else {
             guard Self.precisionRange.contains(svgPrecision) else { return "The precision must be 0 to 6." }
         }
@@ -260,14 +290,27 @@ struct ExportOptions: Codable, Equatable, Sendable {
         case .page:
             .page(widthMm: pageMillimetres.width, heightMm: pageMillimetres.height, dpi: dpi)
         }
-        let rasterFormat: RasterFormat = format == .tiff ? .tiff(compression: compression.engine) : .png
+        let rasterFormat: RasterFormat = switch format {
+        case .tiff: .tiff(compression: compression.engine)
+        case .jpeg: .jpeg(quality: UInt8(clamping: jpegQuality))
+        case .png, .svg: .png
+        }
         return RasterExportOptions(
             format: rasterFormat,
             size: size,
-            background: background == .white ? StyleColor(r: 255, g: 255, b: 255, a: 255) : nil,
-            worldFile: worldFile,
+            bits: format == .tiff ? UInt8(clamping: bits) : 8,
+            background: isOpaque ? StyleColor(r: 255, g: 255, b: 255, a: 255) : nil,
+            worldFile: writesWorldFile,
             extent: nil)
     }
+
+    /// Whether the image is drawn on white: always for a JPEG, which has
+    /// no alpha channel.
+    var isOpaque: Bool { background == .white || format == .jpeg }
+
+    /// Whether a world file and `.prj` are written: always for a JPEG,
+    /// which holds no georeferencing of its own.
+    var writesWorldFile: Bool { worldFile || format == .jpeg }
 
     /// The options of `Engine.exportSvg`.
     var svgExportOptions: SvgExportOptions {
@@ -335,6 +378,8 @@ extension ExportOptions {
         background = try c.decodeIfPresent(ExportBackground.self, forKey: .background) ?? background
         worldFile = try c.decodeIfPresent(Bool.self, forKey: .worldFile) ?? worldFile
         compression = try c.decodeIfPresent(ExportCompression.self, forKey: .compression) ?? compression
+        bits = try c.decodeIfPresent(Int.self, forKey: .bits) ?? bits
+        jpegQuality = try c.decodeIfPresent(Int.self, forKey: .jpegQuality) ?? jpegQuality
         svgUnit = try c.decodeIfPresent(ExportSvgUnit.self, forKey: .svgUnit) ?? svgUnit
         svgPrecision = try c.decodeIfPresent(Int.self, forKey: .svgPrecision) ?? svgPrecision
         illustrator = try c.decodeIfPresent(Bool.self, forKey: .illustrator) ?? illustrator

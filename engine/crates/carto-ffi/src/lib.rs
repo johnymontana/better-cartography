@@ -338,6 +338,12 @@ pub enum RasterFormat {
     Tiff {
         compression: TiffCompression,
     },
+    /// A baseline JPEG at `quality` 1–100, always with its `.jgw` world
+    /// file and `.prj`; it has no alpha, so a transparent background is
+    /// refused.
+    Jpeg {
+        quality: u8,
+    },
 }
 
 impl From<RasterFormat> for carto_session::RasterFormat {
@@ -347,6 +353,7 @@ impl From<RasterFormat> for carto_session::RasterFormat {
             RasterFormat::Tiff { compression } => carto_session::RasterFormat::Tiff {
                 compression: compression.into(),
             },
+            RasterFormat::Jpeg { quality } => carto_session::RasterFormat::Jpeg { quality },
         }
     }
 }
@@ -391,9 +398,12 @@ impl From<ExportSize> for carto_session::ExportSize {
 pub struct RasterExportOptions {
     pub format: RasterFormat,
     pub size: ExportSize,
+    /// Bits per sample: 8, or 16 for a TIFF (`UInt16` bands).
+    pub bits: u8,
     /// The paper colour; `None` is transparent.
     pub background: Option<StyleColor>,
-    /// Also write a world file (`.pgw`/`.tfw`) and `.prj` next to the image.
+    /// Also write a world file (`.pgw`/`.tfw`) and `.prj` next to the
+    /// image; a JPEG always has them (`.jgw`).
     pub world_file: bool,
     /// The extent to export (grown to the image's aspect); `None` is the
     /// view, which is not changed either way.
@@ -405,6 +415,7 @@ impl From<RasterExportOptions> for carto_session::RasterExportOptions {
         carto_session::RasterExportOptions {
             format: o.format.into(),
             size: o.size.into(),
+            bits: o.bits,
             background: o.background.map(Into::into),
             world_file: o.world_file,
             extent: o.extent.map(Into::into),
@@ -1491,6 +1502,7 @@ mod tests {
                 height_mm: 297.0,
                 dpi: 300.0,
             },
+            bits: 8,
             background: None,
             world_file: true,
             extent: None,
@@ -1532,6 +1544,7 @@ mod tests {
                 height: 100,
                 dpi: 72.0,
             },
+            bits: 8,
             background: Some(StyleColor {
                 r: 255,
                 g: 255,

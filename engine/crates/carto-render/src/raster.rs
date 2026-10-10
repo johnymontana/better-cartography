@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::Write;
 use std::rc::Rc;
 
@@ -49,8 +49,43 @@ pub fn has_alpha(background: Option<Color>) -> bool {
 }
 
 /// Largest tile side [`render_tiled`] draws by default, in pixels: a tile
-/// surface is at most 16 MB, a strip of tiles 8 KB per pixel of width.
+/// surface is at most 16 MB, a strip of tiles 8 KB per pixel of width (32 MB
+/// and 16 KB at 16 bits a sample).
 pub const DEFAULT_TILE: u32 = 2048;
+
+/// Bits per sample of a [`Strip`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SampleDepth {
+    #[default]
+    Eight,
+    /// Drawn into a 16-bit Skia surface (`R16G16B16A16UNorm`), so blending
+    /// and anti-aliasing keep 16 bits; see [`StripRenderer::widened`].
+    Sixteen,
+}
+
+impl SampleDepth {
+    pub fn bits(self) -> u8 {
+        match self {
+            SampleDepth::Eight => 8,
+            SampleDepth::Sixteen => 16,
+        }
+    }
+
+    /// Bytes of one RGBA pixel.
+    pub fn bytes_per_pixel(self) -> usize {
+        match self {
+            SampleDepth::Eight => 4,
+            SampleDepth::Sixteen => 8,
+        }
+    }
+
+    fn color_type(self) -> ColorType {
+        match self {
+            SampleDepth::Eight => ColorType::RGBA8888,
+            SampleDepth::Sixteen => ColorType::R16G16B16A16UNorm,
+        }
+    }
+}
 
 /// One band of rows of a tiled rendering, the full image width.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,16 +94,31 @@ pub struct Strip {
     pub y: u32,
     pub width: u32,
     pub height: u32,
-    /// Unpremultiplied RGBA8, row-major, `width × height × 4` bytes.
+    pub depth: SampleDepth,
+    /// Unpremultiplied RGBA, row-major, `width × height` pixels of
+    /// `depth.bytes_per_pixel()` bytes: one byte a sample at 8 bits, a
+    /// native-endian `u16` at 16 ([`samples16`](Self::samples16)).
     pub rgba: Vec<u8>,
+}
+
+impl Strip {
+    /// The samples of a 16-bit strip, R, G, B, A of each pixel in turn.
+    pub fn samples16(&self) -> impl Iterator<Item = u16> + '_ {
+        debug_assert_eq!(self.depth, SampleDepth::Sixteen);
+        self.rgba
+            .chunks_exact(2)
+            .map(|b| u16::from_ne_bytes([b[0], b[1]]))
+    }
 }
 
 /// Draw `dl`, laid out in points, at `pixels_per_point` into an image of
 /// `pixels` (width, height) without ever holding the whole image: tiles of
 /// at most `tile` pixels a side are drawn one after the other on one small
 /// surface, under `translate(-x, -y)` then `scale(s, s)`, and each row of
-/// tiles is handed to `sink` as one [`Strip`], top to bottom. Memory is one
-/// strip plus one tile, whatever the image's height.
+/// tiles is handed to `sink` as one 8-bit [`Strip`], top to bottom. Memory
+/// is one strip plus one tile, whatever the image's height. A
+/// [`StripRenderer`] hands out the same strips one at a time, at 8 or 16
+/// bits.
 ///
 /// The tile offsets are whole pixels, so geometry lands on the same pixel
 /// grid in every tile. An image of one tile (up to `tile` a side) is byte
@@ -89,55 +139,335 @@ pub fn render_tiled(
     tile: u32,
     sink: &mut dyn FnMut(&Strip) -> Result<bool, RenderError>,
 ) -> Result<bool, RenderError> {
-    let (width, height) = pixels;
-    if width == 0 || height == 0 {
-        return Err(RenderError::Surface(width, height));
+    let mut strips = StripRenderer::new(
+        dl,
+        pixels_per_point,
+        pixels,
+        background,
+        tile,
+        SampleDepth::Eight,
+    )?;
+    while let Some(strip) = strips.next_strip()? {
+        if !sink(strip)? {
+            return Ok(false);
+        }
     }
-    let tile = tile.max(1);
-    let (tile_w, tile_h) = (tile.min(width), tile.min(height));
-    let mut surface = new_surface(tile_w, tile_h)?;
-    let scale = pixels_per_point as f32;
-    let row_bytes = width as usize * 4;
-    let mut strip = Strip {
-        y: 0,
-        width,
-        height: 0,
-        rgba: Vec::new(),
-    };
-    let mut y = 0;
-    while y < height {
-        let strip_h = tile_h.min(height - y);
-        strip.y = y;
-        strip.height = strip_h;
-        strip.rgba.resize(row_bytes * strip_h as usize, 0);
+    Ok(true)
+}
+
+/// The strips of a tiled rendering ([`render_tiled`]), drawn one at a time
+/// as they are asked for: the pull side, for an encoder that asks for rows
+/// ([`write_jpeg`]), and the one that draws 16-bit strips.
+pub struct StripRenderer<'a> {
+    dl: &'a DisplayList,
+    scale: f32,
+    width: u32,
+    height: u32,
+    background: Option<Color>,
+    tile: (u32, u32),
+    surface: Surface,
+    widened: bool,
+    strip: Strip,
+    next_y: u32,
+}
+
+impl<'a> StripRenderer<'a> {
+    /// A renderer of `dl` at `pixels_per_point` into `pixels` (width,
+    /// height) in tiles of at most `tile` pixels a side, with samples of
+    /// `depth`. An image without area is refused with
+    /// [`RenderError::Surface`].
+    pub fn new(
+        dl: &'a DisplayList,
+        pixels_per_point: f64,
+        pixels: (u32, u32),
+        background: Option<Color>,
+        tile: u32,
+        depth: SampleDepth,
+    ) -> Result<Self, RenderError> {
+        let (width, height) = pixels;
+        if width == 0 || height == 0 {
+            return Err(RenderError::Surface(width, height));
+        }
+        let tile = tile.max(1);
+        let (tile_w, tile_h) = (tile.min(width), tile.min(height));
+        let (surface, widened) = match depth {
+            SampleDepth::Eight => (new_surface(tile_w, tile_h)?, false),
+            SampleDepth::Sixteen => match new_surface_16(tile_w, tile_h) {
+                Some(surface) => (surface, false),
+                None => (new_surface(tile_w, tile_h)?, true),
+            },
+        };
+        Ok(StripRenderer {
+            dl,
+            scale: pixels_per_point as f32,
+            width,
+            height,
+            background,
+            tile: (tile_w, tile_h),
+            surface,
+            widened,
+            strip: Strip {
+                y: 0,
+                width,
+                height: 0,
+                depth,
+                rgba: Vec::new(),
+            },
+            next_y: 0,
+        })
+    }
+
+    /// The image size in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// The bits per sample of the strips.
+    pub fn depth(&self) -> SampleDepth {
+        self.strip.depth
+    }
+
+    /// Whether 16-bit strips are 8-bit drawings widened (each level `v`
+    /// read back as `v × 257`) because Skia's CPU raster refused a 16-bit
+    /// surface. The Skia this engine links draws into `R16G16B16A16UNorm`
+    /// (`sixteen_bit_strips_keep_sixteen_bits` checks), so this is the
+    /// fallback that keeps 16-bit exports working should a Skia stop.
+    pub fn widened(&self) -> bool {
+        self.widened
+    }
+
+    /// Draw the next strip, top to bottom; `None` after the last.
+    pub fn next_strip(&mut self) -> Result<Option<&Strip>, RenderError> {
+        let y = self.next_y;
+        if y >= self.height {
+            return Ok(None);
+        }
+        let (tile_w, tile_h) = self.tile;
+        let depth = self.strip.depth;
+        let pixel = depth.bytes_per_pixel();
+        let row_bytes = self.width as usize * pixel;
+        let strip_h = tile_h.min(self.height - y);
+        self.strip.y = y;
+        self.strip.height = strip_h;
+        self.strip.rgba.resize(row_bytes * strip_h as usize, 0);
         let mut x = 0;
-        while x < width {
-            let w = tile_w.min(width - x);
-            let canvas = surface.canvas();
+        while x < self.width {
+            let w = tile_w.min(self.width - x);
+            let canvas = self.surface.canvas();
             canvas.save();
             canvas.reset_matrix();
             canvas.translate((-(x as f32), -(y as f32)));
-            canvas.scale((scale, scale));
-            draw(canvas, dl, background);
+            canvas.scale((self.scale, self.scale));
+            draw(canvas, self.dl, self.background);
             canvas.restore();
             let info = ImageInfo::new(
                 (w as i32, strip_h as i32),
-                ColorType::RGBA8888,
+                depth.color_type(),
                 AlphaType::Unpremul,
                 None,
             );
-            let start = x as usize * 4;
-            if !surface.read_pixels(&info, &mut strip.rgba[start..], row_bytes, (0, 0)) {
+            let start = x as usize * pixel;
+            if !self
+                .surface
+                .read_pixels(&info, &mut self.strip.rgba[start..], row_bytes, (0, 0))
+            {
                 return Err(RenderError::Encode);
             }
             x += w;
         }
-        if !sink(&strip)? {
-            return Ok(false);
-        }
-        y += strip_h;
+        self.next_y = y + strip_h;
+        Ok(Some(&self.strip))
     }
-    Ok(true)
+
+    /// The strip [`next_strip`](Self::next_strip) drew last (no rows
+    /// before the first).
+    pub fn current(&self) -> &Strip {
+        &self.strip
+    }
+}
+
+/// A 16-bit tile surface, or `None` where Skia's CPU raster refuses one.
+fn new_surface_16(width: u32, height: u32) -> Option<Surface> {
+    let info = ImageInfo::new(
+        (width as i32, height as i32),
+        ColorType::R16G16B16A16UNorm,
+        AlphaType::Premul,
+        None,
+    );
+    surfaces::raster(&info, None, None)
+}
+
+/// Largest JPEG side, in pixels: the format's 16-bit size fields.
+pub const JPEG_MAX_SIDE: u32 = 65_535;
+
+/// Why [`write_jpeg`] failed.
+#[derive(Debug, thiserror::Error)]
+pub enum JpegError {
+    #[error(transparent)]
+    Render(#[from] RenderError),
+    #[error(transparent)]
+    Write(#[from] std::io::Error),
+}
+
+/// Encode the strips of `strips` (8-bit) as a baseline JPEG to `out`, at
+/// `quality` (1–100) with `dpi` in the JFIF header, holding no more than
+/// one strip: `jpeg-encoder` asks for rows top to bottom, one row of MCUs
+/// (8 or 16 pixel rows) at a time, interleaved and with its standard
+/// Huffman tables (optimized tables or a progressive scan would make it
+/// hold the whole image), and each strip is drawn when the encoder reaches
+/// it. Below quality 90 chroma is subsampled 4:2:0, as libjpeg does by
+/// default. Alpha is dropped: draw on an opaque background.
+///
+/// `step` hears each strip as it is drawn and returns `false` to stop;
+/// the result is then `Ok(false)`, with what was written so far left in
+/// `out`, and `Ok(true)` once the image is complete and `out` flushed.
+pub fn write_jpeg<W: Write>(
+    strips: &mut StripRenderer,
+    out: W,
+    quality: u8,
+    dpi: f64,
+    step: &mut dyn FnMut(&Strip) -> bool,
+) -> Result<bool, JpegError> {
+    let (width, height) = strips.size();
+    if width > JPEG_MAX_SIDE || height > JPEG_MAX_SIDE || strips.depth() != SampleDepth::Eight {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "a JPEG has 8 bits a sample and at most {JPEG_MAX_SIDE} pixels a side, \
+                 not {width} × {height} at {} bits",
+                strips.depth().bits()
+            ),
+        )
+        .into());
+    }
+    let stopped = Rc::new(Cell::new(false));
+    let mut out = Stoppable {
+        inner: out,
+        stopped: stopped.clone(),
+    };
+    let rows = JpegRows {
+        width: width as u16,
+        height: height as u16,
+        pull: RefCell::new(Pull {
+            strips,
+            step,
+            stopped: stopped.clone(),
+            failure: None,
+        }),
+    };
+    let mut encoder = jpeg_encoder::Encoder::new(&mut out, quality.clamp(1, 100));
+    let dpi = dpi.round().clamp(1.0, f64::from(u16::MAX)) as u16;
+    encoder.set_density(jpeg_encoder::PixelDensity::dpi(dpi));
+    let encoded = encoder.encode_image(&rows);
+    if let Some(e) = rows.pull.into_inner().failure {
+        return Err(e.into());
+    }
+    if stopped.get() {
+        return Ok(false);
+    }
+    match encoded {
+        Ok(()) => {
+            out.inner.flush()?;
+            Ok(true)
+        }
+        Err(jpeg_encoder::EncodingError::IoError(e)) => Err(e.into()),
+        Err(e) => Err(std::io::Error::other(e.to_string()).into()),
+    }
+}
+
+/// The writer under the JPEG encoder: it fails every write once the rows
+/// stopped, so that the encoder, which cannot be told, stops too.
+struct Stoppable<W> {
+    inner: W,
+    stopped: Rc<Cell<bool>>,
+}
+
+impl<W: Write> Write for Stoppable<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.stopped.get() {
+            return Err(std::io::Error::other("the JPEG export stopped"));
+        }
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// The rows of a [`StripRenderer`] as `jpeg-encoder` asks for them.
+struct JpegRows<'r, 'a, 's> {
+    width: u16,
+    height: u16,
+    pull: RefCell<Pull<'r, 'a, 's>>,
+}
+
+struct Pull<'r, 'a, 's> {
+    strips: &'r mut StripRenderer<'a>,
+    step: &'s mut dyn FnMut(&Strip) -> bool,
+    stopped: Rc<Cell<bool>>,
+    failure: Option<RenderError>,
+}
+
+impl Pull<'_, '_, '_> {
+    /// The strip holding row `y`, drawn when the encoder first reaches it;
+    /// `None` once stopped.
+    fn strip_for(&mut self, y: u32) -> Option<&Strip> {
+        loop {
+            if self.stopped.get() {
+                return None;
+            }
+            let s = self.strips.current();
+            if (s.y..s.y + s.height).contains(&y) {
+                return Some(self.strips.current());
+            }
+            match self.strips.next_strip() {
+                Ok(Some(strip)) => {
+                    if !(self.step)(strip) {
+                        self.stopped.set(true);
+                    }
+                }
+                Ok(None) => self.stopped.set(true),
+                Err(e) => {
+                    self.failure = Some(e);
+                    self.stopped.set(true);
+                }
+            }
+        }
+    }
+}
+
+impl jpeg_encoder::ImageBuffer for &JpegRows<'_, '_, '_> {
+    fn get_jpeg_color_type(&self) -> jpeg_encoder::JpegColorType {
+        jpeg_encoder::JpegColorType::Ycbcr
+    }
+
+    fn width(&self) -> u16 {
+        self.width
+    }
+
+    fn height(&self) -> u16 {
+        self.height
+    }
+
+    fn fill_buffers(&self, y: u16, buffers: &mut [Vec<u8>; 4]) {
+        let mut pull = self.pull.borrow_mut();
+        let width = usize::from(self.width);
+        let Some(strip) = pull.strip_for(u32::from(y)) else {
+            // Stopped: the writer refuses what the encoder makes of these.
+            for b in buffers.iter_mut().take(3) {
+                b.extend(std::iter::repeat_n(0, width));
+            }
+            return;
+        };
+        let start = (u32::from(y) - strip.y) as usize * width * 4;
+        for p in strip.rgba[start..start + width * 4].chunks_exact(4) {
+            let (luma, cb, cr) = jpeg_encoder::rgb_to_ycbcr(p[0], p[1], p[2]);
+            buffers[0].push(luma);
+            buffers[1].push(cb);
+            buffers[2].push(cr);
+        }
+    }
 }
 
 /// A PNG written strip by strip with the `png` crate's streaming encoder:
@@ -946,6 +1276,181 @@ mod tests {
             render_tiled(&seam_scene(), 1.0, (0, 200), None, 64, &mut |_| Ok(true)),
             Err(RenderError::Surface(0, 200))
         ));
+    }
+
+    /// The seam scene with a half-transparent black square over white
+    /// paper at its top left, whose grey is 0.5 of white at 16 bits.
+    fn half_grey_scene() -> DisplayList {
+        let mut dl = seam_scene();
+        let mut half = Group {
+            opacity: 0.5,
+            ..Default::default()
+        };
+        half.push(Item::Path(PathItem {
+            path: Path::polygon(&[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0], [0.0, 8.0]]),
+            fill: Some(Color::BLACK.into()),
+            stroke: None,
+            feature: None,
+        }));
+        dl.root.push(Item::Group(half));
+        dl
+    }
+
+    /// All strips of `strips`, joined.
+    fn all_strips(strips: &mut StripRenderer) -> Vec<u8> {
+        let mut out = Vec::new();
+        while let Some(strip) = strips.next_strip().unwrap() {
+            out.extend_from_slice(&strip.rgba);
+        }
+        out
+    }
+
+    /// 16-bit strips come from a 16-bit surface, not a widened 8-bit one
+    /// (a 0.5 grey is a level no 8-bit level × 257 makes), and rounded to
+    /// 8 bits they are the 8-bit strips but for the rounding of blends.
+    #[test]
+    fn sixteen_bit_strips_keep_sixteen_bits() {
+        let dl = half_grey_scene();
+        let (w, h) = (320, 200);
+        let paper = Some(Color::WHITE);
+        let mut sixteen =
+            StripRenderer::new(&dl, 1.0, (w, h), paper, 64, SampleDepth::Sixteen).unwrap();
+        assert!(!sixteen.widened(), "Skia draws into R16G16B16A16UNorm");
+        let mut samples = Vec::new();
+        while let Some(strip) = sixteen.next_strip().unwrap() {
+            assert_eq!(strip.depth, SampleDepth::Sixteen);
+            assert_eq!(strip.rgba.len(), (w * strip.height * 8) as usize);
+            samples.extend(strip.samples16());
+        }
+        let grey = samples[(4 * w + 4) as usize * 4];
+        assert!(
+            grey.abs_diff(u16::MAX / 2) <= 8 && grey % 257 != 0,
+            "half black over white is {grey}"
+        );
+        let mut eight =
+            StripRenderer::new(&dl, 1.0, (w, h), paper, 64, SampleDepth::Eight).unwrap();
+        let eight = all_strips(&mut eight);
+        assert_eq!(eight, tiled_on(&dl, paper, 64));
+        let narrowed: Vec<u8> = samples
+            .iter()
+            .map(|&v| ((u32::from(v) + 128) / 257) as u8)
+            .collect();
+        let max = max_premultiplied_difference(&eight, &narrowed);
+        assert!(max <= 2, "{max} levels");
+    }
+
+    /// [`tiled`] on `background`.
+    fn tiled_on(dl: &DisplayList, background: Option<Color>, tile: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        render_tiled(dl, 1.0, (320, 200), background, tile, &mut |strip| {
+            out.extend_from_slice(&strip.rgba);
+            Ok(true)
+        })
+        .unwrap();
+        out
+    }
+
+    /// A writer whose bytes the test can look at while the encoder holds it.
+    #[derive(Clone, Default)]
+    struct SharedBytes(Rc<RefCell<Vec<u8>>>);
+
+    impl Write for SharedBytes {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A JPEG decoded by GDAL: (width, height, RGBA with alpha 255).
+    fn decode_jpeg(bytes: &[u8]) -> (usize, usize, Vec<u8>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("decode.jpg");
+        std::fs::write(&path, bytes).unwrap();
+        let ds = gdal::Dataset::open(&path).unwrap();
+        assert_eq!(ds.driver().short_name(), "JPEG");
+        let (w, h) = ds.raster_size();
+        assert_eq!(ds.raster_count(), 3);
+        let bands: Vec<Vec<u8>> = (1..=3)
+            .map(|b| {
+                let band = ds.rasterband(b).unwrap();
+                band.read_as::<u8>((0, 0), (w, h), (w, h), None)
+                    .unwrap()
+                    .into_shape_and_vec()
+                    .1
+            })
+            .collect();
+        let rgba = (0..w * h)
+            .flat_map(|i| [bands[0][i], bands[1][i], bands[2][i], 255])
+            .collect();
+        (w, h, rgba)
+    }
+
+    /// A JPEG is encoded as the encoder reaches each strip: when a strip
+    /// is drawn, the rows above it are already written, so no more than a
+    /// strip is held. It decodes to the picture, and carries the dpi.
+    #[test]
+    fn jpeg_streams_strip_by_strip() {
+        let dl = seam_scene();
+        let paper = Some(Color::WHITE);
+        let out = SharedBytes::default();
+        let mut strips =
+            StripRenderer::new(&dl, 1.0, (320, 200), paper, 64, SampleDepth::Eight).unwrap();
+        let mut written_at_strip = Vec::new();
+        let done = write_jpeg(&mut strips, out.clone(), 95, 144.0, &mut |strip| {
+            written_at_strip.push((strip.y, out.0.borrow().len()));
+            true
+        })
+        .unwrap();
+        assert!(done);
+        assert_eq!(
+            written_at_strip.iter().map(|s| s.0).collect::<Vec<_>>(),
+            [0, 64, 128, 192]
+        );
+        // Rows 0–63 hold 4 whole rows of 16-pixel MCUs: all encoded before
+        // the second strip is drawn, as the rows before each later one.
+        let sizes: Vec<usize> = written_at_strip.iter().map(|s| s.1).collect();
+        assert!(sizes.windows(2).all(|w| w[0] < w[1]), "{sizes:?}");
+        let bytes = out.0.take();
+        assert!(sizes[1] > 1000 && sizes[3] < bytes.len(), "{sizes:?}");
+        assert_eq!(&bytes[..2], [0xff, 0xd8]);
+        assert_eq!(&bytes[6..11], b"JFIF\0");
+        assert_eq!(bytes[13], 1, "density in dots per inch");
+        assert_eq!(&bytes[14..18], [0, 144, 0, 144]);
+
+        let (w, h, rgba) = decode_jpeg(&bytes);
+        assert_eq!((w, h), (320, 200));
+        let reference = render_rgba(&dl, 320, 200, paper).unwrap();
+        let score = carto_testkit::golden::dssim(&reference, &rgba, 320, 200);
+        assert!(score < carto_testkit::golden::THRESHOLD, "dssim {score}");
+    }
+
+    #[test]
+    fn jpeg_stops_and_refuses_what_it_cannot_hold() {
+        let dl = seam_scene();
+        let paper = Some(Color::WHITE);
+        let mut strips =
+            StripRenderer::new(&dl, 1.0, (320, 200), paper, 64, SampleDepth::Eight).unwrap();
+        let mut drawn = 0;
+        let done = write_jpeg(&mut strips, Vec::new(), 85, 72.0, &mut |_| {
+            drawn += 1;
+            drawn < 2
+        })
+        .unwrap();
+        assert!(!done);
+        assert_eq!(drawn, 2, "no strip after the stop");
+
+        for (size, depth) in [
+            ((JPEG_MAX_SIDE + 1, 8), SampleDepth::Eight),
+            ((16, 16), SampleDepth::Sixteen),
+        ] {
+            let mut strips = StripRenderer::new(&dl, 1.0, size, paper, 64, depth).unwrap();
+            let err = write_jpeg(&mut strips, Vec::new(), 85, 72.0, &mut |_| true).unwrap_err();
+            assert!(matches!(err, JpegError::Write(_)), "{err}");
+        }
     }
 
     /// Decoded with the `png` crate: (colour type, pixels as RGBA).
