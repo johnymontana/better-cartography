@@ -274,7 +274,7 @@ fn label_style(base: VectorStyle, placement: &str) -> VectorStyle {
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 18] = [
+const SCENES: [&str; 20] = [
     "polygons-3857",
     "lines-3857",
     "points-3857",
