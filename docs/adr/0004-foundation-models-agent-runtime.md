@@ -35,3 +35,41 @@ an App Intent. Every agent turn is one undo transaction.
 - Apple's system model has a small context; the project card must stay
   compact and the MLX path carries complex tasks.
 - Evals (`evals/`) gate the bundled model's pass rate in CI.
+
+## Addendum: spike results (#4, 2026-10-10)
+
+Apple M3 Max, 64 GB, macOS 27.0.1, Xcode 27.0, debug build. One
+`LanguageModelSession` with one tool, `ListLayersTool` (wraps
+`Engine.listLayers()`, `@Generable` output), asked “What layers are in this
+map?” about a package with three layers, the second hidden. Run it with
+`-AgentSpike mlx` or `-AgentSpike system` (`app/Sources/Agent/AgentSpike.swift`);
+the log goes to `/tmp/BetterCartography-agent.log`. The session code is the same
+for both models; only the `model:` argument differs.
+
+| | `MLXLanguageModel`, Qwen3-4B-4bit | `SystemLanguageModel.default` |
+|---|---|---|
+| Weights | 2.28 GB in Application Support/Better Cartography/Models | none (OS) |
+| First run, download + load | 338 s | — |
+| Warm load (`preload()`) | 1.2 s | — |
+| First token, warm | 7.1–7.2 s | 1.1–1.8 s |
+| Whole answer, warm | 7.1–7.2 s (first run 52.7 s, shader JIT included) | 2.1–2.8 s |
+| Tool call parsed | yes, `listLayers: {}` | yes, `listLayers: {}` |
+| Answer | all three layers, lakes hidden | all three layers, lakes hidden |
+
+Findings:
+
+- Both models called the tool once and answered correctly from its output; the
+  transcripts are the acceptance evidence.
+- Qwen3 reasons before the tool call and the stream yields no visible text until
+  the end, so its “first token” equals the whole answer. The agent UI needs a
+  progress state for the MLX path rather than relying on streamed text.
+- The download is the cold-start cost: 2.3 GB took 5.6 min here. It belongs in
+  onboarding with progress (`MLXLanguageModel.availability` reports
+  `modelNotDownloaded`), not on the first prompt.
+- `MLXHuggingFace`'s package macros make `xcodebuild` (and CI) require
+  `-skipMacroValidation`; the app writes the two adapters they generate instead
+  (`app/Sources/Agent/HuggingFaceBridge.swift`), so only `MLXFoundationModels`,
+  `MLXLLM`, `MLXLMCommon`, `HuggingFace` and `Tokenizers` are linked.
+- The app now targets macOS 27.0. The engine stays at 26.0 until its CI job
+  moves off the macOS 26 runner; objects built for 26 link into the app
+  without warnings.

@@ -4,15 +4,15 @@ name: BetterCartography
 options:
   bundleIdPrefix: com.bettercartography
   deploymentTarget:
-    macOS: "26.0"
+    macOS: "27.0"
   createIntermediateGroups: true
   xcodeVersion: "27.0"
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    # M0: 26.0 so the skeleton runs on the current dev Mac (macOS 26.7).
-    # Raise to 27.0 before the Foundation Models work starts (ADR 0006).
-    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    # ADR 0006. The engine still targets 26.0 (engine/.cargo/config.toml)
+    # while its CI job runs on macOS 26; objects for an older OS link fine.
+    MACOSX_DEPLOYMENT_TARGET: "27.0"
     SWIFT_STRICT_CONCURRENCY: complete
     ENABLE_HARDENED_RUNTIME: YES
     CODE_SIGN_STYLE: Automatic
@@ -22,6 +22,18 @@ settings:
 packages:
   CartoEngine:
     path: Packages/CartoEngine
+  # On-device open-weights models for the agent (ADR 0004). Exact: the
+  # generated project (and its Package.resolved) is not committed, and the
+  # FoundationModels adapter's API still moves between minor releases.
+  mlx-swift-lm:
+    url: https://github.com/ml-explore/mlx-swift-lm
+    exactVersion: "3.32.3"
+  swift-huggingface:
+    url: https://github.com/huggingface/swift-huggingface
+    from: "0.9.0"
+  swift-transformers:
+    url: https://github.com/huggingface/swift-transformers
+    from: "1.3.0"
 targets:
   BetterCartography:
     type: application
@@ -31,6 +43,16 @@ targets:
     dependencies:
       - package: CartoEngine
         product: CartoEngine
+      - package: mlx-swift-lm
+        product: MLXFoundationModels
+      - package: mlx-swift-lm
+        product: MLXLLM
+      - package: mlx-swift-lm
+        product: MLXLMCommon
+      - package: swift-huggingface
+        product: HuggingFace
+      - package: swift-transformers
+        product: Tokenizers
     info:
       path: Sources/Info.plist
       properties:

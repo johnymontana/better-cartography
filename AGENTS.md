@@ -42,7 +42,9 @@ scene build and cold-frame budgets), on pull requests that change `engine/` or `
 the scene regression gate (`scripts/bench-scene-ab.sh`: the PR's base and the PR interleaved
 turn by turn on the same runner; fails at more than 10 % slower; needs `jq`), two CLI smoke
 renders and a CLI smoke export on Natural Earth, then builds the app. `xcodebuild` prints
-harmless CoreSimulator noise on this toolchain; ignore it.
+harmless CoreSimulator noise on this toolchain; ignore it. The app links MLX, whose Metal
+shaders need Xcode's Metal toolchain: `xcodebuild -downloadComponent MetalToolchain` once per
+Xcode install.
 Metal tests print `skipped <test>: no Metal device` and pass where there is no GPU (some
 CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a failure.
 
@@ -69,9 +71,9 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
 
 ## Known constraints
 
-- Minimum macOS is 27 by decision (ADR 0006) but the skeleton targets 26.0 until the
-  Foundation Models work starts; raise `MACOSX_DEPLOYMENT_TARGET` in `app/project.yml` and
-  `engine/.cargo/config.toml` together.
+- Minimum macOS is 27 (ADR 0006): `app/project.yml` targets 27.0. The engine
+  (`engine/.cargo/config.toml`) stays on 26.0 while its CI job runs on macOS 26; keep it at or
+  below the app's target.
 - The `gdal` crate is pinned to a git revision until a crates.io release supports GDAL 3.13.
 - `skia-bindings` is vendored in `vendor/` with a build-script patch that keeps Skia's
   hidden `std::exception` typeinfo from breaking DuckDB's error handling (#95); a `skia-safe`

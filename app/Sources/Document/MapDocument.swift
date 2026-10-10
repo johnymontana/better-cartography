@@ -45,6 +45,9 @@ final class MapDocument: NSDocument {
 
     override func makeWindowControllers() {
         addWindowController(MapWindowController(document: self))
+        #if DEBUG
+        AgentSpike.runIfRequested(engine: engine)
+        #endif
     }
 
     override func close() {
