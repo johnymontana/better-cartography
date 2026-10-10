@@ -907,7 +907,11 @@ fn draw_image(canvas: &Canvas, i: &ImageItem) {
     if let Some(image) = sk_image(i) {
         let dest = Rect::from_xywh(i.dest[0], i.dest[1], i.dest[2], i.dest[3]);
         let paint = SkPaint::default();
-        canvas.draw_image_rect(&image, None, dest, &paint);
+        // Bilinear: a raster layer's image has two samples a point
+        // (`raster_layer`), which a nearest pick would alias at one pixel
+        // a point, differently on the CPU and on Metal.
+        let sampling = SamplingOptions::new(FilterMode::Linear, MipmapMode::None);
+        canvas.draw_image_rect_with_sampling_options(&image, None, dest, sampling, &paint);
     }
 }
 

@@ -6,7 +6,7 @@ use thiserror::Error;
 
 use crate::display_list::BlendMode;
 use crate::project::{Layer, LayerId, LayerKind, Project, View};
-use crate::style::VectorStyle;
+use crate::style::{RasterStyle, VectorStyle};
 
 #[derive(Debug, Error)]
 pub enum CommandError {
@@ -476,6 +476,58 @@ impl SetStyle {
 }
 
 impl Command for SetStyle {
+    fn label(&self) -> String {
+        "Change style".into()
+    }
+
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let style = Self::style_mut(project, self.id)?;
+        self.previous = Some(std::mem::replace(style, self.style.clone()));
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let style = Self::style_mut(project, self.id)?;
+        if let Some(prev) = self.previous.take() {
+            *style = prev;
+        }
+        Ok(())
+    }
+}
+
+/// Replace a raster layer's style (#212); the raster counterpart of
+/// [`SetStyle`], with the same label.
+#[derive(Debug)]
+pub struct SetRasterStyle {
+    pub id: LayerId,
+    pub style: RasterStyle,
+    previous: Option<RasterStyle>,
+}
+
+impl SetRasterStyle {
+    pub fn new(id: LayerId, style: RasterStyle) -> Self {
+        SetRasterStyle {
+            id,
+            style,
+            previous: None,
+        }
+    }
+
+    fn style_mut(project: &mut Project, id: LayerId) -> Result<&mut RasterStyle, CommandError> {
+        let layer = project
+            .layer_mut(id)
+            .ok_or(CommandError::LayerNotFound(id))?;
+        match &mut layer.kind {
+            LayerKind::Raster { style, .. } => Ok(style),
+            _ => Err(CommandError::Other(format!(
+                "layer “{}” is not a raster layer",
+                layer.name
+            ))),
+        }
+    }
+}
+
+impl Command for SetRasterStyle {
     fn label(&self) -> String {
         "Change style".into()
     }
@@ -1054,6 +1106,55 @@ mod tests {
         );
         h.undo(&mut p).unwrap();
         assert_eq!(p.layers[1].id, b);
+    }
+
+    #[test]
+    fn set_raster_style_apply_and_revert() {
+        use crate::project::RasterSource;
+        use crate::style::{BandStyle, RasterStyle, Resampling};
+        fn style_of(p: &Project) -> &RasterStyle {
+            match &p.layers[0].kind {
+                LayerKind::Raster { style, .. } => style,
+                _ => unreachable!(),
+            }
+        }
+        let mut p = Project::new("t");
+        let mut h = History::new();
+        let dem = Layer::raster(
+            "dem",
+            RasterSource {
+                path: "dem.tif".into(),
+            },
+            RasterStyle::default(),
+        );
+        let id = dem.id;
+        p.layers.push(dem);
+        let stepped = RasterStyle {
+            bands: BandStyle::SingleBand {
+                band: 1,
+                ramp: crate::style::RampSpec::Named("magma".into()),
+                min: Some(0.0),
+                max: Some(10.0),
+                interpolate: false,
+            },
+            resampling: Resampling::Nearest,
+            nodata_transparent: false,
+        };
+        h.execute(&mut p, Box::new(SetRasterStyle::new(id, stepped.clone())))
+            .unwrap();
+        assert_eq!(style_of(&p), &stepped);
+        assert_eq!(h.undo(&mut p).unwrap().as_deref(), Some("Change style"));
+        assert_eq!(style_of(&p), &RasterStyle::default());
+        h.redo(&mut p).unwrap();
+        assert_eq!(style_of(&p), &stepped);
+
+        let a = layer("A");
+        let a_id = a.id;
+        p.layers.push(a);
+        let err = h
+            .execute(&mut p, Box::new(SetRasterStyle::new(a_id, stepped)))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "layer “A” is not a raster layer");
     }
 
     #[test]

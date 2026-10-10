@@ -8,8 +8,10 @@ use carto_session::{MetalTarget, Session, SessionError};
 
 uniffi::setup_scaffolding!();
 
+mod raster;
 mod style;
 mod table;
+pub use raster::*;
 pub use style::*;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]

@@ -16,7 +16,10 @@
 //! `UPDATE_GOLDEN=1 cargo test -p carto-render --test golden`, and look at
 //! them before committing. The projection corpus at the end (#12) draws
 //! Natural Earth's countries and rivers instead, from `make fixtures`, and
-//! is compared as PNG only.
+//! is compared as PNG only. The raster scenes (#212) draw rasters written
+//! by GDAL in the test (`carto_data::raster::test_rasters`) under a vector
+//! outline; their SVG snapshots hold the embedded image's place, not its
+//! bytes.
 //!
 //! The calibration tests after the first scenes pin [`golden::THRESHOLD`]:
 //! a stroke one pixel wider, a missing marker or a missing label fails;
@@ -271,7 +274,7 @@ fn label_style(base: VectorStyle, placement: &str) -> VectorStyle {
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 18] = [
+const SCENES: [&str; 20] = [
     "polygons-3857",
     "lines-3857",
     "points-3857",
@@ -290,7 +293,38 @@ const SCENES: [&str; 18] = [
     "world-54030",
     "world-robin150",
     "presets-8857",
+    "raster-4326-3857",
+    "raster-rgb-8857",
 ];
+
+/// The rasters the raster scenes draw, written once per test run into
+/// Cargo's scratch directory for integration tests.
+fn raster_fixture(name: &str) -> PathBuf {
+    use carto_data::raster::test_rasters::{write_gradient, write_rgb};
+    static WRITTEN: std::sync::Once = std::sync::Once::new();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("golden-rasters");
+    WRITTEN.call_once(|| {
+        std::fs::create_dir_all(&dir).unwrap();
+        write_gradient(&dir.join("gradient.tif"));
+        write_rgb(&dir.join("rgb.tif"));
+    });
+    dir.join(name)
+}
+
+/// The polygons as a white outline over a raster.
+const OUTLINE_STYLE: &str = r##"{"rules": [{"name": "outline", "symbol": {"layers": [
+  {"type": "stroke", "color": "#ffffff99", "width": 1.5}]}}]}"##;
+
+/// A raster scene: the raster `file` with `style`, under the outline.
+fn raster_layers(file: &str, style: carto_core::RasterStyle) -> Vec<Layer> {
+    let source = carto_core::RasterSource {
+        path: raster_fixture(file),
+    };
+    vec![
+        Layer::raster(file, source, style),
+        layer("polygons", VectorStyle::from_json(OUTLINE_STYLE).unwrap()),
+    ]
+}
 
 fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
@@ -442,6 +476,20 @@ fn scene(name: &str) -> Project {
         }
         world if world.starts_with(WORLD) => (world_crs(world), world_layers()),
         PRESETS => (EQUAL_EARTH, preset_layers()),
+        // The gradient through viridis (its range from the statistics),
+        // warped from EPSG:4326.
+        "raster-4326-3857" => (
+            Crs::WEB_MERCATOR,
+            raster_layers("gradient.tif", carto_core::RasterStyle::default()),
+        ),
+        // The RGB raster, warped into Equal Earth, levels brightened.
+        "raster-rgb-8857" => {
+            let mut style = carto_core::RasterStyle::default_for(3, None);
+            if let carto_core::BandStyle::Rgb { levels, .. } = &mut style.bands {
+                levels.gamma = 1.5;
+            }
+            (EQUAL_EARTH, raster_layers("rgb.tif", style))
+        }
         _ => panic!("no scene {name}"),
     };
     let mut project = Project::new(name);
@@ -511,7 +559,30 @@ fn assert_golden(name: &str, dl: &DisplayList, vp: &Viewport) {
         ..Default::default()
     };
     let svg = write_svg(dl, WIDTH, HEIGHT, Some(Color::WHITE), &options).unwrap();
-    carto_testkit::svg::assert_snapshot(&golden_dir(), name, &svg.svg);
+    carto_testkit::svg::assert_snapshot(&golden_dir(), name, &without_image_data(&svg.svg));
+}
+
+/// The SVG with each embedded PNG's base64 replaced by `…`, once it is
+/// checked to be a PNG: the PNG references compare the pixels, within the
+/// threshold, where the encoded bytes would change with GDAL's resampling.
+fn without_image_data(svg: &str) -> String {
+    use base64::Engine;
+    const DATA: &str = "data:image/png;base64,";
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(at) = rest.find(DATA) {
+        let (before, after) = rest.split_at(at + DATA.len());
+        let end = after.find('"').expect("the href ends");
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(&after[..end])
+            .expect("the image is base64");
+        assert!(png.starts_with(b"\x89PNG"), "the image is a PNG");
+        out.push_str(before);
+        out.push('…');
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn assert_scene(name: &str) {
@@ -530,6 +601,41 @@ fn assert_scene(name: &str) {
 #[test]
 fn polygons_3857() {
     assert_scene("polygons-3857");
+}
+
+#[test]
+fn raster_4326_3857() {
+    assert_scene("raster-4326-3857");
+}
+
+#[test]
+fn raster_rgb_8857() {
+    assert_scene("raster-rgb-8857");
+}
+
+/// A raster scene's SVG embeds its one image, or links it.
+#[test]
+fn raster_scenes_embed_one_image_in_the_svg() {
+    let name = "raster-4326-3857";
+    let Some(db) = database(name) else {
+        return;
+    };
+    let project = scene(name);
+    let vp = viewport(&db, &project);
+    let dl = display_list(&db, &project, &vp);
+    let svg = write_svg(&dl, WIDTH, HEIGHT, None, &SvgOptions::default()).unwrap();
+    assert_eq!(svg.svg.matches("<image").count(), 1);
+    assert_eq!(svg.svg.matches("data:image/png;base64,").count(), 1);
+    let options = SvgOptions {
+        images: carto_render::SvgImages::Link {
+            prefix: "map-image-".into(),
+        },
+        ..Default::default()
+    };
+    let linked = write_svg(&dl, WIDTH, HEIGHT, None, &options).unwrap();
+    assert_eq!(linked.linked_images.len(), 1);
+    assert!(linked.svg.contains("map-image-1.png"));
+    assert!(!linked.svg.contains("base64"));
 }
 
 /// The polygons scene exported at 144 dpi (#23): the same 320×200-point
@@ -1434,12 +1540,17 @@ fn a_missing_label_fails() {
 /// Nor in `presets-8857`, the densest scene by far (some 40 place labels
 /// and 190 markers in 320×200): shifted, it scores 0.024. Its data is as
 /// fixed as the corpus's, and the Metal check covers it too.
+///
+/// Nor in `raster-rgb-8857` (0.023): a raster's edge falls on whole
+/// samples of its image, half a point apart, so shifted 0.3 px it moves by
+/// a sample or not at all, across the whole height of the scene, where a
+/// vector edge's anti-aliasing follows it. The Metal check covers it.
 #[test]
 fn sub_pixel_jitter_passes() {
     let Some(db) = database("sub_pixel_jitter_passes") else {
         return;
     };
-    let uncalibrated = ["world-3035", PRESETS];
+    let uncalibrated = ["world-3035", PRESETS, "raster-rgb-8857"];
     let calibrated = |name: &&str| available(name) && !uncalibrated.contains(name);
     for name in SCENES.into_iter().filter(calibrated) {
         let score = score_change(&db, name, |_, vp| {

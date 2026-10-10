@@ -67,8 +67,8 @@ use rayon::prelude::*;
 use crate::RenderError;
 use crate::picture::PictureKeys;
 use crate::scene::{
-    Fragment, VERTEX_BUDGET, ViewTransform, Viewport, assemble, build_fragment,
-    drawn_vector_layers, query_rect,
+    Fragment, VERTEX_BUDGET, ViewTransform, Viewport, assemble, build_fragment, drawn_layers,
+    query_rect,
 };
 
 /// How far the zoom may drift from the built scene, as a factor either way,
@@ -814,7 +814,7 @@ impl LayerCache {
     ) -> Result<(DisplayList, HashMap<String, u64>), RenderError> {
         self.scenes += 1;
         let scene = self.scenes;
-        let layers = drawn_vector_layers(project, vp);
+        let layers = drawn_layers(project, vp);
         let keys: Vec<FragmentKey> = layers
             .iter()
             .map(|l| FragmentKey::new(l, project, vp, data_version))

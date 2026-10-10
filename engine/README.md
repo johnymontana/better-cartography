@@ -409,6 +409,54 @@ carto style set map.bcarto <lakes-layer> --json - <<'EOF'
 EOF
 ```
 
+## Raster layers
+
+`carto add` adds a GDAL raster (a GeoTIFF, or an `http(s)://` URL of a cloud-optimized
+GeoTIFF, read through `/vsicurl/`) as a raster layer that reads the file in place, by its
+absolute path; a file with vector layers is imported as before. One or two bands draw the first
+through viridis, three or more as RGB (with the band GDAL calls alpha as the alpha).
+
+```sh
+carto add map.bcarto dem.tif
+carto style get map.bcarto <dem-layer>
+carto style set map.bcarto <dem-layer> --json \
+  '{"bands":{"type":"single_band","band":1,"ramp":"hypsometric","min":0,"max":4000}}'
+carto style set map.bcarto <image-layer> --json '{"bands":{"type":"rgb","levels":{"gamma":2.2}}}'
+```
+
+The raster style, every field optional (the defaults shown):
+
+```json
+{"bands": {"type": "single_band", "band": 1, "ramp": "viridis",
+           "min": null, "max": null, "interpolate": true},
+ "resampling": "bilinear",
+ "nodata_transparent": true}
+```
+
+- `ramp` is a library ramp (`carto style ramps`) stretched from `min` to `max` (unset: the
+  band's approximate minimum and maximum, computed once from an overview), or stops at data
+  values, `[[0, "#2166ac"], [1000, "#f7f7f7"], [3000, "#b2182b"]]`. `interpolate: false` steps:
+  a named ramp becomes as many equal classes as it has colours, stops hold their colour up to
+  the next.
+- `{"type": "rgb", "red": 1, "green": 2, "blue": 3, "alpha": 4, "levels": {"black": 0,
+  "white": 255, "gamma": 1}}`: each channel is `((v - black) / (white - black)) ^ (1 / gamma)`,
+  clamped; a gamma above 1 brightens.
+- `resampling` is `nearest`, `bilinear` or `cubic`; `nodata_transparent: false` draws the
+  nodata value as a value. Outside the raster is always transparent.
+
+**Reading.** A raster layer is read for the view at two samples per point
+(`RASTER_SAMPLES_PER_POINT`): sharp on a Retina canvas and in a 144-dpi export; a 300-dpi
+export draws those samples scaled up (a resolution-aware read is a follow-up, with #164), and
+a page over 16 M samples reads fewer. A north-up raster in the map CRS is read straight from
+the file with a fractional window, so it stays aligned zoomed in; any other is warped into the
+view with `GDALWarp`, which marks what lies outside the raster in an alpha band and, with
+`CHECK_WITH_INVERT_PROJ`, leaves out what lies beyond the projection's domain. Both let GDAL
+read the overview that fits the samples, so a COG with overviews is not read at full resolution
+at the world view (`RUST_LOG=carto_data=debug` logs each read's window and buffer). The render
+thread keeps one reader per file on each worker, reopened when the file changes. A raster that
+cannot be read draws nothing and is a render warning: `layer “dem”: could not read dem.tif:
+<GDAL's message>`.
+
 ## Export
 
 `carto export` writes SVG (`carto-render::svg`), PNG, GeoTIFF (8 or 16 bits) or JPEG; the

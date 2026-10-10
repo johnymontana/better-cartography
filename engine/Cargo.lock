@@ -555,6 +555,7 @@ dependencies = [
  "carto-session",
  "clap",
  "serde_json",
+ "tempfile",
  "tracing-subscriber",
 ]
 
@@ -590,6 +591,7 @@ dependencies = [
 name = "carto-ffi"
 version = "0.1.0"
 dependencies = [
+ "carto-data",
  "carto-render",
  "carto-session",
  "tempfile",

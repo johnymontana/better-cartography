@@ -420,6 +420,19 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   gains `rotation` and `placement` (`MarkerPlacementSpec`) and `MarkerShapeSpec` the new
   shapes; the app's marker inspector offers every shape and keeps rotation and placement.
   `carto_labels::pole` and `ring_area` are public. Golden scene `markers-3857`.
+- Raster layers in the engine (#212): a raster layer reads a window of a GDAL raster for the
+  view (`carto_data::RasterReader`: a north-up raster in the map CRS straight from the file,
+  any other warped with `GDALWarp`, GDAL picking the overview that fits) at two samples per
+  point, colours it by its `RasterStyle` (one band through a named ramp or stops, stepped or
+  blended, `min`/`max` from the band's statistics when unset; or RGB with levels and an alpha
+  band; resampling; nodata transparent) and draws it as one image, in the canvas, PNG, TIFF,
+  JPEG and SVG (embedded or linked). A raster that cannot be read is a render warning, not a
+  failed render. `Session::import_raster` (`carto add` detects a raster; `Engine.import_raster`),
+  `raster_style`/`set_raster_style` as one undo step (`SetRasterStyle`), `carto style get|set`
+  for raster layers (`--json` also takes inline JSON), and carto-ffi's `RasterStyleSpec`,
+  `BandStyleSpec`, `RampSpec`, `LevelsSpec`, `Resampling` and `Engine.raster_info`. Zoom to All,
+  the "All layers" extent and a CRS change frame raster layers too. `project.json` keeps schema
+  1: a raster layer written before reads with the default style.
 
 ### Changed
 - The app targets macOS 27.0 (ADR 0006), and so does the engine since its CI job moved to the

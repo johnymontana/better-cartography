@@ -3,6 +3,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+pub use crate::raster_style::{BandStyle, Levels, RampSpec, RasterStyle, Resampling};
+
 /// A style property value: a constant, or a SQL expression that DuckDB
 /// evaluates per feature at render time (M1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

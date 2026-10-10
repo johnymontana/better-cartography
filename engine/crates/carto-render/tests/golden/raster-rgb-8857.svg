@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <rect fill="#ffffff" height="200" id="background" width="320"/>
+  <g data-layer="rgb.tif" data-name="rgb.tif" id="rgb_x2E_tif">
+    <image height="200" preserveAspectRatio="none" width="320" x="0" xlink:href="data:image/png;base64,…" y="0"/>
+  </g>
+  <g data-layer="polygons" id="polygons">
+    <path d="M47.07 180.94L144.9 172.74L154.95 66.91L94.08 26.97L40.87 83.04L47.07 180.94ZM77.51 139.98L77.14 91.13L113.41 91.13L114.09 139.98L77.51 139.98Z" data-id="0" fill="none" fill-rule="evenodd" id="polygons.0" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.6" stroke-width="1.5"/>
+    <path d="M181.51 164.54L230.57 180.94L254.08 131.81L216.49 99.24L181.51 164.54ZM191.34 74.96L239.93 83.04L254.72 34.91L206.12 19.06L191.34 74.96ZM267.27 180.94L279.13 156.34L260.63 148.16L267.27 180.94Z" data-id="1" fill="none" fill-rule="evenodd" id="polygons.1" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.6" stroke-width="1.5"/>
+  </g>
+</svg>

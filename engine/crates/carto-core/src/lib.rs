@@ -11,6 +11,7 @@ pub mod geo;
 pub mod library;
 pub mod package;
 pub mod project;
+pub mod raster_style;
 pub mod schema;
 pub mod style;
 pub mod terrain;
@@ -19,6 +20,7 @@ pub use geo::{Bbox, Crs};
 pub use project::{
     Layer, LayerId, LayerKind, Project, RasterSource, SCHEMA_VERSION, VectorSource, View,
 };
+pub use raster_style::{BandStyle, Levels, RampSpec, RasterStyle, Resampling};
 pub use style::{
     Color, Expr, FillSymbol, GradientShape, GradientSpec, LabelFont, LabelHalo, LabelObstacle,
     LabelSymbol, MarkerPlacement, MarkerShape, MarkerSymbol, Placement, Rule, SimpleStyle,

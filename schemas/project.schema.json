@@ -192,6 +192,20 @@
             "source": {
               "$ref": "#/$defs/RasterSource"
             },
+            "style": {
+              "description": "Projects written before raster styles read with the default.",
+              "$ref": "#/$defs/RasterStyle",
+              "default": {
+                "bands": {
+                  "type": "single_band",
+                  "band": 1,
+                  "ramp": "viridis",
+                  "interpolate": true
+                },
+                "resampling": "bilinear",
+                "nodata_transparent": true
+              }
+            },
             "type": {
               "type": "string",
               "const": "raster"
@@ -987,6 +1001,7 @@
       "default": false
     },
     "RasterSource": {
+      "description": "A raster file read through GDAL on demand: a local path, or an\n`http(s)://` URL (a cloud-optimized GeoTIFF), read through `/vsicurl/`.",
       "type": "object",
       "properties": {
         "path": {
@@ -995,6 +1010,189 @@
       },
       "required": [
         "path"
+      ]
+    },
+    "RasterStyle": {
+      "description": "How a raster layer draws.",
+      "type": "object",
+      "properties": {
+        "bands": {
+          "description": "Which bands draw, and how their values become colours.",
+          "$ref": "#/$defs/BandStyle",
+          "default": {
+            "type": "single_band",
+            "band": 1,
+            "ramp": "viridis",
+            "interpolate": true
+          }
+        },
+        "resampling": {
+          "description": "How source pixels are resampled to the screen.",
+          "$ref": "#/$defs/Resampling",
+          "default": "bilinear"
+        },
+        "nodata_transparent": {
+          "description": "Pixels holding a band's nodata value are transparent. With `false`\nthe nodata value is an ordinary value. Outside the raster is always\ntransparent.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "BandStyle": {
+      "description": "The bands a raster layer draws.",
+      "oneOf": [
+        {
+          "description": "One band's values through a colour ramp: a named ramp stretched from\n`min` to `max`, or stops at data values.",
+          "type": "object",
+          "properties": {
+            "band": {
+              "description": "1-based band number.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "default": 1
+            },
+            "ramp": {
+              "$ref": "#/$defs/RampSpec",
+              "default": "viridis"
+            },
+            "min": {
+              "description": "The value at the ramp's first colour; `None`: the band's\napproximate minimum. Not used by a ramp of stops.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "max": {
+              "description": "The value at the ramp's last colour; `None`: the band's\napproximate maximum. Not used by a ramp of stops.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "interpolate": {
+              "description": "Blend between the ramp's colours (`true`), or step: each value\ntakes the colour of the class it falls in.",
+              "type": "boolean",
+              "default": true
+            },
+            "type": {
+              "type": "string",
+              "const": "single_band"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Three bands as red, green and blue, with levels applied to each.",
+          "type": "object",
+          "properties": {
+            "red": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "default": 1
+            },
+            "green": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "default": 2
+            },
+            "blue": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "default": 3
+            },
+            "alpha": {
+              "description": "A band of opacity, 0 (transparent) to 255.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "levels": {
+              "$ref": "#/$defs/Levels",
+              "default": {
+                "black": 0.0,
+                "white": 255.0,
+                "gamma": 1.0
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "rgb"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "RampSpec": {
+      "description": "A single band's colour ramp: the name of a library ramp\n([`library::ramps`]), its colours evenly spaced from `min` to `max`, or\nstops, each a data value and its colour, in ascending order.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "number",
+                "format": "double"
+              },
+              {
+                "$ref": "#/$defs/Color"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        }
+      ]
+    },
+    "Levels": {
+      "description": "Levels for an RGB raster, per channel: values from `black` to `white`\nstretch to the full range, then `gamma` above 1 brightens the midtones\n(`out = ((v - black) / (white - black)) ^ (1 / gamma)`, clamped).",
+      "type": "object",
+      "properties": {
+        "black": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "white": {
+          "type": "number",
+          "format": "double",
+          "default": 255.0
+        },
+        "gamma": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Resampling": {
+      "description": "How source pixels are resampled when a raster is read for the view.",
+      "type": "string",
+      "enum": [
+        "nearest",
+        "bilinear",
+        "cubic"
       ]
     },
     "TerrainPipeline": {
