@@ -130,8 +130,8 @@ pub struct CompiledQuery {
     pub sql: String,
     /// The value of each `?` in [`sql`](Self::sql), in order: the render
     /// parameters, `None` (bound as `NULL`) for a value that is not finite.
-    /// Style SQL adds none; a `?` in an expression makes the count wrong,
-    /// which DuckDB rejects like any other error in it.
+    /// Style SQL may add none: a placeholder in an expression (`?`, `$1`,
+    /// `$name`) is refused before the query is prepared (#187).
     pub params: Vec<Option<f64>>,
     pub slots: Vec<Slot>,
 }
