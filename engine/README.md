@@ -273,11 +273,15 @@ red) to `engine/target/golden-diffs/`, which CI uploads as the `golden-diffs` ar
 
 ## Projection domains
 
-A geographic layer (WGS 84, NAD83, ETRS89, OGC:CRS84) is clipped to the map
-projection's domain before DuckDB projects it, and split where the projection cuts the
-globe open (`carto_data::domain`, #12), so nothing streaks across the map or runs off
-to infinity. A feature wholly outside the domain is left out of the render and of the
-extent the map zooms to.
+A geographic layer (one whose CRS GDAL reads as geographic in degrees,
+`carto_data::is_geographic`, however it is spelled: WGS 84, NAD83, ETRS89, OGC:CRS84,
+`EPSG:4283`, a WKT definition; #115) is clipped to the map projection's domain before
+DuckDB projects it, and split where the projection cuts the globe open
+(`carto_data::domain`, #12), so nothing streaks across the map or runs off to infinity.
+A feature wholly outside the domain is left out of the render and of the extent the map
+zooms to. The domains are in longitudes east of Greenwich, so a geographic layer on
+another prime meridian (NTF (Paris), EPSG:4807) is cut 2.34° from where it should be
+(#121).
 
 | Projection method (PROJ) | Domain |
 |--------------------------|--------|
