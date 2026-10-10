@@ -203,11 +203,97 @@
       "type": "string",
       "pattern": "^\\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\\s*$"
     },
+    "GradientSpec": {
+      "description": "A colour gradient across each feature's bounding box, for a fill or a\nstroke: `{\"kind\": {\"type\": \"linear\", \"angle_deg\": 90}, \"stops\":\n[{\"offset\": 0, \"color\": \"#bbdefb\"}, {\"offset\": 1, \"color\": \"#1e88e5\"}]}`.\nStop colours are constants or SQL like any colour.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/GradientShape"
+        },
+        "stops": {
+          "description": "2 to [`GradientSpec::MAX_STOPS`] stops, offsets ascending in 0..1.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StopSpec"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "stops"
+      ]
+    },
+    "GradientShape": {
+      "description": "The shape of a [`GradientSpec`].",
+      "oneOf": [
+        {
+          "description": "Along a line through the feature's bounding box: `angle_deg` 0 runs\nleft to right, 90 bottom to top, 180 right to left. The box is\ntreated as a square, so the angle is exact on square boxes and\nfollows the box's diagonal otherwise (as SVG's\n`objectBoundingBox`).",
+          "type": "object",
+          "properties": {
+            "angle_deg": {
+              "type": "number",
+              "format": "double",
+              "default": 0.0
+            },
+            "type": {
+              "type": "string",
+              "const": "linear"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "From the bounding box's centre (offset 0) out to its sides (offset\n1), an ellipse in a box that is not square.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "radial"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "StopSpec": {
+      "description": "One colour of a [`GradientSpec`].",
+      "type": "object",
+      "properties": {
+        "offset": {
+          "description": "Where the colour sits along the gradient, 0 to 1.",
+          "type": "number",
+          "format": "double"
+        },
+        "color": {
+          "$ref": "#/$defs/Expr_of_Color"
+        }
+      },
+      "required": [
+        "offset",
+        "color"
+      ]
+    },
     "FillSymbol": {
       "type": "object",
       "properties": {
         "color": {
+          "description": "The fill colour; with a [`gradient`](Self::gradient), what a stop\nwhose SQL gives no usable colour takes instead, and what a feature is\nfilled with where the gradient cannot be drawn.",
           "$ref": "#/$defs/Expr_of_Color"
+        },
+        "gradient": {
+          "description": "Fill with a gradient across each feature instead of `color`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GradientSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -238,6 +324,7 @@
       "type": "object",
       "properties": {
         "color": {
+          "description": "The line colour; with a [`gradient`](Self::gradient), the fallback\nas for [`FillSymbol::color`].",
           "$ref": "#/$defs/Expr_of_Color"
         },
         "width": {
@@ -253,6 +340,17 @@
             "type": "number",
             "format": "double"
           }
+        },
+        "gradient": {
+          "description": "Paint the line with a gradient across each feature instead of\n`color`. Not on a marker's outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GradientSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

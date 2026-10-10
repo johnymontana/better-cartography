@@ -7,8 +7,9 @@
 
 use crate::{Engine, EngineError, StyleColor};
 use carto_session::style::{
-    Expr, FillSymbol, LabelFont, LabelHalo, LabelObstacle, LabelSymbol, MarkerShape, MarkerSymbol,
-    Placement, Rule, StrokeSymbol, Symbol, SymbolLayer, VectorStyle,
+    Expr, FillSymbol, GradientShape, GradientSpec as CoreGradientSpec, LabelFont, LabelHalo,
+    LabelObstacle, LabelSymbol, MarkerShape, MarkerSymbol, Placement, Rule,
+    StopSpec as CoreStopSpec, StrokeSymbol, Symbol, SymbolLayer, VectorStyle,
 };
 
 /// A colour property: a constant, or SQL giving a hex colour per feature.
@@ -145,7 +146,10 @@ pub struct StyleRule {
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum SymbolLayerSpec {
     Fill {
+        /// The colour, or with a gradient the colour of stops whose SQL
+        /// gives nothing usable.
         color: ColorValue,
+        gradient: Option<GradientSpec>,
     },
     Stroke {
         stroke: StrokeSpec,
@@ -170,6 +174,69 @@ pub struct StrokeSpec {
     pub width: NumberValue,
     /// Dash and gap lengths in points; `None` is a solid line.
     pub dash: Option<Vec<f64>>,
+    /// Paint the line with a gradient; `None` on a marker's outline.
+    pub gradient: Option<GradientSpec>,
+}
+
+/// A colour gradient across each feature's bounding box: 2 to 8 stops at
+/// ascending offsets in 0..1.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct GradientSpec {
+    pub kind: GradientKindSpec,
+    pub stops: Vec<StopSpec>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum GradientKindSpec {
+    /// `angle_deg` 0 runs left to right, 90 bottom to top.
+    Linear { angle_deg: f64 },
+    /// From the centre out to the sides.
+    Radial,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct StopSpec {
+    /// 0 to 1 along the gradient.
+    pub offset: f64,
+    pub color: ColorValue,
+}
+
+impl From<CoreGradientSpec> for GradientSpec {
+    fn from(g: CoreGradientSpec) -> Self {
+        let CoreGradientSpec { kind, stops } = g;
+        GradientSpec {
+            kind: match kind {
+                GradientShape::Linear { angle_deg } => GradientKindSpec::Linear { angle_deg },
+                GradientShape::Radial => GradientKindSpec::Radial,
+            },
+            stops: stops
+                .into_iter()
+                .map(|CoreStopSpec { offset, color }| StopSpec {
+                    offset,
+                    color: color.into(),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<GradientSpec> for CoreGradientSpec {
+    fn from(g: GradientSpec) -> Self {
+        let GradientSpec { kind, stops } = g;
+        CoreGradientSpec {
+            kind: match kind {
+                GradientKindSpec::Linear { angle_deg } => GradientShape::Linear { angle_deg },
+                GradientKindSpec::Radial => GradientShape::Radial,
+            },
+            stops: stops
+                .into_iter()
+                .map(|StopSpec { offset, color }| CoreStopSpec {
+                    offset,
+                    color: color.into(),
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -305,8 +372,9 @@ impl From<SymbolLayer> for SymbolLayerSpec {
     fn from(l: SymbolLayer) -> Self {
         // No `_` arm: a new kind of symbol layer must get a record.
         match l {
-            SymbolLayer::Fill(FillSymbol { color }) => SymbolLayerSpec::Fill {
+            SymbolLayer::Fill(FillSymbol { color, gradient }) => SymbolLayerSpec::Fill {
                 color: color.into(),
+                gradient: gradient.map(Into::into),
             },
             SymbolLayer::Stroke(s) => SymbolLayerSpec::Stroke { stroke: s.into() },
             SymbolLayer::Marker(MarkerSymbol {
@@ -330,8 +398,9 @@ impl From<SymbolLayer> for SymbolLayerSpec {
 impl From<SymbolLayerSpec> for SymbolLayer {
     fn from(l: SymbolLayerSpec) -> Self {
         match l {
-            SymbolLayerSpec::Fill { color } => SymbolLayer::Fill(FillSymbol {
+            SymbolLayerSpec::Fill { color, gradient } => SymbolLayer::Fill(FillSymbol {
                 color: color.into(),
+                gradient: gradient.map(Into::into),
             }),
             SymbolLayerSpec::Stroke { stroke } => SymbolLayer::Stroke(stroke.into()),
             SymbolLayerSpec::Marker {
@@ -352,22 +421,34 @@ impl From<SymbolLayerSpec> for SymbolLayer {
 
 impl From<StrokeSymbol> for StrokeSpec {
     fn from(s: StrokeSymbol) -> Self {
-        let StrokeSymbol { color, width, dash } = s;
+        let StrokeSymbol {
+            color,
+            width,
+            dash,
+            gradient,
+        } = s;
         StrokeSpec {
             color: color.into(),
             width: width.into(),
             dash,
+            gradient: gradient.map(Into::into),
         }
     }
 }
 
 impl From<StrokeSpec> for StrokeSymbol {
     fn from(s: StrokeSpec) -> Self {
-        let StrokeSpec { color, width, dash } = s;
+        let StrokeSpec {
+            color,
+            width,
+            dash,
+            gradient,
+        } = s;
         StrokeSymbol {
             color: color.into(),
             width: width.into(),
             dash,
+            gradient: gradient.map(Into::into),
         }
     }
 }
@@ -701,6 +782,16 @@ mod tests {
     /// and triangle markers with SQL sizes, translucent colours, line and
     /// polygon placements, an italic constant label, SQL label sizes and
     /// colours.
+    /// Gradients (#208): a linear fill with an SQL stop and a radial
+    /// stroke with a hard stop.
+    const GRADIENTS: &str = r##"{"rules": [{"name": "lakes", "symbol": {"layers": [
+        {"type": "fill", "color": "#90caf9", "gradient": {"kind": {"type": "linear", "angle_deg": 90},
+         "stops": [{"offset": 0, "color": "#bbdefb"},
+                   {"offset": 1, "color": {"sql": "CASE WHEN name_len > 10 THEN '#0d47a1' END"}}]}},
+        {"type": "stroke", "color": "#1565c0", "width": 1, "gradient": {"kind": {"type": "radial"},
+         "stops": [{"offset": 0, "color": "#ffffff"}, {"offset": 0.5, "color": "#ffffff"},
+                   {"offset": 0.5, "color": "#000000"}]}}]}}]}"##;
+
     const EVERYTHING_ELSE: &str = r##"{"obstacle": "outline", "rules": [
       {"name": "trails", "min_scale": 1000, "symbol": {"layers": [
         {"type": "stroke", "color": "#6d4c41cc", "width": 1.25, "dash": [4, 2, 0.5, 2]},
@@ -735,6 +826,7 @@ mod tests {
             ("towns", TOWNS_STYLE),
             ("leaders", LEADERS),
             ("everything else", EVERYTHING_ELSE),
+            ("gradients", GRADIENTS),
         ] {
             let style = VectorStyle::from_json(json).unwrap_or_else(|e| panic!("{name}: {e}"));
             styles.push((name, style));
@@ -776,6 +868,29 @@ mod tests {
         );
         let rules = StyleRules::from(VectorStyle::from_json(EVERYTHING_ELSE).unwrap());
         assert_eq!(rules.obstacle, ObstacleMode::Outline);
+
+        let rules = StyleRules::from(VectorStyle::from_json(GRADIENTS).unwrap());
+        let [
+            SymbolLayerSpec::Fill {
+                gradient: Some(fill),
+                ..
+            },
+            SymbolLayerSpec::Stroke { stroke },
+        ] = &rules.rules[0].layers[..]
+        else {
+            panic!("a gradient fill and stroke: {rules:?}");
+        };
+        assert_eq!(fill.kind, GradientKindSpec::Linear { angle_deg: 90.0 });
+        assert_eq!(
+            fill.stops[1],
+            StopSpec {
+                offset: 1.0,
+                color: ColorValue::Sql("CASE WHEN name_len > 10 THEN '#0d47a1' END".into()),
+            }
+        );
+        let stroke_gradient = stroke.gradient.as_ref().unwrap();
+        assert_eq!(stroke_gradient.kind, GradientKindSpec::Radial);
+        assert_eq!(stroke_gradient.stops.len(), 3);
     }
 
     const LAYER: &str = "6a1f0f0e-8d3b-4c55-9a51-2b7f1e0c9d41";
@@ -898,6 +1013,7 @@ mod tests {
                     }),
                     width: NumberValue::Constant(1.0),
                     dash: None,
+                    gradient: None,
                 }
             }
         );

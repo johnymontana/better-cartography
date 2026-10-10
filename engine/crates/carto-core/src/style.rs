@@ -273,11 +273,13 @@ impl VectorStyle {
             layers: vec![
                 SymbolLayer::Fill(FillSymbol {
                     color: Color::rgb(0xcf, 0xd8, 0xdc).into(),
+                    gradient: None,
                 }),
                 SymbolLayer::Stroke(StrokeSymbol {
                     color: Color::rgb(0x45, 0x5a, 0x64).into(),
                     width: 0.6.into(),
                     dash: None,
+                    gradient: None,
                 }),
             ],
         })
@@ -289,6 +291,7 @@ impl VectorStyle {
                 color: Color::rgb(0x37, 0x47, 0x4f).into(),
                 width: 1.0.into(),
                 dash: None,
+                gradient: None,
             })],
         })
     }
@@ -303,6 +306,7 @@ impl VectorStyle {
                     color: Color::WHITE.into(),
                     width: 1.0.into(),
                     dash: None,
+                    gradient: None,
                 }),
             })],
         })
@@ -322,8 +326,9 @@ impl VectorStyle {
     }
 
     /// Checks serde cannot express: constant widths, sizes and dash lengths
-    /// are finite and non-negative, SQL expressions are not empty, and scale
-    /// ranges are ordered.
+    /// are finite and non-negative, SQL expressions are not empty, scale
+    /// ranges are ordered, and gradients have 2 to 8 stops at ascending
+    /// offsets in 0..1 and a finite angle.
     pub fn validate(&self) -> Result<(), StyleError> {
         for rule in &self.rules {
             let name = rule.name.as_str();
@@ -337,13 +342,29 @@ impl VectorStyle {
             }
             for layer in &rule.symbol.layers {
                 match layer {
-                    SymbolLayer::Fill(f) => check_sql(name, "fill color", &f.color)?,
-                    SymbolLayer::Stroke(s) => check_stroke(name, s)?,
+                    SymbolLayer::Fill(f) => {
+                        check_sql(name, "fill color", &f.color)?;
+                        if let Some(g) = &f.gradient {
+                            g.validate(name, "fill")?;
+                        }
+                    }
+                    SymbolLayer::Stroke(s) => {
+                        check_stroke(name, s)?;
+                        if let Some(g) = &s.gradient {
+                            g.validate(name, "stroke")?;
+                        }
+                    }
                     SymbolLayer::Marker(m) => {
                         check_length(name, "marker size", &m.size)?;
                         check_sql(name, "marker fill", &m.fill)?;
                         if let Some(s) = &m.stroke {
                             check_stroke(name, s)?;
+                            if s.gradient.is_some() {
+                                return Err(StyleError::invalid(
+                                    name,
+                                    "a marker's stroke takes no gradient",
+                                ));
+                            }
                         }
                     }
                     SymbolLayer::Label(l) => l.validate(name)?,
@@ -414,6 +435,7 @@ impl VectorStyle {
                     0,
                     SymbolLayer::Fill(FillSymbol {
                         color: color.into(),
+                        gradient: None,
                     }),
                 );
             }
@@ -435,6 +457,7 @@ impl VectorStyle {
                 color: simple.stroke.map_or(default.color, Into::into),
                 width: simple.stroke_width.map_or(default.width, Into::into),
                 dash: None,
+                gradient: None,
             }));
             return;
         };
@@ -563,16 +586,38 @@ pub enum SymbolLayer {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FillSymbol {
+    /// The fill colour; with a [`gradient`](Self::gradient), what a stop
+    /// whose SQL gives no usable colour takes instead, and what a feature is
+    /// filled with where the gradient cannot be drawn.
     pub color: Expr<Color>,
+    /// Fill with a gradient across each feature instead of `color`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<GradientSpec>,
+}
+
+impl FillSymbol {
+    /// A solid fill.
+    pub fn solid(color: impl Into<Expr<Color>>) -> Self {
+        FillSymbol {
+            color: color.into(),
+            gradient: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct StrokeSymbol {
+    /// The line colour; with a [`gradient`](Self::gradient), the fallback
+    /// as for [`FillSymbol::color`].
     pub color: Expr<Color>,
     /// Width in points (1/72 in) at the output size.
     pub width: Expr<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dash: Option<Vec<f64>>,
+    /// Paint the line with a gradient across each feature instead of
+    /// `color`. Not on a marker's outline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<GradientSpec>,
 }
 
 impl Default for StrokeSymbol {
@@ -582,8 +627,102 @@ impl Default for StrokeSymbol {
             color: Color::BLACK.into(),
             width: 1.0.into(),
             dash: None,
+            gradient: None,
         }
     }
+}
+
+/// A colour gradient across each feature's bounding box, for a fill or a
+/// stroke: `{"kind": {"type": "linear", "angle_deg": 90}, "stops":
+/// [{"offset": 0, "color": "#bbdefb"}, {"offset": 1, "color": "#1e88e5"}]}`.
+/// Stop colours are constants or SQL like any colour.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GradientSpec {
+    pub kind: GradientShape,
+    /// 2 to [`GradientSpec::MAX_STOPS`] stops, offsets ascending in 0..1.
+    pub stops: Vec<StopSpec>,
+}
+
+impl GradientSpec {
+    /// The most stops a gradient takes.
+    pub const MAX_STOPS: usize = 8;
+
+    fn validate(&self, rule: &str, what: &str) -> Result<(), StyleError> {
+        let n = self.stops.len();
+        if !(2..=Self::MAX_STOPS).contains(&n) {
+            return Err(StyleError::invalid(
+                rule,
+                format!(
+                    "{what} gradient needs 2 to {} stops, got {n}",
+                    Self::MAX_STOPS
+                ),
+            ));
+        }
+        if let GradientShape::Linear { angle_deg } = self.kind
+            && !angle_deg.is_finite()
+        {
+            return Err(StyleError::invalid(
+                rule,
+                format!("{what} gradient angle must be a finite number, got {angle_deg}"),
+            ));
+        }
+        let mut previous = 0.0;
+        for (i, stop) in self.stops.iter().enumerate() {
+            let offset = stop.offset;
+            if !(0.0..=1.0).contains(&offset) {
+                return Err(StyleError::invalid(
+                    rule,
+                    format!(
+                        "{what} gradient stop {} offset must be 0 to 1, got {offset}",
+                        i + 1
+                    ),
+                ));
+            }
+            if offset < previous {
+                return Err(StyleError::invalid(
+                    rule,
+                    format!(
+                        "{what} gradient stop offsets must ascend: stop {} at {offset} \
+                         comes after {previous}",
+                        i + 1
+                    ),
+                ));
+            }
+            previous = offset;
+            check_sql(
+                rule,
+                &format!("{what} gradient stop {} color", i + 1),
+                &stop.color,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// The shape of a [`GradientSpec`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum GradientShape {
+    /// Along a line through the feature's bounding box: `angle_deg` 0 runs
+    /// left to right, 90 bottom to top, 180 right to left. The box is
+    /// treated as a square, so the angle is exact on square boxes and
+    /// follows the box's diagonal otherwise (as SVG's
+    /// `objectBoundingBox`).
+    Linear {
+        #[serde(default)]
+        angle_deg: f64,
+    },
+    /// From the bounding box's centre (offset 0) out to its sides (offset
+    /// 1), an ellipse in a box that is not square.
+    Radial,
+}
+
+/// One colour of a [`GradientSpec`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct StopSpec {
+    /// Where the colour sits along the gradient, 0 to 1.
+    pub offset: f64,
+    pub color: Expr<Color>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1046,6 +1185,7 @@ mod tests {
             color: Expr::Sql {
                 sql: "color_ramp(pop_est)".into(),
             },
+            gradient: None,
         });
         assert_eq!(sql.simple_style(), None);
     }
@@ -1080,6 +1220,7 @@ mod tests {
         // SQL values are replaced by the constant.
         style.rules[0].symbol.layers[0] = SymbolLayer::Fill(FillSymbol {
             color: Expr::Sql { sql: "c".into() },
+            gradient: None,
         });
         style.set_simple_style(&SimpleStyle {
             fill: Some(Color::WHITE),
@@ -1369,6 +1510,144 @@ mod tests {
         assert!(
             bad(r#"{"type": "label", "text": "x", "placement": {"type": "spiral"}}"#)
                 .starts_with("invalid style JSON")
+        );
+    }
+
+    /// The issue's lakes style: a vertical gradient from light to dark
+    /// blue over a fallback colour.
+    const LAKES: &str = r##"{"rules":[{"name":"l","symbol":{"layers":[{"type":"fill","color":"#90caf9","gradient":{"kind":{"type":"linear","angle_deg":90},"stops":[{"offset":0,"color":"#bbdefb"},{"offset":1,"color":"#1e88e5"}]}}]}}]}"##;
+
+    #[test]
+    fn gradients_parse_validate_and_round_trip() {
+        let style = VectorStyle::from_json(LAKES).unwrap();
+        let SymbolLayer::Fill(fill) = &style.rules[0].symbol.layers[0] else {
+            panic!("a fill: {style:?}");
+        };
+        assert_eq!(fill.color, Color::rgb(0x90, 0xca, 0xf9).into());
+        let gradient = fill.gradient.as_ref().unwrap();
+        assert_eq!(gradient.kind, GradientShape::Linear { angle_deg: 90.0 });
+        assert_eq!(
+            gradient.stops,
+            [
+                StopSpec {
+                    offset: 0.0,
+                    color: Color::rgb(0xbb, 0xde, 0xfb).into()
+                },
+                StopSpec {
+                    offset: 1.0,
+                    color: Color::rgb(0x1e, 0x88, 0xe5).into()
+                },
+            ]
+        );
+        let json = style.to_json().unwrap();
+        assert_eq!(VectorStyle::from_json(&json).unwrap(), style);
+
+        // A radial stroke with a stop colour from SQL; the angle of a
+        // linear gradient defaults to 0.
+        let stroke = r##"{"rules":[{"name":"s","symbol":{"layers":[
+            {"type":"stroke","color":"#000","width":2,"gradient":{"kind":{"type":"radial"},
+             "stops":[{"offset":0,"color":{"sql":"CASE WHEN n > 1 THEN '#fff' END"}},
+                      {"offset":0.5,"color":"#888"},{"offset":0.5,"color":"#000"}]}},
+            {"type":"fill","color":"#fff","gradient":{"kind":{"type":"linear"},
+             "stops":[{"offset":0,"color":"#fff"},{"offset":1,"color":"#000"}]}}]}}]}"##;
+        let style = VectorStyle::from_json(stroke).unwrap();
+        let [SymbolLayer::Stroke(s), SymbolLayer::Fill(f)] = &style.rules[0].symbol.layers[..]
+        else {
+            panic!("a stroke and a fill: {style:?}");
+        };
+        let g = s.gradient.as_ref().unwrap();
+        assert_eq!(g.kind, GradientShape::Radial);
+        assert!(g.stops[0].color.sql().is_some());
+        let linear = f.gradient.as_ref().unwrap();
+        assert_eq!(linear.kind, GradientShape::Linear { angle_deg: 0.0 });
+        assert_eq!(
+            VectorStyle::from_json(&style.to_json().unwrap()).unwrap(),
+            style
+        );
+
+        // Without a gradient nothing is written.
+        let plain = VectorStyle::default_polygon().to_json().unwrap();
+        assert!(!plain.contains("gradient"), "{plain}");
+    }
+
+    #[test]
+    fn invalid_gradients_are_rejected() {
+        let stops = |offsets: &[f64]| {
+            offsets
+                .iter()
+                .map(|o| format!(r##"{{"offset": {o}, "color": "#fff"}}"##))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let bad = |layer: &str| {
+            let json =
+                format!(r#"{{"rules": [{{"name": "r", "symbol": {{"layers": [{layer}]}}}}]}}"#);
+            VectorStyle::from_json(&json).unwrap_err().to_string()
+        };
+        let fill = |gradient: &str| {
+            format!(r##"{{"type": "fill", "color": "#000", "gradient": {gradient}}}"##)
+        };
+        let linear = |stops: &str| {
+            fill(&format!(
+                r#"{{"kind": {{"type": "linear", "angle_deg": 90}}, "stops": [{stops}]}}"#
+            ))
+        };
+        for (layer, message) in [
+            (
+                linear(&stops(&[0.0])),
+                "fill gradient needs 2 to 8 stops, got 1",
+            ),
+            (
+                linear(&stops(&[0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8])),
+                "got 9",
+            ),
+            (linear(&stops(&[0.0, 1.5])), "stop 2 offset must be 0 to 1"),
+            (linear(&stops(&[-0.1, 1.0])), "stop 1 offset must be 0 to 1"),
+            (
+                linear(&stops(&[0.0, 0.6, 0.4])),
+                "offsets must ascend: stop 3 at 0.4 comes after 0.6",
+            ),
+            (
+                linear(r##"{"offset": 0, "color": "#fff"}, {"offset": 1, "color": {"sql": " "}}"##),
+                "fill gradient stop 2 color has an empty SQL expression",
+            ),
+            (
+                format!(
+                    r##"{{"type": "stroke", "color": "#000", "width": 1, "gradient": {{"kind": {{"type": "radial"}}, "stops": [{}]}}}}"##,
+                    stops(&[0.5])
+                ),
+                "stroke gradient needs 2 to 8 stops",
+            ),
+            (
+                format!(
+                    r##"{{"type": "marker", "shape": "circle", "size": 4, "fill": "#fff", "stroke": {{"color": "#000", "width": 1, "gradient": {{"kind": {{"type": "radial"}}, "stops": [{}]}}}}}}"##,
+                    stops(&[0.0, 1.0])
+                ),
+                "a marker's stroke takes no gradient",
+            ),
+        ] {
+            let error = bad(&layer);
+            assert!(
+                error.starts_with("invalid style: rule “r”: ") && error.contains(message),
+                "{layer}: {error}"
+            );
+        }
+        assert!(
+            bad(&fill(r#"{"kind": {"type": "conic"}, "stops": []}"#))
+                .starts_with("invalid style JSON")
+        );
+
+        // JSON has no infinity; a style built in code can.
+        let mut style = VectorStyle::from_json(LAKES).unwrap();
+        if let SymbolLayer::Fill(f) = &mut style.rules[0].symbol.layers[0] {
+            f.gradient.as_mut().unwrap().kind = GradientShape::Linear {
+                angle_deg: f64::NAN,
+            };
+        }
+        let error = style.validate().unwrap_err().to_string();
+        assert!(
+            error.contains("fill gradient angle must be a finite number"),
+            "{error}"
         );
     }
 }

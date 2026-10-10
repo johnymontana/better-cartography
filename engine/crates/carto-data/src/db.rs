@@ -1546,11 +1546,15 @@ mod tests {
             max_scale: None,
             symbol: Symbol {
                 layers: vec![
-                    SymbolLayer::Fill(FillSymbol { color: fill }),
+                    SymbolLayer::Fill(FillSymbol {
+                        color: fill,
+                        gradient: None,
+                    }),
                     SymbolLayer::Stroke(StrokeSymbol {
                         color: Color::BLACK.into(),
                         width,
                         dash: None,
+                        gradient: None,
                     }),
                 ],
             },

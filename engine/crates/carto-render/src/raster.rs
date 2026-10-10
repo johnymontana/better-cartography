@@ -3,16 +3,16 @@ use std::io::Write;
 use std::rc::Rc;
 
 use carto_core::display_list::{
-    BlendMode, DisplayList, FillRule, Group, ImageItem, Item, LineCap, LineJoin, Path, PathCmd,
-    PathItem, TextItem,
+    BlendMode, DisplayList, FillRule, Gradient, GradientKind, GradientUnits, Group, ImageItem,
+    Item, LineCap, LineJoin, Paint, Path, PathCmd, PathItem, TextItem,
 };
 use carto_core::style::Color;
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::{
-    AlphaType, BlendMode as SkBlend, Canvas, ClipOp, Color as SkColor, ColorType, Data, FilterMode,
-    Image, ImageInfo, MipmapMode, Paint as SkPaint, PaintCap, PaintJoin, PaintStyle,
-    Path as SkPath, PathBuilder, PathEffect, PathFillType, Picture, RSXform, Rect, SamplingOptions,
-    Surface, images, surfaces,
+    AlphaType, BlendMode as SkBlend, Canvas, ClipOp, Color as SkColor, Color4f, ColorType, Data,
+    FilterMode, Image, ImageInfo, Matrix, MipmapMode, Paint as SkPaint, PaintCap, PaintJoin,
+    PaintStyle, Path as SkPath, PathBuilder, PathEffect, PathFillType, Picture, RSXform, Rect,
+    SamplingOptions, Shader, Surface, TileMode, gradient, images, surfaces,
 };
 
 use crate::{RenderError, text};
@@ -683,6 +683,16 @@ fn draw_marker_run(canvas: &Canvas, items: &[Item]) -> Option<usize> {
         }
     }
     let (first, _, radius) = marker(items.first()?)?;
+    // A gradient in scene units differs from marker to marker; one across
+    // each marker's bounds is the same on every sprite.
+    let in_points = |paint: Option<&Paint>| {
+        paint
+            .and_then(|p| p.gradient.as_ref())
+            .is_some_and(|g| g.units == GradientUnits::Points)
+    };
+    if in_points(first.fill.as_ref()) || in_points(first.stroke.as_ref().map(|s| &s.paint)) {
+        return None;
+    }
     let alike = |p: &PathItem, r: f32| {
         (r - radius).abs() <= radius * 1e-4 && p.fill == first.fill && p.stroke == first.stroke
     };
@@ -740,19 +750,26 @@ fn draw_marker_run(canvas: &Canvas, items: &[Item]) -> Option<usize> {
 
 fn draw_path(canvas: &Canvas, item: &PathItem) {
     let path = sk_path(&item.path);
+    let stroke = item.stroke.as_ref().filter(|s| s.is_drawn());
+    let gradients = item.fill.iter().chain(stroke.map(|s| &s.paint));
+    let bounds = if gradients.into_iter().any(|p| p.gradient.is_some()) {
+        item.path.bounds()
+    } else {
+        None
+    };
     if let Some(fill) = &item.fill {
         let mut paint = SkPaint::default();
         paint.set_anti_alias(true);
         paint.set_style(PaintStyle::Fill);
-        paint.set_color(sk_color(fill.color));
+        set_paint(&mut paint, fill, bounds);
         canvas.draw_path(&path, &paint);
     }
     // A zero width would be Skia's hairline; the IR draws no line instead.
-    if let Some(stroke) = item.stroke.as_ref().filter(|s| s.is_drawn()) {
+    if let Some(stroke) = stroke {
         let mut paint = SkPaint::default();
         paint.set_anti_alias(true);
         paint.set_style(PaintStyle::Stroke);
-        paint.set_color(sk_color(stroke.paint.color));
+        set_paint(&mut paint, &stroke.paint, bounds);
         paint.set_stroke_width(stroke.width);
         paint.set_stroke_cap(match stroke.cap {
             LineCap::Butt => PaintCap::Butt,
@@ -770,6 +787,57 @@ fn draw_path(canvas: &Canvas, item: &PathItem) {
             paint.set_path_effect(effect);
         }
         canvas.draw_path(&path, &paint);
+    }
+}
+
+/// Paint with `p`'s gradient where it applies to an item with `bounds`
+/// ([`Paint::gradient_for`]), else with its colour.
+fn set_paint(paint: &mut SkPaint, p: &Paint, bounds: Option<[f32; 4]>) {
+    paint.set_color(sk_color(p.color));
+    if let Some(shader) = p
+        .gradient_for(bounds)
+        .and_then(|g| gradient_shader(g, bounds))
+    {
+        // The shader's colours carry their own alpha.
+        paint.set_alpha(255);
+        paint.set_shader(shader);
+    }
+}
+
+/// `g` as a Skia shader. A gradient in [`GradientUnits::Bounds`] is made
+/// in the unit square and mapped onto `bounds` by its local matrix, as SVG
+/// maps `objectBoundingBox`. Skia's defaults match SVG's: the end colours
+/// continue past the ends (clamp, `spreadMethod="pad"`), and colours are
+/// interpolated unpremultiplied.
+pub(crate) fn gradient_shader(g: &Gradient, bounds: Option<[f32; 4]>) -> Option<Shader> {
+    let colors: Vec<Color4f> = g
+        .stops
+        .iter()
+        .map(|s| Color4f::from(sk_color(s.color)))
+        .collect();
+    let offsets: Vec<f32> = g.stops.iter().map(|s| s.offset).collect();
+    let colors = gradient::Colors::new(&colors, Some(&offsets), TileMode::Clamp, None);
+    let skia = gradient::Gradient::new(colors, gradient::Interpolation::default());
+    let matrix = match g.units {
+        GradientUnits::Points => None,
+        GradientUnits::Bounds => {
+            let [x0, y0, x1, y1] = bounds?;
+            let mut m = Matrix::translate((x0, y0));
+            m.pre_scale((x1 - x0, y1 - y0), None);
+            Some(m)
+        }
+    };
+    match g.kind {
+        GradientKind::Linear { start, end } => gradient::shaders::linear_gradient(
+            ((start[0], start[1]), (end[0], end[1])),
+            &skia,
+            matrix.as_ref(),
+        ),
+        GradientKind::Radial { center, radius } => gradient::shaders::radial_gradient(
+            ((center[0], center[1]), radius),
+            &skia,
+            matrix.as_ref(),
+        ),
     }
 }
 
@@ -990,6 +1058,148 @@ mod tests {
             [255, 255, 255, 255],
             "outside is background"
         );
+    }
+
+    fn two_stops(from: Color, to: Color) -> Vec<carto_core::display_list::GradientStop> {
+        use carto_core::display_list::GradientStop;
+        vec![
+            GradientStop {
+                offset: 0.0,
+                color: from,
+            },
+            GradientStop {
+                offset: 1.0,
+                color: to,
+            },
+        ]
+    }
+
+    fn gradient_scene(items: Vec<PathItem>) -> DisplayList {
+        let mut root = Group::default();
+        for item in items {
+            root.push(Item::Path(item));
+        }
+        DisplayList {
+            root,
+            ..Default::default()
+        }
+    }
+
+    /// A gradient spans each item's bounding box: bottom to top at 90°,
+    /// from the centre out when radial, and in points when asked.
+    #[test]
+    fn gradients_fill_each_items_bounds() {
+        let (red, blue) = (Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
+        let square =
+            |x: f32| Path::polygon(&[[x, 0.0], [x + 32.0, 0.0], [x + 32.0, 32.0], [x, 32.0]]);
+        let linear = Paint {
+            color: Color::BLACK,
+            gradient: Some(Gradient::linear_at_angle(90.0, two_stops(red, blue))),
+        };
+        let radial = Paint {
+            color: Color::BLACK,
+            gradient: Some(Gradient::radial_in_bounds(two_stops(red, blue))),
+        };
+        let fill = |path, paint: &Paint| PathItem {
+            path,
+            fill: Some(paint.clone()),
+            stroke: None,
+            feature: None,
+        };
+        let dl = gradient_scene(vec![
+            fill(square(0.0), &linear),
+            fill(square(32.0), &radial),
+        ]);
+        let buf = render_rgba(&dl, 64, 32, Some(Color::WHITE)).unwrap();
+        let near = |p: [u8; 4], c: [u8; 3], tol: u8| {
+            p[..3].iter().zip(c).all(|(a, b)| a.abs_diff(b) <= tol)
+        };
+        // Pixel centres sit half a pixel in: 1/64 of the way at either end.
+        assert!(
+            near(pixel(&buf, 64, 16, 31), [251, 0, 4], 2),
+            "{:?}",
+            pixel(&buf, 64, 16, 31)
+        );
+        assert!(
+            near(pixel(&buf, 64, 16, 0), [4, 0, 251], 2),
+            "{:?}",
+            pixel(&buf, 64, 16, 0)
+        );
+        assert!(
+            near(pixel(&buf, 64, 16, 16), [131, 0, 124], 3),
+            "{:?}",
+            pixel(&buf, 64, 16, 16)
+        );
+        // The second square's centre is red, its sides blue.
+        assert!(
+            near(pixel(&buf, 64, 48, 16), [255, 0, 0], 12),
+            "{:?}",
+            pixel(&buf, 64, 48, 16)
+        );
+        assert!(
+            near(pixel(&buf, 64, 32, 16), [0, 0, 255], 12),
+            "{:?}",
+            pixel(&buf, 64, 32, 16)
+        );
+
+        // The same gradient in points across the whole 64 pt: the left
+        // square only gets its first half.
+        let mut points = Gradient::linear_at_angle(0.0, two_stops(red, blue));
+        points.units = GradientUnits::Points;
+        points.kind = GradientKind::Linear {
+            start: [0.0, 0.0],
+            end: [64.0, 0.0],
+        };
+        let paint = Paint {
+            color: Color::BLACK,
+            gradient: Some(points),
+        };
+        let dl = gradient_scene(vec![fill(square(0.0), &paint), fill(square(32.0), &paint)]);
+        let buf = render_rgba(&dl, 64, 32, Some(Color::WHITE)).unwrap();
+        assert!(
+            near(pixel(&buf, 64, 31, 16), [130, 0, 125], 3),
+            "{:?}",
+            pixel(&buf, 64, 31, 16)
+        );
+        assert!(
+            near(pixel(&buf, 64, 63, 16), [2, 0, 253], 2),
+            "{:?}",
+            pixel(&buf, 64, 63, 16)
+        );
+    }
+
+    /// A gradient stroke follows the line's box; a horizontal line has no
+    /// height, so it is drawn in the paint's colour, as SVG does.
+    #[test]
+    fn gradient_strokes_and_their_fallback() {
+        let (red, blue) = (Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
+        let paint = Paint {
+            color: Color::rgb(0, 255, 0),
+            gradient: Some(Gradient::linear_at_angle(0.0, two_stops(red, blue))),
+        };
+        let line = |points: &[[f32; 2]]| PathItem {
+            path: Path::polyline(points),
+            fill: None,
+            stroke: Some(Stroke {
+                paint: paint.clone(),
+                ..Stroke::new(Color::BLACK, 4.0)
+            }),
+            feature: None,
+        };
+        let dl = gradient_scene(vec![
+            line(&[[0.0, 4.0], [32.0, 4.0]]),
+            line(&[[0.0, 16.0], [64.0, 28.0]]),
+        ]);
+        let buf = render_rgba(&dl, 64, 32, Some(Color::WHITE)).unwrap();
+        assert_eq!(
+            pixel(&buf, 64, 16, 4),
+            [0, 255, 0, 255],
+            "the fallback colour"
+        );
+        let left = pixel(&buf, 64, 4, 17);
+        let right = pixel(&buf, 64, 60, 27);
+        assert!(left[0] > 200 && left[2] < 50, "{left:?}");
+        assert!(right[2] > 200 && right[0] < 50, "{right:?}");
     }
 
     #[test]

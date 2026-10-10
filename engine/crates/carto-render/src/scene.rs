@@ -30,11 +30,12 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use carto_core::display_list::{
-    DisplayList, FeatureRef, FillRule, Group, Item, Paint, Path, PathItem, Stroke,
+    DisplayList, FeatureRef, FillRule, Gradient, GradientStop, Group, Item, Paint, Path, PathItem,
+    Stroke,
 };
 use carto_core::{
-    Bbox, Color, Expr, Layer, LayerKind, Project, Rule, StrokeSymbol, Symbol, SymbolLayer,
-    VectorSource,
+    Bbox, Color, Expr, GradientShape, GradientSpec, Layer, LayerKind, Project, Rule, StrokeSymbol,
+    Symbol, SymbolLayer, VectorSource,
 };
 use carto_data::style_query::{self, Property, RenderParams, Slot, SlotValue, StyledRow};
 use carto_data::{ClipRepair, DataError, Database, TableSource};
@@ -772,7 +773,7 @@ fn query_rule(
     if !compiled.slots.is_empty() {
         match db.query_styled(&style_query::compile(&constant, source, params)) {
             Ok(rows) => {
-                let mut properties: Vec<&str> = Vec::new();
+                let mut properties: Vec<String> = Vec::new();
                 for slot in &compiled.slots {
                     if !properties.contains(&slot.property.label()) {
                         properties.push(slot.property.label());
@@ -897,16 +898,48 @@ fn number_of(e: &Expr<f64>, fallback: f64) -> f64 {
     e.constant().copied().unwrap_or(fallback)
 }
 
+/// A paint of `color`, with `gradient`'s constants resolved: a stop whose
+/// colour is SQL takes `color` until the feature's value is set.
+fn paint_of(color: Color, gradient: Option<&GradientSpec>) -> Paint {
+    Paint {
+        color,
+        gradient: gradient.map(|g| gradient_of(g, color)),
+    }
+}
+
+/// The display-list gradient of `spec` (in [bounding-box
+/// units](carto_core::display_list::GradientUnits::Bounds)), SQL stop
+/// colours at `fallback`.
+fn gradient_of(spec: &GradientSpec, fallback: Color) -> Gradient {
+    let stops = spec
+        .stops
+        .iter()
+        .take(GradientSpec::MAX_STOPS)
+        .map(|stop| GradientStop {
+            offset: stop.offset.clamp(0.0, 1.0) as f32,
+            color: color_of(&stop.color, fallback),
+        })
+        .collect();
+    match spec.kind {
+        GradientShape::Linear { angle_deg } => Gradient::linear_at_angle(angle_deg, stops),
+        GradientShape::Radial => Gradient::radial_in_bounds(stops),
+    }
+}
+
 fn stroke_of(s: &StrokeSymbol) -> Stroke {
-    let mut stroke = Stroke::new(
-        color_of(&s.color, DEFAULT_STROKE),
-        number_of(&s.width, DEFAULT_STROKE_WIDTH) as f32,
-    );
+    let color = color_of(&s.color, DEFAULT_STROKE);
+    let mut stroke = Stroke::new(color, number_of(&s.width, DEFAULT_STROKE_WIDTH) as f32);
+    stroke.paint = paint_of(color, s.gradient.as_ref());
     stroke.dash = s
         .dash
         .as_ref()
         .map(|d| d.iter().map(|v| *v as f32).collect());
     stroke
+}
+
+/// Stop `n` of `paint`'s gradient, if it has one with that many stops.
+fn stop_mut(paint: &mut Paint, n: u8) -> Option<&mut GradientStop> {
+    paint.gradient.as_mut()?.stops.get_mut(usize::from(n))
 }
 
 impl ResolvedSymbol {
@@ -916,16 +949,19 @@ impl ResolvedSymbol {
             .layers
             .iter()
             .map(|layer| match layer {
-                SymbolLayer::Fill(f) => ResolvedLayer::Fill(Paint {
-                    color: color_of(&f.color, DEFAULT_FILL),
-                }),
+                SymbolLayer::Fill(f) => ResolvedLayer::Fill(paint_of(
+                    color_of(&f.color, DEFAULT_FILL),
+                    f.gradient.as_ref(),
+                )),
                 SymbolLayer::Stroke(s) => ResolvedLayer::Stroke(stroke_of(s)),
                 SymbolLayer::Marker(m) => ResolvedLayer::Marker(Marker {
                     size: number_of(&m.size, DEFAULT_MARKER_SIZE) as f32,
-                    fill: Paint {
-                        color: color_of(&m.fill, DEFAULT_MARKER_FILL),
-                    },
-                    stroke: m.stroke.as_ref().map(stroke_of),
+                    fill: color_of(&m.fill, DEFAULT_MARKER_FILL).into(),
+                    // Validation refuses a gradient on a marker's outline.
+                    stroke: m.stroke.as_ref().map(|s| Stroke {
+                        paint: Paint::from(color_of(&s.color, DEFAULT_STROKE)),
+                        ..stroke_of(s)
+                    }),
                 }),
                 SymbolLayer::Label(_) => ResolvedLayer::Label,
             })
@@ -942,7 +978,17 @@ impl ResolvedSymbol {
         };
         match (target, property, value) {
             (L::Fill(f), Property::FillColor, Value::Color(c)) => f.color = c,
+            (L::Fill(f), Property::FillGradientStop(n), Value::Color(c)) => {
+                if let Some(stop) = stop_mut(f, n) {
+                    stop.color = c;
+                }
+            }
             (L::Stroke(s), Property::StrokeColor, Value::Color(c)) => s.paint.color = c,
+            (L::Stroke(s), Property::StrokeGradientStop(n), Value::Color(c)) => {
+                if let Some(stop) = stop_mut(&mut s.paint, n) {
+                    stop.color = c;
+                }
+            }
             (L::Stroke(s), Property::StrokeWidth, Value::Length(w)) => s.width = w,
             (L::Marker(m), Property::MarkerSize, Value::Length(size)) => m.size = size,
             (L::Marker(m), Property::MarkerFill, Value::Color(c)) => m.fill.color = c,
@@ -959,12 +1005,42 @@ impl ResolvedSymbol {
             _ => {}
         }
     }
+
+    /// Give a gradient stop that got no usable value from SQL the colour
+    /// of its fill or stroke, once every slot is set: the colour that SQL
+    /// may have set for this feature too.
+    fn stop_falls_back(&mut self, layer: usize, property: Property) {
+        let paint = match (self.layers.get_mut(layer), property) {
+            (Some(ResolvedLayer::Fill(f)), Property::FillGradientStop(n)) => Some((f, n)),
+            (Some(ResolvedLayer::Stroke(s)), Property::StrokeGradientStop(n)) => {
+                Some((&mut s.paint, n))
+            }
+            _ => None,
+        };
+        if let Some((paint, n)) = paint {
+            let color = paint.color;
+            if let Some(stop) = stop_mut(paint, n) {
+                stop.color = color;
+            }
+        }
+    }
+}
+
+/// Whether `gradient` is set and has a stop `n`.
+fn has_stop(gradient: Option<&GradientSpec>, n: u8) -> bool {
+    gradient.is_some_and(|g| usize::from(n) < g.stops.len().min(GradientSpec::MAX_STOPS))
 }
 
 /// Whether `property` is a property of symbol layer `layer`.
 fn has_property(layer: &SymbolLayer, property: Property) -> bool {
     match property {
         Property::FillColor => matches!(layer, SymbolLayer::Fill(_)),
+        Property::FillGradientStop(n) => {
+            matches!(layer, SymbolLayer::Fill(f) if has_stop(f.gradient.as_ref(), n))
+        }
+        Property::StrokeGradientStop(n) => {
+            matches!(layer, SymbolLayer::Stroke(s) if has_stop(s.gradient.as_ref(), n))
+        }
         Property::StrokeColor | Property::StrokeWidth => matches!(layer, SymbolLayer::Stroke(_)),
         Property::MarkerSize | Property::MarkerFill => matches!(layer, SymbolLayer::Marker(_)),
         Property::MarkerStrokeColor | Property::MarkerStrokeWidth => {
@@ -1046,6 +1122,7 @@ impl<'a> SymbolTemplate<'a> {
             return Cow::Borrowed(&self.base);
         }
         let mut symbol = self.base.clone();
+        let mut fallen_back = Vec::new();
         for (i, slot) in self.slots.iter().enumerate() {
             if !self.active[i] {
                 continue;
@@ -1059,8 +1136,12 @@ impl<'a> SymbolTemplate<'a> {
                         *example = example_value(value);
                     }
                     *count += 1;
+                    fallen_back.push(slot);
                 }
             }
+        }
+        for slot in fallen_back {
+            symbol.stop_falls_back(slot.layer, slot.property);
         }
         Cow::Owned(symbol)
     }
@@ -1070,9 +1151,14 @@ impl<'a> SymbolTemplate<'a> {
     fn report(&self, layer_name: &str, rule_name: &str, warnings: &mut Vec<String>) {
         for (slot, (count, example)) in self.slots.iter().zip(&self.invalid) {
             if *count > 0 {
+                let instead = match slot.property {
+                    Property::FillGradientStop(_) => "the fill color",
+                    Property::StrokeGradientStop(_) => "the stroke color",
+                    _ => "the default",
+                };
                 warnings.push(format!(
                     "layer “{layer_name}”: {count} of {} features of rule “{rule_name}” got no \
-                     usable {} from `{}` (e.g. {example}) and use the default",
+                     usable {} from `{}` (e.g. {example}) and use {instead}",
                     self.resolved,
                     slot.property.label(),
                     sql_on_one_line(&slot.sql),
@@ -1282,11 +1368,15 @@ mod tests {
     fn templates_apply_slot_values_over_constants() {
         let symbol = Symbol {
             layers: vec![
-                SymbolLayer::Fill(FillSymbol { color: sql("ramp") }),
+                SymbolLayer::Fill(FillSymbol {
+                    color: sql("ramp"),
+                    gradient: None,
+                }),
                 SymbolLayer::Stroke(StrokeSymbol {
                     color: RED.into(),
                     width: sql("w"),
                     dash: Some(vec![2.0, 1.0]),
+                    gradient: None,
                 }),
             ],
         };
@@ -1359,11 +1449,15 @@ mod tests {
                     \t WHEN pop > 5\r\n  THEN '#00ff00' END\n";
         let symbol = Symbol {
             layers: vec![
-                SymbolLayer::Fill(FillSymbol { color: sql(case) }),
+                SymbolLayer::Fill(FillSymbol {
+                    color: sql(case),
+                    gradient: None,
+                }),
                 SymbolLayer::Stroke(StrokeSymbol {
                     color: sql("c"),
                     width: 1.0.into(),
                     dash: None,
+                    gradient: None,
                 }),
             ],
         };
@@ -1398,13 +1492,144 @@ mod tests {
         }
     }
 
+    /// Stop colours from SQL vary per feature; an unusable one takes the
+    /// feature's fill colour (itself perhaps from SQL), with one warning
+    /// that names the stop.
+    #[test]
+    fn gradient_stops_resolve_per_feature_and_fall_back_to_the_colour() {
+        use carto_core::display_list::{GradientKind, GradientUnits};
+        use carto_core::{GradientShape, GradientSpec, StopSpec};
+        let symbol = Symbol {
+            layers: vec![
+                SymbolLayer::Fill(FillSymbol {
+                    color: sql("fill"),
+                    gradient: Some(GradientSpec {
+                        kind: GradientShape::Linear { angle_deg: 90.0 },
+                        stops: vec![
+                            StopSpec {
+                                offset: 0.0,
+                                color: Color::WHITE.into(),
+                            },
+                            StopSpec {
+                                offset: 1.0,
+                                color: sql("CASE WHEN name_len > 10 THEN '#0d47a1' END"),
+                            },
+                        ],
+                    }),
+                }),
+                SymbolLayer::Stroke(StrokeSymbol {
+                    gradient: Some(GradientSpec {
+                        kind: GradientShape::Radial,
+                        stops: vec![
+                            StopSpec {
+                                offset: 0.25,
+                                color: sql("s"),
+                            },
+                            StopSpec {
+                                offset: 0.75,
+                                color: RED.into(),
+                            },
+                        ],
+                    }),
+                    ..StrokeSymbol::default()
+                }),
+            ],
+        };
+        let slots = [
+            slot(0, Property::FillColor),
+            Slot {
+                sql: "CASE WHEN name_len > 10\n THEN '#0d47a1' END".into(),
+                ..slot(0, Property::FillGradientStop(1))
+            },
+            slot(1, Property::StrokeGradientStop(0)),
+        ];
+        let mut template = SymbolTemplate::new(&symbol, &slots);
+        let stops = |p: &Paint| -> Vec<(f32, Color)> {
+            let g = p.gradient.as_ref().expect("a gradient");
+            g.stops.iter().map(|s| (s.offset, s.color)).collect()
+        };
+
+        let long = template
+            .resolve(&[text("#90caf9"), text("#0d47a1"), text("#00ff00")])
+            .into_owned();
+        let f = fill(&long, 0);
+        assert_eq!(f.color, Color::rgb(0x90, 0xca, 0xf9));
+        assert_eq!(
+            stops(f),
+            [(0.0, Color::WHITE), (1.0, Color::rgb(0x0d, 0x47, 0xa1))]
+        );
+        let g = f.gradient.as_ref().unwrap();
+        assert_eq!(g.units, GradientUnits::Bounds);
+        assert!(matches!(g.kind, GradientKind::Linear { start, end }
+            if start == [0.5, 1.0] && end[1].abs() < 1e-6));
+        let s = &stroke(&long, 1).paint;
+        assert_eq!(s.color, Color::BLACK);
+        assert_eq!(stops(s), [(0.25, Color::rgb(0, 255, 0)), (0.75, RED)]);
+        assert!(matches!(
+            s.gradient.as_ref().unwrap().kind,
+            GradientKind::Radial { .. }
+        ));
+
+        // A short name: the CASE gives NULL, and the stop takes this
+        // feature's fill colour.
+        let short = template
+            .resolve(&[text("#123456"), None, text("not a colour")])
+            .into_owned();
+        assert_eq!(
+            stops(fill(&short, 0)),
+            [(0.0, Color::WHITE), (1.0, Color::rgb(0x12, 0x34, 0x56))]
+        );
+        assert_eq!(stops(&stroke(&short, 1).paint)[0], (0.25, Color::BLACK));
+        template.resolve(&[text("#123456"), None, text("#000")]);
+
+        let mut warnings = Vec::new();
+        template.report("Lakes", "l", &mut warnings);
+        assert_eq!(
+            warnings,
+            [
+                "layer “Lakes”: 2 of 3 features of rule “l” got no usable fill gradient stop 2 \
+                 color from `CASE WHEN name_len > 10 THEN '#0d47a1' END` (e.g. NULL) and use \
+                 the fill color",
+                "layer “Lakes”: 1 of 3 features of rule “l” got no usable stroke gradient stop 1 \
+                 color from `x` (e.g. “not a colour”) and use the stroke color",
+            ]
+        );
+
+        // Constants alone: the stops are resolved once, an SQL stop at the
+        // layer's colour until a feature sets it.
+        let constants = ResolvedSymbol::constants(&symbol);
+        assert_eq!(
+            stops(fill(&constants, 0)),
+            [(0.0, Color::WHITE), (1.0, DEFAULT_FILL)]
+        );
+        // A stop slot for a stop the gradient does not have is ignored.
+        assert!(!has_property(
+            &symbol.layers[0],
+            Property::FillGradientStop(2)
+        ));
+        assert!(!has_property(
+            &symbol.layers[0],
+            Property::StrokeGradientStop(0)
+        ));
+        assert!(has_property(
+            &symbol.layers[1],
+            Property::StrokeGradientStop(1)
+        ));
+    }
+
     #[test]
     fn slot_values_go_to_the_layer_they_index() {
         // Two fills, both drawn: a value for the first leaves the second alone.
         let symbol = Symbol {
             layers: vec![
-                SymbolLayer::Fill(FillSymbol { color: sql("a") }),
-                SymbolLayer::Fill(FillSymbol { color: RED.into() }),
+                SymbolLayer::Fill(FillSymbol {
+                    color: sql("a"),
+                    gradient: None,
+                }),
+                SymbolLayer::Fill(FillSymbol {
+                    color: RED.into(),
+                    gradient: None,
+                }),
                 SymbolLayer::Marker(MarkerSymbol {
                     shape: MarkerShape::Circle,
                     size: sql("s"),
@@ -1413,6 +1638,7 @@ mod tests {
                         color: sql("c"),
                         width: 2.0.into(),
                         dash: None,
+                        gradient: None,
                     }),
                 }),
             ],

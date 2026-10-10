@@ -1072,6 +1072,7 @@ mod tests {
         let red = VectorStyle::simple(crate::style::Symbol {
             layers: vec![crate::style::SymbolLayer::Fill(crate::style::FillSymbol {
                 color: crate::style::Color::rgb(255, 0, 0).into(),
+                gradient: None,
             })],
         });
         h.execute(&mut p, Box::new(SetStyle::new(id, red.clone())))

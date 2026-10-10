@@ -16,8 +16,8 @@ use std::fmt::Write as _;
 
 use base64::Engine as _;
 use carto_core::display_list::{
-    BlendMode, DisplayList, FillRule, Group, ImageItem, Item, LineCap, LineJoin, Path, PathCmd,
-    PathItem, Stroke, TextAlign, TextItem,
+    BlendMode, DisplayList, FillRule, Gradient, GradientKind, GradientUnits, Group, ImageItem,
+    Item, LineCap, LineJoin, Paint, Path, PathCmd, PathItem, Stroke, TextAlign, TextItem,
 };
 use carto_core::style::Color;
 use skia_safe::{EncodedImageFormat, Path as SkPath, PathVerb, Point};
@@ -175,6 +175,7 @@ pub fn write_svg(
         group_ids: HashMap::new(),
         clips: 0,
         text_paths: 0,
+        gradients: HashMap::new(),
         linked_images: Vec::new(),
     };
     let (page_w, page_h) = (f64::from(width), f64::from(height));
@@ -258,7 +259,8 @@ pub fn write_svg(
 struct Writer<'a> {
     opts: &'a SvgOptions,
     body: String,
-    /// `<defs>` content (clip paths, text paths), written before the body.
+    /// `<defs>` content (clip paths, text paths, gradients), written before
+    /// the body.
     defs: String,
     /// Every `id` taken so far; they must be unique in the document.
     ids: HashSet<String>,
@@ -267,6 +269,9 @@ struct Writer<'a> {
     group_ids: HashMap<*const Group, String>,
     clips: usize,
     text_paths: usize,
+    /// The id of each gradient in the defs, by its definition without the
+    /// id: one `<linearGradient>` serves every path painted alike.
+    gradients: HashMap<String, String>,
     linked_images: Vec<LinkedImage>,
 }
 
@@ -424,6 +429,73 @@ impl Writer<'_> {
         id
     }
 
+    /// `paint`'s value for a `fill` or `stroke` attribute on a path with
+    /// `bounds`: `url(#gradient-n)` when its gradient applies there (see
+    /// [`Paint::gradient_for`]), the gradient added to the defs unless an
+    /// identical one is there already; else `None`, for the solid colour.
+    fn gradient_ref(&mut self, paint: &Paint, bounds: Option<[f32; 4]>) -> Option<String> {
+        let g = paint.gradient_for(bounds)?;
+        let definition = self.gradient_definition(g);
+        if let Some(id) = self.gradients.get(&definition) {
+            return Some(format!("url(#{id})"));
+        }
+        let id = self.unique_id(&format!("gradient-{}", self.gradients.len() + 1));
+        let tag = match g.kind {
+            GradientKind::Linear { .. } => "linearGradient",
+            GradientKind::Radial { .. } => "radialGradient",
+        };
+        self.defs.push('<');
+        self.defs.push_str(tag);
+        attr(&mut self.defs, "id", &id);
+        self.defs.push_str(&definition);
+        let _ = writeln!(self.defs, "</{tag}>");
+        self.gradients.insert(definition, id.clone());
+        Some(format!("url(#{id})"))
+    }
+
+    /// A gradient element's attributes after its id, and its stops: an
+    /// opaque `stop-color` and a `stop-opacity` below 1, as for paints.
+    /// Bounding-box fractions keep four decimals at any precision: a
+    /// hundredth of a large feature is many points.
+    fn gradient_definition(&self, g: &Gradient) -> String {
+        let (units, precision) = match g.units {
+            GradientUnits::Bounds => ("objectBoundingBox", self.opts.precision.max(4)),
+            GradientUnits::Points => ("userSpaceOnUse", self.opts.precision),
+        };
+        let num = |v: f32| fmt_num(f64::from(v), precision);
+        let mut out = String::new();
+        attr(&mut out, "gradientUnits", units);
+        match g.kind {
+            GradientKind::Linear { start, end } => {
+                attr(&mut out, "x1", &num(start[0]));
+                attr(&mut out, "y1", &num(start[1]));
+                attr(&mut out, "x2", &num(end[0]));
+                attr(&mut out, "y2", &num(end[1]));
+            }
+            GradientKind::Radial { center, radius } => {
+                attr(&mut out, "cx", &num(center[0]));
+                attr(&mut out, "cy", &num(center[1]));
+                attr(&mut out, "r", &num(radius));
+            }
+        }
+        out.push('>');
+        for stop in &g.stops {
+            out.push_str("<stop");
+            attr(&mut out, "offset", &fmt_num(f64::from(stop.offset), 4));
+            let c = stop.color;
+            attr(&mut out, "stop-color", &Color { a: 255, ..c }.to_hex());
+            if c.a < 255 {
+                attr(
+                    &mut out,
+                    "stop-opacity",
+                    &fmt_num(f64::from(c.a) / 255.0, 3),
+                );
+            }
+            out.push_str("/>");
+        }
+        out
+    }
+
     fn path(&mut self, p: &PathItem, scope: Option<&str>) {
         // A stroke without width draws nothing in the raster backend either
         // (not a hairline, which SVG cannot express).
@@ -445,6 +517,14 @@ impl Writer<'_> {
         };
         let d = path_data(&p.path, self.opts.precision);
         let style_precision = self.style_precision();
+        let has_gradient = p
+            .fill
+            .iter()
+            .chain(stroke.map(|s| &s.paint))
+            .any(|paint| paint.gradient.is_some());
+        let bounds = if has_gradient { p.path.bounds() } else { None };
+        let fill_ref = p.fill.as_ref().and_then(|f| self.gradient_ref(f, bounds));
+        let stroke_ref = stroke.and_then(|s| self.gradient_ref(&s.paint, bounds));
         let out = &mut self.body;
         out.push_str("<path");
         if let Some(id) = &id {
@@ -454,11 +534,16 @@ impl Writer<'_> {
         if p.path.fill_rule == FillRule::EvenOdd {
             attr(out, "fill-rule", "evenodd");
         }
-        match &p.fill {
-            Some(fill) => paint_attrs(out, "fill", fill.color),
-            None => attr(out, "fill", "none"),
+        match (&p.fill, fill_ref) {
+            (_, Some(url)) => attr(out, "fill", &url),
+            (Some(fill), None) => paint_attrs(out, "fill", fill.color),
+            (None, None) => attr(out, "fill", "none"),
         }
         if let Some(stroke) = stroke {
+            match stroke_ref {
+                Some(url) => attr(out, "stroke", &url),
+                None => paint_attrs(out, "stroke", stroke.paint.color),
+            }
             stroke_attrs(out, stroke, style_precision);
         }
         if let Some(f) = &p.feature {
@@ -818,8 +903,8 @@ fn paint_attrs(out: &mut String, property: &str, color: Color) {
     }
 }
 
+/// A stroke's width, caps, joins and dashes; its paint is written apart.
 fn stroke_attrs(out: &mut String, stroke: &Stroke, precision: usize) {
-    paint_attrs(out, "stroke", stroke.paint.color);
     attr(
         out,
         "stroke-width",
@@ -1670,6 +1755,132 @@ mod tests {
             ),
             "{body}"
         );
+    }
+
+    /// Every path painted with the same gradient refers to one definition;
+    /// another gradient gets its own, a stroke's too, and a path without
+    /// area takes the solid colour.
+    #[test]
+    fn gradients_go_to_defs_once_each() {
+        use carto_core::display_list::GradientStop;
+        let stops = |to: Color| {
+            vec![
+                GradientStop {
+                    offset: 0.0,
+                    color: Color::rgb(0xbb, 0xde, 0xfb),
+                },
+                GradientStop {
+                    offset: 1.0,
+                    color: to,
+                },
+            ]
+        };
+        let lake = Paint {
+            color: Color::rgb(0x90, 0xca, 0xf9),
+            gradient: Some(Gradient::linear_at_angle(
+                90.0,
+                stops(Color::rgb(0x1e, 0x88, 0xe5)),
+            )),
+        };
+        let radial = Paint {
+            color: Color::BLACK,
+            gradient: Some(Gradient::radial_in_bounds(stops(Color::rgba(0, 0, 0, 128)))),
+        };
+        let item = |path: Path, fill: Option<&Paint>, stroke: Option<&Paint>, id: i64| {
+            Item::Path(PathItem {
+                path,
+                fill: fill.cloned(),
+                stroke: stroke.map(|p| Stroke {
+                    paint: p.clone(),
+                    ..Stroke::new(Color::BLACK, 2.0)
+                }),
+                feature: Some(FeatureRef {
+                    layer: layer_id(),
+                    feature_id: id,
+                }),
+            })
+        };
+        let square = |x: f32| Path::polygon(&[[x, 0.0], [x + 8.0, 0.0], [x + 8.0, 8.0]]);
+        let mut root = Group::default();
+        root.push(item(square(0.0), Some(&lake), None, 1));
+        root.push(item(square(10.0), Some(&lake), Some(&radial), 2));
+        root.push(item(square(20.0), Some(&lake), None, 3));
+        // A horizontal line has no height: its stroke is the solid colour.
+        root.push(item(
+            Path::polyline(&[[0.0, 12.0], [30.0, 12.0]]),
+            None,
+            Some(&radial),
+            4,
+        ));
+        let dl = DisplayList {
+            root,
+            ..Default::default()
+        };
+        let svg = write_svg(&dl, 32, 16, None, &SvgOptions::default())
+            .unwrap()
+            .svg;
+        assert_eq!(svg.matches("<linearGradient").count(), 1, "{svg}");
+        assert_eq!(svg.matches("<radialGradient").count(), 1, "{svg}");
+        assert!(
+            svg.contains(
+                "<defs>\n<linearGradient id=\"gradient-1\" gradientUnits=\"objectBoundingBox\" \
+                 x1=\"0.5\" y1=\"1\" x2=\"0.5\" y2=\"0\"><stop offset=\"0\" \
+                 stop-color=\"#bbdefb\"/><stop offset=\"1\" stop-color=\"#1e88e5\"/>\
+                 </linearGradient>\n<radialGradient id=\"gradient-2\" \
+                 gradientUnits=\"objectBoundingBox\" cx=\"0.5\" cy=\"0.5\" r=\"0.5\"><stop \
+                 offset=\"0\" stop-color=\"#bbdefb\"/><stop offset=\"1\" stop-color=\"#000000\" \
+                 stop-opacity=\"0.502\"/></radialGradient>\n</defs>\n"
+            ),
+            "{svg}"
+        );
+        assert_eq!(svg.matches("fill=\"url(#gradient-1)\"").count(), 3, "{svg}");
+        assert!(
+            svg.contains(
+                "fill=\"url(#gradient-1)\" stroke=\"url(#gradient-2)\" stroke-width=\"2\""
+            ),
+            "{svg}"
+        );
+        assert!(
+            svg.contains(
+                "<path d=\"M0 12L30 12\" fill=\"none\" stroke=\"#000000\" stroke-width=\"2\""
+            ),
+            "{svg}"
+        );
+
+        // Gradients in points keep their coordinates in the document's
+        // units and precision.
+        let mut points = Gradient::radial_in_bounds(stops(Color::WHITE));
+        points.units = GradientUnits::Points;
+        points.kind = GradientKind::Radial {
+            center: [16.123_456, 8.0],
+            radius: 12.5,
+        };
+        let mut root = Group::default();
+        let paint = Paint {
+            color: Color::BLACK,
+            gradient: Some(points),
+        };
+        root.push(item(
+            Path::polyline(&[[0.0, 12.0], [30.0, 12.0]]),
+            None,
+            Some(&paint),
+            5,
+        ));
+        let dl = DisplayList {
+            root,
+            ..Default::default()
+        };
+        let svg = write_svg(&dl, 32, 16, None, &SvgOptions::default())
+            .unwrap()
+            .svg;
+        assert!(
+            svg.contains(
+                "<radialGradient id=\"gradient-1\" gradientUnits=\"userSpaceOnUse\" \
+                 cx=\"16.12\" cy=\"8\" r=\"12.5\">"
+            ),
+            "{svg}"
+        );
+        assert!(svg.contains("stroke=\"url(#gradient-1)\""), "{svg}");
     }
 
     #[test]

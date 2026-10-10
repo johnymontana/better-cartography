@@ -197,6 +197,35 @@ $ carto style check map.bcarto <layer> --color "color_ramp('viridis', POP_EST / 
 ok
 ```
 
+### Gradients
+
+A `fill` or `stroke` symbol layer can take a `gradient`, painted across each
+feature's bounding box instead of its `color`:
+
+| Property | Default | Meaning |
+|----------|---------|---------|
+| `gradient` | none | `{"kind": …, "stops": […]}` on a `fill` or a `stroke` (not on a marker's outline) |
+| `kind` | required | `{"type": "linear", "angle_deg": 90}` (0 left to right, 90 bottom to top, 180 right to left; `angle_deg` 0 when left out) or `{"type": "radial"}` (the centre out to the box's sides) |
+| `stops` | required | 2 to 8 `{"offset": 0.5, "color": "#1e88e5"}`, offsets ascending in 0..1 (two at one offset make a hard edge); a `color` is a constant or SQL |
+| `color` (of the layer) | required | Where a stop's SQL gives no usable colour for a feature, the stop takes the layer's colour for it, with one warning per stop (`… got no usable fill gradient stop 2 color …`). A path without area (a horizontal or vertical line) is drawn in it too, as SVG ignores a bounding-box gradient there |
+
+The box is treated as a unit square, as SVG's `objectBoundingBox` does: a radial
+gradient is an ellipse in a box that is not square, and a linear one's angle follows
+the box's diagonal. The SVG writer puts one `<linearGradient>` or `<radialGradient>` in
+`<defs>` per distinct gradient (`gradientUnits="objectBoundingBox"`, `stop-opacity` for
+translucent stops) and every path painted with it refers to it (`fill="url(#gradient-1)"`),
+so a constant gradient on a thousand lakes is one definition; SQL stops make one per
+distinct colour combination.
+
+```sh
+carto style set map.bcarto <lakes> --json - <<'EOF'
+{"rules": [{"name": "lakes", "symbol": {"layers": [
+  {"type": "fill", "color": "#90caf9", "gradient": {"kind": {"type": "linear", "angle_deg": 90},
+   "stops": [{"offset": 0, "color": "#bbdefb"},
+             {"offset": 1, "color": {"sql": "CASE WHEN scalerank < 2 THEN '#0d47a1' ELSE '#1e88e5' END"}}]}}]}}]}
+EOF
+```
+
 ## Attribute table
 
 A vector layer's rows are read a page at a time (`Database::query_table`, the session's

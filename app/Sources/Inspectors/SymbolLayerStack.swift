@@ -116,7 +116,7 @@ extension SymbolLayerSpec {
     /// marker's fill; `nil` for a label, which a swatch would misdescribe.
     var previewColor: ColorValue? {
         switch self {
-        case let .fill(color): color
+        case let .fill(color, _): color
         case let .stroke(stroke): stroke.color
         case let .marker(_, _, fill, _): fill
         case .label: nil

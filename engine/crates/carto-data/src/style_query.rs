@@ -36,7 +36,7 @@
 //! default for that feature; the scene builder reports it (a feature whose
 //! label text is `NULL` simply gets no label).
 
-use carto_core::{Bbox, Rule, SymbolLayer};
+use carto_core::{Bbox, GradientSpec, Rule, StopSpec, SymbolLayer};
 
 use crate::db::{geographic_info, transform_expr, transform_sql, try_clip_expr};
 use crate::{quote_ident, quote_literal};
@@ -67,6 +67,10 @@ pub enum Property {
     LabelPriority,
     LabelHaloColor,
     LabelHaloWidth,
+    /// The colour of stop `n` (from 0) of a fill's gradient.
+    FillGradientStop(u8),
+    /// The colour of stop `n` (from 0) of a stroke's gradient.
+    StrokeGradientStop(u8),
 }
 
 impl Property {
@@ -81,6 +85,8 @@ impl Property {
                 | Property::MarkerStrokeColor
                 | Property::LabelColor
                 | Property::LabelHaloColor
+                | Property::FillGradientStop(_)
+                | Property::StrokeGradientStop(_)
         )
     }
 
@@ -90,9 +96,10 @@ impl Property {
         self.is_color() || self == Property::LabelText
     }
 
-    /// How warnings name the property, e.g. `fill color`.
-    pub fn label(self) -> &'static str {
-        match self {
+    /// How warnings name the property, e.g. `fill color`, or `fill gradient
+    /// stop 2 color` for the second stop.
+    pub fn label(self) -> String {
+        let label = match self {
             Property::FillColor => "fill color",
             Property::StrokeColor => "stroke color",
             Property::StrokeWidth => "stroke width",
@@ -106,7 +113,14 @@ impl Property {
             Property::LabelPriority => "label priority",
             Property::LabelHaloColor => "label halo color",
             Property::LabelHaloWidth => "label halo width",
-        }
+            Property::FillGradientStop(n) => {
+                return format!("fill gradient stop {} color", u16::from(n) + 1);
+            }
+            Property::StrokeGradientStop(n) => {
+                return format!("stroke gradient stop {} color", u16::from(n) + 1);
+            }
+        };
+        label.to_string()
     }
 }
 
@@ -204,6 +218,17 @@ pub enum ClipRepair {
     Skipped,
 }
 
+/// A gradient's stops with their indices, at most
+/// [`GradientSpec::MAX_STOPS`] (validation refuses more): the index is a
+/// `u8` in a [`Property`].
+fn gradient_stops(gradient: Option<&GradientSpec>) -> impl Iterator<Item = (u8, &StopSpec)> {
+    gradient
+        .into_iter()
+        .flat_map(|g| g.stops.iter().take(GradientSpec::MAX_STOPS))
+        .zip(0u8..)
+        .map(|(stop, n)| (n, stop))
+}
+
 /// Compile `rule` against `source` into a single query.
 ///
 /// This is pure string building, so the SQL can be asserted in tests. The
@@ -243,10 +268,18 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
     };
     for (i, layer) in rule.symbol.layers.iter().enumerate() {
         match layer {
-            SymbolLayer::Fill(f) => add(i, Property::FillColor, f.color.sql()),
+            SymbolLayer::Fill(f) => {
+                add(i, Property::FillColor, f.color.sql());
+                for (n, stop) in gradient_stops(f.gradient.as_ref()) {
+                    add(i, Property::FillGradientStop(n), stop.color.sql());
+                }
+            }
             SymbolLayer::Stroke(s) => {
                 add(i, Property::StrokeColor, s.color.sql());
                 add(i, Property::StrokeWidth, s.width.sql());
+                for (n, stop) in gradient_stops(s.gradient.as_ref()) {
+                    add(i, Property::StrokeGradientStop(n), stop.color.sql());
+                }
             }
             SymbolLayer::Marker(m) => {
                 add(i, Property::MarkerSize, m.size.sql());
@@ -523,8 +556,8 @@ pub(crate) fn macro_name(statement: &str) -> Option<&str> {
 /// an expression this way before it is in a style.
 pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> Rule {
     use carto_core::{
-        Color, Expr, FillSymbol, LabelHalo, LabelSymbol, MarkerShape, MarkerSymbol, StrokeSymbol,
-        Symbol,
+        Color, Expr, FillSymbol, GradientShape, LabelHalo, LabelSymbol, MarkerShape, MarkerSymbol,
+        StrokeSymbol, Symbol,
     };
     let layers = match property {
         None => Vec::new(),
@@ -538,6 +571,7 @@ pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> R
                 color,
                 width,
                 dash: None,
+                gradient: None,
             };
             let marker = |size, fill, stroke| MarkerSymbol {
                 shape: MarkerShape::Circle,
@@ -552,9 +586,26 @@ pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> R
             };
             let black = || Expr::Constant(Color::BLACK);
             let one = || Expr::Constant(1.0);
+            // A gradient whose stop `n` is the expression, and the others
+            // (at least two in all) black.
+            let gradient = |n: u8| {
+                let stops = (0..=n.max(1))
+                    .map(|i| StopSpec {
+                        offset: f64::from(i) / f64::from(n.max(1)),
+                        color: if i == n { sql(text) } else { black() },
+                    })
+                    .collect();
+                Some(GradientSpec {
+                    kind: GradientShape::Radial,
+                    stops,
+                })
+            };
             // Every property, so that a new one has to be placed here.
             let layer = match property {
-                Property::FillColor => SymbolLayer::Fill(FillSymbol { color: sql(text) }),
+                Property::FillColor => SymbolLayer::Fill(FillSymbol {
+                    color: sql(text),
+                    gradient: None,
+                }),
                 Property::StrokeColor => SymbolLayer::Stroke(stroke(sql(text), one())),
                 Property::StrokeWidth => SymbolLayer::Stroke(stroke(black(), sql(text))),
                 Property::MarkerSize => SymbolLayer::Marker(marker(sql(text), black(), None)),
@@ -580,6 +631,14 @@ pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> R
                         color: black(),
                         width: sql(text),
                     })
+                }),
+                Property::FillGradientStop(n) => SymbolLayer::Fill(FillSymbol {
+                    color: black(),
+                    gradient: gradient(n),
+                }),
+                Property::StrokeGradientStop(n) => SymbolLayer::Stroke(StrokeSymbol {
+                    gradient: gradient(n),
+                    ..stroke(black(), one())
                 }),
             };
             vec![layer]
@@ -822,11 +881,13 @@ mod tests {
             layers: vec![
                 SymbolLayer::Fill(FillSymbol {
                     color: sql("color_ramp('viridis', pop / 20)"),
+                    gradient: None,
                 }),
                 SymbolLayer::Stroke(StrokeSymbol {
                     color: Color::BLACK.into(),
                     width: sql("size_by_scale(1, scale_denominator, 1e7) -- thinner out"),
                     dash: None,
+                    gradient: None,
                 }),
                 SymbolLayer::Marker(MarkerSymbol {
                     shape: MarkerShape::Circle,
@@ -836,6 +897,7 @@ mod tests {
                         color: sql("'#000000'"),
                         width: 1.0.into(),
                         dash: None,
+                        gradient: None,
                     }),
                 }),
             ],
@@ -867,6 +929,71 @@ mod tests {
             q.sql
         );
         assert!(Property::MarkerFill.is_color() && !Property::MarkerSize.is_color());
+    }
+
+    /// Each SQL stop colour is a text column after its layer's colour; a
+    /// constant stop costs nothing.
+    #[test]
+    fn gradient_stops_compile_to_colour_columns() {
+        use carto_core::{GradientShape, GradientSpec, StopSpec};
+        let gradient = |colors: Vec<Expr<Color>>| {
+            Some(GradientSpec {
+                kind: GradientShape::Linear { angle_deg: 90.0 },
+                stops: colors
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, color)| StopSpec {
+                        offset: i as f64 / 2.0,
+                        color,
+                    })
+                    .collect(),
+            })
+        };
+        let symbol = Symbol {
+            layers: vec![
+                SymbolLayer::Fill(FillSymbol {
+                    color: sql("fill_sql"),
+                    gradient: gradient(vec![
+                        Color::WHITE.into(),
+                        sql("CASE WHEN name_len > 10 THEN '#0d47a1' END"),
+                        Color::BLACK.into(),
+                    ]),
+                }),
+                SymbolLayer::Stroke(StrokeSymbol {
+                    gradient: gradient(vec![sql("a"), Color::BLACK.into(), sql("c")]),
+                    ..StrokeSymbol::default()
+                }),
+            ],
+        };
+        let q = compile(&rule(symbol, None), &SOURCE, &params());
+        let found: Vec<_> = q.slots.iter().map(|s| (s.layer, s.property)).collect();
+        assert_eq!(
+            found,
+            [
+                (0, Property::FillColor),
+                (0, Property::FillGradientStop(1)),
+                (1, Property::StrokeGradientStop(0)),
+                (1, Property::StrokeGradientStop(2)),
+            ]
+        );
+        assert!(
+            q.sql.contains(
+                "CAST((CASE WHEN name_len > 10 THEN '#0d47a1' END\n) AS VARCHAR) AS p1,\n  \
+                 CAST((a\n) AS VARCHAR) AS p2"
+            ),
+            "{}",
+            q.sql
+        );
+        assert!(Property::FillGradientStop(1).is_color());
+        assert!(Property::StrokeGradientStop(0).is_text());
+        assert_eq!(
+            Property::FillGradientStop(1).label(),
+            "fill gradient stop 2 color"
+        );
+        assert_eq!(
+            Property::StrokeGradientStop(7).label(),
+            "stroke gradient stop 8 color"
+        );
     }
 
     #[test]
@@ -993,6 +1120,7 @@ mod tests {
         let symbol = Symbol {
             layers: vec![SymbolLayer::Fill(FillSymbol {
                 color: sql("step(scale_denominator, '#ff0000', 1e7, '#0000ff')"),
+                gradient: None,
             })],
         };
         let rule = rule(symbol, Some("ST_Intersects(geom, view_bbox)"));
@@ -1119,6 +1247,10 @@ mod tests {
             LabelPriority,
             LabelHaloColor,
             LabelHaloWidth,
+            FillGradientStop(0),
+            FillGradientStop(3),
+            StrokeGradientStop(1),
+            StrokeGradientStop(7),
         ];
         for property in all {
             let rule = probe_rule(Some("x > 1"), Some((property, "expr")));
