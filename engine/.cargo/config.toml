@@ -1,5 +1,7 @@
-# Keep C/C++ dependencies (DuckDB, GDAL bindings) on the same minimum macOS as
-# the app, otherwise the linker warns that objects target a newer OS.
-# Raise together with MACOSX_DEPLOYMENT_TARGET in app/project.yml (ADR 0006).
+# Minimum macOS for the engine and its C/C++ dependencies (DuckDB, GDAL
+# bindings). Never above the app's MACOSX_DEPLOYMENT_TARGET (app/project.yml),
+# or the linker warns that objects target a newer OS. The app is on 27.0
+# (ADR 0006); this stays on 26.0 while the engine CI job runs on macOS 26,
+# where binaries built for 27 would not launch.
 [env]
 MACOSX_DEPLOYMENT_TARGET = "26.0"
