@@ -152,40 +152,69 @@ pub(crate) fn midpoint(line: &[[f32; 2]]) -> Option<Anchor> {
 /// midpoint, so every part is marked. A closed ring is not marked again
 /// where it ends, at its start.
 pub(crate) fn along(line: &[[f32; 2]], spacing: f32, offset: f32, clip: &[f32; 4]) -> Vec<Anchor> {
-    let spacing = spacing.max(MIN_SPACING);
+    // Distances along the line are f64 and the k-th marker sits at
+    // `offset + k * spacing` with an integer `k`: adding the spacing up in
+    // f32 stops moving once the distance's ulp passes twice the spacing
+    // (about 1.7e7 pt at the least spacing), which long rings reach at deep
+    // zoom. Only the markers where a segment is inside `clip` are visited,
+    // so the work is bounded by the view, not by the line's length.
+    let spacing = f64::from(spacing.max(MIN_SPACING));
+    let offset = f64::from(offset.max(0.0));
+    let at_k = |k: f64| offset + k * spacing;
     // A closed ring marked at its start is not marked at its end, the same
     // point.
     let closed = line.len() > 2 && line.first() == line.last();
     let limit = if closed && offset <= 0.0 {
-        length(line) - spacing * 1e-3
+        line.windows(2).map(|s| dist64(s[0], s[1])).sum::<f64>() - spacing * 1e-3
     } else {
-        f32::INFINITY
+        f64::INFINITY
     };
+    let clip64 = clip.map(f64::from);
     let mut out = Vec::new();
-    // Distance along the line of the next marker, and of the segment's start.
-    let mut next = offset.max(0.0);
-    let mut start = 0.0f32;
+    // The index of the next marker, and the distance of the segment's start.
+    let mut next = 0.0f64;
+    let mut start = 0.0f64;
     let mut any = false;
     for s in line.windows(2) {
         let (a, b) = (s[0], s[1]);
-        let len = dist(a, b);
+        let len = dist64(a, b);
         let end = start + len;
-        if len > 0.0 && next <= end {
+        if len > 0.0 && at_k(next) <= end {
             any = true;
-            if meets(a, b, clip) {
-                let dir = direction(a, b);
-                while next <= end && next < limit {
-                    let t = (next - start) / len;
-                    let at = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-                    if inside(at, clip) {
-                        out.push(Anchor { at, direction: dir });
-                    }
-                    next += spacing;
-                }
-            } else {
-                // Out of sight: step over the markers this segment holds.
-                next += (((end - next) / spacing).floor() + 1.0) * spacing;
+            // The last marker on this segment, settled against rounding.
+            let mut last = ((end - offset) / spacing).floor().max(next);
+            while at_k(last + 1.0) <= end {
+                last += 1.0;
             }
+            while last > next && at_k(last) > end {
+                last -= 1.0;
+            }
+            let a64 = a.map(f64::from);
+            let d = [f64::from(b[0]) - a64[0], f64::from(b[1]) - a64[1]];
+            if meets(a, b, clip)
+                && let Some((t0, t1)) = clip_span(a64, d, &clip64)
+            {
+                // From where the segment enters the clip to where it leaves
+                // it, one marker either side for rounding.
+                let lo = ((start + t0 * len - offset) / spacing).floor() - 1.0;
+                let hi = ((start + t1 * len - offset) / spacing).ceil() + 1.0;
+                let dir = direction(a, b);
+                let mut k = lo.max(next);
+                while k <= hi.min(last) && at_k(k) < limit {
+                    let t = (at_k(k) - start) / len;
+                    let p = [a64[0] + d[0] * t, a64[1] + d[1] * t];
+                    if (clip64[0]..=clip64[2]).contains(&p[0])
+                        && (clip64[1]..=clip64[3]).contains(&p[1])
+                    {
+                        out.push(Anchor {
+                            at: [p[0] as f32, p[1] as f32],
+                            direction: dir,
+                        });
+                    }
+                    k += 1.0;
+                }
+            }
+            next = last + 1.0;
         }
         start = end;
     }
@@ -193,6 +222,29 @@ pub(crate) fn along(line: &[[f32; 2]], spacing: f32, offset: f32, clip: &[f32; 4
         out.push(mid);
     }
     out
+}
+
+fn dist64(a: [f32; 2], b: [f32; 2]) -> f64 {
+    (f64::from(b[0]) - f64::from(a[0])).hypot(f64::from(b[1]) - f64::from(a[1]))
+}
+
+/// The parameters, within 0..=1, between which the segment from `a` along
+/// `d` lies inside `clip` (Liang–Barsky), or `None` when it misses it.
+fn clip_span(a: [f64; 2], d: [f64; 2], clip: &[f64; 4]) -> Option<(f64, f64)> {
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for axis in 0..2 {
+        let (lo, hi) = (clip[axis], clip[axis + 2]);
+        if d[axis] == 0.0 {
+            if a[axis] < lo || a[axis] > hi {
+                return None;
+            }
+        } else {
+            let (u, v) = ((lo - a[axis]) / d[axis], (hi - a[axis]) / d[axis]);
+            t0 = t0.max(u.min(v));
+            t1 = t1.min(u.max(v));
+        }
+    }
+    (t0 <= t1).then_some((t0, t1))
 }
 
 /// A marker at each vertex of `line` inside `clip`; a closed ring's last
@@ -387,6 +439,30 @@ mod tests {
         // A tiny spacing is drawn at the least spacing.
         let dense = along(&[[0.0, 0.0], [10.0, 0.0]], 1e-6, 0.0, &EVERYWHERE);
         assert_eq!(dense.len(), 21);
+    }
+
+    /// Far along a long line, past where f32 can count the least spacing
+    /// (2^24 pt), the markers in view are still made, and quickly: a 1e8 pt
+    /// line and a ring of that length, at 0.5 pt, seen at their far ends.
+    #[test]
+    fn markers_far_along_long_lines() {
+        // 1e8 - 96 and 1e8 are f32-exact, so the clip's edges are too.
+        let line = [[0.0, 0.0], [1e8, 0.0]];
+        let clip = [1e8 - 96.0, -1.0, 1e8, 1.0];
+        let a = along(&line, 0.5, 0.0, &clip);
+        assert_eq!(a.len(), 193, "96 pt / 0.5 pt, both ends");
+        assert_eq!(a[0].at, [1e8 - 96.0, 0.0]);
+        assert_eq!(a[192].at, [1e8, 0.0]);
+
+        // A square ring of side 2.5e7, seen near its closing corner: the
+        // last side runs up from (0, 2.5e7) to (0, 0), its start, which is
+        // not marked again.
+        let s = 2.5e7;
+        let ring = [[0.0, 0.0], [s, 0.0], [s, s], [0.0, s], [0.0, 0.0]];
+        let clip = [-1.0, 1.0, 1.0, 64.0];
+        let r = along(&ring, 0.5, 0.0, &clip);
+        assert_eq!(r.len(), 127, "1..=64 every 0.5");
+        assert!(r.iter().all(|m| m.direction == -90.0), "{:?}", &r[..2]);
     }
 
     #[test]
