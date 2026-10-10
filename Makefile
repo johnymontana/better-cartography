@@ -23,6 +23,7 @@ engine:
 
 # A Mac has a GPU: fail rather than skip the Metal tests if none is found.
 test:
+	$(ROOT)scripts/check-deployment-target.sh
 	cd $(ROOT)engine && CARTO_REQUIRE_GPU=1 cargo test --workspace
 
 # Label placement regression gate (PLAN §7), on one machine: save a baseline on the commit

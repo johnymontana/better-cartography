@@ -26,6 +26,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # The four copies of the minimum macOS agree (#175); cheap, so before anything builds.
+      - name: Deployment targets
+        run: scripts/check-deployment-target.sh
       - uses: ./.github/actions/select-xcode
       # Installs stable for rustup; cargo then uses the toolchain pinned in rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@stable
