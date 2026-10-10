@@ -8516,6 +8516,102 @@ mod tests {
         assert_eq!(s.undo_label().map(str::to_string), label);
     }
 
+    /// The field calculator beside generalization (#11) and the attribute
+    /// table (#202). Zoomed out, the squares are read from a generalized
+    /// copy that holds only feature ids and simplified geometry, joined to
+    /// the table by `rowid`: the data commands never change the geometry
+    /// and keep the ids, so the copy stays valid through an added,
+    /// recomputed and dropped column and their undo, and the style reads
+    /// the new column through it. `query_table` sees each column come and
+    /// go.
+    #[test]
+    fn data_commands_keep_generalized_copies_and_the_table_view_in_step() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, _tmp) = pop_session();
+        let copies = |s: &Session| -> Vec<String> {
+            s.database()
+                .unwrap()
+                .query_json(
+                    "SELECT table_name FROM duckdb_tables() \
+                     WHERE starts_with(table_name, 'pop_squares__gen') ORDER BY 1",
+                )
+                .unwrap()
+        };
+        // Every copy holds exactly the table's feature ids.
+        let copies_match = |s: &Session| {
+            let db = s.database().unwrap();
+            for copy in copies(s) {
+                let name: serde_json::Value = serde_json::from_str(&copy).unwrap();
+                let name = name["table_name"].as_str().unwrap();
+                let counts: Vec<String> = db
+                    .query_json(&format!(
+                        "SELECT (SELECT count(*) FROM \"{name}\") AS copy, \
+                         (SELECT count(*) FROM pop_squares \
+                          JOIN \"{name}\" AS g USING (rowid)) AS joined"
+                    ))
+                    .unwrap();
+                assert_eq!(counts, [r#"{"copy":2,"joined":2}"#], "{name}");
+            }
+        };
+        let columns = |s: &Session| -> Vec<String> {
+            s.query_table(&id, &TableQuery::default())
+                .unwrap()
+                .columns
+                .into_iter()
+                .map(|c| c.name)
+                .collect()
+        };
+        let style = fill_style(
+            serde_json::json!({"sql": "color_ramp('viridis', pop / 20)"}),
+            None,
+        );
+        s.set_style_json(&id, &style).unwrap();
+        let before = centres(&s);
+        let made = copies(&s);
+        assert!(!made.is_empty(), "the world view reads a generalized copy");
+
+        s.add_column(&id, "density", None, "pop / ST_Area(geom)")
+            .unwrap();
+        assert_eq!(columns(&s), ["name", "pop", "density"]);
+        let style = fill_style(
+            serde_json::json!({"sql": "color_ramp('viridis', density * 18)"}),
+            None,
+        );
+        s.set_style_json(&id, &style).unwrap();
+        assert_eq!(centres(&s), (rgb("#21908c"), rgb("#fde725")));
+        assert!(s.last_render_warnings().is_empty());
+        assert_eq!(copies(&s), made, "the copies are reused, not remade");
+        copies_match(&s);
+
+        // Recomputed: the new values are drawn through the same copy.
+        s.set_column(&id, "density", "(1 - pop / ST_Area(geom) * 18) / 18")
+            .unwrap();
+        assert_eq!(centres(&s), (rgb("#21908c"), rgb("#440154")));
+        let page = s.query_table(&id, &TableQuery::default()).unwrap();
+        assert_eq!(page.rows.len(), 2);
+        assert!(
+            matches!(page.rows[1].cells[2], CellValue::Real(v) if v.abs() < 1e-9),
+            "{:?}",
+            page.rows[1].cells
+        );
+        copies_match(&s);
+
+        // Dropped and undone, step by step.
+        s.undo().unwrap(); // the recompute
+        s.undo().unwrap(); // the style
+        s.drop_column(&id, "density").unwrap();
+        assert_eq!(columns(&s), ["name", "pop"]);
+        s.undo().unwrap();
+        assert_eq!(columns(&s), ["name", "pop", "density"]);
+        s.undo().unwrap(); // the added column
+        assert_eq!(columns(&s), ["name", "pop"]);
+        assert_eq!(centres(&s), before);
+        assert_eq!(copies(&s), made);
+        copies_match(&s);
+    }
+
     /// The injection case: an expression that closes the query and starts
     /// another is refused by DuckDB's parser, and nothing of it runs.
     #[test]
