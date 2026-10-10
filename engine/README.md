@@ -292,7 +292,7 @@ zooms to. A geographic layer on another prime meridian (Batavia (Jakarta), Madri
 NTF (Paris) in degrees) stores longitudes east of it, so its domain is shifted by the
 meridian's offset, which GDAL gives (the `+pm` of the PROJ string it exports), and it is
 cut where the map is, as the same data in WGS 84 is (#121). EPSG:4807, NTF (Paris) in
-grads, is not geographic in degrees and is not clipped.
+grads, is not geographic in degrees and is not clipped (#132).
 
 | Projection method (PROJ) | Domain |
 |--------------------------|--------|
@@ -363,7 +363,9 @@ the same sampling as `view_bbox`) and written as `ST_Intersects(geom,
 ST_MakeEnvelope(…))` with literals, which DuckDB answers from the R-tree index every
 import builds; at a projection's edge the whole table is read. For a geographic layer
 the rectangle is clamped to the world and reaches a pole in view at every longitude, in
-the layer's own degrees (east of its prime meridian, which GDAL applies);
+the layer's own degrees (east of its prime meridian, which GDAL applies; data stored past
+that meridian's ±180°, as PROJ writes Greenwich's −180..180 for a Paris layer, lies
+outside the window, #136);
 geographic is what GDAL reads in the layer's CRS (`carto_data::is_geographic`), however
 it is spelled (`EPSG:4283`, WKT), with a list of common names only for a definition GDAL
 cannot parse. Rows come back in table order whichever way DuckDB reads them (an R-tree

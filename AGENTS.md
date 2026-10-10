@@ -39,10 +39,10 @@ Before opening a PR, from `engine/`: `cargo fmt --all --check`, `cargo clippy --
 benchmark budgets (`cargo bench -p carto-labels --bench place -- --test`, the label
 placement budget, and `cargo bench --workspace --bench scene --profile dev -- --test`, the
 scene build and cold-frame budgets), on pull requests that change `engine/` or `vendor/`
-the scene regression gate (`scripts/bench-scene-ab.sh`: the PR's base, then the PR, on the
-same runner; fails at more than 20 % slower), two CLI smoke renders and a CLI smoke export
-on Natural Earth, then builds the app. `xcodebuild` prints harmless CoreSimulator noise on
-this toolchain; ignore it.
+the scene regression gate (`scripts/bench-scene-ab.sh`: the PR's base and the PR interleaved
+turn by turn on the same runner; fails at more than 10 % slower; needs `jq`), two CLI smoke
+renders and a CLI smoke export on Natural Earth, then builds the app. `xcodebuild` prints
+harmless CoreSimulator noise on this toolchain; ignore it.
 Metal tests print `skipped <test>: no Metal device` and pass where there is no GPU (some
 CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a failure.
 

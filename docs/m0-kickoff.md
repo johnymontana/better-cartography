@@ -98,6 +98,41 @@ its epic #28: the Illustrator check of the exported SVG, now with #107's `_xHH_`
 (the `demo-svg` artifact of any run on main since be92956), the 1:10 m canvas at 60 fps in
 the app (#114) and a look at the app's error sheets (#95).
 
+Round 6 of the roadmap loop (2026-10-09, M1): #122 the canvas vertex budget's
+oversized-feature exception tested across several rules (7d3b871; tests and docs only, the
+path was already right), #121 geographic layers on another prime meridian clipped where the
+map is cut (79ce114: the projection domain is shifted by the source's `+pm`, which GDAL
+gives, read once per CRS with `is_geographic`; the clip SQL and `ST_Transform` are
+unchanged), #123 the style SQL guard wording each refusal after its cause (fd62062:
+"Multiple statements provided" only for more than one statement, counted with
+`duckdb_extract_statements` on a refusal; "the query is not a SELECT" for a lone
+non-`SELECT`; DuckDB's `Parser Error: …` for a syntax error; a single `SELECT` the
+serializer cannot write, a `PIVOT` with an expression in its `IN` list, let through) and
+#120 the scene regression gate interleaved turn by turn (8da107f: BASE's and the PR's bench
+executables run as servers asked for one turn at a time, 100 rounds of `build_scene` and
+`render_rgba` and 12 of the first frame, `TOLERANCE` 10 %; saved-baseline comparisons keep
+20 %) merged, each rebased onto main and checked with `cargo fmt`/`clippy`/`test` and a CLI
+round trip on Natural Earth; none changes `app/` or `carto-ffi`, so `make bindings && make
+app` was left to CI's App job, green on each PR head. CI on main is green at 7d3b871,
+79ce114, fd62062 and 8da107f (runs 38013232041, 38014572845, 38016294523 and 38017411058).
+Two PR runs failed once and passed on re-run: PR #128's run 38015149354 at the old gate
+(`build_scene` +32 % on code off the scene path; #120 measured that drift on hosted
+runners, two runs of identical code up to 31 % apart one after the other and at most 2.6 %
+interleaved) and PR #133's run 38016612192 at the `Scene budget` step (the cold 1M-point
+first frame at 2.03 s against 2 s on a slow runner, #134). #120's gate first compares two
+sides for real on the next engine PR; its measurements came from throwaway PRs #124, #126,
+#129, #130 and #131, closed unmerged. Follow-ups opened from this round's reviews: #132
+(geographic CRSs in grads, EPSG:4807, are not clipped or windowed; the `from_proj4`
+area-of-use fallback), #134 (the `Scene budget` step's margin on hosted runners), #135
+(`bench-scene-ab.sh` can pass silently: SIGPIPE in its probe, a missing `jq` read as a
+failed BASE build), #136 (the query window stops at a layer's own ±180°, and
+`sheet_clip`'s closed edge for a layer on another meridian), #137 (`one_select` lets
+through serializer error classes it does not know) and #138 (a test comment in
+`scene.rs`). What M1 still needs from a person is on its epic #28: the Illustrator check
+of the exported SVG (the `demo-svg` artifact of any run on main since be92956), the 1:10 m
+canvas at 60 fps in the app (#114) and a look at the app's error sheets (#95), now worded
+after each refusal's cause (#123).
+
 Known issues: geographic sources are clipped to each map projection's domain since #12
 (cut at `lon_0 ± 180°`, a cap for azimuthal, transverse and oblique projections; the
 methods outside the table in `engine/README.md`, layers stored in a projected CRS and
@@ -121,8 +156,12 @@ coordinates on the canvas, and since #115 one feature over that on its own is dr
 whole and named in the warning (generalization, #11, is the real answer), a build the
 view has moved past is dropped unless it shows the same map at another view, and
 geographic is what GDAL reads in the layer's CRS, whatever its spelling, so every
-geographic layer is now clipped to the projection's domain, which puts the cut 2.34° off
-for a layer on the Paris meridian (#121); 60 fps on screen is unconfirmed (#114); before #1, pan and zoom recorded engine `SetView` steps that `NSUndoManager`
+geographic layer is now clipped to the projection's domain, since #121 (79ce114) shifted
+by the layer's prime meridian, so a Paris, Jakarta, Madrid or Oslo layer in degrees is cut
+where the map is (a layer in grads, EPSG:4807, is not geographic and not clipped, #132;
+the query window and `view_bbox` stop at such a layer's own ±180°, so data PROJ wrote
+past it is read only where the whole table is, and `sheet_clip` judges the cut's closed
+edge in the layer's degrees, #136); 60 fps on screen is unconfirmed (#114); before #1, pan and zoom recorded engine `SetView` steps that `NSUndoManager`
 never saw, so ⌘Z after a pan undid the wrong action (#94): the Metal canvas commits each
 gesture as one undo step mirrored into `NSUndoManager`, to be confirmed by hand before
 #94 closes; DuckDB errors keep their message in every binary since #95 (0202cef:
@@ -131,9 +170,10 @@ typed catches missed in every binary that links Skia; `skia-bindings` is now ven
 with a build-script patch that localizes those symbols, which a `skia-safe` upgrade must
 re-apply, `vendor/skia-bindings/PATCH.md`), and #8's workarounds are gone since #112
 (9180b5f): `scale_denominator` and `view_bbox` are bound parameters, DuckDB's parser
-checks that each compiled query is one `SELECT` before it runs (a refusal for any other
-reason is still worded "Multiple statements provided", #123), `query_rule` no longer
-retries, and every render warning is one line.
+checks that each compiled query is one `SELECT` before it runs (since #123, fd62062, each
+refusal is worded after its cause and a single `SELECT` the serializer cannot write is let
+through; so is a serializer error class the guard does not know, #137), `query_rule` no
+longer retries, and every render warning is one line.
 
 Fixed after the first launch test: `@main` on an `NSApplicationDelegate` never
 instantiates the delegate without a main nib, so the menus were missing; the
