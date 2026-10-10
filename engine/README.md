@@ -358,8 +358,10 @@ cannot parse. Rows come back in table order whichever way DuckDB reads them (an 
 scan yields the tree's order), so overlapping features stack alike with and without a
 window. On the canvas a layer draws at most `VERTEX_BUDGET` (2 M) coordinates: the
 features in view first, then those around it, each in drawing order, with a warning that
-counts what it left out. The first feature in view that alone holds more than the budget
-is drawn even so, and the warning names it, so that no layer is blank at every zoom
+counts what it left out: each feature once, however many of the layer's rules leave it out,
+and even when another rule draws it, as the canvas then lacks that rule's symbol for it.
+The first feature in view that alone holds more than the budget is drawn even so, by every
+rule that draws it, and the warning names it, so that no layer is blank at every zoom
 because of one feature until generalization (#11) simplifies it. Exports draw every
 feature.
 
