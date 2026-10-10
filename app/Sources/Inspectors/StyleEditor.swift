@@ -79,7 +79,7 @@ struct StyleEditor: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Text("Style").font(.headline)
+            Text("Style").font(.headline).fixedSize()
             Spacer()
             Menu("Preset") {
                 ForEach(PresetGroup.all, id: \.geometry) { group in
