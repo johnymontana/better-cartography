@@ -38,7 +38,7 @@ enum Command {
     /// read in place, by its absolute path.
     Add {
         package: PathBuf,
-        #[arg(required_unless_present = "xyz", conflicts_with = "xyz")]
+        #[arg(required_unless_present = "xyz", conflicts_with_all = ["xyz", "min_zoom", "max_zoom", "tile_size", "subdomains", "attribution"])]
         file: Option<PathBuf>,
         #[arg(long, conflicts_with = "file")]
         xyz: Option<String>,
@@ -1767,6 +1767,58 @@ mod tests {
     /// `carto add` adds a raster as a raster layer and a vector file as an
     /// imported table, and `style set --json` takes inline JSON.
     #[test]
+    fn add_xyz_parses_options_and_refuses_ambiguous_file_inputs() {
+        let url = "https://{s}.example/{z}/{x}/{y}.png";
+        let cli = Cli::try_parse_from([
+            "carto",
+            "add",
+            "m.bcarto",
+            "--xyz",
+            url,
+            "--min-zoom",
+            "2",
+            "--max-zoom",
+            "16",
+            "--tile-size",
+            "512",
+            "--subdomains",
+            "a,b",
+            "--attribution",
+            "© fixture",
+        ])
+        .unwrap();
+        let Command::Add {
+            file,
+            xyz,
+            min_zoom,
+            max_zoom,
+            tile_size,
+            subdomains,
+            attribution,
+            ..
+        } = cli.command
+        else {
+            panic!("not add")
+        };
+        assert_eq!(file, None);
+        assert_eq!(xyz.as_deref(), Some(url));
+        assert_eq!(
+            (min_zoom, max_zoom, tile_size),
+            (Some(2), Some(16), Some(512))
+        );
+        assert_eq!(subdomains, ["a", "b"]);
+        assert_eq!(attribution.as_deref(), Some("© fixture"));
+        assert!(Cli::try_parse_from(["carto", "add", "m.bcarto"]).is_err());
+        assert!(
+            Cli::try_parse_from(["carto", "add", "m.bcarto", "data.tif", "--xyz", url]).is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["carto", "add", "m.bcarto", "data.tif", "--max-zoom", "4"])
+                .is_err()
+        );
+    }
+
+    #[test]
     fn add_detects_rasters() {
         let dir = tempfile::tempdir().unwrap();
         let tif = dir.path().join("dem.tif");
@@ -2313,6 +2365,9 @@ mod tests {
             max_scale: None,
         };
         assert_eq!(layer_line(&l), "  ● Lakes [vector] id");
+        l.attribution = Some("© Fixture".into());
+        assert!(layer_line(&l).contains("© Fixture"));
+        l.attribution = None;
         l.visible = false;
         l.opacity = 0.5;
         l.blend = "multiply".into();

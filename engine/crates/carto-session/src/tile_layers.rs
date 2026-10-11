@@ -68,6 +68,25 @@ mod tests {
         }
     }
     #[test]
+    fn document_cache_root_does_not_redirect_the_database_or_enter_project_json() {
+        let mut session = Session::new("working copy");
+        let before = session.project_json().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        session.set_tile_cache_directory(Some(cache.path().into()));
+        assert_eq!(session.package_dir(), None);
+        assert_eq!(session.raster_package_dir(), Some(cache.path()));
+        assert_eq!(session.project_json().unwrap(), before);
+        session.add_tile_layer(spec()).unwrap();
+        assert!(!cache.path().join("data.duckdb").exists());
+        assert_eq!(
+            session.export_scene_options().package_dir.as_deref(),
+            Some(cache.path())
+        );
+        session.set_tile_cache_directory(None);
+        assert_eq!(session.raster_package_dir(), None);
+    }
+
+    #[test]
     fn basemap_inserts_below_data_undoes_and_reopens_without_changing_extent() {
         let mut s = Session::new("map");
         let dir = tempfile::tempdir().unwrap();

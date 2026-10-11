@@ -33,7 +33,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   labelled countries and places, rivers and lakes in Equal Earth, with a committed
   1600 × 1000 golden image and Illustrator SVG layer/text checks (#28).
 - XYZ/TMS raster sources (#215): GDAL reads and warps tiled basemaps, preserves older raster
-  file JSON, caches tiles under the package, and carries source attribution.
+  file JSON, caches tiles under the package, and carries source attribution. Add them with
+  `carto add --xyz` or File › Add Tile Layer, including three presets and custom templates.
 - App attribute table (#204): View › Attribute Table (⌥⌘T) opens a bottom pane for
   the selected vector layer, with sortable paged rows, SQL filtering with completion
   and validation, multiple selection and Zoom to Selection. Add, recalculate and delete

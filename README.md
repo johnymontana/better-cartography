@@ -68,3 +68,28 @@ cd app && xcodegen generate && open BetterCartography.xcodeproj
 
 `deps/build-static.sh` builds relocatable static GDAL/PROJ/GEOS with vcpkg for release packaging;
 development builds link the Homebrew libraries.
+
+## Tile layers
+
+File › Add Tile Layer… adds an XYZ or TMS raster basemap below the data, without moving
+the current view. The sheet includes OpenStreetMap, OpenTopoMap and Esri World Imagery
+presets, plus a custom URL. Each addition is one undo step. The CLI uses the same source:
+
+```sh
+carto add map.bcarto --xyz 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' \
+  --name OpenStreetMap --attribution '© OpenStreetMap contributors'
+carto layers map.bcarto
+carto render map.bcarto -o map.png
+```
+
+Templates use `{z}`, `{x}` and `{y}`. Use `{-y}` instead of `{y}` for TMS's bottom origin;
+`{s}` requires `--subdomains a,b,c` (the first subdomain is used). `--min-zoom`, `--max-zoom`
+and `--tile-size` default to 0, 19 and 256; zooms may range from 0 to 22. Below the minimum
+zoom, GDAL downsamples the lowest available level. Missing tiles are transparent. Tiles
+warp with the map projection, and Zoom to All continues to frame the data layers.
+
+Saved maps cache downloaded tiles in `cache/tiles/<SHA-1 of the URL template>/` inside the
+`.bcarto` package; unsaved maps have no disk tile cache. The cache is derived data and may
+be removed to refetch tiles. Attribution is saved with the source and shown by `carto layers`;
+include the provider's required credit in published maps. Public tile services have their
+own usage limits; custom sources can use the same template with a hosted or local service.

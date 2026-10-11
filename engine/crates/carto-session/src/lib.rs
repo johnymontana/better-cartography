@@ -1045,6 +1045,8 @@ pub struct Session {
     /// operations that may already have replaced a table.
     data_revision: u64,
     package_dir: Option<PathBuf>,
+    // NSDocument owns package I/O but still supplies a root for derived tile caches.
+    tile_cache_directory: Option<PathBuf>,
     /// The canvas scene, reused across frames while only the view moves.
     scene: SceneCache,
     /// The package's assets (`assets/`), in memory: written into a package
@@ -1075,6 +1077,7 @@ impl Session {
             db: None,
             data_revision: 0,
             package_dir: None,
+            tile_cache_directory: None,
             scene: SceneCache::new(),
             assets: Assets::new(),
             last_warnings: RefCell::default(),
@@ -1150,6 +1153,7 @@ impl Session {
             db,
             data_revision: 0,
             package_dir: Some(dir.to_path_buf()),
+            tile_cache_directory: None,
             scene: SceneCache::new(),
             assets,
             last_warnings: RefCell::default(),
@@ -1262,9 +1266,21 @@ impl Session {
     fn export_scene_options(&self) -> SceneOptions {
         SceneOptions {
             assets: self.assets.clone(),
-            package_dir: self.package_dir.clone(),
+            package_dir: self.raster_package_dir().map(Path::to_path_buf),
             ..SceneOptions::default()
         }
+    }
+
+    /// Set only the derived-cache root for a document whose database lives
+    /// in a working copy. This never redirects database reads or saves.
+    pub fn set_tile_cache_directory(&mut self, path: Option<PathBuf>) {
+        self.tile_cache_directory = path;
+    }
+
+    fn raster_package_dir(&self) -> Option<&Path> {
+        self.tile_cache_directory
+            .as_deref()
+            .or(self.package_dir.as_deref())
     }
 
     pub fn package_dir(&self) -> Option<&Path> {
@@ -2712,7 +2728,7 @@ impl Session {
         let layer_id = Self::parse_id(id)?;
         let bands = match self.project.layer(layer_id).map(|l| &l.kind) {
             Some(LayerKind::Raster { source, .. }) => {
-                carto_data::RasterReader::open_source(source, self.package_dir.as_deref())
+                carto_data::RasterReader::open_source(source, self.raster_package_dir())
                     .ok()
                     .map(|r| r.info().bands)
             }
@@ -3055,7 +3071,8 @@ impl Session {
         let viewport = Viewport::fit(extent, points(target.width), points(target.height));
         let empty = DisplayList::default();
         self.scene.set_assets(&self.assets);
-        self.scene.set_package_dir(self.package_dir.as_deref());
+        let cache_dir = self.raster_package_dir().map(Path::to_path_buf);
+        self.scene.set_package_dir(cache_dir.as_deref());
         let frame = match (&self.db, kind) {
             (Some(db), Some(kind)) => self.scene.frame(db, &self.project, viewport, kind)?,
             (Some(db), None) => self.scene.settled_scene(db, &self.project, viewport)?,

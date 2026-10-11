@@ -108,4 +108,141 @@ mod tests {
             Path::new("p/cache/tiles/a9993e364706816aba3e25717850c26c9cd0d89d")
         );
     }
+    fn tile_server() -> carto_testkit::tiles::TileServer {
+        carto_testkit::tiles::TileServer::start(|path| {
+            let (z, x, y) = carto_testkit::tiles::coordinates(path)?;
+            (z <= 4 && x < (1 << z) && y < (1 << z))
+                .then(|| ("image/png", carto_testkit::tiles::png(z, x, y, 256)))
+        })
+    }
+    #[test]
+    fn xyz_windows_choose_zoom_cache_on_disk_and_keep_black_opaque() {
+        use crate::RasterReader;
+        use carto_core::{Bbox, Resampling};
+        let server = tile_server();
+        let src = source(&server.url("/{z}/{x}/{y}.png"));
+        let dir = tempfile::tempdir().unwrap();
+        let half = WEB_MERCATOR_HALF_WORLD;
+        let world = Bbox::new(-half, -half, half, half);
+        {
+            let reader = RasterReader::open_source(&src, Some(dir.path())).unwrap();
+            assert_eq!(reader.info().bands, 4);
+            assert_eq!(reader.info().alpha_band, Some(4));
+            assert!(reader.is_current());
+            let window = reader
+                .read_window(
+                    "EPSG:3857",
+                    world,
+                    256,
+                    256,
+                    &[1, 2, 3, 4],
+                    Resampling::Nearest,
+                    true,
+                )
+                .unwrap();
+            assert_eq!(window.bands[0][0], 0.0);
+            assert_eq!(window.bands[3][0], 255.0);
+            assert!(
+                server
+                    .requests()
+                    .iter()
+                    .all(|path| carto_testkit::tiles::coordinates(path).unwrap().0 <= 1)
+            );
+        }
+        let requests = server.requests().len();
+        assert!(requests > 0);
+        let reader = RasterReader::open_source(&src, Some(dir.path())).unwrap();
+        reader
+            .read_window(
+                "EPSG:3857",
+                world,
+                256,
+                256,
+                &[1, 2, 3, 4],
+                Resampling::Nearest,
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            server.requests().len(),
+            requests,
+            "a fresh dataset uses the package disk cache"
+        );
+        let RasterSource::Xyz { url, .. } = &src else {
+            unreachable!()
+        };
+        assert!(tile_cache_path(dir.path(), url).exists());
+        let span = 2.0 * half / 16.0;
+        let city = Bbox::new(
+            -half + 9.01 * span,
+            half - 6.99 * span,
+            -half + 9.99 * span,
+            half - 6.01 * span,
+        );
+        reader
+            .read_window(
+                "EPSG:3857",
+                city,
+                256,
+                256,
+                &[1, 2, 3, 4],
+                Resampling::Nearest,
+                true,
+            )
+            .unwrap();
+        let added = &server.requests()[requests..];
+        assert!(!added.is_empty());
+        assert!(
+            added
+                .iter()
+                .all(|p| carto_testkit::tiles::coordinates(p) == Some((4, 9, 6))),
+            "{added:?}"
+        );
+    }
+    #[test]
+    fn missing_tiles_are_transparent_and_minimum_zoom_is_respected() {
+        use crate::RasterReader;
+        use carto_core::{Bbox, Resampling};
+        let half = WEB_MERCATOR_HALF_WORLD;
+        let world = Bbox::new(-half, -half, half, half);
+        let missing = carto_testkit::tiles::TileServer::start(|_| None);
+        let reader =
+            RasterReader::open_source(&source(&missing.url("/{z}/{x}/{y}.png")), None).unwrap();
+        let window = reader
+            .read_window(
+                "EPSG:3857",
+                world,
+                64,
+                64,
+                &[1, 2, 3, 4],
+                Resampling::Nearest,
+                true,
+            )
+            .unwrap();
+        assert!(window.bands[3].iter().all(|a| *a == 0.0));
+        let server = tile_server();
+        let mut src = source(&server.url("/{z}/{x}/{y}.png"));
+        if let RasterSource::Xyz { min_zoom, .. } = &mut src {
+            *min_zoom = 2;
+        }
+        let reader = RasterReader::open_source(&src, None).unwrap();
+        reader
+            .read_window(
+                "EPSG:3857",
+                world,
+                64,
+                64,
+                &[1, 2, 3, 4],
+                Resampling::Nearest,
+                true,
+            )
+            .unwrap();
+        assert!(!server.requests().is_empty());
+        assert!(
+            server
+                .requests()
+                .iter()
+                .all(|p| carto_testkit::tiles::coordinates(p).unwrap().0 == 2)
+        );
+    }
 }

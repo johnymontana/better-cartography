@@ -57,22 +57,20 @@ impl TileServer {
                             .strip_prefix("range: bytes=")
                             .map(str::to_owned)
                     })
+                    && let Some((start, end)) = range.trim().split_once('-')
                 {
-                    if let Some((start, end)) = range.trim().split_once('-') {
-                        let start = start.parse::<usize>().unwrap_or(body.len());
-                        let end = end
-                            .parse::<usize>()
-                            .unwrap_or(body.len().saturating_sub(1))
-                            .min(body.len().saturating_sub(1));
-                        if start <= end && end < body.len() {
-                            extra =
-                                format!("Content-Range: bytes {start}-{end}/{}\r\n", body.len());
-                            body = body[start..=end].to_vec();
-                            status = "206 Partial Content";
-                        } else {
-                            status = "416 Range Not Satisfiable";
-                            body.clear();
-                        }
+                    let start = start.parse::<usize>().unwrap_or(body.len());
+                    let end = end
+                        .parse::<usize>()
+                        .unwrap_or(body.len().saturating_sub(1))
+                        .min(body.len().saturating_sub(1));
+                    if start <= end && end < body.len() {
+                        extra = format!("Content-Range: bytes {start}-{end}/{}\r\n", body.len());
+                        body = body[start..=end].to_vec();
+                        status = "206 Partial Content";
+                    } else {
+                        status = "416 Range Not Satisfiable";
+                        body.clear();
                     }
                 }
                 let header = format!(
@@ -121,7 +119,7 @@ pub fn png(z: u32, x: u32, y: u32, size: u32) -> Vec<u8> {
                 ((y * 43 + 120) % 256) as u8,
                 255,
             ];
-            if (i / (size / 4).max(1) + j / (size / 4).max(1)) % 2 == 0 {
+            if (i / (size / 4).max(1) + j / (size / 4).max(1)).is_multiple_of(2) {
                 color[0] /= 2;
                 color[1] /= 2;
                 color[2] /= 2;
