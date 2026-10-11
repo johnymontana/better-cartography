@@ -32,8 +32,14 @@ final class MapDocument: NSDocument {
         }
     }
 
-    // Engine() already creates an Untitled Map. Inherit AppKit's initializer;
-    // concurrent Open must not initialize or refresh MainActor UI helpers.
+    // NSDocument's inherited URL initializer invokes this through Objective-C
+    // on its opening queue. An implicit Swift initializer acquires MainActor
+    // isolation and traps there, even when read(from:) is nonisolated.
+    nonisolated override init() {
+        super.init()
+        // Engine() creates the project; lazy UI helpers remain untouched.
+    }
+
     nonisolated override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool {
         typeName == "com.bettercartography.bcarto.project"
     }
@@ -46,6 +52,14 @@ final class MapDocument: NSDocument {
         #if DEBUG
         AgentSpike.runIfRequested(engine: engine)
         #endif
+    }
+
+    override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
+                           contextInfo: UnsafeMutableRawPointer?) {
+        // AppKit checks dirty state before deciding whether to call autosave.
+        // A pending accepted draft must participate in that save decision.
+        pendingEdits.flush()
+        super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
     }
 
     override func close() {
