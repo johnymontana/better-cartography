@@ -11,6 +11,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   local CI runs serialize so they cannot copy or reset a running build (#244).
 
 ### Added
+- The World regions preset and reproducible M1 reference map: countries by UN region,
+  labelled countries and places, rivers and lakes in Equal Earth, with a committed
+  1600 × 1000 golden image and Illustrator SVG layer/text checks (#28).
 - M0 foundations: monorepo layout, licenses, ADRs 0001–0008, CI, Makefile.
 - Engine: project/style/display-list model with undo transactions and the `.bcarto` package
   (`carto-core`); DuckDB + spatial project database and GDAL access (`carto-data`); Skia raster
