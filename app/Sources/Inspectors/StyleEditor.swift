@@ -43,7 +43,7 @@ struct StyleEditor: View {
     @State private var selectedSymbolLayer: Int?
     /// A rule to start renaming in place (one just added).
     @State private var renamingRule: Int?
-    @State private var debounce: Task<Void, Never>?
+    @State private var pendingSave = PendingDocumentEdit()
     @State private var defaults = SymbolDefaults()
     @State private var swatches: [Swatch] = []
     @State private var presets: [StylePresetSummary] = []
@@ -83,6 +83,7 @@ struct StyleEditor: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .environment(\.styleSQLContext,
                      StyleSQLContext(layerID: layerID, engine: document.engine, schemas: schemas))
+        .environment(\.pendingDocumentEdits, document.pendingEdits)
         .onChange(of: revision, initial: true) { load() }
         .onDisappear { flush() }
     }
@@ -182,12 +183,7 @@ struct StyleEditor: View {
     }
 
     private func scheduleCommit() {
-        debounce?.cancel()
-        debounce = Task {
-            try? await Task.sleep(for: Self.debounceDelay)
-            guard !Task.isCancelled else { return }
-            flush()
-        }
+        pendingSave.schedule(in: document.pendingEdits, after: Self.debounceDelay, action: flush)
     }
 
     /// Send the edited style now: one engine call, one undo step. Runs when
@@ -196,8 +192,7 @@ struct StyleEditor: View {
     /// refuses (a reversed scale range) is reported, and the editor goes
     /// back to the engine's.
     private func flush() {
-        debounce?.cancel()
-        debounce = nil
+        pendingSave.cancel()
         guard let committed, rules != committed else { return }
         let edit = rules
         document.performEngineEdit("Change Style") { engine in
@@ -219,9 +214,8 @@ struct StyleEditor: View {
             swatches = document.engine.swatches()
             presets = document.engine.listStylePresets()
         }
-        debounce?.cancel()
-        debounce = nil
         committed = current
+        pendingSave.cancel()
         if let current { show(current) }
     }
 
