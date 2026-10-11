@@ -525,6 +525,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - `com.bettercartography` is the final organisation prefix (#5).
 
 ### Fixed
+- App: Copy as SVG renders off the main actor so large maps keep the window responsive
+  (#243). A second copy is disabled while one runs; closing the document discards its
+  pending clipboard result.
 - `square` and `triangle` markers draw their shape; every marker was drawn as a circle (#206).
   A marker layer on lines or polygons, which drew nothing, now marks them by its placement.
 - SVG and PNG export no longer freeze the canvas (#172): the engine's lock is held only while the
