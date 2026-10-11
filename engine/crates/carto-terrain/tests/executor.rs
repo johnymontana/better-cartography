@@ -364,9 +364,14 @@ fn invalid_graph_and_future_algorithm_fail_before_read() {
             .is_err()
     );
     pipeline = classic_pipeline(HillshadeParams::default(), false);
-    if let TerrainOperation::Classic { algorithm, .. } = &mut pipeline.nodes[0].operation {
-        *algorithm = ClassicAlgorithm::HornLambertV1;
-    }
+    // Horn V1 is now implemented. Generalization remains a separately owned
+    // future operation: the graph is well typed but execution must fail closed.
+    pipeline.nodes[0].operation = TerrainOperation::GaussianV1 {
+        elevation: TerrainInput::OriginalElevation,
+        sigma_m: 10.0,
+        truncate_sigma: 3.0,
+    };
+    assert!(pipeline.validate().is_ok());
     assert!(
         CompiledTerrainPlan::procedural(&pipeline, &source.grid, TerrainQuality::Final, "r1")
             .is_err()

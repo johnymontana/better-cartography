@@ -419,3 +419,75 @@ fn preset_revision_conflict_and_foreign_asset_reject_before_history_changes() {
     assert_eq!(s.project_json().unwrap(), before);
     assert!(s.can_redo());
 }
+
+#[test]
+fn degree_preset_branches_remap_elevation_ids_and_undo_exactly() {
+    let (_dir, mut session, layer) = session();
+    let before = session.terrain_document(&layer).unwrap();
+    let ids: Vec<_> = (0..5).map(|_| TerrainNodeId::new()).collect();
+    let input = |i: usize| TerrainInput::Node { id: ids[i] };
+    let operations = [
+        TerrainOperation::GaussianV1 {
+            elevation: TerrainInput::OriginalElevation,
+            sigma_m: 20.0,
+            truncate_sigma: 3.0,
+        },
+        TerrainOperation::SlopeDegreesV1 {
+            elevation: input(0),
+        },
+        TerrainOperation::AspectDegreesV1 {
+            elevation: input(0),
+        },
+        TerrainOperation::Classic {
+            elevation: input(0),
+            algorithm: ClassicAlgorithm::HornLambertV1,
+            azimuth_deg: 270.0,
+            altitude_deg: 45.0,
+            z_factor: 1.0,
+        },
+        TerrainOperation::ShadeToColorV1 { shade: input(3) },
+    ];
+    let preset = TerrainPreset {
+        version: PRESET_VERSION,
+        id: "Physical fields".into(),
+        revision: 1,
+        map_scale_denominator: 50000.0,
+        pipeline: TerrainPipeline {
+            version: PIPELINE_VERSION,
+            nodes: operations
+                .into_iter()
+                .zip(&ids)
+                .map(|(operation, id)| TerrainNode {
+                    id: *id,
+                    enabled: true,
+                    bypass: None,
+                    operation,
+                })
+                .collect(),
+            output: input(4),
+        },
+    };
+    preset.validate().unwrap();
+    session.apply_terrain_preset(&layer, &preset).unwrap();
+    let applied = session.terrain_document(&layer).unwrap();
+    applied.validate_storage().unwrap();
+    let destination = applied.pipeline.nodes[0].id;
+    assert_eq!(destination, before.pipeline.nodes[0].id);
+    assert_ne!(destination, ids[0]);
+    assert_eq!(
+        applied.pipeline.nodes[1].operation,
+        TerrainOperation::SlopeDegreesV1 {
+            elevation: TerrainInput::Node { id: destination }
+        }
+    );
+    assert_eq!(
+        applied.pipeline.nodes[2].operation,
+        TerrainOperation::AspectDegreesV1 {
+            elevation: TerrainInput::Node { id: destination }
+        }
+    );
+    session.undo().unwrap();
+    assert_eq!(session.terrain_document(&layer).unwrap(), before);
+    session.redo().unwrap();
+    assert_eq!(session.terrain_document(&layer).unwrap(), applied);
+}

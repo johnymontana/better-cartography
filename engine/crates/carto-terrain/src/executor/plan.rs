@@ -109,7 +109,7 @@ pub fn required_windows(
 #[derive(Debug, Clone)]
 pub(crate) struct Step {
     pub node: TerrainNode,
-    pub input: usize,
+    pub inputs: Vec<usize>,
 }
 #[derive(Debug, Clone)]
 pub struct CompiledTerrainPlan {
@@ -143,7 +143,7 @@ impl CompiledTerrainPlan {
                     height: 1,
                 },
                 quality,
-                "executor-legacy-v0-r1",
+                "executor-shading-v1-r2",
             )
             .map_err(|e| invalid(format!("{e:?}")))?;
         Self::from_pipeline(&document.pipeline, grid, quality, identity.as_bytes())
@@ -179,19 +179,29 @@ impl CompiledTerrainPlan {
                 .iter()
                 .find(|n| n.id == id)
                 .expect("validated node");
-            let (input, support) = if !node.enabled {
-                (
+            let inputs = if !node.enabled {
+                vec![(
                     node.bypass.ok_or_else(|| invalid("missing bypass"))?,
                     CellInsets::default(),
-                )
+                )]
             } else {
-                match node.operation {
-                    TerrainOperation::Classic {
-                        elevation,
-                        algorithm: ClassicAlgorithm::LegacyHornLambertV0,
-                        ..
-                    } => (elevation, CellInsets::radius(1)),
-                    TerrainOperation::ShadeToColorV1 { shade } => (shade, CellInsets::default()),
+                match &node.operation {
+                    TerrainOperation::Classic { elevation, .. }
+                    | TerrainOperation::Multidirectional { elevation, .. }
+                    | TerrainOperation::SlopeDegreesV1 { elevation }
+                    | TerrainOperation::AspectDegreesV1 { elevation } => {
+                        vec![(*elevation, CellInsets::radius(1))]
+                    }
+                    TerrainOperation::ShadeToColorV1 { shade } => {
+                        vec![(*shade, CellInsets::default())]
+                    }
+                    // Zero weights remain typed/validated graph references, but are
+                    // neither scheduled nor mask/provenance dependencies.
+                    TerrainOperation::CombineShadeV1 { inputs } => inputs
+                        .iter()
+                        .filter(|input| input.weight > 0.0)
+                        .map(|input| (input.input, CellInsets::default()))
+                        .collect(),
                     _ => {
                         return Err(invalid(format!(
                             "algorithm {} is not implemented by this executor",
@@ -200,12 +210,15 @@ impl CompiledTerrainPlan {
                     }
                 }
             };
-            let input = index(input, &indices)?;
-            edges.push(vec![(input, support)]);
+            let dependencies = inputs
+                .into_iter()
+                .map(|(input, support)| Ok((index(input, &indices)?, support)))
+                .collect::<Result<Vec<_>>>()?;
             steps.push(Step {
                 node: node.clone(),
-                input,
+                inputs: dependencies.iter().map(|(input, _)| *input).collect(),
             });
+            edges.push(dependencies);
             indices.insert(id, steps.len());
         }
         let output = index(pipeline.output, &indices)?;

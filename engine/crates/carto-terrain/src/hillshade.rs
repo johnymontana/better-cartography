@@ -64,8 +64,8 @@ pub fn hillshade(dem: &Grid, p: HillshadeParams) -> Vec<f32> {
 }
 
 /// Equal-weight blend of four light directions (225°, 270°, 315°, 360°).
-/// M2 replaces the equal weights with the aspect-dependent weighting of
-/// Mark (1992).
+/// Preserved as LegacyEqualFourV0. Mark V1 is a separate versioned algorithm
+/// with strict support and aspect-dependent weights, never a migration.
 pub fn multidirectional(dem: &Grid, altitude_deg: f64, z_factor: f64) -> Vec<f32> {
     let azimuths = [225.0, 270.0, 315.0, 360.0];
     let mut acc = vec![0.0f32; dem.width * dem.height];

@@ -385,3 +385,102 @@ and Undo/Redo invalidate them; generations distinguish later executor results.
 The native adapter commits and registers Undo in one MainActor turn and flushes
 its pending gesture before a save snapshot. This defines authoring semantics;
 it does not claim #30 computation, #35 rendering or #36 workflow acceptance.
+
+## Physical shading and ordered combination (#31)
+
+`HornLambertV1`, `MarkV1`, `SlopeDegreesV1` and `AspectDegreesV1` share
+`carto_terrain::shading::HornDerivativesV1`. Source preparation has already applied
+nodata, scale/offset and vertical units. On square metre cells of size `r`, with
+row-major neighbourhood `a b c / d e f / g h i`, the derivatives are:
+
+```text
+p = ((c-a) + 2(f-d) + (i-g)) / (8r)       east
+q = ((a-g) + 2(b-h) + (c-i)) / (8r)       north
+slope = degrees(atan(hypot(p,q)))
+aspect = wrap360(degrees(atan2(-p,-q)))
+```
+
+Aspect is the downhill direction clockwise from **processing-grid north**, not
+geodetic north. Physical fields do not depend on lighting exaggeration. All nine
+samples, including the centre, must be valid. The true outer one-cell rim and
+cells beside missing support are invalid; tile boundaries do not create edges.
+Filled provenance is the OR of contributing support. An exactly flat derivative
+has valid zero slope and undefined aspect (`AspectDegrees.valid = false`); query
+the slope field to distinguish flat from missing support. There is no epsilon
+flat class. Degree fields have their own runtime/wire type declarations and
+cannot masquerade as shade/mask inputs. Durable terrain documents still require
+Color output; analytical runtime graph requests may return degree fields.
+
+Both backends retain cancellation terms with a six-term, error-free floating
+expansion in bounded stack storage. CPU accumulates in f64 on admitted f32 source
+samples, then rounds the output once. Metal uses f32 expansions. A nonzero CPU
+numerator that underflows after resolution conversion errors instead of inventing
+flat terrain. Metal V1 admits cell size and exaggeration in `[1e-10,1e10]`, and
+valid heights either exact zero or absolute magnitude in `[1e-10,1e15]`. These
+bounds keep cancellation terms and derivative products away from f32 denormals
+and overflow. Outside this range RequireMetal refuses execution; Auto reports
+same-semantics CPU fallback. The required ordinary-surface comparisons are
+1e-4 normalized shade and 1e-4 degrees (circular distance for aspect), with exact
+valid/filled masks. Near-flat and cancellation cases have separate admission
+and defined-bearing checks; these tests do not claim a universal angular-error
+bound for every possible Float32 surface.
+
+Classic V1 uses the upward normal and a clockwise grid-north light azimuth `A`:
+
+```text
+I = clamp((sin(h) - k*cos(h)*(p*sin(A)+q*cos(A)))
+          / sqrt(1+(k*p)^2+(k*q)^2), 0, 1)
+```
+
+The implementation scales the normal before multiplication to avoid intermediate
+overflow. Azimuth is finite and wrapped to `[0,360)` for computation, with zero
+canonicalized; finite altitude is `(0,90]`, and finite exaggeration `k` is positive.
+Defaults remain 315°, 45°, 1. Exaggeration changes lighting only, never source
+units or physical slope classes. Flat shade is `sin(h)`; valid black is not nodata.
+
+Mark V1 evaluates 225°, 270°, 315° and 0° independently, clamps each Lambert result,
+then applies `sin²(aspect-A)` weights divided by their sum (mathematically two).
+Flat shade is `sin(h)`. This adopts the explicit sine-squared weights from
+[Mark 1992](https://pubs.usgs.gov/publication/ofr92422) using the same surface's
+physical grid-north aspect. The paper's example instead uses an independently
+generalized aspect surface and 30° altitude. Our default altitude remains 45°;
+30° can be selected explicitly. This is not GDAL multidirectional equivalence:
+GDAL 3.13.1 applies its internal angular convention, which algebraically produces
+complementary cosine-squared weights when expressed in our compass-aspect
+coordinates. The pinned GDAL diagnostic verifies that difference separately; it
+is not a parity oracle for MarkV1. No hidden smoothing, local-light model, AO or
+claim of completed Swiss-style relief is introduced.
+
+`LegacyHornLambertV0` and `LegacyEqualFourV0` retain their original global-edge
+clamping and valid-centre substitution. Equal-four retains the fixed
+225/270/315/360° order and historical f32 division/accumulation. CPU compatibility
+is tested bit-for-bit against the old `Grid` functions. Migration and authoring
+defaults never silently select V1; selection is an explicit graph change.
+
+`CombineShadeV1` has 1–256 ordered typed shade inputs, finite nonnegative weights
+and a positive finite sum. It divides weights by that sum and accumulates in
+stored order. Positive-weight validity intersects, with OR filled provenance;
+missing branches are never renormalized away. Zero weights keep validated graph
+references but schedule no source work and contribute no values or masks. A
+positive weight that rounds to zero in Metal still contributes its mask. Degree
+fields are refused as Combine inputs. The executor now retains ordered input
+edges, including repeated references, and releases a tile only after its last
+consumer. Metal Combine uploads one branch at a time into leased reusable buffers
+and accumulates in a charged output; it does not bind 256 buffers or allocate a
+full-image stack. Cancellation is checked between passes and after each submitted
+command completes; per-pass autorelease pools drain before buffer-budget release.
+
+Typed pipeline JSON can be supplied to the read-only CLI run through the generic
+session execution adapter. Omission preserves the original legacy default. The
+CPU, CLI and native FFI share graph validation and algorithms; there is no UI
+expression language or UI lighting math. See `shading-reference.md` and the
+independent analytical/native-fixture tests for reference settings and limits.
+
+Metal retains typed terrain admission and cancellation errors across its backend
+boundary. A budget failure first evicts optional result entries and retries
+without inserting new cache entries, so unrelated warm results cannot prevent a
+window that fits cold or force an avoidable Auto fallback. RequireMetal preserves
+`BudgetExceeded`; after optional cache removal, Auto may use the equivalent CPU
+kernel if native buffers still cannot fit. Actual native allocation/command
+failures retain their separate backend diagnostics. No retry publishes a partial
+result or releases buffers before submitted work completes.

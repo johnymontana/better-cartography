@@ -83,6 +83,29 @@ pub fn execute_prepared_classic(
     tile_size: u32,
     backend: Backend,
     control: &TerrainReadControl,
+    sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
+) -> Result<(), TerrainReadError> {
+    execute_prepared_pipeline(
+        prepared,
+        carto_terrain::executor::benchmark::classic_pipeline(
+            carto_terrain::HillshadeParams::default(),
+            true,
+        ),
+        tile_size,
+        backend,
+        control,
+        sink,
+    )
+}
+
+/// Execute an explicit typed color graph. Legacy defaults are retained by the
+/// wrapper above; selecting physical V1 or Mark is always an explicit graph edit.
+pub fn execute_prepared_pipeline(
+    prepared: &PreparedElevationSources,
+    pipeline: TerrainPipeline,
+    tile_size: u32,
+    backend: Backend,
+    control: &TerrainReadControl,
     mut sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
 ) -> Result<(), TerrainReadError> {
     if tile_size == 0 || tile_size > 1024 {
@@ -90,15 +113,7 @@ pub fn execute_prepared_classic(
             "tile size must be 1..1024".into(),
         ));
     }
-    let plan = compile_prepared(
-        prepared,
-        carto_terrain::executor::benchmark::classic_pipeline(
-            carto_terrain::HillshadeParams::default(),
-            true,
-        ),
-        25000.0,
-        TerrainQuality::Final,
-    )?;
+    let plan = compile_prepared(prepared, pipeline, 25000.0, TerrainQuality::Final)?;
     let mut provider = NativeElevationProvider::open(prepared, control)?;
     let mut executor = TerrainExecutor::new(backend, 0);
     for y in (0..prepared.grid().height).step_by(tile_size as usize) {

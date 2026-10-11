@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "classic",
+        "elevation": {
+          "input": "original_elevation"
+        },
+        "algorithm": "horn_lambert_v1",
+        "azimuth_deg": 315.0,
+        "altitude_deg": 45.0,
+        "z_factor": 1.0
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "multidirectional",
+        "elevation": {
+          "input": "original_elevation"
+        },
+        "algorithm": "mark_v1",
+        "altitude_deg": 45.0,
+        "z_factor": 1.0
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "combine_shade_v1",
+        "inputs": [
+          {
+            "input": {
+              "input": "node",
+              "id": "00000000-0000-4000-8000-000000000001"
+            },
+            "weight": 1.0
+          },
+          {
+            "input": {
+              "input": "node",
+              "id": "00000000-0000-4000-8000-000000000002"
+            },
+            "weight": 3.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "shade_to_color_v1",
+        "shade": {
+          "input": "node",
+          "id": "00000000-0000-4000-8000-000000000003"
+        }
+      }
+    }
+  ],
+  "output": {
+    "input": "node",
+    "id": "00000000-0000-4000-8000-000000000004"
+  }
+}
