@@ -443,6 +443,32 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "hatch"
+            }
+          },
+          "$ref": "#/$defs/HatchSymbol",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "pattern"
+            }
+          },
+          "$ref": "#/$defs/PatternSymbol",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "stroke"
             }
           },
@@ -633,6 +659,68 @@
             "sql"
           ]
         }
+      ]
+    },
+    "HatchSymbol": {
+      "description": "Parallel lines in page points, clipped to each polygon (including its holes).",
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/Expr_of_Color"
+        },
+        "width": {
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "spacing": {
+          "type": "number",
+          "format": "double"
+        },
+        "angle_deg": {
+          "description": "Degrees counterclockwise from horizontal in page coordinates.",
+          "type": "number",
+          "format": "double"
+        },
+        "cross": {
+          "type": "boolean"
+        },
+        "background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr_of_Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "color",
+        "width",
+        "spacing",
+        "angle_deg"
+      ]
+    },
+    "PatternSymbol": {
+      "description": "An asset tiled from the page origin, seamlessly across adjacent polygons.",
+      "type": "object",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "scale": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        },
+        "opacity": {
+          "type": "number",
+          "format": "double",
+          "default": 1.0
+        }
+      },
+      "required": [
+        "asset"
       ]
     },
     "LineCap": {

@@ -11,6 +11,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   local CI runs serialize so they cannot copy or reset a running build (#244).
 
 ### Added
+- Hatch and pattern polygon fills (#209): page-sized parallel or crossed hatches clipped
+  per feature, optional background and SQL colour/width; PNG and SVG asset patterns with
+  a shared page origin, scale and opacity. Skia uses repeating image shaders; SVG keeps
+  clipping groups and deduplicates pattern definitions, with embedded or linked images.
+  Typed FFI variants and JSON schemas preserve both kinds; `fills-3857` covers the output.
 - M0 foundations: monorepo layout, licenses, ADRs 0001–0008, CI, Makefile.
 - Engine: project/style/display-list model with undo transactions and the `.bcarto` package
   (`carto-core`); DuckDB + spatial project database and GDAL access (`carto-data`); Skia raster

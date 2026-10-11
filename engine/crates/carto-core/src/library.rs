@@ -13,8 +13,8 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 
 use crate::style::{
-    Color, Expr, FillSymbol, LabelSymbol, MarkerShape, MarkerSymbol, StrokeSymbol, SymbolLayer,
-    VectorStyle,
+    Color, Expr, FillSymbol, HatchSymbol, LabelSymbol, MarkerShape, MarkerSymbol, PatternSymbol,
+    StrokeSymbol, SymbolLayer, VectorStyle,
 };
 
 /// What a colour ramp is for.
@@ -360,6 +360,8 @@ fn label_column(columns: &[&str]) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolLayerKind {
     Fill,
+    Hatch,
+    Pattern,
     Stroke,
     Marker,
     Label,
@@ -379,6 +381,19 @@ pub fn new_symbol_layer(kind: SymbolLayerKind, columns: &[&str]) -> SymbolLayer 
         SymbolLayerKind::Fill => SymbolLayer::Fill(FillSymbol {
             color: Color::rgb(0xcf, 0xd8, 0xdc).into(),
             gradient: None,
+        }),
+        SymbolLayerKind::Hatch => SymbolLayer::Hatch(HatchSymbol {
+            color: Color::rgb(0x60, 0x7d, 0x8b).into(),
+            width: 0.5.into(),
+            spacing: 4.0,
+            angle_deg: 45.0,
+            cross: false,
+            background: None,
+        }),
+        SymbolLayerKind::Pattern => SymbolLayer::Pattern(PatternSymbol {
+            asset: "pattern.png".into(),
+            scale: 1.0,
+            opacity: 1.0,
         }),
         SymbolLayerKind::Stroke => SymbolLayer::Stroke(StrokeSymbol::default()),
         SymbolLayerKind::Marker => SymbolLayer::Marker(MarkerSymbol {
@@ -438,6 +453,8 @@ mod tests {
         // Each is a valid style on its own.
         for kind in [
             SymbolLayerKind::Fill,
+            SymbolLayerKind::Hatch,
+            SymbolLayerKind::Pattern,
             SymbolLayerKind::Stroke,
             SymbolLayerKind::Marker,
             SymbolLayerKind::Label,

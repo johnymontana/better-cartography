@@ -160,17 +160,17 @@ final class MapDocument: NSDocument {
         }
     }
 
-    /// File › Import Symbol…: copy SVG files into the map's assets, where an
-    /// SVG marker layer (`{"type": "svg_marker", "asset": "pin.svg"}`) draws
-    /// them. Not undoable (the style that uses a symbol is); the document is
-    /// marked edited so the package is saved with it.
+    /// File › Import Symbol…: copy SVG symbols and PNG pattern tiles into
+    /// the map's assets, where marker and pattern layers draw them. Not
+    /// undoable (the style that uses a symbol is); marks the document edited
+    /// so the package is saved with it.
     @IBAction func importSymbol(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.title = "Import Symbol"
-        panel.message = "Choose SVG files to use as map symbols"
+        panel.message = "Choose SVG symbols or PNG pattern tiles"
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.svg]
+        panel.allowedContentTypes = [.svg, .png]
         guard panel.runModal() == .OK else { return }
         var names: [String] = []
         for url in panel.urls {
@@ -184,8 +184,8 @@ final class MapDocument: NSDocument {
         updateChangeCount(.changeDone)
         let alert = NSAlert()
         alert.messageText = names.count == 1 ? "Imported “\(names[0])”" : "Imported \(names.count) symbols"
-        alert.informativeText = "Draw it with an SVG marker in the layer’s style: "
-            + "{\"type\": \"svg_marker\", \"asset\": \"\(names[0])\", \"size\": 14}"
+        alert.informativeText = "Add a Pattern symbol layer and enter the imported file name. "
+            + "SVG files can also be used in SVG marker layers."
         if let window = windowForSheet {
             alert.beginSheetModal(for: window)
         } else {

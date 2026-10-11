@@ -88,11 +88,13 @@ struct SymbolLayerStack: View {
 }
 
 extension SymbolLayerKind {
-    static let all: [SymbolLayerKind] = [.fill, .stroke, .marker, .label]
+    static let all: [SymbolLayerKind] = [.fill, .hatch, .pattern, .stroke, .marker, .label]
 
     var title: String {
         switch self {
         case .fill: "Fill"
+        case .hatch: "Hatch"
+        case .pattern: "Pattern"
         case .stroke: "Stroke"
         case .marker: "Marker"
         case .label: "Label"
@@ -104,6 +106,8 @@ extension SymbolLayerSpec {
     var kind: SymbolLayerKind {
         switch self {
         case .fill: .fill
+        case .hatch: .hatch
+        case .pattern: .pattern
         case .stroke: .stroke
         // An SVG marker is a marker; the "+" menu does not add one yet.
         case .marker, .svgMarker: .marker
@@ -120,6 +124,8 @@ extension SymbolLayerSpec {
     var previewColor: ColorValue? {
         switch self {
         case let .fill(color, _): color
+        case let .hatch(color, _, _, _, _, _): color
+        case .pattern: nil
         case let .stroke(stroke): stroke.color
         case let .marker(_, _, fill, _, _, _): fill
         case let .svgMarker(_, _, _, _, fill, _): fill

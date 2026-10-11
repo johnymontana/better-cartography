@@ -376,6 +376,8 @@ impl VectorStyle {
                             g.validate(name, "fill")?;
                         }
                     }
+                    SymbolLayer::Hatch(h) => h.validate(name)?,
+                    SymbolLayer::Pattern(p) => p.validate(name)?,
                     SymbolLayer::Stroke(s) => {
                         check_stroke(name, s)?;
                         if let Some(g) = &s.gradient {
@@ -615,6 +617,8 @@ pub struct Symbol {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SymbolLayer {
     Fill(FillSymbol),
+    Hatch(HatchSymbol),
+    Pattern(PatternSymbol),
     Stroke(StrokeSymbol),
     Marker(MarkerSymbol),
     /// An SVG file from the package's assets, drawn as a marker.
@@ -643,6 +647,78 @@ impl FillSymbol {
             color: color.into(),
             gradient: None,
         }
+    }
+}
+
+/// Parallel lines in page points, clipped to each polygon (including its holes).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct HatchSymbol {
+    pub color: Expr<Color>,
+    pub width: Expr<f64>,
+    pub spacing: f64,
+    /// Degrees counterclockwise from horizontal in page coordinates.
+    pub angle_deg: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cross: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Expr<Color>>,
+}
+
+impl HatchSymbol {
+    fn validate(&self, rule: &str) -> Result<(), StyleError> {
+        check_sql(rule, "hatch color", &self.color)?;
+        check_length(rule, "hatch width", &self.width)?;
+        if !self.spacing.is_finite() || self.spacing <= 0.0 {
+            return Err(StyleError::invalid(
+                rule,
+                "hatch spacing must be positive and finite",
+            ));
+        }
+        if !self.angle_deg.is_finite() {
+            return Err(StyleError::invalid(rule, "hatch angle must be finite"));
+        }
+        if let Some(background) = &self.background {
+            check_sql(rule, "hatch background", background)?;
+        }
+        Ok(())
+    }
+}
+
+/// An asset tiled from the page origin, seamlessly across adjacent polygons.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PatternSymbol {
+    pub asset: String,
+    #[serde(default = "one")]
+    pub scale: f64,
+    #[serde(default = "one")]
+    pub opacity: f64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+impl PatternSymbol {
+    fn validate(&self, rule: &str) -> Result<(), StyleError> {
+        if !crate::assets::is_plain_name(&self.asset) {
+            return Err(StyleError::invalid(
+                rule,
+                "pattern asset must be a plain file name",
+            ));
+        }
+        if !self.scale.is_finite() || self.scale <= 0.0 {
+            return Err(StyleError::invalid(
+                rule,
+                "pattern scale must be positive and finite",
+            ));
+        }
+        if !(0.0..=1.0).contains(&self.opacity) {
+            return Err(StyleError::invalid(
+                rule,
+                "pattern opacity must be between 0 and 1",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -1358,6 +1434,41 @@ impl Placement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hatch_pattern_validation_and_round_trip() {
+        let json = r##"{"rules":[{"name":"fills","symbol":{"layers":[
+            {"type":"hatch","color":{"sql":"'#555'"},"width":0.5,"spacing":4,"angle_deg":45,"cross":true,"background":"#fff"},
+            {"type":"pattern","asset":"sand.png"}]}}]}"##;
+        let style = VectorStyle::from_json(json).unwrap();
+        assert_eq!(
+            VectorStyle::from_json(&style.to_json().unwrap()).unwrap(),
+            style
+        );
+        let SymbolLayer::Pattern(p) = &style.rules[0].symbol.layers[1] else {
+            panic!()
+        };
+        assert_eq!((p.scale, p.opacity), (1.0, 1.0));
+        for (from, to) in [
+            ("\"spacing\":4", "\"spacing\":0"),
+            ("\"width\":0.5", "\"width\":-1"),
+            ("sand.png", "../sand.png"),
+        ] {
+            assert!(VectorStyle::from_json(&json.replace(from, to)).is_err());
+        }
+        for field in ["scale", "opacity"] {
+            let mut invalid = style.clone();
+            let SymbolLayer::Pattern(p) = &mut invalid.rules[0].symbol.layers[1] else {
+                panic!()
+            };
+            if field == "scale" {
+                p.scale = 0.0
+            } else {
+                p.opacity = f64::NAN
+            }
+            assert!(invalid.validate().is_err());
+        }
+    }
 
     #[test]
     fn color_hex_round_trip() {

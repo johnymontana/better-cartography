@@ -193,6 +193,28 @@ fn assets() -> carto_core::Assets {
     assets
         .add("arrow.svg", ARROW_SVG.as_bytes().to_vec())
         .unwrap();
+    let mut rgba = vec![0u8; 8 * 8 * 4];
+    for y in 0..8 {
+        for x in 0..8 {
+            let color = if (x / 4 + y / 4) % 2 == 0 {
+                [232, 218, 179, 255]
+            } else {
+                [250, 243, 219, 255]
+            };
+            rgba[(y * 8 + x) * 4..(y * 8 + x + 1) * 4].copy_from_slice(&color);
+        }
+    }
+    let mut png = carto_render::PngWriter::new(Vec::new(), 8, 8, true).unwrap();
+    png.write_strip(&carto_render::Strip {
+        y: 0,
+        width: 8,
+        height: 8,
+        depth: carto_render::SampleDepth::Eight,
+        rgba,
+    })
+    .unwrap();
+    assets.add("checker.png", png.finish().unwrap()).unwrap();
+    assets.add("dots.svg",br##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#e8f5e9"/><circle cx="4" cy="4" r="1" fill="#558b2f"/></svg>"##.to_vec()).unwrap();
     assets
 }
 
@@ -373,8 +395,9 @@ fn label_style(base: VectorStyle, placement: &str) -> VectorStyle {
 const EQUAL_EARTH: Crs = Crs::Epsg { code: 8857 };
 
 /// Every golden scene, by reference name.
-const SCENES: [&str; 22] = [
+const SCENES: [&str; 23] = [
     "polygons-3857",
+    "fills-3857",
     "lines-3857",
     "strokes-3857",
     "points-3857",
@@ -497,6 +520,15 @@ fn scene(name: &str) -> Project {
     let streets = || layer("streets", VectorStyle::from_json(RULES_STYLE).unwrap());
     let (crs, layers) = match name {
         "polygons-3857" => (Crs::WEB_MERCATOR, vec![polygons()]),
+        // Fine hatches use pale cartographic colours: at one pixel per point,
+        // CPU coverage and Metal's samples differ along every diagonal.
+        "fills-3857" => (Crs::WEB_MERCATOR,vec![layer("districts",VectorStyle::from_json(r##"{"symbol_levels":true,"rules":[
+            {"name":"hatch","filter":"pop=0","symbol":{"layers":[{"type":"hatch","color":"#bcc6ca","width":0.7,"spacing":6,"angle_deg":45}]}},
+            {"name":"cross","filter":"pop=20","symbol":{"layers":[{"type":"hatch","color":{"sql":"'#d8cebe'"},"width":{"sql":"0.5"},"spacing":6,"angle_deg":45,"cross":true,"background":{"sql":"'#fff8e1'"}}]}},
+            {"name":"svg","filter":"pop=40","symbol":{"layers":[{"type":"pattern","asset":"dots.svg","scale":1}]}},
+            {"name":"png","filter":"pop>=60","symbol":{"layers":[{"type":"pattern","asset":"checker.png","scale":1}]}},
+            {"name":"outline","filter":"pop IS NOT NULL","symbol":{"layers":[{"type":"stroke","color":"#455a64","width":0.5}]}}
+        ]}"##).unwrap())]),
         "lines-3857" => (Crs::WEB_MERCATOR, vec![roads(), trails()]),
         "strokes-3857" => (
             Crs::WEB_MERCATOR,
@@ -921,6 +953,48 @@ fn strokes_3857() {
         "the two-way line and its two open heads: {paths:#?}"
     );
     assert_eq!(with("stroke-linejoin=\"round\""), paths.len() - 4);
+}
+
+#[test]
+fn fills_3857() {
+    assert_scene("fills-3857");
+    let Some(db) = database("fills_3857") else {
+        return;
+    };
+    let project = scene("fills-3857");
+    let vp = viewport(&db, &project);
+    let dl = display_list(&db, &project, &vp);
+    let svg = write_svg(
+        &dl,
+        WIDTH,
+        HEIGHT,
+        Some(Color::WHITE),
+        &SvgOptions::default(),
+    )
+    .unwrap()
+    .svg;
+    assert_eq!(svg.matches("<clipPath").count(), 2);
+    assert_eq!(
+        svg.matches("<pattern ").count(),
+        2,
+        "one SVG tile and one shared PNG tile"
+    );
+    assert_eq!(svg.matches("fill=\"url(#pattern-2)\"").count(), 3, "{svg}");
+    let mut missing = project.clone();
+    if let LayerKind::Vector { style, .. } = &mut missing.layers[0].kind {
+        for rule in &mut style.rules {
+            for layer in &mut rule.symbol.layers {
+                if let SymbolLayer::Pattern(p) = layer {
+                    p.asset = "missing.png".into();
+                }
+            }
+        }
+    }
+    let dl = build_scene(&db, &missing, &vp).unwrap();
+    assert_eq!(
+        dl.warnings,
+        ["layer “districts”: asset “missing.png” is not in the package"]
+    );
 }
 
 #[test]
@@ -1793,7 +1867,11 @@ fn widen_strokes(project: &mut Project, by: f64) {
                 match symbol_layer {
                     SymbolLayer::Stroke(stroke) => widen(stroke),
                     SymbolLayer::Marker(marker) => marker.stroke.iter_mut().for_each(widen),
-                    SymbolLayer::Fill(_) | SymbolLayer::SvgMarker(_) | SymbolLayer::Label(_) => {}
+                    SymbolLayer::Fill(_)
+                    | SymbolLayer::Hatch(_)
+                    | SymbolLayer::Pattern(_)
+                    | SymbolLayer::SvgMarker(_)
+                    | SymbolLayer::Label(_) => {}
                 }
             }
         }
