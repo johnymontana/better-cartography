@@ -4,8 +4,31 @@
 // NSApplicationMain, which instantiates the delegate from a main nib; this
 // app has no nib, so the delegate must be created and installed here.
 import AppKit
+import CartoEngine
 
 let application = NSApplication.shared
+
+// The packager sets this flag. A broken packaged app must fail visibly rather
+// than silently consulting Homebrew or downloading an extension at first use.
+if Bundle.main.object(forInfoDictionaryKey: "CartoBundledRuntime") as? Bool == true {
+    do {
+        guard let resources = Bundle.main.resourceURL else {
+            throw NSError(domain: "BetterCartography.Runtime", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "The app bundle has no Resources directory."])
+        }
+        try initializeBundledRuntime(resourceDirectory: resources.path)
+    } catch {
+        let message = if case let EngineError.Failed(text) = error { text } else { error.localizedDescription }
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Better Cartography could not start"
+        alert.informativeText = "The app’s bundled runtime is missing or incompatible. Re-download and reinstall the complete app.\n\n\(message)"
+        alert.addButton(withTitle: "Quit")
+        alert.runModal()
+        exit(EXIT_FAILURE)
+    }
+}
+
 let appDelegate = AppDelegate()
 application.delegate = appDelegate
 exit(NSApplicationMain(CommandLine.argc, CommandLine.unsafeArgv))

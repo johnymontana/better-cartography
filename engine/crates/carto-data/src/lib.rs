@@ -11,6 +11,7 @@ pub use join::JoinSummary;
 pub mod pmtiles;
 pub mod raster;
 mod raster_pmtiles;
+pub mod runtime;
 pub mod style_query;
 pub mod table;
 pub mod tiles;

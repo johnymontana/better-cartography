@@ -34,6 +34,15 @@ impl From<SessionError> for EngineError {
     }
 }
 
+/// Configure bundle resources before constructing an Engine. Development apps
+/// and CLI callers omit this and keep their existing native runtime lookup.
+#[uniffi::export]
+pub fn initialize_bundled_runtime(resource_directory: String) -> Result<(), EngineError> {
+    Ok(carto_session::initialize_bundled_runtime(Path::new(
+        &resource_directory,
+    ))?)
+}
+
 /// One row of the layer tree: `Engine.list_layers` lists them depth first in
 /// drawing order (first drawn first, at the bottom), each group followed by
 /// its children.
