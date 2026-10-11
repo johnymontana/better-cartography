@@ -46,6 +46,17 @@ struct WindowKey {
     package_dir: Option<PathBuf>,
 }
 
+impl WindowKey {
+    /// A previous window may fill in during a pan/zoom, but never across a
+    /// source, style, projection, data or cache-directory change.
+    fn same_content(&self, other: &Self) -> bool {
+        self.content == other.content
+            && self.crs == other.crs
+            && self.data_version == other.data_version
+            && self.package_dir == other.package_dir
+    }
+}
+
 #[derive(Clone)]
 struct Request {
     project: Project,
@@ -99,6 +110,7 @@ impl Request {
 
 struct Cached {
     fragment: Fragment,
+    viewport: Viewport,
     used: u64,
     bytes: usize,
 }
@@ -216,6 +228,28 @@ impl RasterLoader {
             cached.used = clock;
             return placed(cached.fragment.clone(), &request.viewport, viewport);
         }
+        // Keep the latest compatible picture in map coordinates while the
+        // exact read runs. Vectors can then advance to the new viewport
+        // without replacing a previously visible raster with empty paper.
+        let fallback = entry
+            .windows
+            .iter_mut()
+            .filter(|(key, cached)| {
+                key.same_content(&request.key)
+                    && overlaps(&cached.viewport, viewport)
+                    && !cached.fragment.pending
+                    && cached.fragment.warnings.is_empty()
+                    && cached
+                        .fragment
+                        .items
+                        .iter()
+                        .any(|item| matches!(item, Item::Image(_)))
+            })
+            .max_by_key(|(_, cached)| cached.used)
+            .map(|(_, cached)| {
+                cached.used = clock;
+                placed(cached.fragment.clone(), &cached.viewport, viewport)
+            });
         if entry.queued.insert(request.key.clone()) {
             let shared = Arc::downgrade(&self.shared);
             let reader = self.reader.clone();
@@ -224,10 +258,9 @@ impl RasterLoader {
                 .worker
                 .send(Box::new(move || load(shared, request, reader)));
         }
-        Fragment {
-            pending: true,
-            ..Fragment::default()
-        }
+        let mut fragment = fallback.unwrap_or_default();
+        fragment.pending = true;
+        fragment
     }
 
     /// Wait only on the caller explicitly requesting a settled export or
@@ -332,6 +365,7 @@ fn load(shared: Weak<Shared>, request: Request, reader: Reader) {
             request.key.clone(),
             Cached {
                 fragment,
+                viewport: request.viewport,
                 used: clock,
                 bytes,
             },
@@ -385,6 +419,25 @@ fn evict(state: &mut State) {
     }
 }
 
+/// Only reuse a picture where its actual map extent intersects the new
+/// viewport, and its destination rectangle remains representable by the IR.
+fn overlaps(source: &Viewport, target: &Viewport) -> bool {
+    let a = source.extent;
+    let b = target.extent;
+    let t = source.transform_to(target);
+    a.min_x.max(b.min_x) < a.max_x.min(b.max_x)
+        && a.min_y.max(b.min_y) < a.max_y.min(b.max_y)
+        && t.scale > 0.0
+        && [
+            t.translate[0],
+            t.translate[1],
+            source.width_px as f64 * t.scale,
+            source.height_px as f64 * t.scale,
+        ]
+        .iter()
+        .all(|v| (*v as f32).is_finite())
+}
+
 fn placed(mut fragment: Fragment, source: &Viewport, target: &Viewport) -> Fragment {
     let t = source.transform_to(target);
     for item in &mut fragment.items {
@@ -433,6 +486,150 @@ mod tests {
             })],
             ..Fragment::default()
         }
+    }
+
+    /// Dropping the sender also releases the worker if an assertion fails.
+    fn block_worker(loader: &RasterLoader) -> mpsc::Sender<()> {
+        let (release, blocked) = mpsc::channel();
+        loader
+            .worker
+            .send(Box::new(move || {
+                let _ = blocked.recv();
+            }))
+            .unwrap();
+        release
+    }
+
+    fn destination(fragment: &Fragment) -> [f32; 4] {
+        let Item::Image(image) = &fragment.items[0] else {
+            panic!("expected a raster image")
+        };
+        image.dest
+    }
+
+    #[test]
+    fn pending_pan_and_zoom_keep_a_georeferenced_previous_window() {
+        let loader = RasterLoader::with_test_reader(|_| image());
+        let project = Project::new("loader");
+        let layer = layer();
+        loader.request(&project, &layer, &viewport(0.0), 1, None);
+        loader.wait();
+        let release = block_worker(&loader);
+        let bytes = lock(&loader.shared.state).bytes;
+
+        let panned = loader.request(&project, &layer, &viewport(2.0), 1, None);
+        assert!(panned.pending);
+        assert_eq!(destination(&panned), [-2.0, 0.0, 10.0, 10.0]);
+        let zoomed = Viewport {
+            extent: Bbox::new(2.0, 2.0, 7.0, 7.0),
+            width_px: 20,
+            height_px: 20,
+        };
+        let pending = loader.request(&project, &layer, &zoomed, 1, None);
+        assert!(pending.pending);
+        assert!(pending.warnings.is_empty());
+        assert_eq!(destination(&pending), [-8.0, -12.0, 40.0, 40.0]);
+        assert_eq!(lock(&loader.shared.state).bytes, bytes);
+        assert_eq!(
+            lock(&loader.shared.state).layers[&layer.id].windows.len(),
+            1
+        );
+
+        release.send(()).unwrap();
+        loader.wait();
+        let complete = loader.request(&project, &layer, &zoomed, 1, None);
+        assert!(!complete.pending);
+        assert_eq!(destination(&complete), [0.0, 0.0, 20.0, 20.0]);
+    }
+
+    #[test]
+    fn pending_windows_never_reuse_incompatible_or_offscreen_images() {
+        let loader = RasterLoader::with_test_reader(|_| image());
+        let project = Project::new("loader");
+        let original = layer();
+        let directory = Some(Path::new("cache-a"));
+        loader.request(&project, &original, &viewport(0.0), 1, directory);
+        loader.wait();
+        let _release = block_worker(&loader);
+        let mut changed_style = original.clone();
+        let carto_core::LayerKind::Raster { style, .. } = &mut changed_style.kind else {
+            unreachable!()
+        };
+        style.resampling = carto_core::Resampling::Nearest;
+        let mut changed_source = original.clone();
+        let carto_core::LayerKind::Raster { source, .. } = &mut changed_source.kind else {
+            unreachable!()
+        };
+        *source = RasterSource::File {
+            path: "other.tif".into(),
+        };
+        let mut changed_crs = project.clone();
+        changed_crs.crs = carto_core::Crs::WGS84;
+        let different_layer = layer();
+        for (name, project, layer, view, version, directory) in [
+            (
+                "offscreen",
+                &project,
+                &original,
+                viewport(10.0),
+                1,
+                directory,
+            ),
+            (
+                "style",
+                &project,
+                &changed_style,
+                viewport(2.0),
+                1,
+                directory,
+            ),
+            (
+                "source",
+                &project,
+                &changed_source,
+                viewport(2.0),
+                1,
+                directory,
+            ),
+            ("CRS", &changed_crs, &original, viewport(2.0), 1, directory),
+            (
+                "layer",
+                &project,
+                &different_layer,
+                viewport(2.0),
+                1,
+                directory,
+            ),
+            ("data", &project, &original, viewport(2.0), 2, directory),
+            (
+                "directory",
+                &project,
+                &original,
+                viewport(2.0),
+                1,
+                Some(Path::new("cache-b")),
+            ),
+        ] {
+            let fragment = loader.request(project, layer, &view, version, directory);
+            assert!(fragment.pending, "{name}");
+            assert!(fragment.items.is_empty(), "{name}");
+            assert!(fragment.warnings.is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn pending_windows_do_not_reuse_failed_reads() {
+        let loader = RasterLoader::with_test_reader(|_| Fragment {
+            warnings: vec!["HTTP response code: 404".into()],
+            ..Fragment::default()
+        });
+        let project = Project::new("loader");
+        let layer = layer();
+        loader.request(&project, &layer, &viewport(0.0), 1, None);
+        loader.wait();
+        let _release = block_worker(&loader);
+        let pending = loader.request(&project, &layer, &viewport(2.0), 1, None);
+        assert!(pending.pending && pending.items.is_empty() && pending.warnings.is_empty());
     }
 
     #[test]

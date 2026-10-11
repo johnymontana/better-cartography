@@ -1181,6 +1181,103 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_raster_keeps_its_old_window_while_vectors_advance() {
+        use carto_core::display_list::{ImageItem, Item};
+        use std::sync::mpsc;
+        let Some((db, mut project, _tmp)) = three_layers() else {
+            return;
+        };
+        let old_view = vp(Bbox::new(0.0, 0.0, 4_000_000.0, 2_000_000.0));
+        let new_view = vp(Bbox::new(200_000.0, 100_000.0, 4_200_000.0, 2_100_000.0));
+        let expected_vectors = build_scene(&db, &project, &new_view).unwrap();
+        let old_vectors = build_scene(&db, &project, &old_view).unwrap();
+        assert_ne!(
+            expected_vectors, old_vectors,
+            "the pan changes vector geometry"
+        );
+        project.layers.push(Layer::raster(
+            "slow",
+            carto_core::RasterSource::File {
+                path: "slow.tif".into(),
+            },
+            carto_core::RasterStyle::default(),
+        ));
+        let (release, blocked) = mpsc::channel();
+        let blocked = Mutex::new(blocked);
+        let (started_tx, started) = mpsc::channel();
+        let reads = AtomicU64::new(0);
+        let mut cache = SceneCache::new();
+        cache.rasters = RasterLoader::with_test_reader(move |_| {
+            let later = reads.fetch_add(1, Ordering::Relaxed) > 0;
+            if later {
+                started_tx.send(()).unwrap();
+                // A failed assertion drops release and cannot strand a worker.
+                let _ = lock(&blocked).recv();
+            }
+            Fragment {
+                items: vec![Item::Image(ImageItem {
+                    width: 1,
+                    height: 1,
+                    rgba: Arc::new(if later {
+                        vec![0, 255, 0, 255]
+                    } else {
+                        vec![0, 0, 255, 255]
+                    }),
+                    dest: [0.0, 0.0, 400.0, 200.0],
+                })],
+                ..Fragment::default()
+            }
+        });
+        cache.settled_scene(&db, &project, old_view).unwrap();
+        let raster_id = project.layers.last().unwrap().id.to_string();
+        // Opacity is current scene state, not baked into the fallback image.
+        project.layers.last_mut().unwrap().opacity = 0.4;
+        let (changed_tx, changed) = mpsc::channel();
+        cache.set_observer(Some(Arc::new(move || {
+            let _ = changed_tx.send(());
+        })));
+        cache.frame(&db, &project, new_view, Settled).unwrap();
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        changed.recv_timeout(Duration::from_secs(5)).unwrap();
+        let frame = cache.frame(&db, &project, new_view, Settled).unwrap();
+        assert!(frame.stale);
+        assert_eq!(frame.transform, ViewTransform::IDENTITY);
+        assert!(frame.list.warnings.is_empty());
+        let is_raster =
+            |item: &&Item| matches!(item, Item::Group(g) if g.id.as_deref() == Some(&raster_id));
+        let vectors: Vec<_> = frame
+            .list
+            .root
+            .items
+            .iter()
+            .filter(|i| !is_raster(i))
+            .cloned()
+            .collect();
+        assert_eq!(vectors, expected_vectors.root.items);
+        let Item::Group(raster) = frame.list.root.items.iter().find(is_raster).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(raster.opacity, 0.4);
+        let Item::Image(image) = &raster.items[0] else {
+            panic!("previous raster image")
+        };
+        assert_eq!(image.dest, [-20.0, 10.0, 400.0, 200.0]);
+        assert_eq!(*image.rgba, [0, 0, 255, 255]);
+
+        release.send(()).unwrap();
+        let frame = cache.settled_scene(&db, &project, new_view).unwrap();
+        assert!(!frame.stale);
+        let Item::Group(raster) = frame.list.root.items.iter().find(is_raster).unwrap() else {
+            unreachable!()
+        };
+        let Item::Image(image) = &raster.items[0] else {
+            panic!("new raster image")
+        };
+        assert_eq!(image.dest, [0.0, 0.0, 400.0, 200.0]);
+        assert_eq!(*image.rgba, [0, 255, 0, 255]);
+    }
+
+    #[test]
     fn frames_never_wait_for_a_build() {
         let db = Database::open_in_memory().unwrap();
         let project = Project::new("cache");
