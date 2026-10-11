@@ -96,7 +96,7 @@ final class MapCanvasViewController: NSViewController {
         // The engine is the source of truth: the document may have read a
         // file between init and now.
         syncWithEngine()
-        #if DEBUG
+        #if DEBUG || CANVAS_METRICS
         startBenchmarkIfRequested()
         #endif
     }
@@ -213,7 +213,7 @@ final class MapCanvasViewController: NSViewController {
                 // stays in step with the engine's history.
                 document.registerEngineUndo(actionName: actionName)
                 document.changed()
-                #if DEBUG
+                #if DEBUG || CANVAS_METRICS
                 benchmarkCommits += 1
                 #endif
             } catch {
@@ -221,7 +221,7 @@ final class MapCanvasViewController: NSViewController {
             }
         }
         redraw()
-        #if DEBUG
+        #if DEBUG || CANVAS_METRICS
         renderer.frameStats.flush(label: "gesture")
         #endif
     }
@@ -247,9 +247,9 @@ final class MapCanvasViewController: NSViewController {
         commitExtent(actionName: "Zoom Out")
     }
 
-    // MARK: - Frame-time benchmark (debug builds)
+    // MARK: - Frame-time benchmark (debug or opt-in metrics builds)
 
-    #if DEBUG
+    #if DEBUG || CANVAS_METRICS
     private var benchmarkStarted = false
     private var benchmarkFrame = 0
     /// View commits since the benchmark started.

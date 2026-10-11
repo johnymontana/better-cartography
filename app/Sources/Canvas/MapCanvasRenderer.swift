@@ -50,7 +50,7 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     private static let log = Logger(subsystem: "com.bettercartography.app", category: "canvas")
     private static let signposter = OSSignposter(logger: log)
 
-    #if DEBUG
+    #if DEBUG || CANVAS_METRICS
     let frameStats = CanvasFrameStats()
     #endif
 
@@ -94,7 +94,7 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
         if live || resizing { onUnsettledFrame?() }
         let signpost = Self.signposter.beginInterval("frame")
         defer { Self.signposter.endInterval("frame", signpost) }
-        #if DEBUG
+        #if DEBUG || CANVAS_METRICS
         let start = CACurrentMediaTime()
         #endif
         do {
@@ -117,7 +117,7 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
         commands.present(drawable)
         commands.commit()
         if !(live || resizing) { onSettledFrame?() }
-        #if DEBUG
+        #if DEBUG || CANVAS_METRICS
         frameStats.record(milliseconds: (CACurrentMediaTime() - start) * 1000, drawable: drawable)
         #endif
     }
@@ -145,8 +145,9 @@ final class SceneReadyRelay: SceneObserver {
     }
 }
 
-#if DEBUG
-/// Debug builds only: canvas frame times, for checking the 60 fps target.
+#if DEBUG || CANVAS_METRICS
+/// Debug builds, or Release with CANVAS_METRICS: canvas frame times for
+/// checking the 60 fps target without disabling Release optimizations.
 /// Records how long each `draw(in:)` takes and the interval between frames
 /// reaching the screen; `flush` logs a summary (subsystem
 /// `com.bettercartography.app`, category `canvas`) and appends it to
@@ -156,6 +157,7 @@ final class SceneReadyRelay: SceneObserver {
 final class CanvasFrameStats {
     private var drawMs: [Double] = []
     private var presentIntervalsMs: [Double] = []
+    private var longPresentGapsMs: [Double] = []
     private var lastPresented: CFTimeInterval = 0
 
     private static let log = Logger(subsystem: "com.bettercartography.app", category: "canvas")
@@ -171,10 +173,15 @@ final class CanvasFrameStats {
 
     private func presented(at time: CFTimeInterval) {
         guard time > 0 else { return }
-        let interval = (time - lastPresented) * 1000
+        let previous = lastPresented
+        guard time > previous else { return }
         lastPresented = time
-        // Longer gaps are idle time between gestures, not frames.
+        guard previous > 0 else { return }
+        let interval = (time - previous) * 1000
+        // Keep long gaps visible: they may be idle time between gestures,
+        // but a hitch over 100 ms must not disappear from the diagnostics.
         if interval < 100 { presentIntervalsMs.append(interval) }
+        else { longPresentGapsMs.append(interval) }
     }
 
     func flush(label: String) {
@@ -187,9 +194,11 @@ final class CanvasFrameStats {
             return String(format: "mean %.2f p95 %.2f max %.2f", mean, p95, sorted.last ?? 0)
         }
         note("\(label): \(drawMs.count) frames; draw(in:) ms \(summary(drawMs)); "
-            + "present interval ms \(summary(presentIntervalsMs))")
+            + "present interval ms \(summary(presentIntervalsMs)); "
+            + "gaps >=100 ms (idle or hitch): \(longPresentGapsMs.count), \(summary(longPresentGapsMs))")
         drawMs.removeAll()
         presentIntervalsMs.removeAll()
+        longPresentGapsMs.removeAll()
     }
 
     /// Log one line and append it, timestamped, to the log file.
