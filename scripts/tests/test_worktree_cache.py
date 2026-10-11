@@ -28,6 +28,9 @@ class CacheTests(unittest.TestCase):
         self.clone = patch.object(cache, "clone", self.copy)
         self.clone.start()
         self.addCleanup(self.clone.stop)
+        self.invalidate = patch.object(cache, "invalidate_local_artifacts")
+        self.invalidation = self.invalidate.start()
+        self.addCleanup(self.invalidate.stop)
 
     @staticmethod
     def copy(source, destination):
@@ -49,6 +52,7 @@ class CacheTests(unittest.TestCase):
         self.write_source("new source build")
         cache.seed(self.target)
         artifact = self.target / "engine/target/debug/artifact"
+        self.invalidation.assert_called_once()
         self.assertEqual(artifact.read_text(), "warm")
         artifact.write_text("worker build")
         cache.seed(self.target)
@@ -65,6 +69,15 @@ class CacheTests(unittest.TestCase):
             raise OSError("simulated clone failure")
 
         with patch.object(cache, "clone", fail), self.assertRaises(OSError):
+            cache.seed(self.target)
+        self.assertFalse((self.target / "engine/target").exists())
+        self.assertEqual(list((self.target / "engine").iterdir()), [])
+
+    def test_failed_invalidation_never_publishes_a_stale_target(self):
+        self.write_source()
+        cache.publish(self.source)
+        self.invalidation.side_effect = OSError("could not invalidate local crates")
+        with self.assertRaises(OSError):
             cache.seed(self.target)
         self.assertFalse((self.target / "engine/target").exists())
         self.assertEqual(list((self.target / "engine").iterdir()), [])

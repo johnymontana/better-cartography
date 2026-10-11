@@ -38,6 +38,21 @@ def clone(source, destination):
                    check=True, capture_output=True, text=True)
 
 
+def invalidate_local_artifacts(checkout, target):
+    # An older checkout may have source mtimes before the cloned outputs.
+    # Cargo's workspace artifacts must never be trusted across checkouts.
+    manifest = checkout / "engine/Cargo.toml"
+    subprocess.run(["cargo", "clean", "--manifest-path", str(manifest),
+                    "--target-dir", str(target), "--offline", "--locked",
+                    "--workspace"], check=True, capture_output=True, text=True)
+    # This patched path dependency is outside the workspace, but also changes
+    # with Git. Registry/git dependencies remain warm.
+    subprocess.run(["cargo", "clean", "--manifest-path", str(manifest),
+                    "--target-dir", str(target), "--offline", "--locked",
+                    "--package", "skia-bindings"],
+                   check=True, capture_output=True, text=True)
+
+
 def publish(source):
     """Call only after this checkout's builds finish (local CI holds ci.lock)."""
     with lock("snapshot.lock"), contextlib.ExitStack() as locks:
@@ -86,6 +101,8 @@ def seed(destination):
             with tempfile.TemporaryDirectory(prefix=".seed-", dir=target.parent) as temp:
                 staged = Path(temp) / "cache"
                 clone(source, staged)
+                if part == Path("engine/target"):
+                    invalidate_local_artifacts(destination, staged)
                 staged.rename(target)
             note(f"seeded {target}")
 
