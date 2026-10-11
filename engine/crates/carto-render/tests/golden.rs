@@ -2208,6 +2208,7 @@ fn world_scenes_have_only_finite_coordinates() {
                 generalized: None,
                 extra_where: None,
                 feature_id_column: None,
+                tile_geometry: false,
             };
             let params = carto_data::RenderParams {
                 target_crs: &target,
@@ -2261,13 +2262,34 @@ fn mvt_tiles_render_filter_cache_and_project() {
     db.execute_batch("CREATE TABLE tile_outline (geom GEOMETRY('EPSG:3857'))")
         .unwrap();
     let world = TileCoord::new(0, 0, 0).unwrap().bounds();
+    // An independently sampled source boundary must curve with the tile
+    // in another projection; transforming only four corners is a chord.
+    let corners = [
+        (world.min_x, world.min_y),
+        (world.max_x, world.min_y),
+        (world.max_x, world.max_y),
+        (world.min_x, world.max_y),
+        (world.min_x, world.min_y),
+    ];
+    let mut points = Vec::new();
+    for pair in corners.windows(2) {
+        for step in 0..256 {
+            let t = f64::from(step) / 256.0;
+            points.push(format!(
+                "{} {}",
+                pair[0].0 + (pair[1].0 - pair[0].0) * t,
+                pair[0].1 + (pair[1].1 - pair[0].1) * t
+            ));
+        }
+    }
+    points.push(format!("{} {}", world.min_x, world.min_y));
     db.conn()
         .execute(
-            "INSERT INTO tile_outline VALUES (ST_MakeEnvelope(?,?,?,?))",
-            [world.min_x, world.min_y, world.max_x, world.max_y],
+            "INSERT INTO tile_outline VALUES (ST_GeomFromText(CAST(? AS VARCHAR)))",
+            [format!("POLYGON (({}))", points.join(","))],
         )
         .unwrap();
-    let outline = VectorStyle::from_json(r##"{"rules":[{"name":"bounds","symbol":{"layers":[{"type":"stroke","color":"#2e7d32","width":1.2}]}}]}"##).unwrap();
+    let outline = VectorStyle::from_json(r##"{"generalize":false,"rules":[{"name":"bounds","symbol":{"layers":[{"type":"stroke","color":"#2e7d32","width":1.2}]}}]}"##).unwrap();
     project.layers.push(Layer::vector(
         "Tile bounds",
         VectorSource::Table {

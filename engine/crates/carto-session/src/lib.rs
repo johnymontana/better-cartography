@@ -2494,6 +2494,7 @@ impl Session {
             generalized: None,
             extra_where: None,
             feature_id_column: None,
+            tile_geometry: false,
         };
         let (filter, property) = match kind.property() {
             None => (Some(sql), None),

@@ -16,6 +16,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   joins continue to support imported vector layers (#205, #216).
 - Vector tile caches use the reserved `__carto_tiles_` namespace, preventing file imports
   from replacing cached features or fetch records (#216, #258).
+- Vector tiles retain curved boundaries in non-Mercator projections, clip buffered
+  world edges correctly, and upgrade previously cached geometry offline (#281).
 - Wide attribute tables use native reusable cells, preventing excessive memory use and
   stalls when opening or switching a layer with hundreds of columns (#204).
 

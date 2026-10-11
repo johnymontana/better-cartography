@@ -528,6 +528,7 @@ pub(crate) fn build_fragment(
         generalized: generalized.as_deref(),
         extra_where: tile_filter.as_deref(),
         feature_id_column: tile_filter.as_ref().map(|_| "fid"),
+        tile_geometry: tile_filter.is_some(),
     };
     let params = RenderParams {
         target_crs: &target_crs,
