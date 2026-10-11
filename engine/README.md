@@ -644,7 +644,11 @@ the engine does not set `CPL_VSIL_CURL_ALLOWED_EXTENSIONS`.
 `RasterLoader` runs canvas raster reads on one process-wide `carto-raster` worker, independently
 of vector scene assembly. Completed windows trigger progressive redraws. Superseded requests
 are skipped before they start; an in-flight GDAL read finishes normally. Exports wait for the
-complete raster window on the same worker. Each scene cache retains at most 64 decoded windows
+complete raster window on the same worker. During pan or zoom, an overlapping cached raster
+with the same source, style, CRS, data and cache directory remains in its map position while
+the new window loads; vectors advance independently. Without a compatible image, the pending
+raster stays empty. Current opacity and visibility still apply to the cached image.
+Each scene cache retains at most 64 decoded windows
 per layer and 256 MiB across layers, with least-recently-used eviction. Window keys include
 source/style, projection, sample-grid-snapped extent, output size, data version and effective
 cache directory.
