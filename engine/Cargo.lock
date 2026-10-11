@@ -668,6 +668,7 @@ dependencies = [
  "carto-testkit",
  "gdal",
  "libc",
+ "png",
  "roxmltree 0.20.0",
  "serde",
  "serde_json",

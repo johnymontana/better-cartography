@@ -695,6 +695,12 @@ for the whole page; it is drawn at `dpi / 72` pixels per point, so a 1-point str
 pixels at 300 dpi. At 72 dpi one pixel is one point, as `carto render` draws. The extent (the
 view, or `--extent`) is grown to the image's aspect ratio and spans the image edge to edge.
 
+PNG and GeoTIFF embed the selected print resolution, as JPEG does. PNG stores square-pixel
+`pHYs` in integer pixels per metre, rounded to the nearest representable value (300 dpi is
+11811 pixels/metre, or 299.9994 dpi); extreme values are clamped to 1–4294967295 pixels/metre.
+GeoTIFF stores X/YResolution with ResolutionUnit in inches, independently of its map CRS,
+geotransform and world file. TIFF rational tags preserve fractional DPI to format precision.
+
 **Extent.** Every format exports the package's view unless `--extent` names another one:
 `minx,miny,maxx,maxy` in map CRS units, as `carto render --extent` takes it, or `all`, the
 extent of every layer padded 5 % (`Session::data_extent`, what Zoom to All shows). It is

@@ -884,7 +884,8 @@ impl RasterExportJob {
                 let file = std::fs::File::create(path).map_err(write_error)?;
                 let out = std::io::BufWriter::new(file);
                 let mut png =
-                    PngWriter::new(out, self.width, self.height, alpha).map_err(write_error)?;
+                    PngWriter::new(out, self.width, self.height, alpha, self.options.size.dpi())
+                        .map_err(write_error)?;
                 let finished = self.render(&mut |strip| match png.write_strip(strip) {
                     Ok(()) => step(),
                     Err(e) => {
@@ -906,7 +907,13 @@ impl RasterExportJob {
                     bits: self.options.bits,
                     compression,
                 };
-                let mut tiff = GeoTiffWriter::create(path, layout, self.geo_transform(), wkt)?;
+                let mut tiff = GeoTiffWriter::create(
+                    path,
+                    layout,
+                    self.geo_transform(),
+                    wkt,
+                    self.options.size.dpi(),
+                )?;
                 let mut strips = self.strip_renderer()?;
                 let mut finished = true;
                 while let Some(strip) = strips.next_strip()? {
@@ -982,6 +989,7 @@ impl RasterExportJob {
             self.width,
             self.height,
             has_alpha(self.options.background),
+            self.options.size.dpi(),
         )
         .map_err(|_| RenderError::Encode)?;
         let mut failed = false;
@@ -7812,6 +7820,108 @@ mod tests {
         let (_, px) = decode_png(&s.render_png(160, 100).unwrap());
         assert_eq!(pixel(&px, 160, 80, 50), FILL);
         assert_eq!(pixel(&px, 160, 2, 2), PAPER);
+    }
+
+    /// Both export entry points carry physical page size, not just the
+    /// right number of pixels. pHYs rounds resolution to pixels/metre.
+    #[test]
+    fn png_export_preserves_dpi_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        for (dpi, pixels_per_metre, size) in [
+            (72.0, 2835, (72, 36)),
+            (300.0, 11811, (300, 150)),
+            (300.25, 11821, (300, 150)),
+        ] {
+            let options = RasterExportOptions {
+                size: ExportSize::Page {
+                    width_mm: 25.4,
+                    height_mm: 12.7,
+                    dpi,
+                },
+                ..RasterExportOptions::default()
+            };
+            let job = s.prepare_raster_export(&options).unwrap();
+            let path = dir.path().join("page.png");
+            let written = job.run(&path, &mut no_progress()).unwrap();
+            assert_eq!((written.width, written.height), size);
+            let bytes = job.png_bytes().unwrap();
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            let reader = png::Decoder::new(std::io::Cursor::new(&bytes))
+                .read_info()
+                .unwrap();
+            let info = reader.info();
+            assert_eq!((info.width, info.height), size);
+            let density = info.pixel_dims.expect("PNG carries print resolution");
+            assert_eq!(density.unit, png::Unit::Meter);
+            assert_eq!(
+                (density.xppu, density.yppu),
+                (pixels_per_metre, pixels_per_metre)
+            );
+            assert!((f64::from(density.xppu) * 0.0254 - dpi).abs() <= 0.0127);
+            if dpi == 72.0 {
+                assert_eq!(bytes, s.render_png(size.0, size.1).unwrap());
+            }
+        }
+    }
+
+    /// Print density is independent of georeferencing and sample depth.
+    #[test]
+    fn tiff_export_preserves_dpi_metadata() {
+        use gdal::Metadata;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = square_session(dir.path());
+        for bits in [8, 16] {
+            for dpi in [72.0, 300.0, 300.25] {
+                let options = RasterExportOptions {
+                    format: RasterFormat::Tiff {
+                        compression: TiffCompression::Deflate,
+                    },
+                    bits,
+                    world_file: true,
+                    size: ExportSize::Page {
+                        width_mm: 25.4,
+                        height_mm: 12.7,
+                        dpi,
+                    },
+                    ..RasterExportOptions::default()
+                };
+                let job = s.prepare_raster_export(&options).unwrap();
+                let path = dir.path().join("page.tif");
+                job.run(&path, &mut no_progress()).unwrap();
+                let ds = gdal::Dataset::open(&path).unwrap();
+                assert_eq!(
+                    ds.raster_size(),
+                    (dpi.round() as usize, (dpi / 2.0).round() as usize)
+                );
+                for tag in ["TIFFTAG_XRESOLUTION", "TIFFTAG_YRESOLUTION"] {
+                    let resolution: f64 = ds.metadata_item(tag, "").unwrap().parse().unwrap();
+                    assert!((resolution - dpi).abs() < 1e-6, "{tag}: {resolution}");
+                }
+                let unit = ds.metadata_item("TIFFTAG_RESOLUTIONUNIT", "").unwrap();
+                assert_eq!(unit.split_whitespace().next(), Some("2"), "inches: {unit}");
+                let info = carto_data::raster_info(&path).unwrap();
+                assert_eq!(
+                    info.band_type.as_deref(),
+                    Some(if bits == 8 { "Byte" } else { "UInt16" })
+                );
+                assert_eq!(ds.geo_transform().unwrap(), job.geo_transform());
+                assert_eq!(ds.projection(), job.crs_wkt.as_deref().unwrap());
+                assert_eq!(
+                    std::fs::read_to_string(path.with_extension("tfw")).unwrap(),
+                    world_file_text(&job.geo_transform())
+                );
+                assert_eq!(
+                    std::fs::read_to_string(path.with_extension("prj")).unwrap(),
+                    job.prj.as_deref().unwrap()
+                );
+                assert!(
+                    !path.with_extension("tif.aux.xml").exists(),
+                    "density belongs in the TIFF itself"
+                );
+            }
+        }
     }
 
     #[test]
