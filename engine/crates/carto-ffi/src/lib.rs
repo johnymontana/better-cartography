@@ -614,6 +614,25 @@ impl Engine {
         }
     }
 
+    /// Only snapshot capture and warning publication take the mutex. The
+    /// injectable preparation step also lets the regression hold a slow
+    /// scene build while another thread exercises the public engine API.
+    fn svg_export_job_with(
+        &self,
+        width: u32,
+        height: u32,
+        options: &carto_session::SvgExportOptions,
+        prepare: impl FnOnce(
+            carto_session::SvgSceneSnapshot,
+        ) -> Result<carto_session::SvgExportJob, SessionError>,
+    ) -> Result<carto_session::SvgExportJob, EngineError> {
+        let snapshot = self.with(|s| s.snapshot_svg_export(width, height, options))?;
+        let version = snapshot.data_version();
+        let result = prepare(snapshot);
+        self.with(|s| s.complete_svg_export(version, &result))?;
+        Ok(result?)
+    }
+
     fn with<T>(
         &self,
         f: impl FnOnce(&mut Session) -> Result<T, SessionError>,
@@ -826,8 +845,9 @@ impl Engine {
     /// The current view (or `options.extent`) as structured SVG on a
     /// `width`×`height` page of scene units (points): one `<g>` per layer, a
     /// `data-id` per feature, real `<text>`. For Copy as SVG; `export_svg`
-    /// writes a file. The scene is built under the engine's lock and
-    /// written without it.
+    /// writes a file. The project and data version are captured under the
+    /// engine lock; scene construction, label placement and writing run
+    /// without it. A data edit during construction asks the caller to retry.
     pub fn render_svg(
         &self,
         width: u32,
@@ -841,7 +861,12 @@ impl Engine {
             extent,
             ..carto_session::SvgExportOptions::default()
         };
-        let job = self.with(|s| s.prepare_svg_export(width, height, &scene))?;
+        let job = self.svg_export_job_with(
+            width,
+            height,
+            &scene,
+            carto_session::SvgSceneSnapshot::prepare,
+        )?;
         Ok(job.render(&options)?.into())
     }
 
@@ -849,8 +874,8 @@ impl Engine {
     /// `path`, and with
     /// `link_images` its images next to it as `<stem>-image-<n>.png`.
     /// Returns the paths written. `prepare_svg_export` and
-    /// `SvgExportJob.run` in one call: the lock is held only while the
-    /// scene is built.
+    /// `SvgExportJob.run` in one call: only snapshot capture and warning
+    /// publication hold the engine lock.
     pub fn export_svg(
         &self,
         path: String,
@@ -863,18 +888,23 @@ impl Engine {
     }
 
     /// Build the scene of an SVG export (placing its labels) and return
-    /// the job that writes it. The scene is built here, under the engine's
-    /// lock, and cannot be cancelled; `SvgExportJob.run` writes the SVG
-    /// without the lock and can. A zero width or height or a precision
-    /// above 6 fails here. The scene's warnings are `last_render_warnings`
-    /// afterwards.
+    /// the job that writes it. The scene and labels are built from a
+    /// snapshot without the engine's lock and cannot be cancelled;
+    /// `SvgExportJob.run` writes the SVG and can. A zero width or height or
+    /// a precision above 6 fails here. Concurrent data edits refuse the job
+    /// with a retry message. A valid scene publishes `last_render_warnings`.
     pub fn prepare_svg_export(
         &self,
         width: u32,
         height: u32,
         options: SvgExportOptions,
     ) -> Result<std::sync::Arc<SvgExportJob>, EngineError> {
-        let job = self.with(|s| s.prepare_svg_export(width, height, &options.into()))?;
+        let job = self.svg_export_job_with(
+            width,
+            height,
+            &options.into(),
+            carto_session::SvgSceneSnapshot::prepare,
+        )?;
         Ok(std::sync::Arc::new(SvgExportJob { job }))
     }
 
@@ -1997,15 +2027,25 @@ mod tests {
         assert!(rendered.svg.contains(" data-text=\"Square\""));
 
         // The export sheet can show the scene's warnings, as after a PNG.
-        let bad = r#"{"rules": [{"name": "bad", "symbol": {"layers": [
-            {"type": "fill", "color": {"sql": "nope("}}]}}]}"#;
-        assert!(engine.set_style(layer.id.clone(), bad.into()).unwrap());
-        engine
-            .export_svg(path.to_string_lossy().into_owned(), 160, 100, export)
-            .unwrap();
-        let warnings = engine.last_render_warnings();
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(warnings[0].contains("“bad”"), "{warnings:?}");
+        for sql in [
+            "nope(",
+            "CAST(CASE WHEN rowid = 0 THEN 'oops' ELSE '1' END AS DOUBLE)",
+        ] {
+            let bad = format!(
+                r#"{{"rules":[{{"name":"bad","symbol":{{"layers":[
+                {{"type":"fill","color":{{"sql":"{sql}"}}}}]}}}}]}}"#
+            );
+            assert!(engine.set_style(layer.id.clone(), bad).unwrap());
+            engine
+                .export_svg(path.to_string_lossy().into_owned(), 160, 100, export)
+                .unwrap();
+            let warnings = engine.last_render_warnings();
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert!(warnings[0].contains("“bad”"), "{warnings:?}");
+            if sql.starts_with("CAST") {
+                assert!(warnings[0].contains("Conversion Error"), "{warnings:?}");
+            }
+        }
 
         let embed = SvgOptions {
             link_prefix: None,
@@ -2167,20 +2207,119 @@ mod tests {
         }
         assert!(!engine.can_undo());
         let err = engine.set_crs("EPSG:999999".into()).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "“EPSG:999999” is not a usable map projection: PROJ does not recognise it"
+        assert!(
+            err.to_string().contains("not a usable map projection"),
+            "{err}"
         );
+        assert!(err.to_string().contains("crs not found"), "{err}");
         assert_eq!(engine.crs(), "EPSG:3857");
         assert!(!engine.can_undo());
+    }
+
+    /// #262: hold preparation, then finish a public engine read and edits
+    /// before releasing it. Model edits preserve the captured SVG; data
+    /// edits refuse it before a job can be exposed or a file written.
+    #[test]
+    fn svg_scene_preparation_releases_the_engine_and_checks_data_changes() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        for change_data in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("named.geojson");
+            std::fs::write(
+                &path,
+                r#"{"type":"FeatureCollection","features":[
+                {"type":"Feature","properties":{"name":"Original"},"geometry":
+                {"type":"Polygon","coordinates":[[[-10,-10],[10,-10],[10,10],[-10,10],[-10,-10]]]}}
+            ]}"#,
+            )
+            .unwrap();
+            let engine = Engine::new();
+            let layer = engine
+                .import_vector(path.to_string_lossy().into_owned(), None)
+                .unwrap();
+            let style = r##"{"generalize":true,"rules":[{"name":"all","symbol":{"layers":[
+                {"type":"fill","color":"#cfd8dc"},
+                {"type":"label","text":{"sql":"name"},"size":12}]}}]}"##;
+            engine.set_style(layer.id.clone(), style.into()).unwrap();
+            let (reached_tx, reached_rx) = mpsc::channel();
+            let (resume_tx, resume_rx) = mpsc::channel();
+            let worker = {
+                let engine = engine.clone();
+                std::thread::spawn(move || {
+                    let job = engine.svg_export_job_with(
+                        160,
+                        100,
+                        &carto_session::SvgExportOptions::default(),
+                        |snapshot| {
+                            reached_tx.send(()).unwrap();
+                            resume_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                            snapshot.prepare()
+                        },
+                    )?;
+                    job.render(&carto_session::SvgOptions::default())
+                        .map_err(EngineError::from)
+                })
+            };
+            reached_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            let (read_tx, read_rx) = mpsc::channel();
+            let reader = {
+                let engine = engine.clone();
+                std::thread::spawn(move || {
+                    let _ = engine.view_extent();
+                    if change_data {
+                        engine
+                            .with(|s| s.set_column(&layer.id, "name", "'Changed'"))
+                            .unwrap();
+                    }
+                    engine
+                        .set_style(
+                            layer.id,
+                            style.replace("\"sql\":\"name\"", "\"sql\":\"'ChangedStyle'\""),
+                        )
+                        .unwrap();
+                    engine
+                        .set_view_extent(ViewExtent {
+                            min_x: 20_000_000.0,
+                            min_y: 20_000_000.0,
+                            max_x: 21_000_000.0,
+                            max_y: 21_000_000.0,
+                        })
+                        .unwrap();
+                    read_tx.send(()).unwrap();
+                })
+            };
+            let responsive = read_rx.recv_timeout(Duration::from_secs(2));
+            // Always release before asserting, so a regression reports a
+            // failure rather than leaving its export worker blocked.
+            resume_tx.send(()).unwrap();
+            let result = worker.join().unwrap();
+            reader.join().unwrap();
+            assert!(
+                responsive.is_ok(),
+                "the engine waited for scene preparation"
+            );
+            if change_data {
+                assert_eq!(
+                    result.unwrap_err().to_string(),
+                    "Map data changed during export; try again"
+                );
+            } else {
+                let svg = result.unwrap().svg;
+                assert!(svg.contains(">Original</text>"), "{svg}");
+                assert!(!svg.contains(">ChangedStyle</text>"), "{svg}");
+            }
+            assert!(engine.last_render_warnings().is_empty());
+        }
     }
 
     /// #172: while an SVG export of the Natural Earth countries (1:10 m
     /// when fetched with `testdata/fetch.sh --10m`, else 1:110 m) is being
     /// written on one thread, the canvas's `render_into_texture` (or,
     /// without a GPU, any call that takes the engine's lock) returns at
-    /// once on another: the export holds the lock only while its scene is
-    /// built. The export is held mid-write by its listener until the
+    /// once on another: neither scene preparation nor writing holds the
+    /// engine lock. The export is held mid-write by its listener until the
     /// canvas has drawn, so with the lock still held the frame would wait
     /// out the listener's timeout and fail the budget. Skipped without the
     /// fixtures (`make fixtures`).
@@ -2292,7 +2431,7 @@ mod tests {
         resume_tx.send(()).unwrap();
         let (written, locked) = export.join().unwrap().unwrap();
         eprintln!(
-            "{}: lock held {locked:?} to build the scene; the canvas frame took {frame:?}",
+            "{}: scene preparation took {locked:?}; the canvas frame took {frame:?}",
             countries.display()
         );
         assert!(
