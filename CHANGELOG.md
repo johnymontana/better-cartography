@@ -9,8 +9,16 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - Worktrees seed independent build caches from an immutable APFS snapshot published after
   local CI. Missing caches and failed clones fall back cleanly to a cold build; concurrent
   local CI runs serialize so they cannot copy or reset a running build (#244).
+### Fixed
+- Wide attribute tables use native reusable cells, preventing excessive memory use and
+  stalls when opening or switching a layer with hundreds of columns (#204).
 
 ### Added
+- App attribute table (#204): View › Attribute Table (⌥⌘T) opens a bottom pane for
+  the selected vector layer, with sortable paged rows, SQL filtering with completion
+  and validation, multiple selection and Zoom to Selection. Add, recalculate and delete
+  columns through the SQL field calculator, each as one undo step; schema changes and
+  their undo/redo update the style inspector’s completion.
 - M0 foundations: monorepo layout, licenses, ADRs 0001–0008, CI, Makefile.
 - Engine: project/style/display-list model with undo transactions and the `.bcarto` package
   (`carto-core`); DuckDB + spatial project database and GDAL access (`carto-data`); Skia raster
