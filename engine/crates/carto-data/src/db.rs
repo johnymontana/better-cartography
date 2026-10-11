@@ -859,6 +859,34 @@ impl Database {
         }
     }
 
+    /// Refuse attribute types whose UPDATE can replace rows and change the
+    /// feature IDs used by selections and label overrides. Shared by joins
+    /// and field-calculator commands, including undo of a deleted column.
+    /// Binding a NULL cast resolves aliases without running an expression.
+    pub fn check_column_update_type(&self, name: &str, data_type: &str) -> Result<(), DataError> {
+        use duckdb::core::LogicalTypeId;
+        let sql = format!("SELECT CAST(NULL AS {data_type})");
+        one_select(self.parser()?, &sql, 0)?;
+        let logical_type = self.run(|conn| Ok(conn.prepare(&sql)?.column_logical_type(0).id()))?;
+        if matches!(
+            logical_type,
+            LogicalTypeId::List
+                | LogicalTypeId::Array
+                | LogicalTypeId::Struct
+                | LogicalTypeId::Map
+                | LogicalTypeId::Union
+                | LogicalTypeId::Variant
+                | LogicalTypeId::Geometry
+                | LogicalTypeId::Unsupported
+                | LogicalTypeId::Invalid
+        ) {
+            return Err(DataError::Other(format!(
+                "column “{name}” has type {data_type}, which cannot be updated while preserving feature IDs; choose scalar columns instead"
+            )));
+        }
+        Ok(())
+    }
+
     /// Run `sql`, statements that change `table` (`ALTER TABLE`, `UPDATE`),
     /// as one transaction: all of it or, when a statement fails, none.
     ///
@@ -4403,6 +4431,46 @@ mod tests {
             assert!(message.contains(expected), "{expr} {cast:?}: {message}");
         }
         assert_eq!(db.row_count("squares").unwrap(), 2);
+    }
+
+    #[test]
+    fn column_update_checks_resolve_aliases_without_running_values() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        db.execute_batch(
+            "CREATE TYPE number_list AS INTEGER[]; \
+             CREATE TYPE number_value AS DECIMAL(8, 2);",
+        )
+        .unwrap();
+        for ty in [
+            "INTEGER[]",
+            "INTEGER[2]",
+            "STRUCT(values INTEGER[])",
+            "MAP(VARCHAR, INTEGER)",
+            "UNION(i INTEGER, s VARCHAR)",
+            "VARIANT",
+            "GEOMETRY",
+            "GEOMETRY('EPSG:4326')",
+            "number_list",
+        ] {
+            let error = db.check_column_update_type("nested", ty).unwrap_err();
+            assert!(
+                error.to_string().contains("preserving feature IDs"),
+                "{ty}: {error}"
+            );
+        }
+        for ty in [
+            "INTEGER",
+            "VARCHAR",
+            "DECIMAL(10,2)",
+            "JSON",
+            "DATE",
+            "BLOB",
+            "number_value",
+        ] {
+            db.check_column_update_type("scalar", ty).unwrap();
+        }
     }
 
     /// The field calculator's column changes run as one transaction, keep

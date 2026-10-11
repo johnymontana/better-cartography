@@ -7,7 +7,7 @@ pub mod db;
 mod domain;
 pub mod generalization;
 pub mod join;
-pub use join::{JoinSummary, check_join_column_type};
+pub use join::JoinSummary;
 pub mod raster;
 pub mod style_query;
 pub mod table;

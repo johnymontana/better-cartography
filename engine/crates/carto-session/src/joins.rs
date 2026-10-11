@@ -6,7 +6,7 @@ use crate::{
     sanitize_table_name,
 };
 use carto_data::join::JOIN_SNAPSHOT_PREFIX;
-use carto_data::{JoinSummary, check_join_column_type, quote_ident};
+use carto_data::{JoinSummary, quote_ident};
 
 impl Session {
     pub fn table_columns(&self, path: &Path) -> Result<Vec<ColumnInfo>, SessionError> {
@@ -69,7 +69,7 @@ impl Session {
         let mut joined = Vec::new();
         let mut sources = HashSet::new();
         for column in chosen {
-            check_join_column_type(&column.name, &column.data_type)?;
+            db.check_column_update_type(&column.name, &column.data_type)?;
             if !sources.insert(column.name.to_lowercase()) {
                 return Err(SessionError::Other(format!(
                     "column “{}” was selected more than once",
