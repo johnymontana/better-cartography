@@ -17,8 +17,14 @@ scripts/build-engine.sh release
   -project BetterCartography.xcodeproj -scheme BetterCartography \
   -destination 'platform=macOS,arch=arm64' -configuration Release -derivedDataPath build \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES \
+  ENABLE_HARDENED_RUNTIME=NO \
   'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) CANVAS_METRICS' build)
 ```
+
+The local performance build disables hardened runtime because its ad-hoc signature
+cannot satisfy library validation for Homebrew GDAL. Otherwise macOS terminates the
+app before launch. This command-line setting applies only to this development artifact;
+the project’s normal Release and distribution settings remain unchanged.
 
 `CANVAS_METRICS` enables only the canvas frame logging and optional scripted replay.
 Swift remains optimized (`-O`), the Rust release profile uses thin LTO, and the agent
