@@ -16,7 +16,7 @@ Dependencies must merge before implementation of dependent features begins.
 
 | Issues | Scope | Current state |
 |---|---|---|
-| #309 | Typed document/coordinate contracts | Pre-PR engine checks passed; exact-merge CI and native compatibility checks pending |
+| #309 | Typed document/coordinate contracts | Contract implementation and native compatibility checks passed; final exact-merge CI pending |
 | #310 | Analytical fixtures and regression harness | Merged in [#332](https://github.com/johnymontana/better-cartography/pull/332) |
 | #29 | Bounded elevation sources, units, mosaics and terrain encodings | Waiting for both foundations |
 | #311, #30 | Session commands/persistence and CPU/Metal executor | Waiting for source foundation |
@@ -76,6 +76,16 @@ GDAL 3.13.1 / PROJ 9.8.1 reference recipes were separately executed and verified
 [CI evidence](https://github.com/johnymontana/better-cartography/pull/332#issuecomment-6111979066).
 This validates the harness; downstream CPU/GPU terrain algorithms and native
 workflow acceptance are still pending.
+
+The contract foundation [#333](https://github.com/johnymontana/better-cartography/pull/333)
+passed its engine checks with 751 GPU-required tests and eight existing ignored.
+An isolated native app opened an M1 schema-1 package, saved and reopened a schema-2
+copy, preserving complete layer IDs/styles, CRS and view settings. A future schema
+was rejected without rewriting the input or disrupting the existing map. Native
+verification exposed a missing error explanation; the corrected AppKit adapter now
+shows the unsupported version and supported range exactly once. All 57 app tests
+pass, including the document read/error presentation regression and cancellation
+preservation. The amended head still needs its final exact-merge CI before merge.
 
 Each issue's evidence must distinguish:
 
