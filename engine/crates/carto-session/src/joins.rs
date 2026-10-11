@@ -1,0 +1,364 @@
+//! Undoable imports of file attributes into an existing vector layer.
+use std::{collections::HashSet, path::Path};
+
+use crate::{
+    ColumnInfo, Database, JoinColumns, Session, SessionError, check_column_name,
+    sanitize_table_name,
+};
+use carto_data::{JoinSummary, quote_ident};
+
+impl Session {
+    pub fn table_columns(&self, path: &Path) -> Result<Vec<ColumnInfo>, SessionError> {
+        if let Some(db) = &self.db {
+            Ok(db.table_columns(path)?)
+        } else {
+            Ok(Database::open_in_memory()?.table_columns(path)?)
+        }
+    }
+
+    /// Import a file snapshot and copy its attributes into a layer, as one
+    /// undo step. The snapshot stays in the database, including after undo;
+    /// later joins get a fresh name so they cannot change an earlier redo.
+    pub fn join_table(
+        &mut self,
+        id: &str,
+        path: &Path,
+        key: &str,
+        other_key: &str,
+        columns: Option<&[String]>,
+        prefix: Option<&str>,
+    ) -> Result<JoinSummary, SessionError> {
+        let (table, _, _) = self.layer_table(id)?;
+        let table = table.to_owned();
+        self.check_unlocked(Self::parse_id(id)?)?;
+        let link = self.data_link()?;
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        let layer_columns = db.describe(&table)?;
+        let source_columns = db.table_columns(path)?;
+        let find = |columns: &[ColumnInfo], name: &str| -> Result<ColumnInfo, SessionError> {
+            columns
+                .iter()
+                .find(|c| c.name.eq_ignore_ascii_case(name))
+                .cloned()
+                .ok_or_else(|| SessionError::Other(format!("no column named “{name}”")))
+        };
+        let key = find(&layer_columns, key)?;
+        let other_key = find(&source_columns, other_key)?;
+        let chosen = match columns {
+            Some(names) => names
+                .iter()
+                .map(|name| find(&source_columns, name))
+                .collect::<Result<Vec<_>, _>>()?,
+            None => source_columns
+                .into_iter()
+                .filter(|c| c.name != other_key.name)
+                .collect(),
+        };
+        if chosen.is_empty() {
+            return Err(SessionError::Other(
+                "choose at least one column to join".into(),
+            ));
+        }
+        let stem =
+            sanitize_table_name(path.file_stem().and_then(|s| s.to_str()).unwrap_or("table"));
+        let mut names: HashSet<String> = layer_columns
+            .iter()
+            .map(|c| c.name.to_lowercase())
+            .collect();
+        let mut joined = Vec::new();
+        let mut sources = HashSet::new();
+        for column in chosen {
+            if !sources.insert(column.name.to_lowercase()) {
+                return Err(SessionError::Other(format!(
+                    "column “{}” was selected more than once",
+                    column.name
+                )));
+            }
+            let target = match prefix {
+                Some(prefix) => format!("{prefix}{}", column.name),
+                None if names.contains(&column.name.to_lowercase()) => {
+                    format!("{stem}_{}", column.name)
+                }
+                None => column.name.clone(),
+            };
+            check_column_name(&target)?;
+            if !names.insert(target.to_lowercase()) {
+                return Err(SessionError::Other(format!(
+                    "the joined column “{target}” already exists; choose a different prefix"
+                )));
+            }
+            joined.push((column.name, target, column.data_type));
+        }
+        let existing = db.list_tables()?;
+        let base = format!("{table}_join_{stem}");
+        let mut other_table = base.clone();
+        let mut suffix = 2;
+        while existing
+            .iter()
+            .any(|t| t.name.eq_ignore_ascii_case(&other_table))
+        {
+            other_table = format!("{base}_{suffix}");
+            suffix += 1;
+        }
+        // Importing the snapshot is already a database write, even if a
+        // later key check rejects the join and removes it again.
+        self.invalidate_data();
+        self.db
+            .as_ref()
+            .ok_or(SessionError::NoDatabase)?
+            .import_table(path, &other_table)?;
+        let result = (|| {
+            let summary = self
+                .db
+                .as_ref()
+                .ok_or(SessionError::NoDatabase)?
+                .join_summary(&table, &key.name, &other_table, &other_key.name)?;
+            let command = JoinColumns {
+                link,
+                table,
+                key: key.name,
+                other_table: other_table.clone(),
+                other_key: other_key.name,
+                columns: joined,
+                file_name: path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            };
+            self.execute_data(Box::new(command))?;
+            Ok(summary)
+        })();
+        if result.is_err() {
+            // Failed joins do not leave an untracked import behind.
+            if let Some(db) = &self.db {
+                db.execute_batch(&format!("DROP TABLE {};", quote_ident(&other_table)))?;
+            }
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project() -> Option<(Session, String, tempfile::TempDir)> {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("places.geojson");
+        std::fs::write(&file, r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"key":1,"name":"A"},"geometry":{"type":"Point","coordinates":[1,1]}},{"type":"Feature","properties":{"key":2,"name":"B"},"geometry":{"type":"Point","coordinates":[2,2]}},{"type":"Feature","properties":{"key":3,"name":"C"},"geometry":{"type":"Point","coordinates":[3,3]}}]}"#).unwrap();
+        let mut session = Session::new("join");
+        let id = match session.import_vector(&file, None) {
+            Ok(layer) => layer.id,
+            Err(e) => {
+                eprintln!("skipping: spatial unavailable ({e})");
+                return None;
+            }
+        };
+        Some((session, id, dir))
+    }
+
+    #[test]
+    fn join_reports_failed_casts_keeps_ids_and_undoes_one_step() {
+        let Some((mut session, id, dir)) = project() else {
+            return;
+        };
+        let csv = dir.path().join("stats.csv");
+        std::fs::write(&csv, "code,hdi\n1,0.9\n3,0.5\nbad,0.8\n4,0.7\n").unwrap();
+        let ids = session
+            .database()
+            .unwrap()
+            .query_json("SELECT rowid AS fid FROM places ORDER BY rowid")
+            .unwrap();
+        let summary = session
+            .join_table(&id, &csv, "key", "code", None, None)
+            .unwrap();
+        assert_eq!(
+            summary,
+            JoinSummary {
+                matched: 2,
+                unmatched_layer_rows: 1,
+                unmatched_other_rows: 2,
+                unconvertible_keys: 1
+            }
+        );
+        assert_eq!(session.undo_label(), Some("Join “stats.csv”"));
+        assert!(
+            session
+                .describe_layer(&id)
+                .unwrap()
+                .columns
+                .iter()
+                .any(|c| c.name == "hdi")
+        );
+        assert!(
+            session
+                .check_style_sql(&id, crate::StyleSqlKind::Number, "hdi")
+                .unwrap()
+                .is_none()
+        );
+        let rows = session
+            .database()
+            .unwrap()
+            .query_json("SELECT hdi FROM places ORDER BY rowid")
+            .unwrap();
+        assert_eq!(rows, ["{\"hdi\":0.9}", "{\"hdi\":null}", "{\"hdi\":0.5}"]);
+        assert_eq!(
+            session
+                .database()
+                .unwrap()
+                .query_json("SELECT rowid AS fid FROM places ORDER BY rowid")
+                .unwrap(),
+            ids
+        );
+        session.undo().unwrap();
+        assert!(
+            !session
+                .describe_layer(&id)
+                .unwrap()
+                .columns
+                .iter()
+                .any(|c| c.name == "hdi")
+        );
+        assert!(
+            session
+                .database()
+                .unwrap()
+                .list_tables()
+                .unwrap()
+                .iter()
+                .any(|t| t.name == "places_join_stats")
+        );
+        // A redo uses the imported snapshot even if the original file changed.
+        std::fs::write(&csv, "code,hdi\n1,0.1\n").unwrap();
+        session.redo().unwrap();
+        assert_eq!(
+            session
+                .database()
+                .unwrap()
+                .query_json("SELECT hdi FROM places ORDER BY rowid")
+                .unwrap(),
+            rows
+        );
+        let package = dir.path().join("joined.bcarto");
+        session.save_package(&package).unwrap();
+        session.undo().unwrap(); // The command follows the database after Save As.
+        assert!(
+            !session
+                .describe_layer(&id)
+                .unwrap()
+                .columns
+                .iter()
+                .any(|c| c.name == "hdi")
+        );
+        session.redo().unwrap();
+        drop(session);
+        let reopened = Session::open_package(&package).unwrap();
+        assert!(
+            reopened
+                .describe_layer(&id)
+                .unwrap()
+                .columns
+                .iter()
+                .any(|c| c.name == "hdi")
+        );
+    }
+
+    #[test]
+    fn duplicate_and_colliding_keys_fail_without_mutation() {
+        let Some((mut session, id, dir)) = project() else {
+            return;
+        };
+        let csv = dir.path().join("stats.csv");
+        // Differently spelled text keys collide after casting to BIGINT.
+        std::fs::write(&csv, "code,hdi\n1,0.9\n01,0.5\nbad,0.8\n").unwrap();
+        let before = session.database().unwrap().list_tables().unwrap();
+        let undo = session.undo_label().map(str::to_owned);
+        assert!(
+            session
+                .join_table(&id, &csv, "key", "code", None, None)
+                .unwrap_err()
+                .to_string()
+                .contains("duplicate")
+        );
+        assert_eq!(session.database().unwrap().list_tables().unwrap(), before);
+        assert_eq!(session.undo_label(), undo.as_deref());
+        std::fs::write(&csv, "code,name\n1,other\n").unwrap();
+        assert!(
+            session
+                .join_table(&id, &csv, "key", "code", None, Some(""))
+                .is_err()
+        );
+        assert!(
+            session
+                .join_table(&id, &csv, "missing", "code", None, None)
+                .is_err()
+        );
+        assert!(
+            session
+                .join_table(
+                    &id,
+                    &csv,
+                    "key",
+                    "code",
+                    Some(&["name".into(), "NAME".into()]),
+                    None,
+                )
+                .unwrap_err()
+                .to_string()
+                .contains("more than once")
+        );
+        assert_eq!(session.database().unwrap().list_tables().unwrap(), before);
+        session
+            .join_table(&id, &csv, "key", "code", None, None)
+            .unwrap();
+        assert!(
+            session
+                .describe_layer(&id)
+                .unwrap()
+                .columns
+                .iter()
+                .any(|c| c.name == "stats_name")
+        );
+        session.set_layer_locked(&id, true).unwrap();
+        assert!(
+            session
+                .join_table(&id, &csv, "key", "code", None, Some("another_"))
+                .unwrap_err()
+                .to_string()
+                .contains("locked")
+        );
+    }
+
+    #[test]
+    fn successful_and_rejected_joins_invalidate_export_snapshots() {
+        let Some((mut session, id, dir)) = project() else {
+            return;
+        };
+        let csv = dir.path().join("stats.csv");
+        for (contents, succeeds) in [
+            ("code,hdi\n1,0.9\n1,0.5\n", false),
+            ("code,hdi\n1,0.9\n3,0.5\n", true),
+        ] {
+            std::fs::write(&csv, contents).unwrap();
+            let version = session
+                .snapshot_svg_export(160, 100, &crate::SvgExportOptions::default())
+                .unwrap()
+                .data_version();
+            assert_eq!(
+                session
+                    .join_table(&id, &csv, "key", "code", None, None)
+                    .is_ok(),
+                succeeds
+            );
+            let stale = Err(SessionError::Other("stale column binding".into()));
+            assert_eq!(
+                session
+                    .complete_svg_export(version, &stale)
+                    .unwrap_err()
+                    .to_string(),
+                "Map data changed during export; try again"
+            );
+        }
+    }
+}

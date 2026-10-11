@@ -32,8 +32,10 @@ use carto_render::{
 use serde::{Deserialize, Serialize};
 
 mod data_commands;
+mod joins;
 mod projection;
-pub use data_commands::{AddColumn, DropColumn, SetColumn};
+pub use carto_data::JoinSummary;
+pub use data_commands::{AddColumn, DropColumn, JoinColumns, SetColumn};
 use data_commands::{DataLink, UNDO_TABLE_PREFIX, drop_undo_tables};
 
 pub use carto_core::Bbox;
@@ -8530,6 +8532,28 @@ mod tests {
             .map(|t| t.name)
             .filter(|t| t.starts_with(UNDO_TABLE_PREFIX))
             .collect()
+    }
+
+    /// Joined values are immediately available to the SQL style query.
+    #[test]
+    fn joined_columns_feed_rendered_styles() {
+        if !spatial_available() {
+            return;
+        }
+        let (mut s, id, tmp) = pop_session();
+        let csv = tmp.path().join("hdi.csv");
+        std::fs::write(&csv, "name,hdi\nA,0.5\nB,1.0\n").unwrap();
+        s.join_table(&id, &csv, "name", "name", None, None).unwrap();
+        let style = fill_style(
+            serde_json::json!({"sql": "color_ramp('viridis', hdi)"}),
+            None,
+        );
+        s.set_style_json(&id, &style).unwrap();
+        assert_eq!(centres(&s), (rgb("#21908c"), rgb("#fde725")));
+        assert!(s.last_render_warnings().is_empty());
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert!(!column_types(&s, &id).iter().any(|(name, _)| name == "hdi"));
     }
 
     /// The acceptance case of #203 on two features: a column computed from

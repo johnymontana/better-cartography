@@ -254,6 +254,54 @@ impl Drop for DropColumn {
     }
 }
 
+/// Bring columns from an immutable imported table into a layer, in one undo step.
+#[derive(Debug)]
+pub struct JoinColumns {
+    pub(crate) link: DataLink,
+    pub table: String,
+    pub key: String,
+    pub other_table: String,
+    pub other_key: String,
+    /// Source name, destination name, inferred DuckDB type.
+    pub columns: Vec<(String, String, String)>,
+    pub file_name: String,
+}
+
+impl Command for JoinColumns {
+    fn label(&self) -> String {
+        format!("Join “{}”", self.file_name)
+    }
+    fn apply(&mut self, _: &mut Project) -> Result<(), CommandError> {
+        self.link.with(|db| {
+            db.join_columns(
+                &self.table,
+                &self.key,
+                &self.other_table,
+                &self.other_key,
+                &self.columns,
+            )
+        })
+    }
+    fn revert(&mut self, _: &mut Project) -> Result<(), CommandError> {
+        let sql = self
+            .columns
+            .iter()
+            .map(|(_, name, _)| {
+                format!(
+                    "ALTER TABLE {} DROP COLUMN {};",
+                    quote_ident(&self.table),
+                    quote_ident(name)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.link.with(|db| db.alter_table(&self.table, &sql))
+    }
+    fn touches_data(&self) -> bool {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,6 +369,33 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         plan.join("\n").contains("RTREE_INDEX_SCAN")
+    }
+
+    #[test]
+    fn join_preserves_sparse_rowids_and_rtree_on_apply_undo_redo() {
+        let Some((db, link)) = places() else { return };
+        db.execute_batch("CREATE TABLE extra AS SELECT * FROM (VALUES ('A', 0.9), ('D', 0.5), ('X', 0.1)) v(code, hdi)").unwrap();
+        let before = rows(&db, "name");
+        let mut project = Project::new("join");
+        let mut command = JoinColumns {
+            link,
+            table: "places".into(),
+            key: "name".into(),
+            other_table: "extra".into(),
+            other_key: "code".into(),
+            columns: vec![("hdi".into(), "hdi".into(), "DOUBLE".into())],
+            file_name: "extra.csv".into(),
+        };
+        for _ in 0..2 {
+            command.apply(&mut project).unwrap();
+            assert!(has_rtree(&db, "places", "geom"));
+            assert_eq!(rows(&db, "name"), before);
+            assert!(rows(&db, "hdi")[1].contains("null"));
+            command.revert(&mut project).unwrap();
+            assert!(has_rtree(&db, "places", "geom"));
+            assert_eq!(rows(&db, "name"), before);
+            assert!(!columns(&db).contains(&"hdi".into()));
+        }
     }
 
     #[test]

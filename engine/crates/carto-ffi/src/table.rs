@@ -109,9 +109,66 @@ impl From<carto_session::TablePage> for TablePage {
     }
 }
 
+/// Results of joining file attributes into a layer.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct JoinSummary {
+    pub matched: i64,
+    pub unmatched_layer_rows: i64,
+    pub unmatched_other_rows: i64,
+    pub unconvertible_keys: i64,
+}
+impl From<carto_session::JoinSummary> for JoinSummary {
+    fn from(s: carto_session::JoinSummary) -> Self {
+        Self {
+            matched: s.matched,
+            unmatched_layer_rows: s.unmatched_layer_rows,
+            unmatched_other_rows: s.unmatched_other_rows,
+            unconvertible_keys: s.unconvertible_keys,
+        }
+    }
+}
+
 // The attribute table's part of the engine (#202).
 #[uniffi::export]
 impl Engine {
+    /// Inspect a table file before joining it; no project table is created.
+    pub fn table_columns(&self, path: String) -> Result<Vec<ColumnInfo>, EngineError> {
+        self.with(|s| s.table_columns(std::path::Path::new(&path)))
+            .map(|columns| {
+                columns
+                    .into_iter()
+                    .map(|c| ColumnInfo {
+                        name: c.name,
+                        data_type: c.data_type,
+                    })
+                    .collect()
+            })
+    }
+
+    /// Copy file columns into the layer by key, as one undo step. Duplicate
+    /// file keys are refused; unmatched layer rows receive NULL values.
+    pub fn join_table(
+        &self,
+        layer_id: String,
+        path: String,
+        key: String,
+        other_key: String,
+        columns: Option<Vec<String>>,
+        prefix: Option<String>,
+    ) -> Result<JoinSummary, EngineError> {
+        self.with(|s| {
+            s.join_table(
+                &layer_id,
+                std::path::Path::new(&path),
+                &key,
+                &other_key,
+                columns.as_deref(),
+                prefix.as_deref(),
+            )
+        })
+        .map(Into::into)
+    }
+
     /// One page of the vector layer's table, sorted and filtered. The
     /// filter is checked as style SQL is and nothing is written; a filter
     /// DuckDB refuses is an error with its message.
@@ -160,6 +217,63 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn join_file_columns_summary_and_undo_cross_the_ffi() {
+        let engine = Engine::new();
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("hdi.csv");
+        std::fs::write(&csv, "code,hdi\nA,0.9\nX,0.1\n").unwrap();
+        let Ok(columns) = engine.table_columns(csv.to_string_lossy().into_owned()) else {
+            eprintln!("skipped join_file_columns_summary_and_undo_cross_the_ffi: no spatial");
+            return;
+        };
+        assert_eq!(
+            columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            ["code", "hdi"]
+        );
+        let geojson = dir.path().join("places.geojson");
+        std::fs::write(&geojson, r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"key":"A"},"geometry":{"type":"Point","coordinates":[1,1]}},{"type":"Feature","properties":{"key":"B"},"geometry":{"type":"Point","coordinates":[2,2]}}]}"#).unwrap();
+        let layer = engine
+            .import_vector(geojson.to_string_lossy().into_owned(), None)
+            .unwrap();
+        let summary = engine
+            .join_table(
+                layer.id.clone(),
+                csv.to_string_lossy().into_owned(),
+                "key".into(),
+                "code".into(),
+                Some(vec!["hdi".into()]),
+                Some("stats_".into()),
+            )
+            .unwrap();
+        assert_eq!(
+            summary,
+            JoinSummary {
+                matched: 1,
+                unmatched_layer_rows: 1,
+                unmatched_other_rows: 1,
+                unconvertible_keys: 0
+            }
+        );
+        assert!(
+            engine
+                .describe_layer(layer.id.clone())
+                .unwrap()
+                .columns
+                .iter()
+                .any(|c| c.name == "stats_hdi")
+        );
+        engine.undo().unwrap();
+        assert!(
+            !engine
+                .describe_layer(layer.id)
+                .unwrap()
+                .columns
+                .iter()
+                .any(|c| c.name == "stats_hdi")
+        );
+    }
 
     /// Every kind of cell reaches the records the Swift bindings are made
     /// from, and a zoom to a feature is one undo step.

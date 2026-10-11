@@ -970,3 +970,18 @@ failed.
 Render threads are not joined. An `atexit` hook stops new builds and waits up to 5 s for
 running ones when the process exits, since a query still running while `exit` tears
 down DuckDB's and libarrow's state can crash the process on its way out.
+
+### Joins
+
+`carto join map.bcarto <layer> hdi.csv --on ISO_A3=code --columns hdi --prefix stats_`
+adds file attributes to a vector layer. `--on KEY` uses the same key name on both sides;
+omit `--columns` for every non-key field. Without `--prefix`, only conflicting names get
+`<file_stem>_` prefixed. CSV/TSV/TXT and Parquet are read by DuckDB, GeoPackage attribute
+tables/DBF by GDAL; XLSX requires the optional DuckDB `excel` extension to be installed.
+The app exposes the same operation through **Join Table…** in the attribute pane.
+
+The file key must be unique after conversion to the layer key’s type. Ambiguous keys are
+refused rather than choosing an arbitrary match; NULL keys never match. The summary counts
+matched layer rows, unmatched rows on both sides, and non-NULL file keys that could not be
+converted. Unmatched layer values are NULL. All added columns are one undo step; the file’s
+imported snapshot stays in the database, so redo remains stable if the file later changes.
