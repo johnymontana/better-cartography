@@ -12,7 +12,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 ### Fixed
 - Remote raster and PMTiles metadata sheets remain cancelable while loading and
   discard results after dismissal, so a canceled request cannot later add a layer
-  or an Undo step (#296).
+  or an Undo step. The raster URL sheet closes its native presentation on Add,
+  Cancel, and Escape (#296).
 - SQL completion refreshes newly discovered vector tile properties after a scene loads,
   using the reserved tile-cache namespace (#216, #258).
 - Raster URL and PMTiles imports prepare metadata without changing history, then commit

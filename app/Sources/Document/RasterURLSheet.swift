@@ -5,7 +5,7 @@ import SwiftUI
 /// Opens remote raster metadata off the main actor, then adds one undo step.
 struct RasterURLSheet: View {
     let document: MapDocument
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @State private var url = ""
     @State private var request = MetadataRequest()
     @State private var error: String?
@@ -35,7 +35,7 @@ struct RasterURLSheet: View {
                     Text("Opening raster…").foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Cancel") { request.cancel(); dismiss() }
+                Button("Cancel") { request.cancel(); close() }
                     .keyboardShortcut(.cancelAction)
                 Button("Add") { add() }
                     .keyboardShortcut(.defaultAction)
@@ -55,7 +55,7 @@ struct RasterURLSheet: View {
             let layer = try engine.importPreparedRaster(prepared: prepared, name: nil)
             document.registerEngineUndo(actionName: "Import “\(layer.name)”")
             document.changed()
-            dismiss()
+            close()
         }, failure: { error = $0.localizedDescription })
     }
 }
@@ -63,7 +63,11 @@ struct RasterURLSheet: View {
 extension MapDocument {
     @IBAction func addRasterURL(_ sender: Any?) {
         guard let presenter = windowForSheet?.contentViewController else { return }
-        let sheet = NSHostingController(rootView: RasterURLSheet(document: self))
+        // This sheet is presented by AppKit, so SwiftUI's environment dismiss
+        // action has no presentation to close. Dismiss its native controller.
+        weak var controller: NSViewController?
+        let sheet = NSHostingController(rootView: RasterURLSheet(document: self) { controller?.dismiss(nil) })
+        controller = sheet
         sheet.sizingOptions = .preferredContentSize
         presenter.presentAsSheet(sheet)
     }
