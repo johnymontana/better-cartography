@@ -8,7 +8,7 @@ use gdal::cpl::CslStringList;
 use gdal::errors::GdalError;
 use gdal::raster::{Buffer, ColorInterpretation, GdalType, RasterBand, RasterCreationOptions};
 use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
-use gdal::{Dataset, DriverManager};
+use gdal::{Dataset, DriverManager, Metadata};
 
 use crate::DataError;
 
@@ -959,13 +959,20 @@ impl GeoTiffWriter {
     /// Create `path`, replacing a file there. `geo_transform` is GDAL's
     /// `[x0, dx, 0, y0, 0, dy]`, from the top-left corner of the top-left
     /// pixel; `crs_wkt` is the map CRS as WKT ([`crs_wkt`]). Bits other
-    /// than 8 and 16 are refused.
+    /// than 8 and 16 are refused. `dpi` sets print resolution independently
+    /// of the map's geotransform.
     pub fn create(
         path: &Path,
         layout: GeoTiffLayout,
         geo_transform: [f64; 6],
         crs_wkt: &str,
+        dpi: f64,
     ) -> Result<Self, DataError> {
+        if !(dpi.is_finite() && dpi > 0.0) {
+            return Err(DataError::Other(
+                "TIFF resolution must be a positive finite number of dots per inch".into(),
+            ));
+        }
         let driver = DriverManager::get_driver_by_name("GTiff")?;
         let mut options = vec![
             format!("COMPRESS={}", layout.compression.gdal_name()),
@@ -1007,6 +1014,12 @@ impl GeoTiffWriter {
         }
         ds.set_geo_transform(&geo_transform)?;
         ds.set_projection(crs_wkt)?;
+        // These supported dataset metadata items become baseline TIFF
+        // tags, independent of the GeoTIFF model/pixel scale tags.
+        let resolution = dpi.to_string();
+        ds.set_metadata_item("TIFFTAG_XRESOLUTION", &resolution, "")?;
+        ds.set_metadata_item("TIFFTAG_YRESOLUTION", &resolution, "")?;
+        ds.set_metadata_item("TIFFTAG_RESOLUTIONUNIT", "2", "")?; // inch
         Ok(GeoTiffWriter {
             ds,
             layout,
@@ -1290,7 +1303,7 @@ mod tests {
             bits,
             compression,
         };
-        let mut tiff = GeoTiffWriter::create(path, layout, gt, &wkt).unwrap();
+        let mut tiff = GeoTiffWriter::create(path, layout, gt, &wkt, 72.0).unwrap();
         for (y0, rows) in [(0, 16), (16, 14)] {
             let mut rgba = Vec::new();
             for y in y0..y0 + rows {
@@ -1384,7 +1397,7 @@ mod tests {
             compression: TiffCompression::Lzw,
         };
         let wkt = crs_wkt("EPSG:3857").unwrap();
-        let err = GeoTiffWriter::create(&dir.path().join("12.tif"), layout, [0.0; 6], &wkt)
+        let err = GeoTiffWriter::create(&dir.path().join("12.tif"), layout, [0.0; 6], &wkt, 72.0)
             .err()
             .unwrap();
         assert!(err.to_string().contains("8 or 16 bits"), "{err}");

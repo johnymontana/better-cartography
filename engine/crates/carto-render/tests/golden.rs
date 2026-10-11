@@ -204,7 +204,7 @@ fn assets() -> carto_core::Assets {
             rgba[(y * 8 + x) * 4..(y * 8 + x + 1) * 4].copy_from_slice(&color);
         }
     }
-    let mut png = carto_render::PngWriter::new(Vec::new(), 8, 8, true).unwrap();
+    let mut png = carto_render::PngWriter::new(Vec::new(), 8, 8, true, 72.0).unwrap();
     png.write_strip(&carto_render::Strip {
         y: 0,
         width: 8,
@@ -851,7 +851,7 @@ fn polygons_3857_16_bit_tiff() {
     let px = vp.extent.width() / f64::from(WIDTH);
     let gt = [vp.extent.min_x, px, 0.0, vp.extent.max_y, 0.0, -px];
     let wkt = carto_data::crs_wkt("EPSG:3857").unwrap();
-    let mut tiff = carto_data::GeoTiffWriter::create(&path, layout, gt, &wkt).unwrap();
+    let mut tiff = carto_data::GeoTiffWriter::create(&path, layout, gt, &wkt, 72.0).unwrap();
     let mut strips = carto_render::StripRenderer::new(
         &dl,
         1.0,

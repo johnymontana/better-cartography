@@ -26,7 +26,7 @@ pub fn render_png(
     height: u32,
     background: Option<Color>,
 ) -> Result<Vec<u8>, RenderError> {
-    let mut png = PngWriter::new(Vec::new(), width, height, has_alpha(background))
+    let mut png = PngWriter::new(Vec::new(), width, height, has_alpha(background), 72.0)
         .map_err(|_| RenderError::Encode)?;
     render_tiled(
         dl,
@@ -497,7 +497,15 @@ impl<W: Write> Write for Shared<W> {
 }
 
 impl<W: Write + 'static> PngWriter<W> {
-    pub fn new(out: W, width: u32, height: u32, alpha: bool) -> std::io::Result<Self> {
+    /// Store `dpi` as square-pixel pHYs metadata. PNG uses integer pixels
+    /// per metre, so resolution is rounded and clamped to that range.
+    pub fn new(out: W, width: u32, height: u32, alpha: bool, dpi: f64) -> std::io::Result<Self> {
+        if !(dpi.is_finite() && dpi > 0.0) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "PNG resolution must be a positive finite number of dots per inch",
+            ));
+        }
         let out = Rc::new(RefCell::new(out));
         let mut encoder = png::Encoder::new(Shared(out.clone()), width, height);
         encoder.set_color(if alpha {
@@ -506,6 +514,12 @@ impl<W: Write + 'static> PngWriter<W> {
             png::ColorType::Rgb
         });
         encoder.set_depth(png::BitDepth::Eight);
+        let pixels_per_metre = (dpi / 0.0254).round().clamp(1.0, f64::from(u32::MAX)) as u32;
+        encoder.set_pixel_dims(Some(png::PixelDimensions {
+            xppu: pixels_per_metre,
+            yppu: pixels_per_metre,
+            unit: png::Unit::Meter,
+        }));
         let stream = encoder
             .write_header()
             .and_then(|w| w.into_stream_writer())

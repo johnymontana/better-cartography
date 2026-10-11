@@ -28,5 +28,6 @@ carto-testkit = { workspace = true }
 gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf" }
 carto-render = { workspace = true, features = ["offscreen"] }
 roxmltree = "0.20"
+png = "0.18"
 skia-safe = "0.153"
 tempfile = { workspace = true }
