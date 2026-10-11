@@ -60,10 +60,17 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
 ## How work moves
 
 - One issue, one branch, one pull request whose commit says `Closes #N`. Work in a git worktree
-  under `.claude/worktrees/` (gitignored). Seed its build caches by APFS clone, which is instant
-  and shares blocks: `cp -c -R <main checkout>/engine/target engine/target`, and the same for
-  `app/build`. The persistent local-CI worktree (`.claude/worktrees/localci`) is usually the
-  warmest source. Check `df -h /` first: a fresh worktree build can take 10 GB or more. Delete
+  under `.claude/worktrees/` (gitignored). Check `df -h /` first, then seed its build caches:
+  `python3 scripts/worktree-cache.py seed <worktree>`. This APFS-clones an immutable snapshot
+  published after successful local CI, under `.claude/cache/worktree-build`. Do not copy a
+  live build directory or share/symlink a Cargo target between worktrees. If no snapshot is
+  available, or a clone fails, the helper explains the cold-build fallback and removes its
+  partial copy. Local CI serializes its runs and publishes a fresh snapshot only when both
+  jobs finish. Seeding invalidates workspace and vendored Rust artifacts so older source
+  mtimes cannot reuse another checkout's code; external dependency caches stay warm. To
+  bootstrap manually, stop all builds in the source checkout first, then run
+  `python3 scripts/worktree-cache.py publish <source-checkout>`; do not restart its app build
+  until publication finishes. A fresh worktree build can take 10 GB or more. Delete
   `engine/target` and `app/build` from the worktree when you are done.
 - Start from current `origin/main` (`git fetch origin` and rebase onto it). If `git rev-parse
   --is-shallow-repository` prints `true`, run `git fetch --unshallow origin` before rebasing.

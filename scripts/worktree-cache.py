@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Publish and seed immutable APFS build-cache snapshots; run CI serially."""
+
+import contextlib
+import fcntl
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+REPO = Path(subprocess.check_output(
+    ["git", "-C", str(Path(__file__).parent), "rev-parse",
+     "--path-format=absolute", "--git-common-dir"], text=True
+).strip()).parent
+CACHE = REPO / ".claude/cache/worktree-build"
+PARTS = (Path("engine/target"), Path("app/build"))
+
+
+def note(message):
+    print(f"build cache: {message}", file=sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def lock(name):
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with (CACHE / name).open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def clone(source, destination):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    # No hard links or shared target directories: each builder owns its files.
+    subprocess.run(["/bin/cp", "-c", "-R", str(source), str(destination)],
+                   check=True, capture_output=True, text=True)
+
+
+def invalidate_local_artifacts(checkout, target):
+    # An older checkout may have source mtimes before the cloned outputs.
+    # Cargo's workspace artifacts must never be trusted across checkouts.
+    manifest = checkout / "engine/Cargo.toml"
+    subprocess.run(["cargo", "clean", "--manifest-path", str(manifest),
+                    "--target-dir", str(target), "--offline", "--locked",
+                    "--workspace"], check=True, capture_output=True, text=True)
+    # This patched path dependency is outside the workspace, but also changes
+    # with Git. Registry/git dependencies remain warm.
+    subprocess.run(["cargo", "clean", "--manifest-path", str(manifest),
+                    "--target-dir", str(target), "--offline", "--locked",
+                    "--package", "skia-bindings"],
+                   check=True, capture_output=True, text=True)
+
+
+def publish(source):
+    """Call only after this checkout's builds finish (local CI holds ci.lock)."""
+    with lock("snapshot.lock"), contextlib.ExitStack() as locks:
+        # Cargo honors these flock locks too. A build that starts during the
+        # clone waits; an already-running build makes publication fail soft.
+        for profile in ("debug", "release"):
+            path = source / "engine/target" / profile / ".cargo-lock"
+            if path.exists():
+                handle = locks.enter_context(path.open("a"))
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with tempfile.TemporaryDirectory(prefix="publish-", dir=CACHE) as temp:
+            staged = Path(temp) / "snapshot"
+            copied = []
+            for part in PARTS:
+                if (source / part).is_dir():
+                    clone(source / part, staged / part)
+                    copied.append(str(part))
+            if not copied:
+                note(f"no warm caches in {source}; retaining previous snapshot")
+                return
+            (staged / "source.txt").write_text(str(source) + "\n")
+            current, previous = CACHE / "current", CACHE / "previous"
+            if previous.exists():
+                shutil.rmtree(previous)
+            if current.exists():
+                current.rename(previous)
+            staged.rename(current)
+            if previous.exists():
+                shutil.rmtree(previous)
+            note("published immutable " + ", ".join(copied))
+
+
+def seed(destination):
+    with lock("snapshot.lock"):
+        for part in PARTS:
+            source, target = CACHE / "current" / part, destination / part
+            if target.exists() or target.is_symlink():
+                note(f"keeping existing {target}")
+                continue
+            if not source.is_dir():
+                note(f"no snapshot for {part}; {destination} will build it cold")
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # Stage beside the destination for an atomic rename. A failed clone
+            # removes only this temporary tree; it cannot leave a partial cache.
+            with tempfile.TemporaryDirectory(prefix=".seed-", dir=target.parent) as temp:
+                staged = Path(temp) / "cache"
+                clone(source, staged)
+                if part == Path("engine/target"):
+                    invalidate_local_artifacts(destination, staged)
+                staged.rename(target)
+            note(f"seeded {target}")
+
+
+def main():
+    if len(sys.argv) < 3 or sys.argv[1] not in ("publish", "seed", "run-ci"):
+        sys.exit("usage: worktree-cache.py publish|seed CHECKOUT | run-ci SCRIPT PR")
+    if sys.argv[1] == "run-ci":
+        with lock("ci.lock"):
+            env = dict(os.environ, CARTO_LOCAL_CI_LOCKED="1")
+            return subprocess.call(["/bin/bash", *sys.argv[2:]], env=env)
+    try:
+        destination = Path(sys.argv[2]).resolve()
+        if not destination.is_dir():
+            raise ValueError(f"checkout does not exist: {destination}")
+        (publish if sys.argv[1] == "publish" else seed)(destination)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        note(f"{sys.argv[1]} skipped ({error}); use the existing cache or build cold")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
