@@ -11,6 +11,10 @@ uniffi::setup_scaffolding!();
 mod terrain_runtime;
 pub use terrain_runtime::*;
 mod raster;
+mod terrain;
+pub use terrain::*;
+mod package;
+pub use package::*;
 mod tiles;
 pub use tiles::{
     PmtilesInfoSpec, PmtilesSpec, PmtilesVectorLayerSpec, PreparedPmtilesImport, TileTypeSpec,
@@ -689,7 +693,27 @@ impl Engine {
     }
 
     pub fn save_package(&self, path: String) -> Result<(), EngineError> {
-        self.with(|s| s.save_package(Path::new(&path)).map(|_| ()))
+        let absolute =
+            std::path::absolute(&path).map_err(|error| carto_session::SessionError::Write {
+                path: Path::new(&path).to_owned(),
+                error,
+            })?;
+        let prepared = self.prepare_package_write()?;
+        let original = prepared
+            .contents
+            .original_package_dir()
+            .or_else(|| absolute.exists().then_some(absolute.as_path()));
+        prepared.contents.write_atomic(&absolute, original)?;
+        self.with(|session| {
+            session.record_package_write(&prepared.contents, absolute);
+            Ok(())
+        })
+    }
+
+    /// Published NSDocument fileURL only, never a temporary write candidate.
+    /// Updates package assets/cache metadata without moving the working database.
+    pub fn set_document_package_location(&self, path: Option<String>) -> Result<(), EngineError> {
+        self.with(|session| session.set_native_package_location(path.map(std::path::PathBuf::from)))
     }
 
     pub fn project_json(&self) -> Result<String, EngineError> {
@@ -1539,6 +1563,111 @@ mod tests {
                 .is_err()
         );
         assert_eq!(engine.list_assets().len(), 1, "unchanged on an error");
+    }
+
+    #[test]
+    fn native_save_as_routes_later_assets_to_published_copy_without_replacing_database() {
+        use std::{collections::BTreeMap, path::PathBuf};
+
+        fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+            fn visit(root: &Path, path: &Path, found: &mut BTreeMap<PathBuf, Vec<u8>>) {
+                for entry in std::fs::read_dir(path).unwrap() {
+                    let path = entry.unwrap().path();
+                    if path.is_dir() {
+                        visit(root, &path, found);
+                    } else {
+                        found.insert(
+                            path.strip_prefix(root).unwrap().to_owned(),
+                            std::fs::read(path).unwrap(),
+                        );
+                    }
+                }
+            }
+            let mut found = BTreeMap::new();
+            visit(root, root, &mut found);
+            found
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let old = directory.path().join("old.bcarto");
+        let copy = directory.path().join("copy.bcarto");
+        let source = directory.path().join("points.geojson");
+        std::fs::write(
+            &source,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{}}]}"#,
+        )
+        .unwrap();
+        let initial = Engine::new();
+        initial
+            .import_vector(source.to_str().unwrap().into(), None)
+            .unwrap();
+        initial.save_package(old.to_str().unwrap().into()).unwrap();
+        drop(initial);
+        let old_files = files(&old);
+        let engine = Engine::new();
+        engine.open_package(old.to_str().unwrap().into()).unwrap();
+        // Package reads canonicalize their source; macOS temporary paths may
+        // spell the same directory through /var or /private/var.
+        let old = old.canonicalize().unwrap();
+        let database_id = engine
+            .with(|session| Ok(session.database().unwrap().id()))
+            .unwrap();
+        let project = engine.project_json().unwrap();
+        let prepared = engine.prepare_package_write().unwrap();
+        prepared
+            .write_contents(
+                copy.to_str().unwrap().into(),
+                Some(old.to_str().unwrap().into()),
+            )
+            .unwrap();
+        let copy = copy.canonicalize().unwrap();
+        assert!(
+            engine
+                .with(|s| Ok(s.package_dir() == Some(old.as_path())))
+                .unwrap()
+        );
+        engine
+            .set_document_package_location(Some(copy.to_str().unwrap().into()))
+            .unwrap();
+        assert!(
+            engine
+                .set_document_package_location(Some("relative.bcarto".into()))
+                .is_err()
+        );
+        let pin = directory.path().join("pin.svg");
+        let bytes = b"<svg xmlns='http://www.w3.org/2000/svg'/>";
+        std::fs::write(&pin, bytes).unwrap();
+        assert_eq!(
+            engine.import_asset(pin.to_str().unwrap().into()).unwrap(),
+            "pin.svg"
+        );
+        assert_eq!(std::fs::read(copy.join("assets/pin.svg")).unwrap(), bytes);
+        assert_eq!(
+            files(&old),
+            old_files,
+            "Save As must leave the old package untouched"
+        );
+        engine
+            .with(|session| {
+                assert_eq!(session.package_dir(), Some(copy.as_path()));
+                assert_eq!(session.database().unwrap().id(), database_id);
+                assert_eq!(session.database().unwrap().row_count("points")?, 1);
+                assert!(!session.can_undo() && !session.can_redo());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(engine.project_json().unwrap(), project);
+        engine.set_document_package_location(None).unwrap();
+        assert_eq!(
+            engine.import_asset(pin.to_str().unwrap().into()).unwrap(),
+            "pin-2.svg"
+        );
+        assert!(!copy.join("assets/pin-2.svg").exists());
+        assert_eq!(files(&old), old_files);
+        assert_eq!(
+            engine.with(|s| Ok(s.database().unwrap().id())).unwrap(),
+            database_id
+        );
     }
 
     /// The style library through the engine: presets applied as one undo

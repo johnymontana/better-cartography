@@ -4,6 +4,54 @@ import Testing
 
 @MainActor
 struct MetadataRequestTests {
+    @Test func nativeCancellationInterruptsWorkerAndNeverApplies() async {
+        let request = MetadataRequest()
+        let gate = MetadataGate(value: "canceled")
+        let operation = request.start(cancelPreparation: { gate.release() }, prepare: {
+            try gate.read()
+        }, apply: { _ in Issue.record("Canceled native work cannot commit") }, failure: { _ in
+            Issue.record("Canceled native work cannot show an error")
+        })
+        await gate.waitUntilStarted()
+        request.cancel()
+        request.cancel()
+        await operation.value
+        #expect(!request.isLoading)
+    }
+
+    @Test func documentCloseCancelsNativeWorkAndReleasesCallbacks() async {
+        let requests = DocumentRequests()
+        let request = MetadataRequest()
+        #expect(requests.register(request))
+        let gate = MetadataGate(value: "closed")
+        weak var capturedOwner: MetadataOwner?
+        let operation: Task<Void, Never>
+        do {
+            let owner = MetadataOwner()
+            capturedOwner = owner
+            operation = request.start(cancelPreparation: { gate.release() }, prepare: {
+                try gate.read()
+            }, apply: { _ in owner.callbacks += 1 }, failure: { _ in owner.callbacks += 1 })
+        }
+        await gate.waitUntilStarted()
+        requests.close()
+        #expect(capturedOwner == nil)
+        #expect(!requests.register(MetadataRequest()))
+        await operation.value
+        #expect(!request.isLoading)
+    }
+
+    @Test func completedWorkDoesNotCancelThePreparedValueLater() async {
+        let request = MetadataRequest()
+        let count = NativeCancellationCount()
+        let operation = request.start(cancelPreparation: { count.increment() }, prepare: {
+            "ready"
+        }, apply: { _ in }, failure: { _ in Issue.record("Unexpected error") })
+        await operation.value
+        request.cancel()
+        #expect(count.value == 0)
+    }
+
     @Test func cancelReleasesSheetCallbacksBeforeNativeIOCompletes() async {
         let request = MetadataRequest()
         let gate = MetadataGate(value: "raster")
@@ -104,6 +152,13 @@ struct MetadataRequestTests {
 }
 
 private enum MetadataFailure: Error { case test }
+
+private final class NativeCancellationCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func increment() { lock.withLock { count += 1 } }
+}
 
 @MainActor
 private final class MetadataOwner {

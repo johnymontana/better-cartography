@@ -19,8 +19,8 @@ struct DocumentReadErrorTests {
         let previous = try document.engine.projectJson()
         let failure: NSError
         do {
-            // NSDocument's inherited URL reader constructs a FileWrapper and
-            // calls our override, as it does when opening a native package.
+            // Exercise the shared URL read/error boundary used by native Open;
+            // large package files are never materialized as FileWrappers.
             try document.read(from: package, ofType: "com.bettercartography.bcarto.project")
             Issue.record("A future project version must not open")
             return
@@ -32,7 +32,7 @@ struct DocumentReadErrorTests {
         #expect(failure.code == CocoaError.fileReadUnknown.rawValue)
         let reason = try #require(failure.localizedRecoverySuggestion)
         #expect(reason.contains("unsupported project schema version 999"))
-        #expect(reason.contains("supported versions are 1–2"))
+        #expect(reason.contains("supported versions are 1–3"))
         #expect(failure.localizedFailureReason == nil)
         #expect(failure.userInfo[NSUnderlyingErrorKey] is EngineError)
 
@@ -72,14 +72,7 @@ private final class ProjectReadDocument: NSDocument {
         engine.newProject(name: "Existing map")
     }
 
-    override func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {
-        do {
-            guard let bytes = fileWrapper.fileWrappers?["project.json"]?.regularFileContents,
-                  let json = String(data: bytes, encoding: .utf8)
-            else { throw CocoaError(.fileReadCorruptFile) }
-            try engine.loadProjectJson(json: json)
-        } catch {
-            throw DocumentReadError.adapt(error)
-        }
+    nonisolated override func read(from url: URL, ofType typeName: String) throws {
+        try DocumentPackageIO.read(engine: engine, from: url)
     }
 }

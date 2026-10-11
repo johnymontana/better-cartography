@@ -1,9 +1,9 @@
-//! Read-only physical elevation access shared by native and command-line clients.
+//! Shared terrain authoring, prepared elevation imports, and transient gestures.
 //!
 //! Inspect and prepare outside the session lock. Prepared sources own immutable
 //! metadata and staging leases; open the native provider on its execution worker.
-//! None of these operations inserts a layer or changes document history. The
-//! command integration commits a prepared snapshot separately.
+//! Preparation does not insert a layer or change document history. Session
+//! commands commit prepared snapshots and validated edits in one undoable step.
 
 pub use carto_data::terrain::{
     HeightStatistics, NativeElevationProvider, PreparedElevationSources, StatsMode,
@@ -14,3 +14,869 @@ pub use carto_terrain::{
     BudgetedTerrainTile, ElevationProvider, TerrainMemoryReservation, TerrainReadControl,
     TerrainReadError,
 };
+
+pub use crate::TerrainSourceOwnership;
+use crate::{LayerSummary, Session, SessionError, TerrainAssetStore};
+pub use carto_core::Crs;
+use carto_core::command::{AddLayer, ApplyTerrainEdit, MoveLayer, SetTerrainPreset};
+pub use carto_core::terrain::*;
+use carto_core::{Layer, LayerId, LayerKind};
+pub use carto_data::terrain::fit_processing_grid;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::{
+    Arc, Mutex, Weak,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
+
+fn error(message: impl Into<String>) -> SessionError {
+    SessionError::Other(message.into())
+}
+fn diagnostics(errors: Vec<TerrainDiagnostic>) -> SessionError {
+    error(
+        errors
+            .into_iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("; "),
+    )
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum TerrainGridRequest {
+    Explicit { grid: ProcessingGrid },
+    SourceExtent { crs: Crs, resolution_m: f64 },
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TerrainImportSpec {
+    pub sources: Vec<TerrainSourceRequest>,
+    pub ownership: TerrainSourceOwnership,
+    pub processing: TerrainGridRequest,
+    pub preprocessing: TerrainPreprocessing,
+    pub map_scale_denominator: f64,
+    /// None selects the versioned initial Classic + ShadeToColor descriptor.
+    pub pipeline: Option<TerrainPipeline>,
+    pub parent: Option<LayerId>,
+    pub index: Option<usize>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TerrainSettings {
+    pub map_scale_denominator: f64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TerrainSummary {
+    pub layer_id: String,
+    pub document: TerrainDocument,
+    pub diagnostics: Vec<TerrainDiagnostic>,
+    pub generation: u64,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerrainEditToken {
+    instance: u64,
+    id: u64,
+}
+struct Preview {
+    layer: LayerId,
+    expected: TerrainDocument,
+    replacement: TerrainDocument,
+}
+struct Lifecycle {
+    alive: AtomicBool,
+    writable: AtomicBool,
+    jobs: Mutex<Vec<Weak<TerrainReadControl>>>,
+}
+impl Default for Lifecycle {
+    fn default() -> Self {
+        Self {
+            alive: AtomicBool::new(true),
+            writable: AtomicBool::new(true),
+            jobs: Mutex::new(Vec::new()),
+        }
+    }
+}
+impl Lifecycle {
+    fn check(&self) -> Result<(), SessionError> {
+        if !self.alive.load(Ordering::Acquire) {
+            return Err(SessionError::Cancelled);
+        }
+        if !self.writable.load(Ordering::Acquire) {
+            return Err(SessionError::Locked("document is read-only".into()));
+        }
+        Ok(())
+    }
+    fn cancel_jobs(&self) {
+        for job in self
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .filter_map(|w| w.upgrade())
+        {
+            job.cancel();
+        }
+    }
+}
+impl Drop for Lifecycle {
+    fn drop(&mut self) {
+        self.cancel_jobs();
+    }
+}
+static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
+pub(crate) struct TerrainAuthoringState {
+    instance: u64,
+    lifecycle: Arc<Lifecycle>,
+    generation: u64,
+    next_token: u64,
+    previews: BTreeMap<u64, Preview>,
+}
+impl Default for TerrainAuthoringState {
+    fn default() -> Self {
+        Self {
+            instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
+            lifecycle: Arc::default(),
+            generation: 0,
+            next_token: 0,
+            previews: BTreeMap::new(),
+        }
+    }
+}
+impl Drop for TerrainAuthoringState {
+    fn drop(&mut self) {
+        self.lifecycle.alive.store(false, Ordering::Release);
+        self.lifecycle.cancel_jobs();
+    }
+}
+
+/// Captured under the session mutex, consumed on a worker. Owns no Session or native dataset.
+pub struct TerrainImportSnapshot {
+    instance: u64,
+    lifecycle: Arc<Lifecycle>,
+    control: Arc<TerrainReadControl>,
+    destination: Vec<LayerId>,
+    store: TerrainAssetStore,
+    source_store: TerrainAssetStore,
+    resolver: TerrainResolver,
+    spec: TerrainImportSpec,
+}
+pub struct PreparedTerrainImport {
+    instance: u64,
+    lifecycle: Arc<Lifecycle>,
+    control: Arc<TerrainReadControl>,
+    destination: Vec<LayerId>,
+    parent: Option<LayerId>,
+    index: Option<usize>,
+    document: TerrainDocument,
+    /// Keeps temporary immutable acquired data alive until commit or discard.
+    _sources: PreparedElevationSources,
+    _store: TerrainAssetStore,
+    _source_store: Option<TerrainAssetStore>,
+    warnings: Vec<String>,
+}
+impl PreparedTerrainImport {
+    pub fn document(&self) -> &TerrainDocument {
+        &self.document
+    }
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+}
+impl TerrainImportSnapshot {
+    /// An ephemeral authenticated/test resolver; never serialized into the project.
+    pub fn with_url_resolver(mut self, resolver: Arc<TerrainUrlResolver>) -> Self {
+        self.resolver.url_resolver = Some(resolver);
+        self
+    }
+    pub fn prepare(mut self) -> Result<PreparedTerrainImport, SessionError> {
+        self.lifecycle.check()?;
+        self.control.check_cancelled()?;
+        let managed = self
+            .spec
+            .sources
+            .iter()
+            .filter_map(|r| match &r.location {
+                TerrainLocation::Managed { file } => Some(file.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let source_store = if managed.is_empty() {
+            None
+        } else {
+            let store = self.source_store.materialize(&managed, &self.control)?;
+            self.resolver.package_dir = Some(store.root()?.path().to_path_buf());
+            Some(store)
+        };
+        let grid = match &self.spec.processing {
+            TerrainGridRequest::Explicit { grid } => grid.clone(),
+            TerrainGridRequest::SourceExtent { crs, resolution_m } => {
+                let infos = self
+                    .spec
+                    .sources
+                    .iter()
+                    .map(|source| {
+                        inspect_elevation_source(
+                            source,
+                            &self.resolver,
+                            StatsMode::None,
+                            &self.control,
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                fit_processing_grid(&infos, crs, *resolution_m, &self.control)?
+            }
+        };
+        let prepared = prepare_elevation_sources(
+            &TerrainPrepareRequest {
+                sources: self.spec.sources,
+                grid: grid.clone(),
+                preprocessing: self.spec.preprocessing.clone(),
+            },
+            &self.resolver,
+            &self.control,
+        )?;
+        if let TerrainGridRequest::SourceExtent { crs, resolution_m } = &self.spec.processing
+            && fit_processing_grid(prepared.sources(), crs, *resolution_m, &self.control)? != grid
+        {
+            return Err(error(
+                "source extent changed during preparation; inspect and prepare again",
+            ));
+        }
+        let (sources, managed_files) = self.store.persist_prepared(
+            &prepared,
+            &self.resolver,
+            self.spec.ownership,
+            &self.control,
+        )?;
+        let document = TerrainDocument {
+            version: TERRAIN_VERSION,
+            sources,
+            processing: Some(TerrainProcessing {
+                grid,
+                selection: ProcessingSelection::Explicit,
+            }),
+            preprocessing: Some(self.spec.preprocessing),
+            map_scale_denominator: Some(self.spec.map_scale_denominator),
+            pipeline: self.spec.pipeline.unwrap_or_else(initial_pipeline),
+            managed_files,
+            legacy_notes: vec![],
+            legacy: None,
+        };
+        document.validate_storage().map_err(diagnostics)?;
+        self.lifecycle.check()?;
+        self.control.check_cancelled()?;
+        let warnings = prepared
+            .sources()
+            .iter()
+            .flat_map(|s| s.warnings.iter().cloned())
+            .collect();
+        Ok(PreparedTerrainImport {
+            instance: self.instance,
+            lifecycle: self.lifecycle,
+            control: self.control,
+            destination: self.destination,
+            parent: self.spec.parent,
+            index: self.spec.index,
+            document,
+            _sources: prepared,
+            _store: self.store,
+            _source_store: source_store,
+            warnings,
+        })
+    }
+}
+
+pub fn initial_pipeline() -> TerrainPipeline {
+    let shade = TerrainNodeId::new();
+    let color = TerrainNodeId::new();
+    TerrainPipeline {
+        version: PIPELINE_VERSION,
+        nodes: vec![
+            TerrainNode {
+                id: shade,
+                enabled: true,
+                bypass: None,
+                operation: TerrainOperation::Classic {
+                    elevation: TerrainInput::OriginalElevation,
+                    algorithm: ClassicAlgorithm::LegacyHornLambertV0,
+                    azimuth_deg: 315.,
+                    altitude_deg: 45.,
+                    z_factor: 1.,
+                },
+            },
+            TerrainNode {
+                id: color,
+                enabled: true,
+                bypass: None,
+                operation: TerrainOperation::ShadeToColorV1 {
+                    shade: TerrainInput::Node { id: shade },
+                },
+            },
+        ],
+        output: TerrainInput::Node { id: color },
+    }
+}
+
+impl Session {
+    pub fn terrain_document(&self, id: &str) -> Result<TerrainDocument, SessionError> {
+        let id = self.existing_layer(id)?;
+        match &self
+            .project
+            .layer(id)
+            .ok_or_else(|| error("terrain layer disappeared"))?
+            .kind
+        {
+            LayerKind::Terrain { document } => Ok(document.clone()),
+            _ => Err(error("layer is not terrain")),
+        }
+    }
+    pub fn validate_terrain_document(document: &TerrainDocument) -> Vec<TerrainDiagnostic> {
+        document.validate_storage().err().unwrap_or_default()
+    }
+    pub fn terrain_summary(&self, id: &str) -> Result<TerrainSummary, SessionError> {
+        let document = self.terrain_document(id)?;
+        let mut diagnostics = Self::validate_terrain_document(&document);
+        for file in &document.managed_files {
+            if let Err(e) = self.terrain_assets.require(std::slice::from_ref(file)) {
+                diagnostics.push(TerrainDiagnostic {
+                    code: TerrainErrorCode::MissingSourceMetadata,
+                    path: file.path.clone(),
+                    message: e.to_string(),
+                });
+            }
+        }
+        Ok(TerrainSummary {
+            layer_id: id.into(),
+            document,
+            diagnostics,
+            generation: self.terrain_generation(),
+        })
+    }
+    pub fn terrain_settings(&self, id: &str) -> Result<TerrainSettings, SessionError> {
+        Ok(TerrainSettings {
+            map_scale_denominator: self
+                .terrain_document(id)?
+                .map_scale_denominator
+                .ok_or_else(|| error("legacy terrain map scale is unresolved"))?,
+        })
+    }
+    pub(crate) fn terrain_instance(&self) -> u64 {
+        self.terrain_authoring.instance
+    }
+    pub fn terrain_generation(&self) -> u64 {
+        self.terrain_authoring.generation
+    }
+    pub(crate) fn invalidate_terrain_edits(&mut self) {
+        self.terrain_authoring.previews.clear();
+        self.terrain_authoring.generation = self.terrain_authoring.generation.wrapping_add(1);
+    }
+    pub fn set_terrain_edit_permission(&mut self, writable: bool) {
+        self.terrain_authoring
+            .lifecycle
+            .writable
+            .store(writable, Ordering::Release);
+        if !writable {
+            self.terrain_authoring.lifecycle.cancel_jobs();
+            self.invalidate_terrain_edits();
+        }
+    }
+    pub fn close_terrain_authoring(&mut self) {
+        self.terrain_authoring
+            .lifecycle
+            .alive
+            .store(false, Ordering::Release);
+        self.terrain_authoring.lifecycle.cancel_jobs();
+        self.invalidate_terrain_edits();
+    }
+    pub(crate) fn terrain_writable(&self) -> Result<(), SessionError> {
+        self.terrain_authoring.lifecycle.check()
+    }
+    fn terrain_destination(&self, parent: Option<LayerId>) -> Result<Vec<LayerId>, SessionError> {
+        if let Some(parent) = parent {
+            let layer = self
+                .project
+                .layer(parent)
+                .ok_or_else(|| error("terrain destination group no longer exists"))?;
+            if !layer.is_group() {
+                return Err(error("terrain destination is not a group"));
+            }
+            self.check_unlocked(parent)?;
+            return Ok(self
+                .project
+                .lineage(parent)
+                .into_iter()
+                .map(|l| l.id)
+                .collect());
+        }
+        Ok(vec![])
+    }
+    pub fn snapshot_terrain_import(
+        &self,
+        spec: TerrainImportSpec,
+        control: TerrainReadControl,
+    ) -> Result<TerrainImportSnapshot, SessionError> {
+        self.terrain_writable()?;
+        control.check_cancelled()?;
+        if !spec.map_scale_denominator.is_finite() || spec.map_scale_denominator <= 0. {
+            return Err(error("map scale must be positive and finite"));
+        }
+        if let Some(pipeline) = &spec.pipeline {
+            pipeline.validate().map_err(diagnostics)?;
+        }
+        let destination = self.terrain_destination(spec.parent)?;
+        let control = Arc::new(control);
+        let mut jobs = self
+            .terrain_authoring
+            .lifecycle
+            .jobs
+            .lock()
+            .map_err(|_| error("terrain job registry unavailable"))?;
+        jobs.retain(|job| job.strong_count() > 0);
+        jobs.push(Arc::downgrade(&control));
+        Ok(TerrainImportSnapshot {
+            instance: self.terrain_authoring.instance,
+            lifecycle: self.terrain_authoring.lifecycle.clone(),
+            control,
+            destination,
+            store: TerrainAssetStore::default(),
+            source_store: self.terrain_assets.clone(),
+            resolver: TerrainResolver {
+                package_dir: self.package_dir.clone(),
+                url_resolver: None,
+            },
+            spec,
+        })
+    }
+    pub fn commit_terrain_import(
+        &mut self,
+        prepared: PreparedTerrainImport,
+        name: &str,
+    ) -> Result<LayerSummary, SessionError> {
+        self.terrain_writable()?;
+        prepared.lifecycle.check()?;
+        prepared.control.check_cancelled()?;
+        if self.terrain_authoring.instance != prepared.instance
+            || !Arc::ptr_eq(&self.terrain_authoring.lifecycle, &prepared.lifecycle)
+        {
+            return Err(error("prepared terrain belongs to a different document"));
+        }
+        if self.terrain_destination(prepared.parent)? != prepared.destination {
+            return Err(error("terrain destination changed during preparation"));
+        }
+        if name.trim().is_empty() || name.chars().any(char::is_control) {
+            return Err(error("terrain layer needs a nonempty printable name"));
+        }
+        prepared.document.validate_storage().map_err(diagnostics)?;
+        prepared._store.require(&prepared.document.managed_files)?;
+        self.terrain_assets
+            .adopt(&prepared._store, &prepared.document.managed_files)?;
+        let layer = Layer::new(
+            name,
+            LayerKind::Terrain {
+                document: prepared.document,
+            },
+        );
+        let id = layer.id;
+        self.history
+            .transaction(&mut self.project, "Add terrain", |h, p| {
+                h.execute(
+                    p,
+                    Box::new(AddLayer {
+                        layer,
+                        index: prepared.index,
+                    }),
+                )?;
+                if prepared.parent.is_some() {
+                    h.execute(
+                        p,
+                        Box::new(MoveLayer::new(
+                            id,
+                            prepared.parent,
+                            prepared.index.unwrap_or(usize::MAX),
+                        )),
+                    )?;
+                }
+                Ok::<_, SessionError>(())
+            })?;
+        self.invalidate_terrain_edits();
+        self.list_layers()
+            .into_iter()
+            .find(|l| l.id == id.to_string())
+            .ok_or_else(|| error("new terrain layer unavailable"))
+    }
+    pub fn apply_terrain_edit(&mut self, edit: TerrainEdit) -> Result<bool, SessionError> {
+        self.terrain_writable()?;
+        self.check_unlocked(edit.layer)?;
+        if self.terrain_document(&edit.layer.to_string())? != edit.expected {
+            return Err(error("terrain changed since the edit began"));
+        }
+        edit.replacement.validate_storage().map_err(diagnostics)?;
+        self.terrain_assets
+            .require(&edit.replacement.managed_files)?;
+        if edit.expected == edit.replacement {
+            return Ok(false);
+        }
+        self.history
+            .execute(&mut self.project, Box::new(ApplyTerrainEdit(edit)))?;
+        self.invalidate_terrain_edits();
+        Ok(true)
+    }
+    fn edit_terrain(
+        &mut self,
+        id: &str,
+        edit: impl FnOnce(&mut TerrainDocument) -> Result<(), SessionError>,
+    ) -> Result<bool, SessionError> {
+        let expected = self.terrain_document(id)?;
+        let mut replacement = expected.clone();
+        edit(&mut replacement)?;
+        self.apply_terrain_edit(TerrainEdit {
+            layer: self.existing_layer(id)?,
+            expected,
+            replacement,
+        })
+    }
+    pub fn set_terrain_pipeline(
+        &mut self,
+        id: &str,
+        pipeline: TerrainPipeline,
+    ) -> Result<bool, SessionError> {
+        self.edit_terrain(id, |d| {
+            d.pipeline = pipeline;
+            Ok(())
+        })
+    }
+    pub fn set_terrain_node(&mut self, id: &str, node: TerrainNode) -> Result<bool, SessionError> {
+        self.edit_terrain(id, |d| {
+            let target = d
+                .pipeline
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == node.id)
+                .ok_or_else(|| error("terrain node not found"))?;
+            *target = node;
+            Ok(())
+        })
+    }
+    pub fn reorder_terrain_nodes(
+        &mut self,
+        id: &str,
+        order: &[TerrainNodeId],
+    ) -> Result<bool, SessionError> {
+        self.edit_terrain(id, |d| {
+            let mut nodes: BTreeMap<_, _> = d
+                .pipeline
+                .nodes
+                .iter()
+                .cloned()
+                .map(|n| (n.id, n))
+                .collect();
+            if order.len() != nodes.len() {
+                return Err(error("node order must list every node exactly once"));
+            }
+            let reordered = order
+                .iter()
+                .map(|id| {
+                    nodes
+                        .remove(id)
+                        .ok_or_else(|| error("node order has a duplicate or unknown node"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            d.pipeline.nodes = reordered;
+            Ok(())
+        })
+    }
+    pub fn set_terrain_node_enabled(
+        &mut self,
+        id: &str,
+        node: TerrainNodeId,
+        enabled: bool,
+        bypass: Option<TerrainInput>,
+    ) -> Result<bool, SessionError> {
+        self.edit_terrain(id, |d| {
+            let target = d
+                .pipeline
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == node)
+                .ok_or_else(|| error("terrain node not found"))?;
+            target.enabled = enabled;
+            target.bypass = bypass;
+            Ok(())
+        })
+    }
+    pub fn set_terrain_settings(
+        &mut self,
+        id: &str,
+        settings: TerrainSettings,
+    ) -> Result<bool, SessionError> {
+        self.edit_terrain(id, |d| {
+            d.map_scale_denominator = Some(settings.map_scale_denominator);
+            Ok(())
+        })
+    }
+    pub fn remove_terrain_layer(&mut self, id: &str) -> Result<(), SessionError> {
+        self.terrain_writable()?;
+        self.terrain_document(id)?;
+        self.remove_layer(id)
+    }
+
+    pub fn begin_terrain_edit(&mut self, id: &str) -> Result<TerrainEditToken, SessionError> {
+        self.terrain_writable()?;
+        let layer = self.existing_layer(id)?;
+        self.check_unlocked(layer)?;
+        let expected = self.terrain_document(id)?;
+        self.terrain_authoring
+            .previews
+            .retain(|_, p| p.layer != layer);
+        self.terrain_authoring.next_token = self.terrain_authoring.next_token.wrapping_add(1);
+        let token = TerrainEditToken {
+            instance: self.terrain_authoring.instance,
+            id: self.terrain_authoring.next_token,
+        };
+        self.terrain_authoring.previews.insert(
+            token.id,
+            Preview {
+                layer,
+                replacement: expected.clone(),
+                expected,
+            },
+        );
+        Ok(token)
+    }
+    fn check_token(&self, token: TerrainEditToken) -> Result<&Preview, SessionError> {
+        self.terrain_writable()?;
+        if token.instance != self.terrain_authoring.instance {
+            return Err(error("terrain gesture belongs to a different document"));
+        }
+        let p = self
+            .terrain_authoring
+            .previews
+            .get(&token.id)
+            .ok_or_else(|| error("terrain gesture has ended"))?;
+        self.check_unlocked(p.layer)?;
+        if self.terrain_document(&p.layer.to_string())? != p.expected {
+            return Err(error("terrain changed during the gesture"));
+        }
+        Ok(p)
+    }
+    pub fn preview_terrain_settings(
+        &mut self,
+        token: TerrainEditToken,
+        settings: TerrainSettings,
+    ) -> Result<(), SessionError> {
+        let p = self.check_token(token)?;
+        let mut candidate = p.replacement.clone();
+        candidate.map_scale_denominator = Some(settings.map_scale_denominator);
+        candidate.validate_storage().map_err(diagnostics)?;
+        self.terrain_authoring
+            .previews
+            .get_mut(&token.id)
+            .ok_or_else(|| error("terrain gesture has ended"))?
+            .replacement = candidate;
+        self.terrain_authoring.generation = self.terrain_authoring.generation.wrapping_add(1);
+        Ok(())
+    }
+    pub fn terrain_preview(
+        &self,
+        token: TerrainEditToken,
+    ) -> Result<TerrainDocument, SessionError> {
+        Ok(self.check_token(token)?.replacement.clone())
+    }
+    pub fn commit_terrain_edit(&mut self, token: TerrainEditToken) -> Result<bool, SessionError> {
+        if let Err(e) = self.check_token(token) {
+            if token.instance == self.terrain_authoring.instance {
+                self.terrain_authoring.previews.remove(&token.id);
+            }
+            return Err(e);
+        }
+        let p = self
+            .terrain_authoring
+            .previews
+            .remove(&token.id)
+            .ok_or_else(|| error("terrain gesture has ended"))?;
+        self.apply_terrain_edit(TerrainEdit {
+            layer: p.layer,
+            expected: p.expected,
+            replacement: p.replacement,
+        })
+    }
+    pub fn cancel_terrain_edit(&mut self, token: TerrainEditToken) {
+        if token.instance == self.terrain_authoring.instance
+            && self.terrain_authoring.previews.remove(&token.id).is_some()
+        {
+            self.terrain_authoring.generation = self.terrain_authoring.generation.wrapping_add(1);
+        }
+    }
+    pub fn list_terrain_presets(&self) -> Vec<TerrainPreset> {
+        self.project.terrain_presets.values().cloned().collect()
+    }
+    pub fn put_terrain_preset(&mut self, preset: TerrainPreset) -> Result<bool, SessionError> {
+        self.terrain_writable()?;
+        preset.validate().map_err(diagnostics)?;
+        let expected = self.project.terrain_presets.get(&preset.id).cloned();
+        if expected.as_ref() == Some(&preset) {
+            return Ok(false);
+        }
+        let revision = expected
+            .as_ref()
+            .map_or(Some(1), |p| p.revision.checked_add(1))
+            .ok_or_else(|| error("terrain preset revision exhausted"))?;
+        if preset.revision != revision {
+            return Err(error(
+                "terrain preset revision is stale; reload the current preset",
+            ));
+        }
+        self.history.execute(
+            &mut self.project,
+            Box::new(SetTerrainPreset {
+                name: preset.id.clone(),
+                expected,
+                replacement: Some(preset),
+            }),
+        )?;
+        Ok(true)
+    }
+    pub fn save_terrain_preset(&mut self, id: &str, name: &str) -> Result<bool, SessionError> {
+        let document = self.terrain_document(id)?;
+        let revision = self
+            .project
+            .terrain_presets
+            .get(name)
+            .map_or(Some(1), |p| p.revision.checked_add(1))
+            .ok_or_else(|| error("terrain preset revision exhausted"))?;
+        if self.project.terrain_presets.get(name).is_some_and(|p| {
+            p.pipeline == document.pipeline
+                && Some(p.map_scale_denominator) == document.map_scale_denominator
+        }) {
+            self.terrain_writable()?;
+            return Ok(false);
+        }
+        self.put_terrain_preset(TerrainPreset {
+            version: PRESET_VERSION,
+            id: name.into(),
+            revision,
+            pipeline: document.pipeline,
+            map_scale_denominator: document
+                .map_scale_denominator
+                .ok_or_else(|| error("terrain map scale is unresolved"))?,
+        })
+    }
+    pub fn remove_terrain_preset(&mut self, name: &str) -> Result<bool, SessionError> {
+        self.terrain_writable()?;
+        let expected = self.project.terrain_presets.get(name).cloned();
+        if expected.is_none() {
+            return Ok(false);
+        }
+        self.history.execute(
+            &mut self.project,
+            Box::new(SetTerrainPreset {
+                name: name.into(),
+                expected,
+                replacement: None,
+            }),
+        )?;
+        Ok(true)
+    }
+    pub fn apply_named_terrain_preset(
+        &mut self,
+        id: &str,
+        name: &str,
+    ) -> Result<bool, SessionError> {
+        let preset = self
+            .project
+            .terrain_presets
+            .get(name)
+            .cloned()
+            .ok_or_else(|| error("terrain preset not found"))?;
+        self.apply_terrain_preset(id, &preset)
+    }
+    pub fn apply_terrain_preset(
+        &mut self,
+        id: &str,
+        preset: &TerrainPreset,
+    ) -> Result<bool, SessionError> {
+        preset.validate().map_err(diagnostics)?;
+        self.edit_terrain(id, |document| {
+            let mut pipeline = preset.pipeline.clone();
+            let ids: BTreeMap<_, _> = pipeline
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(i, n)| {
+                    (
+                        n.id,
+                        document
+                            .pipeline
+                            .nodes
+                            .get(i)
+                            .map_or_else(TerrainNodeId::new, |n| n.id),
+                    )
+                })
+                .collect();
+            for node in &mut pipeline.nodes {
+                node.id = ids[&node.id];
+                if let Some(input) = &mut node.bypass {
+                    remap_input(input, &ids);
+                }
+                remap_operation(&mut node.operation, &ids);
+            }
+            remap_input(&mut pipeline.output, &ids);
+            document.pipeline = pipeline;
+            document.map_scale_denominator = Some(preset.map_scale_denominator);
+            Ok(())
+        })
+    }
+}
+fn remap_input(input: &mut TerrainInput, ids: &BTreeMap<TerrainNodeId, TerrainNodeId>) {
+    if let TerrainInput::Node { id } = input {
+        *id = ids[id];
+    }
+}
+fn remap_operation(operation: &mut TerrainOperation, ids: &BTreeMap<TerrainNodeId, TerrainNodeId>) {
+    use TerrainOperation::*;
+    match operation {
+        GaussianV1 { elevation, .. }
+        | Classic { elevation, .. }
+        | Multidirectional { elevation, .. }
+        | ElevationMaskV1 { elevation, .. }
+        | TintV1 { elevation, .. } => remap_input(elevation, ids),
+        CombineShadeV1 { inputs } => {
+            for input in inputs {
+                remap_input(&mut input.input, ids);
+            }
+        }
+        AerialPerspectiveV1 {
+            shade, elevation, ..
+        } => {
+            remap_input(shade, ids);
+            remap_input(elevation, ids);
+        }
+        CurveV1 { shade, .. } | ShadeToColorV1 { shade } => remap_input(shade, ids),
+        BlendV1 {
+            bottom, top, mask, ..
+        } => {
+            remap_input(bottom, ids);
+            remap_input(top, ids);
+            if let Some(mask) = mask {
+                remap_input(mask, ids);
+            }
+        }
+        LegacyUnresolved { input, .. } => remap_input(input, ids),
+        LegacyUnresolvedPipeline { .. } => {}
+    }
+}
+
+/// Explicit default used by every adapter, versioned in durable preprocessing.
+pub fn initial_preprocessing() -> TerrainPreprocessing {
+    TerrainPreprocessing {
+        resampling: TerrainResampling::FootprintCubicV1(FootprintCubicV1 {
+            max_axis_samples: 256,
+            max_contributors: 65_536,
+            max_stencil_residual_px: 0.01,
+        }),
+        void_fill: None,
+    }
+}
+pub const INITIAL_MAP_SCALE_DENOMINATOR: f64 = 25_000.;
+
+#[cfg(test)]
+mod tests;

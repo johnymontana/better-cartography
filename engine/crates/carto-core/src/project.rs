@@ -9,11 +9,11 @@ use uuid::Uuid;
 use crate::display_list::BlendMode;
 use crate::geo::{Bbox, Crs};
 use crate::style::{RasterStyle, VectorStyle};
-use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument};
+use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument, TerrainPreset};
 
 /// Bumped whenever `project.json` changes shape; `package::load` refuses
 /// newer versions and migrates older ones.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
@@ -46,13 +46,15 @@ impl FromStr for LayerId {
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 pub struct Project {
-    #[schemars(range(min = 2, max = 2))]
+    #[schemars(range(min = 3, max = 3))]
     pub schema_version: u32,
     pub name: String,
     /// Map CRS. Every layer is reprojected into it on the fly.
     pub crs: Crs,
     pub view: View,
     pub layers: Vec<Layer>,
+    /// Project-owned, undoable user terrain presets.
+    pub terrain_presets: BTreeMap<String, TerrainPreset>,
 }
 
 // A single version gate covers package loading, native document JSON, session
@@ -65,6 +67,8 @@ struct ProjectWire {
     crs: Crs,
     view: View,
     layers: Vec<Layer>,
+    #[serde(default)]
+    terrain_presets: BTreeMap<String, TerrainPreset>,
 }
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -125,6 +129,11 @@ impl<'de> Deserialize<'de> for Project {
             }
             Ok(())
         }
+        if version < 3 && value.get("terrain_presets").is_some() {
+            return Err(serde::de::Error::custom(
+                "project schema before 3 cannot contain terrain_presets",
+            ));
+        }
         if version == 1 {
             migrate_layers(
                 value
@@ -135,6 +144,7 @@ impl<'de> Deserialize<'de> for Project {
             .map_err(serde::de::Error::custom)?;
             value["schema_version"] = SCHEMA_VERSION.into();
         }
+        value["schema_version"] = SCHEMA_VERSION.into();
         let wire: ProjectWire = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
         let project = Project {
             schema_version: wire.schema_version,
@@ -142,6 +152,7 @@ impl<'de> Deserialize<'de> for Project {
             crs: wire.crs,
             view: wire.view,
             layers: wire.layers,
+            terrain_presets: wire.terrain_presets,
         };
         project
             .validate_terrain_storage()
@@ -160,6 +171,7 @@ impl Serialize for Project {
             crs: &'a Crs,
             view: &'a View,
             layers: &'a [Layer],
+            terrain_presets: &'a BTreeMap<String, TerrainPreset>,
         }
         Wire {
             schema_version: self.schema_version,
@@ -167,6 +179,7 @@ impl Serialize for Project {
             crs: &self.crs,
             view: &self.view,
             layers: &self.layers,
+            terrain_presets: &self.terrain_presets,
         }
         .serialize(serializer)
     }
@@ -184,6 +197,25 @@ impl Project {
         for layer in &self.layers {
             layer.validate_terrain_storage()?;
         }
+        for (name, preset) in &self.terrain_presets {
+            if name.trim().is_empty()
+                || name.len() > 256
+                || name.chars().any(char::is_control)
+                || name != &preset.id
+            {
+                return Err(
+                    "terrain preset names must match their IDs and contain 1–256 printable bytes"
+                        .into(),
+                );
+            }
+            preset.validate().map_err(|errors| {
+                errors
+                    .into_iter()
+                    .map(|e| e.to_string())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })?;
+        }
         Ok(())
     }
 
@@ -194,6 +226,7 @@ impl Project {
             crs: Crs::default(),
             view: View::default(),
             layers: Vec::new(),
+            terrain_presets: BTreeMap::new(),
         }
     }
 
@@ -826,7 +859,7 @@ mod tests {
         let back = Project::from_json(&json).unwrap();
         assert_eq!(back, p);
         assert_eq!(back.schema_version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 2);
+        assert_eq!(SCHEMA_VERSION, 3);
     }
 
     /// Label overrides round-trip with only the fields set; a project

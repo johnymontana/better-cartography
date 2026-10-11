@@ -41,7 +41,7 @@ fn all_project_deserialization_paths_migrate_nested_legacy_sources_identically()
         assert_eq!(direct, native);
         assert_eq!(package, native);
         assert_eq!(native.schema_version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 2);
+        assert_eq!(SCHEMA_VERSION, 3);
         let current = serde_json::to_value(&native).unwrap();
         let layer = &current["layers"][0]["children"][0];
         assert!((layer["opacity"].as_f64().unwrap() - 0.7).abs() < 1e-6);
@@ -150,6 +150,7 @@ fn migration_preserves_nonterrain_defaults_labels_and_source_kinds() {
     ));
     let mut old = serde_json::to_value(&p).unwrap();
     old["schema_version"] = json!(1);
+    old.as_object_mut().unwrap().remove("terrain_presets");
     old["layers"][1].as_object_mut().unwrap().remove("style");
     let back = Project::from_json(&old.to_string()).unwrap();
     assert_eq!(back, p);

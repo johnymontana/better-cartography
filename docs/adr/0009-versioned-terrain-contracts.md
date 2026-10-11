@@ -357,3 +357,31 @@ includes source, compiler version, flags and compiled bytes. Instrumentation
 separates source, CPU, GPU upload, GPU execution, readback and crop/sink timings;
 the streaming 100M-cell benchmark does not allocate a full DEM. Its procedural
 source timing must not be reported as native raster read/warp performance.
+## Terrain authoring and project presets (#311)
+
+Project schema 3 adds a project-owned named terrain-preset map. Reading schemas
+1 and 2 migrates to an empty map; those versions cannot carry schema-3 preset
+fields. Current readers reject future versions. Terrain document, graph and
+preset versions are unchanged. Presets remain portable typed pipeline/settings
+values, while their names and revisions are undoable document state rather than
+an untracked application preference or filesystem sidecar.
+
+One core `ApplyTerrainEdit` compares the complete expected terrain document and
+replaces it only after validation. Undo restores the exact source, graph IDs,
+settings and managed identities; redo performs no source I/O. Preset application
+remaps graph inputs to document-local IDs once and uses the same edit command.
+Preset library updates have their own compare-and-replace command.
+
+Preparation snapshots retain cancellation, document instance and destination
+identity. Native reads and file installation happen outside the session lock;
+short commit rechecks identity, permission, cancellation, destination and asset
+leases before adding one history entry. Abandoned preparations own private file
+pools. Committed file leases remain available to current state, history and save
+snapshots independently of temporary compute caches.
+
+Gesture previews are session-owned transient copies. They never change Project
+or History until a single validated commit. Cancel, document replacement/close
+and Undo/Redo invalidate them; generations distinguish later executor results.
+The native adapter commits and registers Undo in one MainActor turn and flushes
+its pending gesture before a save snapshot. This defines authoring semantics;
+it does not claim #30 computation, #35 rendering or #36 workflow acceptance.

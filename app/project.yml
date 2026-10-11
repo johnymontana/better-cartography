@@ -98,6 +98,8 @@ targets:
       - path: Sources/Table/NativeAttributeTable.swift
       - path: Sources/Document/PendingDocumentEdits.swift
       - path: Sources/Document/MetadataRequest.swift
+      - path: Sources/Document/DocumentRequests.swift
+      - path: Sources/Document/DocumentPackageIO.swift
       - path: Sources/Document/DocumentReadError.swift
     dependencies:
       - package: CartoEngine

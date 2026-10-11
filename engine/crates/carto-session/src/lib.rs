@@ -35,6 +35,15 @@ mod data_commands;
 mod pmtiles;
 pub mod terrain;
 pub mod terrain_execution;
+mod terrain_assets;
+pub use terrain_assets::{
+    ManagedAssetLease, TerrainAssetStore, TerrainSourceCheck, TerrainSourceOwnership,
+    TerrainSourceVerification,
+};
+mod package_io;
+pub use package_io::{
+    PackageContents, PackageWriteSnapshot, PreparedPackageRead, PreparedPackageWrite,
+};
 mod tile_layers;
 mod vector_tiles;
 pub use carto_data::pmtiles::{PmtilesInfo, PmtilesVectorLayer, TileType};
@@ -178,6 +187,8 @@ pub use projection::{CrsSuggestion, search_crs};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
+    #[error(transparent)]
+    Terrain(#[from] carto_terrain::TerrainReadError),
     #[error(transparent)]
     Package(#[from] PackageError),
     #[error(transparent)]
@@ -1127,6 +1138,8 @@ fn check_not_feature_id(name: &str) -> Result<(), SessionError> {
 }
 
 pub struct Session {
+    terrain_assets: TerrainAssetStore,
+    terrain_authoring: terrain::TerrainAuthoringState,
     project: Project,
     history: History,
     db: Option<Database>,
@@ -1156,12 +1169,17 @@ pub struct Session {
     /// in its transaction, so tests can make an import fail part way.
     #[cfg(test)]
     import_failure: Option<Box<dyn carto_core::command::Command>>,
+    // Keep the private package directory alive until database/history handles drop.
+    package_working: Option<std::sync::Arc<tempfile::TempDir>>,
 }
 
 impl Session {
     pub fn new(name: impl Into<String>) -> Self {
         carto_data::runtime::begin_use();
         Session {
+            terrain_assets: TerrainAssetStore::default(),
+            terrain_authoring: terrain::TerrainAuthoringState::default(),
+            package_working: None,
             project: Project::new(name),
             history: History::new(),
             db: None,
@@ -1226,54 +1244,14 @@ impl Session {
     }
 
     pub fn open_package(dir: &Path) -> Result<Self, SessionError> {
-        carto_data::runtime::begin_use();
-        let project = package::load(dir)?;
-        let assets = Assets::read_dir(&dir.join(package::ASSETS_DIR))?;
-        let db_path = package::database_path(dir);
-        let db = if db_path.exists() {
-            let db = Database::open(&db_path)?;
-            // What data commands left behind: the history starts empty.
-            drop_undo_tables(&db)?;
-            Some(db)
-        } else {
-            None
-        };
-        Ok(Session {
-            project,
-            history: History::new(),
-            db,
-            data_revision: 0,
-            package_dir: Some(dir.to_path_buf()),
-            tile_cache_directory: None,
-            scene: SceneCache::new(),
-            assets,
-            last_warnings: RefCell::default(),
-            canvas_labels: CanvasLabels::default(),
-            data: DataLink::default(),
-            undo_tables: 0,
-            #[cfg(test)]
-            import_failure: None,
-        })
+        package_io::open_package(dir)
     }
 
     /// Save into a package directory, creating it if needed. The database is
     /// copied into the package on first save and on Save As; the assets are
     /// written into its `assets/` (files there that are no asset are kept).
     pub fn save_package(&mut self, dir: &Path) -> Result<Manifest, SessionError> {
-        let manifest = package::save(&self.project, dir)?;
-        self.assets.write_dir(&dir.join(package::ASSETS_DIR))?;
-        let db_path = package::database_path(dir);
-        let needs_copy = self.package_dir.as_deref() != Some(dir) || !db_path.exists();
-        if needs_copy && let Some(db) = &self.db {
-            if db_path.exists() {
-                std::fs::remove_file(&db_path).map_err(|e| SessionError::Other(e.to_string()))?;
-            }
-            db.copy_to_file(&db_path)?;
-            self.db = Some(Database::open(&db_path)?);
-            self.relink_data()?;
-        }
-        self.package_dir = Some(dir.to_path_buf());
-        Ok(manifest)
+        package_io::save_package(self, dir)
     }
 
     pub fn project(&self) -> &Project {
@@ -1368,6 +1346,25 @@ impl Session {
         self.tile_cache_directory = path;
     }
 
+    /// Adopt AppKit's published document URL after Open, Save or Save As.
+    /// This metadata-only update redirects package assets and derived caches,
+    /// never the private working database. Do not pass a temporary save URL.
+    /// `None` detaches an untitled document from its previous package.
+    pub fn set_native_package_location(
+        &mut self,
+        path: Option<PathBuf>,
+    ) -> Result<(), SessionError> {
+        if path.as_ref().is_some_and(|path| !path.is_absolute()) {
+            return Err(SessionError::Other(
+                "The published document package location must be an absolute path".into(),
+            ));
+        }
+        self.package_dir = path.clone();
+        self.tile_cache_directory = path;
+        self.scene.set_package_dir(self.package_dir.as_deref());
+        Ok(())
+    }
+
     fn raster_package_dir(&self) -> Option<&Path> {
         self.tile_cache_directory
             .as_deref()
@@ -1389,8 +1386,13 @@ impl Session {
     /// Replace the project model (used by the app's document loading). The
     /// undo history is cleared.
     pub fn load_project_json(&mut self, json: &str) -> Result<(), SessionError> {
-        self.project = Project::from_json(json)?;
+        let project = Project::from_json(json)?;
+        self.close_terrain_authoring();
+        self.terrain_authoring = terrain::TerrainAuthoringState::default();
+        self.terrain_assets = TerrainAssetStore::default();
+        self.project = project;
         self.history = History::new();
+        self.scene.invalidate();
         Ok(())
     }
 
@@ -1745,10 +1747,7 @@ impl Session {
         let table = sanitize_table_name(&stem);
 
         if self.db.is_none() {
-            self.db = Some(match &self.package_dir {
-                Some(dir) => Database::open(&package::database_path(dir))?,
-                None => Database::open_in_memory()?,
-            });
+            self.db = Some(Database::open_in_memory()?);
         }
         let target_crs = self.project.crs.to_auth_string();
         // A replacement can succeed before a later import step fails.
@@ -1854,10 +1853,7 @@ impl Session {
         });
         // Rendering goes through the project database, as for vectors.
         if self.db.is_none() {
-            self.db = Some(match &self.package_dir {
-                Some(dir) => Database::open(&package::database_path(dir))?,
-                None => Database::open_in_memory()?,
-            });
+            self.db = Some(Database::open_in_memory()?);
         }
         let extent = info.extent_in(&self.project.crs.to_auth_string());
         let style = RasterStyle::default_for(info.bands, info.alpha_band);
@@ -1894,10 +1890,12 @@ impl Session {
     /// step. Refused when the layer, a group it is in or a layer inside it
     /// is locked.
     pub fn remove_layer(&mut self, id: &str) -> Result<(), SessionError> {
+        self.terrain_writable()?;
         let id = self.existing_layer(id)?;
         self.check_unlocked_within(id)?;
         self.history
             .execute(&mut self.project, Box::new(RemoveLayer::new(id)))?;
+        self.invalidate_terrain_edits();
         Ok(())
     }
 
@@ -1908,6 +1906,7 @@ impl Session {
     /// locked (as [`remove_layer`](Self::remove_layer) refuses), and an
     /// empty list removes nothing and records no step.
     pub fn remove_layers(&mut self, ids: &[impl AsRef<str>]) -> Result<usize, SessionError> {
+        self.terrain_writable()?;
         let ids = ids
             .iter()
             .map(|id| self.existing_layer(id.as_ref()))
@@ -1947,6 +1946,7 @@ impl Session {
                 })?;
             }
         }
+        self.invalidate_terrain_edits();
         Ok(roots.len())
     }
 
@@ -2109,6 +2109,8 @@ impl Session {
     /// command's) drops the scene, so the canvas reads the tables again; one
     /// that changed the project only keeps it.
     pub fn undo(&mut self) -> Result<Option<String>, SessionError> {
+        self.terrain_writable()?;
+        self.invalidate_terrain_edits();
         let result = self.history.undo(&mut self.project);
         self.after_history();
         Ok(result?)
@@ -2116,6 +2118,8 @@ impl Session {
 
     /// Redo the last undone step; see [`undo`](Self::undo).
     pub fn redo(&mut self) -> Result<Option<String>, SessionError> {
+        self.terrain_writable()?;
+        self.invalidate_terrain_edits();
         let result = self.history.redo(&mut self.project);
         self.after_history();
         Ok(result?)
@@ -3750,6 +3754,41 @@ mod tests {
     /// first save, written by it, read back by `open_package`, and written
     /// at once into a session's package.
     #[test]
+    fn published_package_location_is_atomic_and_distinct_from_cache_only_location() {
+        let directory = tempfile::tempdir().unwrap();
+        let published = directory.path().join("published.bcarto");
+        let cache = directory.path().join("cache-only.bcarto");
+        let replacement = directory.path().join("replacement.bcarto");
+        let mut session = Session::new("Location");
+        let before = session.project_json().unwrap();
+        session
+            .set_native_package_location(Some(published.clone()))
+            .unwrap();
+        session.set_tile_cache_directory(Some(cache.clone()));
+        assert_eq!(session.package_dir(), Some(published.as_path()));
+        assert_eq!(session.raster_package_dir(), Some(cache.as_path()));
+        assert!(
+            session
+                .set_native_package_location(Some(PathBuf::from("relative.bcarto")))
+                .is_err()
+        );
+        assert_eq!(session.package_dir(), Some(published.as_path()));
+        assert_eq!(session.raster_package_dir(), Some(cache.as_path()));
+        session
+            .set_native_package_location(Some(replacement.clone()))
+            .unwrap();
+        assert_eq!(session.package_dir(), Some(replacement.as_path()));
+        assert_eq!(session.raster_package_dir(), Some(replacement.as_path()));
+        session.set_native_package_location(None).unwrap();
+        assert!(session.package_dir().is_none());
+        assert!(session.raster_package_dir().is_none());
+        assert_eq!(session.project_json().unwrap(), before);
+        assert!(!session.can_undo());
+        assert!(!session.can_redo());
+        assert!(!published.exists() && !cache.exists() && !replacement.exists());
+    }
+
+    #[test]
     fn assets_are_named_uniquely_and_saved_with_the_package() {
         let dir = tempfile::tempdir().unwrap();
         let pin = dir.path().join("pin.svg");
@@ -4737,6 +4776,11 @@ mod tests {
     #[test]
     fn simple_style_edits_are_undoable_and_saved() {
         let (mut s, id) = session();
+        let database = Database::open_in_memory().unwrap();
+        database
+            .execute_batch("CREATE TABLE countries (geom GEOMETRY('EPSG:4326'))")
+            .unwrap();
+        s.db = Some(database);
         let before = s.simple_style(&id).unwrap().unwrap();
         let red = SimpleStyle {
             fill: Some(RED),
@@ -6009,6 +6053,11 @@ mod tests {
     #[test]
     fn layer_tree_edits_are_listed_and_undoable() {
         let (mut s, ids) = nested_session();
+        let database = Database::open_in_memory().unwrap();
+        database
+            .execute_batch("CREATE TABLE t (geom GEOMETRY('EPSG:4326'))")
+            .unwrap();
+        s.db = Some(database);
         let original = "A G B<G H<G C<H D<H E";
         assert_eq!(listed(&s), original);
         let depths: Vec<u32> = s.list_layers().iter().map(|l| l.depth).collect();

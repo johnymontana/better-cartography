@@ -2,7 +2,7 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use carto_core::Bbox;
 use duckdb::Connection;
@@ -37,6 +37,9 @@ pub struct Database {
     /// [`query_styled`](Self::query_styled): never shared, so connections
     /// on different threads check their queries in parallel.
     parser: OnceCell<Connection>,
+    // Last field: every connection closes before its backing private directory.
+    // try_clone retains the lease for worker reads after the session closes.
+    file_owner: Option<Arc<tempfile::TempDir>>,
 }
 
 /// The DuckDB storage format of every database file the engine writes: the
@@ -158,7 +161,15 @@ impl Database {
     /// those are `TEMP`, so they belong to a connection.
     pub fn try_clone(&self) -> Result<Self, DataError> {
         let conn = self.conn.try_clone()?;
-        Self::init(conn, self.id)
+        let mut clone = Self::init(conn, self.id)?;
+        clone.file_owner = self.file_owner.clone();
+        Ok(clone)
+    }
+
+    /// Retain a private database directory for this connection and every worker
+    /// clone, preventing document close/save replacement from unlinking it.
+    pub fn retain_directory(&mut self, directory: Arc<tempfile::TempDir>) {
+        self.file_owner = Some(directory);
     }
 
     /// Identifies the database, not the connection: the same for every
@@ -189,6 +200,7 @@ impl Database {
             conn,
             id,
             parser: OnceCell::new(),
+            file_owner: None,
         })
     }
 
@@ -1037,10 +1049,21 @@ impl Database {
             self.run(|conn| conn.query_row("SELECT current_database()", [], |r| r.get(0)))?;
         let p = quote_literal(&path.to_string_lossy());
         let cur = quote_ident(&current);
-        self.execute_batch(&format!(
-            "ATTACH {p} AS __copy_target (STORAGE_VERSION '{STORAGE_VERSION}'); \
-             COPY FROM DATABASE {cur} TO __copy_target; DETACH __copy_target;"
-        ))
+        // ATTACH names are database-wide; independent save/export connections
+        // must not contend on one fixed alias.
+        static NEXT_COPY: AtomicU64 = AtomicU64::new(1);
+        let target = quote_ident(&format!(
+            "__carto_copy_{}",
+            NEXT_COPY.fetch_add(1, Ordering::Relaxed)
+        ));
+        let result = self.execute_batch(&format!(
+            "ATTACH {p} AS {target} (STORAGE_VERSION '{STORAGE_VERSION}'); \
+             COPY FROM DATABASE {cur} TO {target}; DETACH {target};"
+        ));
+        if result.is_err() {
+            let _ = self.execute_batch(&format!("DETACH IF EXISTS {target}"));
+        }
+        result
     }
 }
 

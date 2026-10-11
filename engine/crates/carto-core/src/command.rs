@@ -1838,3 +1838,6 @@ mod tests {
         assert_eq!(p, last);
     }
 }
+
+mod terrain;
+pub use terrain::{ApplyTerrainEdit, SetTerrainPreset};

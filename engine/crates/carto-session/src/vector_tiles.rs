@@ -1,7 +1,7 @@
 //! MVT layers use the same database/style path as imported vector data.
 use crate::{ColumnInfo, Database, LayerSchema, LayerSummary, Session, SessionError};
 use carto_core::{
-    Layer, LayerKind, RasterSource, TileUrl, VectorSource, command::AddLayer, library, package,
+    Layer, LayerKind, RasterSource, TileUrl, VectorSource, command::AddLayer, library,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,10 +55,7 @@ impl Session {
             ));
         }
         if self.db.is_none() {
-            self.db = Some(match &self.package_dir {
-                Some(dir) => Database::open(&package::database_path(dir))?,
-                None => Database::open_in_memory()?,
-            });
+            self.db = Some(Database::open_in_memory()?);
         }
         let table = spec.url.table_name();
         self.db
@@ -104,10 +101,7 @@ impl Session {
         raster: bool,
     ) -> Result<LayerSummary, SessionError> {
         if self.db.is_none() {
-            self.db = Some(match &self.package_dir {
-                Some(dir) => Database::open(&package::database_path(dir))?,
-                None => Database::open_in_memory()?,
-            });
+            self.db = Some(Database::open_in_memory()?);
         }
         let (id, label) = (layer.id, format!("Add “{}”", layer.name));
         let index = if raster {
