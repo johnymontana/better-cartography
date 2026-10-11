@@ -515,20 +515,16 @@ struct CommitTextField: View {
     let title: String
     let text: String
     var prompt: String?
-    var monospaced = false
-    /// Wraps long text over up to six lines; Return still commits.
-    var multiline = false
     let commit: (String) -> Bool
 
     @State private var draft = ""
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField(title, text: $draft, prompt: prompt.map { Text($0) },
-                  axis: multiline ? .vertical : .horizontal)
+        TextField(title, text: $draft, prompt: prompt.map { Text($0) })
             .labelsHidden()
-            .font(monospaced ? .system(.body, design: .monospaced) : .body)
-            .lineLimit(multiline ? 6 : 1)
+            .font(.body)
+            .lineLimit(1)
             .focused($focused)
             .onSubmit(send)
             .onExitCommand { draft = text }
