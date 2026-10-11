@@ -162,4 +162,29 @@ mod tests {
             assert!(source.validate().is_err());
         }
     }
+
+    #[test]
+    fn pmtiles_file_and_url_sources_round_trip_with_attribution() {
+        for path in [
+            "/tmp/My imagery.pmtiles",
+            "https://example.test/map.pmtiles?token=abc",
+        ] {
+            let source = RasterSource::Pmtiles {
+                path_or_url: path.into(),
+                attribution: Some("Contributors".into()),
+            };
+            source.validate().unwrap();
+            let json = serde_json::to_string(&source).unwrap();
+            assert_eq!(serde_json::from_str::<RasterSource>(&json).unwrap(), source);
+            assert_eq!(source.attribution(), Some("Contributors"));
+        }
+        assert!(
+            RasterSource::Pmtiles {
+                path_or_url: " ".into(),
+                attribution: None
+            }
+            .validate()
+            .is_err()
+        );
+    }
 }

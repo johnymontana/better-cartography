@@ -89,8 +89,22 @@ impl VsiRangeSource {
                 "remote archive URL must start with http:// or https://",
             ));
         }
-        let path = CString::new(format!("/vsicurl/{url}"))
-            .map_err(|_| invalid("archive URL contains a NUL byte"))?;
+        if url.contains('\0') {
+            return Err(invalid("archive URL contains a NUL byte"));
+        }
+        // Archives have no sidecars. Encode the complete URL as one VSI
+        // option so signed URLs retain their own query parameters.
+        use std::fmt::Write;
+        let mut encoded = String::new();
+        for byte in url.bytes() {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                encoded.push(char::from(byte));
+            } else {
+                write!(&mut encoded, "%{byte:02X}").expect("write to String");
+            }
+        }
+        let path = CString::new(format!("/vsicurl?empty_dir=yes&url={encoded}"))
+            .expect("percent-encoded URL");
         // SAFETY: path and mode remain valid for the call. The returned
         // handle is checked and owned by the mutex-protected wrapper.
         let file = unsafe { gdal_sys::VSIFOpenExL(path.as_ptr(), c"rb".as_ptr(), 1) };
@@ -121,7 +135,11 @@ impl RangeSource for VsiRangeSource {
 fn vsi_error(context: &str) -> DataError {
     // SAFETY: GDAL owns a NUL-terminated thread-local error string.
     let message = unsafe { CStr::from_ptr(gdal_sys::CPLGetLastErrorMsg()) }.to_string_lossy();
-    invalid(format!("{context}: {message}"))
+    if message.is_empty() {
+        invalid(format!("{context}; check the archive URL and HTTP access"))
+    } else {
+        invalid(format!("{context}: {message}"))
+    }
 }
 fn checked_len(len: usize) -> Result<(), DataError> {
     if len > MAX_BYTES {
@@ -375,7 +393,10 @@ fn decompress(bytes: &[u8], compression: u8) -> Result<Vec<u8>, DataError> {
     let reader: Box<dyn Read + '_> = match compression {
         1 => return Ok(bytes.to_vec()),
         2 => Box::new(flate2::read::GzDecoder::new(bytes)),
-        4 => Box::new(ruzstd::decoding::StreamingDecoder::new(bytes).map_err(invalid)?),
+        4 => Box::new(
+            ruzstd::decoding::StreamingDecoder::new_with_max_window_size(bytes, MAX_BYTES as u64)
+                .map_err(invalid)?,
+        ),
         _ => return Err(invalid("unsupported compression")),
     };
     let mut out = Vec::new();
@@ -738,6 +759,9 @@ mod tests {
     }
     #[test]
     fn malformed_archives_and_directory_overflows_are_errors() {
+        // Reject a 72 MiB Zstandard history window before allocating it,
+        // even when the actual expanded payload would be tiny.
+        assert!(decompress(&[0x28, 0xb5, 0x2f, 0xfd, 0, 129, 1, 0, 0], 4).is_err());
         let good = test_archives::archive(
             TileType::Png,
             &[(0, 0, 0, b"tile".to_vec())],
@@ -789,17 +813,104 @@ mod tests {
         let path = dir.path().join("test.pmtiles");
         std::fs::write(&path, &archive).unwrap();
         let server = carto_testkit::tiles::TileServer::start(move |path| {
-            (path == "/test.pmtiles").then(|| ("application/vnd.pmtiles", archive.clone()))
+            (path == "/test.pmtiles?token=abc%2F123&expires=123")
+                .then(|| ("application/vnd.pmtiles", archive.clone()))
         });
         for path in [
             path.to_string_lossy().into_owned(),
-            server.url("/test.pmtiles"),
+            server.url("/test.pmtiles?token=abc%2F123&expires=123"),
         ] {
             let reader = PmtilesReader::open(&path).unwrap();
             assert_eq!(reader.tile(0, 0, 0).unwrap(), Some(bytes.clone()));
         }
         assert!(!server.requests().is_empty());
+        assert!(
+            server
+                .requests()
+                .iter()
+                .all(|path| path == "/test.pmtiles?token=abc%2F123&expires=123")
+        );
         fn send_sync<T: Send + Sync>() {}
         send_sync::<PmtilesReader>();
+    }
+
+    #[test]
+    fn leaf_directory_cache_keeps_the_most_recent_sixty_four() {
+        let mut coords: Vec<_> = (0..16)
+            .flat_map(|x| (0..16).map(move |y| (4, x, y)))
+            .collect();
+        coords.sort_by_key(|(z, x, y)| tile_id(*z, *x, *y).unwrap());
+        coords.truncate(70);
+        let (mut root, mut leaves) = (Vec::new(), Vec::new());
+        for (z, x, y) in &coords {
+            let id = tile_id(*z, *x, *y).unwrap();
+            let leaf = gzip(&encode_directory(&[Entry {
+                id,
+                offset: 0,
+                length: 1,
+                run: 1,
+            }]));
+            root.push(Entry {
+                id,
+                offset: leaves.len() as u64,
+                length: leaf.len() as u64,
+                run: 0,
+            });
+            leaves.extend(leaf);
+        }
+        let source = memory(assemble(
+            TileType::Png,
+            gzip(&encode_directory(&root)),
+            gzip(b"{}"),
+            leaves,
+            vec![42],
+            2,
+            1,
+            (4, 4),
+        ));
+        let reader = PmtilesReader::from_source(source.clone()).unwrap();
+        for (z, x, y) in &coords {
+            assert_eq!(reader.tile(*z, *x, *y).unwrap(), Some(vec![42]));
+        }
+        assert_eq!(reader.leaves.lock().unwrap().len(), 64);
+        let (z, x, y) = coords[69];
+        let before = source.reads.lock().unwrap().len();
+        reader.tile(z, x, y).unwrap();
+        assert_eq!(
+            source.reads.lock().unwrap().len(),
+            before + 1,
+            "recent directory hit"
+        );
+        let (z, x, y) = coords[0];
+        reader.tile(z, x, y).unwrap();
+        assert_eq!(
+            source.reads.lock().unwrap().len(),
+            before + 3,
+            "old directory was evicted"
+        );
+    }
+
+    /// Protomaps' public daily build. Only header/directory/tile ranges are fetched.
+    #[test]
+    #[ignore = "requires public Protomaps archive network access"]
+    fn pmtiles_remote_reads_a_public_archive_by_range() {
+        let url = std::env::var("CARTO_PMTILES_URL")
+            .unwrap_or_else(|_| "https://build.protomaps.com/20261010.pmtiles".into());
+        let reader = PmtilesReader::open(&url).unwrap();
+        assert_eq!(reader.info().tile_type, TileType::Mvt);
+        assert!(
+            reader
+                .info()
+                .vector_layers
+                .iter()
+                .any(|layer| layer.id == "water")
+        );
+        let bytes = reader.tile(0, 0, 0).unwrap().expect("world tile");
+        let features = crate::tiles::decode_mvt(&bytes, 0, 0, 0).unwrap();
+        assert!(
+            features
+                .iter()
+                .any(|feature| feature.source_layer == "water")
+        );
     }
 }
