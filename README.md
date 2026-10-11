@@ -13,11 +13,11 @@ contributors: read [AGENTS.md](AGENTS.md) first.
 
 ## Download the internal Mac preview
 
-An M1 preview is being prepared for repository readers: Apple silicon, macOS 27 or later,
-ad-hoc signed and not notarized. See [download and installation instructions](docs/releases/m1-preview.md)
-for the planned `v0.1.0-m1` assets, authenticated GitHub downloads, checksums, manual macOS
-approval and known limitations. The candidate passed isolated offline local-runtime checks;
-final archive validation and publication remain pending.
+The [M1 preview](https://github.com/johnymontana/better-cartography/releases/tag/v0.1.0-m1)
+is for repository readers using Apple silicon and macOS 27 or later. It is ad-hoc signed
+and not notarized. See [download and installation instructions](docs/releases/m1-preview.md)
+for authenticated GitHub downloads, checksums, manual macOS approval and known limitations.
+The extracted app passed isolated offline launch, map import/render, Save and reopen checks.
 
 ## Layout
 

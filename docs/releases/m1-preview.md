@@ -1,8 +1,5 @@
 # M1 internal Mac preview
 
-**Candidate documentation: the packaged app passed the isolated local-runtime check below.
-Final archive verification, local CI and release publication are still pending.**
-
 This is an internal preview for people with read access to the private
 `johnymontana/better-cartography` repository. It is ad-hoc signed, with no Developer ID
 signature or Apple notarization. The owner approved this internal exception to the
@@ -11,18 +8,18 @@ It is not the production notarized release described there.
 
 | Item | Preview |
 |---|---|
-| Planned release tag | `v0.1.0-m1` (published prerelease) |
+| Release tag | `v0.1.0-m1` (prerelease) |
 | App version / build | `0.1.0` / `1` |
 | Supported Mac | Apple silicon, macOS 27 or later; no Intel build |
-| Planned application asset | `Better-Cartography-0.1.0-m1-macos-arm64.zip` |
+| Application asset | `Better-Cartography-0.1.0-m1-macos-arm64.zip` |
 | Checksum asset | `SHA256SUMS` |
-| Runtime validation | Candidate app passed isolated first launch, local import/render, Save and reopen; final archive validation pending |
+| Runtime validation | Extracted app passed isolated first launch and rendering; local import, projection, Save and reopen passed |
 
 ## Download with a browser
 
 Sign in to GitHub with an account that can read this repository, then open
 [the M1 preview release](https://github.com/johnymontana/better-cartography/releases/tag/v0.1.0-m1)
-after it is published. Under **Assets**, download the application ZIP and `SHA256SUMS`
+and under **Assets**, download the application ZIP and `SHA256SUMS`
 to the same folder. GitHub's automatically generated **Source code** archives contain
 source, not the Mac application. A private release does not grant repository access to
 someone who receives its link.
@@ -124,7 +121,7 @@ Packaging is tracked separately in [#307](https://github.com/johnymontana/better
 
 ## Build and package locally
 
-From a clean committed checkout on Apple silicon with Xcode 27 and the repository's build
+From a clean committed checkout on Apple silicon with Xcode 27, Python 3.11+ and the repository's build
 prerequisites installed:
 
 ```sh
@@ -159,12 +156,17 @@ and release assets, never in this guide, which is itself copied into the app.
 
 ## Release validation record
 
-The candidate app passed first launch and local-runtime checks from `/tmp` with sandbox
+The packaged app passed first launch and local-runtime checks from `/tmp` with sandbox
 rules denying network access, Homebrew, the source checkout and `~/.duckdb`. Native checks
 imported a GeoPackage and GeoTIFF, changed to Equal Earth, rendered the raster, then saved
 and reopened both layers with the CRS preserved. This establishes that those local flows
 use the bundled runtime; it does not establish offline availability for remote layers.
 
-Final archive extraction/signature checks, full local CI and publication remain pending.
-The release page and generated manifest must identify the final source commit, asset hash
-and signing status. Locally run checks replace hosted Actions while its budget is exhausted.
+The ZIP was checksum-checked and re-extracted. Its code signature and complete Mach-O
+dependency audit passed; its resources passed offline GeoPackage/GeoTIFF import and PNG
+render probes, and the extracted native app reopened and rendered the saved map offline.
+The dependency inventory includes 317 components and 722 notice/provenance files.
+
+Publication is gated on the complete current-main local CI run. The release page records
+that result; its generated manifest identifies the final source commit, asset hash and
+signing status. Locally run checks replace hosted Actions while its budget is exhausted.
