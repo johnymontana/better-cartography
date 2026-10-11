@@ -331,6 +331,16 @@ impl Default for SvgExportOptions {
 }
 
 impl SvgExportOptions {
+    fn check_page(&self, width: u32, height: u32) -> Result<(), SessionError> {
+        if width == 0 || height == 0 {
+            return Err(RenderError::Surface(width, height).into());
+        }
+        if self.precision > SvgOptions::MAX_PRECISION {
+            return Err(RenderError::SvgPrecision(self.precision).into());
+        }
+        Ok(())
+    }
+
     /// The writer's options for an SVG written to `path`.
     fn writer_options(&self, path: &Path) -> SvgOptions {
         let images = if self.link_images {
@@ -362,6 +372,51 @@ pub struct SvgExport {
     /// The linked PNGs, in the order the SVG references them; empty when
     /// images are embedded.
     pub images: Vec<PathBuf>,
+}
+
+/// A session's logical data version, captured while the engine is locked.
+/// Model-only changes do not advance it; data commands and imports do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DataVersion {
+    database_id: u64,
+    revision: u64,
+}
+
+/// An SVG scene captured before its geometry queries or label placement:
+/// an owned project and assets plus an independent database read connection.
+/// [`prepare`](Self::prepare) needs no session or engine lock.
+pub struct SvgSceneSnapshot {
+    db: Database,
+    version: DataVersion,
+    project: Project,
+    scene: SceneOptions,
+    width: u32,
+    height: u32,
+    options: SvgExportOptions,
+}
+
+impl SvgSceneSnapshot {
+    /// The data version to check after preparation, before exposing a job.
+    pub fn data_version(&self) -> DataVersion {
+        self.version
+    }
+
+    /// Build the display list on the calling worker thread with the
+    /// captured view, style and assets. Queries use their own autocommit
+    /// connection so style errors retain normal fallback behavior. Before
+    /// exposing the result, call [`Session::complete_svg_export`] to refuse
+    /// a build whose data changed while it was running.
+    pub fn prepare(self) -> Result<SvgExportJob, SessionError> {
+        let extent = self.options.extent.unwrap_or(self.project.view.extent);
+        let viewport = Viewport::fit(extent, self.width, self.height);
+        let dl = build_scene_with(&self.db, &self.project, &viewport, self.scene)?;
+        Ok(SvgExportJob {
+            dl,
+            width: self.width,
+            height: self.height,
+            options: self.options,
+        })
+    }
 }
 
 /// An SVG export ready to run: the display list built (labels placed) for
@@ -982,6 +1037,9 @@ pub struct Session {
     project: Project,
     history: History,
     db: Option<Database>,
+    /// Monotonic within this session, including data undo/redo and failed
+    /// operations that may already have replaced a table.
+    data_revision: u64,
     package_dir: Option<PathBuf>,
     /// The canvas scene, reused across frames while only the view moves.
     scene: SceneCache,
@@ -1011,6 +1069,7 @@ impl Session {
             project: Project::new(name),
             history: History::new(),
             db: None,
+            data_revision: 0,
             package_dir: None,
             scene: SceneCache::new(),
             assets: Assets::new(),
@@ -1085,6 +1144,7 @@ impl Session {
             project,
             history: History::new(),
             db,
+            data_revision: 0,
             package_dir: Some(dir.to_path_buf()),
             scene: SceneCache::new(),
             assets,
@@ -1231,7 +1291,7 @@ impl Session {
         drop_undo_tables(&db)?;
         self.db = Some(db);
         self.relink_data()?;
-        self.scene.invalidate();
+        self.invalidate_data();
         Ok(())
     }
 
@@ -1571,10 +1631,11 @@ impl Session {
             });
         }
         let target_crs = self.project.crs.to_auth_string();
+        // A replacement can succeed before a later import step fails.
+        // Invalidate before running it so concurrent exports also notice.
+        self.invalidate_data();
         let db = self.db.as_ref().expect("database was just created");
         let summary = db.import_vector(path, &table)?;
-        // The table may replace one the cached scene was drawn from.
-        self.scene.invalidate();
         let crs = summary
             .crs
             .as_deref()
@@ -1936,8 +1997,14 @@ impl Session {
     /// the scene cache sees changes to the project, not to the tables.
     fn after_history(&mut self) {
         if self.history.last_touched_data() {
-            self.scene.invalidate();
+            self.invalidate_data();
         }
+    }
+
+    /// Invalidate caches and exports after a logical database mutation.
+    fn invalidate_data(&mut self) {
+        self.data_revision = self.data_revision.wrapping_add(1);
+        self.scene.invalidate();
     }
 
     pub fn can_undo(&self) -> bool {
@@ -2120,12 +2187,7 @@ impl Session {
         height: u32,
         options: &SvgExportOptions,
     ) -> Result<SvgExportJob, SessionError> {
-        if width == 0 || height == 0 {
-            return Err(RenderError::Surface(width, height).into());
-        }
-        if options.precision > SvgOptions::MAX_PRECISION {
-            return Err(RenderError::SvgPrecision(options.precision).into());
-        }
+        options.check_page(width, height)?;
         let dl = self.export_scene(width, height, options.extent)?;
         Ok(SvgExportJob {
             dl,
@@ -2133,6 +2195,63 @@ impl Session {
             height,
             options: *options,
         })
+    }
+
+    /// Capture an SVG export before its expensive scene construction. The
+    /// caller can release its session lock and call
+    /// [`SvgSceneSnapshot::prepare`] on a worker, then
+    /// [`complete_svg_export`](Self::complete_svg_export) to validate its
+    /// data version and publish warnings.
+    pub fn snapshot_svg_export(
+        &self,
+        width: u32,
+        height: u32,
+        options: &SvgExportOptions,
+    ) -> Result<SvgSceneSnapshot, SessionError> {
+        options.check_page(width, height)?;
+        let db = self
+            .db
+            .as_ref()
+            .ok_or(SessionError::NoDatabase)?
+            .try_clone()?;
+        let version = DataVersion {
+            database_id: db.id(),
+            revision: self.data_revision,
+        };
+        Ok(SvgSceneSnapshot {
+            db,
+            version,
+            project: self.project.clone(),
+            scene: self.export_scene_options(),
+            width,
+            height,
+            options: *options,
+        })
+    }
+
+    /// Validate data after an unlocked build, including a failed one, so
+    /// concurrent schema edits report a clear retry instead of incidental
+    /// binding errors. View/style edits keep the captured scene and pass.
+    /// Only a successful, still-valid build publishes its warnings.
+    pub fn complete_svg_export(
+        &self,
+        version: DataVersion,
+        result: &Result<SvgExportJob, SessionError>,
+    ) -> Result<(), SessionError> {
+        if self.data_revision != version.revision
+            || !self
+                .db
+                .as_ref()
+                .is_some_and(|db| db.id() == version.database_id)
+        {
+            return Err(SessionError::Other(
+                "Map data changed during export; try again".into(),
+            ));
+        }
+        if let Ok(job) = result {
+            self.last_warnings.replace(job.dl.warnings.clone());
+        }
+        Ok(())
     }
 
     /// The display list of `extent` (the current view when `None`), grown
@@ -4925,6 +5044,45 @@ mod tests {
         let mut s = Session::new("pop");
         let id = s.import_vector(&path, None).unwrap().id;
         (s, id, tmp)
+    }
+
+    #[test]
+    fn svg_data_versions_notice_commands_undo_redo_and_imports() {
+        let (mut s, id, tmp) = pop_session();
+        let capture = |s: &Session| {
+            s.snapshot_svg_export(160, 100, &SvgExportOptions::default())
+                .unwrap()
+                .data_version()
+        };
+        let rejected = |s: &Session, version| {
+            // Even a failed scene preparation should report the data
+            // change, rather than its incidental schema/binding error.
+            let result = Err(SessionError::Other("stale column binding".into()));
+            assert_eq!(
+                s.complete_svg_export(version, &result)
+                    .unwrap_err()
+                    .to_string(),
+                "Map data changed during export; try again"
+            );
+        };
+        type Change = fn(&mut Session, &str) -> Result<(), SessionError>;
+        let changes: [Change; 5] = [
+            |s, id| s.add_column(id, "scratch", None, "1"),
+            |s, id| s.set_column(id, "scratch", "2"),
+            |s, id| s.drop_column(id, "scratch"),
+            |s, _| s.undo().map(drop),
+            |s, _| s.redo().map(drop),
+        ];
+        for change in changes {
+            let version = capture(&s);
+            change(&mut s, &id).unwrap();
+            rejected(&s, version);
+        }
+        let version = capture(&s);
+        s.import_vector(&tmp.path().join("pop_squares.geojson"), None)
+            .unwrap();
+        rejected(&s, version);
+        rejected(&Session::new("replacement"), capture(&s));
     }
 
     /// A polygon style filling with `fill` (JSON: a colour string or a
