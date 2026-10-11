@@ -187,7 +187,7 @@ struct ExpressionField: View {
 /// to `maxLines` lines, scrolling beyond) and owns its keys: SwiftUI's
 /// `TextField` hands Return, Tab, the arrows and Escape to the field editor
 /// before a key handler sees them, and the completion popover needs them.
-private struct SQLTextView: NSViewRepresentable {
+struct SQLTextView: NSViewRepresentable {
     @Binding var text: String
     let prompt: String
     let accessibilityName: String
@@ -195,6 +195,7 @@ private struct SQLTextView: NSViewRepresentable {
     let helpers: [SQLCompletion.Candidate]
     let onCommit: () -> Void
     let onCancel: () -> Void
+    var commitOnFocusLoss = true
 
     static let maxLines = 6
     static let inset = NSSize(width: 3, height: 3)
@@ -296,7 +297,7 @@ private struct SQLTextView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: SQLTextView
-        weak var textView: SQLNSTextView?
+        fileprivate weak var textView: SQLNSTextView?
         weak var scrollView: NSScrollView?
 
         /// Typing undoes within the field until the text is committed or
@@ -321,7 +322,7 @@ private struct SQLTextView: NSViewRepresentable {
         func focusChanged(_ focused: Bool) {
             if !focused {
                 closePopover()
-                commit()
+                if parent.commitOnFocusLoss { commit() }
             }
             drawBorder(focused: focused)
         }

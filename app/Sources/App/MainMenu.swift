@@ -84,8 +84,11 @@ enum MainMenu {
         m.addItem(withTitle: "Zoom Out", action: #selector(MapCanvasViewController.zoomOut(_:)), keyEquivalent: "-")
         m.addItem(.separator())
         let sidebar = m.addItem(withTitle: "Toggle Layers Sidebar",
-                                action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "l")
+                                action: #selector(MapWindowController.toggleLayersSidebar(_:)), keyEquivalent: "l")
         sidebar.keyEquivalentModifierMask = [.command, .control]
+        let table = m.addItem(withTitle: "Attribute Table",
+                              action: #selector(MapWindowController.toggleAttributeTable(_:)), keyEquivalent: "t")
+        table.keyEquivalentModifierMask = [.command, .option]
         return item("View", m)
     }
 

@@ -1,0 +1,163 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import SwiftUI
+
+/// The canvas's collapsible bottom pane. Each selected vector layer owns
+/// its paging/filter state for as long as it remains selected.
+struct AttributeTableView: View {
+    let document: MapDocument
+    @State private var model: AttributeTableModel
+    @State private var calculator: CalculatorRequest?
+    @State private var deletingColumn: String?
+
+    init(document: MapDocument) {
+        self.document = document
+        _model = State(initialValue: AttributeTableModel(reader: .init(engine: document.engine)))
+    }
+
+    private var layer: LayerSummary? {
+        document.state.layers.first { $0.id == document.state.selectedLayerID && $0.kind == "vector" }
+    }
+    private var locked: Bool { layer.map { document.state.isLocked($0.id) } ?? true }
+
+    var body: some View {
+        Group {
+            if let layer {
+                VStack(spacing: 0) {
+                    toolbar(layer: layer)
+                    filter
+                    Divider()
+                    table
+                    Divider()
+                    footer
+                }
+            } else {
+                ContentUnavailableView("Attribute Table", systemImage: "tablecells",
+                                       description: Text("Select one vector layer to see its attributes."))
+            }
+        }
+        .onChange(of: layer?.id, initial: true) { _, id in model.show(layerID: id) }
+        .onChange(of: document.state.revision) { _, _ in model.reload() }
+        .onChange(of: model.sortOrder) { _, _ in model.reload() }
+        .onChange(of: model.filterText) { _, _ in model.validateFilter() }
+        .onDisappear { model.cancel() }
+        .onAppear { if model.layerID != nil { model.reload() } }
+        .sheet(item: $calculator) { request in
+            FieldCalculatorSheet(document: document, layerID: request.layerID, column: request.column)
+        }
+        .confirmationDialog("Delete Column “\(deletingColumn ?? "")”?", isPresented: Binding(
+            get: { deletingColumn != nil }, set: { if !$0 { deletingColumn = nil } }
+        ), titleVisibility: .visible) {
+            Button("Delete Column", role: .destructive) {
+                guard let layer, let name = deletingColumn else { return }
+                document.performEngineEdit("Delete Column “\(name)”", changesSchema: true) {
+                    try $0.dropColumn(layerId: layer.id, name: name)
+                    return true
+                }
+                deletingColumn = nil
+            }
+        } message: {
+            Text("Styles using this column may need updating. You can undo this change.")
+        }
+    }
+
+    private func toolbar(layer: LayerSummary) -> some View {
+        HStack {
+            Label(layer.name, systemImage: "tablecells").font(.headline).lineLimit(1)
+            if locked { Image(systemName: "lock.fill").help("The layer is locked") }
+            Spacer()
+            Button("Add Column…") { calculator = CalculatorRequest(layerID: layer.id) }
+                .disabled(locked)
+            // Also accessible from a header's context menu. Keeping this
+            // menu makes column operations discoverable to keyboard users.
+            Menu("Columns") {
+                ForEach(model.columns, id: \.name) { column in
+                    Menu(column.name) {
+                        Button("Recalculate…") {
+                            calculator = CalculatorRequest(layerID: layer.id, column: column)
+                        }
+                        Button("Delete Column…", role: .destructive) { deletingColumn = column.name }
+                    }
+                }
+            }
+            .disabled(locked || model.columns.isEmpty)
+            Button("Zoom to Selection", systemImage: "arrow.up.left.and.arrow.down.right") {
+                document.performEngineEdit("Zoom to Selection") {
+                    try $0.zoomToFeatures(layerId: layer.id, featureIds: model.selection.sorted())
+                }
+            }
+            .disabled(model.selection.isEmpty)
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+    }
+
+    private var filter: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top) {
+                Text("Filter").padding(.top, 4)
+                SQLTextView(text: $model.filterText, prompt: "SQL condition, then Return to apply",
+                            accessibilityName: "Attribute table filter", columns: completionColumns,
+                            helpers: [], onCommit: { model.validateFilter(apply: true) },
+                            onCancel: { model.filterText = model.appliedFilter ?? "" },
+                            commitOnFocusLoss: false)
+                if !model.filterText.isEmpty || model.appliedFilter != nil {
+                    Button("Clear", systemImage: "xmark.circle") {
+                        model.clearFilter()
+                    }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).padding(.top, 4)
+                }
+            }
+            if let error = model.filterError {
+                Text(error).font(.caption).foregroundStyle(.red).lineLimit(2).help(error)
+                    .textSelection(.enabled).accessibilityLabel("Filter error: \(error)")
+            } else if model.filterText.trimmingCharacters(in: .whitespacesAndNewlines) != (model.appliedFilter ?? "") {
+                Text("Press Return to apply the filter.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 10).padding(.bottom, 6)
+    }
+
+    private var completionColumns: [SQLCompletion.Candidate] {
+        model.schemaColumns.map { .init(column: $0.name, type: $0.dataType) }
+    }
+
+    private var table: some View {
+        NativeAttributeTable(columns: model.columns, rows: model.rows,
+                             selection: $model.selection, sortOrder: $model.sortOrder,
+                             locked: locked, recalculate: { column in
+            if let layer { calculator = CalculatorRequest(layerID: layer.id, column: column) }
+        }, delete: { deletingColumn = $0.name }, loadMore: { model.loadNextPage() },
+                             canLoadMore: model.hasMore && !model.loading && model.error == nil)
+        .overlay {
+            if model.rows.isEmpty && !model.loading && model.error == nil {
+                Text(model.appliedFilter == nil ? "This layer has no rows." : "No rows match this filter.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var footer: some View {
+        HStack {
+            Text(model.countText)
+            if !model.selection.isEmpty { Text("· \(model.selection.count) selected") }
+            if model.loading { ProgressView().controlSize(.mini) }
+            if let error = model.error {
+                Text(error).foregroundStyle(.red).lineLimit(1).help(error)
+                Button("Retry") { model.loadNextPage() }
+            }
+            Spacer()
+            if model.hasMore && !model.loading {
+                Button("Load More") { model.loadNextPage() }
+            }
+        }
+        .font(.caption).controlSize(.small)
+        .padding(.horizontal, 10).padding(.vertical, 5)
+    }
+}
+
+private struct CalculatorRequest: Identifiable {
+    let id = UUID()
+    let layerID: String
+    var column: ColumnInfo?
+}
