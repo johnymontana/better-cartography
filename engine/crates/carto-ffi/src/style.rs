@@ -180,6 +180,8 @@ pub enum SymbolLayerSpec {
         /// Degrees clockwise.
         rotation: NumberValue,
         placement: MarkerPlacementSpec,
+        offset: NumberValue,
+        smooth: u8,
     },
     /// An SVG from the document's assets drawn as a marker.
     SvgMarker {
@@ -194,6 +196,8 @@ pub enum SymbolLayerSpec {
         fill: Option<ColorValue>,
         /// Recolours every stroked path; `None` keeps the file's colours.
         stroke: Option<ColorValue>,
+        offset: NumberValue,
+        smooth: u8,
     },
     /// Text for each feature, placed by the label engine.
     Label {
@@ -502,6 +506,8 @@ impl From<SymbolLayer> for SymbolLayerSpec {
                 stroke,
                 rotation,
                 placement,
+                offset,
+                smooth,
             }) => SymbolLayerSpec::Marker {
                 shape: shape.into(),
                 size: size.into(),
@@ -509,12 +515,16 @@ impl From<SymbolLayer> for SymbolLayerSpec {
                 stroke: stroke.map(Into::into),
                 rotation: rotation.into(),
                 placement: placement.into(),
+                offset: offset.into(),
+                smooth,
             },
             SymbolLayer::SvgMarker(SvgMarkerSymbol {
                 asset,
                 size,
                 rotation,
                 placement,
+                offset,
+                smooth,
                 fill,
                 stroke,
             }) => SymbolLayerSpec::SvgMarker {
@@ -522,6 +532,8 @@ impl From<SymbolLayer> for SymbolLayerSpec {
                 size: size.into(),
                 rotation: rotation.into(),
                 placement: placement.into(),
+                offset: offset.into(),
+                smooth,
                 fill: fill.map(Into::into),
                 stroke: stroke.map(Into::into),
             },
@@ -571,6 +583,8 @@ impl From<SymbolLayerSpec> for SymbolLayer {
                 stroke,
                 rotation,
                 placement,
+                offset,
+                smooth,
             } => SymbolLayer::Marker(MarkerSymbol {
                 shape: shape.into(),
                 size: size.into(),
@@ -578,12 +592,16 @@ impl From<SymbolLayerSpec> for SymbolLayer {
                 stroke: stroke.map(Into::into),
                 rotation: rotation.into(),
                 placement: placement.into(),
+                offset: offset.into(),
+                smooth,
             }),
             SymbolLayerSpec::SvgMarker {
                 asset,
                 size,
                 rotation,
                 placement,
+                offset,
+                smooth,
                 fill,
                 stroke,
             } => SymbolLayer::SvgMarker(SvgMarkerSymbol {
@@ -591,6 +609,8 @@ impl From<SymbolLayerSpec> for SymbolLayer {
                 size: size.into(),
                 rotation: rotation.into(),
                 placement: placement.into(),
+                offset: offset.into(),
+                smooth,
                 fill: fill.map(Into::into),
                 stroke: stroke.map(Into::into),
             }),
@@ -1188,7 +1208,7 @@ mod tests {
     /// Every marker shape, SQL and constant rotation, and every placement.
     const MARKERS: &str = r##"{"symbol_levels": true, "rules": [{"name": "rail", "symbol": {"layers": [
         {"type": "stroke", "color": "#37474f", "width": 3},
-        {"type": "marker", "shape": "bar", "size": 5, "fill": "#37474f",
+        {"type": "marker", "shape": "bar", "size": 5, "fill": "#37474f", "offset": {"sql": "-width"}, "smooth": 2,
          "placement": {"type": "interval", "spacing": 12, "align": true}},
         {"type": "marker", "shape": "triangle", "size": 8, "fill": "#000",
          "rotation": {"sql": "BEARING"}},
@@ -1203,7 +1223,7 @@ mod tests {
     const SVG_MARKERS: &str = r##"{"rules": [{"name": "pins", "symbol": {"layers": [
         {"type": "svg_marker", "asset": "pin.svg", "size": 14, "fill": "#e53935"},
         {"type": "svg_marker", "asset": "arrow.svg", "size": {"sql": "pop / 1e6"},
-         "rotation": 90, "stroke": {"sql": "'#000'"},
+         "rotation": 90, "stroke": {"sql": "'#000'"}, "offset": 3, "smooth": 2,
          "placement": {"type": "interval", "spacing": 30, "align": true}}]}}]}"##;
 
     fn styles() -> Vec<(&'static str, VectorStyle)> {
@@ -1422,6 +1442,8 @@ mod tests {
                     a: 255
                 })),
                 stroke: None,
+                offset: NumberValue::Constant(0.0),
+                smooth: 0,
             }
         );
         let SymbolLayerSpec::SvgMarker {

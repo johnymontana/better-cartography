@@ -207,9 +207,13 @@ mod tests {
                                     align: true,
                                     offset: 3.0,
                                 },
+                                offset: sql("-3"),
+                                smooth: 2,
                             }),
                             SymbolLayer::SvgMarker(SvgMarkerSymbol {
                                 rotation: sql("bearing"),
+                                offset: 3.0.into(),
+                                smooth: 2,
                                 placement: MarkerPlacement::Vertices,
                                 fill: Some(Color::WHITE.into()),
                                 stroke: Some(sql("'#000000'")),

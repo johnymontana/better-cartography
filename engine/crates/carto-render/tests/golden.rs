@@ -272,7 +272,8 @@ const PARCEL: &str = r#"{"type":"FeatureCollection","features":[
 
 /// The markers scene's styles (#206): every shape at 8 pt, triangles turned
 /// by `BEARING`; the railway look (a dark line, white dashes over it, bars
-/// aligned across it every 12 pt) with symbol levels; the parcel's
+/// aligned across it every 12 pt), all offset 3 pt and smoothed twice (#253),
+/// with symbol levels; the parcel's
 /// vertices and its pole.
 fn markers_styles() -> [VectorStyle; 3] {
     let shapes = [
@@ -294,9 +295,9 @@ fn markers_styles() -> [VectorStyle; 3] {
     let shapes = serde_json::json!({ "rules": rules });
     let rail = serde_json::json!({"symbol_levels": true, "rules": [{"name": "rail",
         "symbol": {"layers": [
-            {"type": "stroke", "color": "#37474f", "width": 3},
-            {"type": "stroke", "color": "#ffffff", "width": 1.6, "dash": [6, 6]},
-            {"type": "marker", "shape": "bar", "size": 5, "fill": "#37474f",
+            {"type": "stroke", "color": "#37474f", "width": 3, "offset": 3, "smooth": 2},
+            {"type": "stroke", "color": "#ffffff", "width": 1.6, "dash": [6, 6], "offset": 3, "smooth": 2},
+            {"type": "marker", "shape": "bar", "size": 5, "fill": "#37474f", "offset": 3, "smooth": 2,
              "placement": {"type": "interval", "spacing": 12, "align": true}}]}}]});
     let parcel = serde_json::json!({"rules": [{"name": "parcel", "symbol": {"layers": [
         {"type": "fill", "color": "#c8e6c9"},

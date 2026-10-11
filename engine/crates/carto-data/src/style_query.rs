@@ -67,12 +67,14 @@ pub enum Property {
     /// Signed: points to the left of the line.
     StrokeOffset,
     MarkerSize,
+    MarkerOffset,
     MarkerFill,
     MarkerStrokeColor,
     MarkerStrokeWidth,
     /// Degrees clockwise; any finite number.
     MarkerRotation,
     SvgMarkerSize,
+    SvgMarkerOffset,
     /// Degrees clockwise; any finite number.
     SvgMarkerRotation,
     SvgMarkerFill,
@@ -128,11 +130,13 @@ impl Property {
             Property::StrokeWidth => "stroke width",
             Property::StrokeOffset => "stroke offset",
             Property::MarkerSize => "marker size",
+            Property::MarkerOffset => "marker offset",
             Property::MarkerFill => "marker fill",
             Property::MarkerStrokeColor => "marker stroke color",
             Property::MarkerStrokeWidth => "marker stroke width",
             Property::MarkerRotation => "marker rotation",
             Property::SvgMarkerSize => "SVG marker size",
+            Property::SvgMarkerOffset => "SVG marker offset",
             Property::SvgMarkerRotation => "SVG marker rotation",
             Property::SvgMarkerFill => "SVG marker fill",
             Property::SvgMarkerStroke => "SVG marker stroke",
@@ -341,6 +345,7 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
             }
             SymbolLayer::Marker(m) => {
                 add(i, Property::MarkerSize, m.size.sql());
+                add(i, Property::MarkerOffset, m.offset.sql());
                 add(i, Property::MarkerFill, m.fill.sql());
                 if let Some(s) = &m.stroke {
                     add(i, Property::MarkerStrokeColor, s.color.sql());
@@ -350,6 +355,7 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
             }
             SymbolLayer::SvgMarker(m) => {
                 add(i, Property::SvgMarkerSize, m.size.sql());
+                add(i, Property::SvgMarkerOffset, m.offset.sql());
                 add(i, Property::SvgMarkerRotation, m.rotation.sql());
                 add(
                     i,
@@ -729,6 +735,14 @@ pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> R
                     offset: sql(text),
                     ..Default::default()
                 }),
+                Property::MarkerOffset => SymbolLayer::Marker(MarkerSymbol {
+                    offset: sql(text),
+                    ..marker(one(), black(), None)
+                }),
+                Property::SvgMarkerOffset => SymbolLayer::SvgMarker(SvgMarkerSymbol {
+                    offset: sql(text),
+                    ..SvgMarkerSymbol::new("probe.svg", one())
+                }),
                 Property::MarkerSize => SymbolLayer::Marker(marker(sql(text), black(), None)),
                 Property::MarkerFill => SymbolLayer::Marker(marker(one(), sql(text), None)),
                 Property::MarkerStrokeColor => {
@@ -1105,6 +1119,8 @@ mod tests {
                     }),
                     rotation: sql("bearing"),
                     placement: MarkerPlacement::Vertices,
+                    offset: 0.0.into(),
+                    smooth: 0,
                 }),
             ],
         };
@@ -1446,11 +1462,13 @@ mod tests {
             StrokeColor,
             StrokeWidth,
             MarkerSize,
+            MarkerOffset,
             MarkerFill,
             MarkerStrokeColor,
             MarkerStrokeWidth,
             MarkerRotation,
             SvgMarkerSize,
+            SvgMarkerOffset,
             SvgMarkerRotation,
             SvgMarkerFill,
             SvgMarkerStroke,

@@ -11,37 +11,37 @@
   </g>
   <g data-layer="rail" id="rail">
     <g data-name="symbol level 1" id="rail-symbol_level_1">
-      <path d="M22.07 157.24L104.08 119.78L193.55 164.71L297.93 134.81" data-id="0" fill="none" id="rail.0" stroke="#37474f" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+      <path d="M20.82 154.52L67.2 133.33L93.99 126.6L116.2 127.56L138.72 133.82L161.09 145.05L183.83 151.45L207.43 153.28L238.58 148.69L297.1 131.92" data-id="0" fill="none" id="rail.0" stroke="#37474f" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
     </g>
     <g data-name="symbol level 2" id="rail-symbol_level_2">
-      <path d="M22.07 157.24L104.08 119.78L193.55 164.71L297.93 134.81" data-id="0" fill="none" id="rail.0-2" stroke="#ffffff" stroke-dasharray="6 6" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"/>
+      <path d="M20.82 154.52L67.2 133.33L93.99 126.6L116.2 127.56L138.72 133.82L161.09 145.05L183.83 151.45L207.43 153.28L238.58 148.69L297.1 131.92" data-id="0" fill="none" id="rail.0-2" stroke="#ffffff" stroke-dasharray="6 6" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"/>
     </g>
     <g data-name="symbol level 3" id="rail-symbol_level_3">
-      <path d="M20.46 155.23L21.6 154.71L23.68 159.26L22.54 159.78Z" data-id="0" fill="#37474f" id="rail.0-3"/>
-      <path d="M31.38 150.24L32.51 149.72L34.59 154.27L33.45 154.79Z" data-id="0" fill="#37474f" id="rail.0-4"/>
-      <path d="M42.29 145.26L43.43 144.74L45.51 149.29L44.37 149.81Z" data-id="0" fill="#37474f" id="rail.0-5"/>
-      <path d="M53.21 140.27L54.34 139.75L56.42 144.3L55.28 144.82Z" data-id="0" fill="#37474f" id="rail.0-6"/>
-      <path d="M64.12 135.29L65.26 134.77L67.34 139.31L66.2 139.83Z" data-id="0" fill="#37474f" id="rail.0-7"/>
-      <path d="M75.04 130.3L76.17 129.78L78.25 134.33L77.11 134.85Z" data-id="0" fill="#37474f" id="rail.0-8"/>
-      <path d="M85.95 125.31L87.09 124.79L89.17 129.34L88.03 129.86Z" data-id="0" fill="#37474f" id="rail.0-9"/>
-      <path d="M96.87 120.33L98 119.81L100.08 124.36L98.95 124.88Z" data-id="0" fill="#37474f" id="rail.0-10"/>
-      <path d="M109.86 119.89L110.98 120.45L108.73 124.91L107.62 124.35Z" data-id="0" fill="#37474f" id="rail.0-11"/>
-      <path d="M120.58 125.27L121.7 125.83L119.46 130.3L118.34 129.74Z" data-id="0" fill="#37474f" id="rail.0-12"/>
-      <path d="M131.31 130.66L132.43 131.22L130.18 135.68L129.06 135.12Z" data-id="0" fill="#37474f" id="rail.0-13"/>
-      <path d="M142.03 136.04L143.15 136.6L140.91 141.07L139.79 140.51Z" data-id="0" fill="#37474f" id="rail.0-14"/>
-      <path d="M152.76 141.42L153.87 141.99L151.63 146.45L150.51 145.89Z" data-id="0" fill="#37474f" id="rail.0-15"/>
-      <path d="M163.48 146.81L164.6 147.37L162.35 151.84L161.24 151.28Z" data-id="0" fill="#37474f" id="rail.0-16"/>
-      <path d="M174.2 152.19L175.32 152.76L173.08 157.22L171.96 156.66Z" data-id="0" fill="#37474f" id="rail.0-17"/>
-      <path d="M184.93 157.58L186.04 158.14L183.8 162.61L182.68 162.05Z" data-id="0" fill="#37474f" id="rail.0-18"/>
-      <path d="M193.92 162L195.12 161.66L196.49 166.46L195.29 166.81Z" data-id="0" fill="#37474f" id="rail.0-19"/>
-      <path d="M205.45 158.7L206.65 158.35L208.03 163.16L206.83 163.5Z" data-id="0" fill="#37474f" id="rail.0-20"/>
-      <path d="M216.99 155.39L218.19 155.05L219.57 159.86L218.36 160.2Z" data-id="0" fill="#37474f" id="rail.0-21"/>
-      <path d="M228.52 152.09L229.73 151.74L231.1 156.55L229.9 156.89Z" data-id="0" fill="#37474f" id="rail.0-22"/>
-      <path d="M240.06 148.78L241.26 148.44L242.64 153.25L241.44 153.59Z" data-id="0" fill="#37474f" id="rail.0-23"/>
-      <path d="M251.6 145.48L252.8 145.13L254.17 149.94L252.97 150.29Z" data-id="0" fill="#37474f" id="rail.0-24"/>
-      <path d="M263.13 142.17L264.33 141.83L265.71 146.64L264.51 146.98Z" data-id="0" fill="#37474f" id="rail.0-25"/>
-      <path d="M274.67 138.87L275.87 138.52L277.25 143.33L276.04 143.68Z" data-id="0" fill="#37474f" id="rail.0-26"/>
-      <path d="M286.2 135.56L287.4 135.22L288.78 140.03L287.58 140.37Z" data-id="0" fill="#37474f" id="rail.0-27"/>
+      <path d="M19.22 152.5L20.35 151.98L22.43 156.53L21.29 157.05Z" data-id="0" fill="#37474f" id="rail.0-3"/>
+      <path d="M30.13 147.52L31.27 147L33.34 151.54L32.21 152.06Z" data-id="0" fill="#37474f" id="rail.0-4"/>
+      <path d="M41.05 142.53L42.18 142.01L44.26 146.56L43.12 147.08Z" data-id="0" fill="#37474f" id="rail.0-5"/>
+      <path d="M51.96 137.54L53.1 137.02L55.18 141.57L54.04 142.09Z" data-id="0" fill="#37474f" id="rail.0-6"/>
+      <path d="M62.88 132.56L64.01 132.04L66.09 136.59L64.95 137.11Z" data-id="0" fill="#37474f" id="rail.0-7"/>
+      <path d="M74.73 128.86L75.94 128.56L77.16 133.41L75.94 133.71Z" data-id="0" fill="#37474f" id="rail.0-8"/>
+      <path d="M86.36 125.94L87.58 125.63L88.79 130.48L87.58 130.79Z" data-id="0" fill="#37474f" id="rail.0-9"/>
+      <path d="M98.86 124.31L100.11 124.36L99.89 129.36L98.64 129.3Z" data-id="0" fill="#37474f" id="rail.0-10"/>
+      <path d="M110.85 124.83L112.1 124.88L111.88 129.88L110.63 129.82Z" data-id="0" fill="#37474f" id="rail.0-11"/>
+      <path d="M123.16 126.9L124.37 127.24L123.03 132.05L121.83 131.72Z" data-id="0" fill="#37474f" id="rail.0-12"/>
+      <path d="M134.73 130.11L135.93 130.45L134.59 135.27L133.39 134.93Z" data-id="0" fill="#37474f" id="rail.0-13"/>
+      <path d="M146.24 134.8L147.36 135.36L145.11 139.83L144 139.27Z" data-id="0" fill="#37474f" id="rail.0-14"/>
+      <path d="M156.97 140.18L158.08 140.74L155.84 145.21L154.72 144.65Z" data-id="0" fill="#37474f" id="rail.0-15"/>
+      <path d="M167.67 144.3L168.87 144.64L167.52 149.46L166.31 149.12Z" data-id="0" fill="#37474f" id="rail.0-16"/>
+      <path d="M179.22 147.55L180.42 147.89L179.07 152.71L177.86 152.37Z" data-id="0" fill="#37474f" id="rail.0-17"/>
+      <path d="M190.51 149.46L191.76 149.55L191.37 154.54L190.12 154.44Z" data-id="0" fill="#37474f" id="rail.0-18"/>
+      <path d="M202.47 150.38L203.72 150.48L203.33 155.47L202.09 155.37Z" data-id="0" fill="#37474f" id="rail.0-19"/>
+      <path d="M213.83 149.81L215.07 149.62L215.79 154.57L214.56 154.75Z" data-id="0" fill="#37474f" id="rail.0-20"/>
+      <path d="M225.7 148.06L226.94 147.87L227.67 152.82L226.43 153Z" data-id="0" fill="#37474f" id="rail.0-21"/>
+      <path d="M237.57 146.31L238.81 146.13L239.54 151.07L238.3 151.25Z" data-id="0" fill="#37474f" id="rail.0-22"/>
+      <path d="M248.8 143.16L250 142.81L251.38 147.62L250.18 147.96Z" data-id="0" fill="#37474f" id="rail.0-23"/>
+      <path d="M260.34 139.85L261.54 139.51L262.92 144.32L261.72 144.66Z" data-id="0" fill="#37474f" id="rail.0-24"/>
+      <path d="M271.87 136.55L273.08 136.2L274.45 141.01L273.25 141.36Z" data-id="0" fill="#37474f" id="rail.0-25"/>
+      <path d="M283.41 133.24L284.61 132.9L285.99 137.71L284.79 138.05Z" data-id="0" fill="#37474f" id="rail.0-26"/>
+      <path d="M294.95 129.94L296.15 129.59L297.53 134.4L296.32 134.75Z" data-id="0" fill="#37474f" id="rail.0-27"/>
     </g>
   </g>
   <g data-layer="shapes" id="shapes">

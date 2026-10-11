@@ -14,6 +14,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   stalls when opening or switching a layer with hundreds of columns (#204).
 
 ### Added
+- Marker reshaping (#253): shape and SVG markers accept SQL-capable lateral `offset`
+  and `smooth` settings, also editable in the inspector. Matching stroke values aligns
+  interval ticks and vertices with smoothed, offset lines and polygon outlines; existing
+  styles retain zero offset and no smoothing. The railway golden covers casing, dashes
+  and ticks with offset 3 pt and smoothing 2.
 - Hatch and pattern polygon fills (#209): page-sized parallel or crossed hatches clipped
   per feature, optional background and SQL colour/width; PNG and SVG asset patterns with
   a shared page origin, scale and opacity. Skia uses repeating image shaders; SVG keeps

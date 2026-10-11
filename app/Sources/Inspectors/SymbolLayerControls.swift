@@ -42,7 +42,7 @@ struct SymbolLayerControls: View {
                 LabeledContent("Opacity") { Slider(value: patternOpacity, in: 0...1) }
             case .stroke:
                 StrokeControls(stroke: stroke, defaults: defaults.stroke, swatches: swatches, isLine: true)
-            case let .marker(_, _, _, outline, _, _):
+            case let .marker(_, _, _, outline, _, _, _, _):
                 Picker("Shape", selection: markerShape) {
                     Text("Circle").tag(MarkerShapeSpec.circle)
                     Text("Square").tag(MarkerShapeSpec.square)
@@ -63,13 +63,14 @@ struct SymbolLayerControls: View {
                         stroke: markerOutline, defaults: defaults.markerOutline, swatches: swatches, isLine: false)
                         .padding(.leading, 12)
                 }
-            case let .svgMarker(asset, _, _, _, _, _):
-                // Only the size for now: the file, colours, rotation and
-                // placement are carried through edits as they are.
+                markerReshapeControls
+            case let .svgMarker(asset, _, _, _, _, _, _, _):
+                // File, colours, rotation and placement survive edits.
                 LabeledContent("Symbol", value: asset)
                 NumberProperty(
                     title: "Size", unit: "pt", value: svgMarkerSize, defaultValue: defaults.markerSize,
                     range: 0...500, step: 0.5)
+                markerReshapeControls
             case .label:
                 LabelLayerEditor(label: label, defaults: defaults.label, swatches: swatches)
             }
@@ -206,57 +207,108 @@ struct SymbolLayerControls: View {
     // A marker's rotation and placement have no controls yet; every edit
     // rebuilds the case with them as they were.
 
+    private var markerReshapeControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            NumberProperty(title: "Offset", unit: "pt", value: markerOffset, defaultValue: 0,
+                           range: -500...500, step: 0.5)
+            Stepper("Smoothing: \(markerSmooth.wrappedValue)", value: markerSmooth, in: 0...4)
+            Text("Use the same offset and smoothing as the stroke to align markers along it.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var markerOffset: Binding<NumberValue> {
+        part(.constant(0)) {
+            switch $0 {
+            case let .marker(_, _, _, _, _, _, offset, _),
+                 let .svgMarker(_, _, _, _, _, _, offset, _): offset
+            default: nil
+            }
+        } set: { layer, value in
+            switch layer {
+            case let .marker(shape, size, fill, stroke, rotation, placement, _, smooth):
+                .marker(shape: shape, size: size, fill: fill, stroke: stroke, rotation: rotation,
+                        placement: placement, offset: value, smooth: smooth)
+            case let .svgMarker(asset, size, rotation, placement, fill, stroke, _, smooth):
+                .svgMarker(asset: asset, size: size, rotation: rotation, placement: placement,
+                           fill: fill, stroke: stroke, offset: value, smooth: smooth)
+            default: nil
+            }
+        }
+    }
+
+    private var markerSmooth: Binding<Int> {
+        part(0) {
+            switch $0 {
+            case let .marker(_, _, _, _, _, _, _, smooth),
+                 let .svgMarker(_, _, _, _, _, _, _, smooth): Int(smooth)
+            default: nil
+            }
+        } set: { layer, value in
+            let smooth = UInt8(clamping: max(0, min(4, value)))
+            return switch layer {
+            case let .marker(shape, size, fill, stroke, rotation, placement, offset, _):
+                .marker(shape: shape, size: size, fill: fill, stroke: stroke, rotation: rotation,
+                        placement: placement, offset: offset, smooth: smooth)
+            case let .svgMarker(asset, size, rotation, placement, fill, stroke, offset, _):
+                .svgMarker(asset: asset, size: size, rotation: rotation, placement: placement,
+                           fill: fill, stroke: stroke, offset: offset, smooth: smooth)
+            default: nil
+            }
+        }
+    }
+
     private var markerShape: Binding<MarkerShapeSpec> {
         part(.circle) {
-            if case let .marker(shape, _, _, _, _, _) = $0 { shape } else { nil }
+            if case let .marker(shape, _, _, _, _, _, _, _) = $0 { shape } else { nil }
         } set: { layer, value in
-            if case let .marker(_, size, fill, stroke, rotation, placement) = layer {
+            if case let .marker(_, size, fill, stroke, rotation, placement, offset, smooth) = layer {
                 .marker(shape: value, size: size, fill: fill, stroke: stroke,
-                        rotation: rotation, placement: placement)
+                        rotation: rotation, placement: placement, offset: offset, smooth: smooth)
             } else { nil }
         }
     }
 
     private var svgMarkerSize: Binding<NumberValue> {
         part(.constant(defaults.markerSize)) {
-            if case let .svgMarker(_, size, _, _, _, _) = $0 { size } else { nil }
+            if case let .svgMarker(_, size, _, _, _, _, _, _) = $0 { size } else { nil }
         } set: { layer, value in
-            if case let .svgMarker(asset, _, rotation, placement, fill, stroke) = layer {
+            if case let .svgMarker(asset, _, rotation, placement, fill, stroke, offset, smooth) = layer {
                 .svgMarker(asset: asset, size: value, rotation: rotation, placement: placement,
-                           fill: fill, stroke: stroke)
+                           fill: fill, stroke: stroke, offset: offset, smooth: smooth)
             } else { nil }
         }
     }
 
     private var markerSize: Binding<NumberValue> {
         part(.constant(defaults.markerSize)) {
-            if case let .marker(_, size, _, _, _, _) = $0 { size } else { nil }
+            if case let .marker(_, size, _, _, _, _, _, _) = $0 { size } else { nil }
         } set: { layer, value in
-            if case let .marker(shape, _, fill, stroke, rotation, placement) = layer {
+            if case let .marker(shape, _, fill, stroke, rotation, placement, offset, smooth) = layer {
                 .marker(shape: shape, size: value, fill: fill, stroke: stroke,
-                        rotation: rotation, placement: placement)
+                        rotation: rotation, placement: placement, offset: offset, smooth: smooth)
             } else { nil }
         }
     }
 
     private var markerFill: Binding<ColorValue> {
         part(.constant(defaults.markerFill)) {
-            if case let .marker(_, _, fill, _, _, _) = $0 { fill } else { nil }
+            if case let .marker(_, _, fill, _, _, _, _, _) = $0 { fill } else { nil }
         } set: { layer, value in
-            if case let .marker(shape, size, _, stroke, rotation, placement) = layer {
+            if case let .marker(shape, size, _, stroke, rotation, placement, offset, smooth) = layer {
                 .marker(shape: shape, size: size, fill: value, stroke: stroke,
-                        rotation: rotation, placement: placement)
+                        rotation: rotation, placement: placement, offset: offset, smooth: smooth)
             } else { nil }
         }
     }
 
     private var markerOutlineSpec: Binding<StrokeSpec?> {
         part(nil) {
-            if case let .marker(_, _, _, stroke, _, _) = $0 { .some(stroke) } else { nil }
+            if case let .marker(_, _, _, stroke, _, _, _, _) = $0 { .some(stroke) } else { nil }
         } set: { layer, value in
-            if case let .marker(shape, size, fill, _, rotation, placement) = layer {
+            if case let .marker(shape, size, fill, _, rotation, placement, offset, smooth) = layer {
                 .marker(shape: shape, size: size, fill: fill, stroke: value,
-                        rotation: rotation, placement: placement)
+                        rotation: rotation, placement: placement, offset: offset, smooth: smooth)
             } else { nil }
         }
     }

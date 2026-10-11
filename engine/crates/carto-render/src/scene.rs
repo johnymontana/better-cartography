@@ -1008,6 +1008,8 @@ struct Marker {
     /// Degrees clockwise.
     rotation: f32,
     placement: MarkerPlacement,
+    offset: f32,
+    smooth: u8,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1019,6 +1021,8 @@ struct SvgMarker {
     /// Degrees clockwise.
     rotation: f32,
     placement: MarkerPlacement,
+    offset: f32,
+    smooth: u8,
     /// Recolour the symbol's fills and strokes; `None` keeps its own.
     fill: Option<Color>,
     stroke: Option<Color>,
@@ -1150,6 +1154,8 @@ impl ResolvedSymbol {
                     }),
                     rotation: number_of(&m.rotation, 0.0) as f32,
                     placement: m.placement,
+                    offset: number_of(&m.offset, 0.0) as f32,
+                    smooth: m.smooth,
                 }),
                 SymbolLayer::SvgMarker(m) => ResolvedLayer::SvgMarker(SvgMarker {
                     symbol: assets
@@ -1158,6 +1164,8 @@ impl ResolvedSymbol {
                     size: number_of(&m.size, DEFAULT_MARKER_SIZE) as f32,
                     rotation: number_of(&m.rotation, 0.0) as f32,
                     placement: m.placement,
+                    offset: number_of(&m.offset, 0.0) as f32,
+                    smooth: m.smooth,
                     // SQL colours keep the file's until a feature's value
                     // is set.
                     fill: m.fill.as_ref().and_then(|e| e.constant().copied()),
@@ -1195,6 +1203,7 @@ impl ResolvedSymbol {
             (L::Stroke(s), Property::StrokeWidth, Value::Length(w)) => s.stroke.width = w,
             (L::Stroke(s), Property::StrokeOffset, Value::Length(d)) => s.offset = d,
             (L::Marker(m), Property::MarkerSize, Value::Length(size)) => m.size = size,
+            (L::Marker(m), Property::MarkerOffset, Value::Length(offset)) => m.offset = offset,
             (L::Marker(m), Property::MarkerFill, Value::Color(c)) => m.fill.color = c,
             (L::Marker(m), Property::MarkerStrokeColor, Value::Color(c)) => {
                 if let Some(s) = &mut m.stroke {
@@ -1208,6 +1217,9 @@ impl ResolvedSymbol {
             }
             (L::Marker(m), Property::MarkerRotation, Value::Angle(a)) => m.rotation = a,
             (L::SvgMarker(m), Property::SvgMarkerSize, Value::Length(size)) => m.size = size,
+            (L::SvgMarker(m), Property::SvgMarkerOffset, Value::Length(offset)) => {
+                m.offset = offset
+            }
             (L::SvgMarker(m), Property::SvgMarkerRotation, Value::Angle(a)) => m.rotation = a,
             (L::SvgMarker(m), Property::SvgMarkerFill, Value::Color(c)) => m.fill = Some(c),
             (L::SvgMarker(m), Property::SvgMarkerStroke, Value::Color(c)) => m.stroke = Some(c),
@@ -1257,13 +1269,16 @@ fn has_property(layer: &SymbolLayer, property: Property) -> bool {
         Property::StrokeColor | Property::StrokeWidth | Property::StrokeOffset => {
             matches!(layer, SymbolLayer::Stroke(_))
         }
-        Property::MarkerSize | Property::MarkerFill | Property::MarkerRotation => {
+        Property::MarkerSize
+        | Property::MarkerFill
+        | Property::MarkerRotation
+        | Property::MarkerOffset => {
             matches!(layer, SymbolLayer::Marker(_))
         }
         Property::MarkerStrokeColor | Property::MarkerStrokeWidth => {
             matches!(layer, SymbolLayer::Marker(m) if m.stroke.is_some())
         }
-        Property::SvgMarkerSize | Property::SvgMarkerRotation => {
+        Property::SvgMarkerSize | Property::SvgMarkerRotation | Property::SvgMarkerOffset => {
             matches!(layer, SymbolLayer::SvgMarker(_))
         }
         Property::SvgMarkerFill => matches!(layer, SymbolLayer::SvgMarker(m) if m.fill.is_some()),
@@ -1295,7 +1310,10 @@ impl Value {
     /// colour `Color::from_hex` accepts, a finite angle, or a finite length,
     /// non-negative unless it is an offset (which goes either way).
     fn parse(property: Property, value: Option<&SlotValue>) -> Option<Value> {
-        let signed = property == Property::StrokeOffset;
+        let signed = matches!(
+            property,
+            Property::StrokeOffset | Property::MarkerOffset | Property::SvgMarkerOffset
+        );
         match (property.is_color(), value?) {
             (true, SlotValue::Text(s)) => Color::from_hex(s).ok().map(Value::Color),
             (false, SlotValue::Number(n))
@@ -1477,6 +1495,14 @@ impl PassMarker<'_> {
         }
     }
 
+    fn reshape(&self, points: Vec<[f32; 2]>, closed: bool) -> Vec<[f32; 2]> {
+        let (offset, smooth) = match self {
+            Self::Shape(m) => (m.offset, m.smooth),
+            Self::Svg(m, _) => (m.offset, m.smooth),
+        };
+        reshape_line(points, offset, smooth, closed)
+    }
+
     /// How far the marker reaches from its anchor, at most.
     fn reach(&self) -> f32 {
         match self {
@@ -1615,11 +1641,15 @@ fn ring_px(coords: &[Coord<f64>], vp: &Viewport) -> Vec<[f32; 2]> {
 /// The line a stroke draws along `points` (in points): smoothed, then
 /// offset (`StrokeSymbol`).
 fn reshape(points: Vec<[f32; 2]>, line: &LineSymbol, closed: bool) -> Vec<[f32; 2]> {
-    if !line.reshapes() {
+    reshape_line(points, line.offset, line.smooth, closed)
+}
+
+fn reshape_line(points: Vec<[f32; 2]>, offset: f32, smooth: u8, closed: bool) -> Vec<[f32; 2]> {
+    if offset == 0.0 && smooth == 0 {
         return points;
     }
-    let smoothed = chaikin(&points, line.smooth, closed);
-    offset_polyline(&smoothed, line.offset, closed)
+    let smoothed = chaikin(&points, smooth, closed);
+    offset_polyline(&smoothed, offset, closed)
 }
 
 fn push_polygons(
@@ -1635,7 +1665,14 @@ fn push_polygons(
             .map(|poly| {
                 std::iter::once(poly.exterior())
                     .chain(poly.interiors())
-                    .map(|ring| ring_px(&ring.0, vp))
+                    .map(|ring| {
+                        let points = ring_px(&ring.0, vp);
+                        if marker.placement() == MarkerPlacement::Point {
+                            points
+                        } else {
+                            marker.reshape(points, true)
+                        }
+                    })
                     .collect()
             })
             .collect();
@@ -1707,7 +1744,10 @@ fn push_lines(
     fref: FeatureRef,
 ) {
     if let Some(marker) = pass.marker {
-        let parts: Vec<Vec<[f32; 2]>> = lines.iter().map(|l| ring_px(&l.0, vp)).collect();
+        let parts: Vec<Vec<[f32; 2]>> = lines
+            .iter()
+            .map(|l| marker.reshape(ring_px(&l.0, vp), false))
+            .collect();
         let anchors = match marker.placement() {
             // The midpoint of the longest part, as one marker per point.
             MarkerPlacement::Point => parts
@@ -2391,6 +2431,8 @@ mod tests {
                     }),
                     rotation: sql("r"),
                     placement: MarkerPlacement::Point,
+                    offset: 0.0.into(),
+                    smooth: 0,
                 }),
             ],
         };
@@ -2454,6 +2496,8 @@ mod tests {
             stroke: None,
             rotation: 0.0,
             placement,
+            offset: 0.0,
+            smooth: 0,
         })
     }
 
@@ -3125,9 +3169,141 @@ mod tests {
         }
     }
 
-    /// Markers placed along a line or ring follow the feature's own
-    /// geometry, as labels do, not the smoothed or offset line a stroke of
-    /// the same symbol draws: a symbol layer reshapes only its own line.
+    /// Marker geometry is reshaped before choosing interval positions and
+    /// directions, with the same pipeline as the casing and inner stroke.
+    #[test]
+    fn reshaped_markers_sit_on_the_drawn_stroke() {
+        let vp = unit_view();
+        let feature = fref();
+        let line = LineString::from(vec![(10.0, 50.0), (50.0, 50.0), (50.0, 90.0)]);
+        let geometries = [
+            Geometry::LineString(line),
+            Geometry::Polygon(Polygon::new(
+                LineString::from(vec![(10.0, 10.0), (60.0, 10.0), (60.0, 60.0), (10.0, 60.0)]),
+                vec![],
+            )),
+        ];
+        let symbol = std::sync::Arc::new(SvgSymbol::parse(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="black"/></svg>"#,
+        ));
+        for geom in &geometries {
+            for placement in [
+                MarkerPlacement::Interval {
+                    spacing: 10.0,
+                    align: true,
+                    offset: 2.0,
+                },
+                MarkerPlacement::Vertices,
+            ] {
+                for svg in [false, true] {
+                    let mut marker = placed_marker(MarkerShape::Bar, 4.0, placement);
+                    if svg {
+                        marker = ResolvedLayer::SvgMarker(SvgMarker {
+                            symbol: Some(symbol.clone()),
+                            size: 4.0,
+                            rotation: 0.0,
+                            placement,
+                            fill: None,
+                            stroke: None,
+                            offset: 3.0,
+                            smooth: 2,
+                        });
+                    } else if let ResolvedLayer::Marker(m) = &mut marker {
+                        m.offset = 3.0;
+                        m.smooth = 2;
+                    }
+                    let mut inner = line_layer(1.0, 3.0, 2, None);
+                    if let ResolvedLayer::Stroke(l) = &mut inner {
+                        l.stroke.dash = Some(vec![6.0, 6.0]);
+                    }
+                    let mut group = Group::default();
+                    push_geometry(
+                        &mut group,
+                        geom,
+                        &[line_layer(3.0, 3.0, 2, None), inner, marker],
+                        &vp,
+                        feature,
+                    );
+                    let mut drawn = Vec::new();
+                    for item in &group.items {
+                        match item {
+                            Item::Path(p) => drawn.push(p),
+                            Item::Group(g) => drawn.extend(paths(g)),
+                            other => panic!("not a marker or stroke: {other:?}"),
+                        }
+                    }
+                    assert_eq!(drawn[0].path, drawn[1].path, "casing and dashes align");
+                    let mut stroke = points_of(&drawn[0].path);
+                    assert!(stroke.len() > 4, "stroke really is smoothed");
+                    if matches!(geom, Geometry::Polygon(_)) {
+                        stroke.push(stroke[0]);
+                    }
+                    assert!(drawn.len() > 7, "many markers on every part");
+                    for marker in &drawn[2..] {
+                        let at = centre(marker);
+                        let distance = stroke
+                            .windows(2)
+                            .map(|s| {
+                                let d = [s[1][0] - s[0][0], s[1][1] - s[0][1]];
+                                let len2 = d[0] * d[0] + d[1] * d[1];
+                                let t = if len2 > 0.0 {
+                                    (((at[0] - s[0][0]) * d[0] + (at[1] - s[0][1]) * d[1]) / len2)
+                                        .clamp(0.0, 1.0)
+                                } else {
+                                    0.0
+                                };
+                                (at[0] - s[0][0] - t * d[0]).hypot(at[1] - s[0][1] - t * d[1])
+                            })
+                            .fold(f32::INFINITY, f32::min);
+                        assert!(
+                            distance < 0.5,
+                            "{placement:?}, SVG {svg}: marker {at:?} is {distance} pt off stroke"
+                        );
+                        assert_eq!(marker.feature, Some(feature));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn marker_offset_sql_is_signed_and_falls_back_to_zero() {
+        let symbol = Symbol {
+            layers: vec![
+                SymbolLayer::Marker(MarkerSymbol {
+                    offset: sql("-width"),
+                    smooth: 2,
+                    ..MarkerSymbol::new(MarkerShape::Bar, 4.0.into(), RED.into())
+                }),
+                SymbolLayer::SvgMarker(carto_core::SvgMarkerSymbol {
+                    offset: sql("-width"),
+                    smooth: 2,
+                    ..carto_core::SvgMarkerSymbol::new("bar.svg", 4.0.into())
+                }),
+            ],
+        };
+        let slots = [
+            slot(0, Property::MarkerOffset),
+            slot(1, Property::SvgMarkerOffset),
+        ];
+        let mut template = SymbolTemplate::new(&symbol, &slots, &Assets::new());
+        for (value, expected) in [
+            (Some(SlotValue::Number(-3.0)), -3.0),
+            (None, 0.0),
+            (Some(SlotValue::Number(f64::INFINITY)), 0.0),
+        ] {
+            let resolved = template.resolve(&[value.clone(), value]);
+            assert_eq!(marker(&resolved, 0).offset, expected);
+            assert_eq!(marker(&resolved, 0).smooth, 2);
+            let ResolvedLayer::SvgMarker(m) = &resolved.layers[1] else {
+                panic!("SVG marker")
+            };
+            assert_eq!((m.offset, m.smooth), (expected, 2));
+        }
+    }
+
+    /// Existing styles keep markers on feature geometry unless they opt
+    /// into reshaping; a sibling stroke does not change marker settings.
     #[test]
     fn markers_along_a_reshaped_stroke_follow_the_feature() {
         let vp = unit_view();
@@ -3211,6 +3387,8 @@ mod tests {
             },
             fill: None,
             stroke: None,
+            offset: 0.0,
+            smooth: 0,
         });
         let layers = [line_layer(2.0, 3.0, 4, Some(Arrows::default())), svg];
         let mut group = Group::default();
