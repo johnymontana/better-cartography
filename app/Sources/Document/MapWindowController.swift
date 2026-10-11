@@ -10,6 +10,8 @@ final class MapWindowController: NSWindowController {
     private var canvas: MapCanvasViewController?
     private var toolControl: NSSegmentedControl?
     private static let canvasTools = NSToolbarItem.Identifier("CanvasTools")
+    private var attributeTable: NSSplitViewItem?
+    private var layersSidebar: NSSplitViewItem?
 
     convenience init(document: MapDocument) {
         let window = NSWindow(
@@ -29,8 +31,18 @@ final class MapWindowController: NSWindowController {
         sidebar.minimumThickness = 220
         sidebar.canCollapse = true
         split.addSplitViewItem(sidebar)
+        self.layersSidebar = sidebar
         let canvas = MapCanvasViewController(document: document)
-        split.addSplitViewItem(NSSplitViewItem(viewController: canvas))
+        let content = NSSplitViewController()
+        content.splitView.isVertical = false
+        content.addSplitViewItem(NSSplitViewItem(viewController: canvas))
+        let table = NSSplitViewItem(viewController: NSHostingController(rootView: AttributeTableView(document: document)))
+        table.minimumThickness = 160
+        table.canCollapse = true
+        table.isCollapsed = true
+        content.addSplitViewItem(table)
+        split.addSplitViewItem(NSSplitViewItem(viewController: content))
+        self.attributeTable = table
         window.contentViewController = split
         self.canvas = canvas
         canvas.onLabelsModeChanged = { [weak self] enabled in self?.toolControl?.selectedSegment = enabled ? 1 : 0 }
@@ -45,6 +57,15 @@ final class MapWindowController: NSWindowController {
 
     @IBAction func toggleLabels(_ sender: Any?) { canvas?.toggleLabels(sender) }
     @objc private func chooseCanvasTool(_ sender: NSSegmentedControl) { canvas?.setLabelsMode(sender.selectedSegment == 1) }
+    @IBAction func toggleLayersSidebar(_ sender: Any?) {
+        guard let layersSidebar else { return }
+        layersSidebar.animator().isCollapsed.toggle()
+    }
+
+    @IBAction func toggleAttributeTable(_ sender: Any?) {
+        guard let attributeTable else { return }
+        attributeTable.animator().isCollapsed.toggle()
+    }
 
     @IBAction func zoomToFit(_ sender: Any?) { canvas?.zoomToFit(sender) }
     @IBAction func zoomIn(_ sender: Any?) { canvas?.zoomIn(sender) }

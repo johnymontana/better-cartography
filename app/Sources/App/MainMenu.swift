@@ -85,8 +85,11 @@ enum MainMenu {
         m.addItem(.separator())
         m.addItem(withTitle: "Labels Tool", action: #selector(MapWindowController.toggleLabels(_:)), keyEquivalent: "")
         let sidebar = m.addItem(withTitle: "Toggle Layers Sidebar",
-                                action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "l")
+                                action: #selector(MapWindowController.toggleLayersSidebar(_:)), keyEquivalent: "l")
         sidebar.keyEquivalentModifierMask = [.command, .control]
+        let table = m.addItem(withTitle: "Attribute Table",
+                              action: #selector(MapWindowController.toggleAttributeTable(_:)), keyEquivalent: "t")
+        table.keyEquivalentModifierMask = [.command, .option]
         return item("View", m)
     }
 

@@ -93,6 +93,12 @@ targets:
       - path: Sources/Projection/ProjectionParameters.swift
       - path: Sources/Inspectors/RasterOptions.swift
       - path: Sources/Canvas/LabelGeometry.swift
+      - path: Sources/Table/AttributeTableModel.swift
+      - path: Sources/Table/AttributeTableValues.swift
+      - path: Sources/Table/NativeAttributeTable.swift
+    dependencies:
+      - package: CartoEngine
+        product: CartoEngine
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
