@@ -96,6 +96,7 @@ targets:
       - path: Sources/Table/AttributeTableModel.swift
       - path: Sources/Table/AttributeTableValues.swift
       - path: Sources/Table/NativeAttributeTable.swift
+      - path: Sources/Document/PendingDocumentEdits.swift
     dependencies:
       - package: CartoEngine
         product: CartoEngine
