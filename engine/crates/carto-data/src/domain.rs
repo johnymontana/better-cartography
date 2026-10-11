@@ -232,6 +232,16 @@ impl Polygon {
 }
 
 impl ProjectionDomain {
+    /// Latitude bounds for a map drawn on a sheet, in degrees. Raster
+    /// footprints use the same finite limits as vector domain clipping;
+    /// spherical-cap projections have no single latitude interval.
+    pub(crate) fn latitude_limits(&self) -> Option<(f64, f64)> {
+        match self.shape {
+            Shape::Sheet { lat_range, .. } => Some(lat_range),
+            Shape::Cap { .. } => None,
+        }
+    }
+
     /// The domain of `crs` (anything [`validate_crs`](crate::validate_crs)
     /// accepts), or `None` for a geographic CRS, a method without a known
     /// domain, or a CRS GDAL cannot read. Its longitudes are those of data

@@ -10,6 +10,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   local CI. Missing caches and failed clones fall back cleanly to a cold build; concurrent
   local CI runs serialize so they cannot copy or reset a running build (#244).
 ### Fixed
+- Global raster imports fit within the map projection's finite latitude limits,
+  and heavily zoomed-out reprojection still selects raster overviews when GDAL's
+  automatic sampling misses the visible world (#298).
 - Invalid custom projection errors use a plain accessible text node, avoiding
   recursive accessibility-label lookup in the selectable preview error (#299).
 - Remote raster and PMTiles metadata sheets remain cancelable while loading and

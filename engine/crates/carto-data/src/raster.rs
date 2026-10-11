@@ -80,6 +80,26 @@ impl RasterInfo {
         if let Some(src) = self.crs_wkt.as_deref().and_then(target_srs) {
             let target = target_srs(target_crs)?;
             if src != target {
+                // A geographic, axis-aligned raster can reach a pole even
+                // when the map's finite domain stops before it. PROJ returns
+                // a huge finite Mercator coordinate for 90°, which makes a
+                // fitted world almost invisible. Clip this footprint to the
+                // same latitude limits used for vector layers before sampling.
+                if src.is_geographic() && gt[2] == 0.0 && gt[4] == 0.0 {
+                    let limits =
+                        crate::domain::ProjectionDomain::for_crs(target_crs, 0.0, 1.0, 0.0)
+                            .and_then(|d| d.latitude_limits());
+                    if let Some((south, north)) = limits {
+                        let degrees_per_unit = src.angular_units().to_degrees();
+                        let (south, north) = (south / degrees_per_unit, north / degrees_per_unit);
+                        if ys.iter().all(|&y| y < south) || ys.iter().all(|&y| y > north) {
+                            return None;
+                        }
+                        for y in &mut ys {
+                            *y = y.clamp(south, north);
+                        }
+                    }
+                }
                 let to_target = CoordTransform::new(&src, &target).ok()?;
                 for k in 0..xs.len() {
                     let (x, y) = (&mut xs[k..=k], &mut ys[k..=k]);
@@ -611,7 +631,13 @@ impl RasterReader {
         // outline. With the check, a sample whose source point does not map
         // back to it is left out. For this thread and this call only.
         gdal::config::set_thread_local_config_option("CHECK_WITH_INVERT_PROJ", "YES")?;
-        let warped = self.warp_into(&dst, &args);
+        let warped = (|| {
+            if let Some(overview) = self.warp_overview_fallback(&dst) {
+                args.add_string("-ovr")?;
+                args.add_string(&overview.to_string())?;
+            }
+            self.warp_into(&dst, &args)
+        })();
         gdal::config::clear_thread_local_config_option("CHECK_WITH_INVERT_PROJ")?;
         warped?;
         let read = |k: usize| -> Result<Vec<f32>, DataError> {
@@ -634,6 +660,122 @@ impl RasterReader {
             out.push(data);
         }
         Ok(out)
+    }
+
+    /// GDAL AUTO estimates the source window from a 10×10 inverse grid.
+    /// A zoomed-out view can place the entire projected raster between its
+    /// samples. Only in that degenerate case, supplement it with source-grid
+    /// points that project into the destination. Dividing their source span
+    /// by the *whole* output size conservatively retains extra detail when
+    /// the raster occupies only a small part of the viewport.
+    fn warp_overview_fallback(&self, dst: &Dataset) -> Option<usize> {
+        let band = self.band(1).ok()?;
+        let count = band.overview_count().ok()?;
+        if count == 0 {
+            return None;
+        }
+        let source = self.dataset().ok()?;
+        // SAFETY: both datasets outlive the transformer. Its point arrays
+        // have matching lengths, and it is destroyed after the closure even
+        // when no fallback can be established.
+        unsafe {
+            let transformer = gdal_sys::GDALCreateGenImgProjTransformer2(
+                source.c_dataset(),
+                dst.c_dataset(),
+                std::ptr::null_mut(),
+            );
+            if transformer.is_null() {
+                return None;
+            }
+            let selected = (|| {
+                let (width, height) = dst.raster_size();
+                let grid = |w: usize, h: usize, n: usize| {
+                    (0..n)
+                        .flat_map(move |i| {
+                            (0..n).map(move |j| {
+                                [
+                                    w as f64 * i as f64 / (n - 1) as f64,
+                                    h as f64 * j as f64 / (n - 1) as f64,
+                                ]
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let transform = |points: &[[f64; 2]], inverse: bool| {
+                    let mut xs: Vec<_> = points.iter().map(|p| p[0]).collect();
+                    let mut ys: Vec<_> = points.iter().map(|p| p[1]).collect();
+                    let mut zs = vec![0.0; points.len()];
+                    let mut success = vec![0; points.len()];
+                    gdal_sys::GDALGenImgProjTransform(
+                        transformer,
+                        i32::from(inverse),
+                        points.len() as i32,
+                        xs.as_mut_ptr(),
+                        ys.as_mut_ptr(),
+                        zs.as_mut_ptr(),
+                        success.as_mut_ptr(),
+                    );
+                    xs.into_iter()
+                        .zip(ys)
+                        .zip(success)
+                        .map(|((x, y), valid)| {
+                            (valid != 0 && x.is_finite() && y.is_finite()).then_some([x, y])
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let bounds = |points: Vec<[f64; 2]>| {
+                    points.into_iter().fold(None::<Bbox>, |bounds, [x, y]| {
+                        let p = Bbox::new(x, y, x, y);
+                        Some(match bounds {
+                            Some(mut b) => {
+                                b.expand_to_include(&p);
+                                b
+                            }
+                            None => p,
+                        })
+                    })
+                };
+                let inverse = transform(&grid(width, height, 10), true);
+                if bounds(inverse.into_iter().flatten().collect())
+                    .is_some_and(|b| b.width() > 0.0 && b.height() > 0.0)
+                {
+                    // Preserve GDAL's normal AUTO policy, including close
+                    // views where using the base pixels is intentional.
+                    return None;
+                }
+                let points = grid(self.info.width, self.info.height, 21);
+                let projected = transform(&points, false);
+                let visible = points
+                    .into_iter()
+                    .zip(projected)
+                    .filter_map(|(p, q)| {
+                        q.filter(|q| {
+                            q[0] >= 0.0
+                                && q[1] >= 0.0
+                                && q[0] <= width as f64
+                                && q[1] <= height as f64
+                        })
+                        .map(|_| p)
+                    })
+                    .collect();
+                let b = bounds(visible)?;
+                let ratio = (b.width() / width as f64).min(b.height() / height as f64);
+                let mut best = None;
+                let mut best_factor = 1.0;
+                for level in 0..count as usize {
+                    let overview = band.overview(level).ok()?;
+                    let factor = (self.info.width as f64 / overview.x_size() as f64)
+                        .max(self.info.height as f64 / overview.y_size() as f64);
+                    if factor > best_factor && factor <= ratio {
+                        best = Some(level);
+                        best_factor = factor;
+                    }
+                }
+                best
+            })();
+            gdal_sys::GDALDestroyGenImgProjTransformer(transformer);
+            selected
+        }
     }
 
     /// `GDALWarp` of the raster into `dst` with the gdalwarp arguments
@@ -1387,6 +1529,88 @@ mod tests {
             }
         }
         assert!(exact * 10 >= inside * 7, "{exact} of {inside} exact");
+    }
+
+    #[test]
+    fn projected_world_uses_overviews_but_close_views_keep_base_pixels() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("world.tif");
+        let mut ds = DriverManager::get_driver_by_name("GTiff")
+            .unwrap()
+            .create_with_band_type::<u16, _>(&path, 1024, 512, 1)
+            .unwrap();
+        ds.set_geo_transform(&[-180.0, 360.0 / 1024.0, 0.0, 90.0, 0.0, -180.0 / 512.0])
+            .unwrap();
+        ds.set_projection(&crs_wkt("EPSG:4326").unwrap()).unwrap();
+        ds.rasterband(1).unwrap().fill(100.0, None).unwrap();
+        // Non-power-of-two sizes exercise actual overview dimensions.
+        ds.build_overviews("NEAREST", &[3, 5, 9, 17], &[]).unwrap();
+        let band = ds.rasterband(1).unwrap();
+        for i in 0..band.overview_count().unwrap() {
+            band.overview(i as usize)
+                .unwrap()
+                .fill(700.0 + 100.0 * f64::from(i), None)
+                .unwrap();
+        }
+        ds.close().unwrap();
+        let reader = RasterReader::open(&path).unwrap();
+        let fitted = reader.extent_in("EPSG:3857").unwrap();
+        assert!((fitted.max_x - 20_037_508.343).abs() < 1.0);
+        assert!(fitted.min_y < -20_000_000.0 && fitted.min_y > -20_100_000.0);
+        assert!(fitted.max_y > 20_000_000.0 && fitted.max_y < 20_100_000.0);
+        assert_eq!(
+            reader.extent_in("EPSG:4326"),
+            Some(Bbox::new(-180.0, -90.0, 180.0, 90.0))
+        );
+        let equal_earth = reader.extent_in("EPSG:8857").unwrap();
+        assert!(equal_earth.width() > 34_000_000.0 && equal_earth.width() < 35_000_000.0);
+        assert!(equal_earth.height() > 16_000_000.0 && equal_earth.height() < 17_000_000.0);
+        let mut polar = reader.info().clone();
+        polar.geo_transform = Some([-180.0, 360.0 / 1024.0, 0.0, 90.0, 0.0, -1.0 / 512.0]);
+        assert!(polar.extent_in("EPSG:3857").is_none());
+        assert!(polar.extent_in("EPSG:8857").is_some());
+        // A world raster's pole-inclusive Mercator fit from native COG
+        // acceptance. Most of this viewport is outside the valid map.
+        let extent = Bbox::new(-400172323.557, -266781549.038, 400172323.557, 266781549.038);
+        let world = reader
+            .read_window("EPSG:3857", extent, 96, 64, &[1], Resampling::Nearest, true)
+            .unwrap();
+        let values: Vec<_> = world.bands[0]
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite())
+            .collect();
+        assert!(!values.is_empty());
+        assert!(
+            values.iter().all(|&v| v == 800.0),
+            "world read did not use the suitable overview"
+        );
+        let close = reader
+            .read_window(
+                "EPSG:3857",
+                Bbox::new(0.0, 0.0, 100_000.0, 100_000.0),
+                96,
+                64,
+                &[1],
+                Resampling::Nearest,
+                true,
+            )
+            .unwrap();
+        assert!(close.bands[0].iter().all(|&v| v == 100.0));
+        let edge = reader
+            .read_window(
+                "EPSG:3857",
+                Bbox::new(20_000_000.0, 0.0, 20_100_000.0, 100_000.0),
+                96,
+                64,
+                &[1],
+                Resampling::Nearest,
+                true,
+            )
+            .unwrap();
+        assert!(edge.bands[0].contains(&100.0));
+        assert!(edge.bands[0].iter().any(|v| v.is_nan()));
+        assert!(edge.bands[0].iter().all(|v| v.is_nan() || *v == 100.0));
     }
 
     #[test]

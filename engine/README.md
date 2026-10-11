@@ -627,6 +627,12 @@ at the world view (`RUST_LOG=carto_data=debug` logs each read's window and buffe
 raster worker retains readers, reopening a local file when it changes. A raster that cannot
 be read produces a render warning: `layer “dem”: could not read dem.tif: <GDAL's message>`.
 
+When an extremely wide projected view falls between GDAL's automatic overview samples,
+forward samples of the visible source footprint supply a conservative resolution estimate.
+Ordinary views retain GDAL's automatic selection, and close views retain source-pixel detail.
+Initial fits of axis-aligned geographic rasters use the map projection's shared latitude
+limits, so a global raster's poles do not expand a Mercator view to near-infinite coordinates.
+
 ### Remote COGs and background loading
 
 Use **File › Add from URL…** to add an HTTP(S) raster in the app, or
