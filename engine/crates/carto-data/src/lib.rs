@@ -14,6 +14,7 @@ mod raster_pmtiles;
 pub mod runtime;
 pub mod style_query;
 pub mod table;
+pub mod terrain;
 pub mod tiles;
 pub mod vector;
 pub mod window;

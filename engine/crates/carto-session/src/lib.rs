@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 mod data_commands;
 mod pmtiles;
+pub mod terrain;
 mod tile_layers;
 mod vector_tiles;
 pub use carto_data::pmtiles::{PmtilesInfo, PmtilesVectorLayer, TileType};

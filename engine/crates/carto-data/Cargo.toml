@@ -7,6 +7,13 @@ license.workspace = true
 
 [dependencies]
 carto-core = { workspace = true }
+carto-terrain = { workspace = true }
+sha2 = "0.10"
+url = "2"
+libc = "0.2"
+quick-xml = "0.39"
+png = "0.18"
+tempfile = { workspace = true }
 duckdb = { version = "1", features = ["bundled", "json", "parquet"] }
 # crates.io 0.18 predates GDAL 3.13; main has pre-built 3.13 bindings. Re-pin to a release when published.
 gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf" }
@@ -23,4 +30,7 @@ ruzstd = "0.9"
 
 [dev-dependencies]
 carto-testkit = { workspace = true }
-tempfile = { workspace = true }
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"

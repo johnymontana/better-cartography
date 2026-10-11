@@ -1,0 +1,1156 @@
+//! Fixed horizontal operations. Native PROJ objects stay on the provider worker.
+use std::collections::BTreeMap;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use carto_core::terrain::{ProcessingGrid, ResolvedHorizontalOperation, TerrainProjectionResource};
+use carto_core::{Bbox, Crs};
+use carto_terrain::sampling::MappedFootprint;
+use carto_terrain::{TerrainMemoryReservation, TerrainReadControl, TerrainReadError};
+use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
+
+use super::acquire::sha_file;
+use super::util::QuietErrors;
+use super::{Result, invalid};
+
+// Public PROJ C ABI; libproj is already a GDAL runtime dependency in development
+// and the private preview bundle. No second projection implementation/client.
+unsafe extern "C" {
+    fn proj_context_create() -> *mut c_void;
+    fn proj_context_destroy(context: *mut c_void) -> *mut c_void;
+    fn proj_context_set_search_paths(
+        context: *mut c_void,
+        count: c_int,
+        paths: *const *const c_char,
+    );
+    fn proj_context_set_enable_network(context: *mut c_void, enabled: c_int) -> c_int;
+    fn proj_context_set_file_finder(
+        context: *mut c_void,
+        finder: Option<
+            unsafe extern "C" fn(*mut c_void, *const c_char, *mut c_void) -> *const c_char,
+        >,
+        data: *mut c_void,
+    );
+    fn proj_grid_get_info_from_database(
+        context: *mut c_void,
+        name: *const c_char,
+        full: *mut *const c_char,
+        package: *mut *const c_char,
+        url: *mut *const c_char,
+        direct: *mut c_int,
+        license: *mut c_int,
+        available: *mut c_int,
+    ) -> c_int;
+    fn proj_context_get_database_path(context: *mut c_void) -> *const c_char;
+    fn proj_log_func(
+        context: *mut c_void,
+        data: *mut c_void,
+        logger: Option<unsafe extern "C" fn(*mut c_void, c_int, *const c_char)>,
+    );
+    fn proj_create(context: *mut c_void, definition: *const c_char) -> *mut c_void;
+    fn proj_create_crs_to_crs_from_pj(
+        context: *mut c_void,
+        source: *const c_void,
+        target: *const c_void,
+        area: *mut c_void,
+        options: *const *const c_char,
+    ) -> *mut c_void;
+    fn proj_normalize_for_visualization(context: *mut c_void, object: *const c_void)
+    -> *mut c_void;
+    fn proj_get_type(object: *const c_void) -> c_int;
+    fn proj_crs_get_geodetic_crs(context: *mut c_void, object: *const c_void) -> *mut c_void;
+    fn proj_crs_get_datum(context: *mut c_void, object: *const c_void) -> *mut c_void;
+    fn proj_crs_get_datum_ensemble(context: *mut c_void, object: *const c_void) -> *mut c_void;
+    fn proj_destroy(object: *mut c_void) -> *mut c_void;
+    fn proj_area_create() -> *mut c_void;
+    fn proj_area_destroy(area: *mut c_void);
+    fn proj_area_set_bbox(area: *mut c_void, west: f64, south: f64, east: f64, north: f64);
+    fn proj_as_proj_string(
+        context: *mut c_void,
+        object: *const c_void,
+        kind: c_int,
+        options: *const *const c_char,
+    ) -> *const c_char;
+    fn proj_trans_generic(
+        object: *mut c_void,
+        direction: c_int,
+        x: *mut f64,
+        sx: usize,
+        nx: usize,
+        y: *mut f64,
+        sy: usize,
+        ny: usize,
+        z: *mut f64,
+        sz: usize,
+        nz: usize,
+        t: *mut f64,
+        st: usize,
+        nt: usize,
+    ) -> usize;
+    fn proj_errno_reset(object: *const c_void) -> c_int;
+    fn proj_errno(object: *const c_void) -> c_int;
+    fn proj_coordoperation_get_grid_used_count(
+        context: *mut c_void,
+        object: *const c_void,
+    ) -> c_int;
+    fn proj_coordoperation_get_grid_used(
+        context: *mut c_void,
+        object: *const c_void,
+        index: c_int,
+        name: *mut *const c_char,
+        full: *mut *const c_char,
+        package: *mut *const c_char,
+        url: *mut *const c_char,
+        direct: *mut c_int,
+        license: *mut c_int,
+        available: *mut c_int,
+    ) -> c_int;
+}
+unsafe extern "C" fn quiet(_: *mut c_void, _: c_int, _: *const c_char) {}
+struct Context(*mut c_void);
+impl Context {
+    fn new() -> Result<Self> {
+        let context = unsafe { proj_context_create() };
+        if context.is_null() {
+            return Err(invalid("PROJ context creation failed"));
+        }
+        let result = Self(context);
+        unsafe {
+            proj_context_set_enable_network(context, 0);
+            proj_log_func(context, std::ptr::null_mut(), Some(quiet));
+            let paths = gdal_sys::OSRGetPROJSearchPaths();
+            if !paths.is_null() {
+                let mut n = 0;
+                while n < 128 && !(*paths.add(n)).is_null() {
+                    n += 1;
+                }
+                proj_context_set_search_paths(context, n as c_int, paths.cast());
+                gdal_sys::CSLDestroy(paths);
+            }
+        }
+        Ok(result)
+    }
+    fn grid(&self, name: &str) -> Result<PathBuf> {
+        let name = CString::new(name).map_err(|_| invalid("invalid projection resource name"))?;
+        let mut full = std::ptr::null();
+        let mut available = 0;
+        let ok = unsafe {
+            proj_grid_get_info_from_database(
+                self.0,
+                name.as_ptr(),
+                &mut full,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut available,
+            )
+        };
+        if ok == 0 || available == 0 || full.is_null() {
+            return Err(invalid(
+                "required projection grid cannot be resolved offline",
+            ));
+        }
+        Ok(PathBuf::from(
+            unsafe { CStr::from_ptr(full) }
+                .to_str()
+                .map_err(|_| invalid("projection resource path is not UTF-8"))?,
+        ))
+    }
+    fn database(&self) -> Result<PathBuf> {
+        let path = unsafe { proj_context_get_database_path(self.0) };
+        if path.is_null() {
+            return Err(invalid("PROJ database unavailable"));
+        }
+        Ok(PathBuf::from(
+            unsafe { CStr::from_ptr(path) }
+                .to_str()
+                .map_err(|_| invalid("PROJ resource path is not UTF-8"))?,
+        ))
+    }
+}
+impl Drop for Context {
+    fn drop(&mut self) {
+        unsafe { proj_context_destroy(self.0) };
+    }
+}
+struct Object(*mut c_void);
+impl Object {
+    fn new(context: &Context, definition: &str) -> Result<Self> {
+        let definition =
+            CString::new(definition).map_err(|_| invalid("projection definition contains NUL"))?;
+        let object = unsafe { proj_create(context.0, definition.as_ptr()) };
+        if object.is_null() {
+            Err(invalid("cannot create horizontal projection"))
+        } else {
+            Ok(Self(object))
+        }
+    }
+}
+impl Drop for Object {
+    fn drop(&mut self) {
+        unsafe { proj_destroy(self.0) };
+    }
+}
+
+pub(super) fn wkt2(srs: &SpatialRef) -> Result<String> {
+    let mut text = std::ptr::null_mut();
+    let options = [c"FORMAT=WKT2_2019".as_ptr(), std::ptr::null()];
+    let status =
+        unsafe { gdal_sys::OSRExportToWktEx(srs.to_c_hsrs(), &mut text, options.as_ptr()) };
+    let result = if status != 0 || text.is_null() {
+        Err(invalid(
+            "cannot export horizontal CRS without losing datum metadata",
+        ))
+    } else {
+        unsafe { CStr::from_ptr(text) }
+            .to_str()
+            .map(str::to_owned)
+            .map_err(|_| invalid("horizontal CRS metadata is not UTF-8"))
+    };
+    unsafe { gdal_sys::VSIFree(text.cast()) };
+    result
+}
+fn reject_dynamic(srs: &SpatialRef) -> Result<()> {
+    if unsafe { gdal_sys::OSRGetCoordinateEpoch(srs.to_c_hsrs()) } != 0.0 {
+        return Err(TerrainReadError::InvalidTransform(
+            "epoch-tagged terrain CRS requires explicit epoch support".into(),
+        ));
+    }
+    // GDAL IsDynamic treats the WGS84 ensemble as dynamic. The ensemble is not
+    // a named realization/epoch and remains useful for static horizontal maps.
+    // Inspect the actual datum type, preserving ensemble metadata with WKT2.
+    let context = Context::new()?;
+    let crs = Object::new(&context, &wkt2(srs)?)?;
+    let geodetic = unsafe { proj_crs_get_geodetic_crs(context.0, crs.0) };
+    let geodetic = (!geodetic.is_null()).then_some(Object(geodetic));
+    let reference = geodetic.as_ref().unwrap_or(&crs);
+    let ensemble = unsafe { proj_crs_get_datum_ensemble(context.0, reference.0) };
+    if !ensemble.is_null() {
+        drop(Object(ensemble));
+        return Ok(());
+    }
+    let datum = unsafe { proj_crs_get_datum(context.0, reference.0) };
+    if datum.is_null() {
+        return Err(invalid("cannot establish a static terrain datum"));
+    }
+    let datum = Object(datum);
+    // Public PJ_TYPE enum: dynamic geodetic=4, dynamic vertical=6.
+    if matches!(unsafe { proj_get_type(datum.0) }, 4 | 6) {
+        return Err(TerrainReadError::InvalidTransform(
+            "dynamic terrain reference frame requires explicit epoch support; choose a static horizontal CRS".into()));
+    }
+    Ok(())
+}
+fn validate_static_pipeline(pipeline: &str) -> Result<()> {
+    // Epochs are deliberately unresolved in this provider version. Also refuse
+    // optional resource fallbacks: every used grid must be pinned and present.
+    for token in pipeline.split_whitespace() {
+        let (key, value) = token
+            .trim_start_matches('+')
+            .split_once('=')
+            .unwrap_or((token, ""));
+        if matches!(
+            key,
+            "t_epoch"
+                | "t_final"
+                | "t_obs"
+                | "dt"
+                | "dx"
+                | "dy"
+                | "dz"
+                | "drx"
+                | "dry"
+                | "drz"
+                | "ds"
+        ) || (key == "proj" && matches!(value, "deformation" | "defmodel" | "velocitygrid"))
+            || (matches!(key, "grids" | "nadgrids" | "geoidgrids") && value.contains('@'))
+        {
+            return Err(TerrainReadError::InvalidTransform(
+                "terrain requires a static horizontal operation with mandatory pinned resources; epoch-dependent or optional-grid operations are unsupported".into()));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn horizontal(crs: &Crs) -> Result<Crs> {
+    let _quiet = QuietErrors::new();
+    let mut srs = SpatialRef::from_definition(&crs.to_auth_string())
+        .map_err(|_| TerrainReadError::InvalidTransform("source CRS is invalid".into()))?;
+    reject_dynamic(&srs)?;
+    unsafe {
+        gdal_sys::OSRStripVertical(srs.to_c_hsrs());
+        gdal_sys::OSRDemoteTo2D(srs.to_c_hsrs(), std::ptr::null());
+    }
+    srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    Ok(Crs::Proj {
+        definition: wkt2(&srs)?,
+    })
+}
+pub(crate) fn validate_grid(grid: &ProcessingGrid) -> Result<()> {
+    grid.validate()
+        .map_err(|e| TerrainReadError::InvalidConfiguration(e.to_string()))?;
+    let srs = SpatialRef::from_definition(&grid.crs.to_auth_string())
+        .map_err(|_| invalid("processing CRS is invalid"))?;
+    reject_dynamic(&srs)?;
+    if !srs.is_projected() || (srs.linear_units() - 1.0).abs() > 1e-12 {
+        return Err(TerrainReadError::InvalidConfiguration(
+            "processing grid must have projected metre XY coordinates".into(),
+        ));
+    }
+    Ok(())
+}
+fn area(grid: &ProcessingGrid) -> Result<Bbox> {
+    let mut source = SpatialRef::from_definition(&grid.crs.to_auth_string())
+        .map_err(|_| invalid("processing CRS unavailable"))?;
+    let mut target = SpatialRef::from_epsg(4326).map_err(|_| invalid("WGS84 unavailable"))?;
+    source.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    target.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    let transform = CoordTransform::new(&source, &target)
+        .map_err(|_| invalid("processing region cannot be located in WGS84"))?;
+    let extent = grid.extent().map_err(|e| invalid(e.to_string()))?;
+    let mut result = Bbox::new(
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for row in 0..=8 {
+        for col in 0..=8 {
+            let mut x = [extent.min_x + (extent.max_x - extent.min_x) * f64::from(col) / 8.0];
+            let mut y = [extent.min_y + (extent.max_y - extent.min_y) * f64::from(row) / 8.0];
+            transform.transform_coords(&mut x,&mut y,&mut []).map_err(|_|TerrainReadError::InvalidTransform("processing extent crosses an unsupported projection domain; choose a compact valid region".into()))?;
+            if !x[0].is_finite() || !y[0].is_finite() || x[0].abs() > 180.0 || y[0].abs() > 90.0 {
+                return Err(invalid(
+                    "processing extent is outside the horizontal transform domain",
+                ));
+            }
+            result.min_x = result.min_x.min(x[0]);
+            result.max_x = result.max_x.max(x[0]);
+            result.min_y = result.min_y.min(y[0]);
+            result.max_y = result.max_y.max(y[0]);
+        }
+    }
+    if result.max_x - result.min_x > 180.0 {
+        return Err(invalid(
+            "antimeridian-spanning terrain preparation needs a split processing region",
+        ));
+    }
+    Ok(result)
+}
+
+pub(crate) fn resolve(
+    grid: &ProcessingGrid,
+    source: &Crs,
+    control: &TerrainReadControl,
+) -> Result<ResolvedHorizontalOperation> {
+    validate_grid(grid)?;
+    control.check_cancelled()?;
+    let aoi = area(grid)?;
+    let context = Context::new()?;
+    let from = Object::new(&context, &horizontal(&grid.crs)?.to_auth_string())?;
+    let to = Object::new(&context, &source.to_auth_string())?;
+    let area = unsafe { proj_area_create() };
+    if area.is_null() {
+        return Err(invalid("PROJ area allocation failed"));
+    }
+    unsafe { proj_area_set_bbox(area, aoi.min_x, aoi.min_y, aoi.max_x, aoi.max_y) };
+    let options = [
+        c"ALLOW_BALLPARK=NO".as_ptr(),
+        c"ONLY_BEST=YES".as_ptr(),
+        std::ptr::null(),
+    ];
+    let raw =
+        unsafe { proj_create_crs_to_crs_from_pj(context.0, from.0, to.0, area, options.as_ptr()) };
+    unsafe { proj_area_destroy(area) };
+    if raw.is_null() {
+        return Err(TerrainReadError::InvalidTransform("no available accurate horizontal operation for this region; install required PROJ resources or choose another explicit CRS".into()));
+    }
+    let operation = Object(raw);
+    let normal = unsafe { proj_normalize_for_visualization(context.0, operation.0) };
+    if normal.is_null() {
+        return Err(invalid("cannot normalize horizontal coordinate axis order"));
+    }
+    let normalized = Object(normal);
+    let definition = unsafe { proj_as_proj_string(context.0, normalized.0, 0, std::ptr::null()) };
+    if definition.is_null() {
+        return Err(TerrainReadError::InvalidTransform("region requires multiple dynamic coordinate operations; split the region or choose an explicit source/processing CRS pair".into()));
+    }
+    let pipeline = unsafe { CStr::from_ptr(definition) }
+        .to_str()
+        .map_err(|_| invalid("invalid horizontal pipeline encoding"))?
+        .to_owned();
+    validate_static_pipeline(&pipeline)?;
+    if pipeline.contains("http:") || pipeline.contains("https:") {
+        return Err(invalid(
+            "horizontal operation must use offline verified resources",
+        ));
+    }
+    let mut grids = Vec::new();
+    let count = unsafe { proj_coordoperation_get_grid_used_count(context.0, operation.0) };
+    for i in 0..count {
+        control.check_cancelled()?;
+        let mut name = std::ptr::null();
+        let mut full = std::ptr::null();
+        let mut package = std::ptr::null();
+        let mut url = std::ptr::null();
+        let (mut direct, mut license, mut available) = (0, 0, 0);
+        let ok = unsafe {
+            proj_coordoperation_get_grid_used(
+                context.0,
+                operation.0,
+                i,
+                &mut name,
+                &mut full,
+                &mut package,
+                &mut url,
+                &mut direct,
+                &mut license,
+                &mut available,
+            )
+        };
+        if ok == 0 || available == 0 || name.is_null() || full.is_null() {
+            return Err(invalid(
+                "required horizontal projection grid is unavailable offline",
+            ));
+        }
+        let name = unsafe { CStr::from_ptr(name) }
+            .to_str()
+            .map_err(|_| invalid("projection resource name is not UTF-8"))?
+            .to_owned();
+        if Path::new(&name).file_name().and_then(|v| v.to_str()) != Some(name.as_str()) {
+            return Err(invalid("projection grid must use a resource basename"));
+        }
+        let full = Path::new(
+            unsafe { CStr::from_ptr(full) }
+                .to_str()
+                .map_err(|_| invalid("projection resource path is not UTF-8"))?,
+        );
+        grids.push(TerrainProjectionResource {
+            name,
+            sha256: sha_file(full, control)?,
+            managed_file: None,
+        });
+    }
+    let mut major = 0;
+    let mut minor = 0;
+    let mut patch = 0;
+    unsafe { gdal_sys::OSRGetPROJVersion(&mut major, &mut minor, &mut patch) };
+    Ok(ResolvedHorizontalOperation {
+        source_crs: source.clone(),
+        processing_crs: grid.crs.clone(),
+        pipeline,
+        area_of_interest_wgs84: aoi,
+        source_epoch: None,
+        processing_epoch: None,
+        proj_version: format!("{major}.{minor}.{patch}"),
+        proj_db_sha256: sha_file(&context.database()?, control)?,
+        grids,
+    })
+}
+
+struct ResourcePaths {
+    files: BTreeMap<Vec<u8>, CString>,
+    denied: CString,
+}
+unsafe extern "C" fn pinned_file(
+    _: *mut c_void,
+    name: *const c_char,
+    data: *mut c_void,
+) -> *const c_char {
+    // The boxed table outlives its context; callbacks only borrow stable C strings.
+    if name.is_null() || data.is_null() {
+        return std::ptr::null();
+    }
+    let table = unsafe { &*data.cast::<ResourcePaths>() };
+    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
+    table.files.get(name).unwrap_or(&table.denied).as_ptr()
+}
+// This is a disk staging ceiling, independent of the job's live memory cap.
+// Exceeding it is an explicit preparation error, never an approximate operation.
+const MAX_PROJECTION_RESOURCE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_PROJECTION_GRIDS: usize = 64;
+
+#[repr(C)]
+#[derive(Default)]
+struct GridLayout {
+    largest_decoded: u64,
+    directory_buffers: u64,
+    largest_encoded: u64,
+    directories: u64,
+}
+unsafe extern "C" {
+    fn carto_terrain_projection_grid(
+        path: *const c_char,
+        file_bytes: u64,
+        cancelled: unsafe extern "C" fn(*mut c_void) -> c_int,
+        user: *mut c_void,
+        layout: *mut GridLayout,
+    ) -> c_int;
+}
+unsafe extern "C" fn grid_cancelled(user: *mut c_void) -> c_int {
+    let control = unsafe { &*user.cast::<TerrainReadControl>() };
+    c_int::from(control.check_cancelled().is_err())
+}
+// Keep equal to projection_grid.c's TIFFOpenExt cumulative allocation ceiling;
+// the extra 64 KiB covers options, callback state and the bounded IFD stack.
+const GRID_INSPECTION_BYTES: u64 = 8 * 1024 * 1024 + 64 * 1024;
+fn grid_memory_bound(path: &Path, control: &TerrainReadControl) -> Result<u64> {
+    control.check_cancelled()?;
+    let bytes = std::fs::metadata(path)
+        .map_err(|_| invalid("pinned projection grid unavailable"))?
+        .len();
+    let name = CString::new(path.to_string_lossy().as_bytes())
+        .map_err(|_| invalid("invalid pinned projection path"))?;
+    let mut layout = GridLayout::default();
+    let inspection = control.reserve_bytes(GRID_INSPECTION_BYTES)?;
+    let result = unsafe {
+        carto_terrain_projection_grid(
+            name.as_ptr(),
+            bytes,
+            grid_cancelled,
+            (control as *const TerrainReadControl).cast_mut().cast(),
+            &mut layout,
+        )
+    };
+    drop(inspection);
+    control.check_cancelled()?;
+    if result != 1 {
+        return Err(invalid(
+            "projection grid requires bounded 2D GeoTIFF main-chain directories, numeric samples, NONE/LZW/DEFLATE compression and blocks no larger than 16 MiB",
+        ));
+    }
+    // PROJ 9.8.1 grids.cpp: target 12 cached vectors. lru_cache.hpp permits
+    // elasticity 10 and inserts before pruning, so peak is 23, not 12.
+    // Each IFD retains one decode vector; floating-point prediction may need
+    // one more block. LZW/DEFLATE have fixed-size codec state (1 MiB allowance).
+    // Two encoded blocks cover libtiff's input workspace; the conservative 16x
+    // file-size allowance per IFD covers tag/strile tables and parsed metadata.
+    // IFDs can share the same tag offsets but retain separate parsed copies.
+    // This covers operation-dependent grid allocations, not SQLite/process
+    // baselines or allocator overhead measured separately by #320.
+    layout
+        .largest_decoded
+        .checked_mul(24)
+        .and_then(|n| n.checked_add(layout.directory_buffers))
+        .and_then(|n| n.checked_add(layout.largest_encoded.checked_mul(2)?))
+        .and_then(|n| n.checked_add(bytes.checked_mul(16)?.checked_mul(layout.directories)?))
+        .and_then(|n| n.checked_add(1024 * 1024))
+        .map(|n| n.max(GRID_INSPECTION_BYTES))
+        .ok_or_else(|| invalid("projection grid memory bound overflow"))
+}
+struct PinnedResources {
+    _metadata: TerrainMemoryReservation,
+    _native_grids: TerrainMemoryReservation,
+    paths: Box<ResourcePaths>,
+    _directory: tempfile::TempDir,
+}
+impl PinnedResources {
+    fn copy_verified(
+        source: &Path,
+        target: &Path,
+        expected: &str,
+        control: &TerrainReadControl,
+        maximum_bytes: u64,
+    ) -> Result<u64> {
+        use sha2::{Digest, Sha256};
+        control.check_cancelled()?;
+        let metadata =
+            std::fs::metadata(source).map_err(|_| invalid("projection resource unavailable"))?;
+        if !metadata.is_file() || metadata.len() == 0 || metadata.len() > maximum_bytes {
+            return Err(invalid(
+                "projection resources require nonempty regular files totalling at most 512 MiB per operation",
+            ));
+        }
+        let _memory = control.reserve_bytes(64 * 1024)?;
+        let mut input =
+            File::open(source).map_err(|_| invalid("projection resource unavailable"))?;
+        let mut output =
+            File::create(target).map_err(|_| invalid("cannot stage projection resource"))?;
+        let mut buffer = super::filled_buffer(64 * 1024, 0u8)?;
+        let mut hash = Sha256::new();
+        let mut copied = 0u64;
+        loop {
+            control.check_cancelled()?;
+            let n = input
+                .read(&mut buffer)
+                .map_err(|_| invalid("projection resource read failed"))?;
+            if n == 0 {
+                break;
+            }
+            copied = copied
+                .checked_add(n as u64)
+                .ok_or_else(|| invalid("projection resource size overflow"))?;
+            if copied > metadata.len() {
+                return Err(TerrainReadError::SourceChanged(
+                    "projection resource grew while pinning".into(),
+                ));
+            }
+            hash.update(&buffer[..n]);
+            output
+                .write_all(&buffer[..n])
+                .map_err(|_| invalid("projection resource staging failed"))?;
+        }
+        if copied != metadata.len()
+            || !format!("{:x}", hash.finalize()).eq_ignore_ascii_case(expected)
+        {
+            return Err(TerrainReadError::SourceChanged(
+                "projection resource differs from preparation; prepare again".into(),
+            ));
+        }
+        output
+            .flush()
+            .map_err(|_| invalid("projection resource staging failed"))?;
+        Ok(copied)
+    }
+    fn prepare(
+        context: &Context,
+        resolved: &ResolvedHorizontalOperation,
+        control: &TerrainReadControl,
+    ) -> Result<Self> {
+        if resolved.grids.len() > MAX_PROJECTION_GRIDS {
+            return Err(invalid(
+                "horizontal operation exceeds 64 pinned grid resources",
+            ));
+        }
+        if !resolved.grids.is_empty() && resolved.proj_version != "9.8.1" {
+            return Err(invalid(
+                "bounded projection grid execution currently requires audited PROJ 9.8.1",
+            ));
+        }
+        // Bounds both BTreeMap entries, names/paths and C-string copies. macOS
+        // paths are bounded, and the private staging basenames are below 256B.
+        let metadata = control.reserve_bytes((resolved.grids.len() as u64 + 1) * 4096)?;
+        let directory = tempfile::Builder::new()
+            .prefix("carto-terrain-proj-")
+            .tempdir()
+            .map_err(|_| invalid("cannot create projection resource staging"))?;
+        let mut paths = ResourcePaths {
+            files: BTreeMap::new(),
+            denied: CString::new(
+                directory
+                    .path()
+                    .join("unlisted-resource")
+                    .to_string_lossy()
+                    .as_bytes(),
+            )
+            .map_err(|_| invalid("invalid projection staging path"))?,
+        };
+        let mut remaining = MAX_PROJECTION_RESOURCE_BYTES;
+        let mut pin = |name: &str, source: PathBuf, expected: &str| -> Result<()> {
+            if name.len() > 255
+                || Path::new(name).file_name().and_then(|n| n.to_str()) != Some(name)
+            {
+                return Err(invalid("projection resources must use basenames"));
+            }
+            if paths.files.contains_key(name.as_bytes()) {
+                return Err(invalid("duplicate projection resource basename"));
+            }
+            let target = directory.path().join(name);
+            remaining -= Self::copy_verified(&source, &target, expected, control, remaining)?;
+            let target = CString::new(target.to_string_lossy().as_bytes())
+                .map_err(|_| invalid("invalid projection staging path"))?;
+            paths.files.insert(name.as_bytes().to_vec(), target.clone());
+            paths.files.insert(target.as_bytes().to_vec(), target);
+            Ok(())
+        };
+        pin("proj.db", context.database()?, &resolved.proj_db_sha256)?;
+        for grid in &resolved.grids {
+            if grid.managed_file.is_some() {
+                return Err(invalid(
+                    "managed projection grids require a package resolver before execution",
+                ));
+            }
+            pin(&grid.name, context.grid(&grid.name)?, &grid.sha256)?;
+        }
+        // A pipeline can instantiate a grid in more than one operation, or
+        // repeat a resource within one comma-separated grid list. Charge every
+        // resource for at least all explicit references and all operations;
+        // this does not rely on PROJ deduplicating repeated filenames.
+        let operations = resolved
+            .pipeline
+            .split_whitespace()
+            .filter(|part| part.trim_start_matches('+').starts_with("proj="))
+            .count()
+            .max(1) as u64;
+        let references = resolved
+            .pipeline
+            .split_whitespace()
+            .filter_map(|part| part.trim_start_matches('+').split_once('='))
+            .filter(|(key, _)| matches!(*key, "grids" | "nadgrids" | "geoidgrids"))
+            .flat_map(|(_, value)| value.split(','))
+            .filter(|name| !name.is_empty())
+            .count() as u64;
+        let instances = operations.max(references);
+        let mut native_bytes = 0u64;
+        for grid in &resolved.grids {
+            let bound = grid_memory_bound(&directory.path().join(&grid.name), control)?;
+            native_bytes = bound
+                .checked_mul(instances)
+                .and_then(|n| native_bytes.checked_add(n))
+                .ok_or_else(|| invalid("projection operation memory bound overflow"))?;
+        }
+        // Reserve before Object::new: PROJ can open grids eagerly or lazily.
+        let native_grids = control.reserve_bytes(native_bytes)?;
+        Ok(Self {
+            _metadata: metadata,
+            _native_grids: native_grids,
+            paths: Box::new(paths),
+            _directory: directory,
+        })
+    }
+    fn bind(&self, context: &Context) {
+        unsafe {
+            proj_context_set_file_finder(
+                context.0,
+                Some(pinned_file),
+                (&*self.paths as *const ResourcePaths).cast_mut().cast(),
+            );
+        }
+    }
+}
+
+pub(crate) struct Projection {
+    operation: Object,
+    _context: Context,
+    _resources: PinnedResources,
+    inverse: [f64; 6],
+    origin: [f64; 2],
+}
+impl Projection {
+    pub fn open(
+        resolved: &ResolvedHorizontalOperation,
+        affine: [f64; 6],
+        control: &TerrainReadControl,
+    ) -> Result<Self> {
+        resolved.validate().map_err(|e| invalid(e.to_string()))?;
+        validate_static_pipeline(&resolved.pipeline)?;
+        if resolved.source_epoch.is_some() || resolved.processing_epoch.is_some() {
+            return Err(invalid(
+                "terrain epoch-dependent operations are not supported",
+            ));
+        }
+        let mut major = 0;
+        let mut minor = 0;
+        let mut patch = 0;
+        unsafe { gdal_sys::OSRGetPROJVersion(&mut major, &mut minor, &mut patch) };
+        if resolved.proj_version != format!("{major}.{minor}.{patch}") {
+            return Err(TerrainReadError::SourceChanged(
+                "PROJ version differs from preparation; prepare again".into(),
+            ));
+        }
+        let resolver = Context::new()?;
+        let resources = PinnedResources::prepare(&resolver, resolved, control)?;
+        let context = Context::new()?;
+        resources.bind(&context);
+        let operation = Object::new(&context, &resolved.pipeline)?;
+        let mut inverse = [0.0; 6];
+        if unsafe { gdal_sys::GDALInvGeoTransform(affine.as_ptr(), inverse.as_mut_ptr()) } == 0
+            || inverse.iter().any(|x| !x.is_finite())
+        {
+            return Err(invalid("source affine is singular or nonfinite"));
+        }
+        Ok(Self {
+            operation,
+            _context: context,
+            _resources: resources,
+            inverse,
+            origin: [affine[0], affine[3]],
+        })
+    }
+    fn map(&self, point: [f64; 2]) -> Result<[f64; 2]> {
+        let (mut x, mut y) = (point[0], point[1]);
+        let mut unknown_time = f64::INFINITY;
+        unsafe {
+            proj_errno_reset(self.operation.0);
+            proj_trans_generic(
+                self.operation.0,
+                1,
+                &mut x,
+                size_of::<f64>(),
+                1,
+                &mut y,
+                size_of::<f64>(),
+                1,
+                std::ptr::null_mut(),
+                0,
+                0,
+                &mut unknown_time,
+                size_of::<f64>(),
+                1,
+            );
+        }
+        if unsafe { proj_errno(self.operation.0) } != 0 || !x.is_finite() || !y.is_finite() {
+            return Err(TerrainReadError::InvalidTransform(
+                "sample is outside the fixed horizontal operation domain".into(),
+            ));
+        }
+        let a = self.inverse;
+        let (x, y) = (x - self.origin[0], y - self.origin[1]);
+        let result = [a[1] * x + a[2] * y, a[4] * x + a[5] * y];
+        if result.iter().any(|x| !x.is_finite()) {
+            return Err(invalid("source pixel coordinate is nonfinite"));
+        }
+        Ok(result)
+    }
+    pub fn footprint(
+        &self,
+        grid: &ProcessingGrid,
+        column: i64,
+        row: i64,
+    ) -> Result<MappedFootprint> {
+        let center = grid
+            .center(column, row)
+            .map_err(|e| invalid(e.to_string()))?;
+        // Each corner is evaluated from its own absolute grid address, avoiding
+        // caller-window origin or repeated step accumulation.
+        let corner = |dx: f64, dy: f64| {
+            self.map([
+                grid.origin[0] + (column as f64 + dx) * grid.resolution_m,
+                grid.origin[1] - (row as f64 + dy) * grid.resolution_m,
+            ])
+        };
+        Ok(MappedFootprint {
+            center: self.map(center)?,
+            corners: [
+                corner(0.0, 0.0)?,
+                corner(1.0, 0.0)?,
+                corner(1.0, 1.0)?,
+                corner(0.0, 1.0)?,
+            ],
+            edge_midpoints: [
+                corner(0.5, 0.0)?,
+                corner(1.0, 0.5)?,
+                corner(0.5, 1.0)?,
+                corner(0.0, 0.5)?,
+            ],
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grid() -> ProcessingGrid {
+        ProcessingGrid {
+            crs: Crs::Epsg { code: 32632 },
+            origin: [500_000.0, 5_200_000.0],
+            resolution_m: 2.0,
+            width: 32,
+            height: 32,
+        }
+    }
+
+    #[test]
+    fn projection_requires_metric_static_crs_and_explicit_static_operation() {
+        let mut g = grid();
+        validate_grid(&g).unwrap();
+        for code in [4326, 3857, 32631] {
+            horizontal(&Crs::Epsg { code }).unwrap();
+            let srs = SpatialRef::from_epsg(code).unwrap();
+            reject_dynamic(&srs).unwrap();
+        }
+        g.crs = Crs::Epsg { code: 4326 };
+        assert!(validate_grid(&g).is_err());
+        g.crs = Crs::Epsg { code: 2277 }; // US survey foot projected coordinates.
+        assert!(validate_grid(&g).is_err());
+        assert!(horizontal(&Crs::Epsg { code: 7912 }).is_err()); // ITRF2014 dynamic frame.
+        let epoch = SpatialRef::from_epsg(32632).unwrap();
+        unsafe { gdal_sys::OSRSetCoordinateEpoch(epoch.to_c_hsrs(), 2020.0) };
+        assert!(reject_dynamic(&epoch).is_err());
+        assert!(validate_static_pipeline("+proj=helmert +x=1 +y=2 +z=3").is_ok());
+        for definition in [
+            "+proj=helmert +dx=0.1 +t_epoch=2010",
+            "+proj=deformation +grids=velocity.tif",
+            "+proj=hgridshift +grids=@optional.tif",
+            "+proj=hgridshift +grids=required.tif +t_final=now",
+        ] {
+            assert!(validate_static_pipeline(definition).is_err());
+        }
+    }
+
+    #[test]
+    fn fixed_operation_maps_absolute_centres_and_rejects_version_and_domain_changes() {
+        let control = TerrainReadControl::new(4 * 1024 * 1024).unwrap();
+        let g = grid();
+        let source = horizontal(&g.crs).unwrap();
+        let resolved = resolve(&g, &source, &control).unwrap();
+        let affine = [g.origin[0], 2.0, 0.0, g.origin[1], 0.0, -2.0];
+        let projection = Projection::open(&resolved, affine, &control).unwrap();
+        for (column, row) in [(0, 0), (31, 31), (17, 3), (0, 0)] {
+            let mapped = projection.footprint(&g, column, row).unwrap();
+            assert_eq!(mapped.center, [column as f64 + 0.5, row as f64 + 0.5]);
+            assert_eq!(mapped.corners[0], [column as f64, row as f64]);
+        }
+        let mut different = resolved.clone();
+        different.proj_version = "0.0.0".into();
+        assert!(matches!(
+            Projection::open(&different, affine, &control),
+            Err(TerrainReadError::SourceChanged(_))
+        ));
+        different = resolved;
+        different.pipeline = "+proj=merc +ellps=WGS84".into();
+        let mercator = Projection::open(&different, affine, &control).unwrap();
+        assert!(matches!(
+            mercator.map([0.0, 2.0]),
+            Err(TerrainReadError::InvalidTransform(_))
+        ));
+        assert!(control.used_bytes() > 0);
+        drop(projection);
+        drop(mercator);
+        assert_eq!(control.used_bytes(), 0);
+    }
+
+    #[test]
+    fn resource_copies_bind_hashes_to_bytes_and_deny_unlisted_lazy_reads() {
+        let control = TerrainReadControl::new(1024 * 1024).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join("source.grid");
+        let staged = directory.path().join("pinned.grid");
+        std::fs::write(&original, b"original projection resource").unwrap();
+        let hash = sha_file(&original, &control).unwrap();
+        assert!(PinnedResources::copy_verified(&original, &staged, &hash, &control, 1).is_err());
+        assert!(!staged.exists());
+        let cancelled = TerrainReadControl::new(1024 * 1024).unwrap();
+        cancelled.cancel();
+        assert!(matches!(
+            PinnedResources::copy_verified(&original, &staged, &hash, &cancelled, 1024),
+            Err(TerrainReadError::Cancelled)
+        ));
+        assert!(!staged.exists());
+        PinnedResources::copy_verified(&original, &staged, &hash, &control, 1024).unwrap();
+        std::fs::write(&original, b"changed after preparation").unwrap();
+        assert_eq!(
+            std::fs::read(&staged).unwrap(),
+            b"original projection resource"
+        );
+        assert!(matches!(
+            PinnedResources::copy_verified(
+                &original,
+                &directory.path().join("wrong"),
+                &hash,
+                &control,
+                1024
+            ),
+            Err(TerrainReadError::SourceChanged(_))
+        ));
+        let pinned = CString::new(staged.to_str().unwrap()).unwrap();
+        let mut table = Box::new(ResourcePaths {
+            files: BTreeMap::from([(b"known.grid".to_vec(), pinned.clone())]),
+            denied: CString::new(directory.path().join("denied").to_str().unwrap()).unwrap(),
+        });
+        let data = (&mut *table as *mut ResourcePaths).cast();
+        let known = unsafe { pinned_file(std::ptr::null_mut(), c"known.grid".as_ptr(), data) };
+        assert_eq!(unsafe { CStr::from_ptr(known) }, pinned.as_c_str());
+        let unknown =
+            unsafe { pinned_file(std::ptr::null_mut(), c"not-listed.grid".as_ptr(), data) };
+        assert_eq!(unsafe { CStr::from_ptr(unknown) }, table.denied.as_c_str());
+        assert_eq!(control.used_bytes(), 0);
+    }
+
+    #[test]
+    fn grid_resolution_uses_the_context_search_path_and_pinned_copy_survives_source_changes() {
+        let control = TerrainReadControl::new(128 * 1024 * 1024).unwrap();
+        let normal = Context::new().unwrap();
+        // This fixture is part of installed/bundled PROJ data, not a network fetch.
+        let Ok(original_grid) = normal.grid("us_noaa_conus.tif") else {
+            eprintln!("skipped projection grid identity test: optional PROJ conus grid absent");
+            return;
+        };
+        let database = normal.database().unwrap();
+        let custom = tempfile::tempdir().unwrap();
+        let custom_grid = custom.path().join("us_noaa_conus.tif");
+        std::fs::copy(original_grid, &custom_grid).unwrap();
+        let context = Context::new().unwrap();
+        let search = [
+            CString::new(custom.path().to_str().unwrap()).unwrap(),
+            CString::new(database.parent().unwrap().to_str().unwrap()).unwrap(),
+        ];
+        let pointers = search.iter().map(|s| s.as_ptr()).collect::<Vec<_>>();
+        unsafe { proj_context_set_search_paths(context.0, 2, pointers.as_ptr()) };
+        assert_eq!(context.grid("us_noaa_conus.tif").unwrap(), custom_grid);
+        let mut resolved = resolve(&grid(), &horizontal(&grid().crs).unwrap(), &control).unwrap();
+        resolved.grids = vec![TerrainProjectionResource {
+            name: "us_noaa_conus.tif".into(),
+            sha256: sha_file(&custom_grid, &control).unwrap(),
+            managed_file: None,
+        }];
+        let too_small = TerrainReadControl::new(GRID_INSPECTION_BYTES).unwrap();
+        assert!(matches!(
+            PinnedResources::prepare(&context, &resolved, &too_small),
+            Err(TerrainReadError::BudgetExceeded { .. })
+        ));
+        assert_eq!(too_small.used_bytes(), 0);
+        let pinned = PinnedResources::prepare(&context, &resolved, &control).unwrap();
+        assert!(control.used_bytes() >= GRID_INSPECTION_BYTES);
+        let mut repeated = resolved.clone();
+        repeated.pipeline = "+proj=hgridshift +grids=us_noaa_conus.tif,us_noaa_conus.tif".into();
+        let repeated = PinnedResources::prepare(&context, &repeated, &control).unwrap();
+        assert_eq!(
+            repeated._native_grids.bytes(),
+            2 * pinned._native_grids.bytes(),
+            "duplicate references within one operation own separate native caches"
+        );
+        drop(repeated);
+        std::fs::write(&custom_grid, b"replaced while worker is alive").unwrap();
+        let executable = Context::new().unwrap();
+        pinned.bind(&executable);
+        let pipeline =
+            Object::new(&executable, "+proj=hgridshift +grids=us_noaa_conus.tif").unwrap();
+        let mut x = -100.0_f64.to_radians();
+        let mut y = 40.0_f64.to_radians();
+        unsafe {
+            assert_eq!(
+                proj_trans_generic(
+                    pipeline.0,
+                    1,
+                    &mut x,
+                    8,
+                    1,
+                    &mut y,
+                    8,
+                    1,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    std::ptr::null_mut(),
+                    0,
+                    0
+                ),
+                1
+            );
+            assert_eq!(proj_errno(pipeline.0), 0);
+        }
+        assert!(x.is_finite() && y.is_finite());
+        assert!(PinnedResources::prepare(&context, &resolved, &control).is_err());
+        drop(pipeline);
+        drop(executable);
+        drop(pinned);
+        assert_eq!(control.used_bytes(), 0);
+    }
+
+    #[test]
+    fn projection_grid_inspection_bounds_decode_cache_and_rejects_unsupported_layouts() {
+        use gdal::raster::{Buffer, RasterCreationOptions};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("small-compressed.tif");
+        let driver = gdal::DriverManager::get_driver_by_name("GTiff").unwrap();
+        let options = RasterCreationOptions::from_iter([
+            "COMPRESS=DEFLATE",
+            "TILED=YES",
+            "BLOCKXSIZE=256",
+            "BLOCKYSIZE=256",
+        ]);
+        let mut dataset = driver
+            .create_with_band_type_with_options::<f32, _>(&path, 256, 256, 2, &options)
+            .unwrap();
+        for band in 1..=2 {
+            dataset
+                .rasterband(band)
+                .unwrap()
+                .write(
+                    (0, 0),
+                    (256, 256),
+                    &mut Buffer::new((256, 256), vec![0f32; 256 * 256]),
+                )
+                .unwrap();
+        }
+        dataset.flush_cache().unwrap();
+        drop(dataset);
+        let control = TerrainReadControl::new(128 * 1024 * 1024).unwrap();
+        let bound = grid_memory_bound(&path, &control).unwrap();
+        let file_bytes = std::fs::metadata(&path).unwrap().len();
+        assert!(
+            file_bytes < 64 * 1024,
+            "compression fixture is small on disk"
+        );
+        assert!(
+            bound >= 25 * 256 * 256 * 2 * 4,
+            "decoded cache admission must not use compressed file size"
+        );
+        assert_eq!(control.used_bytes(), 0);
+        let held = control.reserve_bytes(bound).unwrap();
+        assert_eq!(control.used_bytes(), bound);
+        drop(held);
+        assert_eq!(control.used_bytes(), 0);
+
+        // A second main-chain directory has its own retained decode buffer.
+        // Inspect all directories, including images GDAL need not expose as
+        // ordinary raster overviews.
+        let append = RasterCreationOptions::from_iter([
+            "APPEND_SUBDATASET=YES",
+            "COMPRESS=DEFLATE",
+            "TILED=YES",
+            "BLOCKXSIZE=128",
+            "BLOCKYSIZE=128",
+        ]);
+        let mut second = driver
+            .create_with_band_type_with_options::<f32, _>(&path, 128, 128, 1, &append)
+            .unwrap();
+        second
+            .rasterband(1)
+            .unwrap()
+            .write(
+                (0, 0),
+                (128, 128),
+                &mut Buffer::new((128, 128), vec![0f32; 128 * 128]),
+            )
+            .unwrap();
+        second.flush_cache().unwrap();
+        drop(second);
+        let name = CString::new(path.to_str().unwrap()).unwrap();
+        let mut layout = GridLayout::default();
+        let inspection = control.reserve_bytes(GRID_INSPECTION_BYTES).unwrap();
+        assert_eq!(
+            unsafe {
+                carto_terrain_projection_grid(
+                    name.as_ptr(),
+                    std::fs::metadata(&path).unwrap().len(),
+                    grid_cancelled,
+                    (&control as *const TerrainReadControl).cast_mut().cast(),
+                    &mut layout,
+                )
+            },
+            1
+        );
+        drop(inspection);
+        assert_eq!(layout.directories, 2);
+        assert_eq!(layout.directory_buffers, 256 * 256 * 2 * 4 + 128 * 128 * 4);
+        assert!(grid_memory_bound(&path, &control).unwrap() > bound);
+
+        let tiny = TerrainReadControl::new(1024 * 1024).unwrap();
+        assert!(matches!(
+            grid_memory_bound(&path, &tiny),
+            Err(TerrainReadError::BudgetExceeded { .. })
+        ));
+        assert_eq!(tiny.used_bytes(), 0);
+        let cancelled = TerrainReadControl::new(128 * 1024 * 1024).unwrap();
+        cancelled.cancel();
+        assert!(matches!(
+            grid_memory_bound(&path, &cancelled),
+            Err(TerrainReadError::Cancelled)
+        ));
+        assert_eq!(cancelled.used_bytes(), 0);
+
+        let oversized = directory.path().join("oversized-block.tif");
+        let options = RasterCreationOptions::from_iter([
+            "TILED=YES",
+            "BLOCKXSIZE=2048",
+            "BLOCKYSIZE=2048",
+            "SPARSE_OK=YES",
+        ]);
+        drop(
+            driver
+                .create_with_band_type_with_options::<f64, _>(&oversized, 2048, 2048, 1, &options)
+                .unwrap(),
+        );
+        assert!(grid_memory_bound(&oversized, &control).is_err());
+        let unsupported = directory.path().join("unsupported.grid");
+        std::fs::write(&unsupported, b"not a TIFF grid").unwrap();
+        assert!(grid_memory_bound(&unsupported, &control).is_err());
+        assert_eq!(control.used_bytes(), 0);
+    }
+}

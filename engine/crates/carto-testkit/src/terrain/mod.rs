@@ -6,10 +6,13 @@
 
 mod compare;
 mod contours;
+mod encoded;
 mod fixtures;
+pub mod http;
 
 pub use compare::*;
 pub use contours::*;
+pub use encoded::*;
 pub use fixtures::*;
 
 /// Row-major values with explicit validity. Invalid cells may contain any value,

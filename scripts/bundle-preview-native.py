@@ -110,6 +110,24 @@ def report_closure(found):
              "dependencies": list(row["edges"])} for p, row in sorted(found.items())]
 
 
+def executable_native_changes(deps, found):
+    """Relocate direct native links, including terrain's direct PROJ calls."""
+    changes = []
+    for dep in deps:
+        if Path(dep).name.startswith("libgdal."):
+            # Replace development GDAL with the curated private driver build.
+            target = next(p for p in found if found[p]["formula"] == "gdal")
+        elif dep.startswith("/") and not dep.startswith(SYSTEM):
+            # Homebrew's opt path can be a symlink to the pinned Cellar input.
+            target = Path(dep).resolve(strict=True)
+            if target not in found:
+                raise ValueError(f"Executable native dependency is outside the pinned closure: {dep}")
+        else:
+            continue
+        changes += ["-change", dep, f"@executable_path/../Frameworks/{target.name}"]
+    return changes
+
+
 def source_archives():
     """Download separately in the build script; never fetch while packaging."""
     for name, pin in PINS["homebrew"].items():
@@ -302,11 +320,7 @@ def bundle(app, prefix):
     with (app / "Contents/Info.plist").open("rb") as stream:
         executable = plistlib.load(stream)["CFBundleExecutable"]
     main = app / "Contents/MacOS" / executable
-    changes = ["install_name_tool"]
-    for dep in dependencies(main):
-        if "libgdal" in Path(dep).name:
-            gdal = next(p for p in found if found[p]["formula"] == "gdal")
-            changes += ["-change", dep, f"@executable_path/../Frameworks/{gdal.name}"]
+    changes = ["install_name_tool", *executable_native_changes(dependencies(main), found)]
     for path_value in rpaths(main):
         if path_value.startswith("/") and not path_value.startswith(SYSTEM):
             changes += ["-delete_rpath", path_value]

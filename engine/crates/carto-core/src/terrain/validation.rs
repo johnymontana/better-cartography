@@ -17,6 +17,7 @@ pub enum TerrainErrorCode {
     Cycle,
     MissingProcessing,
     MissingSourceMetadata,
+    MissingPreparation,
     UnknownUnits,
     InvalidCrs,
     LegacyNeedsResolution,
@@ -59,22 +60,22 @@ fn normalized(v: f64) -> bool {
 fn range(v: [f64; 2]) -> bool {
     v.iter().all(|v| finite(*v)) && v[0] < v[1]
 }
-fn sha256(s: &str) -> bool {
+pub(super) fn sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|v| v.is_ascii_hexdigit())
 }
-fn text(s: &str) -> bool {
+pub(super) fn text(s: &str) -> bool {
     !s.trim().is_empty() && !s.chars().any(char::is_control)
 }
 
 // A linked file is a filesystem path, not GDAL's virtual filesystem URL
 // language. In particular /vsicurl?url=... can hide an encoded signed URL.
-fn local_file(s: &str) -> bool {
+pub(super) fn local_file(s: &str) -> bool {
     text(s) && !s.contains("://") && !s.starts_with("/vsi")
 }
 
 /// Credential-bearing URLs are resolved outside the document. Deliberately
 /// reject all query strings rather than guess which key names contain secrets.
-fn safe_https(s: &str) -> bool {
+pub(super) fn safe_https(s: &str) -> bool {
     s.strip_prefix("https://").is_some_and(|rest| {
         let host = rest.split('/').next().unwrap_or_default();
         !host.is_empty()
@@ -113,6 +114,52 @@ impl ManagedTerrainFile {
                     "use a nonempty assets/terrain/... relative path, a SHA-256 hash and a nonzero size; ",
                     "traversal and absolute paths are forbidden",
                 ).into(),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl TerrainLocation {
+    /// Validate durable reference safety and shared terrain XYZ limits before
+    /// acquisition. This does not open files or resolve credentials.
+    pub fn validate(&self) -> Result<(), TerrainDiagnostic> {
+        let safe = match self {
+            TerrainLocation::LinkedFile { path } => local_file(path),
+            TerrainLocation::Https { url } => safe_https(url),
+            TerrainLocation::Managed { file } => file.validate().is_ok(),
+            TerrainLocation::TerrainTiles {
+                template,
+                min_zoom,
+                max_zoom,
+                tile_size,
+                ..
+            } => {
+                safe_https(template)
+                    && template.contains("{z}")
+                    && template.contains("{x}")
+                    && template.contains("{y}")
+                    && min_zoom <= max_zoom
+                    && *max_zoom <= 22
+                    && tile_size.is_power_of_two()
+                    && *tile_size <= 4096
+            }
+            TerrainLocation::LegacyRaster { source } => match source {
+                crate::RasterSource::File { path } => {
+                    safe_https(&path.to_string_lossy()) || local_file(&path.to_string_lossy())
+                }
+                crate::RasterSource::Pmtiles { path_or_url, .. } => {
+                    safe_https(path_or_url) || local_file(path_or_url)
+                }
+                crate::RasterSource::Xyz { url, .. } => safe_https(url),
+            },
+        };
+
+        if !safe {
+            return Err(TerrainDiagnostic {
+                code: TerrainErrorCode::UnsafeReference,
+                path: "location".into(),
+                message: "use a credential-free HTTPS/file reference; terrain tiles require {z}/{x}/{y}, ordered zooms at most 22 and a power-of-two size at most 4096".into(),
             });
         }
         Ok(())
@@ -511,6 +558,283 @@ impl TerrainPipeline {
     }
 }
 
+impl TerrainSource {
+    /// Check a fully inspected/prepared source before publishing it. Shares
+    /// TerrainDocument's source storage rules without requiring a pipeline.
+    /// Managed references must agree with the supplied durable inventory.
+    pub fn validate_prepared(
+        &self,
+        processing: &ProcessingGrid,
+        managed_files: &[ManagedTerrainFile],
+    ) -> Result<(), Vec<TerrainDiagnostic>> {
+        let mut errors = Vec::new();
+        if let Err(e) = processing.validate() {
+            errors.push(e);
+        }
+        let mut paths = BTreeSet::new();
+        for file in managed_files {
+            if let Err(e) = file.validate() {
+                errors.push(e);
+            }
+            if !paths.insert(&file.path) {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::UnsafeReference,
+                    "managed_files",
+                    "duplicate managed asset path",
+                );
+            }
+        }
+        self.validate_storage_in(Some(processing), managed_files, false, &mut errors);
+        if self.preparation.is_none() || self.band.sample_type.is_none() {
+            error(
+                &mut errors,
+                TerrainErrorCode::MissingPreparation,
+                format!("sources.{}", self.id.0),
+                "prepared sources require native sample type and pinned preparation metadata",
+            );
+        }
+        if matches!(self.location, TerrainLocation::LegacyRaster { .. }) {
+            error(
+                &mut errors,
+                TerrainErrorCode::LegacyNeedsResolution,
+                format!("sources.{}", self.id.0),
+                "resolve legacy imagery references as explicit elevation sources before preparation",
+            );
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
+    fn validate_storage_in(
+        &self,
+        processing: Option<&ProcessingGrid>,
+        managed_files: &[ManagedTerrainFile],
+        unresolved: bool,
+        errors: &mut Vec<TerrainDiagnostic>,
+    ) {
+        let source = self;
+        let path = format!("sources.{}", source.id.0);
+        if source.location.validate().is_err()
+            || source
+                .provenance
+                .source_url
+                .as_ref()
+                .is_some_and(|s| !safe_https(s))
+        {
+            error(
+                errors,
+                TerrainErrorCode::UnsafeReference,
+                &path,
+                "source reference is unsafe; persist credential-free HTTPS URLs without user info/query/fragment, or a validated file reference",
+            );
+        }
+        if !unresolved
+            && (source.revision.is_none()
+                || source.horizontal_crs.is_none()
+                || source.geo_transform.is_none()
+                || source.size.is_none())
+        {
+            error(
+                errors,
+                TerrainErrorCode::MissingSourceMetadata,
+                &path,
+                "source fingerprint, CRS, affine and dimensions are required",
+            );
+        }
+        if !unresolved && source.band.vertical_unit == VerticalUnit::Unknown {
+            error(
+                errors,
+                TerrainErrorCode::UnknownUnits,
+                &path,
+                "resolve elevation units explicitly before publishing new terrain",
+            );
+        }
+        if let TerrainLocation::Managed { file } = &source.location
+            && !managed_files.contains(file)
+        {
+            error(
+                errors,
+                TerrainErrorCode::UnsafeReference,
+                &path,
+                "managed source must match a durable inventory entry by path, hash and size",
+            );
+        }
+        if let TerrainLocation::Managed { file } = &source.location
+            && let Some(SourceRevision::Sha256 { value }) = &source.revision
+            && !value.eq_ignore_ascii_case(&file.sha256)
+        {
+            error(
+                errors,
+                TerrainErrorCode::UnsafeReference,
+                &path,
+                "managed source revision must agree with its inventory content hash",
+            );
+        }
+        let band = &source.band;
+        let nodata_type_valid = match (band.sample_type, band.nodata) {
+            (
+                Some(TerrainSampleType::Int64),
+                TerrainNodata::Value(_) | TerrainNodata::UInt64(_) | TerrainNodata::Nan,
+            )
+            | (
+                Some(TerrainSampleType::UInt64),
+                TerrainNodata::Value(_) | TerrainNodata::Int64(_) | TerrainNodata::Nan,
+            ) => false,
+            (Some(TerrainSampleType::Int64), TerrainNodata::Int64(_))
+            | (Some(TerrainSampleType::UInt64), TerrainNodata::UInt64(_)) => true,
+            (_, TerrainNodata::Int64(_) | TerrainNodata::UInt64(_)) => false,
+            (Some(kind), TerrainNodata::Nan) => matches!(
+                kind,
+                TerrainSampleType::Float32 | TerrainSampleType::Float64
+            ),
+            _ => true,
+        };
+        if !nodata_type_valid {
+            error(
+                errors,
+                TerrainErrorCode::InvalidParameter,
+                &path,
+                "nodata must match the inspected native sample type; 64-bit integer sentinels use exact decimal variants",
+            );
+        }
+        if let Some(preparation) = &source.preparation {
+            if let Err(e) = preparation.validate() {
+                errors.push(e);
+            }
+            let operation = &preparation.horizontal_operation;
+            if source.horizontal_crs.as_ref() != Some(&operation.source_crs)
+                || processing.is_none_or(|grid| grid.crs != operation.processing_crs)
+            {
+                error(
+                    errors,
+                    TerrainErrorCode::InvalidCrs,
+                    &path,
+                    "prepared horizontal operation must match the source and processing CRS",
+                );
+            }
+            if !managed_files.contains(&preparation.dependency_manifest)
+                || operation.grids.iter().any(|g| {
+                    g.managed_file
+                        .as_ref()
+                        .is_some_and(|f| !managed_files.contains(f))
+                })
+            {
+                error(
+                    errors,
+                    TerrainErrorCode::UnsafeReference,
+                    &path,
+                    "prepared manifests and managed projection resources must match the durable inventory",
+                );
+            }
+            let zoom_valid = match &source.location {
+                TerrainLocation::TerrainTiles {
+                    min_zoom, max_zoom, ..
+                } => preparation
+                    .acquisition_zoom
+                    .is_some_and(|z| (*min_zoom..=*max_zoom).contains(&z)),
+                _ => preparation.acquisition_zoom.is_none(),
+            };
+            if !zoom_valid {
+                error(
+                    errors,
+                    TerrainErrorCode::InvalidParameter,
+                    &path,
+                    "terrain tile preparation needs an acquisition zoom inside its declared range; numeric files have no tile zoom",
+                );
+            }
+        }
+        if band.band == 0
+            || !finite(band.scale)
+            || !finite(band.offset)
+            || matches!(&band.vertical_reference, VerticalReference::Named { name } if !text(name))
+            || matches!(band.nodata, TerrainNodata::Value(v) if !finite(v))
+        {
+            error(
+                errors,
+                TerrainErrorCode::InvalidParameter,
+                &path,
+                "band must be 1-based with finite scale/offset; use explicit nan nodata rather than a nonfinite numeric sentinel",
+            );
+        }
+        if source
+            .horizontal_crs
+            .as_ref()
+            .is_some_and(|c| !known_crs(c))
+        {
+            error(
+                errors,
+                TerrainErrorCode::InvalidCrs,
+                &path,
+                "source CRS is empty or invalid",
+            );
+        }
+        if source.geo_transform.is_some_and(|v| {
+            !v.iter().all(|x| finite(*x))
+                || !finite(v[1] * v[5] - v[2] * v[4])
+                || v[1] * v[5] - v[2] * v[4] == 0.0
+        }) {
+            error(
+                errors,
+                TerrainErrorCode::InvalidGrid,
+                &path,
+                "source affine must be finite and nonsingular",
+            );
+        }
+        if let (Some(t), Some([width, height])) = (source.geo_transform, source.size) {
+            let corners = [
+                [0.0, 0.0],
+                [width as f64, 0.0],
+                [0.0, height as f64],
+                [width as f64, height as f64],
+            ];
+            if corners.iter().any(|[x, y]| {
+                !(t[0] + x * t[1] + y * t[2]).is_finite()
+                    || !(t[3] + x * t[4] + y * t[5]).is_finite()
+            }) {
+                error(
+                    errors,
+                    TerrainErrorCode::InvalidGrid,
+                    &path,
+                    "source corner coordinates overflow its affine transform",
+                );
+            }
+        }
+        if source.size.is_some_and(|[w, h]| {
+            w == 0 || h == 0 || w > (1u64 << 52) || h > (1u64 << 52) || w.checked_mul(h).is_none()
+        }) {
+            error(
+                errors,
+                TerrainErrorCode::InvalidGrid,
+                &path,
+                "source dimensions must be nonzero without overflow",
+            );
+        }
+        if source.revision.as_ref().is_some_and(|r| match r {
+            SourceRevision::Sha256 { value } => !sha256(value),
+            SourceRevision::Remote {
+                etag,
+                content_length,
+                last_modified,
+            } => {
+                !text(etag)
+                    || *content_length == 0
+                    || last_modified.as_ref().is_some_and(|v| !text(v))
+            }
+        }) {
+            error(
+                errors,
+                TerrainErrorCode::InvalidParameter,
+                &path,
+                "source revision needs a SHA-256 hash or a nonempty remote ETag/length",
+            );
+        }
+    }
+}
+
 impl TerrainDocument {
     /// Structural/storage checks allow unresolved legacy metadata. No native I/O
     /// is performed. Readiness checks below must precede allocation/computation.
@@ -533,6 +857,11 @@ impl TerrainDocument {
             );
         }
         let unresolved = self.is_unresolved_legacy();
+        if let Some(preprocessing) = &self.preprocessing
+            && let Err(e) = preprocessing.validate()
+        {
+            errors.push(e);
+        }
         if self.legacy.as_ref().is_some_and(|p| !p.finite()) {
             error(
                 &mut errors,
@@ -560,182 +889,12 @@ impl TerrainDocument {
                     "duplicate source ID",
                 );
             }
-            let safe = match &source.location {
-                TerrainLocation::LinkedFile { path } => local_file(path),
-                TerrainLocation::Https { url } => safe_https(url),
-                TerrainLocation::Managed { file } => file.validate().is_ok(),
-                TerrainLocation::TerrainTiles {
-                    template,
-                    min_zoom,
-                    max_zoom,
-                    tile_size,
-                    ..
-                } => {
-                    safe_https(template)
-                        && template.contains("{z}")
-                        && template.contains("{x}")
-                        && template.contains("{y}")
-                        && min_zoom <= max_zoom
-                        && *max_zoom <= 22
-                        && tile_size.is_power_of_two()
-                        && *tile_size <= 4096
-                }
-                TerrainLocation::LegacyRaster { source } => match source {
-                    crate::RasterSource::File { path } => {
-                        safe_https(&path.to_string_lossy()) || local_file(&path.to_string_lossy())
-                    }
-                    crate::RasterSource::Pmtiles { path_or_url, .. } => {
-                        safe_https(path_or_url) || local_file(path_or_url)
-                    }
-                    crate::RasterSource::Xyz { url, .. } => safe_https(url),
-                },
-            };
-            if !safe
-                || source
-                    .provenance
-                    .source_url
-                    .as_ref()
-                    .is_some_and(|s| !safe_https(s))
-            {
-                error(
-                    &mut errors,
-                    TerrainErrorCode::UnsafeReference,
-                    &path,
-                    "source reference is unsafe; persist credential-free HTTPS URLs without user info/query/fragment, or a validated file reference",
-                );
-            }
-            if !unresolved
-                && (source.revision.is_none()
-                    || source.horizontal_crs.is_none()
-                    || source.geo_transform.is_none()
-                    || source.size.is_none())
-            {
-                error(
-                    &mut errors,
-                    TerrainErrorCode::MissingSourceMetadata,
-                    &path,
-                    "source fingerprint, CRS, affine and dimensions are required",
-                );
-            }
-            if !unresolved && source.band.vertical_unit == VerticalUnit::Unknown {
-                error(
-                    &mut errors,
-                    TerrainErrorCode::UnknownUnits,
-                    &path,
-                    "resolve elevation units explicitly before publishing new terrain",
-                );
-            }
-            if let TerrainLocation::Managed { file } = &source.location
-                && !self.managed_files.contains(file)
-            {
-                error(
-                    &mut errors,
-                    TerrainErrorCode::UnsafeReference,
-                    &path,
-                    "managed source must match a durable inventory entry by path, hash and size",
-                );
-            }
-            if let TerrainLocation::Managed { file } = &source.location
-                && let Some(SourceRevision::Sha256 { value }) = &source.revision
-                && !value.eq_ignore_ascii_case(&file.sha256)
-            {
-                error(
-                    &mut errors,
-                    TerrainErrorCode::UnsafeReference,
-                    &path,
-                    "managed source revision must agree with its inventory content hash",
-                );
-            }
-            let band = &source.band;
-            if band.band == 0
-                || !finite(band.scale)
-                || !finite(band.offset)
-                || matches!(&band.vertical_reference, VerticalReference::Named { name } if !text(name))
-                || matches!(band.nodata, TerrainNodata::Value(v) if !finite(v))
-            {
-                error(
-                    &mut errors,
-                    TerrainErrorCode::InvalidParameter,
-                    &path,
-                    "band must be 1-based with finite scale/offset; use explicit nan nodata rather than a nonfinite numeric sentinel",
-                );
-            }
-            if source
-                .horizontal_crs
-                .as_ref()
-                .is_some_and(|c| !known_crs(c))
-            {
-                error(
-                    &mut errors,
-                    TerrainErrorCode::InvalidCrs,
-                    &path,
-                    "source CRS is empty or invalid",
-                );
-            }
-            if source.geo_transform.is_some_and(|v| {
-                !v.iter().all(|x| finite(*x))
-                    || !finite(v[1] * v[5] - v[2] * v[4])
-                    || v[1] * v[5] - v[2] * v[4] == 0.0
-            }) {
-                error(
-                    &mut errors,
-                    TerrainErrorCode::InvalidGrid,
-                    &path,
-                    "source affine must be finite and nonsingular",
-                );
-            }
-            if let (Some(t), Some([width, height])) = (source.geo_transform, source.size) {
-                let corners = [
-                    [0.0, 0.0],
-                    [width as f64, 0.0],
-                    [0.0, height as f64],
-                    [width as f64, height as f64],
-                ];
-                if corners.iter().any(|[x, y]| {
-                    !(t[0] + x * t[1] + y * t[2]).is_finite()
-                        || !(t[3] + x * t[4] + y * t[5]).is_finite()
-                }) {
-                    error(
-                        &mut errors,
-                        TerrainErrorCode::InvalidGrid,
-                        &path,
-                        "source corner coordinates overflow its affine transform",
-                    );
-                }
-            }
-            if source.size.is_some_and(|[w, h]| {
-                w == 0
-                    || h == 0
-                    || w > (1u64 << 52)
-                    || h > (1u64 << 52)
-                    || w.checked_mul(h).is_none()
-            }) {
-                error(
-                    &mut errors,
-                    TerrainErrorCode::InvalidGrid,
-                    &path,
-                    "source dimensions must be nonzero without overflow",
-                );
-            }
-            if source.revision.as_ref().is_some_and(|r| match r {
-                SourceRevision::Sha256 { value } => !sha256(value),
-                SourceRevision::Remote {
-                    etag,
-                    content_length,
-                    last_modified,
-                } => {
-                    !text(etag)
-                        || *content_length == 0
-                        || last_modified.as_ref().is_some_and(|v| !text(v))
-                }
-            }) {
-                error(
-                    &mut errors,
-                    TerrainErrorCode::InvalidParameter,
-                    &path,
-                    "source revision needs a SHA-256 hash or a nonempty remote ETag/length",
-                );
-            }
+            source.validate_storage_in(
+                self.processing.as_ref().map(|p| &p.grid),
+                &self.managed_files,
+                unresolved,
+                &mut errors,
+            );
         }
         if let Some(processing) = &self.processing {
             if let Err(e) = processing.grid.validate() {
@@ -789,6 +948,14 @@ impl TerrainDocument {
         inspect_crs: impl Fn(&Crs) -> Result<TerrainCrsFacts, String>,
     ) -> Result<ValidatedTerrainPipeline, Vec<TerrainDiagnostic>> {
         let mut errors = self.validate_storage().err().unwrap_or_default();
+        if self.preprocessing.is_none() {
+            error(
+                &mut errors,
+                TerrainErrorCode::MissingPreparation,
+                "preprocessing",
+                "prepare a versioned resampling and optional void-fill policy before computing terrain",
+            );
+        }
         if !view_rotation_deg.is_finite() || view_rotation_deg != 0.0 {
             error(
                 &mut errors,
@@ -833,6 +1000,14 @@ impl TerrainDocument {
         }
         for s in &self.sources {
             let path = format!("sources.{}", s.id.0);
+            if s.preparation.is_none() || s.band.sample_type.is_none() {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::MissingPreparation,
+                    &path,
+                    "prepare native sample types, dependency identities and a resolved horizontal operation before computation",
+                );
+            }
             if s.revision.is_none()
                 || s.horizontal_crs.is_none()
                 || s.geo_transform.is_none()
