@@ -77,6 +77,7 @@ use std::path::{Path, PathBuf};
 
 pub mod golden;
 pub mod svg;
+pub mod terrain;
 pub mod tiles;
 
 /// The environment variable that turns assertions into reference updates.
