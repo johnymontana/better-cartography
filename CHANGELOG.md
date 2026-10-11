@@ -563,6 +563,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - App: Copy as SVG renders off the main actor so large maps keep the window responsive
   (#243). A second copy is disabled while one runs; closing the document discards its
   pending clipboard result.
+- Field calculator feature IDs (#266): refuse nested and geometry result/target columns
+  before add, recompute or delete changes data or history. Joins share the same resolved
+  type guard, including aliases; scalar calculations and their undo/redo keep stable IDs.
 - SVG scene construction and label placement use an independent snapshot outside the
   app engine mutex, so Copy as SVG and SVG export let the canvas keep responding. The
   export retains its captured view, styles and assets; data edits during preparation

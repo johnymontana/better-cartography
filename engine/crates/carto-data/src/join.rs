@@ -19,23 +19,6 @@ pub struct JoinSummary {
     pub unconvertible_keys: i64,
 }
 
-/// DuckDB updates nested and geometry values with DELETE + INSERT, which
-/// changes the feature rowids used by labels and selections. Accept scalar
-/// attributes only until those updates can retain stable feature identity.
-pub fn check_join_column_type(name: &str, data_type: &str) -> Result<(), DataError> {
-    let ty = data_type.trim().to_ascii_uppercase();
-    if ty.ends_with(']')
-        || ["STRUCT(", "MAP(", "UNION(", "VARIANT", "GEOMETRY"]
-            .iter()
-            .any(|prefix| ty.starts_with(prefix))
-    {
-        return Err(DataError::Other(format!(
-            "column “{name}” has type {data_type}, which cannot be joined while preserving feature IDs; choose scalar columns instead"
-        )));
-    }
-    Ok(())
-}
-
 impl Database {
     fn table_reader(&self, path: &Path) -> Result<String, DataError> {
         let extension = path
@@ -216,7 +199,7 @@ impl Database {
         columns: &[(String, String, String)],
     ) -> Result<(), DataError> {
         for (source, _, data_type) in columns {
-            check_join_column_type(source, data_type)?;
+            self.check_column_update_type(source, data_type)?;
         }
         self.join_summary(table, key, other_table, other_key)?;
         let (left, right, _) = self.join_keys(table, key, other_table, other_key)?;
@@ -346,7 +329,7 @@ mod tests {
             "GEOMETRY",
             "GEOMETRY('EPSG:4326')",
         ] {
-            assert!(check_join_column_type("v", ty).is_err(), "{ty}");
+            assert!(db.check_column_update_type("v", ty).is_err(), "{ty}");
         }
     }
 

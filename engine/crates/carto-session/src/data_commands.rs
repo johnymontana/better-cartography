@@ -6,9 +6,9 @@
 //!
 //! Each change runs as one database transaction ([`Database::alter_table`]):
 //! a statement that fails part way (a cast that fails for one row) leaves the
-//! table as it was. Feature ids are `rowid`s, which DuckDB keeps when it adds,
-//! updates or drops a column that is not indexed, so labels and overrides
-//! keep their features.
+//! table as it was. Feature ids are `rowid`s, so only scalar attributes may
+//! be changed: updating nested or geometry values can replace rows. The
+//! same check protects restoring deleted values during undo.
 //!
 //! Values a command overwrites or drops are kept in a backup table,
 //! `__carto_undo_<n>`, while the command is done (on the undo stack): its
@@ -122,6 +122,17 @@ fn drop_backup(link: &DataLink, backup: &str) {
     }
 }
 
+/// Commands check again at application time, including redo, so direct
+/// commands cannot bypass the session's checks before schema or data edits.
+fn check_target_type(db: &Database, table: &str, column: &str) -> Result<(), DataError> {
+    let target = db
+        .describe(table)?
+        .into_iter()
+        .find(|c| c.name.eq_ignore_ascii_case(column))
+        .ok_or_else(|| DataError::Other(format!("the table has no column “{column}”")))?;
+    db.check_column_update_type(&target.name, &target.data_type)
+}
+
 /// Add a column computed from an expression over the table's columns:
 /// `ALTER TABLE … ADD COLUMN` and an `UPDATE` in one transaction. Undone by
 /// dropping the column; redone by computing it again.
@@ -148,7 +159,10 @@ impl Command for AddColumn {
             ty = self.data_type,
             update = compute(&self.table, &self.column, &self.expr),
         );
-        self.link.with(|db| db.alter_table(&self.table, &sql))
+        self.link.with(|db| {
+            db.check_column_update_type(&self.column, &self.data_type)?;
+            db.alter_table(&self.table, &sql)
+        })
     }
 
     fn revert(&mut self, _: &mut Project) -> Result<(), CommandError> {
@@ -185,7 +199,10 @@ impl Command for SetColumn {
     fn apply(&mut self, _: &mut Project) -> Result<(), CommandError> {
         let sql = back_up(&self.table, &self.column, &self.backup)
             + &compute(&self.table, &self.column, &self.expr);
-        self.link.with(|db| db.alter_table(&self.table, &sql))
+        self.link.with(|db| {
+            check_target_type(db, &self.table, &self.column)?;
+            db.alter_table(&self.table, &sql)
+        })
     }
 
     fn revert(&mut self, _: &mut Project) -> Result<(), CommandError> {
@@ -229,7 +246,10 @@ impl Command for DropColumn {
             quote_ident(&self.table),
             quote_ident(&self.column)
         );
-        self.link.with(|db| db.alter_table(&self.table, &sql))
+        self.link.with(|db| {
+            check_target_type(db, &self.table, &self.column)?;
+            db.alter_table(&self.table, &sql)
+        })
     }
 
     fn revert(&mut self, _: &mut Project) -> Result<(), CommandError> {
@@ -533,6 +553,47 @@ mod tests {
         add.expr = "pop".into();
         add.apply(&mut p).unwrap();
         assert_eq!(columns(&db), ["name", "pop", "geom", "n"]);
+    }
+
+    #[test]
+    fn direct_commands_refuse_nested_values_before_mutation() {
+        let Some((db, link)) = places() else { return };
+        db.execute_batch("ALTER TABLE places ADD COLUMN vals INTEGER[]")
+            .unwrap();
+        let before = rows(&db, "name, pop, vals");
+        let schema = columns(&db);
+        let mut project = Project::new("nested");
+        let mut commands: Vec<Box<dyn Command>> = vec![
+            Box::new(AddColumn {
+                link: link.clone(),
+                table: "places".into(),
+                column: "derived".into(),
+                data_type: "INTEGER[]".into(),
+                expr: "[pop]".into(),
+            }),
+            Box::new(SetColumn {
+                link: link.clone(),
+                table: "places".into(),
+                column: "vals".into(),
+                expr: "[pop]".into(),
+                backup: "__carto_undo_nested_set".into(),
+            }),
+            Box::new(DropColumn {
+                link,
+                table: "places".into(),
+                column: "vals".into(),
+                data_type: "INTEGER[]".into(),
+                backup: "__carto_undo_nested_drop".into(),
+            }),
+        ];
+        for command in &mut commands {
+            let error = command.apply(&mut project).unwrap_err().to_string();
+            assert!(error.contains("preserving feature IDs"), "{error}");
+            assert_eq!(rows(&db, "name, pop, vals"), before);
+            assert_eq!(columns(&db), schema);
+            assert_eq!(tables(&db), ["places"]);
+            assert!(has_rtree(&db, "places", "geom"));
+        }
     }
 
     #[test]

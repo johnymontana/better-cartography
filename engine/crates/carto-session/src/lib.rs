@@ -2503,7 +2503,8 @@ impl Session {
     /// `SELECT`, so nothing smuggled into it runs); the type. A value that
     /// fails while the column is computed (a cast that fails for one
     /// feature) is an error that leaves the table unchanged and records
-    /// nothing. Feature ids are kept.
+    /// nothing. Nested and geometry result columns are refused so feature
+    /// IDs remain stable. An explicit cast to a scalar type is supported.
     pub fn add_column(
         &mut self,
         id: &str,
@@ -2540,6 +2541,7 @@ impl Session {
             None if expr.trim().eq_ignore_ascii_case("NULL") => "VARCHAR".to_string(),
             None => inferred,
         };
+        db.check_column_update_type(name, &data_type)?;
         let command = AddColumn {
             link: self.data_link()?,
             table,
@@ -2553,8 +2555,8 @@ impl Session {
     /// Recompute an existing column of a vector layer's table from `expr`,
     /// as one undo step: undo restores every old value exactly. Checked as
     /// [`add_column`](Self::add_column) checks, with the value cast to the
-    /// column's type; the geometry column is refused (its index would
-    /// renumber the features).
+    /// column's type; geometry and nested target columns are refused to
+    /// preserve feature IDs.
     pub fn set_column(&mut self, id: &str, name: &str, expr: &str) -> Result<(), SessionError> {
         let (table, column, data_type) = self.editable_column(id, name)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
@@ -2574,7 +2576,8 @@ impl Session {
     }
 
     /// Drop a column of a vector layer's table, as one undo step: undo adds
-    /// it back, last, with every value. The geometry column is refused.
+    /// it back, last, with every value. Geometry and nested columns are
+    /// refused because restoring those values could change feature IDs.
     pub fn drop_column(&mut self, id: &str, name: &str) -> Result<(), SessionError> {
         let (table, column, data_type) = self.editable_column(id, name)?;
         let command = DropColumn {
@@ -2613,6 +2616,7 @@ impl Session {
         // An imported column named `rowid` hides the feature ids that undo
         // restores by.
         check_not_feature_id(&column.name)?;
+        db.check_column_update_type(&column.name, &column.data_type)?;
         Ok((table.to_string(), column.name, column.data_type))
     }
 
@@ -8776,6 +8780,75 @@ mod tests {
         assert_eq!(pop_rows(&s), before);
         assert_eq!(s.undo_label().map(str::to_string), label);
         assert!(undo_tables(&s).is_empty());
+    }
+
+    #[test]
+    fn nested_field_calculations_preserve_data_ids_schema_and_history() {
+        if !spatial_available() {
+            return;
+        }
+        for (data_type, value) in [
+            ("INTEGER[]", "[7, 8]"),
+            ("INTEGER[2]", "[7, 8]::INTEGER[2]"),
+            ("STRUCT(values INTEGER[])", "{'values': [7, 8]}"),
+            ("MAP(VARCHAR, INTEGER)", "MAP {'a': 7}"),
+            ("UNION(i INTEGER, s VARCHAR)", "union_value(i := 7)"),
+            ("VARIANT", "{'values': [7, 8]}::VARIANT"),
+            ("GEOMETRY", "ST_Point(7, 8)"),
+        ] {
+            let (mut s, id, _tmp) = pop_session();
+            s.database()
+                .unwrap()
+                .execute_batch(&format!(
+                    "ALTER TABLE pop_squares ADD COLUMN nested {data_type} DEFAULT ({value});"
+                ))
+                .unwrap();
+            let rows = |s: &Session| {
+                s.database()
+                    .unwrap()
+                    .query_json(
+                        "SELECT rowid AS fid, name, pop, CAST(nested AS VARCHAR) AS nested \
+                 FROM pop_squares ORDER BY rowid",
+                    )
+                    .unwrap()
+            };
+            let before = rows(&s);
+            let schema = column_types(&s, &id);
+            let undo = s.undo_label().map(str::to_owned);
+            let redo = s.redo_label().map(str::to_owned);
+            let snapshots = s.database().unwrap().list_tables().unwrap();
+            let commands = [
+                s.add_column(&id, "derived", None, "nested"),
+                s.add_column(&id, "derived", Some(data_type), value),
+                s.set_column(&id, "nested", "NULL"),
+                s.drop_column(&id, "nested"),
+            ];
+            for result in commands {
+                let error = result.unwrap_err().to_string();
+                assert!(
+                    error.contains("preserving feature IDs"),
+                    "{data_type}: {error}"
+                );
+            }
+            assert_eq!(rows(&s), before, "{data_type}");
+            assert_eq!(column_types(&s, &id), schema, "{data_type}");
+            assert_eq!(s.undo_label(), undo.as_deref());
+            assert_eq!(s.redo_label(), redo.as_deref());
+            assert_eq!(s.database().unwrap().list_tables().unwrap(), snapshots);
+            assert!(undo_tables(&s).is_empty());
+
+            // The expression itself can be nested when the stored target is
+            // explicitly scalar; undo and redo still keep the original IDs.
+            s.add_column(&id, "derived", Some("VARCHAR"), "nested")
+                .unwrap();
+            s.set_column(&id, "derived", "'text'").unwrap();
+            s.undo().unwrap();
+            s.undo().unwrap();
+            assert_eq!(rows(&s), before);
+            s.redo().unwrap();
+            s.redo().unwrap();
+            assert_eq!(rows(&s), before);
+        }
     }
 
     /// An imported column named `rowid` shadows DuckDB's feature ids, so
