@@ -11,6 +11,7 @@ pub mod style_query;
 pub mod table;
 pub mod vector;
 pub mod window;
+pub mod xyz;
 
 pub use crs_catalog::{CrsEntry, CrsKind};
 pub use db::{

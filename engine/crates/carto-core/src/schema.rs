@@ -314,7 +314,7 @@ mod tests {
         let raster = Layer::new(
             "Imagery",
             LayerKind::Raster {
-                source: RasterSource {
+                source: RasterSource::File {
                     path: "image.tif".into(),
                 },
                 style: crate::style::RasterStyle::default_for(4, Some(4)),
@@ -323,7 +323,7 @@ mod tests {
         let terrain = Layer::new(
             "Relief",
             LayerKind::Terrain {
-                source: RasterSource {
+                source: RasterSource::File {
                     path: "dem.tif".into(),
                 },
                 pipeline: TerrainPipeline {

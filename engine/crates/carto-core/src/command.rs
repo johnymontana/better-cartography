@@ -1338,7 +1338,7 @@ mod tests {
         let mut h = History::new();
         let dem = Layer::raster(
             "dem",
-            RasterSource {
+            RasterSource::File {
                 path: "dem.tif".into(),
             },
             RasterStyle::default(),

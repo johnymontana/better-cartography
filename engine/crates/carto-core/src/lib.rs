@@ -12,6 +12,7 @@ pub mod geo;
 pub mod library;
 pub mod package;
 pub mod project;
+pub mod raster_source;
 pub mod raster_style;
 pub mod schema;
 pub mod style;

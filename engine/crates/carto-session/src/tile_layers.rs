@@ -1,0 +1,106 @@
+//! Tile basemaps: source validation and one undoable layer insertion.
+use crate::{Database, Layer, LayerSummary, RasterSource, RasterStyle, Session, SessionError};
+use carto_core::{command::AddLayer, package};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TileLayerSpec {
+    pub name: String,
+    pub url: String,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub tile_size: u32,
+    pub subdomains: Vec<String>,
+    pub attribution: Option<String>,
+}
+impl Session {
+    /// Add an XYZ/TMS basemap at the bottom, without changing the map view
+    /// or contacting the server. Its tiles are fetched for the view drawn.
+    pub fn add_tile_layer(&mut self, spec: TileLayerSpec) -> Result<LayerSummary, SessionError> {
+        let source = RasterSource::Xyz {
+            url: spec.url,
+            min_zoom: spec.min_zoom,
+            max_zoom: spec.max_zoom,
+            tile_size: spec.tile_size,
+            subdomains: spec.subdomains,
+            attribution: spec.attribution,
+        };
+        source.validate().map_err(SessionError::Other)?;
+        if self.db.is_none() {
+            self.db = Some(match &self.package_dir {
+                Some(dir) => Database::open(&package::database_path(dir))?,
+                None => Database::open_in_memory()?,
+            });
+        }
+        let name = if spec.name.trim().is_empty() {
+            "Tile basemap".into()
+        } else {
+            spec.name
+        };
+        let layer = Layer::raster(name, source, RasterStyle::default_for(4, Some(4)));
+        let (id, label) = (layer.id, format!("Add “{}”", layer.name));
+        self.history.transaction(&mut self.project, label, |h, p| {
+            h.execute(
+                p,
+                Box::new(AddLayer {
+                    layer,
+                    index: Some(0),
+                }),
+            )?;
+            Ok::<_, SessionError>(())
+        })?;
+        self.layer_summary(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use carto_core::LayerKind;
+    fn spec() -> TileLayerSpec {
+        TileLayerSpec {
+            name: "Basemap".into(),
+            url: "https://tiles.example/{z}/{x}/{y}.png".into(),
+            min_zoom: 0,
+            max_zoom: 19,
+            tile_size: 256,
+            subdomains: vec![],
+            attribution: Some("© Fixture".into()),
+        }
+    }
+    #[test]
+    fn basemap_inserts_below_data_undoes_and_reopens_without_changing_extent() {
+        let mut s = Session::new("map");
+        let dir = tempfile::tempdir().unwrap();
+        let raster = dir.path().join("rgb.tif");
+        carto_data::raster::test_rasters::write_rgb(&raster);
+        let data = s.import_raster(&raster, None).unwrap();
+        let before = s.project.view.clone();
+        let extent = s.data_extent().unwrap();
+        let tile = s.add_tile_layer(spec()).unwrap();
+        assert_eq!(s.project.layers[0].id.to_string(), tile.id);
+        assert_eq!(s.project.layers[1].id.to_string(), data.id);
+        assert_eq!(s.project.view, before);
+        assert_eq!(s.data_extent().unwrap(), extent);
+        assert_eq!(tile.attribution.as_deref(), Some("© Fixture"));
+        assert_eq!(s.undo_label(), Some("Add “Basemap”"));
+        s.undo().unwrap();
+        assert_eq!(s.project.layers.len(), 1);
+        s.redo().unwrap();
+        assert_eq!(s.project.layers.len(), 2);
+        let package = dir.path().join("map.bcarto");
+        s.save_package(&package).unwrap();
+        let opened = Session::open_package(&package).unwrap();
+        assert_eq!(opened.project, s.project);
+        assert!(matches!(
+            &opened.project.layers[0].kind,
+            LayerKind::Raster {
+                source: RasterSource::Xyz { .. },
+                ..
+            }
+        ));
+        let mut bad = spec();
+        bad.url = "file:///tmp/tiles".into();
+        assert!(s.add_tile_layer(bad).is_err());
+        assert_eq!(s.project.layers.len(), 2);
+    }
+}

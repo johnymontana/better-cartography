@@ -32,6 +32,8 @@ use carto_render::{
 use serde::{Deserialize, Serialize};
 
 mod data_commands;
+mod tile_layers;
+pub use tile_layers::TileLayerSpec;
 mod projection;
 pub use data_commands::{AddColumn, DropColumn, SetColumn};
 use data_commands::{DataLink, UNDO_TABLE_PREFIX, drop_undo_tables};
@@ -161,6 +163,8 @@ pub struct AssetInfo {
 /// followed by its children.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayerSummary {
+    /// Credits supplied by a tile source, displayed with the layer.
+    pub attribution: Option<String>,
     pub id: String,
     pub name: String,
     pub kind: String,
@@ -1258,6 +1262,7 @@ impl Session {
     fn export_scene_options(&self) -> SceneOptions {
         SceneOptions {
             assets: self.assets.clone(),
+            package_dir: self.package_dir.clone(),
             ..SceneOptions::default()
         }
     }
@@ -1331,6 +1336,10 @@ impl Session {
         ) {
             for l in layers {
                 out.push(LayerSummary {
+                    attribution: match &l.kind {
+                        LayerKind::Raster { source, .. } => source.attribution().map(str::to_owned),
+                        _ => None,
+                    },
                     id: l.id.to_string(),
                     name: l.name.clone(),
                     kind: l.kind.type_name().to_string(),
@@ -1736,7 +1745,7 @@ impl Session {
         }
         let extent = reader.extent_in(&self.project.crs.to_auth_string());
         let style = RasterStyle::default_for(info.bands, info.alpha_band);
-        let layer = Layer::raster(display_name, RasterSource { path }, style);
+        let layer = Layer::raster(display_name, RasterSource::File { path }, style);
         let id = layer.id;
         let view = extent
             .filter(|ext| self.project.layers.is_empty() && ext.is_valid())
@@ -1929,7 +1938,10 @@ impl Session {
         };
         for layer in leaves {
             if let LayerKind::Raster { source, .. } = &layer.kind {
-                if let Some(ext) = carto_data::RasterReader::open(&source.path)
+                let Some(path) = source.file_path() else {
+                    continue;
+                };
+                if let Some(ext) = carto_data::RasterReader::open(path)
                     .ok()
                     .and_then(|r| r.extent_in(target_crs))
                 {
@@ -2676,7 +2688,12 @@ impl Session {
             .layer(Self::parse_id(id)?)
             .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
         match &layer.kind {
-            LayerKind::Raster { source, .. } => Ok(carto_data::raster_info(&source.path)?),
+            LayerKind::Raster { source, .. } => Ok(carto_data::RasterReader::open_source(
+                source,
+                self.package_dir.as_deref(),
+            )?
+            .info()
+            .clone()),
             _ => Err(SessionError::NotRasterLayer(id.to_string())),
         }
     }
@@ -2695,7 +2712,9 @@ impl Session {
         let layer_id = Self::parse_id(id)?;
         let bands = match self.project.layer(layer_id).map(|l| &l.kind) {
             Some(LayerKind::Raster { source, .. }) => {
-                carto_data::raster_info(&source.path).ok().map(|i| i.bands)
+                carto_data::RasterReader::open_source(source, self.package_dir.as_deref())
+                    .ok()
+                    .map(|r| r.info().bands)
             }
             _ => None,
         };
@@ -3036,6 +3055,7 @@ impl Session {
         let viewport = Viewport::fit(extent, points(target.width), points(target.height));
         let empty = DisplayList::default();
         self.scene.set_assets(&self.assets);
+        self.scene.set_package_dir(self.package_dir.as_deref());
         let frame = match (&self.db, kind) {
             (Some(db), Some(kind)) => self.scene.frame(db, &self.project, viewport, kind)?,
             (Some(db), None) => self.scene.settled_scene(db, &self.project, viewport)?,
@@ -8307,7 +8327,7 @@ mod tests {
         let LayerKind::Raster { source, .. } = &reopened.project().layers[0].kind else {
             panic!("a raster layer");
         };
-        assert!(source.path.is_absolute(), "{}", source.path.display());
+        assert!(source.file_path().unwrap().is_absolute());
 
         let err = s
             .import_raster(&dir.path().join("missing.tif"), None)

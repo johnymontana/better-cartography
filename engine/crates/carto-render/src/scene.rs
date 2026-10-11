@@ -181,6 +181,8 @@ pub struct SceneOptions {
     /// The package's assets, which SVG markers draw (`carto_core::assets`).
     /// None by default: a style's SVG markers then draw nothing and warn.
     pub assets: Assets,
+    /// Package root for disk caches; unsaved maps have no tile disk cache.
+    pub package_dir: Option<std::path::PathBuf>,
 }
 
 impl Default for SceneOptions {
@@ -189,6 +191,7 @@ impl Default for SceneOptions {
             vertex_budget: usize::MAX,
             labels: true,
             assets: Assets::new(),
+            package_dir: None,
         }
     }
 }
@@ -231,6 +234,7 @@ pub fn build_scene_with(
                 vp,
                 options.vertex_budget,
                 &options.assets,
+                options.package_dir.as_deref(),
             )?,
         );
     }
@@ -408,10 +412,14 @@ pub(crate) fn build_fragment(
     vp: &Viewport,
     budget: usize,
     assets: &Assets,
+    package_dir: Option<&std::path::Path>,
 ) -> Result<Fragment, RenderError> {
     if let LayerKind::Raster { .. } = layer.kind {
         return Ok(crate::raster_layer::build_raster_fragment(
-            project, layer, vp,
+            project,
+            layer,
+            vp,
+            package_dir,
         ));
     }
     let LayerKind::Vector {
@@ -3657,7 +3665,7 @@ mod tests {
     /// layers draw (#212): their fragment carries their own warnings.
     #[test]
     fn every_undrawable_visible_layer_warns_once() {
-        let raster = || carto_core::RasterSource {
+        let raster = || carto_core::RasterSource::File {
             path: "dem.tif".into(),
         };
         let file = |name: &str| {
@@ -3730,12 +3738,12 @@ mod tests {
         project.layers = vec![
             Layer::raster(
                 "dem",
-                carto_core::RasterSource { path },
+                carto_core::RasterSource::File { path },
                 carto_core::RasterStyle::default(),
             ),
             Layer::raster(
                 "gone",
-                carto_core::RasterSource {
+                carto_core::RasterSource::File {
                     path: tmp.path().join("gone.tif"),
                 },
                 carto_core::RasterStyle::default(),
@@ -3801,8 +3809,9 @@ mod tests {
         project.layers.push(table_layer("squares", style));
         let vp = Viewport::fit(Bbox::new(0.0, 0.0, 40.0, 40.0), 400, 400);
         let layer = &project.layers[0];
-        let fragment =
-            |budget| build_fragment(&db, &project, layer, &vp, budget, &Assets::new()).unwrap();
+        let fragment = |budget| {
+            build_fragment(&db, &project, layer, &vp, budget, &Assets::new(), None).unwrap()
+        };
         let (a, b, c) = (0, 1, 2);
 
         // The first rule's A and B, then the second rule's C; D is not read.
@@ -3874,6 +3883,7 @@ mod tests {
             &vp,
             VERTEX_BUDGET,
             &Assets::new(),
+            None,
         )
         .unwrap();
         assert_eq!(drawn_ids(&canvas.items), [0], "the line is on the canvas");
@@ -3896,6 +3906,7 @@ mod tests {
             &vp,
             VERTEX_BUDGET,
             &Assets::new(),
+            None,
         )
         .unwrap();
         assert_eq!(drawn_ids(&canvas.items), [0]);
@@ -4187,8 +4198,16 @@ mod tests {
                 carto_core::VectorStyle::default_polygon(),
             ));
             let layer = &project.layers[0];
-            let canvas =
-                build_fragment(&db, &project, layer, &vp, VERTEX_BUDGET, &Assets::new()).unwrap();
+            let canvas = build_fragment(
+                &db,
+                &project,
+                layer,
+                &vp,
+                VERTEX_BUDGET,
+                &Assets::new(),
+                None,
+            )
+            .unwrap();
             assert_eq!(drawn_ids(&canvas.items), [0, 1, 2], "{crs:?} on the canvas");
             let export = build_scene(&db, &project, &vp).unwrap();
             let Some(Item::Group(group)) = export.root.items.first() else {

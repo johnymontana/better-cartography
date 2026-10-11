@@ -448,12 +448,7 @@ pub enum VectorSource {
     },
 }
 
-/// A raster file read through GDAL on demand: a local path, or an
-/// `http(s)://` URL (a cloud-optimized GeoTIFF), read through `/vsicurl/`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct RasterSource {
-    pub path: PathBuf,
-}
+pub use crate::raster_source::RasterSource;
 
 #[cfg(test)]
 mod tests {
@@ -475,7 +470,7 @@ mod tests {
             vec![Layer::new(
                 "Relief",
                 LayerKind::Terrain {
-                    source: RasterSource {
+                    source: RasterSource::File {
                         path: "dem.tif".into(),
                     },
                     pipeline: TerrainPipeline::classic(),
@@ -505,11 +500,11 @@ mod tests {
         let LayerKind::Raster { source, style } = &layer.kind else {
             panic!("{layer:?}");
         };
-        assert_eq!(source.path, PathBuf::from("dem.tif"));
+        assert_eq!(source.file_path(), Some(std::path::Path::new("dem.tif")));
         assert_eq!(*style, RasterStyle::default());
         let styled = Layer::raster(
             "rgb",
-            RasterSource {
+            RasterSource::File {
                 path: "rgb.tif".into(),
             },
             RasterStyle::default_for(4, Some(4)),

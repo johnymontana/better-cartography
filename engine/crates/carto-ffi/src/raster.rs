@@ -267,8 +267,35 @@ impl From<carto_session::RasterInfo> for RasterInfoSpec {
     }
 }
 
+/// An XYZ/TMS raster basemap. URL placeholders are {z}/{x}/{y} or {-y}.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TileLayerSpec {
+    pub name: String,
+    pub url: String,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub tile_size: u32,
+    pub subdomains: Vec<String>,
+    pub attribution: Option<String>,
+}
+
 #[uniffi::export]
 impl Engine {
+    pub fn add_tile_layer(&self, spec: TileLayerSpec) -> Result<crate::LayerSummary, EngineError> {
+        self.with(|s| {
+            s.add_tile_layer(carto_session::TileLayerSpec {
+                name: spec.name,
+                url: spec.url,
+                min_zoom: spec.min_zoom,
+                max_zoom: spec.max_zoom,
+                tile_size: spec.tile_size,
+                subdomains: spec.subdomains,
+                attribution: spec.attribution,
+            })
+            .map(Into::into)
+        })
+    }
+
     /// Add a raster layer for a GDAL raster (a path, or an `http(s)://`
     /// URL); one undo step.
     pub fn import_raster(
