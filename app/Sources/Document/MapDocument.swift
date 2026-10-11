@@ -79,32 +79,36 @@ final class MapDocument: NSDocument {
     }
 
     override func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {
-        guard let data = fileWrapper.fileWrappers?[Self.packageProject]?.regularFileContents,
-              let json = String(data: data, encoding: .utf8)
-        else { throw CocoaError(.fileReadCorruptFile) }
-        try engine.loadProjectJson(json: json)
-        let children = fileWrapper.fileWrappers ?? [:]
-        if let db = (children[Self.packageDatabase] ?? Self.legacyDatabase(in: children))?.regularFileContents {
-            try db.write(to: workingDatabase, options: .atomic)
-            try engine.attachDatabase(path: workingDatabase.path)
-        } else if engine.listLayers().contains(where: { $0.kind == "vector" }) {
-            // Opening the layers over an empty map would let the next
-            // autosave write the package without its data.
-            throw CocoaError(.fileReadCorruptFile, userInfo: [
-                NSLocalizedFailureReasonErrorKey: "The map’s data (\(Self.packageDatabase)) is missing from the package.",
-            ])
+        do {
+            guard let data = fileWrapper.fileWrappers?[Self.packageProject]?.regularFileContents,
+                  let json = String(data: data, encoding: .utf8)
+            else { throw CocoaError(.fileReadCorruptFile) }
+            try engine.loadProjectJson(json: json)
+            let children = fileWrapper.fileWrappers ?? [:]
+            if let db = (children[Self.packageDatabase] ?? Self.legacyDatabase(in: children))?.regularFileContents {
+                try db.write(to: workingDatabase, options: .atomic)
+                try engine.attachDatabase(path: workingDatabase.path)
+            } else if engine.listLayers().contains(where: { $0.kind == "vector" }) {
+                // Opening the layers over an empty map would let the next
+                // autosave write the package without its data.
+                throw CocoaError(.fileReadCorruptFile, userInfo: [
+                    NSLocalizedFailureReasonErrorKey: "The map’s data (\(Self.packageDatabase)) is missing from the package.",
+                ])
+            }
+            // The engine keeps the assets (SVG markers) in memory and they are
+            // written back on save; hidden files and folders are no assets.
+            let assets = (children[Self.packageAssets]?.fileWrappers ?? [:]).compactMap { name, wrapper in
+                wrapper.isRegularFile && !name.hasPrefix(".")
+                    ? wrapper.regularFileContents.map { AssetFile(name: name, data: $0) } : nil
+            }
+            try engine.setAssets(files: assets)
+            // Reading may happen off the main thread; the UI mirror is main-actor only.
+            let state = self.state
+            let engine = self.engine
+            Task { @MainActor in state.refresh(from: engine) }
+        } catch {
+            throw DocumentReadError.adapt(error)
         }
-        // The engine keeps the assets (SVG markers) in memory and they are
-        // written back on save; hidden files and folders are no assets.
-        let assets = (children[Self.packageAssets]?.fileWrappers ?? [:]).compactMap { name, wrapper in
-            wrapper.isRegularFile && !name.hasPrefix(".")
-                ? wrapper.regularFileContents.map { AssetFile(name: name, data: $0) } : nil
-        }
-        try engine.setAssets(files: assets)
-        // Reading may happen off the main thread; the UI mirror is main-actor only.
-        let state = self.state
-        let engine = self.engine
-        Task { @MainActor in state.refresh(from: engine) }
     }
 
     override func fileWrapper(ofType typeName: String) throws -> FileWrapper {

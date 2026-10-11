@@ -3761,8 +3761,10 @@ mod tests {
         let mut out_of_range = Layer::new(
             "Far relief",
             LayerKind::Terrain {
-                source: raster(),
-                pipeline: carto_core::terrain::TerrainPipeline::default(),
+                document: carto_core::terrain::TerrainDocument::from_legacy(
+                    raster(),
+                    carto_core::terrain::LegacyTerrainPipeline::default(),
+                ),
             },
         );
         out_of_range.max_scale = Some(1.0);
@@ -3776,8 +3778,10 @@ mod tests {
                     Layer::new(
                         "Relief",
                         LayerKind::Terrain {
-                            source: raster(),
-                            pipeline: carto_core::terrain::TerrainPipeline::default(),
+                            document: carto_core::terrain::TerrainDocument::from_legacy(
+                                raster(),
+                                carto_core::terrain::LegacyTerrainPipeline::default(),
+                            ),
                         },
                     ),
                     hidden,

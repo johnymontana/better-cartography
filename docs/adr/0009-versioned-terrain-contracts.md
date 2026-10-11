@@ -1,0 +1,229 @@
+# 0009. Versioned terrain documents and metric typed pipelines
+
+Status: accepted
+Date: 2026-10-11
+
+## Context
+
+M2 extends PLAN §4.2 beyond a parameter-only linear `TerrainPipeline`. Multiple
+shade branches, original elevation, masks, durable source revisions and bounded
+GPU tiles need shared contracts before implementation can proceed in parallel.
+The previous model recorded neither elevation units nor a processing CRS/grid;
+its only implemented relief functions were Horn/Lambert and an equal blend of
+four light directions. It would be incorrect to infer missing metadata or replace
+those weights with Mark's aspect-dependent method during a project upgrade.
+
+## Decision
+
+`carto_core::terrain` owns the types and pure validation below. Native source
+preparation (#29), execution (#30 onward), commands (#311) and rendering adapters
+consume them; this ADR does not implement those features or change M1 drawing.
+`LayerKind::Terrain { document: TerrainDocument }` is the sole persisted terrain
+payload. Project schema **2**, terrain document/pipeline/preset versions **1** and
+explicit algorithm identifiers are independently checked. Unknown enum variants
+and future versions fail; there is no "best effort" fallback or rewrite.
+
+### Persistence and migration
+
+`Project`'s custom serde implementation is the version gate for **every** JSON
+read/write, including native document loading, session replacement and raw serde.
+It migrates v1 nested terrain layers deterministically, preserving layer IDs and
+all unrelated fields. `project.json` is authoritative; `manifest.json` remains
+advisory package metadata, as in M1. Its version is not a second format authority.
+Validation happens before package directories/writes and before `AddLayer` changes
+history. Rendering still reports that terrain is unsupported until the later M2
+renderer is implemented.
+
+`LegacyTerrainPipeline`/`LegacyTerrainNode` retain every old parameter, order,
+repeated node and empty sequence. `TerrainDocument::from_legacy` does no I/O and
+uses deterministic document-local UUIDs. It retains the original `RasterSource`
+(including missing/relative File, XYZ and PMTiles references) without inferring
+an elevation encoding. A single supported shade maps to
+`LegacyHornLambertV0` or `LegacyEqualFourV0`, followed by explicit shade-to-color.
+Generalization, tone/aerial filters, empty or ambiguous sequences are preserved
+as `LegacyUnresolvedPipeline`, not assigned invented math. Finite but out-of-range
+old parameters are retained in that unresolved state. Credential-bearing old
+URLs fail with an unsafe-reference diagnostic rather than being saved again.
+
+Only the **exact unchanged migration result** may omit source metadata, processing
+and map scale. Merely setting `legacy`/`legacy_notes` does not waive validation.
+Resolution replaces that state atomically with a complete document; it may retain
+the original `legacy` record for provenance. Unknown vertical reference is an
+explicit status and is allowed; unknown vertical *units* block new documents and
+all computation. Existing accepted non-terrain v1 documents continue to load.
+Schemas describe current writes, not all historical read formats.
+
+### Shared structures
+
+The exact Rust declarations are in `terrain/model.rs`, re-exported by
+`carto_core::terrain`; JSON schemas are `terrain.schema.json`,
+`terrain-preset.schema.json` and the terrain branch of `project.schema.json`.
+
+| Type | Contract |
+|---|---|
+| `TerrainDocument` | `version`, ordered `sources`, `processing`, `map_scale_denominator`, `pipeline`, `managed_files`, `legacy_notes`, optional original `legacy`. Last valid source wins, independent of fetch completion. |
+| `TerrainSource` | Stable `TerrainSourceId`, `location`, content `revision`, `horizontal_crs`, pixel-corner `geo_transform: [f64;6]`, `size: [u64;2]`, selected `band`, `provenance`. Missing metadata is only an unresolved migration state. |
+| `TerrainLocation` | Linked file, credential-free HTTPS, managed file, explicitly encoded Terrain-RGB/Terrarium XYZ, or unresolved legacy raster. Packed RGB decoding precedes resampling. |
+| `SourceRevision` | Content SHA-256, or remote ETag + content length + optional last-modified. A managed source's SHA must agree with its inventory file. Refresh must publish changed content/revision together; a URL alone is never a revision. |
+| `TerrainBand` | One-based band, finite scale/offset, `TerrainNodata::{None,Value,Nan}`, vertical unit and reference. Compare raw nodata first; metres = `(raw * scale + offset) * metres_per_unit`. This does not transform a vertical datum. |
+| `VerticalUnit` | Metres, international feet (0.3048 m), US survey feet (1200/3937 m), or unresolved Unknown. |
+| `TerrainProvenance` | Dataset/provider/license/attribution, credential-free source URL, acquisition timestamp, explicit field/value/reason assumptions. |
+| `ManagedTerrainFile` | Package-relative `assets/terrain/...` path, SHA-256 and nonzero byte count. Inventory is authoritative: source references must match path/hash/size exactly; duplicate paths and conflicting hashes are rejected. |
+| `TerrainProcessing` | `ProcessingGrid` and `ProcessingSelection::{AutoUtm,Explicit}`. |
+| `ProcessingGrid` | Explicit CRS, top-left **pixel corner** origin, positive square `resolution_m`, nonzero u64 width/height. X increases with column; Y decreases with row. Checked `center`/`extent` reject unrepresentable/overflowing coordinates. |
+| `GridWindow` | Signed integer x/y origin plus u32 width/height, allowing negative halo origins. Checked cell counts and addressing precede allocation. |
+| `TerrainNode` | Stable UUID, enabled flag, explicit typed bypass when disabled, and a versioned operation. |
+| `TerrainInput` | Named `OriginalElevation` or a stable node UUID. Original means decoded, metre-valued ordered source mosaic, never a shade. |
+| `TerrainPipeline` | Version, authoring-order node list and explicit output. Validation returns a deterministic topological order and output types. |
+| `TerrainPreset` | Version, stable string ID, nonzero revision, pipeline and independent map-scale denominator. |
+| `TerrainTile` | Window, typed row-major `TerrainValues`, separate `valid` and `filled` masks. No serialized caches or GPU objects. |
+| `TerrainEdit` | Layer ID, expected complete document and replacement complete document. These are settings/references, not raster byte arrays. |
+
+`ManagedTerrainFile` is deliberately separate from the marker `Assets` map of
+in-memory byte vectors. #311/#318 must retain bounded file handles/references for
+current documents, Undo/Redo, prepared commands and export snapshots; publish a
+file before its reference and delete it only after every durable snapshot releases
+it. Resolve beneath the package and reject symlink escapes at I/O time (pure core
+validation cannot inspect a filesystem). Files in `cache/` are always disposable,
+never managed inputs. Credentials must remain in an ephemeral source resolver;
+HTTPS durable references forbid user info, query strings and fragments rather
+than guessing which parameter carries a secret. This conservative restriction
+also applies to templates, provenance URLs and preserved legacy URLs.
+
+### Grid, coordinates and execution readiness
+
+Processing is **north-up, square-pixel, projected metre XY, elevation metres**.
+Source geographic, rotated or unequal-pixel affine grids are valid metadata and
+are warped during #29 preparation. Explicit CRS text is not evidence of valid
+units: `validate_for_execution` requires a native inspector to return
+`TerrainCrsFacts { projected, metres_per_unit }`, with projected metre units for
+the processing grid. The provider must also validate transform-domain coverage
+of the requested extent before work; core has no GDAL/PROJ dependency.
+
+Automatic selection is deliberately conservative: a finite AOI at most 3° × 3°,
+inside a single ordinary 6° UTM zone and one hemisphere, between 80°S and 84°N.
+Cross-zone, polar, equator-crossing and antimeridian-crossing AOIs require an
+explicit validated projected metric CRS or a clear rejection. No global metric
+approximation is silently selected. Grid axes are bounded by exact f64 cell
+addressing, products use checked arithmetic, and source affine determinants and
+all four corners must remain finite.
+
+Light azimuth is **clockwise from processing-grid north**, modulo 360°; altitude
+is degrees above the horizon, `(0,90]`; vertical exaggeration is positive finite.
+A north-up display reprojection changes presentation only, not illumination or
+the processing grid. Nonzero/nonfinite view rotation is rejected for terrain
+until #171. `map_scale_denominator` is positive finite cartographic intent,
+independent of viewport zoom and export DPI. Final output resolution may change
+sampling requirements, not the stored map scale or light orientation.
+
+`validate_storage` allows only structurally safe complete documents or exact
+unresolved migrations. `validate_for_execution` adds native CRS checks, rotation,
+complete source metadata, units, resolved operators and explicit Color output.
+It must run before tile allocation/compute; storage validity does not imply
+readiness. #29 supplies native facts; #311 must report errors before mutation.
+
+### Typed graph, algorithm and color semantics
+
+Inputs/outputs are `Elevation`, `ScalarShade`, `Mask`, `Color`. All references,
+including inactive operation inputs and optional bypasses, must be acyclic and
+correctly typed; enabling a node cannot reveal a hidden invalid graph. Validation
+is iterative and bounded to 4096 nodes, with stable UUID ordering for ties.
+
+| Operation | Inputs → output; units/range/version rule |
+|---|---|
+| `GaussianV1` | Elevation → Elevation; positive sigma metres, positive truncation ≤8 sigma. #32 defines boundary/validity policy with the kernel and its fixtures before execution. |
+| `Classic` | Elevation → ScalarShade; explicit `HornLambertV1` or `LegacyHornLambertV0`, light degrees, positive z-factor. |
+| `Multidirectional` | Elevation → ScalarShade; explicit `MarkV1` or `LegacyEqualFourV0`. Legacy means equal weights at 225°,270°,315°,360°, including the existing Horn edge/nodata behavior. |
+| `CombineShadeV1` | 1–256 scalar branches → ScalarShade; finite nonnegative weights with positive finite sum, normalized weighted mean. |
+| `AerialPerspectiveV1` | Shade + Elevation → Shade; strictly increasing metre range, strength/brightness in [0,1]. #33 locks the transfer function and reference fixtures before implementing this identifier. |
+| `CurveV1` | Shade → Shade; ≥2 ordered [0,1] points, piecewise linear with endpoint clamping. |
+| `ElevationMaskV1` | Elevation → Mask; strictly increasing metre interval, 1 inside inclusive interval and 0 outside. |
+| `TintV1` | Elevation → Color; ordered elevation stops in metres, finite reference elevation, normalized sRGB UI colors. Lower-stop step or linear-light interpolation, endpoint clamping. |
+| `ShadeToColorV1` | Shade → Color; explicit opaque linear grey for valid shade. |
+| `BlendV1` | Color + Color + optional Mask → Color; opacity [0,1], Normal/Multiply/Screen/Overlay in linear premultiplied representation. #33 adds exact compositing fixtures. |
+| `LegacyUnresolved` / `LegacyUnresolvedPipeline` | Preserved historical parameters; never executable until explicitly replaced. |
+
+These identifiers reserve a contract; they are not an implicit claim that an
+algorithm is implemented. If its assigned implementation issue needs different
+parameters/semantics, update the versioned contract and fixtures explicitly before
+publishing computable documents. Do not reinterpret an already implemented ID.
+The old `carto_terrain::Grid` remains compatibility-only: its NaN sentinel must be
+translated at a boundary, not propagated as the M2 validity contract.
+
+A valid elevation can be zero or negative; a valid shade can be black. Only
+`valid` determines computational support. A filled sample has `valid=true` and
+`filled=true`; original support is `valid && !filled`. Invalid buffer slots may
+contain NaN and must not be read as samples. Valid elevation is finite f32;
+valid shade/mask is [0,1]. Color is finite linear-sRGB **premultiplied** float RGBA,
+components [0,1], RGB ≤ alpha. Tint colors are stored as unpremultiplied sRGB but
+converted before interpolation/composition. Rendering adapters explicitly convert
+to the display-list image format; no backend assumes these floats are RGBA8.
+
+The independent `branched_pipeline` test is the executable authoring example:
+original elevation branches to Gaussian→classic and to multidirectional; the
+weighted shades pass aerial/curve, the untouched elevation feeds tint and a mask,
+and shade color blends over tint with that mask. Reversed authoring order proves
+that wiring, rather than list position, controls execution.
+
+### Errors, caches and mutation boundaries
+
+`TerrainDiagnostic { code, path, message }` exposes stable field paths and these
+codes: UnsupportedVersion, InvalidParameter, InvalidGrid, UnsafeReference,
+DuplicateId, DanglingInput, WrongInputType, Cycle, MissingProcessing,
+MissingSourceMetadata, UnknownUnits, InvalidCrs, LegacyNeedsResolution,
+UnsupportedRotation. Serde reports unsupported version/variant text before a
+project exists; typed validation returns structured diagnostics. NaN/Inf cannot
+be published through `Project` serde or package save as JSON null.
+
+`cache_key_material(window, quality, producer_revision)` produces canonical UTF-8
+for a downstream SHA-256 key, including cache version 1, complete terrain settings,
+source revisions/order/decoding, actual grid, algorithm/preset-derived parameters,
+tile address/halo, Preview/Final quality and the numeric implementation revision.
+Display CRS, zoom and DPI are absent. Include any future preprocessing or nodata
+policy in these settings before caching it. In particular #29 must add versioned
+opt-in void-fill radius/hole-area/neighborhood settings before publishing a
+filled result; those choices cannot hide in provider state. Compute resources, transient URLs,
+progress and cache bytes never enter the durable document.
+
+#311 implements `TerrainEdit` as one Command: validate replacement and managed-file
+ownership, compare the current document to `expected`, reject stale preparation
+without mutation, then install replacement. Revert restores expected state. GUI,
+CLI and agent adapters submit this same operation, and native Undo registration
+follows its commit in the same MainActor turn. No algorithm or Swift editor may
+mutate a layer directly. Large DEMs must not be copied into payloads.
+
+To extend nodes: add an explicit versioned enum variant/identifier; declare typed
+inputs/output and finite/unit/range validation; add CPU oracle and relevant Metal
+parity/halo fixtures; include its parameters in serialization/cache material;
+regenerate schemas; expose one shared command path; add a migration only when old
+semantics are known. Unknown operators remain errors, not skipped nodes.
+
+## Alternatives considered
+
+- Keep a linear vector: cannot distinguish original elevation from prior shade,
+  represent branched blends/masks, or validate references after reordering.
+- Infer CRS/units from filenames, display CRS or old `cell_size`: guesses physical
+  meaning and can silently alter legacy relief.
+- Use arbitrary dynamic operator JSON: hides type/version errors until execution.
+- Reuse marker byte assets for DEMs: makes history/export memory scale with source
+  size and confuses disposable caches with durable source ownership.
+- Put native CRS validation in core: adds a GDAL dependency to the pure domain;
+  explicit inspected facts keep source preparation testable and authoritative.
+
+## Consequences and verification
+
+There is one shared model for #29/#30/#311 onward, with strict failure before
+computation or project mutation. New projects need explicit preparation; old
+terrain stays readable but unresolved until its missing assumptions are supplied.
+Schema 2 is not a supported interchange format for older engines. Prior package
+readers rejected future versions, but prior native JSON readers lacked that gate.
+The shared gate now enforces version rejection on every current entry point.
+
+Core tests exercise schema/serde round-trips, stable legacy IDs/parameters and
+non-terrain compatibility; malformed graphs, numeric/grid/asset/credential errors;
+command/history and save atomicity; metric facts and validity. No terrain image,
+Metal throughput, native terrain UI or cartographer acceptance is claimed here.
+Those remain the explicitly listed downstream gates in #40. Native regression
+for this contract is opening and saving an accepted M1 non-terrain package and
+confirming its layers/styles remain unchanged except project schema version; an
+unsupported-future project must show an error without replacing the open document.

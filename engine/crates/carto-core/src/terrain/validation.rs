@@ -1,0 +1,1024 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::*;
+use crate::{Bbox, Crs};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TerrainErrorCode {
+    UnsupportedVersion,
+    InvalidParameter,
+    InvalidGrid,
+    UnsafeReference,
+    DuplicateId,
+    DanglingInput,
+    WrongInputType,
+    Cycle,
+    MissingProcessing,
+    MissingSourceMetadata,
+    UnknownUnits,
+    InvalidCrs,
+    LegacyNeedsResolution,
+    UnsupportedRotation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TerrainDiagnostic {
+    pub code: TerrainErrorCode,
+    /// Stable, document-relative field path suitable for inspector focus.
+    pub path: String,
+    pub message: String,
+}
+impl std::fmt::Display for TerrainDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.path, self.message)
+    }
+}
+fn error(
+    errors: &mut Vec<TerrainDiagnostic>,
+    code: TerrainErrorCode,
+    path: impl Into<String>,
+    message: impl Into<String>,
+) {
+    errors.push(TerrainDiagnostic {
+        code,
+        path: path.into(),
+        message: message.into(),
+    });
+}
+fn finite(v: f64) -> bool {
+    v.is_finite()
+}
+fn positive(v: f64) -> bool {
+    v.is_finite() && v > 0.0
+}
+fn normalized(v: f64) -> bool {
+    v.is_finite() && (0.0..=1.0).contains(&v)
+}
+fn range(v: [f64; 2]) -> bool {
+    v.iter().all(|v| finite(*v)) && v[0] < v[1]
+}
+fn sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|v| v.is_ascii_hexdigit())
+}
+fn text(s: &str) -> bool {
+    !s.trim().is_empty() && !s.chars().any(char::is_control)
+}
+
+// A linked file is a filesystem path, not GDAL's virtual filesystem URL
+// language. In particular /vsicurl?url=... can hide an encoded signed URL.
+fn local_file(s: &str) -> bool {
+    text(s) && !s.contains("://") && !s.starts_with("/vsi")
+}
+
+/// Credential-bearing URLs are resolved outside the document. Deliberately
+/// reject all query strings rather than guess which key names contain secrets.
+fn safe_https(s: &str) -> bool {
+    s.strip_prefix("https://").is_some_and(|rest| {
+        let host = rest.split('/').next().unwrap_or_default();
+        !host.is_empty()
+            && !host.starts_with(':')
+            && !host.contains(['@', '%'])
+            && !s.contains(['?', '#', '\\'])
+            && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+    })
+}
+fn known_crs(crs: &Crs) -> bool {
+    match crs {
+        Crs::Epsg { code } => *code != 0,
+        Crs::Proj { definition } => text(definition),
+    }
+}
+
+impl ManagedTerrainFile {
+    pub fn validate(&self) -> Result<(), TerrainDiagnostic> {
+        let parts: Vec<_> = self.path.split('/').collect();
+        if parts.len() < 3
+            || parts[..2] != ["assets", "terrain"]
+            || parts.iter().any(|p| {
+                p.is_empty()
+                    || *p == "."
+                    || *p == ".."
+                    || p.contains(['\\', ':'])
+                    || p.chars().any(char::is_control)
+            })
+            || !sha256(&self.sha256)
+            || self.bytes == 0
+        {
+            return Err(TerrainDiagnostic {
+                code: TerrainErrorCode::UnsafeReference,
+                path: "managed_file".into(),
+                message: concat!(
+                    "use a nonempty assets/terrain/... relative path, a SHA-256 hash and a nonzero size; ",
+                    "traversal and absolute paths are forbidden",
+                ).into(),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl ProcessingGrid {
+    /// Coordinates are accessible only after the whole grid validates.
+    pub fn extent(&self) -> Result<Bbox, TerrainDiagnostic> {
+        self.validate()?;
+        Ok(self.extent_unchecked())
+    }
+    pub fn center(&self, column: i64, row: i64) -> Result<[f64; 2], TerrainDiagnostic> {
+        self.validate()?;
+        let c = self.center_unchecked(column, row);
+        let next = self.center_unchecked(column.saturating_add(1), row.saturating_add(1));
+        if column.unsigned_abs() >= (1u64 << 52)
+            || row.unsigned_abs() >= (1u64 << 52)
+            || !c.iter().chain(&next).all(|x| x.is_finite())
+            || c[0] >= next[0]
+            || c[1] <= next[1]
+        {
+            return Err(TerrainDiagnostic {
+                code: TerrainErrorCode::InvalidGrid,
+                path: "processing.grid.window".into(),
+                message: "halo cell coordinates exceed exact/finite grid addressing".into(),
+            });
+        }
+        Ok(c)
+    }
+    pub fn validate(&self) -> Result<(), TerrainDiagnostic> {
+        // f64 cannot distinguish all adjacent integer cell addresses above 2^53.
+        const MAX_CELLS_PER_AXIS: u64 = 1u64 << 52;
+        let e = self.extent_unchecked();
+        let c = self.center_unchecked(0, 0);
+        if !known_crs(&self.crs)
+            || !positive(self.resolution_m)
+            || !self.origin.iter().all(|v| finite(*v))
+            || self.width == 0
+            || self.height == 0
+            || self.width > MAX_CELLS_PER_AXIS
+            || self.height > MAX_CELLS_PER_AXIS
+            || self.width.checked_mul(self.height).is_none()
+            || !e.is_valid()
+            || ![e.min_x, e.min_y, e.max_x, e.max_y]
+                .iter()
+                .all(|v| finite(*v))
+            || c[0] <= self.origin[0]
+            || c[1] >= self.origin[1]
+            || self.center_unchecked(self.width as i64 - 1, 0)[0] >= e.max_x
+            || self.center_unchecked(0, self.height as i64 - 1)[1] <= e.min_y
+        {
+            return Err(TerrainDiagnostic {
+                code: TerrainErrorCode::InvalidGrid,
+                path: "processing.grid".into(),
+                message: concat!(
+                    "processing grid needs a CRS, positive finite metre resolution and nonzero bounded ",
+                    "dimensions with representable cell centres/extent",
+                ).into(),
+            });
+        }
+        Ok(())
+    }
+}
+impl GridWindow {
+    pub fn checked_cells(&self) -> Option<usize> {
+        if self.width == 0 || self.height == 0 {
+            return None;
+        }
+        self.x.checked_add(i64::from(self.width))?;
+        self.y.checked_add(i64::from(self.height))?;
+        (self.width as usize).checked_mul(self.height as usize)
+    }
+}
+
+/// Conservative automatic choice only: a <=3° by <=3° AOI wholly in one
+/// ordinary 6° UTM zone and one hemisphere, between 80°S and 84°N. Broader,
+/// polar/equator/antimeridian-crossing regions need explicit preparation.
+pub fn suggest_processing_crs(aoi: Bbox) -> Result<Crs, TerrainDiagnostic> {
+    let zone = |longitude: f64| (((longitude + 180.0) / 6.0).floor() as u32).saturating_add(1);
+    let west = zone(aoi.min_x);
+    let east = zone(aoi.max_x);
+    if !aoi.is_valid()
+        || aoi.min_x < -180.0
+        || aoi.max_x >= 180.0
+        || aoi.min_y < -80.0
+        || aoi.max_y > 84.0
+        || aoi.width() > 3.0
+        || aoi.height() > 3.0
+        || west != east
+        || (aoi.min_y < 0.0 && aoi.max_y > 0.0)
+        || !(1..=60).contains(&west)
+    {
+        return Err(TerrainDiagnostic {
+            code: TerrainErrorCode::InvalidCrs,
+            path: "processing.selection".into(),
+            message: concat!(
+                "automatic terrain CRS requires a small AOI inside one UTM zone/hemisphere ",
+                "(80°S–84°N); choose and validate an explicit metric processing CRS for this extent"
+            )
+            .into(),
+        });
+    }
+    Ok(Crs::Epsg {
+        code: if aoi.max_y <= 0.0 {
+            32700 + west
+        } else {
+            32600 + west
+        },
+    })
+}
+
+/// A native CRS inspector supplies these facts; core never infers units from
+/// an EPSG number or a user-provided label. Unknown definitions return Err.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TerrainCrsFacts {
+    pub projected: bool,
+    pub metres_per_unit: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedTerrainPipeline {
+    /// Stable topological order, ties ordered by persistent node ID.
+    pub order: Vec<TerrainNodeId>,
+    pub output_types: BTreeMap<TerrainNodeId, TerrainValueType>,
+}
+
+impl TerrainOperation {
+    pub fn output_type(&self) -> TerrainValueType {
+        use TerrainValueType::*;
+        match self {
+            Self::GaussianV1 { .. } => Elevation,
+            Self::Classic { .. }
+            | Self::Multidirectional { .. }
+            | Self::CombineShadeV1 { .. }
+            | Self::AerialPerspectiveV1 { .. }
+            | Self::CurveV1 { .. } => ScalarShade,
+            Self::ElevationMaskV1 { .. } => Mask,
+            Self::TintV1 { .. } | Self::ShadeToColorV1 { .. } | Self::BlendV1 { .. } => Color,
+            Self::LegacyUnresolvedPipeline { .. } => Color,
+            Self::LegacyUnresolved { parameters, .. } => match parameters {
+                LegacyTerrainNode::Generalize { .. } => Elevation,
+                _ => ScalarShade,
+            },
+        }
+    }
+    pub fn typed_inputs(&self) -> Vec<(TerrainInput, TerrainValueType)> {
+        use TerrainValueType::*;
+        match self {
+            Self::GaussianV1 { elevation, .. }
+            | Self::Classic { elevation, .. }
+            | Self::Multidirectional { elevation, .. }
+            | Self::ElevationMaskV1 { elevation, .. }
+            | Self::TintV1 { elevation, .. } => vec![(*elevation, Elevation)],
+            Self::CombineShadeV1 { inputs } => {
+                inputs.iter().map(|x| (x.input, ScalarShade)).collect()
+            }
+            Self::AerialPerspectiveV1 {
+                shade, elevation, ..
+            } => vec![(*shade, ScalarShade), (*elevation, Elevation)],
+            Self::CurveV1 { shade, .. } | Self::ShadeToColorV1 { shade } => {
+                vec![(*shade, ScalarShade)]
+            }
+            Self::BlendV1 {
+                bottom, top, mask, ..
+            } => {
+                let mut inputs = vec![(*bottom, Color), (*top, Color)];
+                if let Some(mask) = mask {
+                    inputs.push((*mask, Mask));
+                }
+                inputs
+            }
+            Self::LegacyUnresolved { input, .. } => vec![(*input, self.output_type())],
+            Self::LegacyUnresolvedPipeline { .. } => {
+                vec![(TerrainInput::OriginalElevation, Elevation)]
+            }
+        }
+    }
+    pub fn algorithm_id(&self) -> &'static str {
+        match self {
+            Self::GaussianV1 { .. } => "gaussian/1",
+            Self::Classic {
+                algorithm: ClassicAlgorithm::HornLambertV1,
+                ..
+            } => "horn-lambert/1",
+            Self::Classic {
+                algorithm: ClassicAlgorithm::LegacyHornLambertV0,
+                ..
+            } => "legacy-horn-lambert/0",
+            Self::Multidirectional {
+                algorithm: MultidirectionalAlgorithm::MarkV1,
+                ..
+            } => "mark-multidirectional/1",
+            Self::Multidirectional {
+                algorithm: MultidirectionalAlgorithm::LegacyEqualFourV0,
+                ..
+            } => "legacy-equal-four/0",
+            Self::CombineShadeV1 { .. } => "weighted-shade/1",
+            Self::AerialPerspectiveV1 { .. } => "aerial-perspective/1",
+            Self::CurveV1 { .. } => "linear-curve/1",
+            Self::ElevationMaskV1 { .. } => "elevation-mask/1",
+            Self::TintV1 { .. } => "linear-srgb-tint/1",
+            Self::ShadeToColorV1 { .. } => "linear-grey/1",
+            Self::BlendV1 { .. } => "premultiplied-linear-blend/1",
+            Self::LegacyUnresolved { .. } => "unresolved-legacy/0",
+            Self::LegacyUnresolvedPipeline { .. } => "unresolved-legacy-pipeline/0",
+        }
+    }
+    fn valid_parameters(&self) -> bool {
+        let light = |a: f64, z: f64| positive(a) && a <= 90.0 && positive(z);
+        let curve = |p: &[[f64; 2]]| {
+            p.len() >= 2
+                && p.len() <= 4096
+                && p.iter().flatten().all(|v| normalized(*v))
+                && p.windows(2).all(|w| w[0][0] < w[1][0])
+        };
+        match self {
+            Self::GaussianV1 {
+                sigma_m,
+                truncate_sigma,
+                ..
+            } => positive(*sigma_m) && positive(*truncate_sigma) && *truncate_sigma <= 8.0,
+            Self::Classic {
+                azimuth_deg,
+                altitude_deg,
+                z_factor,
+                ..
+            } => finite(*azimuth_deg) && light(*altitude_deg, *z_factor),
+            Self::Multidirectional {
+                altitude_deg,
+                z_factor,
+                ..
+            } => light(*altitude_deg, *z_factor),
+            Self::CombineShadeV1 { inputs } => {
+                !inputs.is_empty()
+                    && inputs.len() <= 256
+                    && inputs.iter().all(|i| finite(i.weight) && i.weight >= 0.0)
+                    && positive(inputs.iter().map(|i| i.weight).sum())
+            }
+            Self::AerialPerspectiveV1 {
+                range_m,
+                strength,
+                brightness,
+                ..
+            } => range(*range_m) && normalized(*strength) && normalized(*brightness),
+            Self::CurveV1 { points, .. } => curve(points),
+            Self::ElevationMaskV1 { range_m, .. } => range(*range_m),
+            Self::TintV1 {
+                stops, reference_m, ..
+            } => {
+                finite(*reference_m)
+                    && stops.len() >= 2
+                    && stops.len() <= 4096
+                    && stops
+                        .iter()
+                        .all(|s| finite(s.elevation_m) && s.srgb.iter().all(|v| normalized(*v)))
+                    && stops
+                        .windows(2)
+                        .all(|w| w[0].elevation_m < w[1].elevation_m)
+            }
+            Self::ShadeToColorV1 { .. } => true,
+            Self::BlendV1 { opacity, .. } => normalized(*opacity),
+            Self::LegacyUnresolvedPipeline { pipeline } => pipeline.finite(),
+            Self::LegacyUnresolved { parameters, .. } => match parameters {
+                LegacyTerrainNode::Generalize { radius_px } => {
+                    finite(*radius_px) && *radius_px >= 0.0
+                }
+                LegacyTerrainNode::AerialPerspective { strength } => normalized(*strength),
+                LegacyTerrainNode::Curve { points } => curve(points),
+                _ => false,
+            },
+        }
+    }
+}
+
+impl TerrainPipeline {
+    pub fn validate(&self) -> Result<ValidatedTerrainPipeline, Vec<TerrainDiagnostic>> {
+        let mut errors = Vec::new();
+        if self.version != PIPELINE_VERSION {
+            error(
+                &mut errors,
+                TerrainErrorCode::UnsupportedVersion,
+                "pipeline.version",
+                "unsupported terrain pipeline version",
+            );
+        }
+        if self.nodes.is_empty() || self.nodes.len() > 4096 {
+            error(
+                &mut errors,
+                TerrainErrorCode::InvalidParameter,
+                "pipeline.nodes",
+                "a pipeline needs between 1 and 4096 nodes",
+            );
+        }
+        let mut types = BTreeMap::new();
+        for n in &self.nodes {
+            let path = format!("pipeline.nodes.{}", n.id.0);
+            if types.insert(n.id, n.operation.output_type()).is_some() {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::DuplicateId,
+                    &path,
+                    "duplicate node ID",
+                );
+            }
+            if !n.operation.valid_parameters() {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::InvalidParameter,
+                    &path,
+                    "invalid/nonfinite parameters; check units, ordered stops, light ranges and nonzero weights",
+                );
+            }
+            if !n.enabled && n.bypass.is_none() {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::WrongInputType,
+                    &path,
+                    "a disabled node needs an explicit bypass with the same output type",
+                );
+            }
+        }
+        let type_of = |input: TerrainInput| match input {
+            TerrainInput::OriginalElevation => Some(TerrainValueType::Elevation),
+            TerrainInput::Node { id } => types.get(&id).copied(),
+        };
+        let mut dependencies: BTreeMap<TerrainNodeId, BTreeSet<TerrainNodeId>> = BTreeMap::new();
+        for node in &self.nodes {
+            let path = format!("pipeline.nodes.{}", node.id.0);
+            let mut inputs = node.operation.typed_inputs();
+            if let Some(bypass) = node.bypass {
+                inputs.push((bypass, node.operation.output_type()));
+            }
+            let deps = dependencies.entry(node.id).or_default();
+            for (input, expected) in inputs {
+                match type_of(input) {
+                    None => error(
+                        &mut errors,
+                        TerrainErrorCode::DanglingInput,
+                        &path,
+                        "input refers to a missing node",
+                    ),
+                    Some(actual) if actual != expected => error(
+                        &mut errors,
+                        TerrainErrorCode::WrongInputType,
+                        &path,
+                        format!("expected {expected:?}, received {actual:?}"),
+                    ),
+                    _ => {}
+                }
+                if let TerrainInput::Node { id } = input {
+                    deps.insert(id);
+                }
+            }
+        }
+        if type_of(self.output).is_none() {
+            error(
+                &mut errors,
+                TerrainErrorCode::DanglingInput,
+                "pipeline.output",
+                "output refers to a missing node",
+            );
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        // Iterative Kahn traversal: malformed deeply nested documents cannot
+        // overflow a recursive validation stack.
+        let mut ready: BTreeSet<_> = dependencies
+            .iter()
+            .filter(|(_, d)| d.is_empty())
+            .map(|(id, _)| *id)
+            .collect();
+        let mut order = Vec::with_capacity(self.nodes.len());
+        while let Some(id) = ready.pop_first() {
+            order.push(id);
+            for (next, deps) in &mut dependencies {
+                if deps.remove(&id) && deps.is_empty() {
+                    ready.insert(*next);
+                }
+            }
+        }
+        if order.len() != self.nodes.len() {
+            error(
+                &mut errors,
+                TerrainErrorCode::Cycle,
+                "pipeline.nodes",
+                "terrain graph contains a cycle; every input must resolve acyclically to original elevation",
+            );
+            return Err(errors);
+        }
+        Ok(ValidatedTerrainPipeline {
+            order,
+            output_types: types,
+        })
+    }
+}
+
+impl TerrainDocument {
+    /// Structural/storage checks allow unresolved legacy metadata. No native I/O
+    /// is performed. Readiness checks below must precede allocation/computation.
+    pub fn validate_storage(&self) -> Result<(), Vec<TerrainDiagnostic>> {
+        let mut errors = self.pipeline.validate().err().unwrap_or_default();
+        if self.version != TERRAIN_VERSION {
+            error(
+                &mut errors,
+                TerrainErrorCode::UnsupportedVersion,
+                "version",
+                "unsupported terrain document version",
+            );
+        }
+        if self.sources.is_empty() || self.sources.len() > 1024 {
+            error(
+                &mut errors,
+                TerrainErrorCode::InvalidParameter,
+                "sources",
+                "provide 1–1024 ordered elevation sources",
+            );
+        }
+        let unresolved = self.is_unresolved_legacy();
+        if self.legacy.as_ref().is_some_and(|p| !p.finite()) {
+            error(
+                &mut errors,
+                TerrainErrorCode::InvalidParameter,
+                "legacy",
+                "legacy parameters must be finite and bounded",
+            );
+        }
+        if !unresolved && (self.processing.is_none() || self.map_scale_denominator.is_none()) {
+            error(
+                &mut errors,
+                TerrainErrorCode::MissingProcessing,
+                "processing",
+                "new terrain requires explicit processing and map scale; only unchanged unresolved legacy imports may omit them",
+            );
+        }
+        let mut ids = BTreeSet::new();
+        for source in &self.sources {
+            let path = format!("sources.{}", source.id.0);
+            if !ids.insert(source.id) {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::DuplicateId,
+                    &path,
+                    "duplicate source ID",
+                );
+            }
+            let safe = match &source.location {
+                TerrainLocation::LinkedFile { path } => local_file(path),
+                TerrainLocation::Https { url } => safe_https(url),
+                TerrainLocation::Managed { file } => file.validate().is_ok(),
+                TerrainLocation::TerrainTiles {
+                    template,
+                    min_zoom,
+                    max_zoom,
+                    tile_size,
+                    ..
+                } => {
+                    safe_https(template)
+                        && template.contains("{z}")
+                        && template.contains("{x}")
+                        && template.contains("{y}")
+                        && min_zoom <= max_zoom
+                        && *max_zoom <= 22
+                        && tile_size.is_power_of_two()
+                        && *tile_size <= 4096
+                }
+                TerrainLocation::LegacyRaster { source } => match source {
+                    crate::RasterSource::File { path } => {
+                        safe_https(&path.to_string_lossy()) || local_file(&path.to_string_lossy())
+                    }
+                    crate::RasterSource::Pmtiles { path_or_url, .. } => {
+                        safe_https(path_or_url) || local_file(path_or_url)
+                    }
+                    crate::RasterSource::Xyz { url, .. } => safe_https(url),
+                },
+            };
+            if !safe
+                || source
+                    .provenance
+                    .source_url
+                    .as_ref()
+                    .is_some_and(|s| !safe_https(s))
+            {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::UnsafeReference,
+                    &path,
+                    "source reference is unsafe; persist credential-free HTTPS URLs without user info/query/fragment, or a validated file reference",
+                );
+            }
+            if !unresolved
+                && (source.revision.is_none()
+                    || source.horizontal_crs.is_none()
+                    || source.geo_transform.is_none()
+                    || source.size.is_none())
+            {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::MissingSourceMetadata,
+                    &path,
+                    "source fingerprint, CRS, affine and dimensions are required",
+                );
+            }
+            if !unresolved && source.band.vertical_unit == VerticalUnit::Unknown {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::UnknownUnits,
+                    &path,
+                    "resolve elevation units explicitly before publishing new terrain",
+                );
+            }
+            if let TerrainLocation::Managed { file } = &source.location
+                && !self.managed_files.contains(file)
+            {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::UnsafeReference,
+                    &path,
+                    "managed source must match a durable inventory entry by path, hash and size",
+                );
+            }
+            if let TerrainLocation::Managed { file } = &source.location
+                && let Some(SourceRevision::Sha256 { value }) = &source.revision
+                && !value.eq_ignore_ascii_case(&file.sha256)
+            {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::UnsafeReference,
+                    &path,
+                    "managed source revision must agree with its inventory content hash",
+                );
+            }
+            let band = &source.band;
+            if band.band == 0
+                || !finite(band.scale)
+                || !finite(band.offset)
+                || matches!(&band.vertical_reference, VerticalReference::Named { name } if !text(name))
+                || matches!(band.nodata, TerrainNodata::Value(v) if !finite(v))
+            {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::InvalidParameter,
+                    &path,
+                    "band must be 1-based with finite scale/offset; use explicit nan nodata rather than a nonfinite numeric sentinel",
+                );
+            }
+            if source
+                .horizontal_crs
+                .as_ref()
+                .is_some_and(|c| !known_crs(c))
+            {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::InvalidCrs,
+                    &path,
+                    "source CRS is empty or invalid",
+                );
+            }
+            if source.geo_transform.is_some_and(|v| {
+                !v.iter().all(|x| finite(*x))
+                    || !finite(v[1] * v[5] - v[2] * v[4])
+                    || v[1] * v[5] - v[2] * v[4] == 0.0
+            }) {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::InvalidGrid,
+                    &path,
+                    "source affine must be finite and nonsingular",
+                );
+            }
+            if let (Some(t), Some([width, height])) = (source.geo_transform, source.size) {
+                let corners = [
+                    [0.0, 0.0],
+                    [width as f64, 0.0],
+                    [0.0, height as f64],
+                    [width as f64, height as f64],
+                ];
+                if corners.iter().any(|[x, y]| {
+                    !(t[0] + x * t[1] + y * t[2]).is_finite()
+                        || !(t[3] + x * t[4] + y * t[5]).is_finite()
+                }) {
+                    error(
+                        &mut errors,
+                        TerrainErrorCode::InvalidGrid,
+                        &path,
+                        "source corner coordinates overflow its affine transform",
+                    );
+                }
+            }
+            if source.size.is_some_and(|[w, h]| {
+                w == 0
+                    || h == 0
+                    || w > (1u64 << 52)
+                    || h > (1u64 << 52)
+                    || w.checked_mul(h).is_none()
+            }) {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::InvalidGrid,
+                    &path,
+                    "source dimensions must be nonzero without overflow",
+                );
+            }
+            if source.revision.as_ref().is_some_and(|r| match r {
+                SourceRevision::Sha256 { value } => !sha256(value),
+                SourceRevision::Remote {
+                    etag,
+                    content_length,
+                    last_modified,
+                } => {
+                    !text(etag)
+                        || *content_length == 0
+                        || last_modified.as_ref().is_some_and(|v| !text(v))
+                }
+            }) {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::InvalidParameter,
+                    &path,
+                    "source revision needs a SHA-256 hash or a nonempty remote ETag/length",
+                );
+            }
+        }
+        if let Some(processing) = &self.processing {
+            if let Err(e) = processing.grid.validate() {
+                errors.push(e);
+            }
+            if let ProcessingSelection::AutoUtm { aoi_wgs84 } = processing.selection {
+                match suggest_processing_crs(aoi_wgs84) {
+                    Ok(crs) if crs == processing.grid.crs => {}
+                    Ok(_) => error(
+                        &mut errors,
+                        TerrainErrorCode::InvalidCrs,
+                        "processing",
+                        "automatic CRS differs from the stored AOI's selected UTM zone",
+                    ),
+                    Err(e) => errors.push(e),
+                }
+            }
+        }
+        if self.map_scale_denominator.is_some_and(|s| !positive(s)) {
+            error(
+                &mut errors,
+                TerrainErrorCode::InvalidParameter,
+                "map_scale_denominator",
+                "map scale must be a finite positive denominator, independent of viewport zoom/DPI",
+            );
+        }
+        let mut paths = BTreeSet::new();
+        for file in &self.managed_files {
+            if let Err(e) = file.validate() {
+                errors.push(e);
+            }
+            if !paths.insert(&file.path) {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::UnsafeReference,
+                    "managed_files",
+                    "duplicate managed asset path",
+                );
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
+    pub fn validate_for_execution(
+        &self,
+        view_rotation_deg: f64,
+        inspect_crs: impl Fn(&Crs) -> Result<TerrainCrsFacts, String>,
+    ) -> Result<ValidatedTerrainPipeline, Vec<TerrainDiagnostic>> {
+        let mut errors = self.validate_storage().err().unwrap_or_default();
+        if !view_rotation_deg.is_finite() || view_rotation_deg != 0.0 {
+            error(
+                &mut errors,
+                TerrainErrorCode::UnsupportedRotation,
+                "view.rotation_deg",
+                "M2 terrain requires zero view rotation; rotated terrain is tracked in #171",
+            );
+        }
+        match &self.processing {
+            None => error(
+                &mut errors,
+                TerrainErrorCode::MissingProcessing,
+                "processing",
+                "choose a metric processing CRS, aligned grid and resolution before computing legacy terrain",
+            ),
+            Some(p) => match inspect_crs(&p.grid.crs) {
+                Ok(f)
+                    if f.projected
+                        && f.metres_per_unit
+                            .is_some_and(|u| u.is_finite() && (u - 1.0).abs() <= 1e-12) => {}
+                Ok(_) => error(
+                    &mut errors,
+                    TerrainErrorCode::InvalidCrs,
+                    "processing.grid.crs",
+                    "processing CRS must be projected with metre horizontal units; warp geographic/feet inputs first",
+                ),
+                Err(message) => error(
+                    &mut errors,
+                    TerrainErrorCode::InvalidCrs,
+                    "processing.grid.crs",
+                    message,
+                ),
+            },
+        }
+        if self.map_scale_denominator.is_none() {
+            error(
+                &mut errors,
+                TerrainErrorCode::MissingProcessing,
+                "map_scale_denominator",
+                "set an explicit cartographic map scale before computing terrain",
+            );
+        }
+        for s in &self.sources {
+            let path = format!("sources.{}", s.id.0);
+            if s.revision.is_none()
+                || s.horizontal_crs.is_none()
+                || s.geo_transform.is_none()
+                || s.size.is_none()
+            {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::MissingSourceMetadata,
+                    &path,
+                    "prepare source fingerprint, CRS, affine and dimensions before computation",
+                );
+            }
+            if let Some(crs) = &s.horizontal_crs
+                && let Err(message) = inspect_crs(crs)
+            {
+                error(&mut errors, TerrainErrorCode::InvalidCrs, &path, message);
+            }
+            if s.band.vertical_unit == VerticalUnit::Unknown {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::UnknownUnits,
+                    &path,
+                    "elevation units are unknown; explicitly resolve and record the assumption before computation",
+                );
+            }
+            if matches!(s.location, TerrainLocation::LegacyRaster { .. }) {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::LegacyNeedsResolution,
+                    &path,
+                    "legacy imagery/tile source needs an explicit elevation encoding/source resolution",
+                );
+            }
+        }
+        for n in &self.pipeline.nodes {
+            if matches!(
+                n.operation,
+                TerrainOperation::LegacyUnresolved { .. }
+                    | TerrainOperation::LegacyUnresolvedPipeline { .. }
+            ) {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::LegacyNeedsResolution,
+                    format!("pipeline.nodes.{}", n.id.0),
+                    "legacy filter/tone had no implemented math; choose a versioned replacement explicitly",
+                );
+            }
+        }
+        if let Ok(plan) = self.pipeline.validate() {
+            let output = match self.pipeline.output {
+                TerrainInput::OriginalElevation => TerrainValueType::Elevation,
+                TerrainInput::Node { id } => plan.output_types[&id],
+            };
+            if output != TerrainValueType::Color {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::WrongInputType,
+                    "pipeline.output",
+                    "terrain document output must explicitly convert to Color",
+                );
+            }
+            if errors.is_empty() {
+                return Ok(plan);
+            }
+        }
+        Err(errors)
+    }
+}
+
+impl TerrainPreset {
+    pub fn validate(&self) -> Result<ValidatedTerrainPipeline, Vec<TerrainDiagnostic>> {
+        let mut errors = self.pipeline.validate().err().unwrap_or_default();
+        if self.version != PRESET_VERSION {
+            error(
+                &mut errors,
+                TerrainErrorCode::UnsupportedVersion,
+                "preset.version",
+                "unsupported terrain preset version",
+            );
+        }
+        if !text(&self.id) || self.revision == 0 || !positive(self.map_scale_denominator) {
+            error(
+                &mut errors,
+                TerrainErrorCode::InvalidParameter,
+                "preset",
+                "preset needs an ID, nonzero revision and positive finite map scale",
+            );
+        }
+        if errors.is_empty() {
+            self.pipeline.validate()
+        } else {
+            Err(errors)
+        }
+    }
+}
+impl TerrainTile {
+    pub fn validate(&self) -> Result<(), TerrainDiagnostic> {
+        let count = self.window.checked_cells();
+        let (length, samples_valid) = match &self.values {
+            TerrainValues::Elevation(v) => (
+                v.len(),
+                v.iter()
+                    .enumerate()
+                    .all(|(i, v)| !self.valid.get(i).copied().unwrap_or(false) || v.is_finite()),
+            ),
+            TerrainValues::ScalarShade(v) | TerrainValues::Mask(v) => (
+                v.len(),
+                v.iter().enumerate().all(|(i, v)| {
+                    !self.valid.get(i).copied().unwrap_or(false)
+                        || (v.is_finite() && (0.0..=1.0).contains(v))
+                }),
+            ),
+            TerrainValues::Color(v) => (
+                v.len(),
+                v.iter().enumerate().all(|(i, c)| {
+                    !self.valid.get(i).copied().unwrap_or(false)
+                        || (c.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+                            && c[..3].iter().all(|v| *v <= c[3]))
+                }),
+            ),
+        };
+        if count != Some(length)
+            || self.valid.len() != length
+            || self.filled.len() != length
+            || !samples_valid
+            || self
+                .filled
+                .iter()
+                .zip(&self.valid)
+                .any(|(filled, valid)| *filled && !valid)
+        {
+            return Err(TerrainDiagnostic {
+                code: TerrainErrorCode::InvalidGrid,
+                path: "tile".into(),
+                message: concat!(
+                    "tile lengths must match a bounded window; valid samples must be finite and typed, ",
+                    "colors linear premultiplied, and filled samples valid",
+                ).into(),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl TerrainDocument {
+    /// Canonical UTF-8 input to the downstream SHA-256 cache key. Includes source
+    /// order/revision/band decoding, all grid/settings/algorithm versions, tile
+    /// address, quality and numeric producer revision. Excludes display CRS,
+    /// viewport zoom/DPI and credentials. Cache bytes are never durable inputs.
+    pub fn cache_key_material(
+        &self,
+        window: GridWindow,
+        quality: TerrainQuality,
+        producer_revision: &str,
+    ) -> Result<String, Vec<TerrainDiagnostic>> {
+        self.validate_storage()?;
+        if window.checked_cells().is_none() || !text(producer_revision) {
+            return Err(vec![TerrainDiagnostic {
+                code: TerrainErrorCode::InvalidParameter,
+                path: "cache".into(),
+                message:
+                    "cache key needs a bounded tile and a nonempty numeric implementation revision"
+                        .into(),
+            }]);
+        }
+        #[derive(Serialize)]
+        struct Key<'a> {
+            cache_version: u32,
+            terrain: &'a TerrainDocument,
+            window: GridWindow,
+            quality: TerrainQuality,
+            producer_revision: &'a str,
+        }
+        serde_json::to_string(&Key {
+            cache_version: 1,
+            terrain: self,
+            window,
+            quality,
+            producer_revision,
+        })
+        .map_err(|e| {
+            vec![TerrainDiagnostic {
+                code: TerrainErrorCode::InvalidParameter,
+                path: "cache".into(),
+                message: e.to_string(),
+            }]
+        })
+    }
+}

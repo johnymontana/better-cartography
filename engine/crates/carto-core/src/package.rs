@@ -97,6 +97,13 @@ pub fn database_path(dir: &Path) -> PathBuf {
 /// Write `project.json`, create or update `manifest.json`, and make sure the
 /// package directories exist. Does not touch the database.
 pub fn save(project: &Project, dir: &Path) -> Result<Manifest, PackageError> {
+    // Validate and serialize before even creating directories. An invalid typed
+    // document (including future versions/NaN) cannot rewrite an existing file.
+    let project_path = dir.join(PROJECT_FILE);
+    let json = project.to_json().map_err(|source| PackageError::Json {
+        path: project_path.clone(),
+        source,
+    })?;
     for sub in ["", ASSETS_DIR, CACHE_DIR] {
         let p = dir.join(sub);
         fs::create_dir_all(&p).map_err(io_err(&p))?;
@@ -116,11 +123,6 @@ pub fn save(project: &Project, dir: &Path) -> Result<Manifest, PackageError> {
     manifest.engine_version = env!("CARGO_PKG_VERSION").to_string();
     manifest.modified = now_secs();
 
-    let project_path = dir.join(PROJECT_FILE);
-    let json = project.to_json().map_err(|source| PackageError::Json {
-        path: project_path.clone(),
-        source,
-    })?;
     fs::write(&project_path, json).map_err(io_err(&project_path))?;
     let mjson = manifest.to_json().map_err(|source| PackageError::Json {
         path: manifest_path.clone(),
@@ -156,7 +158,7 @@ fn load_json(text: &str) -> Result<Project, LoadError> {
     if v.schema_version > SCHEMA_VERSION {
         return Err(LoadError::Unsupported(v.schema_version));
     }
-    // Migrations for older schema versions go here.
+    // Project Deserialize owns migration/version checks for every loading path.
     Project::from_json(text).map_err(LoadError::Json)
 }
 

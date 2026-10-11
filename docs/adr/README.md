@@ -13,3 +13,4 @@ One file per decision, numbered, never deleted. Superseded ADRs get a
 | 0006 | macOS 27 and Apple silicon only | accepted |
 | 0007 | Monorepo with Apache-2.0 engine and proprietary app | accepted; addendum 2026-10-09 (`vendor/`) |
 | 0008 | Direct distribution first, Mac App Store later | accepted |
+| 0009 | Versioned terrain documents and metric typed pipelines | accepted |
