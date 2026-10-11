@@ -10,6 +10,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   local CI. Missing caches and failed clones fall back cleanly to a cold build; concurrent
   local CI runs serialize so they cannot copy or reset a running build (#244).
 ### Fixed
+- Joined-table snapshots live in the reserved `__carto_join_` namespace, so later file
+  imports cannot overwrite the source values used by Undo and Redo (#280).
 - Wide attribute tables use native reusable cells, preventing excessive memory use and
   stalls when opening or switching a layer with hundreds of columns (#204).
 
@@ -19,6 +21,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   interval ticks and vertices with smoothed, offset lines and polygon outlines; existing
   styles retain zero offset and no smoothing. The railway golden covers casing, dashes
   and ticks with offset 3 pt and smoothing 2.
+- Table joins (#205): import CSV/TSV, Parquet, GeoPackage/DBF and optional XLSX attributes
+  by key with `carto join` or the attribute pane’s Join Table sheet. One undo step adds
+  selected columns, preserves feature ids and indexes, reports unmatched/conversion-lost
+  keys, and rejects duplicate file keys. Imported snapshots remain available for redo.
+  Nested and geometry attributes are refused to keep stable feature ids.
 - Hatch and pattern polygon fills (#209): page-sized parallel or crossed hatches clipped
   per feature, optional background and SQL colour/width; PNG and SVG asset patterns with
   a shared page origin, scale and opacity. Skia uses repeating image shaders; SVG keeps
@@ -561,6 +568,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - App: Copy as SVG renders off the main actor so large maps keep the window responsive
   (#243). A second copy is disabled while one runs; closing the document discards its
   pending clipboard result.
+- Field calculator feature IDs (#266): refuse nested and geometry result/target columns
+  before add, recompute or delete changes data or history. Joins share the same resolved
+  type guard, including aliases; scalar calculations and their undo/redo keep stable IDs.
 - SVG scene construction and label placement use an independent snapshot outside the
   app engine mutex, so Copy as SVG and SVG export let the canvas keep responding. The
   export retains its captured view, styles and assets; data edits during preparation

@@ -1,5 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import AppKit
 import CartoEngine
+import UniformTypeIdentifiers
 import SwiftUI
 
 /// The canvas's collapsible bottom pane. Each selected vector layer owns
@@ -9,6 +11,7 @@ struct AttributeTableView: View {
     @State private var model: AttributeTableModel
     @State private var calculator: CalculatorRequest?
     @State private var deletingColumn: String?
+    @State private var joining: JoinRequest?
 
     init(document: MapDocument) {
         self.document = document
@@ -45,6 +48,9 @@ struct AttributeTableView: View {
         .sheet(item: $calculator) { request in
             FieldCalculatorSheet(document: document, layerID: request.layerID, column: request.column)
         }
+        .sheet(item: $joining) { request in
+            JoinTableSheet(document: document, layerID: request.layerID, file: request.file)
+        }
         .confirmationDialog("Delete Column “\(deletingColumn ?? "")”?", isPresented: Binding(
             get: { deletingColumn != nil }, set: { if !$0 { deletingColumn = nil } }
         ), titleVisibility: .visible) {
@@ -66,6 +72,7 @@ struct AttributeTableView: View {
             Label(layer.name, systemImage: "tablecells").font(.headline).lineLimit(1)
             if locked { Image(systemName: "lock.fill").help("The layer is locked") }
             Spacer()
+            Button("Join Table…") { chooseJoinFile(layerID: layer.id) }.disabled(locked)
             Button("Add Column…") { calculator = CalculatorRequest(layerID: layer.id) }
                 .disabled(locked)
             // Also accessible from a header's context menu. Keeping this
@@ -90,6 +97,19 @@ struct AttributeTableView: View {
         }
         .controlSize(.small)
         .padding(.horizontal, 10).padding(.vertical, 6)
+    }
+
+    private func chooseJoinFile(layerID: String) {
+        guard let window = document.windowForSheet else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Join Table"
+        panel.prompt = "Choose Table"
+        panel.allowedContentTypes = ["csv", "tsv", "txt", "parquet", "geoparquet", "gpkg", "dbf", "xlsx"]
+            .compactMap { UTType(filenameExtension: $0) }
+        panel.allowsMultipleSelection = false
+        panel.beginSheetModal(for: window) { response in
+            if response == .OK, let file = panel.url { joining = JoinRequest(layerID: layerID, file: file) }
+        }
     }
 
     private var filter: some View {
@@ -160,4 +180,10 @@ private struct CalculatorRequest: Identifiable {
     let id = UUID()
     let layerID: String
     var column: ColumnInfo?
+}
+
+private struct JoinRequest: Identifiable {
+    let id = UUID()
+    let layerID: String
+    let file: URL
 }
