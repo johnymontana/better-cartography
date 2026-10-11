@@ -8,6 +8,8 @@ use carto_session::{MetalTarget, Session, SessionError};
 
 uniffi::setup_scaffolding!();
 
+mod terrain_runtime;
+pub use terrain_runtime::*;
 mod raster;
 mod tiles;
 pub use tiles::{

@@ -65,6 +65,88 @@ struct MemoryBudget {
     peak: AtomicU64,
 }
 
+/// Installed physical memory, used for the aggregate scheduler cap. A failure
+/// is explicit; no optimistic RAM assumption is substituted.
+pub fn physical_memory_bytes() -> Result<u64, TerrainReadError> {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn sysctlbyname(
+                name: *const std::ffi::c_char,
+                old: *mut std::ffi::c_void,
+                length: *mut usize,
+                new: *mut std::ffi::c_void,
+                new_length: usize,
+            ) -> i32;
+        }
+        let mut bytes = 0u64;
+        let mut length = size_of::<u64>();
+        let status = unsafe {
+            sysctlbyname(
+                c"hw.memsize".as_ptr(),
+                (&mut bytes as *mut u64).cast(),
+                &mut length,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if status == 0 && length == size_of::<u64>() && bytes > 0 {
+            return Ok(bytes);
+        }
+        Err(TerrainReadError::Io("cannot inspect physical RAM".into()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let info = std::fs::read_to_string("/proc/meminfo")
+            .map_err(|e| TerrainReadError::Io(e.to_string()))?;
+        info.lines()
+            .find_map(|line| {
+                line.strip_prefix("MemTotal:")
+                    .and_then(|s| s.split_whitespace().next())
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .and_then(|n| n.checked_mul(1024))
+            })
+            .filter(|n| *n > 0)
+            .ok_or_else(|| TerrainReadError::Io("cannot inspect physical RAM".into()))
+    }
+}
+
+/// Aggregate accounting shared by independent preview/export cancellation tokens.
+#[derive(Debug, Clone)]
+pub struct TerrainMemoryBudget(Arc<MemoryBudget>);
+impl TerrainMemoryBudget {
+    pub fn new(requested: u64, physical_ram: u64) -> Result<Self, TerrainReadError> {
+        let limit = requested
+            .min(2 * 1024 * 1024 * 1024)
+            .min(physical_ram.min(physical_memory_bytes()?) / 4);
+        if limit == 0 {
+            return Err(TerrainReadError::InvalidConfiguration(
+                "terrain budget must be nonzero".into(),
+            ));
+        }
+        Ok(Self(Arc::new(MemoryBudget {
+            limit,
+            used: AtomicU64::new(0),
+            peak: AtomicU64::new(0),
+        })))
+    }
+    pub fn control(&self) -> TerrainReadControl {
+        TerrainReadControl {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            memory: Arc::clone(&self.0),
+        }
+    }
+    pub fn limit(&self) -> u64 {
+        self.0.limit
+    }
+    pub fn used_bytes(&self) -> u64 {
+        self.0.used.load(Ordering::Acquire)
+    }
+    pub fn peak_bytes(&self) -> u64 {
+        self.0.peak.load(Ordering::Acquire)
+    }
+}
+
 /// Clones share one job's cancellation and accounting, including retained tiles.
 /// The caller additionally caps this at 25% of physical RAM. Native shared GDAL
 /// caches are reported separately rather than silently charged to this budget.
@@ -97,6 +179,9 @@ impl TerrainReadControl {
         &self.cancelled
     }
     /// A provider's retained caches belong to one token AND one memory ledger.
+    pub fn same_budget(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.memory, &other.memory)
+    }
     pub fn same_job(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.cancelled, &other.cancelled) && Arc::ptr_eq(&self.memory, &other.memory)
     }

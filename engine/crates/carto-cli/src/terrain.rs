@@ -12,6 +12,12 @@ use clap::{Args, Subcommand, ValueEnum};
 pub enum TerrainAction {
     /// Read elevation metadata and sampled heights; full statistics are opt-in.
     Info(InfoArgs),
+    /// Stream the classic pipeline from a native prepared DEM, without document edits.
+    Run(RunArgs),
+    /// Stream a procedural 100M-cell classic workload and report stage timings.
+    Benchmark(BenchmarkArgs),
+    /// Verify the compiled kernel embedded in this executable (no GPU required).
+    KernelInfo,
 }
 
 #[derive(Args)]
@@ -144,7 +150,20 @@ impl InfoArgs {
 }
 
 pub fn run(action: TerrainAction) -> Result<()> {
-    let TerrainAction::Info(args) = action;
+    let args = match action {
+        TerrainAction::Info(args) => args,
+        TerrainAction::Run(args) => return run_classic(args),
+        TerrainAction::Benchmark(args) => return run_benchmark(args),
+        TerrainAction::KernelInfo => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &carto_session::terrain_execution::compiled_kernel_info()
+                )?
+            );
+            return Ok(());
+        }
+    };
     let (request, stats) = args.request()?;
     // Inspection has a deliberately small job budget, including reserved native
     // raster scratch. This is not a total-process RSS limit.
@@ -319,4 +338,157 @@ mod tests {
         assert!(parse_tiles("2,1,1,3").is_err());
         assert!(parse_tiles("0,0,1").is_err());
     }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ExecutionBackend {
+    Cpu,
+    Auto,
+    Metal,
+}
+impl ExecutionBackend {
+    fn backend(self) -> carto_session::terrain_execution::Backend {
+        use carto_session::terrain_execution::Backend;
+        match self {
+            Self::Cpu => Backend::Cpu,
+            Self::Auto => Backend::Auto,
+            Self::Metal => Backend::RequireMetal,
+        }
+    }
+}
+#[derive(Args)]
+pub struct BenchmarkArgs {
+    #[arg(long, default_value_t = 10000)]
+    width: u64,
+    #[arg(long, default_value_t = 10000)]
+    height: u64,
+    #[arg(long, default_value_t = 512)]
+    tile_size: u32,
+    #[arg(long, value_enum, default_value = "auto")]
+    backend: ExecutionBackend,
+    #[arg(long, default_value_t = 256)]
+    budget_mib: u64,
+}
+fn run_benchmark(a: BenchmarkArgs) -> Result<()> {
+    let bytes = a
+        .budget_mib
+        .checked_mul(1024 * 1024)
+        .context("budget overflow")?;
+    let report = carto_session::terrain_execution::benchmark(
+        a.width,
+        a.height,
+        a.tile_size,
+        a.backend.backend(),
+        bytes,
+        carto_session::terrain_execution::physical_memory_bytes()?,
+    )?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+#[derive(Args)]
+pub struct RunArgs {
+    source: String,
+    #[arg(long, value_enum)]
+    vertical_unit: UnitArg,
+    #[arg(long)]
+    processing_crs: String,
+    #[arg(long, allow_hyphen_values = true)]
+    origin_x: f64,
+    #[arg(long, allow_hyphen_values = true)]
+    origin_y: f64,
+    #[arg(long)]
+    resolution: f64,
+    #[arg(long)]
+    width: u64,
+    #[arg(long)]
+    height: u64,
+    #[arg(long, default_value_t = 512)]
+    tile_size: u32,
+    #[arg(long, value_enum, default_value = "auto")]
+    backend: ExecutionBackend,
+    #[arg(long, default_value_t = 256)]
+    budget_mib: u64,
+}
+fn run_classic(a: RunArgs) -> Result<()> {
+    use carto_core::terrain::{
+        FootprintCubicV1, ProcessingGrid, TerrainPreprocessing, TerrainResampling, TerrainValues,
+    };
+    use carto_session::terrain::{TerrainPrepareRequest, prepare_elevation_sources};
+    let mut source = TerrainSourceRequest::linked(a.source.clone());
+    if a.source.starts_with("https://") {
+        source.location = TerrainLocation::Https { url: a.source };
+    }
+    source.vertical_unit = Some(match a.vertical_unit {
+        UnitArg::Metres => VerticalUnit::Metres,
+        UnitArg::InternationalFeet => VerticalUnit::InternationalFeet,
+        UnitArg::UsSurveyFeet => VerticalUnit::UsSurveyFeet,
+    });
+    let budget = carto_session::terrain_execution::TerrainMemoryBudget::new(
+        a.budget_mib
+            .checked_mul(1024 * 1024)
+            .context("budget overflow")?,
+        carto_session::terrain_execution::physical_memory_bytes()?,
+    )?;
+    let control = budget.control();
+    let request = TerrainPrepareRequest {
+        sources: vec![source],
+        grid: ProcessingGrid {
+            crs: Crs::parse_auth_string(&a.processing_crs),
+            origin: [a.origin_x, a.origin_y],
+            resolution_m: a.resolution,
+            width: a.width,
+            height: a.height,
+        },
+        preprocessing: TerrainPreprocessing {
+            resampling: TerrainResampling::FootprintCubicV1(FootprintCubicV1 {
+                max_axis_samples: 256,
+                max_contributors: 65536,
+                max_stencil_residual_px: 0.01,
+            }),
+            void_fill: None,
+        },
+    };
+    let started = std::time::Instant::now();
+    let prepared = prepare_elevation_sources(&request, &TerrainResolver::default(), &control)?;
+    let preparation_ns = started.elapsed().as_nanos();
+    let mut checksum = 0.0f64;
+    let mut cells = 0u64;
+    let mut tiles = 0u64;
+    let mut source_ns = 0u64;
+    let mut gpu_ns = 0u64;
+    let mut fallbacks = Vec::new();
+    carto_session::terrain_execution::execute_prepared_classic(
+        &prepared,
+        a.tile_size,
+        a.backend.backend(),
+        &control,
+        |result| {
+            tiles += 1;
+            source_ns += result.stats.source_ns;
+            for node in result.stats.nodes {
+                gpu_ns += node.gpu_ns;
+                if let Some(reason) = node.fallback
+                    && !fallbacks.contains(&reason)
+                {
+                    fallbacks.push(reason);
+                }
+            }
+            if let TerrainValues::Color(values) = &result.tile.values {
+                for (value, valid) in values.iter().zip(&result.tile.valid) {
+                    if *valid {
+                        cells += 1;
+                        checksum += value[0] as f64;
+                    }
+                }
+            }
+            Ok(())
+        },
+    )?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(
+            &serde_json::json!({"tiles":tiles,"valid_cells":cells,"checksum":checksum,"preparation_ns":preparation_ns,"source_read_warp_ns":source_ns,"gpu_ns":gpu_ns,"peak_terrain_bytes":control.peak_bytes(),"budget_bytes":budget.limit(),"fallbacks":fallbacks,"kernel_identity":carto_session::terrain_execution::compiled_kernel_identity()})
+        )?
+    );
+    Ok(())
 }

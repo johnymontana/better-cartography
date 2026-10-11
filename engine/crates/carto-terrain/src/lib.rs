@@ -4,6 +4,7 @@
 //! in M2 must match these within a documented tolerance; the CPU path is also
 //! what exports use when GPU memory is tight.
 
+pub mod executor;
 pub mod fill;
 pub mod hillshade;
 pub mod mosaic;
@@ -11,8 +12,8 @@ pub mod provider;
 pub mod sampling;
 
 pub use provider::{
-    BudgetedTerrainTile, ElevationProvider, TerrainMemoryReservation, TerrainReadControl,
-    TerrainReadError,
+    BudgetedTerrainTile, ElevationProvider, TerrainMemoryBudget, TerrainMemoryReservation,
+    TerrainReadControl, TerrainReadError, physical_memory_bytes,
 };
 
 pub use hillshade::{HillshadeParams, hillshade, multidirectional};

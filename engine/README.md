@@ -1242,3 +1242,40 @@ v1 terrain without inferring missing units/CRS/grid settings; unresolved legacy
 settings remain readable but cannot compute. Typed DAG validation, explicit validity,
 managed-file references and checked metric grid addressing are shared by the later
 source, execution and editor issues. This foundation does not yet render terrain.
+
+## Tiled terrain execution
+
+The shared executor runs the legacy classic hillshade followed by linear grayscale
+color conversion from prepared physical elevations. It does not yet add terrain
+to the canvas or implement the later M2 algorithms. `auto` uses Metal where admitted
+and records equivalent CPU fallback reasons; `metal` requires actual GPU execution.
+
+```sh
+carto terrain run /path/to/dem.tif --vertical-unit metres \
+  --processing-crs EPSG:2056 --origin-x 2600000 --origin-y 1200000 \
+  --resolution 30 --width 2048 --height 2048 --tile-size 512 --backend auto
+carto terrain benchmark --width 10000 --height 10000 --backend metal --budget-mib 256
+carto terrain kernel-info
+```
+
+`run` prepares the source and streams tiles to a checksum and timing report; it
+does not change a map or write an image. Grid origin is the upper-left pixel
+corner in projected metres. `benchmark` streams an analytic 100M-cell source by
+default and reports source generation, CPU/GPU stages, sink time and peak leased
+terrain bytes. Source generation is not a native read/warp measurement, and leased
+bytes are not whole-process RSS. The budget is capped at 2 GiB and one quarter of
+physical RAM. Later integrated qualification measures process footprint and
+interactive performance separately.
+
+The same implementation is exposed by `carto_session::terrain_execution`.
+`TerrainScheduler` supplies bounded preview coalescing, independent export
+cancellation and a generation check at result publication. It has one worker and
+one in-flight command buffer. Output validity and filled masks remain explicit;
+cached or caller-held results keep their memory reservations. Compilation refuses
+unsupported active algorithms before source reads. Compiled Metal kernels are
+embedded, so `kernel-info` works outside the repository without a GPU or shader
+file lookup. `scripts/build-engine.sh` verifies those bytes before packaging the
+XCFramework.
+
+See [executor qualification](crates/carto-terrain/benches/README.md) for the
+optimized benchmark command, recorded stages and explicit measurement limits.

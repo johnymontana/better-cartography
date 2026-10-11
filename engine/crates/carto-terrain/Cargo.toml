@@ -7,3 +7,22 @@ license.workspace = true
 
 [dependencies]
 carto-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-metal = "0.3"
+dispatch2 = "0.3"
+
+[dev-dependencies]
+carto-testkit = { workspace = true }
+
+[[bench]]
+name = "executor"
+harness = false
+
+[build-dependencies]
+sha2 = "0.10"

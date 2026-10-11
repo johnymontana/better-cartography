@@ -291,3 +291,69 @@ pipeline operations and repeated grid-list references are charged separately. Co
 sets the decoded-grid budget. This bounds admitted operation-dependent grid
 buffers; whole-process/allocator/SQLite baselines and aggregate worker memory
 still require the #320 physical-footprint measurements.
+
+## Executor foundation (#30)
+
+`CompiledTerrainPlan` validates the durable source preparation and typed graph
+before source reads or tile allocation. Each input edge declares its support in
+processing-grid cells. A reverse traversal expands and unions required windows;
+support is cumulative through chains and independent branches, rather than the
+largest single node radius. Only the true outer processing boundary clips this
+support. Later ground-unit kernels must resolve their support at the immutable
+grid resolution before planning.
+
+The initial production operations are `LegacyHornLambertV0` and `ShadeToColorV1`.
+They preserve the existing classic CPU equations, clamp at the global grid edge,
+substitute the valid center for an invalid neighbor, and leave an invalid center
+invalid. Shade-to-color produces linear premultiplied grayscale RGBA. Valid zero
+and black remain distinct from missing data. `filled` follows contributing valid
+cells. Disabled nodes use their validated typed bypass. Other active operations
+fail explicitly; this foundation does not define the later HornLambertV1,
+multidirectional, filtering, compositing or neural algorithms.
+
+CPU execution is the reference. Metal uses the same support and masks, with
+single-precision math and a declared 1e-4 valid-value comparison tolerance. It
+admits at most 1M output cells per dispatch and rejects parameters outside its
+tested numeric range. Auto mode falls back to the same CPU algorithm on Metal
+unavailability, allocation/command failure or admission failure; it never lowers
+resolution or changes the validity policy. RequireMetal returns an error, making
+GPU validation fail rather than silently exercising CPU. A canceled job cannot
+publish even if its already-submitted Metal command finishes. Native objects are
+drained inside per-initialization and per-dispatch autorelease pools before the
+corresponding buffer reservations are released.
+
+`TerrainMemoryBudget` caps the shared terrain ledger at the minimum of the caller
+limit, 2 GiB and one quarter of physical RAM. Separate jobs share this ledger and
+have independent cancellation tokens. CPU tiles, actual capacities, GPU buffer
+allocation bounds, staging/readback, cache entries, and retained result metadata
+carry reservations for their lifetimes. Last-use release and typed bypass avoid
+unnecessary live copies. Native device/pipeline and process baselines remain
+outside this buffer ledger and are measured under #320. Budget failure returns an
+error, after evicting optional caches where possible; it cannot change the result.
+
+The first scheduler deliberately has one worker and one in-flight Metal command.
+Its pending queue and preview-channel registry are bounded. A newer generation
+coalesces queued work and cancels active work for that preview channel; immutable
+exports have separate cancellation. Delivery checks generation again under the
+publication lock through a short callback, so a result becoming stale after
+computation cannot be accepted. The callback must not block or reenter the
+scheduler. Dropping a pending handle or closing the scheduler cancels its work.
+This seam performs no document mutation, Undo registration or UI delivery itself.
+
+The optional result LRU includes complete durable preparation/pipeline/grid/quality
+identity, node, absolute window, requested backend and compiled kernel build ID.
+Auto fallback results are not cached as Metal output. Leases remain charged while
+results are cached or held by the caller. Current cache hits may still require
+upstream source reads; avoiding those reads is a performance optimization, not a
+change to the cache's correctness contract.
+
+Cargo compiles the Metal source with the Xcode Metal toolchain and embeds the
+metallib in the engine. A small typed FFI resource-info function is consumed by
+app startup, preventing the linker from treating it as an unused capability.
+Engine packaging checks the exact compiled payload in both
+static and dynamic libraries. CLI and app therefore use the same kernels without
+runtime shader compilation or a source-tree working directory. Build identity
+includes source, compiler version, flags and compiled bytes. Instrumentation
+separates source, CPU, GPU upload, GPU execution, readback and crop/sink timings;
+the streaming 100M-cell benchmark does not allocate a full DEM. Its procedural
+source timing must not be reported as native raster read/warp performance.

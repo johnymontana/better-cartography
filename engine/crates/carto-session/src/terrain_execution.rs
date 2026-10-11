@@ -1,0 +1,119 @@
+//! Read-only executor adapter. Preparation and execution run off the session lock;
+//! no document, layer or history mutation is performed by this module.
+use carto_core::terrain::*;
+use carto_data::terrain::{NativeElevationProvider, PreparedElevationSources};
+pub use carto_terrain::executor::benchmark::{BenchmarkReport, run as benchmark};
+pub use carto_terrain::executor::{Backend, CompiledKernelInfo, compiled_kernel_info};
+pub use carto_terrain::executor::{
+    CompiledTerrainPlan, ExecutionStats, TerrainExecution, TerrainExecutor,
+    compiled_kernel_identity,
+};
+pub use carto_terrain::{TerrainMemoryBudget, physical_memory_bytes};
+use carto_terrain::{TerrainReadControl, TerrainReadError};
+
+pub fn compile_prepared(
+    prepared: &PreparedElevationSources,
+    pipeline: TerrainPipeline,
+    map_scale: f64,
+    quality: TerrainQuality,
+) -> Result<CompiledTerrainPlan, TerrainReadError> {
+    let sources: Vec<_> = prepared
+        .sources()
+        .iter()
+        .map(|s| s.source.clone())
+        .collect();
+    let mut managed_files = Vec::new();
+    let mut retain = |file: &ManagedTerrainFile| {
+        if !managed_files.contains(file) {
+            managed_files.push(file.clone());
+        }
+    };
+    for source in &sources {
+        if let TerrainLocation::Managed { file } = &source.location {
+            retain(file);
+        }
+        if let Some(preparation) = &source.preparation {
+            retain(&preparation.dependency_manifest);
+            for resource in &preparation.horizontal_operation.grids {
+                if let Some(file) = &resource.managed_file {
+                    retain(file);
+                }
+            }
+        }
+    }
+    let document = TerrainDocument {
+        version: TERRAIN_VERSION,
+        sources,
+        processing: Some(TerrainProcessing {
+            grid: prepared.grid().clone(),
+            selection: ProcessingSelection::Explicit,
+        }),
+        preprocessing: Some(prepared.preprocessing().clone()),
+        map_scale_denominator: Some(map_scale),
+        pipeline,
+        managed_files,
+        legacy_notes: vec![],
+        legacy: None,
+    };
+    CompiledTerrainPlan::compile(&document, quality, |crs| {
+        // These facts originate in successful native preparation, not EPSG guessing.
+        if crs == &prepared.grid().crs {
+            Ok(TerrainCrsFacts {
+                projected: true,
+                metres_per_unit: Some(1.0),
+            })
+        } else if prepared
+            .sources()
+            .iter()
+            .any(|s| s.source.horizontal_crs.as_ref() == Some(crs))
+        {
+            Ok(TerrainCrsFacts {
+                projected: false,
+                metres_per_unit: None,
+            })
+        } else {
+            Err("CRS was not inspected by this prepared snapshot".into())
+        }
+    })
+}
+/// Streams bounded color tiles to a caller-owned sink; the sink may retain tiles
+/// only while their leases fit the same control budget.
+pub fn execute_prepared_classic(
+    prepared: &PreparedElevationSources,
+    tile_size: u32,
+    backend: Backend,
+    control: &TerrainReadControl,
+    mut sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
+) -> Result<(), TerrainReadError> {
+    if tile_size == 0 || tile_size > 1024 {
+        return Err(TerrainReadError::InvalidConfiguration(
+            "tile size must be 1..1024".into(),
+        ));
+    }
+    let plan = compile_prepared(
+        prepared,
+        carto_terrain::executor::benchmark::classic_pipeline(
+            carto_terrain::HillshadeParams::default(),
+            true,
+        ),
+        25000.0,
+        TerrainQuality::Final,
+    )?;
+    let mut provider = NativeElevationProvider::open(prepared, control)?;
+    let mut executor = TerrainExecutor::new(backend, 0);
+    for y in (0..prepared.grid().height).step_by(tile_size as usize) {
+        for x in (0..prepared.grid().width).step_by(tile_size as usize) {
+            control.check_cancelled()?;
+            let window = GridWindow {
+                x: x as i64,
+                y: y as i64,
+                width: (prepared.grid().width - x).min(tile_size as u64) as u32,
+                height: (prepared.grid().height - y).min(tile_size as u64) as u32,
+            };
+            let result = executor.execute_window(&plan, &mut provider, window, control)?;
+            control.check_cancelled()?;
+            sink(result)?;
+        }
+    }
+    Ok(())
+}
