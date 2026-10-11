@@ -959,12 +959,24 @@ struct ResolvedSymbol {
 #[derive(Debug, Clone, PartialEq)]
 enum ResolvedLayer {
     Fill(Paint),
+    Hatch(Hatch),
+    Pattern(Result<Paint, String>),
     Stroke(LineSymbol),
     Marker(Marker),
     SvgMarker(SvgMarker),
     /// A label, which the label pass draws (`crate::labels`); here it only
     /// keeps the indices of the symbol's layers.
     Label,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Hatch {
+    color: Color,
+    width: f32,
+    spacing: f64,
+    angle_deg: f64,
+    cross: bool,
+    background: Option<Color>,
 }
 
 /// A resolved stroke symbol layer: the display list's stroke, and what is
@@ -1031,6 +1043,7 @@ fn number_of(e: &Expr<f64>, fallback: f64) -> f64 {
 /// colour is SQL takes `color` until the feature's value is set.
 fn paint_of(color: Color, gradient: Option<&GradientSpec>) -> Paint {
     Paint {
+        pattern: None,
         color,
         gradient: gradient.map(|g| gradient_of(g, color)),
     }
@@ -1094,6 +1107,37 @@ impl ResolvedSymbol {
                     color_of(&f.color, DEFAULT_FILL),
                     f.gradient.as_ref(),
                 )),
+                SymbolLayer::Hatch(h) => ResolvedLayer::Hatch(Hatch {
+                    color: color_of(&h.color, DEFAULT_STROKE),
+                    width: number_of(&h.width, 0.5) as f32,
+                    spacing: h.spacing,
+                    angle_deg: h.angle_deg,
+                    cross: h.cross,
+                    background: h.background.as_ref().map(|e| color_of(e, DEFAULT_FILL)),
+                }),
+                SymbolLayer::Pattern(p) => ResolvedLayer::Pattern((|| {
+                    let asset = assets
+                        .get(&p.asset)
+                        .ok_or_else(|| format!("asset “{}” is not in the package", p.asset))?;
+                    let tile = crate::pattern::tile_for(&p.asset, asset, p.scale);
+                    let image = tile
+                        .as_ref()
+                        .as_ref()
+                        .map_err(|e| format!("pattern “{}”: {e}", p.asset))?;
+                    Ok(Paint {
+                        color: Color::WHITE.with_alpha((p.opacity * 255.0).round() as u8),
+                        gradient: None,
+                        pattern: Some(carto_core::display_list::Pattern {
+                            image: std::sync::Arc::new(image.clone()),
+                            scale: if carto_core::Asset::kind(&p.asset) == "svg" {
+                                1.0
+                            } else {
+                                p.scale as f32
+                            },
+                            origin: carto_core::display_list::PatternOrigin::Page,
+                        }),
+                    })
+                })()),
                 SymbolLayer::Stroke(s) => ResolvedLayer::Stroke(line_symbol_of(s)),
                 SymbolLayer::Marker(m) => ResolvedLayer::Marker(Marker {
                     shape: m.shape,
@@ -1134,6 +1178,9 @@ impl ResolvedSymbol {
         };
         match (target, property, value) {
             (L::Fill(f), Property::FillColor, Value::Color(c)) => f.color = c,
+            (L::Hatch(h), Property::HatchColor, Value::Color(c)) => h.color = c,
+            (L::Hatch(h), Property::HatchWidth, Value::Length(w)) => h.width = w,
+            (L::Hatch(h), Property::HatchBackground, Value::Color(c)) => h.background = Some(c),
             (L::Fill(f), Property::FillGradientStop(n), Value::Color(c)) => {
                 if let Some(stop) = stop_mut(f, n) {
                     stop.color = c;
@@ -1197,6 +1244,10 @@ fn has_stop(gradient: Option<&GradientSpec>, n: u8) -> bool {
 fn has_property(layer: &SymbolLayer, property: Property) -> bool {
     match property {
         Property::FillColor => matches!(layer, SymbolLayer::Fill(_)),
+        Property::HatchColor | Property::HatchWidth => matches!(layer, SymbolLayer::Hatch(_)),
+        Property::HatchBackground => {
+            matches!(layer, SymbolLayer::Hatch(h) if h.background.is_some())
+        }
         Property::FillGradientStop(n) => {
             matches!(layer, SymbolLayer::Fill(f) if has_stop(f.gradient.as_ref(), n))
         }
@@ -1318,7 +1369,15 @@ impl<'a> SymbolTemplate<'a> {
     /// per asset and problem, without the layer's name: a missing asset,
     /// one that is no SVG, and what of one is drawn simplified.
     fn asset_problems(&self) -> Vec<String> {
-        let mut out = Vec::new();
+        let mut out = self
+            .base
+            .layers
+            .iter()
+            .filter_map(|layer| match layer {
+                ResolvedLayer::Pattern(Err(e)) => Some(e.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
         for (i, asset) in &self.svg_assets {
             let Some(ResolvedLayer::SvgMarker(r)) = self.base.layers.get(*i) else {
                 continue;
@@ -1400,6 +1459,7 @@ struct Pass<'a> {
     fill: Option<&'a Paint>,
     stroke: Option<&'a LineSymbol>,
     marker: Option<PassMarker<'a>>,
+    hatch: Option<&'a Hatch>,
 }
 
 /// The marker a [`Pass`] draws: a shape, or an SVG marker with its symbol.
@@ -1448,6 +1508,18 @@ fn passes(layers: &[ResolvedLayer]) -> Vec<Pass<'_>> {
                 fill: Some(fill),
                 ..Default::default()
             },
+            (ResolvedLayer::Hatch(hatch), _) => Pass {
+                hatch: Some(hatch),
+                ..Default::default()
+            },
+            (ResolvedLayer::Pattern(Ok(fill)), _) => Pass {
+                fill: Some(fill),
+                ..Default::default()
+            },
+            (ResolvedLayer::Pattern(Err(_)), _) => {
+                i += 1;
+                continue;
+            }
             (ResolvedLayer::Stroke(stroke), _) => Pass {
                 stroke: Some(stroke),
                 ..Default::default()
@@ -1574,7 +1646,7 @@ fn push_polygons(
         push_markers(group, marker, &anchors, fref);
         return;
     }
-    if pass.fill.is_none() && pass.stroke.is_none() {
+    if pass.fill.is_none() && pass.stroke.is_none() && pass.hatch.is_none() {
         return;
     }
     let mut path = Path {
@@ -1592,6 +1664,30 @@ fn push_polygons(
             };
             path.add_ring(&points);
         }
+    }
+    if let Some(hatch) = pass.hatch {
+        if let Some(bounds) = path.bounds() {
+            let mut clipped = Group {
+                clip: Some(path.clone()),
+                ..Default::default()
+            };
+            if let Some(background) = hatch.background {
+                clipped.push(Item::Path(PathItem {
+                    path,
+                    fill: Some(background.into()),
+                    stroke: None,
+                    feature: Some(fref),
+                }));
+            }
+            clipped.push(Item::Path(PathItem {
+                path: crate::hatch::lines(bounds, hatch.spacing, hatch.angle_deg, hatch.cross),
+                fill: None,
+                stroke: Some(Stroke::new(hatch.color, hatch.width)),
+                feature: Some(fref),
+            }));
+            group.push(Item::Group(clipped));
+        }
+        return;
     }
     if !path.is_empty() {
         group.push(Item::Path(PathItem {
@@ -1944,6 +2040,80 @@ mod tests {
     }
 
     const RED: Color = Color::rgb(255, 0, 0);
+
+    #[test]
+    fn hatch_clips_holes_and_preserves_feature_identity() {
+        let style = carto_core::VectorStyle::from_json(
+            r##"{"rules":[{"name":"hatch","symbol":{"layers":[
+            {"type":"hatch","color":"#000","width":1,"spacing":4,"angle_deg":45,"background":"#f00"}
+        ]}}]}"##,
+        )
+        .unwrap();
+        let resolved = ResolvedSymbol::constants(&style.rules[0].symbol, &Assets::new());
+        let poly = Polygon::new(
+            LineString::from(vec![(0., 0.), (20., 0.), (20., 20.), (0., 20.), (0., 0.)]),
+            vec![LineString::from(vec![
+                (5., 5.),
+                (15., 5.),
+                (15., 15.),
+                (5., 15.),
+                (5., 5.),
+            ])],
+        );
+        let vp = Viewport::fit(Bbox::new(0., 0., 20., 20.), 20, 20);
+        let fref = FeatureRef {
+            layer: carto_core::LayerId::new(),
+            feature_id: 42,
+        };
+        let mut group = Group::default();
+        push_geometry(
+            &mut group,
+            &Geometry::Polygon(poly),
+            &resolved.layers,
+            &vp,
+            fref,
+        );
+        let Item::Group(clip) = &group.items[0] else {
+            panic!("one clipped group per feature")
+        };
+        assert!(clip.id.is_none());
+        assert_eq!(clip.clip.as_ref().unwrap().fill_rule, FillRule::EvenOdd);
+        for item in &clip.items {
+            let Item::Path(p) = item else { panic!() };
+            assert_eq!(p.feature, Some(fref));
+        }
+        let [_, Item::Path(hatches)] = &clip.items[..] else {
+            panic!("background and hatches")
+        };
+        assert_eq!(
+            hatches.path.commands.len(),
+            18,
+            "nine lines at 4 pt spacing"
+        );
+        assert_eq!(hatches.stroke.as_ref().unwrap().width, 1.0);
+        let pixels = crate::raster::render_rgba(
+            &DisplayList {
+                root: group,
+                ..Default::default()
+            },
+            20,
+            20,
+            Some(Color::WHITE),
+        )
+        .unwrap();
+        assert_eq!(
+            &pixels[(10 * 20 + 10) * 4..(10 * 20 + 11) * 4],
+            &[255, 255, 255, 255]
+        );
+        assert_ne!(
+            &pixels[(2 * 20 + 2) * 4..(2 * 20 + 3) * 4],
+            &[255, 255, 255, 255]
+        );
+        assert!(
+            pixels[(18 * 20 + 1) * 4] < 100,
+            "the black diagonal is drawn over the red background"
+        );
+    }
 
     #[test]
     fn templates_apply_slot_values_over_constants() {

@@ -189,11 +189,49 @@ pub struct Paint {
     pub color: Color,
     /// Drawn instead of [`color`](Self::color) when set and applicable.
     pub gradient: Option<Gradient>,
+    /// A repeating image in page coordinates; takes precedence over a gradient.
+    pub pattern: Option<Pattern>,
+}
+
+/// Shared unpremultiplied RGBA pixels of a pattern asset.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ImageData {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Arc<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pattern {
+    pub image: Arc<ImageData>,
+    /// Page points per image pixel.
+    pub scale: f32,
+    pub origin: PatternOrigin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PatternOrigin {
+    Page,
+}
+
+impl std::hash::Hash for Pattern {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.image.hash(state);
+        // Equal floating point values must hash equally.
+        (if self.scale == 0.0 {
+            0
+        } else {
+            self.scale.to_bits()
+        })
+        .hash(state);
+        self.origin.hash(state);
+    }
 }
 
 impl From<Color> for Paint {
     fn from(color: Color) -> Self {
         Paint {
+            pattern: None,
             color,
             gradient: None,
         }
@@ -817,6 +855,7 @@ mod tests {
         assert!(!empty.applies_to(Some([0.0, 0.0, 1.0, 1.0])));
 
         let paint = Paint {
+            pattern: None,
             color: Color::BLACK,
             gradient: Some(g.clone()),
         };
@@ -834,14 +873,17 @@ mod tests {
             color: Color::WHITE,
         };
         let a = Paint {
+            pattern: None,
             color: Color::BLACK,
             gradient: Some(Gradient::radial_in_bounds(vec![stop(0.0)])),
         };
         let negative_zero = Paint {
+            pattern: None,
             color: Color::BLACK,
             gradient: Some(Gradient::radial_in_bounds(vec![stop(-0.0)])),
         };
         let other = Paint {
+            pattern: None,
             color: Color::BLACK,
             gradient: Some(Gradient::radial_in_bounds(vec![stop(0.5)])),
         };

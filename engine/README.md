@@ -264,6 +264,25 @@ $ carto style check map.bcarto <layer> --color "color_ramp('viridis', POP_EST / 
 ok
 ```
 
+### Hatch and pattern fills
+
+Polygon symbol layers accept hatching and repeating assets, in page points:
+
+| Layer | Properties | Meaning |
+|-------|------------|---------|
+| `hatch` | `color`, `width`, `spacing`, `angle_deg` | Parallel lines clipped to each feature, including holes. Colour and width take constants or SQL; spacing is positive, width non-negative, angle finite (45 is diagonal). |
+| `hatch` | `cross: false`, optional `background` | Add perpendicular lines; optionally fill the polygon behind them with a constant or SQL colour. |
+| `pattern` | `asset`, `scale: 1`, `opacity: 1` | Tile a PNG or SVG package asset from the page origin. Scale is positive; opacity is 0–1. Adjacent polygons use the same tile origin. |
+
+For example, add `{"type":"hatch","color":"#555","width":0.5,"spacing":4,"angle_deg":45}`
+to a countries symbol. A pattern is `{"type":"pattern","asset":"sand.png","scale":1}`;
+import its asset with `carto asset add map.bcarto sand.png`. PNG scale 1 is one pixel per
+point; SVG scale 1 uses its viewBox size (canvas size when absent), rasterised once per scale using the same
+parser as SVG markers. Pattern tiles are limited to 4096 pixels per side. Missing or
+unreadable assets skip that symbol layer and report one warning per layer and problem.
+SVG export preserves one clipping group per hatched feature and one `<pattern>` per
+distinct tile and scale, using embedded or linked PNGs according to the export options.
+
 ### Gradients
 
 A `fill` or `stroke` symbol layer can take a `gradient`, painted across each

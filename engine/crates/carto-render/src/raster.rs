@@ -794,6 +794,22 @@ fn draw_path(canvas: &Canvas, item: &PathItem) {
 /// ([`Paint::gradient_for`]), else with its colour.
 fn set_paint(paint: &mut SkPaint, p: &Paint, bounds: Option<[f32; 4]>) {
     paint.set_color(sk_color(p.color));
+    if let Some(pattern) = &p.pattern {
+        let i = ImageItem {
+            width: pattern.image.width,
+            height: pattern.image.height,
+            rgba: pattern.image.rgba.clone(),
+            dest: [0.0; 4],
+        };
+        if let Some(image) = sk_image(&i) {
+            paint.set_shader(image.to_shader(
+                (TileMode::Repeat, TileMode::Repeat),
+                SamplingOptions::new(FilterMode::Nearest, MipmapMode::None),
+                &Matrix::scale((pattern.scale, pattern.scale)),
+            ));
+            return;
+        }
+    }
     if let Some(shader) = p
         .gradient_for(bounds)
         .and_then(|g| gradient_shader(g, bounds))
@@ -1097,10 +1113,12 @@ mod tests {
         let square =
             |x: f32| Path::polygon(&[[x, 0.0], [x + 32.0, 0.0], [x + 32.0, 32.0], [x, 32.0]]);
         let linear = Paint {
+            pattern: None,
             color: Color::BLACK,
             gradient: Some(Gradient::linear_at_angle(90.0, two_stops(red, blue))),
         };
         let radial = Paint {
+            pattern: None,
             color: Color::BLACK,
             gradient: Some(Gradient::radial_in_bounds(two_stops(red, blue))),
         };
@@ -1155,6 +1173,7 @@ mod tests {
             end: [64.0, 0.0],
         };
         let paint = Paint {
+            pattern: None,
             color: Color::BLACK,
             gradient: Some(points),
         };
@@ -1178,6 +1197,7 @@ mod tests {
     fn gradient_strokes_and_their_fallback() {
         let (red, blue) = (Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
         let paint = Paint {
+            pattern: None,
             color: Color::rgb(0, 255, 0),
             gradient: Some(Gradient::linear_at_angle(0.0, two_stops(red, blue))),
         };

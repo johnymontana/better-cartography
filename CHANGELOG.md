@@ -14,6 +14,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   stalls when opening or switching a layer with hundreds of columns (#204).
 
 ### Added
+- Hatch and pattern polygon fills (#209): page-sized parallel or crossed hatches clipped
+  per feature, optional background and SQL colour/width; PNG and SVG asset patterns with
+  a shared page origin, scale and opacity. Skia uses repeating image shaders; SVG keeps
+  clipping groups and deduplicates pattern definitions, with embedded or linked images.
+  Typed FFI variants and JSON schemas preserve both kinds; `fills-3857` covers the output.
 - App label editing (#200): choose Pan or Labels in the toolbar (L on the canvas).
   Select a label, drag it to move with a leader, drag its handle to rotate (Shift snaps
   to 15°), or double-click to edit its text. Context menus hide/reset labels and restore

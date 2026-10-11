@@ -17,6 +17,29 @@ struct SymbolLayerControls: View {
             switch layer {
             case .fill:
                 ColorProperty(title: "Color", value: fillColor, defaultColor: defaults.fillColor, swatches: swatches)
+            case let .hatch(_, _, _, _, _, background):
+                ColorProperty(title: "Color", value: hatchColor, defaultColor: defaults.fillColor, swatches: swatches)
+                NumberProperty(title: "Width", unit: "pt", value: hatchWidth, defaultValue: 0.5,
+                               range: 0...100, step: 0.1)
+                Stepper("Spacing: \(hatchSpacing.wrappedValue.formatted()) pt", value: hatchSpacing, in: 0.1...500, step: 0.5)
+                Stepper("Angle: \(hatchAngle.wrappedValue.formatted())°", value: hatchAngle, in: -360...360, step: 5)
+                Toggle("Cross hatch", isOn: hatchCross)
+                Toggle("Background", isOn: hatchHasBackground)
+                if background != nil {
+                    ColorProperty(title: "Background", value: hatchBackground, defaultColor: defaults.fillColor, swatches: swatches)
+                }
+            case let .pattern(asset, _, _):
+                LabeledContent("Asset") {
+                    CommitTextField(title: "Asset", text: asset, prompt: "pattern.png") { name in
+                        guard !name.isEmpty else { return false }
+                        patternAsset.wrappedValue = name
+                        return true
+                    }
+                }
+                Text("Import a PNG or SVG with File › Import Symbol, then enter its file name.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Stepper("Scale: \(patternScale.wrappedValue.formatted())", value: patternScale, in: 0.1...100, step: 0.1)
+                LabeledContent("Opacity") { Slider(value: patternOpacity, in: 0...1) }
             case .stroke:
                 StrokeControls(stroke: stroke, defaults: defaults.stroke, swatches: swatches, isLine: true)
             case let .marker(_, _, _, outline, _, _):
@@ -68,6 +91,107 @@ struct SymbolLayerControls: View {
             if case let .fill(c, _) = $0 { c } else { nil }
         } set: { layer, value in
             if case let .fill(_, gradient) = layer { .fill(color: value, gradient: gradient) } else { nil }
+        }
+    }
+
+    private var hatchColor: Binding<ColorValue> {
+        part(.constant(defaults.fillColor)) {
+            if case let .hatch(color, _, _, _, _, _) = $0 { color } else { nil }
+        } set: { layer, value in
+            if case let .hatch(_, width, spacing, angle, cross, background) = layer {
+                .hatch(color: value, width: width, spacing: spacing, angleDeg: angle, cross: cross, background: background)
+            } else { nil }
+        }
+    }
+
+    private var hatchWidth: Binding<NumberValue> {
+        part(.constant(0.5)) {
+            if case let .hatch(_, width, _, _, _, _) = $0 { width } else { nil }
+        } set: { layer, value in
+            if case let .hatch(color, _, spacing, angle, cross, background) = layer {
+                .hatch(color: color, width: value, spacing: spacing, angleDeg: angle, cross: cross, background: background)
+            } else { nil }
+        }
+    }
+
+    private var hatchSpacing: Binding<Double> {
+        part(4) {
+            if case let .hatch(_, _, spacing, _, _, _) = $0 { spacing } else { nil }
+        } set: { layer, value in
+            if case let .hatch(color, width, _, angle, cross, background) = layer {
+                .hatch(color: color, width: width, spacing: value, angleDeg: angle, cross: cross, background: background)
+            } else { nil }
+        }
+    }
+
+    private var hatchAngle: Binding<Double> {
+        part(45) {
+            if case let .hatch(_, _, _, angle, _, _) = $0 { angle } else { nil }
+        } set: { layer, value in
+            if case let .hatch(color, width, spacing, _, cross, background) = layer {
+                .hatch(color: color, width: width, spacing: spacing, angleDeg: value, cross: cross, background: background)
+            } else { nil }
+        }
+    }
+
+    private var hatchCross: Binding<Bool> {
+        part(false) {
+            if case let .hatch(_, _, _, _, cross, _) = $0 { cross } else { nil }
+        } set: { layer, value in
+            if case let .hatch(color, width, spacing, angle, _, background) = layer {
+                .hatch(color: color, width: width, spacing: spacing, angleDeg: angle, cross: value, background: background)
+            } else { nil }
+        }
+    }
+
+    private var hatchBackgroundValue: Binding<ColorValue?> {
+        part(nil) {
+            if case let .hatch(_, _, _, _, _, background) = $0 { .some(background) } else { nil }
+        } set: { layer, value in
+            if case let .hatch(color, width, spacing, angle, cross, _) = layer {
+                .hatch(color: color, width: width, spacing: spacing, angleDeg: angle, cross: cross, background: value)
+            } else { nil }
+        }
+    }
+
+    private var hatchHasBackground: Binding<Bool> {
+        Binding(get: { hatchBackgroundValue.wrappedValue != nil }, set: { on in
+            hatchBackgroundValue.wrappedValue = on ? (hatchBackgroundValue.wrappedValue ?? .constant(defaults.fillColor)) : nil
+        })
+    }
+
+    private var hatchBackground: Binding<ColorValue> {
+        Binding(get: { hatchBackgroundValue.wrappedValue ?? .constant(defaults.fillColor) },
+                set: { hatchBackgroundValue.wrappedValue = $0 })
+    }
+
+    private var patternAsset: Binding<String> {
+        part("pattern.png") {
+            if case let .pattern(asset, _, _) = $0 { asset } else { nil }
+        } set: { layer, value in
+            if case let .pattern(_, scale, opacity) = layer {
+                .pattern(asset: value, scale: scale, opacity: opacity)
+            } else { nil }
+        }
+    }
+
+    private var patternScale: Binding<Double> {
+        part(1) {
+            if case let .pattern(_, scale, _) = $0 { scale } else { nil }
+        } set: { layer, value in
+            if case let .pattern(asset, _, opacity) = layer {
+                .pattern(asset: asset, scale: value, opacity: opacity)
+            } else { nil }
+        }
+    }
+
+    private var patternOpacity: Binding<Double> {
+        part(1) {
+            if case let .pattern(_, _, opacity) = $0 { opacity } else { nil }
+        } set: { layer, value in
+            if case let .pattern(asset, scale, _) = layer {
+                .pattern(asset: asset, scale: scale, opacity: value)
+            } else { nil }
         }
     }
 

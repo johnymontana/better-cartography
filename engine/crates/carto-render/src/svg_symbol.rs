@@ -59,6 +59,8 @@ pub struct SvgSymbol {
     pub paths: Vec<SymbolPath>,
     pub width: f32,
     pub height: f32,
+    /// The source viewBox's longer side in points (canvas size when absent), for tiles.
+    pub native_size: f32,
     /// What was simplified to draw the SVG as paths, one line each.
     pub warnings: Vec<String>,
 }
@@ -99,8 +101,28 @@ impl SvgSymbol {
             usvg::Tree::from_data(bytes, &options).map_err(|e| SvgSymbolError(e.to_string()))?;
         let size = tree.size();
         let longer = size.width().max(size.height());
+        // A pattern's scale is in source viewBox points, independent of the
+        // display width/height a reusable SVG symbol advertises.
+        let native_size = std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|text| {
+                let doc = usvg::roxmltree::Document::parse(text).ok()?;
+                let view_box = doc.root_element().attribute("viewBox")?;
+                let values = view_box
+                    .split(|c: char| c.is_ascii_whitespace() || c == ',')
+                    .filter(|s| !s.is_empty())
+                    .map(str::parse::<f32>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok()?;
+                let [_, _, w, h] = values.as_slice() else {
+                    return None;
+                };
+                (w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0).then_some(w.max(*h))
+            })
+            .unwrap_or(longer);
         let mut symbol = SvgSymbol {
             paths: Vec::new(),
+            native_size,
             width: size.width() / longer,
             height: size.height() / longer,
             warnings: Vec::new(),
