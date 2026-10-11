@@ -1,0 +1,423 @@
+use super::{Result, TerrainPrepareRequest, TerrainResolver, TerrainSourceInfo, acquire, invalid};
+use super::{
+    acquire::AcquiredSource,
+    native::NativeRaster,
+    projection::{self, Projection},
+};
+use carto_core::terrain::{
+    GridWindow, ManagedTerrainFile, PreparedTerrainSource, ProcessingGrid,
+    TerrainDependencyManifest, TerrainLocation, TerrainPreprocessing, TerrainResampling,
+    TerrainSampleType, TerrainTile, TerrainValues, VerticalUnit,
+};
+use carto_terrain::sampling::footprint_cubic_v1;
+use carto_terrain::{BudgetedTerrainTile, ElevationProvider, TerrainReadControl, TerrainReadError};
+use std::{fs, path::Path, sync::Arc};
+
+/// Immutable plain metadata and staging leases; no native handles cross threads.
+#[derive(Clone)]
+pub struct PreparedElevationSources {
+    infos: Arc<Vec<TerrainSourceInfo>>,
+    manifests: Arc<Vec<TerrainDependencyManifest>>,
+    sources: Arc<Vec<AcquiredSource>>,
+    staging: Arc<tempfile::TempDir>,
+    grid: ProcessingGrid,
+    preprocessing: TerrainPreprocessing,
+}
+impl std::fmt::Debug for PreparedElevationSources {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedElevationSources")
+            .field("sources", &self.infos)
+            .field("grid", &self.grid)
+            .finish_non_exhaustive()
+    }
+}
+impl PreparedElevationSources {
+    pub fn sources(&self) -> &[TerrainSourceInfo] {
+        &self.infos
+    }
+    pub fn manifests(&self) -> &[TerrainDependencyManifest] {
+        &self.manifests
+    }
+    pub fn staging_root(&self) -> &Path {
+        self.staging.path()
+    }
+    pub fn grid(&self) -> &ProcessingGrid {
+        &self.grid
+    }
+    pub fn preprocessing(&self) -> &TerrainPreprocessing {
+        &self.preprocessing
+    }
+}
+pub fn prepare_elevation_sources(
+    request: &TerrainPrepareRequest,
+    resolver: &TerrainResolver,
+    control: &TerrainReadControl,
+) -> Result<PreparedElevationSources> {
+    control.check_cancelled()?;
+    projection::validate_grid(&request.grid)?;
+    request
+        .preprocessing
+        .validate()
+        .map_err(|e| TerrainReadError::InvalidConfiguration(e.to_string()))?;
+    if request.sources.is_empty() || request.sources.len() > 256 {
+        return Err(invalid(
+            "prepare between 1 and 256 ordered elevation sources",
+        ));
+    }
+    let staging = Arc::new(
+        tempfile::Builder::new()
+            .prefix("carto-terrain-prepared-")
+            .tempdir()
+            .map_err(|_| invalid("cannot create terrain preparation staging"))?,
+    );
+    fs::create_dir_all(staging.path().join("assets/terrain"))
+        .map_err(|_| invalid("cannot create managed terrain staging"))?;
+    let mut result = PreparedElevationSources {
+        infos: Arc::new(Vec::new()),
+        manifests: Arc::new(Vec::new()),
+        sources: Arc::new(Vec::new()),
+        staging,
+        grid: request.grid.clone(),
+        preprocessing: request.preprocessing.clone(),
+    };
+    for (index, specification) in request.sources.iter().enumerate() {
+        control.check_cancelled()?;
+        let source_stage = result.staging.path().join(format!("source-{index}"));
+        fs::create_dir(&source_stage).map_err(|_| invalid("cannot create source staging"))?;
+        let acquired = acquire::acquire(specification, resolver, &source_stage, true, control)?;
+        let mut effective = specification.clone();
+        let packed = matches!(effective.location, TerrainLocation::TerrainTiles { .. });
+        if packed {
+            effective.vertical_unit = Some(VerticalUnit::Metres);
+        }
+        let native = NativeRaster::open(
+            &acquired.path,
+            acquired.root_remote(),
+            &effective,
+            acquired.native_scratch_bytes,
+            control,
+        )?;
+        let mut info = native.info.clone();
+        drop(native);
+        if info.source.band.vertical_unit == VerticalUnit::Unknown {
+            return Err(invalid(
+                "source vertical unit is unknown; approve it explicitly before preparation",
+            ));
+        }
+        let original = info.source.horizontal_crs.as_ref().ok_or_else(|| {
+            invalid("source CRS is unknown; approve it explicitly before preparation")
+        })?;
+        let horizontal = projection::horizontal(original)?;
+        if gdal::spatial_ref::SpatialRef::from_definition(&original.to_auth_string())
+            .is_ok_and(|s| s.is_compound() || s.is_vertical())
+        {
+            info.warnings.push("Only horizontal coordinates are transformed; no vertical datum correction is applied.".into());
+        }
+        info.source.horizontal_crs = Some(horizontal.clone());
+        let affine = info
+            .source
+            .geo_transform
+            .ok_or_else(|| invalid("source lacks affine georeferencing"))?;
+        let operation = projection::resolve(&request.grid, &horizontal, control)?;
+        let transform = Projection::open(&operation, affine, control)?;
+        for y in [
+            0,
+            (request.grid.height / 2) as i64,
+            request.grid.height as i64 - 1,
+        ] {
+            for x in [
+                0,
+                (request.grid.width / 2) as i64,
+                request.grid.width as i64 - 1,
+            ] {
+                transform.footprint(&request.grid, x, y)?;
+            }
+        }
+        let revision = acquired
+            .revision
+            .clone()
+            .ok_or_else(|| invalid("prepared source has no immutable revision"))?;
+        info.source.revision = Some(revision.clone());
+        if packed {
+            info.source.band.sample_type = Some(TerrainSampleType::PackedRgb);
+            info.source.band.nodata = carto_core::terrain::TerrainNodata::None;
+        }
+        let manifest = TerrainDependencyManifest {
+            version: 1,
+            source_id: info.source.id,
+            root_revision: revision,
+            members: acquired.members.as_ref().clone(),
+        };
+        manifest.validate().map_err(|e| invalid(e.to_string()))?;
+        let manifest_bytes = acquire::encoded_size(&manifest, 16 * 1024 * 1024)?;
+        let _manifest_memory = control.reserve_bytes(manifest_bytes)?;
+        let mut encoded = super::buffer(manifest_bytes as usize)?;
+        serde_json::to_writer(&mut encoded, &manifest)
+            .map_err(|_| invalid("cannot serialize terrain dependency manifest"))?;
+        let hash = acquire::sha_bytes(&encoded);
+        let relative = format!("assets/terrain/{hash}.json");
+        fs::write(result.staging.path().join(&relative), &encoded)
+            .map_err(|_| invalid("cannot publish terrain manifest"))?;
+        let file = ManagedTerrainFile {
+            path: relative,
+            sha256: hash,
+            bytes: encoded.len() as u64,
+        };
+        info.source.preparation = Some(PreparedTerrainSource {
+            dependency_manifest: file.clone(),
+            horizontal_operation: operation,
+            acquisition_zoom: specification.tile_selection.map(|s| s.zoom),
+        });
+        let mut inventory = vec![file];
+        if let TerrainLocation::Managed { file } = &info.source.location {
+            inventory.push(file.clone());
+        }
+        for resource in &info
+            .source
+            .preparation
+            .as_ref()
+            .expect("prepared source")
+            .horizontal_operation
+            .grids
+        {
+            if let Some(file) = &resource.managed_file {
+                inventory.push(file.clone());
+            }
+        }
+        info.source
+            .validate_prepared(&request.grid, &inventory)
+            .map_err(|errors| {
+                invalid(
+                    errors
+                        .into_iter()
+                        .map(|e| e.to_string())
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                )
+            })?;
+        acquired.check()?;
+        for remote in &acquired.remotes {
+            remote.clear_cache();
+        }
+        Arc::get_mut(&mut result.infos)
+            .expect("unique preparation")
+            .push(info);
+        Arc::get_mut(&mut result.manifests)
+            .expect("unique preparation")
+            .push(manifest);
+        Arc::get_mut(&mut result.sources)
+            .expect("unique preparation")
+            .push(acquired);
+    }
+    control.check_cancelled()?;
+    Ok(result)
+}
+struct WorkerSource {
+    acquired: AcquiredSource,
+    native: NativeRaster,
+    projection: Projection,
+}
+/// Each provider belongs to one execution worker and one accounting/cancel job.
+pub struct NativeElevationProvider {
+    prepared: PreparedElevationSources,
+    sources: Vec<WorkerSource>,
+    control: TerrainReadControl,
+    _worker_staging: tempfile::TempDir,
+}
+impl NativeElevationProvider {
+    pub fn open(prepared: &PreparedElevationSources, control: &TerrainReadControl) -> Result<Self> {
+        control.check_cancelled()?;
+        let mut sources = Vec::new();
+        let worker_staging = tempfile::Builder::new()
+            .prefix("carto-terrain-worker-")
+            .tempdir()
+            .map_err(|_| invalid("cannot create worker staging"))?;
+        for (index, (acquired, info)) in prepared
+            .sources
+            .iter()
+            .zip(prepared.infos.iter())
+            .enumerate()
+        {
+            let stage = worker_staging.path().join(index.to_string());
+            fs::create_dir(&stage).map_err(|_| invalid("cannot create worker source staging"))?;
+            let acquired = acquired.rebind(control, &stage)?;
+            acquired.check()?;
+            let source = &info.source;
+            let request = super::TerrainSourceRequest {
+                location: source.location.clone(),
+                band: source.band.band,
+                horizontal_crs: source.horizontal_crs.clone(),
+                vertical_unit: Some(source.band.vertical_unit),
+                provenance: source.provenance.clone(),
+                expected_revision: source.revision.clone(),
+                tile_selection: None,
+            };
+            let native = NativeRaster::open(
+                &acquired.path,
+                acquired.root_remote(),
+                &request,
+                acquired.native_scratch_bytes,
+                control,
+            )?;
+            let projection = Projection::open(
+                &source
+                    .preparation
+                    .as_ref()
+                    .expect("prepared descriptor")
+                    .horizontal_operation,
+                source.geo_transform.expect("prepared affine"),
+                control,
+            )?;
+            sources.push(WorkerSource {
+                acquired: acquired.clone(),
+                native,
+                projection,
+            });
+        }
+        Ok(Self {
+            prepared: prepared.clone(),
+            sources,
+            control: control.clone(),
+            _worker_staging: worker_staging,
+        })
+    }
+    fn unfilled(
+        &mut self,
+        window: GridWindow,
+        control: &TerrainReadControl,
+    ) -> Result<BudgetedTerrainTile> {
+        control.check_cancelled()?;
+        window
+            .checked_cells()
+            .ok_or_else(|| invalid("terrain window dimensions/address overflow"))?;
+        let reserve_output = || {
+            let count = super::checked_len(window.width as u64, window.height as u64, 6, control)?;
+            Ok((count, control.reserve_bytes(count as u64 * 6)?))
+        };
+        let first = reserve_output();
+        // Optional warm blocks must not make an otherwise admissible output
+        // fail before sampling has a chance to evict them.
+        let (count, memory) = if matches!(first, Err(TerrainReadError::BudgetExceeded { .. })) {
+            clear_worker_caches(&mut self.sources);
+            reserve_output()?
+        } else {
+            first?
+        };
+        let mut values = super::filled_buffer(count, f32::NAN)?;
+        let mut valid = super::filled_buffer(count, false)?;
+        let mut filled = super::filled_buffer(count, false)?;
+        let TerrainResampling::FootprintCubicV1(policy) = self.prepared.preprocessing.resampling;
+        let grid = &self.prepared.grid;
+        for source_index in 0..self.sources.len() {
+            self.sources[source_index].acquired.check()?;
+            for row in 0..window.height {
+                control.check_cancelled()?;
+                let y = window
+                    .y
+                    .checked_add(i64::from(row))
+                    .ok_or_else(|| invalid("terrain row overflow"))?;
+                for col in 0..window.width {
+                    let x = window
+                        .x
+                        .checked_add(i64::from(col))
+                        .ok_or_else(|| invalid("terrain column overflow"))?;
+                    if x < 0 || y < 0 || x as u64 >= grid.width || y as u64 >= grid.height {
+                        continue;
+                    }
+                    let sample = |source: &mut WorkerSource| {
+                        let footprint = source.projection.footprint(grid, x, y)?;
+                        let result = footprint_cubic_v1(&footprint, &policy, control, |x, y| {
+                            source.native.sample(x, y)
+                        });
+                        if let Err(error) = result {
+                            return Err(source.acquired.check().err().unwrap_or(error));
+                        }
+                        result
+                    };
+                    let first = sample(&mut self.sources[source_index]);
+                    // A previous source/window can retain optional cache bytes.
+                    // Retry only a budget failure, after dropping every cache;
+                    // no sample has been published or composed on this path.
+                    let sampled = if matches!(first, Err(TerrainReadError::BudgetExceeded { .. })) {
+                        clear_worker_caches(&mut self.sources);
+                        sample(&mut self.sources[source_index])
+                    } else {
+                        first
+                    };
+                    if let Some(value) = sampled? {
+                        let i = row as usize * window.width as usize + col as usize;
+                        carto_terrain::mosaic::compose_last_valid_sample(
+                            &mut values[i],
+                            &mut valid[i],
+                            &mut filled[i],
+                            value,
+                            true,
+                            false,
+                        )?;
+                    }
+                }
+                self.sources[source_index].acquired.check()?;
+            }
+            self.sources[source_index].acquired.check()?;
+        }
+        control.check_cancelled()?;
+        BudgetedTerrainTile::new(
+            TerrainTile {
+                window,
+                values: TerrainValues::Elevation(values),
+                valid,
+                filled,
+            },
+            memory,
+        )
+    }
+}
+impl ElevationProvider for NativeElevationProvider {
+    fn grid(&self) -> &ProcessingGrid {
+        &self.prepared.grid
+    }
+    fn read(
+        &mut self,
+        window: GridWindow,
+        control: &TerrainReadControl,
+    ) -> Result<BudgetedTerrainTile> {
+        if !self.control.same_job(control) {
+            return Err(TerrainReadError::InvalidConfiguration(
+                "open a provider with the same control used for its reads".into(),
+            ));
+        }
+        match self.prepared.preprocessing.void_fill {
+            None => self.unfilled(window, control),
+            Some(policy) => {
+                let region =
+                    carto_terrain::fill::fill_support_window(&self.prepared.grid, window, &policy)?;
+                let support = self.unfilled(region, control)?;
+                let fill = || {
+                    carto_terrain::fill::fill_bounded_idw_v1(
+                        &self.prepared.grid,
+                        window,
+                        &support,
+                        &policy,
+                        control,
+                    )
+                };
+                let first = fill();
+                if matches!(first, Err(TerrainReadError::BudgetExceeded { .. })) {
+                    clear_worker_caches(&mut self.sources);
+                    fill()
+                } else {
+                    first
+                }
+            }
+        }
+    }
+}
+
+fn clear_worker_caches(sources: &mut [WorkerSource]) {
+    for source in sources {
+        source.native.clear_cache();
+        for remote in &source.acquired.remotes {
+            remote.clear_cache();
+        }
+    }
+}

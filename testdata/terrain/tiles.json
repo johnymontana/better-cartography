@@ -1,0 +1,349 @@
+{
+  "accessed_utc": "2026-10-11T18:52:15.679780+00:00",
+  "encoding": "terrarium",
+  "tiles": [
+    {
+      "dimensions": [
+        256,
+        256
+      ],
+      "bit_depth": 8,
+      "color_type": 2,
+      "chunks": [
+        "IHDR",
+        "IDAT",
+        "IDAT",
+        "IDAT",
+        "IEND"
+      ],
+      "xyz": [
+        12,
+        2133,
+        1454
+      ],
+      "url": "https://elevation-tiles-prod.s3.amazonaws.com/terrarium/12/2133/1454.png",
+      "filename": "12-2133-1454.png",
+      "bytes": 135253,
+      "sha256": "ab2538660f9bb3877fce000af1c2b67588ba346047d79cc24a5fda23084eb29c",
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "135253",
+        "ETag": "\"eb1ba924f02d86265608dbba39fb48e5\"",
+        "Last-Modified": "Wed, 15 Nov 2017 21:11:01 GMT",
+        "x-amz-version-id": "VodETURe2e66b_ubvVqIkDtg5dUQF5vZ"
+      },
+      "pixel_corner_affine_epsg3857": [
+        831634.8677427173,
+        38.21851414258813,
+        0,
+        5811660.13457852,
+        0,
+        -38.21851414258813
+      ],
+      "bounds_wgs84": [
+        7.470703125,
+        46.134170046243256,
+        7.55859375,
+        46.195042108660154
+      ],
+      "samples": [
+        {
+          "pixel": [
+            0,
+            0
+          ],
+          "channels": [
+            135,
+            164,
+            84
+          ],
+          "height_m": 1956.328125
+        },
+        {
+          "pixel": [
+            128,
+            128
+          ],
+          "channels": [
+            139,
+            162,
+            202
+          ],
+          "height_m": 2978.7890625
+        },
+        {
+          "pixel": [
+            254,
+            127
+          ],
+          "channels": [
+            136,
+            7,
+            74
+          ],
+          "height_m": 2055.2890625
+        },
+        {
+          "pixel": [
+            255,
+            127
+          ],
+          "channels": [
+            135,
+            247,
+            217
+          ],
+          "height_m": 2039.84765625
+        },
+        {
+          "pixel": [
+            0,
+            127
+          ],
+          "channels": [
+            136,
+            31,
+            13
+          ],
+          "height_m": 2079.05078125
+        },
+        {
+          "pixel": [
+            1,
+            127
+          ],
+          "channels": [
+            136,
+            45,
+            93
+          ],
+          "height_m": 2093.36328125
+        },
+        {
+          "pixel": [
+            255,
+            255
+          ],
+          "channels": [
+            138,
+            33,
+            250
+          ],
+          "height_m": 2593.9765625
+        }
+      ],
+      "minimum_decoded_m": 1215.9609375,
+      "maximum_decoded_m": 3185.5703125,
+      "versioned_url": "https://elevation-tiles-prod.s3.amazonaws.com/terrarium/12/2133/1454.png?versionId=VodETURe2e66b_ubvVqIkDtg5dUQF5vZ",
+      "source_headers": {
+        "x-amz-meta-x-imagery-sources": "eudem/eudem_dem_5deg_n45e005.tif"
+      }
+    },
+    {
+      "dimensions": [
+        256,
+        256
+      ],
+      "bit_depth": 8,
+      "color_type": 2,
+      "chunks": [
+        "IHDR",
+        "IDAT",
+        "IDAT",
+        "IDAT",
+        "IEND"
+      ],
+      "xyz": [
+        12,
+        2134,
+        1454
+      ],
+      "url": "https://elevation-tiles-prod.s3.amazonaws.com/terrarium/12/2134/1454.png",
+      "filename": "12-2134-1454.png",
+      "bytes": 136584,
+      "sha256": "940d21832d632e5666de028c3537a1a4e0ea14366993095c3a8e319d43bc797e",
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "136584",
+        "ETag": "\"b2b796ddfb3d732a66fe757a8199abfc\"",
+        "Last-Modified": "Wed, 15 Nov 2017 21:10:54 GMT",
+        "x-amz-version-id": "6ggdzwKlhC3zb9GECxSMDnW9VgbyFEC_"
+      },
+      "pixel_corner_affine_epsg3857": [
+        841418.8073632196,
+        38.21851414258813,
+        0,
+        5811660.13457852,
+        0,
+        -38.21851414258813
+      ],
+      "bounds_wgs84": [
+        7.55859375,
+        46.134170046243256,
+        7.646484375,
+        46.195042108660154
+      ],
+      "samples": [
+        {
+          "pixel": [
+            0,
+            0
+          ],
+          "channels": [
+            137,
+            13,
+            59
+          ],
+          "height_m": 2317.23046875
+        },
+        {
+          "pixel": [
+            128,
+            128
+          ],
+          "channels": [
+            135,
+            93,
+            217
+          ],
+          "height_m": 1885.84765625
+        },
+        {
+          "pixel": [
+            254,
+            127
+          ],
+          "channels": [
+            137,
+            85,
+            199
+          ],
+          "height_m": 2389.77734375
+        },
+        {
+          "pixel": [
+            255,
+            127
+          ],
+          "channels": [
+            137,
+            88,
+            201
+          ],
+          "height_m": 2392.78515625
+        },
+        {
+          "pixel": [
+            0,
+            127
+          ],
+          "channels": [
+            135,
+            235,
+            105
+          ],
+          "height_m": 2027.41015625
+        },
+        {
+          "pixel": [
+            1,
+            127
+          ],
+          "channels": [
+            135,
+            221,
+            213
+          ],
+          "height_m": 2013.83203125
+        },
+        {
+          "pixel": [
+            255,
+            255
+          ],
+          "channels": [
+            136,
+            253,
+            34
+          ],
+          "height_m": 2301.1328125
+        }
+      ],
+      "minimum_decoded_m": 1231.140625,
+      "maximum_decoded_m": 2888.5625,
+      "versioned_url": "https://elevation-tiles-prod.s3.amazonaws.com/terrarium/12/2134/1454.png?versionId=6ggdzwKlhC3zb9GECxSMDnW9VgbyFEC_",
+      "source_headers": {
+        "x-amz-meta-x-imagery-sources": "eudem/eudem_dem_5deg_n45e005.tif"
+      }
+    }
+  ],
+  "documentation": {
+    "revision": "0b86765156d0612d837548c2cf70376c43b3405c",
+    "attribution.md": {
+      "url": "https://raw.githubusercontent.com/tilezen/joerd/0b86765156d0612d837548c2cf70376c43b3405c/docs/attribution.md",
+      "sha256": "2ce4d3414b4592d17ad56a5af57feb480686ddcfb0a3e4ea0b566d28cde13567"
+    },
+    "formats.md": {
+      "url": "https://raw.githubusercontent.com/tilezen/joerd/0b86765156d0612d837548c2cf70376c43b3405c/docs/formats.md",
+      "sha256": "f37b923b033ddb90ed454902c20a248b0f75985df1129dc2899c8ddf14459c8c"
+    },
+    "data-sources.md": {
+      "url": "https://raw.githubusercontent.com/tilezen/joerd/0b86765156d0612d837548c2cf70376c43b3405c/docs/data-sources.md",
+      "sha256": "dcf07b156bc25930dfe3e1a55d8efd4a2e3b5376393d23bf24d1fc1dd02c5948"
+    }
+  },
+  "decoded_mosaic": {
+    "filename": "mosaic-f32le.bin",
+    "width": 512,
+    "height": 256,
+    "format": "row-major float32 little-endian metres, all pixels valid",
+    "bytes": 524288,
+    "sha256": "1af83a4bc72f2e828af091151f34e061f4173dc0ce6486d6379682d5877dea00",
+    "affine_epsg3857": [
+      831634.8677427173,
+      38.21851414258813,
+      0,
+      5811660.13457852,
+      0,
+      -38.21851414258813
+    ],
+    "cross_edge_sample": {
+      "pixel_corner_coordinate": [
+        256.0,
+        127.5
+      ],
+      "columns": [
+        254,
+        255,
+        256,
+        257
+      ],
+      "row": 127,
+      "heights_m": [
+        2055.2890625,
+        2039.84765625,
+        2027.41015625,
+        2013.83203125
+      ],
+      "point_cubic_weights": [
+        -0.0625,
+        0.5625,
+        0.5625,
+        -0.0625
+      ],
+      "height_m": 2033.512451171875,
+      "exact_rational": "8329267/4096"
+    }
+  },
+  "license_basis": {
+    "upstream_attribution_url": "https://raw.githubusercontent.com/tilezen/joerd/0b86765156d0612d837548c2cf70376c43b3405c/docs/attribution.md",
+    "eudem_source_catalogue": "https://www.eea.europa.eu/en/datahub/datahubitem-view/d08852bc-7b5f-4835-a776-08362e2fbf4b",
+    "data_policy": "https://land.copernicus.eu/en/data-policy",
+    "attribution": "Mapzen Terrain Tiles; produced using Copernicus data and information funded by the European Union - EU-DEM layers. Accessed 2026-10-11 from the AWS Open Data Registry.",
+    "modifications": "PNG channels decoded to scalar metres and two adjacent tiles concatenated for a test fixture; no surveyed-height validation or datum conversion."
+  },
+  "schema_version": 1,
+  "maximum_source_bytes": 150000,
+  "id": "alps-terrarium-adjacent",
+  "description": "Adjacent Mapzen Terrain Tiles, EU-DEM-derived; numerical decoding and cross-edge sampling fixture, not surveyed-height accuracy truth."
+}

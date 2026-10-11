@@ -2,23 +2,23 @@
 
 M2 is in progress. This record begins on 2026-10-11 from main
 `dd1fc4bc696118928e220c0ab2aed22f2e58a675`, the published M1 internal preview.
-The fixture foundation is merged; terrain implementation and customer acceptance
-remain in progress.
+Both contract and fixture foundations are merged. DEM provider implementation
+is in progress; terrain rendering and customer acceptance remain pending.
 [Issue #40](https://github.com/johnymontana/better-cartography/issues/40) is the
 authoritative execution and acceptance index. Read `AGENTS.md` and
 [the M1 handoff](m1-status.md) before changing code.
 
 ## Implementation order
 
-Only #309 and #310 are initially ready. The explicit **Depends on** section of
-each issue controls readiness; references in its body are not extra blockers.
+Execution began with #309 and #310; #29 is now ready and in progress. The explicit
+**Depends on** section of each issue controls readiness; references in its body are not extra blockers.
 Dependencies must merge before implementation of dependent features begins.
 
 | Issues | Scope | Current state |
 |---|---|---|
-| #309 | Typed document/coordinate contracts | Contract implementation and native compatibility checks passed; final exact-merge CI pending |
+| #309 | Typed document/coordinate contracts | Merged in [#333](https://github.com/johnymontana/better-cartography/pull/333) |
 | #310 | Analytical fixtures and regression harness | Merged in [#332](https://github.com/johnymontana/better-cartography/pull/332) |
-| #29 | Bounded elevation sources, units, mosaics and terrain encodings | Waiting for both foundations |
+| #29 | Bounded elevation sources, units, mosaics and terrain encodings | In progress |
 | #311, #30 | Session commands/persistence and CPU/Metal executor | Waiting for source foundation |
 | #31, #32, #312 | Shading, generalization, local light and horizon AO | Waiting for their listed dependencies |
 | #33, #313, #314 | Tone/blends, masks and tint | Waiting for their listed dependencies |
@@ -85,7 +85,14 @@ was rejected without rewriting the input or disrupting the existing map. Native
 verification exposed a missing error explanation; the corrected AppKit adapter now
 shows the unsupported version and supported range exactly once. All 57 app tests
 pass, including the document read/error presentation regression and cancellation
-preservation. The amended head still needs its final exact-merge CI before merge.
+preservation. The amended head passed full local CI on merge
+`4e658ca0e4128763795b42c7186707f4a72fc907`, base
+`bb13e4fdb91e4d035f7e21f8eff5e41cc14d6f01`, head
+`13d57b103c3c6cb82232dcd518b3d0e09d967b80`. Current main and both merge parents
+were rechecked before squash merge `afc6fc388a4eea8984a7618d53e7b05512a859fd`.
+The final run included all 751 engine and 57 app tests, CLI smoke, schemas,
+strict lint and performance gates.
+[Final contract evidence](https://github.com/johnymontana/better-cartography/pull/333#issuecomment-6112693954).
 
 Each issue's evidence must distinguish:
 
@@ -125,6 +132,15 @@ illumination, aerial perspective, curves and layer masks. This is workflow resea
 not the Alps comparison or a quality signoff. No review outcome is recorded yet.
 The criterion-by-criterion rubric and independent overall comparable decision are
 recorded in [the review preparation](https://github.com/johnymontana/better-cartography/issues/40#issuecomment-6111871905).
+
+Eduard 1.4.18 also opened the pinned #310 projected Mattertal reference through
+its native Import Grid flow. A separate default Manual Shading document and
+GeoTIFF were saved under `/tmp/m2-eduard-reference`, with input/export hashes and
+settings in `input.json` and `export.json`. The export preserves the 367×528
+grid, 30-metre cells and EPSG:2056 affine exactly. This preliminary reference
+establishes a reproducible comparison path; it is not a matched finished map,
+the timed walkthrough or either cartographer's quality approval. Eduard's displayed
+illumination angle is not presumed equivalent to our grid-north azimuth.
 
 ## Performance and resilience gate
 

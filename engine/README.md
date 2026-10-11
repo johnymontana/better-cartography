@@ -1162,6 +1162,80 @@ restore both. Compare the colours with `reference-world.png`. The cartographer�
 signoff remains the acceptance check in #28; the automated test does not replace it.
 
 
+## Physical elevation sources
+
+`carto terrain info` inspects a DEM without adding a layer or changing a project.
+It reports the native source grid and pixel-corner affine, horizontal CRS,
+selected band, raw nodata, scale/offset, physical height units, vertical reference,
+assumptions and warnings. Statistics sample at most 1024 native positions by
+default; they are not a whole-source min/max guarantee. Unknown units remain
+unknown, and cannot produce metre statistics or an executable elevation source
+until explicitly resolved.
+
+```sh
+carto terrain info /path/to/dem.tif --json
+carto terrain info /path/to/feet-dem.tif --vertical-unit us-survey-feet --assume-crs EPSG:26910
+carto terrain info https://example.org/elevation.tif --stats none
+carto terrain info /path/to/mosaic.vrt --stats full
+carto terrain info 'https://example.org/terrarium/{z}/{x}/{y}.png' \
+  --encoding terrarium --zoom 12 --tiles 2133,1454,2134,1454
+```
+
+`--stats full` explicitly scans native source positions and can incur substantial
+I/O. `--sample-count` changes only sampled statistics (1–65536 positions).
+Terrain PNG inspection requires an explicit inclusive XYZ rectangle and zoom;
+the engine never infers a global download from a template. Both `terrarium` and
+`mapbox-terrain-rgb` decode RGB into metres before any elevation resampling. They
+are separate from ordinary visual raster/tile import. HTTPS source identities
+must omit credentials, queries and fragments; application callers can supply an
+ephemeral URL resolver for authenticated requests.
+
+The same read-only interfaces are available through `carto_session::terrain`:
+`inspect_elevation_source`, `prepare_elevation_sources`, and a worker-owned
+`NativeElevationProvider`. Inspection can retain unresolved metadata; successful
+preparation establishes the source identity, processing grid and explicit
+resampling policy. Preparation and native I/O run outside the document lock.
+`TerrainReadControl` shares cancellation and a memory ledger across a job and
+its retained output tiles. CLI inspection uses a 128-MiB job budget, including
+reserved native raster scratch; total process memory is a separate measurement.
+The document-command integration and native authoring workflow are subsequent M2
+issues.
+
+Preparation accepts numeric GeoTIFF/COG and ordinary 1:1 VRT mosaics with explicitly
+resolved children. Resized/filtered VRT sources, dynamic pixel functions, warped
+VRT control paths and untracked auxiliary files are rejected; acquire a
+self-contained numeric GeoTIFF for those inputs. Independent source lists can
+have mixed resolutions, with the shared provider doing the resampling. Linked
+files and VRT children are fingerprinted during explicit
+preparation, and subsequent changes invalidate the prepared snapshot. Remote COGs
+must supply a strong ETag, length and exact conditional byte ranges. Remote bytes
+use revision-scoped caches independent of M1 imagery. Empty successful tile
+responses are errors; a confirmed HTTP 404 is recorded as missing terrain.
+
+The processing grid must use projected metre coordinates with north-up square
+cells. The provider resolves and pins one static horizontal PROJ operation and
+its local resources; it performs no vertical datum correction. WGS84 ensembles
+are usable for static maps, but named dynamic reference frames and explicit
+coordinate epochs require support beyond this provider. Off-grid halo cells stay
+invalid. Ordered sources use last-valid-source-wins composition.
+
+Operations that need local projection grids currently require the audited PROJ
+9.8.1 cache behavior and bounded numeric GeoTIFF grids with NONE/LZW/DEFLATE
+compression. Their inspected decoded-cache bound is reserved before execution;
+unsupported formats, layouts or oversized blocks are rejected. Grid-free
+transformations do not have that exact-version restriction. The job ledger is
+not a whole-process RSS limit; SQLite/native runtime baselines and allocator
+overhead are measured separately during integrated qualification.
+
+`FootprintCubicV1` samples decoded physical elevations with signed Catmull–Rom
+weights widened for the mapped output footprint. It requires a valid containing
+cell and every nonzero contributor, preserving overshoot instead of clamping or
+renormalizing partial support. Large reductions can therefore expand missing
+edges. Support, distortion or memory limits return an error rather than silently
+changing the filter. The optional bounded IDW policy fills only closed small
+holes from original valid donors and retains a separate filled-cell mask. See
+`carto-terrain/tests/README.md` for the independent quality experiment and limits.
+
 Terrain domain contracts for M2 live in `carto_core::terrain`; see
 [ADR 0009](../docs/adr/0009-versioned-terrain-contracts.md). Project schema 2 migrates
 v1 terrain without inferring missing units/CRS/grid settings; unresolved legacy

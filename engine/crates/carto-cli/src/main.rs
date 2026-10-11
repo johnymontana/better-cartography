@@ -15,6 +15,8 @@ use carto_session::{
 };
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
+mod terrain;
+
 #[derive(Parser)]
 #[command(name = "carto", version, about = "Better Cartography engine CLI")]
 struct Cli {
@@ -24,6 +26,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Inspect physical elevation sources without changing a project.
+    Terrain {
+        #[command(subcommand)]
+        action: terrain::TerrainAction,
+    },
     /// Create an empty .bcarto package.
     New {
         package: PathBuf,
@@ -1296,6 +1303,7 @@ fn main() -> Result<()> {
         .init();
 
     match Cli::parse().command {
+        Command::Terrain { action } => terrain::run(action)?,
         Command::New { package, name, crs } => {
             let mut s = Session::new(name);
             if let Some(crs) = crs {

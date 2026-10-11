@@ -268,3 +268,26 @@ credential-bearing URLs, absolute resource paths or network-selected PROJ grids.
 These records and preprocessing parameters are included by the document's complete
 cache-key material. Native resources and output tiles retain RAII memory reservations
 for their actual lifetimes; cancellation and accounting share a job control object.
+
+The native provider executes horizontal transformations with traditional GIS XY
+order and unknown time. WGS84 datum ensembles support static transformations;
+named dynamic frames, explicit coordinate epochs, time-rate operations and
+optional grids require later versioned support and are refused. A grid resource
+is located through the same PROJ context that resolves the operation, copied with
+streamed hash verification, and read only through a private file finder. The
+private resource set outlives the operation and its context, including lazy reads.
+At most 64 grids and 512 MiB of files (including proj.db) may be staged per operation.
+
+External-grid memory admission currently audits PROJ 9.8.1. Other PROJ versions
+can run grid-free operations but need a cache audit before using external grids.
+Only numeric 2D GeoTIFF main-chain directories with NONE, LZW or DEFLATE compression
+are admitted: at most 64 IFDs, 1,048,576 blocks per IFD and 16 MiB per decoded block;
+SubIFD trees and other formats/codecs fail explicitly. Metadata-only inspection
+reserves 8 MiB plus 64 KiB, and caps libtiff's cumulative header allocations at
+8 MiB before opening. The operation then retains a conservative native reservation
+for the 23-vector transient LRU maximum, each IFD's decoded buffer, a predictor
+block, two compressed input blocks, fixed codec state and metadata. Repeated
+pipeline operations and repeated grid-list references are charged separately. Compressed file size alone never
+sets the decoded-grid budget. This bounds admitted operation-dependent grid
+buffers; whole-process/allocator/SQLite baselines and aggregate worker memory
+still require the #320 physical-footprint measurements.

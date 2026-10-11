@@ -28,6 +28,9 @@ let package = Package(
                 .linkedFramework("ApplicationServices"),
                 .unsafeFlags(["-L/opt/homebrew/lib"]),
                 .linkedLibrary("gdal"),
+                .linkedLibrary("proj"),
+                .linkedLibrary("curl"),
+                .linkedLibrary("tiff"),
             ]
         ),
     ]

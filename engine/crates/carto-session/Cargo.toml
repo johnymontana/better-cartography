@@ -9,6 +9,7 @@ license.workspace = true
 carto-core = { workspace = true }
 carto-data = { workspace = true }
 carto-render = { workspace = true }
+carto-terrain = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
