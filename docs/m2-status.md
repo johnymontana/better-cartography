@@ -2,8 +2,9 @@
 
 M2 is in progress. This record begins on 2026-10-11 from main
 `dd1fc4bc696118928e220c0ab2aed22f2e58a675`, the published M1 internal preview.
-The contract, fixture and DEM provider foundations are merged. Terrain authoring
-and execution are in progress; integrated rendering and customer acceptance remain pending.
+The contract, fixture, DEM provider and tiled executor foundations are merged.
+Terrain authoring and shading primitives are in progress; integrated rendering
+and customer acceptance remain pending.
 [Issue #40](https://github.com/johnymontana/better-cartography/issues/40) is the
 authoritative execution and acceptance index. Read `AGENTS.md` and
 [the M1 handoff](m1-status.md) before changing code.
@@ -19,8 +20,10 @@ Dependencies must merge before implementation of dependent features begins.
 | #309 | Typed document/coordinate contracts | Merged in [#333](https://github.com/johnymontana/better-cartography/pull/333) |
 | #310 | Analytical fixtures and regression harness | Merged in [#332](https://github.com/johnymontana/better-cartography/pull/332) |
 | #29 | Bounded elevation sources, units, mosaics and terrain encodings | Merged in [#334](https://github.com/johnymontana/better-cartography/pull/334) |
-| #311, #30 | Session commands/persistence and CPU/Metal executor | Implementation in progress after #29 merge |
-| #31, #32, #312 | Shading, generalization, local light and horizon AO | Waiting for their listed dependencies |
+| #30 | Bounded CPU/Metal executor | Merged in [#337](https://github.com/johnymontana/better-cartography/pull/337) |
+| #311 | Session commands, transactions and persistence | Implemented; integrated validation and native verification in progress |
+| #31 | Shading primitives and weighted shade combination | In progress after #30 merge |
+| #32, #312 | Generalization, local light and horizon AO | Waiting for their listed dependencies |
 | #33, #313, #314 | Tone/blends, masks and tint | Waiting for their listed dependencies |
 | #34, #316 | Contours and slope/aspect class polygons | Waiting for source/command foundations |
 | #35, #315 | Scene integration and georeferenced raster/SVG export | Waiting for their listed dependencies |
@@ -111,6 +114,28 @@ live immutable HTTPS COG. Computer use of the tested app verified world renderin
 existing raster import/inspector, Undo/Redo, first Save and close/reopen. This is
 provider/integration acceptance, not the pending native terrain workflow or human
 review. [Detailed evidence](https://github.com/johnymontana/better-cartography/pull/334#issuecomment-6114064212).
+
+The executor foundation [#337](https://github.com/johnymontana/better-cartography/pull/337)
+merged as `304bc13` after local CI passed merge
+`087f54ac7578261f321e77b5c47116fcd9299156`, base
+`64b4863e953a5c2a323ebb2ff487da20ce66e504`, head
+`6720e1cdb91509c77b01da826576a1e8610543c5`. Current refs and both merge parents
+were rechecked before merging. All 844 GPU-required engine tests, 57 app tests,
+21 Python tests, strict lint/schema checks, CLI smoke and performance gates passed;
+the largest interleaved scene change was +3.2%, within +10%. The exact compiled
+14,516-byte Metal payload was retained in the Debug linked dylib and arm64 Release
+main executable; both isolated app copies opened a blank document and responsive
+File menu through computer use. Native startup checks resource reachability;
+separate required-device tests establish CPU/Metal parity and failure/cancel behavior.
+[CI and final-app evidence](https://github.com/johnymontana/better-cartography/pull/337#issuecomment-6114801639).
+
+A single quiet streamed 100M-cell Release sample on the M3 Max / 64-GiB Mac took
+7.348 s on CPU and 1.633 s on Metal, with 0.044 s Metal command execution and zero
+fallback. Peak tracked allocations were 6.3 MB / 12.6 MB. This uses procedural
+source generation and excludes initial plan/device construction; it is not
+native raster-I/O timing, process RSS, statistical #320 qualification, or a
+universal sub-second result. Exact stage data and limitations are committed in
+`engine/crates/carto-terrain/benches/README.md`.
 
 Each issue's evidence must distinguish:
 

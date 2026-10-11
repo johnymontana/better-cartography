@@ -36,6 +36,9 @@ final class MapDocument: NSDocument {
     // on its opening queue. An implicit Swift initializer acquires MainActor
     // isolation and traps there, even when read(from:) is nonisolated.
     nonisolated override init() {
+        // macOS 27's SDK annotates NSDocument's class MainActor but documents
+        // this initializer on the concurrent opening queue (NSDocument.h).
+        // Keep this audited boundary nonisolated despite its SDK warning.
         super.init()
         // Engine() creates the project; lazy UI helpers remain untouched.
     }
