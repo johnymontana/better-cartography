@@ -123,28 +123,12 @@ struct AttributeTableView: View {
     }
 
     private var table: some View {
-        Table(model.rows, selection: $model.selection, sortOrder: $model.sortOrder) {
-            TableColumn("Feature ID") { row in
-                Text(String(row.id)).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
-                    .onAppear { if row.id == model.rows.last?.id { model.loadNextPage() } }
-            }
-            .width(min: 80, ideal: 90)
-            TableColumnForEach(Array(model.columns.enumerated()), id: \.element.name) { index, column in
-                TableColumn(column.name, sortUsing: AttributeSort(column: column.name, index: index)) { row in
-                    let cell = row.cells.indices.contains(index) ? row.cells[index] : .null
-                    Text(cell.tableText)
-                        .foregroundStyle(cell == .null ? .secondary : .primary)
-                        .frame(maxWidth: .infinity, alignment: cell.isNumber ? .trailing : .leading)
-                        .help(cell.tableText)
-                }
-                .width(min: 90, ideal: 150)
-            }
-        }
-        .accessibilityLabel("Attributes")
-        .background(TableHeaderMenu(columns: model.columns, locked: locked,
-                                    recalculate: { column in
+        NativeAttributeTable(columns: model.columns, rows: model.rows,
+                             selection: $model.selection, sortOrder: $model.sortOrder,
+                             locked: locked, recalculate: { column in
             if let layer { calculator = CalculatorRequest(layerID: layer.id, column: column) }
-        }, delete: { deletingColumn = $0.name }))
+        }, delete: { deletingColumn = $0.name }, loadMore: { model.loadNextPage() },
+                             canLoadMore: model.hasMore && !model.loading && model.error == nil)
         .overlay {
             if model.rows.isEmpty && !model.loading && model.error == nil {
                 Text(model.appliedFilter == nil ? "This layer has no rows." : "No rows match this filter.")

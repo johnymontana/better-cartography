@@ -94,6 +94,7 @@ targets:
       - path: Sources/Inspectors/RasterOptions.swift
       - path: Sources/Table/AttributeTableModel.swift
       - path: Sources/Table/AttributeTableValues.swift
+      - path: Sources/Table/NativeAttributeTable.swift
     dependencies:
       - package: CartoEngine
         product: CartoEngine
