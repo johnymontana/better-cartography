@@ -32,8 +32,11 @@ use carto_render::{
 use serde::{Deserialize, Serialize};
 
 mod data_commands;
+mod pmtiles;
 mod tile_layers;
 mod vector_tiles;
+pub use carto_data::pmtiles::{PmtilesInfo, PmtilesVectorLayer, TileType};
+pub use pmtiles::{PmtilesSpec, PreparedPmtiles, prepare_pmtiles, tiles_info};
 pub use tile_layers::TileLayerSpec;
 mod joins;
 pub use vector_tiles::VectorTileSpec;

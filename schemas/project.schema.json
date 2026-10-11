@@ -405,6 +405,23 @@
             "kind",
             "url"
           ]
+        },
+        {
+          "description": "A local PMTiles archive or an HTTP(S) archive read by byte ranges.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pmtiles"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "url"
+          ]
         }
       ]
     },

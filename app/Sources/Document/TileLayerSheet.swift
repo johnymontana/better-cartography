@@ -16,6 +16,9 @@ struct TileLayerSheet: View {
     @State private var subdomains = ""
     @State private var attribution = "© OpenStreetMap contributors"
     @State private var error: String?
+    @State private var loading = false
+    @State private var pmtilesInfo: PmtilesInfoSpec?
+    @State private var allLayers = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -28,28 +31,54 @@ struct TileLayerSheet: View {
                     Picker("Preset", selection: $preset) {
                         ForEach(TilePreset.allCases) { Text($0.rawValue).tag($0) }
                     }
-                } else {
+                } else if kind == .vector {
                     TextField("Source layer", text: $sourceLayer, prompt: Text("water, transportation, place…"))
                 }
                 TextField("Name", text: $name)
-                TextField("URL template", text: $url, prompt: Text(kind == .raster ? "https://…/{z}/{x}/{y}.png" : "https://…/{z}/{x}/{y}.pbf"))
-                    .textContentType(.URL)
-                Stepper("Maximum zoom: \(maximumZoom)", value: $maximumZoom, in: 0...22)
+                if kind == .pmtiles {
+                    HStack {
+                        TextField("File or URL", text: $url, prompt: Text("/path/to/archive.pmtiles or https://…"))
+                        Button("Choose…", action: chooseArchive)
+                    }
+                    HStack {
+                        Button("Read Archive", action: readArchive)
+                            .disabled(url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if loading { ProgressView().controlSize(.small) }
+                    }
+                    if let info = pmtilesInfo {
+                        Text("Zooms \(info.minZoom)–\(info.maxZoom)").foregroundStyle(.secondary)
+                        if info.tileType == .mvt {
+                            Toggle("Add all layers as a group", isOn: $allLayers)
+                            Picker("Source layer", selection: $sourceLayer) {
+                                ForEach(info.vectorLayers, id: \.id) { Text($0.id).tag($0.id) }
+                            }.disabled(allLayers)
+                        } else {
+                            Text("Raster archive").foregroundStyle(.secondary)
+                        }
+                    }
+                } else {
+                    TextField("URL template", text: $url, prompt: Text(kind == .raster ? "https://…/{z}/{x}/{y}.png" : "https://…/{z}/{x}/{y}.pbf"))
+                        .textContentType(.URL)
+                    Stepper("Maximum zoom: \(maximumZoom)", value: $maximumZoom, in: 0...22)
+                }
                 if kind == .raster {
                     TextField("Subdomains", text: $subdomains, prompt: Text("a,b,c — only for {s} templates"))
                 }
                 TextField("Attribution", text: $attribution)
             }
-            Text(kind == .raster
+            .disabled(loading)
+            Text(kind == .pmtiles
+                 ? "Read a local or remote PMTiles archive to choose its layers. The map fetches tiles as needed for the view."
+                 : kind == .raster
                  ? "Use {z}, {x} and {y}; use {-y} for TMS tiles. Tiles are drawn under your data and cached in saved maps."
                  : "Choose a named source layer in the MVT tile set. Style its attributes with SQL such as properties->>'class'. Visited tiles are cached in saved maps.")
                 .font(.caption).foregroundStyle(.secondary)
             if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel, action: close).keyboardShortcut(.cancelAction)
+                Button("Cancel", role: .cancel, action: close).keyboardShortcut(.cancelAction).disabled(loading)
                 Button("Add Tile Layer", action: add).keyboardShortcut(.defaultAction)
-                    .disabled(url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    .disabled(loading || (kind == .pmtiles && pmtilesInfo == nil) || url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                               || (kind == .vector && sourceLayer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
         }
@@ -60,6 +89,11 @@ struct TileLayerSheet: View {
                 url = "https://tiles.openfreemap.org/planet/20261004_113936_pt/{z}/{x}/{y}.pbf"
                 maximumZoom = 14
                 attribution = "© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors"
+            } else if value == .pmtiles {
+                name = ""
+                url = ""
+                attribution = ""
+                pmtilesInfo = nil
             } else {
                 name = preset.rawValue
                 url = preset.url
@@ -68,6 +102,7 @@ struct TileLayerSheet: View {
             }
             error = nil
         }
+        .onChange(of: url) { _, _ in pmtilesInfo = nil }
         .onChange(of: preset) { _, value in
             guard value != .custom else { return }
             name = value.rawValue
@@ -79,7 +114,62 @@ struct TileLayerSheet: View {
         }
     }
 
+    private func chooseArchive() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a PMTiles archive"
+        if panel.runModal() == .OK, let file = panel.url { url = file.path }
+    }
+
+    private func readArchive() {
+        loading = true
+        error = nil
+        let engine = document.engine
+        let address = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            defer { loading = false }
+            do {
+                let info = try await Task.detached(priority: .userInitiated) {
+                    try engine.tilesInfo(pathOrUrl: address)
+                }.value
+                pmtilesInfo = info
+                sourceLayer = info.vectorLayers.first?.id ?? ""
+                attribution = info.attribution ?? ""
+                if name.isEmpty {
+                    name = URL(string: address)?.deletingPathExtension().lastPathComponent ?? "PMTiles"
+                }
+            } catch { self.error = tableErrorMessage(error) }
+        }
+    }
+
+    private func addArchive() {
+        guard let info = pmtilesInfo else { return }
+        loading = true
+        error = nil
+        let engine = document.engine
+        let address = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        let credits = attribution.trimmingCharacters(in: .whitespacesAndNewlines)
+        let spec = PmtilesSpec(name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                              sourceLayer: info.tileType == .mvt && !allLayers ? sourceLayer : nil,
+                              allLayers: info.tileType == .mvt && allLayers,
+                              minZoom: nil, maxZoom: nil, attribution: credits.isEmpty ? nil : credits)
+        Task {
+            defer { loading = false }
+            do {
+                let layer = try await Task.detached(priority: .userInitiated) {
+                    try engine.addPmtiles(pathOrUrl: address, spec: spec)
+                }.value
+                document.registerEngineUndo(actionName: "Add “\(layer.name)”")
+                document.state.selectedLayerIDs = [layer.id]
+                document.changed()
+                close()
+            } catch { self.error = tableErrorMessage(error) }
+        }
+    }
+
     private func add() {
+        if kind == .pmtiles { addArchive(); return }
         let credits = attribution.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -108,6 +198,7 @@ struct TileLayerSheet: View {
 private enum TileKind: String, CaseIterable, Identifiable {
     case raster = "Raster tiles (XYZ/TMS)"
     case vector = "Vector tiles (MVT)"
+    case pmtiles = "PMTiles archive"
     var id: String { rawValue }
 }
 

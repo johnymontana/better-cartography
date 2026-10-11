@@ -465,11 +465,24 @@ pub use crate::raster_source::RasterSource;
 #[serde(tag = "kind", content = "url", rename_all = "snake_case")]
 pub enum TileUrl {
     Xyz(String),
+    /// A local PMTiles archive or an HTTP(S) archive read by byte ranges.
+    Pmtiles(String),
 }
 
 impl TileUrl {
     pub fn validate(&self) -> Result<(), String> {
         match self {
+            Self::Pmtiles(path) => {
+                if path.trim().is_empty() || path.chars().any(char::is_control) {
+                    return Err("PMTiles needs a local path or HTTP(S) URL".into());
+                }
+                if path.contains("://")
+                    && !(path.starts_with("https://") || path.starts_with("http://"))
+                {
+                    return Err("PMTiles URLs must use http:// or https://".into());
+                }
+                Ok(())
+            }
             Self::Xyz(url) => {
                 if !(url.starts_with("https://") || url.starts_with("http://")) {
                     return Err("vector tile URL must use http:// or https://".into());
@@ -499,7 +512,7 @@ impl TileUrl {
     /// FNV-1a, deliberately fixed across processes and Rust versions. The
     /// reserved prefix prevents imported user tables from replacing caches.
     pub fn table_name(&self) -> String {
-        let Self::Xyz(url) = self;
+        let (Self::Xyz(url) | Self::Pmtiles(url)) = self;
         let hash = url.as_bytes().iter().fold(0x811c9dc5u32, |hash, byte| {
             (hash ^ u32::from(*byte)).wrapping_mul(0x01000193)
         });
@@ -566,6 +579,24 @@ mod tests {
         TileUrl::Xyz("https://{s}.tiles.example/{z}/{x}/{-y}.pbf".into())
             .validate()
             .unwrap();
+    }
+
+    #[test]
+    fn pmtiles_vector_sources_keep_local_paths_and_remote_urls() {
+        for path in [
+            "/tmp/My Map.pmtiles",
+            "https://tiles.example/map.pmtiles?version=1",
+        ] {
+            let url = TileUrl::Pmtiles(path.into());
+            url.validate().unwrap();
+            let json = serde_json::to_string(&url).unwrap();
+            assert!(json.contains("pmtiles"));
+            assert_eq!(serde_json::from_str::<TileUrl>(&json).unwrap(), url);
+            assert!(url.table_name().starts_with("__tiles_"));
+        }
+        for path in ["", " ", "ftp://example/map.pmtiles", "/tmp/map\n.pmtiles"] {
+            assert!(TileUrl::Pmtiles(path.into()).validate().is_err());
+        }
     }
 
     #[test]
