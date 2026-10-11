@@ -1,0 +1,81 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import Foundation
+import SwiftUI
+
+/// Inspector drafts are not Cocoa Bindings editors. Explicit Save must first
+/// hand text drafts to their controls, then hand complete styles to the engine.
+@MainActor
+final class PendingDocumentEdits {
+    enum Phase { case text, style }
+
+    private struct Entry {
+        weak var edit: PendingDocumentEdit?
+    }
+    private var entries: [UUID: Entry] = [:]
+    private var flushing = false
+
+    fileprivate func add(_ edit: PendingDocumentEdit) { entries[edit.id] = Entry(edit: edit) }
+    fileprivate func remove(_ id: UUID) { entries.removeValue(forKey: id) }
+
+    func flush() {
+        guard !flushing else { return }
+        flushing = true
+        defer { flushing = false }
+        for phase in [Phase.text, .style] {
+            // Text callbacks can schedule a style or remove another field.
+            // Snapshot each phase separately, and take callbacks before calling
+            // them so nested flushing and view disappearance are harmless.
+            let edits = entries.values.compactMap(\.edit).filter { $0.phase == phase }
+            for edit in edits { edit.take()?() }
+        }
+        entries = entries.filter { $0.value.edit != nil }
+    }
+}
+
+/// A view owns its pending edit; the document only weakly references it.
+@MainActor
+final class PendingDocumentEdit {
+    fileprivate let id = UUID()
+    fileprivate var phase = PendingDocumentEdits.Phase.text
+    private weak var owner: PendingDocumentEdits?
+    private var action: (@MainActor () -> Void)?
+    private var delayedCommit: Task<Void, Never>?
+
+    func set(in owner: PendingDocumentEdits?, phase: PendingDocumentEdits.Phase,
+             action: @escaping @MainActor () -> Void) {
+        cancel()
+        guard let owner else { return }
+        self.owner = owner
+        self.phase = phase
+        self.action = action
+        owner.add(self)
+    }
+
+    func schedule(in owner: PendingDocumentEdits, after delay: Duration,
+                  action: @escaping @MainActor () -> Void) {
+        set(in: owner, phase: .style, action: action)
+        delayedCommit = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.take()?()
+        }
+    }
+
+    func cancel() {
+        delayedCommit?.cancel()
+        delayedCommit = nil
+        owner?.remove(id)
+        owner = nil
+        action = nil
+    }
+
+    fileprivate func take() -> (@MainActor () -> Void)? {
+        let action = action
+        cancel()
+        return action
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var pendingDocumentEdits: PendingDocumentEdits?
+}

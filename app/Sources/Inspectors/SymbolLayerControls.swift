@@ -651,7 +651,9 @@ struct StyleSQLField: View {
     let commit: (String) -> Void
 
     @Environment(\.styleSQLContext) private var context
+    @Environment(\.pendingDocumentEdits) private var pendingEdits
     @State private var draft: String
+    @State private var pendingSave = PendingDocumentEdit()
 
     init(title: String, kind: StyleSqlKind, sql: String, prompt: String, commit: @escaping (String) -> Void) {
         self.title = title
@@ -664,14 +666,24 @@ struct StyleSQLField: View {
 
     var body: some View {
         ExpressionField(
-            layerID: context?.layerID ?? "", kind: kind, text: $draft, prompt: prompt,
+            layerID: context?.layerID ?? "", kind: kind, text: editedDraft, prompt: prompt,
             accessibilityName: kind == .filter ? title : "\(title) SQL",
-            onCommit: send, onCancel: { draft = sql })
+            onCommit: send, onCancel: { pendingSave.cancel(); draft = sql })
             // An outside change (undo) shows; so does the committed text.
-            .onChange(of: sql) { _, new in draft = new }
+            .onChange(of: sql) { _, new in pendingSave.cancel(); draft = new }
+            .onDisappear { pendingSave.cancel() }
+    }
+
+    private var editedDraft: Binding<String> {
+        Binding(get: { draft }, set: { value in
+            draft = value
+            pendingSave.cancel()
+            if value != sql { pendingSave.set(in: pendingEdits, phase: .text, action: send) }
+        })
     }
 
     private func send() {
+        pendingSave.cancel()
         guard draft != sql else { return }
         // Only a filter may be empty (every feature); an empty expression is
         // refused by the engine, so the field reverts.
@@ -694,25 +706,37 @@ struct CommitTextField: View {
     let commit: (String) -> Bool
 
     @State private var draft = ""
+    @Environment(\.pendingDocumentEdits) private var pendingEdits
+    @State private var pendingSave = PendingDocumentEdit()
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField(title, text: $draft, prompt: prompt.map { Text($0) })
+        TextField(title, text: editedDraft, prompt: prompt.map { Text($0) })
             .labelsHidden()
             .font(.body)
             .lineLimit(1)
             .focused($focused)
             .onSubmit(send)
-            .onExitCommand { draft = text }
+            .onExitCommand { pendingSave.cancel(); draft = text }
             .onAppear { draft = text }
             // An outside change (undo) shows; so does the committed text.
-            .onChange(of: text) { _, new in draft = new }
+            .onChange(of: text) { _, new in pendingSave.cancel(); draft = new }
+            .onDisappear { pendingSave.cancel() }
             .onChange(of: focused) { _, isFocused in
                 if !isFocused { send() }
             }
     }
 
+    private var editedDraft: Binding<String> {
+        Binding(get: { draft }, set: { value in
+            draft = value
+            pendingSave.cancel()
+            if value != text { pendingSave.set(in: pendingEdits, phase: .text, action: send) }
+        })
+    }
+
     private func send() {
+        pendingSave.cancel()
         guard draft != text else { return }
         if !commit(draft) { draft = text }
     }

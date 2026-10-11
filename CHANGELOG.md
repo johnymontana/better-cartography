@@ -15,10 +15,18 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - Global raster imports fit within the map projection's finite latitude limits,
   and heavily zoomed-out reprojection still selects raster overviews when GDAL's
   automatic sampling misses the visible world (#298).
+- Invalid custom projection errors use a plain accessible text node, avoiding
+  recursive accessibility-label lookup in the selectable preview error (#299).
+- Remote raster and PMTiles metadata sheets remain cancelable while loading and
+  discard results after dismissal, so a canceled request cannot later add a layer
+  or an Undo step. The raster URL sheet closes its native presentation on Add,
+  Cancel, and Escape (#296).
 - SQL completion refreshes newly discovered vector tile properties after a scene loads,
   using the reserved tile-cache namespace (#216, #258).
 - Raster URL and PMTiles imports prepare metadata without changing history, then commit
   and register native Undo together so pending edits cannot reorder the two histories (#288).
+- Save and Save As commit pending inspector text and debounced style edits before
+  writing the package, so an immediate Save includes the visible edit (#293).
 - Joined-table snapshots live in the reserved `__carto_join_` namespace, so later file
   imports cannot overwrite the source values used by Undo and Redo (#280).
 - Table joins reject vector tile caches before reading a source file or changing data;
