@@ -353,3 +353,95 @@ fn packed_alpha_validity_does_not_erase_valid_zero_or_negative_height() {
         .unwrap();
     assert!(!missing.valid[0]);
 }
+
+#[test]
+fn published_packed_tiles_restore_offline_with_original_identity_and_missing_members() {
+    use carto_data::terrain::reopen_elevation_sources;
+    let server = TerrainHttpServer::start();
+    server.set(
+        "/12/2133/1454.png",
+        HttpResource::new(
+            rgb_png(16, 16, &[[128, 7, 128]; 256]),
+            "\"west\"",
+            "image/png",
+        ),
+    );
+    let mut missing = HttpResource::new(vec![], "\"missing\"", "image/png");
+    missing.status_override = Some(404);
+    server.set("/12/2134/1454.png", missing);
+    let control = TerrainReadControl::new(32 * 1024 * 1024).unwrap();
+    let prepared = prepare_elevation_sources(
+        &TerrainPrepareRequest {
+            sources: vec![request(TerrainEncoding::Terrarium, 16, true)],
+            grid: grid(16),
+            preprocessing: preprocessing(),
+        },
+        &resolver(&server),
+        &control,
+    )
+    .unwrap();
+    let source = prepared.sources()[0].source.clone();
+    let manifest = prepared.manifests()[0].clone();
+    let package = tempfile::tempdir().unwrap();
+    let mut files = vec![
+        source
+            .preparation
+            .as_ref()
+            .unwrap()
+            .dependency_manifest
+            .clone(),
+    ];
+    files.extend(manifest.members.iter().filter_map(|m| match &m.state {
+        TerrainDependencyState::Present { managed_file, .. } => managed_file.clone(),
+        _ => None,
+    }));
+    for file in files {
+        let target = package.path().join(&file.path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::copy(prepared.managed_file_path(&file).unwrap(), target).unwrap();
+    }
+    drop(prepared);
+    drop(server);
+    let resolver = TerrainResolver {
+        package_dir: Some(package.path().into()),
+        url_resolver: Some(Arc::new(|_| {
+            panic!("an acquired PNG or immutable missing tile must not fetch again")
+        })),
+    };
+    let restored = reopen_elevation_sources(
+        std::slice::from_ref(&source),
+        &grid(16),
+        &preprocessing(),
+        &resolver,
+        &control,
+    )
+    .unwrap();
+    assert_eq!(restored.sources()[0].source, source);
+    assert_eq!(restored.manifests()[0], manifest);
+    let mut provider = NativeElevationProvider::open(&restored, &control).unwrap();
+    let west = provider
+        .read(
+            GridWindow {
+                x: 5,
+                y: 5,
+                width: 1,
+                height: 1,
+            },
+            &control,
+        )
+        .unwrap();
+    assert!(west.valid[0]);
+    assert_eq!(values(&west), [7.5]);
+    let east = provider
+        .read(
+            GridWindow {
+                x: 21,
+                y: 5,
+                width: 1,
+                height: 1,
+            },
+            &control,
+        )
+        .unwrap();
+    assert!(!east.valid[0]);
+}

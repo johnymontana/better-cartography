@@ -6,8 +6,8 @@ use super::{
 };
 use carto_core::terrain::{
     GridWindow, ManagedTerrainFile, PreparedTerrainSource, ProcessingGrid,
-    TerrainDependencyManifest, TerrainLocation, TerrainPreprocessing, TerrainResampling,
-    TerrainSampleType, TerrainTile, TerrainValues, VerticalUnit,
+    TerrainDependencyManifest, TerrainDependencyState, TerrainLocation, TerrainPreprocessing,
+    TerrainResampling, TerrainSampleType, TerrainSource, TerrainTile, TerrainValues, VerticalUnit,
 };
 use carto_terrain::sampling::footprint_cubic_v1;
 use carto_terrain::{BudgetedTerrainTile, ElevationProvider, TerrainReadControl, TerrainReadError};
@@ -22,6 +22,9 @@ pub struct PreparedElevationSources {
     staging: Arc<tempfile::TempDir>,
     grid: ProcessingGrid,
     preprocessing: TerrainPreprocessing,
+    // Restored manifest/source metadata has a lifetime independent of its
+    // bounded read buffer. Keep that accounting while any snapshot retains it.
+    _restored_metadata: Arc<Vec<carto_terrain::TerrainMemoryReservation>>,
 }
 impl std::fmt::Debug for PreparedElevationSources {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -40,6 +43,19 @@ impl PreparedElevationSources {
     }
     pub fn staging_root(&self) -> &Path {
         self.staging.path()
+    }
+    /// A verified acquired file retained by this preparation, without copying
+    /// raster bytes into the document's in-memory marker assets.
+    pub fn managed_file_path(&self, file: &ManagedTerrainFile) -> Option<std::path::PathBuf> {
+        file.validate().ok()?;
+        std::iter::once(self.staging.path().join(&file.path))
+            .chain((0..self.sources.len()).map(|i| {
+                self.staging
+                    .path()
+                    .join(format!("source-{i}"))
+                    .join(&file.path)
+            }))
+            .find(|p| p.is_file())
     }
     pub fn grid(&self) -> &ProcessingGrid {
         &self.grid
@@ -79,6 +95,7 @@ pub fn prepare_elevation_sources(
         staging,
         grid: request.grid.clone(),
         preprocessing: request.preprocessing.clone(),
+        _restored_metadata: Arc::new(Vec::new()),
     };
     for (index, specification) in request.sources.iter().enumerate() {
         control.check_cancelled()?;
@@ -211,6 +228,226 @@ pub fn prepare_elevation_sources(
     }
     control.check_cancelled()?;
     Ok(result)
+}
+/// Restore a previously prepared document without choosing a new operation or
+/// source revision. Stored dependency order/identities must match exactly.
+pub fn reopen_elevation_sources(
+    sources: &[TerrainSource],
+    grid: &ProcessingGrid,
+    preprocessing: &TerrainPreprocessing,
+    resolver: &TerrainResolver,
+    control: &TerrainReadControl,
+) -> Result<PreparedElevationSources> {
+    projection::validate_grid(grid)?;
+    preprocessing
+        .validate()
+        .map_err(|e| invalid(e.to_string()))?;
+    if sources.is_empty() || sources.len() > 256 {
+        return Err(invalid("restore between 1 and 256 terrain sources"));
+    }
+    let staging = Arc::new(
+        tempfile::Builder::new()
+            .prefix("carto-terrain-restored-")
+            .tempdir()
+            .map_err(|_| invalid("cannot create terrain staging"))?,
+    );
+    let mut infos = Vec::new();
+    let mut manifests = Vec::new();
+    let mut acquired_sources = Vec::new();
+    let mut restored_metadata = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        control.check_cancelled()?;
+        let preparation = source
+            .preparation
+            .as_ref()
+            .ok_or_else(|| invalid("terrain source has no prepared operation"))?;
+        let path = acquire::local_path(
+            &TerrainLocation::Managed {
+                file: preparation.dependency_manifest.clone(),
+            },
+            resolver,
+        )?;
+        if preparation.dependency_manifest.bytes > 16 * 1024 * 1024 {
+            return Err(invalid("terrain manifest exceeds 16 MiB"));
+        }
+        let source_bytes = acquire::encoded_size(source, 1024 * 1024)?;
+        restored_metadata.push(control.reserve_bytes(
+            preparation.dependency_manifest.bytes.saturating_mul(8) + source_bytes * 4,
+        )?);
+        let bytes = acquire::read_pinned_file(&path, &preparation.dependency_manifest, control)?;
+        let manifest: TerrainDependencyManifest = serde_json::from_slice(&bytes)
+            .map_err(|_| invalid("invalid terrain dependency manifest"))?;
+        manifest.validate().map_err(|e| invalid(e.to_string()))?;
+        if manifest.source_id != source.id
+            || Some(&manifest.root_revision) != source.revision.as_ref()
+        {
+            return Err(invalid(
+                "terrain manifest belongs to another source revision",
+            ));
+        }
+        let mut inventory = vec![preparation.dependency_manifest.clone()];
+        if let TerrainLocation::Managed { file } = &source.location {
+            inventory.push(file.clone());
+        }
+        for member in &manifest.members {
+            if let TerrainDependencyState::Present {
+                managed_file: Some(file),
+                ..
+            } = &member.state
+            {
+                inventory.push(file.clone());
+            }
+            if let TerrainLocation::Managed { file } = &member.location {
+                inventory.push(file.clone());
+            }
+        }
+        inventory.extend(
+            preparation
+                .horizontal_operation
+                .grids
+                .iter()
+                .filter_map(|r| r.managed_file.clone()),
+        );
+        inventory.sort_by(|a, b| a.path.cmp(&b.path));
+        inventory.dedup();
+        source
+            .validate_prepared(grid, &inventory)
+            .map_err(|errors| {
+                invalid(
+                    errors
+                        .into_iter()
+                        .map(|e| e.to_string())
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                )
+            })?;
+        let tile_selection = if matches!(source.location, TerrainLocation::TerrainTiles { .. }) {
+            let mut tiles = manifest.members.iter().filter_map(|m| m.tile);
+            let first = tiles
+                .next()
+                .ok_or_else(|| invalid("terrain tile manifest has no coverage"))?;
+            let mut bounds = super::TerrainTileSelection {
+                zoom: first.zoom,
+                min_x: first.x,
+                max_x: first.x,
+                min_y: first.y,
+                max_y: first.y,
+            };
+            for tile in tiles {
+                if tile.zoom != bounds.zoom {
+                    return Err(invalid("terrain tile manifest has mixed zooms"));
+                }
+                bounds.min_x = bounds.min_x.min(tile.x);
+                bounds.max_x = bounds.max_x.max(tile.x);
+                bounds.min_y = bounds.min_y.min(tile.y);
+                bounds.max_y = bounds.max_y.max(tile.y);
+            }
+            Some(bounds)
+        } else {
+            None
+        };
+        let request = super::TerrainSourceRequest {
+            location: source.location.clone(),
+            band: source.band.band,
+            horizontal_crs: source.horizontal_crs.clone(),
+            vertical_unit: Some(source.band.vertical_unit),
+            provenance: source.provenance.clone(),
+            expected_revision: source.revision.clone(),
+            tile_selection,
+        };
+        let source_stage = staging.path().join(format!("source-{index}"));
+        fs::create_dir(&source_stage).map_err(|_| invalid("cannot create source staging"))?;
+        let acquired = if tile_selection.is_some() {
+            super::terrain_png::acquire_tiles_pinned(
+                &request,
+                resolver,
+                &source_stage,
+                control,
+                Some(&manifest),
+            )?
+        } else {
+            acquire::acquire(&request, resolver, &source_stage, true, control)?
+        };
+        let same = acquired.members.len() == manifest.members.len()
+            && acquired
+                .members
+                .iter()
+                .zip(&manifest.members)
+                .all(|(a, b)| {
+                    let state = match (&a.state, &b.state) {
+                        (
+                            TerrainDependencyState::Present { revision: a, .. },
+                            TerrainDependencyState::Present { revision: b, .. },
+                        ) => a == b,
+                        (a, b) => a == b,
+                    };
+                    a.key == b.key
+                        && a.parent == b.parent
+                        && a.location == b.location
+                        && a.tile == b.tile
+                        && state
+                });
+        if !same {
+            return Err(TerrainReadError::SourceChanged("terrain dependencies changed; restore the recorded files or explicitly replace the source".into()));
+        }
+        let transform = Projection::open(
+            &preparation.horizontal_operation,
+            source
+                .geo_transform
+                .ok_or_else(|| invalid("source affine missing"))?,
+            control,
+        )?;
+        drop(transform);
+        let mut effective = request.clone();
+        if tile_selection.is_some() {
+            effective.band = 1;
+        }
+        let native = NativeRaster::open(
+            &acquired.path,
+            acquired.root_remote(),
+            &effective,
+            acquired.native_scratch_bytes,
+            control,
+        )?;
+        let mut info = native.info.clone();
+        drop(native);
+        let native_band = &info.source.band;
+        let band_matches = if tile_selection.is_some() {
+            source.band.sample_type == Some(TerrainSampleType::PackedRgb)
+                && source.band.nodata == carto_core::terrain::TerrainNodata::None
+                && source.band.scale == native_band.scale
+                && source.band.offset == native_band.offset
+                && source.band.vertical_unit == native_band.vertical_unit
+        } else {
+            source.band.band == native_band.band
+                && source.band.sample_type == native_band.sample_type
+                && source.band.scale == native_band.scale
+                && source.band.offset == native_band.offset
+                && source.band.nodata == native_band.nodata
+                && source.band.vertical_unit == native_band.vertical_unit
+        };
+        if !band_matches
+            || info.source.size != source.size
+            || info.source.geo_transform != source.geo_transform
+        {
+            return Err(invalid(
+                "restored terrain metadata differs from its prepared identity",
+            ));
+        }
+        info.source = source.clone();
+        infos.push(info);
+        manifests.push(manifest);
+        acquired_sources.push(acquired);
+    }
+    Ok(PreparedElevationSources {
+        infos: Arc::new(infos),
+        manifests: Arc::new(manifests),
+        sources: Arc::new(acquired_sources),
+        staging,
+        grid: grid.clone(),
+        preprocessing: preprocessing.clone(),
+        _restored_metadata: Arc::new(restored_metadata),
+    })
 }
 struct WorkerSource {
     acquired: AcquiredSource,

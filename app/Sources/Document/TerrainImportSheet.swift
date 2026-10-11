@@ -1,0 +1,201 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import SwiftUI
+
+struct TerrainImportSheet: View {
+    let document: MapDocument
+    let close: () -> Void
+    @State private var source = ""
+    @State private var remote = false
+    @State private var name = "Terrain"
+    @State private var band = "1"
+    @State private var sourceCRS = ""
+    @State private var unit = "detected"
+    @State private var processingCRS = ""
+    @State private var resolution = "30"
+    @State private var mapScale = "25000"
+    @State private var managed = true
+    @State private var request = MetadataRequest()
+    @State private var control: TerrainOperationControl?
+    @State private var info: TerrainSourceInfoSpec?
+    @State private var prepared: PreparedTerrainImport?
+    @State private var preparedConfiguration: [String]?
+    @State private var error: String?
+    @State private var operationName = ""
+
+    private var address: String { source.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var sourceSpec: TerrainSourceSpec? {
+        guard !address.isEmpty, let band = UInt32(band), band > 0 else { return nil }
+        let assumedUnit: TerrainUnitSpec?
+        switch unit {
+        case "metres": assumedUnit = .metres
+        case "feet": assumedUnit = .internationalFeet
+        case "surveyFeet": assumedUnit = .usSurveyFeet
+        default: assumedUnit = nil
+        }
+        let crs = sourceCRS.trimmingCharacters(in: .whitespacesAndNewlines)
+        return TerrainSourceSpec(location: remote ? .https(url: address) : .linkedFile(path: address),
+                                 band: band, assumeHorizontalCrs: crs.isEmpty ? nil : crs,
+                                 assumeVerticalUnit: assumedUnit, attribution: "")
+    }
+    private var canPrepare: Bool {
+        sourceSpec != nil && !processingCRS.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (Double(resolution) ?? 0) > 0 && (Double(mapScale) ?? 0) > 0
+    }
+    private var configuration: [String] {
+        [source, String(remote), band, sourceCRS, unit, processingCRS, resolution, mapScale, String(managed)]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Import Terrain").font(.headline)
+            Form {
+                Picker("Source", selection: configured($remote)) {
+                    Text("Local file").tag(false)
+                    Text("HTTPS COG").tag(true)
+                }.pickerStyle(.segmented)
+                HStack {
+                    TextField(remote ? "https://example.com/elevation.tif" : "Elevation file", text: configured($source))
+                    if !remote { Button("Choose…", action: chooseFile) }
+                }
+                TextField("Layer name", text: $name)
+                TextField("Band", text: configured($band))
+                TextField("Source CRS override", text: configured($sourceCRS), prompt: Text("Use detected CRS"))
+                Picker("Height units", selection: configured($unit)) {
+                    Text("Use detected units").tag("detected")
+                    Text("Metres").tag("metres")
+                    Text("International feet").tag("feet")
+                    Text("US survey feet").tag("surveyFeet")
+                }
+                if !remote { Toggle("Copy elevation into map", isOn: configured($managed)) }
+                Divider()
+                TextField("Processing CRS", text: configured($processingCRS), prompt: Text("Projected metric CRS, e.g. EPSG:2056"))
+                TextField("Cell size (metres)", text: configured($resolution))
+                TextField("Map scale 1 :", text: configured($mapScale))
+            }.disabled(request.isLoading)
+            Text("The processing grid covers the source extent. Choose a projected CRS appropriate to this area. Unknown height units need an explicit choice.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let info {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(info.driver) · \(info.width ?? 0) × \(info.height ?? 0) · band \(info.band)")
+                    Text("Height units: \(unitName(info.verticalUnit)); scale \(info.scale.formatted()), offset \(info.offset.formatted())")
+                    Text(info.horizontalCrs ?? "Source CRS is unknown").lineLimit(2).textSelection(.enabled)
+                    ForEach(info.warnings, id: \.self) { Text($0).foregroundStyle(.secondary) }
+                }.font(.caption)
+            }
+            if let prepared {
+                let summary = prepared.summary()
+                Text("Ready: \(summary.width ?? 0) × \(summary.height ?? 0) cells at \((summary.resolutionM ?? 0).formatted()) m")
+                    .font(.callout)
+                ForEach(summary.diagnostics, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+            }
+            if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+            HStack {
+                if request.isLoading { ProgressView().controlSize(.small); Text(operationName) }
+                Spacer()
+                Button("Cancel") { invalidate(); close() }.keyboardShortcut(.cancelAction)
+                Button("Inspect", action: inspect).disabled(sourceSpec == nil || request.isLoading)
+                Button("Prepare", action: prepare).disabled(!canPrepare || request.isLoading)
+                Button("Add", action: add).keyboardShortcut(.defaultAction)
+                    .disabled(prepared == nil || request.isLoading || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(24).frame(width: 590)
+        .onDisappear { invalidate() }
+    }
+
+    private func configured<T: Equatable>(_ binding: Binding<T>) -> Binding<T> {
+        Binding(get: { binding.wrappedValue }, set: { value in
+            guard value != binding.wrappedValue else { return }
+            invalidate()
+            binding.wrappedValue = value
+        })
+    }
+    private func chooseFile() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Elevation Data"
+        panel.message = "Choose a numeric GeoTIFF or VRT elevation source."
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        invalidate()
+        source = url.path
+        name = url.deletingPathExtension().lastPathComponent
+    }
+    private func invalidate() {
+        control?.cancel(); control = nil
+        request.cancel(); prepared = nil; preparedConfiguration = nil; info = nil; error = nil
+    }
+    private func inspect() {
+        guard let sourceSpec else { return }
+        invalidate()
+        do {
+            let control = try TerrainOperationControl()
+            self.control = control
+            guard document.terrainRequests.register(request) else { return }
+            let engine = document.engine
+            operationName = "Inspecting elevation…"
+            request.start(cancelPreparation: { control.cancel() }, prepare: {
+                try engine.inspectTerrainSource(source: sourceSpec, control: control)
+            }, apply: { info = $0 }, failure: { error = $0.localizedDescription })
+        } catch { self.error = error.localizedDescription }
+    }
+    private func prepare() {
+        guard let sourceSpec, let resolution = Double(resolution), let scale = Double(mapScale) else { return }
+        invalidate()
+        do {
+            let control = try TerrainOperationControl()
+            self.control = control
+            guard document.terrainRequests.register(request) else { return }
+            try document.engine.setTerrainWritable(writable: !document.isLocked)
+            let operation = try document.engine.beginTerrainImport(options: TerrainImportOptions(
+                sources: [sourceSpec], copyIntoMap: !remote && managed,
+                processingCrs: processingCRS, resolutionM: resolution,
+                mapScaleDenominator: scale, parentId: nil), control: control)
+            let capturedConfiguration = configuration
+            operationName = "Preparing elevation…"
+            request.start(cancelPreparation: { control.cancel() }, prepare: {
+                try operation.prepare()
+            }, apply: { result in
+                guard configuration == capturedConfiguration else { return }
+                prepared = result
+                preparedConfiguration = capturedConfiguration
+            }, failure: { error = $0.localizedDescription })
+        } catch { self.error = error.localizedDescription }
+    }
+    private func add() {
+        guard let prepared, !document.terrainRequests.isClosed else { return }
+        guard preparedConfiguration == configuration else {
+            invalidate()
+            error = "The import settings changed. Prepare the elevation again."
+            return
+        }
+        do {
+            try document.engine.setTerrainWritable(writable: !document.isLocked)
+            let layer = try document.engine.commitPreparedTerrain(prepared: prepared, name: name)
+            document.registerEngineUndo(actionName: "Import “\(layer.name)”")
+            document.changed()
+            document.state.selectedLayerIDs = [layer.id]
+            close()
+        } catch { self.prepared = nil; self.error = error.localizedDescription }
+    }
+    private func unitName(_ unit: TerrainUnitSpec) -> String {
+        switch unit {
+        case .metres: "metres"
+        case .internationalFeet: "international feet"
+        case .usSurveyFeet: "US survey feet"
+        case .unknown: "unknown"
+        }
+    }
+}
+
+extension MapDocument {
+    @IBAction func importTerrain(_ sender: Any?) {
+        guard !isLocked, let presenter = windowForSheet?.contentViewController else { return }
+        weak var controller: NSViewController?
+        let sheet = NSHostingController(rootView: TerrainImportSheet(document: self) { controller?.dismiss(nil) })
+        controller = sheet
+        sheet.sizingOptions = .preferredContentSize
+        presenter.presentAsSheet(sheet)
+    }
+}

@@ -5,8 +5,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use carto_core::terrain::{
-    SourceRevision, TerrainDependency, TerrainDependencyState, TerrainEncoding, TerrainLocation,
-    TerrainTileAddress, VerticalUnit,
+    ManagedTerrainFile, SourceRevision, TerrainDependency, TerrainDependencyManifest,
+    TerrainDependencyState, TerrainEncoding, TerrainLocation, TerrainTileAddress, VerticalUnit,
 };
 use carto_terrain::{TerrainReadControl, TerrainReadError};
 use gdal::raster::{Buffer, RasterCreationOptions};
@@ -44,6 +44,15 @@ pub(crate) fn acquire_tiles(
     resolver: &TerrainResolver,
     staging: &Path,
     control: &TerrainReadControl,
+) -> Result<AcquiredSource> {
+    acquire_tiles_pinned(request, resolver, staging, control, None)
+}
+pub(crate) fn acquire_tiles_pinned(
+    request: &TerrainSourceRequest,
+    resolver: &TerrainResolver,
+    staging: &Path,
+    control: &TerrainReadControl,
+    pinned: Option<&TerrainDependencyManifest>,
 ) -> Result<AcquiredSource> {
     let TerrainLocation::TerrainTiles {
         template,
@@ -115,30 +124,76 @@ pub(crate) fn acquire_tiles(
                 .replace("{z}", &selection.zoom.to_string())
                 .replace("{x}", &x.to_string())
                 .replace("{y}", &y.to_string());
-            let payload = http::fetch(
-                &resolve_url(&url, resolver)?,
-                None,
-                None,
-                http::MAX_PAYLOAD,
-                control,
-            )?;
             let key = format!("{}/{x}/{y}", selection.zoom);
-            let state = if let Some(status) = payload.missing {
+            let member = pinned.and_then(|m| m.members.iter().find(|v| v.key == key));
+            let cached = member.and_then(|m| match &m.state {
+                TerrainDependencyState::Present {
+                    managed_file: Some(file),
+                    ..
+                } => Some(file),
+                _ => None,
+            });
+            let missing = member.and_then(|m| match m.state {
+                TerrainDependencyState::Missing { http_status } => Some(http_status),
+                _ => None,
+            });
+            let mut cached_memory = None;
+            let cached_bytes = if let Some(file) = cached {
+                let path = super::acquire::local_path(
+                    &TerrainLocation::Managed { file: file.clone() },
+                    resolver,
+                )?;
+                if file.bytes > http::MAX_PAYLOAD as u64 {
+                    return Err(invalid("managed terrain PNG exceeds transport bound"));
+                }
+                cached_memory = Some(control.reserve_bytes(file.bytes)?);
+                let bytes = super::acquire::read_pinned_file(&path, file, control)?;
+                Some(bytes)
+            } else {
+                None
+            };
+            let payload = if cached.is_none() && missing.is_none() {
+                Some(http::fetch(
+                    &resolve_url(&url, resolver)?,
+                    None,
+                    None,
+                    http::MAX_PAYLOAD,
+                    control,
+                )?)
+            } else {
+                None
+            };
+            let bytes = cached_bytes
+                .as_deref()
+                .or_else(|| payload.as_ref().map(|p| p.bytes.as_slice()))
+                .unwrap_or_default();
+            let missing = missing.or_else(|| payload.as_ref().and_then(|p| p.missing));
+            let state = if let Some(status) = missing {
                 identity.extend_from_slice(format!("{key}:missing:{status}\n").as_bytes());
                 TerrainDependencyState::Missing {
                     http_status: status,
                 }
             } else {
-                if payload.bytes.is_empty() {
+                if bytes.is_empty() {
                     return Err(invalid(
                         "empty successful terrain PNG response has no verifiable missing status",
                     ));
                 }
-                let hash = sha_bytes(&payload.bytes);
+                let hash = sha_bytes(bytes);
                 identity.extend_from_slice(format!("{key}:{hash}\n").as_bytes());
+                let managed_file = ManagedTerrainFile {
+                    path: format!("assets/terrain/{hash}.png"),
+                    sha256: hash.clone(),
+                    bytes: bytes.len() as u64,
+                };
+                let raw = staging.join(&managed_file.path);
+                fs::create_dir_all(raw.parent().expect("terrain PNG parent"))
+                    .map_err(|_| invalid("could not stage immutable terrain PNG"))?;
+                fs::write(&raw, bytes)
+                    .map_err(|_| invalid("could not stage immutable terrain PNG"))?;
                 let filename = format!("tile-{hash}.tif");
                 let path = staging.join(&filename);
-                decode_to_tiff(&payload.bytes, *encoding, *tile_size, &path, control)?;
+                decode_to_tiff(bytes, *encoding, *tile_size, &path, control)?;
                 native_scratch_bytes += super::native::scratch_bound(&path, control)?;
                 control.check_bytes(native_scratch_bytes)?;
                 let px = u64::from(x - selection.min_x) * u64::from(*tile_size);
@@ -151,9 +206,11 @@ pub(crate) fn acquire_tiles(
                 vrt.push_str(&format!("<ComplexSource><SourceFilename relativeToVRT=\"0\" shared=\"0\">{path}</SourceFilename><SourceBand>1</SourceBand><SrcRect xOff=\"0\" yOff=\"0\" xSize=\"{tile_size}\" ySize=\"{tile_size}\"/><DstRect xOff=\"{px}\" yOff=\"{py}\" xSize=\"{tile_size}\" ySize=\"{tile_size}\"/><NODATA>nan</NODATA></ComplexSource>"));
                 TerrainDependencyState::Present {
                     revision: SourceRevision::Sha256 { value: hash },
-                    managed_file: None,
+                    managed_file: Some(managed_file),
                 }
             };
+            drop(cached_bytes);
+            drop(cached_memory);
             members.push(TerrainDependency {
                 key,
                 parent: None,

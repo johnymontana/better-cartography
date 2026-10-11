@@ -3,7 +3,9 @@
 //! Preparation owns immutable source identities and bounded staging leases;
 //! native datasets and horizontal transforms are opened on their execution worker.
 mod acquire;
+mod grid;
 mod http;
+pub use grid::fit_processing_grid;
 mod inspect;
 mod native;
 mod projection;
@@ -24,7 +26,10 @@ use carto_terrain::{TerrainReadControl, TerrainReadError};
 use serde::{Deserialize, Serialize};
 
 pub use inspect::inspect_elevation_source;
-pub use provider::{NativeElevationProvider, PreparedElevationSources, prepare_elevation_sources};
+pub use provider::{
+    NativeElevationProvider, PreparedElevationSources, prepare_elevation_sources,
+    reopen_elevation_sources,
+};
 
 /// Explicit inclusive XYZ coverage. A global template is never an implicit scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -17,6 +17,14 @@ final class PendingDocumentEdits {
     fileprivate func add(_ edit: PendingDocumentEdit) { entries[edit.id] = Entry(edit: edit) }
     fileprivate func remove(_ id: UUID) { entries.removeValue(forKey: id) }
 
+    /// Revert/close abandons drafts; callbacks must never edit a replacement
+    /// session merely because its saved layer identifiers are the same.
+    func cancelAll() {
+        let edits = entries.values.compactMap(\.edit)
+        entries.removeAll()
+        for edit in edits { edit.cancel() }
+    }
+
     func flush() {
         guard !flushing else { return }
         flushing = true

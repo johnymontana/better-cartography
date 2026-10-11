@@ -1,0 +1,421 @@
+use super::*;
+use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
+use std::path::Path;
+
+fn fixture(path: &Path) {
+    let mut ds = DriverManager::get_driver_by_name("GTiff")
+        .unwrap()
+        .create_with_band_type::<f32, _>(path, 16, 16, 1)
+        .unwrap();
+    ds.set_spatial_ref(&SpatialRef::from_epsg(2056).unwrap())
+        .unwrap();
+    ds.set_geo_transform(&[2_600_000., 10., 0., 1_200_000., 0., -10.])
+        .unwrap();
+    ds.rasterband(1)
+        .unwrap()
+        .write(
+            (0, 0),
+            (16, 16),
+            &mut Buffer::new((16, 16), (0..256).map(|i| i as f32 - 50.).collect()),
+        )
+        .unwrap();
+    ds.close().unwrap();
+}
+fn spec(path: &Path) -> TerrainImportSpec {
+    let mut source = TerrainSourceRequest::linked(path.to_str().unwrap());
+    source.vertical_unit = Some(VerticalUnit::Metres);
+    TerrainImportSpec {
+        sources: vec![source],
+        ownership: TerrainSourceOwnership::ManagedCopy,
+        processing: TerrainGridRequest::SourceExtent {
+            crs: Crs::Epsg { code: 2056 },
+            resolution_m: 10.,
+        },
+        preprocessing: initial_preprocessing(),
+        map_scale_denominator: INITIAL_MAP_SCALE_DENOMINATOR,
+        pipeline: None,
+        parent: None,
+        index: None,
+    }
+}
+fn control() -> TerrainReadControl {
+    TerrainReadControl::new(32 * 1024 * 1024).unwrap()
+}
+fn session() -> (tempfile::TempDir, Session, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dem.tif");
+    fixture(&path);
+    let mut s = Session::new("terrain");
+    let prepared = s
+        .snapshot_terrain_import(spec(&path), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let layer = s.commit_terrain_import(prepared, "Relief").unwrap();
+    (dir, s, layer.id)
+}
+#[test]
+fn prepared_import_keeps_unrelated_edit_and_one_history_step_with_managed_redo() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dem.tif");
+    fixture(&path);
+    let mut s = Session::new("import");
+    let pending = s.snapshot_terrain_import(spec(&path), control()).unwrap();
+    let before = s.project_json().unwrap();
+    let prepared = pending.prepare().unwrap();
+    assert_eq!(before, s.project_json().unwrap());
+    assert!(!s.can_undo());
+    let other = Layer::new("Other", LayerKind::Group { children: vec![] });
+    let other_id = other.id;
+    s.project.layers.push(other);
+    s.rename_layer(&other_id.to_string(), "Renamed").unwrap();
+    let added = s.commit_terrain_import(prepared, "Relief").unwrap();
+    let original = s.terrain_document(&added.id).unwrap();
+    assert_eq!(original.processing.as_ref().unwrap().grid.width, 16);
+    assert!(matches!(
+        original.sources[0].location,
+        TerrainLocation::Managed { .. }
+    ));
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(s.undo().unwrap().as_deref(), Some("Add terrain"));
+    assert_eq!(s.project.layer(other_id).unwrap().name, "Renamed");
+    s.redo().unwrap();
+    assert_eq!(s.terrain_document(&added.id).unwrap(), original);
+    assert_eq!(
+        s.terrain_assets
+            .require(&original.managed_files)
+            .unwrap()
+            .len(),
+        original.managed_files.len()
+    );
+}
+#[test]
+fn cancellation_close_replacement_and_foreign_session_never_publish_prepared_layers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dem.tif");
+    fixture(&path);
+    for mode in 0..4 {
+        let mut s = Session::new("original");
+        let c = control();
+        let prepared = s
+            .snapshot_terrain_import(spec(&path), c.clone())
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let root = prepared._store.root().unwrap().path().to_path_buf();
+        assert!(root.exists());
+        match mode {
+            0 => c.cancel(),
+            1 => s.close_terrain_authoring(),
+            2 => s
+                .load_project_json(&carto_core::Project::new("replacement").to_json().unwrap())
+                .unwrap(),
+            _ => s = Session::new("foreign"),
+        }
+        let state = s.project_json().unwrap();
+        assert!(s.commit_terrain_import(prepared, "No late layer").is_err());
+        assert_eq!(s.project_json().unwrap(), state);
+        assert!(!s.can_undo());
+        assert!(!root.exists(), "abandoned private assets must be removed");
+    }
+    let s = Session::new("cancel before prepare");
+    let c = control();
+    let pending = s.snapshot_terrain_import(spec(&path), c.clone()).unwrap();
+    c.cancel();
+    assert!(pending.prepare().is_err());
+    assert!(!s.can_undo());
+}
+#[test]
+fn stale_and_locked_destinations_reject_without_adopting_assets() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dem.tif");
+    fixture(&path);
+    for removed in [false, true] {
+        let mut s = Session::new("target");
+        let group = Layer::new("target", LayerKind::Group { children: vec![] });
+        let id = group.id;
+        s.project.layers.push(group);
+        let mut request = spec(&path);
+        request.parent = Some(id);
+        let prepared = s
+            .snapshot_terrain_import(request, control())
+            .unwrap()
+            .prepare()
+            .unwrap();
+        if removed {
+            s.remove_layer(&id.to_string()).unwrap();
+        } else {
+            s.set_layer_locked(&id.to_string(), true).unwrap();
+        }
+        let before = s.project_json().unwrap();
+        assert!(s.commit_terrain_import(prepared, "No").is_err());
+        assert_eq!(before, s.project_json().unwrap());
+    }
+}
+#[test]
+fn invalid_edits_locks_and_noop_preserve_complete_state_and_redo() {
+    let (_dir, mut s, id) = session();
+    let original = s.terrain_document(&id).unwrap();
+    s.set_terrain_settings(
+        &id,
+        TerrainSettings {
+            map_scale_denominator: 50_000.,
+        },
+    )
+    .unwrap();
+    s.undo().unwrap();
+    assert!(s.can_redo());
+    assert!(
+        !s.set_terrain_settings(
+            &id,
+            TerrainSettings {
+                map_scale_denominator: 25_000.
+            }
+        )
+        .unwrap()
+    );
+    assert!(s.can_redo());
+    for scale in [f64::NAN, f64::INFINITY, 0., -1.] {
+        assert!(
+            s.set_terrain_settings(
+                &id,
+                TerrainSettings {
+                    map_scale_denominator: scale
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(s.terrain_document(&id).unwrap(), original);
+        assert!(s.can_redo());
+    }
+    let mut cyclic = original.pipeline.clone();
+    cyclic.nodes[0].operation = TerrainOperation::Classic {
+        elevation: cyclic.output,
+        algorithm: ClassicAlgorithm::LegacyHornLambertV0,
+        azimuth_deg: 315.,
+        altitude_deg: 45.,
+        z_factor: 1.,
+    };
+    assert!(s.set_terrain_pipeline(&id, cyclic).is_err());
+    assert_eq!(s.terrain_document(&id).unwrap(), original);
+    s.set_layer_locked(&id, true).unwrap();
+    assert!(
+        s.set_terrain_settings(
+            &id,
+            TerrainSettings {
+                map_scale_denominator: 60_000.
+            }
+        )
+        .is_err()
+    );
+    s.set_layer_locked(&id, false).unwrap();
+    s.set_terrain_edit_permission(false);
+    assert!(
+        s.set_terrain_settings(
+            &id,
+            TerrainSettings {
+                map_scale_denominator: 60_000.
+            }
+        )
+        .is_err()
+    );
+    assert!(s.begin_terrain_edit(&id).is_err());
+    assert_eq!(s.terrain_document(&id).unwrap(), original);
+}
+#[test]
+fn gestures_are_transient_single_step_cancelable_and_invalidated_by_undo() {
+    let (_dir, mut s, id) = session();
+    let before = s.project_json().unwrap();
+    let token = s.begin_terrain_edit(&id).unwrap();
+    let generation = s.terrain_generation();
+    for n in 1..=300 {
+        s.preview_terrain_settings(
+            token,
+            TerrainSettings {
+                map_scale_denominator: 25_000. + f64::from(n),
+            },
+        )
+        .unwrap();
+    }
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(s.undo_label(), Some("Add terrain"));
+    assert!(s.terrain_generation() > generation);
+    assert!(s.commit_terrain_edit(token).unwrap());
+    assert!(s.commit_terrain_edit(token).is_err());
+    assert_eq!(
+        s.terrain_settings(&id).unwrap().map_scale_denominator,
+        25_300.
+    );
+    s.undo().unwrap();
+    assert_eq!(s.project_json().unwrap(), before);
+    s.redo().unwrap();
+    let token = s.begin_terrain_edit(&id).unwrap();
+    s.preview_terrain_settings(
+        token,
+        TerrainSettings {
+            map_scale_denominator: 90_000.,
+        },
+    )
+    .unwrap();
+    s.cancel_terrain_edit(token);
+    assert_eq!(
+        s.terrain_settings(&id).unwrap().map_scale_denominator,
+        25_300.
+    );
+    let token = s.begin_terrain_edit(&id).unwrap();
+    s.undo().unwrap();
+    assert!(
+        s.preview_terrain_settings(
+            token,
+            TerrainSettings {
+                map_scale_denominator: 90_000.
+            }
+        )
+        .is_err()
+    );
+}
+#[test]
+fn node_order_wires_enable_validation_and_preset_application_share_commands() {
+    let (_dir, mut s, id) = session();
+    let original = s.terrain_document(&id).unwrap();
+    let order = original
+        .pipeline
+        .nodes
+        .iter()
+        .rev()
+        .map(|n| n.id)
+        .collect::<Vec<_>>();
+    s.reorder_terrain_nodes(&id, &order).unwrap();
+    let reordered = s.terrain_document(&id).unwrap();
+    assert_eq!(reordered.pipeline.output, original.pipeline.output);
+    assert_eq!(reordered.pipeline.nodes[0], original.pipeline.nodes[1]);
+    assert!(
+        s.set_terrain_node_enabled(&id, order[0], false, None)
+            .is_err()
+    );
+    assert_eq!(s.terrain_document(&id).unwrap(), reordered);
+    s.undo().unwrap();
+    s.save_terrain_preset(&id, "User A").unwrap();
+    let library = s.list_terrain_presets();
+    assert_eq!(library.len(), 1);
+    s.set_terrain_settings(
+        &id,
+        TerrainSettings {
+            map_scale_denominator: 80_000.,
+        },
+    )
+    .unwrap();
+    let changed = s.terrain_document(&id).unwrap();
+    assert!(s.apply_named_terrain_preset(&id, "User A").unwrap());
+    assert_eq!(s.terrain_document(&id).unwrap(), original);
+    assert!(!s.apply_named_terrain_preset(&id, "User A").unwrap());
+    s.undo().unwrap();
+    assert_eq!(s.terrain_document(&id).unwrap(), changed);
+    s.redo().unwrap();
+    assert_eq!(s.terrain_document(&id).unwrap(), original);
+    s.remove_terrain_preset("User A").unwrap();
+    assert!(s.list_terrain_presets().is_empty());
+    s.undo().unwrap();
+    assert_eq!(s.list_terrain_presets(), library);
+    let serialized = s.project_json().unwrap();
+    let reloaded = carto_core::Project::from_json(&serialized).unwrap();
+    assert_eq!(reloaded.terrain_presets, s.project.terrain_presets);
+}
+
+#[test]
+fn stale_edits_ancestor_locks_and_invalid_removal_do_not_change_pending_gesture() {
+    let (_dir, mut s, id) = session();
+    let expected = s.terrain_document(&id).unwrap();
+    let token = s.begin_terrain_edit(&id).unwrap();
+    s.preview_terrain_settings(
+        token,
+        TerrainSettings {
+            map_scale_denominator: 42_000.,
+        },
+    )
+    .unwrap();
+    let generation = s.terrain_generation();
+    let (_other_dir, mut other, other_id) = session();
+    let foreign_token = other.begin_terrain_edit(&other_id).unwrap();
+    assert!(s.commit_terrain_edit(foreign_token).is_err());
+    assert_eq!(s.remove_layers(&[] as &[&str]).unwrap(), 0);
+    assert!(s.remove_layers(&["invalid-layer-id"]).is_err());
+    assert_eq!(s.terrain_generation(), generation);
+    assert_eq!(
+        s.terrain_preview(token).unwrap().map_scale_denominator,
+        Some(42_000.)
+    );
+    s.commit_terrain_edit(token).unwrap();
+    let before = s.project_json().unwrap();
+    let mut stale = expected.clone();
+    stale.map_scale_denominator = Some(50_000.);
+    assert!(
+        s.apply_terrain_edit(TerrainEdit {
+            layer: s.existing_layer(&id).unwrap(),
+            expected,
+            replacement: stale
+        })
+        .is_err()
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+    let terrain = s.project.layers.remove(0);
+    let group = Layer::new(
+        "locked parent",
+        LayerKind::Group {
+            children: vec![terrain],
+        },
+    );
+    let group_id = group.id;
+    s.project.layers.push(group);
+    s.set_layer_locked(&group_id.to_string(), true).unwrap();
+    let before = s.project_json().unwrap();
+    assert!(
+        s.set_terrain_settings(
+            &id,
+            TerrainSettings {
+                map_scale_denominator: 90_000.
+            }
+        )
+        .is_err()
+    );
+    assert!(s.remove_terrain_layer(&id).is_err());
+    assert!(s.begin_terrain_edit(&id).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+}
+
+#[test]
+fn preset_revision_conflict_and_foreign_asset_reject_before_history_changes() {
+    let (_dir, mut s, id) = session();
+    s.save_terrain_preset(&id, "Custom").unwrap();
+    let original = s.list_terrain_presets().remove(0);
+    let before = s.project_json().unwrap();
+    let mut stale = original.clone();
+    stale.map_scale_denominator = 40_000.;
+    assert!(s.put_terrain_preset(stale.clone()).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+    stale.revision += 1;
+    assert!(s.put_terrain_preset(stale).unwrap());
+    s.undo().unwrap();
+    assert_eq!(s.project_json().unwrap(), before);
+    assert!(s.can_redo());
+    let expected = s.terrain_document(&id).unwrap();
+    let mut replacement = expected.clone();
+    // A structurally valid foreign inventory entry is still not admitted into
+    // this session's retained asset pool by a model edit.
+    replacement.managed_files.push(ManagedTerrainFile {
+        path: "assets/terrain/foreign.bin".into(),
+        sha256: "ab".repeat(32),
+        bytes: 1,
+    });
+    replacement.validate_storage().unwrap();
+    assert!(
+        s.apply_terrain_edit(TerrainEdit {
+            layer: s.existing_layer(&id).unwrap(),
+            expected,
+            replacement
+        })
+        .is_err()
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+    assert!(s.can_redo());
+}

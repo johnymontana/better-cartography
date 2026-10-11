@@ -14,6 +14,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+tempfile = { workspace = true }
+sha2 = "0.10"
+libc = "0.2"
 
 [features]
 # `Session::render_png_gpu` (`carto render --gpu`): draw through the Metal
@@ -22,8 +25,6 @@ tracing = { workspace = true }
 offscreen = ["carto-render/offscreen"]
 
 [dev-dependencies]
-# `getrusage` for the peak memory of `huge_export_is_bounded`.
-libc = "0.2"
 carto-testkit = { workspace = true }
 # Reads exported JPEGs and TIFFs back in tests; carto-data's revision.
 gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf" }
@@ -31,4 +32,3 @@ carto-render = { workspace = true, features = ["offscreen"] }
 roxmltree = "0.20"
 png = "0.18"
 skia-safe = "0.153"
-tempfile = { workspace = true }

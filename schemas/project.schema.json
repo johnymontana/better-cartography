@@ -6,8 +6,8 @@
     "schema_version": {
       "type": "integer",
       "format": "uint32",
-      "minimum": 2,
-      "maximum": 2
+      "minimum": 3,
+      "maximum": 3
     },
     "name": {
       "type": "string"
@@ -24,6 +24,13 @@
       "items": {
         "$ref": "#/$defs/Layer"
       }
+    },
+    "terrain_presets": {
+      "description": "Project-owned, undoable user terrain presets.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/TerrainPreset"
+      }
     }
   },
   "required": [
@@ -31,7 +38,8 @@
     "name",
     "crs",
     "view",
-    "layers"
+    "layers",
+    "terrain_presets"
   ],
   "$defs": {
     "Crs": {
@@ -3165,6 +3173,39 @@
       "additionalProperties": false,
       "required": [
         "nodes"
+      ]
+    },
+    "TerrainPreset": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "pipeline": {
+          "$ref": "#/$defs/TerrainPipeline"
+        },
+        "map_scale_denominator": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "revision",
+        "pipeline",
+        "map_scale_denominator"
       ]
     }
   }

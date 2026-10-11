@@ -1,0 +1,1037 @@
+//! Bounded package content I/O. AppKit owns its final replacement; CLI uses the
+//! same immutable content object with an atomic directory exchange on macOS.
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use carto_core::package::{self, Manifest};
+use carto_core::terrain::ManagedTerrainFile;
+use carto_core::{Assets, Layer, LayerKind, Project};
+use carto_data::Database;
+use carto_terrain::TerrainReadControl;
+
+use crate::terrain_assets::{
+    ManagedAssetLease, TerrainAssetStore, check, contained, copy_verified, fail, io,
+};
+use crate::{DataVersion, Session, SessionError};
+
+const MAX_JSON: u64 = 32 * 1024 * 1024;
+const MAX_SMALL_ASSETS: u64 = 64 * 1024 * 1024;
+const MAX_TREE_ENTRIES: usize = 100_000;
+const MAX_TREE_DEPTH: usize = 64;
+
+pub(crate) fn inventory(project: &Project) -> Result<Vec<ManagedTerrainFile>, SessionError> {
+    fn visit(
+        layers: &[Layer],
+        files: &mut BTreeMap<String, ManagedTerrainFile>,
+    ) -> Result<(), SessionError> {
+        for layer in layers {
+            match &layer.kind {
+                LayerKind::Terrain { document } => {
+                    for file in &document.managed_files {
+                        if let Some(old) = files.insert(file.path.clone(), file.clone())
+                            && old != *file
+                        {
+                            return Err(fail(
+                                "terrain layers disagree about a managed file identity",
+                            ));
+                        }
+                    }
+                }
+                LayerKind::Group { children } => visit(children, files)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    let mut files = BTreeMap::new();
+    visit(&project.layers, &mut files)?;
+    Ok(files.into_values().collect())
+}
+fn control() -> TerrainReadControl {
+    TerrainReadControl::new(128 * 1024 * 1024).expect("positive package I/O budget")
+}
+fn read_small(path: &Path, limit: u64) -> Result<Vec<u8>, SessionError> {
+    let metadata = fs::symlink_metadata(path).map_err(|e| io(path, e))?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > limit {
+        return Err(fail(format!(
+            "{} is not a bounded regular metadata file",
+            path.display()
+        )));
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(|e| io(path, e))?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| io(path, e))?;
+    if bytes.len() as u64 > limit {
+        return Err(fail("package metadata exceeded its size limit"));
+    }
+    Ok(bytes)
+}
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), SessionError> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| io(path, e))?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| io(path, e))
+}
+
+/// Captured model, asset leases and independent database connection. No file I/O
+/// is required after capture while holding the engine mutex.
+pub struct PackageWriteSnapshot {
+    project: Project,
+    assets: Assets,
+    managed: Vec<ManagedAssetLease>,
+    database: Option<Database>,
+    version: Option<DataVersion>,
+    instance: u64,
+    original: Option<PathBuf>,
+}
+/// Database export is ready but not publishable until the session verifies the
+/// originating data identity. Fields/private constructor prevent skipping that.
+pub struct PreparedPackageWrite {
+    contents: PackageContents,
+    version: Option<DataVersion>,
+    instance: u64,
+}
+/// Coherent immutable snapshot. Cloning/retaining it keeps its files alive even
+/// after the document is edited, reverted, closed or saved elsewhere.
+#[derive(Clone)]
+pub struct PackageContents {
+    project: Arc<Project>,
+    project_json: Arc<str>,
+    assets: Assets,
+    managed: Vec<ManagedAssetLease>,
+    database: Option<PathBuf>,
+    _working: Arc<tempfile::TempDir>,
+    instance: u64,
+    original: Option<PathBuf>,
+}
+impl PackageWriteSnapshot {
+    pub fn prepare(self) -> Result<PreparedPackageWrite, SessionError> {
+        let json = self.project.to_json()?;
+        if json.len() as u64 > MAX_JSON {
+            return Err(fail("project metadata exceeds 32 MiB"));
+        }
+        let working = Arc::new(
+            tempfile::Builder::new()
+                .prefix("carto-package-write-")
+                .tempdir()
+                .map_err(|e| fail(e.to_string()))?,
+        );
+        let database = if let Some(db) = self.database {
+            let path = working.path().join(package::DATABASE_FILE);
+            db.copy_to_file(&path)?;
+            Some(path)
+        } else {
+            None
+        };
+        Ok(PreparedPackageWrite {
+            version: self.version,
+            instance: self.instance,
+            contents: PackageContents {
+                project: Arc::new(self.project),
+                project_json: Arc::from(json),
+                assets: self.assets,
+                managed: self.managed,
+                database,
+                _working: working,
+                instance: self.instance,
+                original: self.original,
+            },
+        })
+    }
+}
+impl Session {
+    pub fn snapshot_package_write(&self) -> Result<PackageWriteSnapshot, SessionError> {
+        // Validation and lease lookup are model-only. The native writer does
+        // not block its engine for terrain byte copying or database export.
+        if self.db.is_none() && contains_vectors(&self.project.layers) {
+            return Err(fail("Cannot save vector layers without their data.duckdb"));
+        }
+        self.project
+            .validate_terrain_storage()
+            .map_err(|e| fail(e.to_string()))?;
+        let managed = self.terrain_assets.require(&inventory(&self.project)?)?;
+        let database = self.db.as_ref().map(Database::try_clone).transpose()?;
+        let version = database.as_ref().map(|db| DataVersion {
+            database_id: db.id(),
+            revision: self.data_revision,
+        });
+        Ok(PackageWriteSnapshot {
+            project: self.project.clone(),
+            assets: self.assets.clone(),
+            managed,
+            database,
+            version,
+            instance: self.terrain_instance(),
+            original: self.package_dir.clone(),
+        })
+    }
+    pub fn complete_package_write(
+        &self,
+        prepared: PreparedPackageWrite,
+    ) -> Result<PackageContents, SessionError> {
+        let current = self.db.as_ref().map(|db| DataVersion {
+            database_id: db.id(),
+            revision: self.data_revision,
+        });
+        if self.terrain_instance() != prepared.instance || current != prepared.version {
+            return Err(fail("Map data changed while preparing the save; try again"));
+        }
+        Ok(prepared.contents)
+    }
+    /// Record successful publication with a short metadata-only update. A save
+    /// which outlives New/Open must never relabel the replacement document.
+    /// Later edits in the originating session do not invalidate its saved URL.
+    pub fn record_package_write(
+        &mut self,
+        contents: &PackageContents,
+        absolute_directory: PathBuf,
+    ) -> bool {
+        if self.terrain_instance() != contents.instance || !absolute_directory.is_absolute() {
+            return false;
+        }
+        self.package_dir = Some(absolute_directory);
+        true
+    }
+}
+impl PackageContents {
+    pub fn original_package_dir(&self) -> Option<&Path> {
+        self.original.as_deref()
+    }
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+    /// Write to AppKit's supplied candidate URL. This does not rename a final
+    /// package, access the session, or change a document's fileURL/change count.
+    pub fn write_contents(
+        &self,
+        destination: &Path,
+        original: Option<&Path>,
+    ) -> Result<Manifest, SessionError> {
+        self.write_contents_with_control(destination, original, &control())
+    }
+    pub fn write_contents_with_control(
+        &self,
+        destination: &Path,
+        original: Option<&Path>,
+        control: &TerrainReadControl,
+    ) -> Result<Manifest, SessionError> {
+        check(control)?;
+        if destination.exists() {
+            let meta = fs::symlink_metadata(destination).map_err(|e| io(destination, e))?;
+            if !meta.is_dir()
+                || meta.file_type().is_symlink()
+                || fs::read_dir(destination)
+                    .map_err(|e| io(destination, e))?
+                    .next()
+                    .is_some()
+            {
+                return Err(fail(
+                    "package content destination must be a new or empty directory",
+                ));
+            }
+        } else {
+            fs::create_dir(destination).map_err(|e| io(destination, e))?;
+        }
+        for name in [package::ASSETS_DIR, package::CACHE_DIR] {
+            let path = destination.join(name);
+            fs::create_dir(&path).map_err(|e| io(&path, e))?;
+        }
+        if let Some(original) = original.filter(|p| p.exists()) {
+            let root = fs::canonicalize(original).map_err(|e| io(original, e))?;
+            if fs::canonicalize(destination).map_err(|e| io(destination, e))? == root {
+                return Err(fail("package candidate must differ from its original"));
+            }
+            TreeCopy {
+                root: &root,
+                destination,
+                assets: &self.assets,
+                control,
+                visited: 0,
+            }
+            .copy(&root, 0)?;
+        }
+        for (name, asset) in self.assets.iter() {
+            let path = destination.join(package::ASSETS_DIR).join(name);
+            write_new(&path, &asset.bytes)?;
+        }
+        for lease in &self.managed {
+            check(control)?;
+            let path = contained(destination, Path::new(&lease.descriptor().path))?;
+            fs::create_dir_all(path.parent().expect("managed path parent"))
+                .map_err(|e| io(&path, e))?;
+            copy_verified(lease.path(), &path, Some(lease.descriptor()), control)?;
+        }
+        if let Some(db) = &self.database {
+            copy_verified(db, &destination.join(package::DATABASE_FILE), None, control)?;
+        }
+        let mut manifest = original
+            .and_then(|p| read_small(&p.join(package::MANIFEST_FILE), 64 * 1024).ok())
+            .and_then(|b| serde_json::from_slice::<Manifest>(&b).ok())
+            .unwrap_or_default();
+        let current = Manifest::new();
+        manifest.schema_version = current.schema_version;
+        manifest.engine_version = current.engine_version;
+        manifest.modified = current.modified;
+        write_new(
+            &destination.join(package::PROJECT_FILE),
+            self.project_json.as_bytes(),
+        )?;
+        write_new(
+            &destination.join(package::MANIFEST_FILE),
+            manifest.to_json()?.as_bytes(),
+        )?;
+        check(control)?;
+        File::open(destination)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| io(destination, e))?;
+        Ok(manifest)
+    }
+    pub fn write_atomic(
+        &self,
+        destination: &Path,
+        original: Option<&Path>,
+    ) -> Result<Manifest, SessionError> {
+        let absolute = std::path::absolute(destination).map_err(|e| io(destination, e))?;
+        let parent = absolute
+            .parent()
+            .ok_or_else(|| fail("package has no parent directory"))?;
+        fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
+        let staging = tempfile::Builder::new()
+            .prefix(".carto-save-")
+            .tempdir_in(parent)
+            .map_err(|e| io(parent, e))?;
+        let candidate = staging.path().join("candidate.bcarto");
+        let manifest = self.write_contents(&candidate, original)?;
+        if absolute.exists() {
+            if fs::symlink_metadata(&absolute)
+                .map_err(|e| io(&absolute, e))?
+                .file_type()
+                .is_symlink()
+            {
+                return Err(fail("cannot atomically replace a symbolic-link package"));
+            }
+            exchange(&candidate, &absolute)?;
+        } else {
+            fs::rename(&candidate, &absolute).map_err(|e| io(&absolute, e))?;
+        }
+        // Exchange/rename has now published the complete package. An error in
+        // the following durability sync cannot honestly promise rollback.
+        File::open(parent).and_then(|f| f.sync_all()).map_err(|e| {
+            fail(format!(
+                "Package was written, but syncing its parent directory failed: {e}"
+            ))
+        })?;
+        Ok(manifest)
+    }
+}
+fn exchange(candidate: &Path, destination: &Path) -> Result<(), SessionError> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let a = std::ffi::CString::new(candidate.as_os_str().as_bytes())
+            .map_err(|_| fail("invalid candidate path"))?;
+        let b = std::ffi::CString::new(destination.as_os_str().as_bytes())
+            .map_err(|_| fail("invalid destination path"))?;
+        // Atomic exchange keeps the original reachable if the operation fails.
+        if unsafe {
+            libc::renameatx_np(
+                libc::AT_FDCWD,
+                a.as_ptr(),
+                libc::AT_FDCWD,
+                b.as_ptr(),
+                libc::RENAME_SWAP,
+            )
+        } != 0
+        {
+            return Err(io(destination, std::io::Error::last_os_error()));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (candidate, destination);
+        Err(fail(
+            "atomic replacement of an existing package requires the macOS document writer",
+        ))
+    }
+}
+struct TreeCopy<'a> {
+    root: &'a Path,
+    destination: &'a Path,
+    assets: &'a Assets,
+    control: &'a TerrainReadControl,
+    visited: usize,
+}
+impl TreeCopy<'_> {
+    fn copy(&mut self, source: &Path, depth: usize) -> Result<(), SessionError> {
+        if depth > MAX_TREE_DEPTH {
+            return Err(fail("package directory depth exceeds 64"));
+        }
+        for entry in fs::read_dir(source).map_err(|e| io(source, e))? {
+            check(self.control)?;
+            let entry = entry.map_err(|e| io(source, e))?;
+            self.visited += 1;
+            if self.visited > MAX_TREE_ENTRIES {
+                return Err(fail("package directory contains too many entries"));
+            }
+            let path = entry.path();
+            let relative = path
+                .strip_prefix(self.root)
+                .map_err(|_| fail("invalid package entry"))?;
+            if depth == 0
+                && [
+                    package::PROJECT_FILE,
+                    package::MANIFEST_FILE,
+                    package::DATABASE_FILE,
+                ]
+                .iter()
+                .any(|n| relative == Path::new(n))
+            {
+                continue;
+            }
+            if relative == Path::new("assets/terrain") {
+                continue;
+            }
+            if relative.parent() == Some(Path::new(package::ASSETS_DIR))
+                && relative
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|n| self.assets.contains(n))
+            {
+                continue;
+            }
+            let cached = relative.starts_with(package::CACHE_DIR);
+            let result = (|| {
+                let path = contained(self.root, relative)?;
+                let target = contained(self.destination, relative)?;
+                let ty = entry.file_type().map_err(|e| io(&path, e))?;
+                if ty.is_dir() {
+                    fs::create_dir_all(&target).map_err(|e| io(&target, e))?;
+                    self.copy(&path, depth + 1)?;
+                } else if ty.is_file() {
+                    #[cfg(test)]
+                    if cached {
+                        CACHE_COPY_HOOK.with(|hook| {
+                            if let Some(callback) = hook.borrow_mut().take() {
+                                callback(&path);
+                            }
+                        });
+                    }
+                    copy_verified(&path, &target, None, self.control)?;
+                } else {
+                    return Err(fail(
+                        "package contains a symbolic link or unsupported special file",
+                    ));
+                }
+                Ok(())
+            })();
+            if cached && result.is_err() {
+                // Derived caches may be written concurrently; a stable file is
+                // retained, but a missing/raced file must not make Save fail.
+                // copy_verified removes partial targets before returning.
+                check(self.control)?;
+                continue;
+            }
+            result?;
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+type CacheCopyHook = Option<Box<dyn FnOnce(&Path)>>;
+#[cfg(test)]
+thread_local! {static CACHE_COPY_HOOK: std::cell::RefCell<CacheCopyHook> = const {std::cell::RefCell::new(None)};}
+
+/// An independently read package. The live session is untouched until this
+/// finishes; nested terrain files/database stay file-backed in private storage.
+pub struct PreparedPackageRead {
+    project: Project,
+    assets: Assets,
+    store: TerrainAssetStore,
+    database: Option<PathBuf>,
+    working: Arc<tempfile::TempDir>,
+    original: PathBuf,
+    diagnostics: Vec<String>,
+}
+impl PreparedPackageRead {
+    pub fn open(directory: &Path) -> Result<Self, SessionError> {
+        Self::open_with_control(directory, &control())
+    }
+    pub fn open_with_control(
+        directory: &Path,
+        control: &TerrainReadControl,
+    ) -> Result<Self, SessionError> {
+        let original = fs::canonicalize(directory).map_err(|e| io(directory, e))?;
+        let bytes = read_small(
+            &contained(&original, Path::new(package::PROJECT_FILE))?,
+            MAX_JSON,
+        )?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| fail("project.json is not UTF-8"))?;
+        let project = Project::from_json(text)?;
+        let store = TerrainAssetStore::new();
+        let mut diagnostics = Vec::new();
+        for file in inventory(&project)? {
+            check(control)?;
+            let result = contained(&original, Path::new(&file.path))
+                .and_then(|path| store.import_file(&path, Some(&file), control));
+            if let Err(error) = result {
+                check(control)?;
+                diagnostics.push(format!("{}: {error}", file.path));
+            }
+        }
+        let mut assets = Assets::new();
+        let assetdir = contained(&original, Path::new(package::ASSETS_DIR))?;
+        let mut remaining = MAX_SMALL_ASSETS;
+        if assetdir.exists() {
+            for entry in fs::read_dir(&assetdir).map_err(|e| io(&assetdir, e))? {
+                let entry = entry.map_err(|e| io(&assetdir, e))?;
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                if !carto_core::assets::is_plain_name(name)
+                    || !entry
+                        .file_type()
+                        .map_err(|e| io(&entry.path(), e))?
+                        .is_file()
+                {
+                    continue;
+                }
+                let bytes = read_small(&entry.path(), remaining)?;
+                remaining -= bytes.len() as u64;
+                assets
+                    .insert(name, bytes)
+                    .map_err(|e| fail(e.to_string()))?;
+            }
+        }
+        let working = Arc::new(
+            tempfile::Builder::new()
+                .prefix("carto-package-read-")
+                .tempdir()
+                .map_err(|e| fail(e.to_string()))?,
+        );
+        let mut source = contained(&original, Path::new(package::DATABASE_FILE))?;
+        if !source.exists() {
+            let mut legacy = fs::read_dir(&original)
+                .map_err(|e| io(&original, e))?
+                .filter_map(Result::ok)
+                .filter(|e| {
+                    e.file_name()
+                        .to_str()
+                        .is_some_and(|n| n.starts_with("export-") && n.ends_with(".duckdb"))
+                })
+                .map(|e| e.path());
+            if let Some(first) = legacy.next()
+                && legacy.next().is_none()
+            {
+                source = first;
+            }
+        }
+        let database = if source.exists() {
+            let path = working.path().join(package::DATABASE_FILE);
+            copy_verified(&source, &path, None, control)?;
+            Some(path)
+        } else {
+            None
+        };
+        if database.is_none() && contains_vectors(&project.layers) {
+            return Err(fail("The map's data.duckdb is missing from the package"));
+        }
+        Ok(Self {
+            project,
+            assets,
+            store,
+            database,
+            working,
+            original,
+            diagnostics,
+        })
+    }
+    pub fn diagnostics(&self) -> &[String] {
+        &self.diagnostics
+    }
+    pub fn into_session(self) -> Result<Session, SessionError> {
+        let mut session = Session::new(self.project.name.clone());
+        session.project = self.project;
+        session.assets = self.assets;
+        session.terrain_assets = self.store;
+        if let Some(path) = self.database {
+            session.attach_database(&path)?;
+            if let Some(database) = &mut session.db {
+                database.retain_directory(self.working.clone());
+            }
+        }
+        session.package_working = Some(self.working);
+        session.package_dir = Some(self.original);
+        Ok(session)
+    }
+}
+fn contains_vectors(layers: &[Layer]) -> bool {
+    layers.iter().any(|l| match &l.kind {
+        LayerKind::Vector { .. } => true,
+        LayerKind::Group { children } => contains_vectors(children),
+        _ => false,
+    })
+}
+
+pub(crate) fn open_package(directory: &Path) -> Result<Session, SessionError> {
+    PreparedPackageRead::open(directory)?.into_session()
+}
+pub(crate) fn save_package(
+    session: &mut Session,
+    directory: &Path,
+) -> Result<Manifest, SessionError> {
+    let prepared = session.snapshot_package_write()?.prepare()?;
+    let contents = session.complete_package_write(prepared)?;
+    let absolute = std::path::absolute(directory).map_err(|e| io(directory, e))?;
+    let original = contents
+        .original_package_dir()
+        .or_else(|| directory.exists().then_some(directory));
+    let manifest = contents.write_atomic(&absolute, original)?;
+    session.record_package_write(&contents, absolute);
+    Ok(manifest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::*;
+    use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
+    fn terrain(session: &mut Session, path: &Path) -> String {
+        terrain_with_ownership(session, path, TerrainSourceOwnership::ManagedCopy)
+    }
+    fn terrain_with_ownership(
+        session: &mut Session,
+        path: &Path,
+        ownership: TerrainSourceOwnership,
+    ) -> String {
+        let mut dataset = DriverManager::get_driver_by_name("GTiff")
+            .unwrap()
+            .create_with_band_type::<f32, _>(path, 12, 12, 1)
+            .unwrap();
+        dataset
+            .set_geo_transform(&[2_600_000., 10., 0., 1_200_000., 0., -10.])
+            .unwrap();
+        dataset
+            .set_spatial_ref(&SpatialRef::from_epsg(2056).unwrap())
+            .unwrap();
+        dataset
+            .rasterband(1)
+            .unwrap()
+            .write(
+                (0, 0),
+                (12, 12),
+                &mut Buffer::new((12, 12), vec![123.; 144]),
+            )
+            .unwrap();
+        dataset.close().unwrap();
+        let mut source = TerrainSourceRequest::linked(path.to_string_lossy());
+        source.vertical_unit = Some(VerticalUnit::Metres);
+        let specification = TerrainImportSpec {
+            sources: vec![source],
+            ownership,
+            processing: TerrainGridRequest::Explicit {
+                grid: ProcessingGrid {
+                    crs: carto_core::Crs::Epsg { code: 2056 },
+                    origin: [2_600_000., 1_200_000.],
+                    resolution_m: 10.,
+                    width: 12,
+                    height: 12,
+                },
+            },
+            preprocessing: TerrainPreprocessing {
+                resampling: TerrainResampling::FootprintCubicV1(FootprintCubicV1 {
+                    max_axis_samples: 64,
+                    max_contributors: 4096,
+                    max_stencil_residual_px: 0.01,
+                }),
+                void_fill: None,
+            },
+            map_scale_denominator: 25_000.,
+            pipeline: None,
+            parent: None,
+            index: None,
+        };
+        let prepared = session
+            .snapshot_terrain_import(specification, control())
+            .unwrap()
+            .prepare()
+            .unwrap();
+        session
+            .commit_terrain_import(prepared, "Terrain")
+            .unwrap()
+            .id
+    }
+    #[test]
+    fn managed_first_save_save_as_reopen_and_undo_need_no_original_or_cache() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("height.tif");
+        let mut session = Session::new("Managed");
+        let id = terrain(&mut session, &source);
+        let expected = session.terrain_document(&id).unwrap();
+        fs::remove_file(&source).unwrap();
+        session.undo().unwrap();
+        assert!(session.list_layers().is_empty());
+        session.redo().unwrap();
+        let first = temp.path().join("first.bcarto");
+        session.save_package(&first).unwrap();
+        let mut reopened = Session::open_package(&first).unwrap();
+        assert_eq!(reopened.terrain_document(&id).unwrap(), expected);
+        let second = temp.path().join("second.bcarto");
+        reopened.save_package(&second).unwrap();
+        drop(reopened);
+        drop(session);
+        fs::remove_dir_all(first).unwrap();
+        let restored = Session::open_package(&second).unwrap();
+        assert_eq!(restored.terrain_document(&id).unwrap(), expected);
+        let store = restored
+            .terrain_assets
+            .materialize(&expected.managed_files, &control())
+            .unwrap();
+        let root = store.root().unwrap();
+        let resolver = TerrainResolver {
+            package_dir: Some(root.path().into()),
+            ..Default::default()
+        };
+        let mut wrong_grid = expected.processing.as_ref().unwrap().grid.clone();
+        wrong_grid.crs = carto_core::Crs::Epsg { code: 32632 };
+        assert!(
+            carto_data::terrain::reopen_elevation_sources(
+                &expected.sources,
+                &wrong_grid,
+                expected.preprocessing.as_ref().unwrap(),
+                &resolver,
+                &control(),
+            )
+            .is_err(),
+            "restore must not execute the recorded operation against another CRS"
+        );
+        let mut wrong_band = expected.sources.clone();
+        wrong_band[0].band.scale = 2.;
+        assert!(
+            carto_data::terrain::reopen_elevation_sources(
+                &wrong_band,
+                &expected.processing.as_ref().unwrap().grid,
+                expected.preprocessing.as_ref().unwrap(),
+                &resolver,
+                &control(),
+            )
+            .is_err(),
+            "restore must not silently reinterpret immutable raw heights"
+        );
+        let ready = carto_data::terrain::reopen_elevation_sources(
+            &expected.sources,
+            &expected.processing.as_ref().unwrap().grid,
+            expected.preprocessing.as_ref().unwrap(),
+            &resolver,
+            &control(),
+        )
+        .unwrap();
+        let control = control();
+        let mut provider = NativeElevationProvider::open(&ready, &control).unwrap();
+        let tile = provider
+            .read(
+                GridWindow {
+                    x: 4,
+                    y: 4,
+                    width: 1,
+                    height: 1,
+                },
+                &control,
+            )
+            .unwrap();
+        assert!(tile.valid[0]);
+        let TerrainValues::Elevation(values) = &tile.values else {
+            panic!("elevation")
+        };
+        assert_eq!(values.as_slice(), [123.]);
+    }
+    #[test]
+    fn ready_snapshot_survives_session_drop_and_model_edits_but_data_edits_refuse() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("height.tif");
+        let mut session = Session::new("Snapshot");
+        let id = terrain(&mut session, &source);
+        let snapshot = session.snapshot_package_write().unwrap();
+        session
+            .set_terrain_settings(
+                &id,
+                TerrainSettings {
+                    map_scale_denominator: 100_000.,
+                },
+            )
+            .unwrap();
+        let contents = session
+            .complete_package_write(snapshot.prepare().unwrap())
+            .unwrap();
+        let recorded = temp.path().join("recorded.bcarto");
+        assert!(session.record_package_write(&contents, recorded.clone()));
+        assert_eq!(session.package_dir(), Some(recorded.as_path()));
+        assert_eq!(
+            session.terrain_settings(&id).unwrap().map_scale_denominator,
+            100_000.
+        );
+        drop(session);
+        fs::remove_file(source).unwrap();
+        let path = temp.path().join("snapshot.bcarto");
+        contents.write_contents(&path, None).unwrap();
+        let saved = Session::open_package(&path).unwrap();
+        assert_eq!(
+            saved.terrain_settings(&id).unwrap().map_scale_denominator,
+            25_000.
+        );
+        let mut session = Session::new("Data");
+        let geo = temp.path().join("point.geojson");
+        fs::write(&geo,r#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{"v":1}}]}"#).unwrap();
+        session.import_vector(&geo, None).unwrap();
+        let prepared = session.snapshot_package_write().unwrap().prepare().unwrap();
+        session.import_vector(&geo, Some("Other")).unwrap();
+        assert!(session.complete_package_write(prepared).is_err());
+    }
+    #[test]
+    fn immutable_snapshot_failure_keeps_previous_package_and_unknown_subtrees() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("height.tif");
+        let mut session = Session::new("Atomic");
+        let id = terrain(&mut session, &source);
+        let path = temp.path().join("atomic.bcarto");
+        session.save_package(&path).unwrap();
+        fs::create_dir_all(path.join("assets/other/sub")).unwrap();
+        fs::write(path.join("assets/other/sub/custom"), b"retained").unwrap();
+        session.save_package(&path).unwrap();
+        assert_eq!(
+            fs::read(path.join("assets/other/sub/custom")).unwrap(),
+            b"retained"
+        );
+        let old = fs::read(path.join("project.json")).unwrap();
+        let contents = session
+            .complete_package_write(session.snapshot_package_write().unwrap().prepare().unwrap())
+            .unwrap();
+        let file = session.terrain_document(&id).unwrap().managed_files[0].clone();
+        let lease = session.terrain_assets.require(&[file]).unwrap().remove(0);
+        fs::write(lease.path(), b"corrupt").unwrap();
+        assert!(contents.write_atomic(&path, Some(&path)).is_err());
+        assert_eq!(fs::read(path.join("project.json")).unwrap(), old);
+        assert!(Session::open_package(&path).is_ok());
+    }
+    #[test]
+    fn missing_managed_file_preserves_model_with_diagnostic_without_silent_save() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("height.tif");
+        let mut session = Session::new("Missing");
+        let id = terrain(&mut session, &source);
+        let expected = session.terrain_document(&id).unwrap();
+        let path = temp.path().join("missing.bcarto");
+        session.save_package(&path).unwrap();
+        fs::remove_file(path.join(&expected.managed_files[0].path)).unwrap();
+        let read = PreparedPackageRead::open(&path).unwrap();
+        assert_eq!(read.diagnostics().len(), 1);
+        let restored = read.into_session().unwrap();
+        assert_eq!(restored.terrain_document(&id).unwrap(), expected);
+        assert!(restored.snapshot_package_write().is_err());
+    }
+    #[test]
+    fn linked_source_verification_is_explicit_and_never_changes_model_or_history() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("linked.tif");
+        let mut session = Session::new("Linked");
+        let id = terrain_with_ownership(&mut session, &source, TerrainSourceOwnership::Linked);
+        let document = session.terrain_document(&id).unwrap();
+        let generation = session.terrain_generation();
+        let original = fs::read(&source).unwrap();
+        assert!(
+            session
+                .snapshot_terrain_sources(&id)
+                .unwrap()
+                .verify(&control())
+                .unwrap()
+                .ready
+        );
+        // Same length and a still-present file must not silently select a new
+        // source identity/operation. Preparation's recorded hash is authoritative.
+        let mut changed = original.clone();
+        let last = changed.len() - 1;
+        changed[last] ^= 1;
+        fs::write(&source, &changed).unwrap();
+        let check = session
+            .snapshot_terrain_sources(&id)
+            .unwrap()
+            .verify(&control())
+            .unwrap();
+        assert!(!check.ready);
+        assert!(!check.diagnostics.is_empty());
+        fs::remove_file(&source).unwrap();
+        let check = session
+            .snapshot_terrain_sources(&id)
+            .unwrap()
+            .verify(&control())
+            .unwrap();
+        assert!(!check.ready);
+        assert!(!check.diagnostics.is_empty());
+        assert_eq!(session.terrain_document(&id).unwrap(), document);
+        assert_eq!(session.terrain_generation(), generation);
+        session.undo().unwrap();
+        assert!(
+            session.list_layers().is_empty(),
+            "verification added no history entry"
+        );
+        session.redo().unwrap();
+        assert_eq!(session.terrain_document(&id).unwrap(), document);
+        fs::write(&source, original).unwrap();
+        assert!(
+            session
+                .snapshot_terrain_sources(&id)
+                .unwrap()
+                .verify(&control())
+                .unwrap()
+                .ready
+        );
+    }
+    #[test]
+    fn first_terrain_save_then_vector_import_keeps_live_database_private() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = Session::new("First save");
+        terrain(&mut session, &temp.path().join("height.tif"));
+        let package = temp.path().join("first.bcarto");
+        session.save_package(&package).unwrap();
+        assert!(!package.join(package::DATABASE_FILE).exists());
+        let vector = temp.path().join("point.geojson");
+        fs::write(&vector, r#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{"v":1}}]}"#).unwrap();
+        session.import_vector(&vector, None).unwrap();
+        assert!(
+            !package.join(package::DATABASE_FILE).exists(),
+            "import must not mutate the published package"
+        );
+        session.save_package(&package).unwrap();
+        assert_eq!(
+            Session::open_package(&package).unwrap().list_layers().len(),
+            2
+        );
+        session.undo().unwrap();
+        session.save_package(&package).unwrap();
+        assert_eq!(
+            Session::open_package(&package).unwrap().list_layers().len(),
+            1
+        );
+        session.redo().unwrap();
+        session.save_package(&package).unwrap();
+        assert_eq!(
+            Session::open_package(&package).unwrap().list_layers().len(),
+            2
+        );
+    }
+    #[test]
+    fn independent_database_connection_retains_private_files_after_document_close() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = Session::new("Connection lease");
+        let vector = temp.path().join("point.geojson");
+        fs::write(&vector, r#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{}}]}"#).unwrap();
+        session.import_vector(&vector, None).unwrap();
+        let package = temp.path().join("saved.bcarto");
+        session.save_package(&package).unwrap();
+        drop(session);
+        let session = Session::open_package(&package).unwrap();
+        let working = session.package_working.as_ref().unwrap().path().to_owned();
+        let db = session.db.as_ref().unwrap().try_clone().unwrap();
+        drop(session);
+        fs::remove_dir_all(package).unwrap();
+        assert!(working.exists());
+        let table = db.list_tables().unwrap().remove(0).name;
+        assert_eq!(db.row_count(&table).unwrap(), 1);
+        drop(db);
+        assert!(
+            !working.exists(),
+            "last connection owns the private directory lease"
+        );
+    }
+    #[test]
+    fn vector_without_database_refuses_snapshot_and_preserves_existing_package() {
+        use carto_core::{VectorSource, VectorStyle};
+
+        for nested in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let existing = temp.path().join("existing.bcarto");
+            let new = temp.path().join("new.bcarto");
+            let mut session = Session::new("Empty");
+            session.save_package(&existing).unwrap();
+            let saved_project = fs::read(existing.join("project.json")).unwrap();
+            let saved_manifest = fs::read(existing.join("manifest.json")).unwrap();
+            let vector = Layer::vector(
+                "Missing data",
+                VectorSource::Table {
+                    table: "countries".into(),
+                    geometry_column: "geom".into(),
+                    crs: Crs::WGS84,
+                },
+                VectorStyle::default_polygon(),
+            );
+            session.project.layers = vec![if nested {
+                Layer::group("Group", vec![vector])
+            } else {
+                vector
+            }];
+            let before = session.project_json().unwrap();
+            let error = match session.snapshot_package_write() {
+                Err(error) => error,
+                Ok(_) => panic!("vector metadata without a database must not be publishable"),
+            };
+            assert!(error.to_string().contains("data.duckdb"));
+            assert!(session.save_package(&new).is_err());
+            assert!(!new.exists(), "refusal happens before creating a package");
+            assert!(session.save_package(&existing).is_err());
+            assert_eq!(
+                fs::read(existing.join("project.json")).unwrap(),
+                saved_project
+            );
+            assert_eq!(
+                fs::read(existing.join("manifest.json")).unwrap(),
+                saved_manifest
+            );
+            assert!(
+                Session::open_package(&existing)
+                    .unwrap()
+                    .list_layers()
+                    .is_empty()
+            );
+            assert_eq!(session.project_json().unwrap(), before);
+            assert!(!session.can_undo());
+            assert!(!session.can_redo());
+        }
+    }
+    #[test]
+    fn prepared_write_cannot_be_completed_in_another_empty_document() {
+        let old = Session::new("Old");
+        let prepared = old.snapshot_package_write().unwrap().prepare().unwrap();
+        let replacement = Session::new("Replacement");
+        assert!(replacement.complete_package_write(prepared).is_err());
+    }
+    #[test]
+    fn stable_cache_is_copied_but_a_raced_derived_file_is_omitted() {
+        let temp = tempfile::tempdir().unwrap();
+        let original = temp.path().join("old.bcarto");
+        let mut session = Session::new("Cache");
+        session.save_package(&original).unwrap();
+        fs::write(original.join("cache/stable"), b"stable").unwrap();
+        let contents = session
+            .complete_package_write(session.snapshot_package_write().unwrap().prepare().unwrap())
+            .unwrap();
+        let first = temp.path().join("first.bcarto");
+        contents.write_contents(&first, Some(&original)).unwrap();
+        assert_eq!(fs::read(first.join("cache/stable")).unwrap(), b"stable");
+        CACHE_COPY_HOOK.with(|h| *h.borrow_mut() = Some(Box::new(|p| fs::remove_file(p).unwrap())));
+        let second = temp.path().join("second.bcarto");
+        contents.write_contents(&second, Some(&original)).unwrap();
+        assert!(!second.join("cache/stable").exists());
+        assert!(Session::open_package(&second).is_ok());
+    }
+}

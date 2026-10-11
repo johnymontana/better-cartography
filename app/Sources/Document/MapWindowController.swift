@@ -90,6 +90,7 @@ private struct SidebarView: View {
                     // Each shows itself only for its kind of layer.
                     StyleInspectorView(state: document.state, document: document)
                     RasterInspectorView(state: document.state, document: document)
+                    TerrainSummaryView(state: document.state, document: document)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { inspectorHeight = $0 }
             }

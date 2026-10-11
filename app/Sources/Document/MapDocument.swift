@@ -17,53 +17,60 @@ extension UTType {
 /// it into the package on every save (ADR 0003).
 final class MapDocument: NSDocument {
     let engine = Engine()
-    let state = DocumentState()
-    let pendingEdits = PendingDocumentEdits()
+    @MainActor lazy var state = DocumentState()
+    @MainActor lazy var pendingEdits = PendingDocumentEdits()
+    @MainActor lazy var terrainRequests = DocumentRequests()
 
     /// Only one clipboard render at a time; closing the document discards
     /// its result even if the engine is still finishing the render.
     private var copySVGTask: Task<Void, Never>?
-    override var fileURL: URL? {
-        didSet { try? engine.setTileCacheDirectory(path: fileURL?.path) }
+    nonisolated override var fileURL: URL? {
+        get { super.fileURL }
+        set {
+            super.fileURL = newValue
+            try? engine.setDocumentPackageLocation(path: newValue?.path)
+        }
     }
 
-    private nonisolated static let packageDatabase = "data.duckdb"
-    private nonisolated static let packageProject = "project.json"
-    private nonisolated static let packageManifest = "manifest.json"
-    private nonisolated static let packageAssets = "assets"
-    private nonisolated static let carriedOver = ["cache", "preview.png"]
-
-    /// Per-document scratch directory holding the working copy of the database.
-    private let workingDirectory: URL
-
-    private nonisolated var workingDatabase: URL {
-        workingDirectory.appendingPathComponent(Self.packageDatabase)
-    }
-
-    override init() {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("BetterCartography", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        workingDirectory = dir
+    // NSDocument's inherited URL initializer invokes this through Objective-C
+    // on its opening queue. An implicit Swift initializer acquires MainActor
+    // isolation and traps there, even when read(from:) is nonisolated.
+    nonisolated override init() {
+        // macOS 27's SDK annotates NSDocument's class MainActor but documents
+        // this initializer on the concurrent opening queue (NSDocument.h).
+        // Keep this audited boundary nonisolated despite its SDK warning.
         super.init()
-        engine.newProject(name: "Untitled Map")
-        state.refresh(from: engine)
+        // Engine() creates the project; lazy UI helpers remain untouched.
+    }
+
+    nonisolated override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool {
+        typeName == "com.bettercartography.bcarto.project"
     }
 
     override class var autosavesInPlace: Bool { true }
 
     override func makeWindowControllers() {
+        state.refresh(from: engine)
         addWindowController(MapWindowController(document: self))
         #if DEBUG
         AgentSpike.runIfRequested(engine: engine)
         #endif
     }
 
+    override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
+                           contextInfo: UnsafeMutableRawPointer?) {
+        // AppKit checks dirty state before deciding whether to call autosave.
+        // A pending accepted draft must participate in that save decision.
+        pendingEdits.flush()
+        super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
+    }
+
     override func close() {
+        pendingEdits.cancelAll()
+        terrainRequests.close()
+        try? engine.closeTerrainAuthoring()
         copySVGTask?.cancel()
         super.close()
-        try? FileManager.default.removeItem(at: workingDirectory)
     }
 
     // MARK: - Package I/O
@@ -78,88 +85,53 @@ final class MapDocument: NSDocument {
         super.saveAs(sender)
     }
 
-    override func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {
-        do {
-            guard let data = fileWrapper.fileWrappers?[Self.packageProject]?.regularFileContents,
-                  let json = String(data: data, encoding: .utf8)
-            else { throw CocoaError(.fileReadCorruptFile) }
-            try engine.loadProjectJson(json: json)
-            let children = fileWrapper.fileWrappers ?? [:]
-            if let db = (children[Self.packageDatabase] ?? Self.legacyDatabase(in: children))?.regularFileContents {
-                try db.write(to: workingDatabase, options: .atomic)
-                try engine.attachDatabase(path: workingDatabase.path)
-            } else if engine.listLayers().contains(where: { $0.kind == "vector" }) {
-                // Opening the layers over an empty map would let the next
-                // autosave write the package without its data.
-                throw CocoaError(.fileReadCorruptFile, userInfo: [
-                    NSLocalizedFailureReasonErrorKey: "The map’s data (\(Self.packageDatabase)) is missing from the package.",
-                ])
-            }
-            // The engine keeps the assets (SVG markers) in memory and they are
-            // written back on save; hidden files and folders are no assets.
-            let assets = (children[Self.packageAssets]?.fileWrappers ?? [:]).compactMap { name, wrapper in
-                wrapper.isRegularFile && !name.hasPrefix(".")
-                    ? wrapper.regularFileContents.map { AssetFile(name: name, data: $0) } : nil
-            }
-            try engine.setAssets(files: assets)
-            // Reading may happen off the main thread; the UI mirror is main-actor only.
-            let state = self.state
-            let engine = self.engine
-            Task { @MainActor in state.refresh(from: engine) }
-        } catch {
-            throw DocumentReadError.adapt(error)
-        }
+    override func autosave(withImplicitCancellability cancellable: Bool,
+                           completionHandler: @escaping (Error?) -> Void) {
+        // AppKit checks for unsaved changes before reaching save(to:...). A
+        // transient draft has no change count until it becomes one engine edit.
+        pendingEdits.flush()
+        super.autosave(withImplicitCancellability: cancellable, completionHandler: completionHandler)
     }
 
-    override func fileWrapper(ofType typeName: String) throws -> FileWrapper {
-        var children: [String: FileWrapper] = [
-            Self.packageProject: FileWrapper(regularFileWithContents: Data(try engine.projectJson().utf8)),
-            Self.packageManifest: FileWrapper(regularFileWithContents: Data(try engine.manifestJson().utf8)),
-        ]
-
-        let export = workingDirectory.appendingPathComponent("export-\(UUID().uuidString).duckdb")
-        if try engine.exportDatabase(path: export.path) {
-            let database = try FileWrapper(url: export, options: .immediate)
-            // A child wrapper is written under its preferred filename, not its
-            // dictionary key; without this the package holds `export-….duckdb`
-            // and `read(from:)` finds no `data.duckdb`.
-            database.preferredFilename = Self.packageDatabase
-            children[Self.packageDatabase] = database
-            try? FileManager.default.removeItem(at: export)
-        }
-
-        let existing = fileURL.flatMap { try? FileWrapper(url: $0, options: []) }
-        if let existing {
-            // The database too, when the engine had none to export: never
-            // drop data the package already holds.
-            for name in Self.carriedOver + [Self.packageDatabase] where children[name] == nil {
-                if let wrapper = existing.fileWrappers?[name] { children[name] = wrapper }
-            }
-        }
-        children[Self.packageAssets] = try assetsWrapper(keeping: existing?.fileWrappers?[Self.packageAssets])
-        for dir in ["cache"] where children[dir] == nil {
-            children[dir] = FileWrapper(directoryWithFileWrappers: [:])
-        }
-        return FileWrapper(directoryWithFileWrappers: children)
+    override func duplicate() throws -> NSDocument {
+        // AppKit duplicates through writeSafely, bypassing save(to:...).
+        pendingEdits.flush()
+        return try super.duplicate()
     }
 
-    /// The package's `assets/`: the engine's assets, over whatever else the
-    /// package's folder held (nothing is dropped).
-    private nonisolated func assetsWrapper(keeping existing: FileWrapper?) throws -> FileWrapper {
-        var files = existing?.fileWrappers ?? [:]
-        for asset in engine.listAssets() {
-            let file = FileWrapper(regularFileWithContents: try engine.assetData(name: asset.name))
-            file.preferredFilename = asset.name
-            files[asset.name] = file
-        }
-        return FileWrapper(directoryWithFileWrappers: files)
+    // URL callbacks avoid FileWrapper materializing multi-gigabyte terrain data.
+    // The session privately owns its database and managed files after a read.
+    nonisolated override func read(from url: URL, ofType typeName: String) throws {
+        try DocumentPackageIO.read(engine: engine, from: url)
     }
 
-    /// Builds before #142 wrote the database under its export name,
-    /// `export-<UUID>.duckdb`; read such a package's database from there.
-    private nonisolated static func legacyDatabase(in children: [String: FileWrapper]) -> FileWrapper? {
-        let legacy = children.filter { $0.key.hasPrefix("export-") && $0.key.hasSuffix(".duckdb") }
-        return legacy.count == 1 ? legacy.first?.value : nil
+    nonisolated override func write(to url: URL, ofType typeName: String,
+                                    for saveOperation: NSDocument.SaveOperationType,
+                                    originalContentsURL original: URL?) throws {
+        let contents = try engine.preparePackageWrite()
+        // Everything after this point uses only immutable metadata/file leases.
+        // Never dispatch synchronously to MainActor from a document writer.
+        unblockUserInteraction()
+        try DocumentPackageIO.write(contents: contents, to: url, original: original)
+    }
+
+    override func canAsynchronouslyWrite(to url: URL, ofType typeName: String,
+                                         for saveOperation: NSDocument.SaveOperationType) -> Bool { true }
+
+    override func save(to url: URL, ofType typeName: String,
+                       for saveOperation: NSDocument.SaveOperationType,
+                       completionHandler: @escaping (Error?) -> Void) {
+        // Covers autosave as well as explicit Save and Save As. Flushing is
+        // metadata-only and completes before AppKit starts the background writer.
+        pendingEdits.flush()
+        super.save(to: url, ofType: typeName, for: saveOperation, completionHandler: completionHandler)
+    }
+
+    override func revert(toContentsOf url: URL, ofType typeName: String) throws {
+        pendingEdits.cancelAll()
+        terrainRequests.cancelAll()
+        try super.revert(toContentsOf: url, ofType: typeName)
+        state.refresh(from: engine)
     }
 
     // MARK: - Actions
@@ -227,20 +199,26 @@ final class MapDocument: NSDocument {
     /// the dirty dot and autosave all work.
     func registerEngineUndo(actionName: String, changesSchema: Bool = false) {
         undoManager?.registerUndo(withTarget: self) { doc in
-            _ = try? doc.engine.undo()
-            doc.registerEngineRedo(actionName: actionName, changesSchema: changesSchema)
-            if changesSchema { doc.state.schemas.reset() }
-            doc.changed()
+            do {
+                try doc.engine.setTerrainWritable(writable: !doc.isLocked)
+                guard try doc.engine.undo() != nil else { return }
+                doc.registerEngineRedo(actionName: actionName, changesSchema: changesSchema)
+                if changesSchema { doc.state.schemas.reset() }
+                doc.changed()
+            } catch { doc.presentEngineError(error, title: "The edit couldn’t be undone.") }
         }
         undoManager?.setActionName(actionName)
     }
 
     private func registerEngineRedo(actionName: String, changesSchema: Bool) {
         undoManager?.registerUndo(withTarget: self) { doc in
-            _ = try? doc.engine.redo()
-            doc.registerEngineUndo(actionName: actionName, changesSchema: changesSchema)
-            if changesSchema { doc.state.schemas.reset() }
-            doc.changed()
+            do {
+                try doc.engine.setTerrainWritable(writable: !doc.isLocked)
+                guard try doc.engine.redo() != nil else { return }
+                doc.registerEngineUndo(actionName: actionName, changesSchema: changesSchema)
+                if changesSchema { doc.state.schemas.reset() }
+                doc.changed()
+            } catch { doc.presentEngineError(error, title: "The edit couldn’t be redone.") }
         }
         undoManager?.setActionName(actionName)
     }
@@ -261,6 +239,7 @@ final class MapDocument: NSDocument {
     func performEngineEdit(_ actionName: String, changesSchema: Bool = false,
                            onError: ((Error) -> Void)? = nil, _ edit: (Engine) throws -> Bool) -> Bool {
         do {
+            try engine.setTerrainWritable(writable: !isLocked)
             guard try edit(engine) else { return false }
             registerEngineUndo(actionName: actionName, changesSchema: changesSchema)
             if changesSchema { state.schemas.reset() }

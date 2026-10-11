@@ -11,9 +11,11 @@ final class MetadataRequest {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var callbacks: (any MetadataCallbackStorage)?
+    @ObservationIgnored private var cancelPreparation: (@Sendable () -> Void)?
 
     @discardableResult
     func start<Value: Sendable>(
+        cancelPreparation: (@Sendable () -> Void)? = nil,
         prepare: @escaping @Sendable () throws -> Value,
         apply: @escaping @MainActor (Value) throws -> Void,
         failure: @escaping @MainActor (Error) -> Void
@@ -22,6 +24,7 @@ final class MetadataRequest {
         let generation = generation
         let callbacks = MetadataCallbacks(apply: apply, failure: failure)
         self.callbacks = callbacks
+        self.cancelPreparation = cancelPreparation
         isLoading = true
         let task = Task { [weak self] in
             defer { self?.finished(generation) }
@@ -45,6 +48,9 @@ final class MetadataRequest {
 
     func cancel() {
         generation += 1
+        let cancelPreparation = cancelPreparation
+        self.cancelPreparation = nil
+        cancelPreparation?()
         task?.cancel()
         task = nil
         callbacks?.discard()
@@ -54,6 +60,7 @@ final class MetadataRequest {
 
     private func finished(_ generation: Int) {
         guard self.generation == generation else { return }
+        cancelPreparation = nil
         task = nil
         callbacks?.discard()
         callbacks = nil

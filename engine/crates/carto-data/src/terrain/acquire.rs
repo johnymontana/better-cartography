@@ -190,7 +190,10 @@ pub(crate) fn resolve_url(url: &str, resolver: &TerrainResolver) -> Result<Strin
         None => Ok(url.into()),
     }
 }
-fn local_path(location: &TerrainLocation, resolver: &TerrainResolver) -> Result<PathBuf> {
+pub(crate) fn local_path(
+    location: &TerrainLocation,
+    resolver: &TerrainResolver,
+) -> Result<PathBuf> {
     match location {
         TerrainLocation::LinkedFile { path } => {
             fs::canonicalize(path).map_err(|_| invalid("linked elevation file is unavailable"))
@@ -742,4 +745,37 @@ fn record_rect(
         return Err(invalid("duplicate VRT source rectangle"));
     }
     Ok(())
+}
+
+/// Read exactly the declared immutable content length. The caller reserves the
+/// payload first; no growing file can cause an unbounded read or allocation.
+pub(crate) fn read_pinned_file(
+    path: &Path,
+    file: &carto_core::terrain::ManagedTerrainFile,
+    control: &TerrainReadControl,
+) -> Result<Vec<u8>> {
+    control.check_cancelled()?;
+    let length =
+        usize::try_from(file.bytes).map_err(|_| invalid("managed content is not addressable"))?;
+    let mut input = File::open(path).map_err(|_| invalid("managed terrain content is missing"))?;
+    let mut bytes = super::filled_buffer(length, 0u8)?;
+    for chunk in bytes.chunks_mut(64 * 1024) {
+        control.check_cancelled()?;
+        input.read_exact(chunk).map_err(|_| {
+            TerrainReadError::SourceChanged("managed terrain content length changed".into())
+        })?;
+    }
+    let mut extra = [0u8; 1];
+    if input
+        .read(&mut extra)
+        .map_err(|_| invalid("cannot read managed terrain content"))?
+        != 0
+        || sha_bytes(&bytes) != file.sha256
+    {
+        return Err(TerrainReadError::SourceChanged(
+            "managed terrain content hash/length changed".into(),
+        ));
+    }
+    control.check_cancelled()?;
+    Ok(bytes)
 }

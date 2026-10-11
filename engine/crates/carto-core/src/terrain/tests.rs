@@ -204,6 +204,99 @@ fn document() -> TerrainDocument {
 }
 
 #[test]
+fn prepared_terrain_float_bits_survive_json_and_repeated_package_roundtrips() {
+    // Native Save As -> Open -> Duplicate exposed this real Mattertal AOI.
+    // Without serde_json's float_roundtrip, parsing its saved decimal changes
+    // 0x401e91fb9c2aa117 to 0x401e91fb9c2aa118 (one ULP), altering identity.
+    let longitude = f64::from_bits(0x401e_91fb_9c2a_a117);
+    let mut terrain = document();
+    terrain.sources[0]
+        .preparation
+        .as_mut()
+        .unwrap()
+        .horizontal_operation
+        .area_of_interest_wgs84 = Bbox::new(
+        7.499675454381094,
+        46.09380846519061,
+        longitude,
+        46.23646402261351,
+    );
+    terrain.sources[0].band.scale = longitude;
+    terrain.sources[0].band.offset = -longitude;
+    terrain.validate_storage().unwrap();
+    let expected_key = terrain
+        .cache_key_material(
+            GridWindow {
+                x: 0,
+                y: 0,
+                width: 8,
+                height: 8,
+            },
+            TerrainQuality::Final,
+            "float-roundtrip-test",
+        )
+        .unwrap();
+    let assert_metadata = |loaded: &TerrainDocument| {
+        let source = &loaded.sources[0];
+        assert_eq!(
+            source
+                .preparation
+                .as_ref()
+                .unwrap()
+                .horizontal_operation
+                .area_of_interest_wgs84
+                .max_x
+                .to_bits(),
+            longitude.to_bits()
+        );
+        assert_eq!(source.band.scale.to_bits(), longitude.to_bits());
+        assert_eq!(source.band.offset.to_bits(), (-longitude).to_bits());
+        assert_eq!(
+            loaded
+                .cache_key_material(
+                    GridWindow {
+                        x: 0,
+                        y: 0,
+                        width: 8,
+                        height: 8,
+                    },
+                    TerrainQuality::Final,
+                    "float-roundtrip-test",
+                )
+                .unwrap(),
+            expected_key
+        );
+    };
+    let direct: TerrainDocument =
+        serde_json::from_str(&serde_json::to_string(&terrain).unwrap()).unwrap();
+    assert_metadata(&direct);
+
+    let mut project = crate::Project::new("Exact terrain metadata");
+    project.layers.push(crate::Layer::new(
+        "Terrain",
+        crate::LayerKind::Terrain { document: terrain },
+    ));
+    let mut json = project.to_json().unwrap();
+    let package = tempfile::tempdir().unwrap();
+    for _ in 0..3 {
+        // Project's version gate passes through serde_json::Value as well as
+        // typed terrain deserialization; both paths must preserve the bits.
+        let reopened = crate::Project::from_json(&json).unwrap();
+        assert_eq!(reopened, project);
+        crate::package::save(&reopened, package.path()).unwrap();
+        let loaded = crate::package::load(package.path()).unwrap();
+        let crate::LayerKind::Terrain { document } = &loaded.layers[0].kind else {
+            panic!("terrain layer missing after package roundtrip");
+        };
+        assert_metadata(document);
+        assert_eq!(loaded, project);
+        let next = loaded.to_json().unwrap();
+        assert_eq!(next, json);
+        json = next;
+    }
+}
+
+#[test]
 fn integer_nodata_roundtrips_without_a_floating_point_intermediate() {
     for (nodata, expected) in [
         (

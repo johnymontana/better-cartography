@@ -197,6 +197,7 @@ impl Key {
             crs,
             view: _,
             layers,
+            terrain_presets: _,
         } = &self.project;
         self.data_version == other.data_version
             && *schema_version == other.project.schema_version

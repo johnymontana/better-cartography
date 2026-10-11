@@ -78,6 +78,82 @@ cd app && xcodegen generate && open BetterCartography.xcodeproj
 `deps/build-static.sh` builds relocatable static GDAL/PROJ/GEOS with vcpkg for release packaging;
 development builds link the Homebrew libraries.
 
+## Terrain authoring (development builds)
+
+Terrain authoring is available in current source builds, after the downloadable M1 preview.
+Use **File › Import Terrain…** for a numeric GeoTIFF/VRT or HTTPS COG. Select the band,
+inspect its metadata, and supply height units or a source CRS override only when needed.
+Choose a projected metric processing CRS appropriate to the area, a cell size in metres,
+and a map-scale denominator. **Prepare** fits the processing grid to the source extent;
+**Add** commits the prepared terrain as one undoable layer. Relief previews are not yet
+available in this authoring slice.
+
+**Copy elevation into map** preserves an ordinary local TIFF inside the `.bcarto` package.
+Leave VRTs and remote sources linked; materialize a VRT to GeoTIFF first if you need a
+managed copy. Linked files must remain at their recorded locations, and remote sources
+must still match their pinned revisions. Select the terrain layer and open **Terrain
+Settings…** to adjust map scale, save/apply presets, or **Verify Sources**. Verification
+reports missing or changed sources; it does not refresh them or replace recorded data.
+Presets belong to the current project and travel with its package. Map scale is stored
+independently of canvas zoom; a completed slider gesture is one undo step.
+
+The CLI uses the same typed import and edit contracts. For a Swiss DEM whose height values
+are known to be metres, save this as `terrain-import.json`, replacing the absolute source
+path. Choose a suitable processing CRS and units for other datasets; `horizontal_crs: null`
+keeps the detected source CRS. The explicit resampling policy below matches the app default.
+
+```json
+{
+  "sources": [{
+    "location": {"type": "linked_file", "path": "/absolute/path/swiss-dem.tif"},
+    "band": 1,
+    "horizontal_crs": null,
+    "vertical_unit": "metres",
+    "expected_revision": null,
+    "tile_selection": null
+  }],
+  "ownership": "managed_copy",
+  "processing": {
+    "mode": "source_extent",
+    "crs": {"kind": "epsg", "code": 2056},
+    "resolution_m": 10.0
+  },
+  "preprocessing": {
+    "resampling": {
+      "algorithm": "footprint_cubic_v1",
+      "parameters": {
+        "max_axis_samples": 256,
+        "max_contributors": 65536,
+        "max_stencil_residual_px": 0.01
+      }
+    },
+    "void_fill": null
+  },
+  "map_scale_denominator": 25000.0,
+  "pipeline": null,
+  "parent": null,
+  "index": null
+}
+```
+
+```sh
+carto new /tmp/terrain.bcarto --name Terrain
+layer=$(carto terrain project /tmp/terrain.bcarto add --spec terrain-import.json --name Relief)
+carto terrain project /tmp/terrain.bcarto show "$layer"
+carto terrain project /tmp/terrain.bcarto validate "$layer"
+carto terrain project /tmp/terrain.bcarto scale "$layer" 50000
+carto terrain project /tmp/terrain.bcarto preset-save "$layer" "Regional relief"
+carto terrain project /tmp/terrain.bcarto presets
+carto terrain project /tmp/terrain.bcarto preset-apply "$layer" "Regional relief"
+```
+
+For a remote source, use `"location": {"type": "https", "url": "https://…/dem.tif"}` and
+`"ownership": "linked"`; source URLs cannot contain credentials or query strings.
+`pipeline: null` selects the initial Classic hillshade and shade-to-color graph. The CLI's
+`pipeline`, `node`, `reorder` and `enable` commands edit typed graph descriptions;
+`show`, `validate` and `presets` do not save the package. `validate` checks document
+structure, not current source availability. Successful mutations save the package once.
+
 ## Tile layers
 
 File › Add Tile Layer… adds an XYZ or TMS raster basemap below the data, without moving

@@ -7,6 +7,7 @@ use carto_session::terrain::{
     TerrainTileSelection, inspect_elevation_source,
 };
 use clap::{Args, Subcommand, ValueEnum};
+mod authoring;
 
 #[derive(Subcommand)]
 pub enum TerrainAction {
@@ -18,6 +19,8 @@ pub enum TerrainAction {
     Benchmark(BenchmarkArgs),
     /// Verify the compiled kernel embedded in this executable (no GPU required).
     KernelInfo,
+    /// Edit a terrain document through shared commands; successful edits save once.
+    Project(authoring::ProjectArgs),
 }
 
 #[derive(Args)]
@@ -163,6 +166,7 @@ pub fn run(action: TerrainAction) -> Result<()> {
             );
             return Ok(());
         }
+        TerrainAction::Project(args) => return authoring::run(args),
     };
     let (request, stats) = args.request()?;
     // Inspection has a deliberately small job budget, including reserved native

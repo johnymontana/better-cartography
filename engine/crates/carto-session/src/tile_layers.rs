@@ -1,6 +1,6 @@
 //! Tile basemaps: source validation and one undoable layer insertion.
 use crate::{Database, Layer, LayerSummary, RasterSource, RasterStyle, Session, SessionError};
-use carto_core::{command::AddLayer, package};
+use carto_core::command::AddLayer;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TileLayerSpec {
@@ -26,10 +26,7 @@ impl Session {
         };
         source.validate().map_err(SessionError::Other)?;
         if self.db.is_none() {
-            self.db = Some(match &self.package_dir {
-                Some(dir) => Database::open(&package::database_path(dir))?,
-                None => Database::open_in_memory()?,
-            });
+            self.db = Some(Database::open_in_memory()?);
         }
         let name = if spec.name.trim().is_empty() {
             "Tile basemap".into()
