@@ -46,6 +46,67 @@ pub use carto_core::library::{ColorRamp, RampKind, Swatch, SymbolLayerKind};
 /// style records).
 pub use carto_core::style;
 
+/// A raster source copied while the session is locked. Metadata reads and
+/// style preparation may block on HTTP, so run them after releasing the lock.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RasterSourceSnapshot {
+    source: RasterSource,
+    package_dir: Option<PathBuf>,
+    style: RasterStyle,
+}
+
+impl RasterSourceSnapshot {
+    pub fn read_info(&self) -> Result<RasterInfo, SessionError> {
+        Ok(
+            carto_data::RasterReader::open_source(&self.source, self.package_dir.as_deref())?
+                .info()
+                .clone(),
+        )
+    }
+
+    /// Validate outside the session lock. An unavailable source retains the
+    /// existing behavior: validate the style without a known band count.
+    pub fn prepare_style(self, style: RasterStyle) -> Result<PreparedRasterStyle, SessionError> {
+        style.validate(None)?;
+        let bands = self.read_info().ok().map(|info| info.bands);
+        style.validate(bands)?;
+        Ok(PreparedRasterStyle {
+            source: self,
+            style,
+        })
+    }
+}
+
+/// A style validated against one snapshot; application checks that the
+/// source and previous style still match before recording an undo step.
+pub struct PreparedRasterStyle {
+    source: RasterSourceSnapshot,
+    style: RasterStyle,
+}
+
+/// An opened raster ready to add to a session. Opening may fetch remote
+/// metadata; committing it only uses the metadata already held by the reader.
+pub struct PreparedRasterImport {
+    reader: carto_data::RasterReader,
+}
+
+/// Open and validate a raster before taking the engine mutex.
+pub fn prepare_raster_import(path: &Path) -> Result<PreparedRasterImport, SessionError> {
+    let is_url = path
+        .to_str()
+        .is_some_and(|p| p.starts_with("http://") || p.starts_with("https://"));
+    let path = if is_url {
+        path.to_path_buf()
+    } else {
+        // A missing file keeps its path, for GDAL's message below.
+        path.canonicalize()
+            .or_else(|_| std::path::absolute(path))
+            .map_err(|e| SessionError::Other(format!("{}: {e}", path.display())))?
+    };
+    let reader = carto_data::RasterReader::open(&path)?;
+    Ok(PreparedRasterImport { reader })
+}
+
 /// Whether `path` is a raster to add with
 /// [`Session::import_raster`](Session::import_raster) rather than a vector
 /// file to import: GDAL opens it as a raster with bands, and finds no vector
@@ -1736,21 +1797,28 @@ impl Session {
         path: &Path,
         name: Option<&str>,
     ) -> Result<LayerSummary, SessionError> {
-        let is_url = path
-            .to_str()
-            .is_some_and(|p| p.starts_with("http://") || p.starts_with("https://"));
-        let path = if is_url {
-            path.to_path_buf()
-        } else {
-            // A missing file keeps its path, for GDAL's message below.
-            path.canonicalize()
-                .or_else(|_| std::path::absolute(path))
-                .map_err(|e| SessionError::Other(format!("{}: {e}", path.display())))?
-        };
-        let reader = carto_data::RasterReader::open(&path)?;
+        self.import_prepared_raster(prepare_raster_import(path)?, name)
+    }
+
+    /// Add an already opened raster as one undo step. The current map CRS
+    /// is used, even if it changed while remote metadata was being fetched.
+    pub fn import_prepared_raster(
+        &mut self,
+        prepared: PreparedRasterImport,
+        name: Option<&str>,
+    ) -> Result<LayerSummary, SessionError> {
+        let reader = prepared.reader;
+        let path = reader.path().to_path_buf();
         let info = reader.info();
         let display_name = name.map(str::to_string).unwrap_or_else(|| {
-            path.file_stem()
+            let raw = path.to_string_lossy();
+            let display_path = if raw.starts_with("http://") || raw.starts_with("https://") {
+                raw.split(['?', '#']).next().unwrap_or(&raw)
+            } else {
+                &raw
+            };
+            Path::new(display_path)
+                .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| "raster".into())
         });
@@ -2705,17 +2773,21 @@ impl Session {
     /// What GDAL reports about a raster layer's file (its bands, for the
     /// raster inspector's band popups).
     pub fn layer_raster_info(&self, id: &str) -> Result<RasterInfo, SessionError> {
+        self.raster_source_snapshot(id)?.read_info()
+    }
+
+    /// Snapshot only: no file or network reads while the session is locked.
+    pub fn raster_source_snapshot(&self, id: &str) -> Result<RasterSourceSnapshot, SessionError> {
         let layer = self
             .project
             .layer(Self::parse_id(id)?)
             .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
         match &layer.kind {
-            LayerKind::Raster { source, .. } => Ok(carto_data::RasterReader::open_source(
-                source,
-                self.package_dir.as_deref(),
-            )?
-            .info()
-            .clone()),
+            LayerKind::Raster { source, style } => Ok(RasterSourceSnapshot {
+                source: source.clone(),
+                package_dir: self.raster_package_dir().map(Path::to_path_buf),
+                style: style.clone(),
+            }),
             _ => Err(SessionError::NotRasterLayer(id.to_string())),
         }
     }
@@ -2730,24 +2802,31 @@ impl Session {
     /// is validated ([`RasterStyle::validate`]) against the raster's band
     /// count when the raster can be read. Refused when the layer is locked.
     pub fn set_raster_style(&mut self, id: &str, style: RasterStyle) -> Result<bool, SessionError> {
-        let current = self.raster_style_ref(id)?;
+        let prepared = self.raster_source_snapshot(id)?.prepare_style(style)?;
+        self.apply_prepared_raster_style(id, prepared)
+    }
+
+    /// Commit without I/O. Do not overwrite a source change, Undo or an edit
+    /// from another window that happened while metadata was being read.
+    pub fn apply_prepared_raster_style(
+        &mut self,
+        id: &str,
+        prepared: PreparedRasterStyle,
+    ) -> Result<bool, SessionError> {
+        let current = self.raster_source_snapshot(id)?;
+        if current != prepared.source {
+            return Err(SessionError::Other(
+                "The raster source or style changed while metadata was loading; try again".into(),
+            ));
+        }
         let layer_id = Self::parse_id(id)?;
-        let bands = match self.project.layer(layer_id).map(|l| &l.kind) {
-            Some(LayerKind::Raster { source, .. }) => {
-                carto_data::RasterReader::open_source(source, self.raster_package_dir())
-                    .ok()
-                    .map(|r| r.info().bands)
-            }
-            _ => None,
-        };
-        style.validate(bands)?;
         self.check_unlocked(layer_id)?;
-        if *current == style {
+        if current.style == prepared.style {
             return Ok(false);
         }
         self.history.execute(
             &mut self.project,
-            Box::new(SetRasterStyle::new(layer_id, style)),
+            Box::new(SetRasterStyle::new(layer_id, prepared.style)),
         )?;
         Ok(true)
     }
@@ -8317,6 +8396,62 @@ mod tests {
     /// An import adds the layer and frames the view on it as one undo step;
     /// the style defaults by band count; save and reopen keeps both.
     #[test]
+    fn remote_raster_import_reads_extensionless_urls_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rgb.tif");
+        carto_data::raster::test_rasters::write_rgb(&file);
+        let bytes = std::fs::read(&file).unwrap();
+        let server = carto_testkit::tiles::TileServer::start(move |path| {
+            (path == "/cog?token=example").then(|| ("image/tiff", bytes.clone()))
+        });
+        let url = server.url("/cog?token=example");
+        let mut session = Session::new("remote");
+        let layer = session.import_file(Path::new(&url), None).unwrap();
+        assert_eq!(layer.kind, "raster");
+        assert_eq!(
+            layer.name, "cog",
+            "query tokens are not used as the display name"
+        );
+        assert_eq!(session.undo_label(), Some("Import “cog”"));
+        let png = session.render_png(80, 60).unwrap();
+        assert!(!png.is_empty());
+        assert!(session.last_render_warnings().is_empty());
+        let package = dir.path().join("remote.bcarto");
+        session.save_package(&package).unwrap();
+        let reopened = Session::open_package(&package).unwrap();
+        let LayerKind::Raster { source, .. } = &reopened.project.layers[0].kind else {
+            panic!("raster")
+        };
+        assert_eq!(source.file_path(), Some(Path::new(&url)));
+        assert!(!reopened.render_png(80, 60).unwrap().is_empty());
+        session.undo().unwrap();
+        assert!(session.project.layers.is_empty());
+        let error = session
+            .import_raster(Path::new(&server.url("/missing")), None)
+            .unwrap_err();
+        assert!(error.to_string().contains("404"), "{error}");
+        assert!(session.project.layers.is_empty());
+    }
+
+    #[test]
+    fn prepared_raster_import_uses_the_current_map_crs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rgb.tif");
+        carto_data::raster::test_rasters::write_rgb(&path);
+        let prepared = prepare_raster_import(&path).unwrap();
+        let mut session = Session::new("prepared");
+        session.set_crs("EPSG:4326").unwrap();
+        session.import_prepared_raster(prepared, None).unwrap();
+        let extent = session.project.view.extent;
+        assert!(
+            extent.min_x >= -190.0 && extent.max_x <= 190.0,
+            "{extent:?}"
+        );
+        session.undo().unwrap();
+        assert!(session.project.layers.is_empty());
+    }
+
+    #[test]
     fn import_raster_adds_a_layer_as_one_undo_step() {
         let dir = tempfile::tempdir().unwrap();
         let (mut s, id) = raster_session(dir.path());
@@ -8436,6 +8571,57 @@ mod tests {
         assert!(s.set_crs("EPSG:4326").unwrap());
         let view = s.view_extent();
         assert!(view.min_x < -10.0 && view.max_x > 32.0, "{view:?}");
+    }
+
+    /// Concurrent source/style changes or locking cannot apply a stale preparation.
+    #[test]
+    fn prepared_raster_style_refuses_changes_during_metadata_read() {
+        for changed in ["source", "package", "cache", "style", "locked"] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut session, id) = raster_session(dir.path());
+            let original = session.raster_style(&id).unwrap();
+            let mut style = original.clone();
+            style.resampling = carto_core::Resampling::Nearest;
+            let prepared = session
+                .raster_source_snapshot(&id)
+                .unwrap()
+                .prepare_style(style)
+                .unwrap();
+            match changed {
+                "source" => {
+                    let LayerKind::Raster { source, .. } = &mut session.project.layers[0].kind
+                    else {
+                        panic!("raster")
+                    };
+                    *source = RasterSource::File {
+                        path: dir.path().join("replacement.tif"),
+                    };
+                }
+                "package" => session.package_dir = Some(dir.path().join("elsewhere.bcarto")),
+                "cache" => session.set_tile_cache_directory(Some(dir.path().join("saved.bcarto"))),
+                "style" => {
+                    let mut another = original;
+                    another.resampling = carto_core::Resampling::Cubic;
+                    session.set_raster_style(&id, another).unwrap();
+                }
+                "locked" => {
+                    session.set_layer_locked(&id, true).unwrap();
+                }
+                _ => unreachable!(),
+            }
+            let before = session.project.clone();
+            let undo = session.undo_label().map(str::to_owned);
+            let error = session
+                .apply_prepared_raster_style(&id, prepared)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("changed") || error.contains("locked"),
+                "{error}"
+            );
+            assert_eq!(session.project, before, "{changed}");
+            assert_eq!(session.undo_label(), undo.as_deref(), "{changed}");
+        }
     }
 
     /// The raster style is one undo step, validated against the raster,

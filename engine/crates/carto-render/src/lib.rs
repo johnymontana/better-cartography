@@ -13,6 +13,7 @@ mod pattern;
 pub mod picture;
 pub mod raster;
 pub mod raster_layer;
+mod raster_loader;
 pub mod scene;
 pub mod svg;
 pub mod svg_symbol;

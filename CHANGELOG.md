@@ -47,6 +47,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   and validation, multiple selection and Zoom to Selection. Add, recalculate and delete
   columns through the SQL field calculator, each as one undo step; schema changes and
   their undo/redo update the style inspector’s completion.
+- Remote COG loading (#214): HTTP range/cache defaults that respect the environment,
+  a dedicated raster worker with bounded window reuse and progressive canvas scenes,
+  and File › Add from URL… with metadata opened off the main thread. Exports wait for
+  complete raster images; queued obsolete views are skipped without network reads.
 - M0 foundations: monorepo layout, licenses, ADRs 0001–0008, CI, Makefile.
 - Engine: project/style/display-list model with undo transactions and the `.bcarto` package
   (`carto-core`); DuckDB + spatial project database and GDAL access (`carto-data`); Skia raster
@@ -568,6 +572,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - `com.bettercartography` is the final organisation prefix (#5).
 
 ### Fixed
+- Remote raster metadata and style validation release the engine lock while reading HTTP;
+  the raster inspector validates edits off the main actor and refuses stale prepared edits (#214).
 - App: Copy as SVG renders off the main actor so large maps keep the window responsive
   (#243). A second copy is disabled while one runs; closing the document discards its
   pending clipboard result.

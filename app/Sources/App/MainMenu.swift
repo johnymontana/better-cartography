@@ -54,6 +54,7 @@ enum MainMenu {
         m.addItem(.separator())
         m.addItem(withTitle: "Import Data…", action: #selector(MapDocument.importData(_:)), keyEquivalent: "i")
         m.addItem(withTitle: "Add Tile Layer…", action: #selector(MapDocument.addTileLayer(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Add from URL…", action: #selector(MapDocument.addRasterURL(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Import Symbol…", action: #selector(MapDocument.importSymbol(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Export…", action: #selector(MapDocument.exportMap(_:)), keyEquivalent: "E")
         return item("File", m)

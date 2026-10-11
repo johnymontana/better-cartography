@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, Once};
 
 use carto_core::{Bbox, RasterSource, Resampling};
 use gdal::cpl::CslStringList;
@@ -11,6 +11,39 @@ use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
 use gdal::{Dataset, DriverManager};
 
 use crate::DataError;
+
+/// Process-wide defaults for range reads of remote rasters. Existing GDAL
+/// configuration (including environment variables) always takes precedence.
+/// No extension allow-list is set: signed and extensionless COG URLs work too.
+pub fn configure_gdal() {
+    static CONFIGURED: Once = Once::new();
+    CONFIGURED.call_once(|| {
+        for (key, value) in HTTP_DEFAULTS {
+            // The sentinel distinguishes an unset option from an explicitly
+            // empty one, which is also an override.
+            if gdal::config::get_config_option(key, "__carto_unset__")
+                .is_ok_and(|current| current == "__carto_unset__")
+            {
+                let _ = gdal::config::set_config_option(key, value);
+            }
+        }
+    });
+}
+
+const HTTP_DEFAULTS: &[(&str, &str)] = &[
+    ("GDAL_HTTP_MULTIRANGE", "YES"),
+    ("GDAL_HTTP_MERGE_CONSECUTIVE_RANGES", "YES"),
+    ("CPL_VSIL_CURL_CACHE_SIZE", "256000000"),
+    ("VSI_CACHE", "TRUE"),
+    ("VSI_CACHE_SIZE", "25000000"),
+    ("GDAL_CACHEMAX", "512"),
+    ("GDAL_HTTP_CONNECTTIMEOUT", "10"),
+    ("GDAL_HTTP_TIMEOUT", "30"),
+    (
+        "GDAL_HTTP_USERAGENT",
+        concat!("BetterCartography/", env!("CARGO_PKG_VERSION")),
+    ),
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RasterInfo {
@@ -44,10 +77,41 @@ pub fn raster_info(path: &Path) -> Result<RasterInfo, DataError> {
     info_of(&ds)
 }
 
+/// EMPTY_DIR prevents HTTP directory and sidecar probes, but applying it
+/// globally also hides local PNG/JPEG world files and external overviews.
+/// Scope this default to remote opens, without replacing user configuration.
+struct RemoteDirectoryPolicy(bool);
+
+impl RemoteDirectoryPolicy {
+    fn for_path(path: &Path) -> Self {
+        const KEY: &str = "GDAL_DISABLE_READDIR_ON_OPEN";
+        let path = path.to_string_lossy();
+        let remote = path.starts_with("http://")
+            || path.starts_with("https://")
+            || path.starts_with("/vsicurl/");
+        let set = remote
+            && gdal::config::get_config_option(KEY, "__carto_unset__")
+                .is_ok_and(|value| value == "__carto_unset__");
+        if set {
+            let _ = gdal::config::set_thread_local_config_option(KEY, "EMPTY_DIR");
+        }
+        Self(set)
+    }
+}
+impl Drop for RemoteDirectoryPolicy {
+    fn drop(&mut self) {
+        if self.0 {
+            let _ = gdal::config::clear_thread_local_config_option("GDAL_DISABLE_READDIR_ON_OPEN");
+        }
+    }
+}
+
 /// Open `path` ([`gdal_path`]) as a raster, read-only, with GDAL's reason in
 /// the error rather than printed: a file that is missing, unreadable or
 /// not a raster GDAL knows.
 fn open_raster(path: &Path) -> Result<Dataset, GdalError> {
+    configure_gdal();
+    let _directory_policy = RemoteDirectoryPolicy::for_path(path);
     let options = gdal::DatasetOptions {
         open_flags: gdal::GdalOpenFlags::GDAL_OF_RASTER
             | gdal::GdalOpenFlags::GDAL_OF_READONLY
@@ -884,6 +948,120 @@ pub mod test_rasters {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remote_gdal_configuration_preserves_environment_overrides() {
+        if std::env::var_os("CARTO_GDAL_CONFIG_CHILD").is_some() {
+            super::configure_gdal();
+            {
+                let _remote = super::RemoteDirectoryPolicy::for_path(std::path::Path::new(
+                    "https://example.test/cog",
+                ));
+                assert_eq!(
+                    gdal::config::get_config_option("GDAL_DISABLE_READDIR_ON_OPEN", "unset")
+                        .unwrap(),
+                    "EMPTY_DIR"
+                );
+            }
+            assert_eq!(
+                gdal::config::get_config_option("GDAL_DISABLE_READDIR_ON_OPEN", "unset").unwrap(),
+                "unset"
+            );
+            for &(key, default) in super::HTTP_DEFAULTS {
+                let expected = if key == "GDAL_HTTP_TIMEOUT" {
+                    "7"
+                } else {
+                    default
+                };
+                assert_eq!(
+                    gdal::config::get_config_option(key, "missing").unwrap(),
+                    expected
+                );
+            }
+            assert_eq!(
+                gdal::config::get_config_option("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", "unset")
+                    .unwrap(),
+                "unset"
+            );
+            return;
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "raster::tests::remote_gdal_configuration_preserves_environment_overrides",
+            ])
+            .env("CARTO_GDAL_CONFIG_CHILD", "1")
+            .env_remove("CPL_VSIL_CURL_ALLOWED_EXTENSIONS")
+            .env_remove("GDAL_DISABLE_READDIR_ON_OPEN");
+        for &(key, _) in super::HTTP_DEFAULTS {
+            child.env_remove(key);
+        }
+        let out = child.env("GDAL_HTTP_TIMEOUT", "7").output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn http_defaults_do_not_hide_local_world_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("local.png");
+        let source = gdal::DriverManager::get_driver_by_name("MEM")
+            .unwrap()
+            .create_with_band_type::<u8, _>("", 8, 8, 1)
+            .unwrap();
+        source
+            .create_copy(
+                &gdal::DriverManager::get_driver_by_name("PNG").unwrap(),
+                &path,
+                &gdal::raster::RasterCreationOptions::default(),
+            )
+            .unwrap()
+            .close()
+            .unwrap();
+        std::fs::write(path.with_extension("pgw"), "1\n0\n0\n-1\n20.5\n29.5\n").unwrap();
+        let reader = super::RasterReader::open(&path).unwrap();
+        assert_eq!(
+            reader.info().geo_transform,
+            Some([20.0, 1.0, 0.0, 30.0, 0.0, -1.0])
+        );
+    }
+
+    /// Public COG used by GDAL's raster-info documentation. Opt in because
+    /// this needs Internet access and a public service outside our control.
+    #[test]
+    #[ignore = "requires public Sentinel COG network access"]
+    fn remote_cog_reads_an_overview_window() {
+        let url = "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/Q/WD/2020/7/S2A_36QWD_20200701_0_L2A/TCI.tif";
+        let reader = super::RasterReader::open(std::path::Path::new(url)).unwrap();
+        assert!(reader.info().width > 1_000);
+        let extent = reader.extent_in("EPSG:4326").unwrap();
+        let window = reader
+            .read_window(
+                "EPSG:4326",
+                extent,
+                128,
+                128,
+                &[1, 2, 3],
+                carto_core::Resampling::Bilinear,
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            (window.width, window.height, window.bands.len()),
+            (128, 128, 3)
+        );
+        assert!(
+            window
+                .bands
+                .iter()
+                .all(|band| band.iter().any(|value| value.is_finite()))
+        );
+    }
+
     use super::*;
     use gdal::Metadata;
 

@@ -53,6 +53,7 @@ private struct RasterStyleEditor: View {
     /// The style as the engine last reported it.
     @State private var committed: RasterStyleSpec?
     @State private var debounce: Task<Void, Never>?
+    @State private var saving = false
     /// The raster's bands as GDAL reports them, read once per layer off the
     /// main actor; `nil` while it loads or when the file cannot be read.
     @State private var info: RasterInfoSpec?
@@ -86,7 +87,13 @@ private struct RasterStyleEditor: View {
                         .help("Pixels holding a band’s nodata value are transparent; off draws the nodata "
                             + "value as a value. Outside the raster is always transparent")
                 }
-                .disabled(locked)
+                .disabled(locked || saving)
+            }
+            if saving {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Checking raster…").font(.caption).foregroundStyle(.secondary)
+                }
             }
             if !warnings.isEmpty {
                 RenderWarnings(warnings: warnings)
@@ -353,13 +360,29 @@ private struct RasterStyleEditor: View {
     private func flush() {
         debounce?.cancel()
         debounce = nil
-        guard let committed, let edit = style, edit != committed else { return }
-        document.performEngineEdit("Change Raster Style") { engine in
-            try engine.setRasterStyle(layerId: layerID, style: edit)
+        guard !saving, let committed, let edit = style, edit != committed else { return }
+        saving = true
+        let engine = document.engine
+        let id = layerID
+        Task {
+            do {
+                // Preparation reads metadata but cannot mutate history.
+                let prepared = try await Task.detached(priority: .userInitiated) {
+                    try engine.prepareRasterStyle(layerId: id, style: edit)
+                }.value
+                // Apply and register undo in the same main-actor turn, so
+                // another edit or Undo cannot interleave those operations.
+                document.performEngineEdit("Change Raster Style") { engine in
+                    try engine.applyPreparedRasterStyle(layerId: id, prepared: prepared)
+                }
+            } catch {
+                document.presentError(error)
+            }
+            let current = try? engine.rasterStyle(layerId: id)
+            self.committed = current
+            if let current, current != style { style = current }
+            saving = false
         }
-        let current = try? document.engine.rasterStyle(layerId: layerID)
-        self.committed = current
-        if let current, current != style { style = current }
     }
 
     /// Read the style from the engine. Skipped when it is what this view last
