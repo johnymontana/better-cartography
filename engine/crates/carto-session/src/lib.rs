@@ -46,6 +46,44 @@ pub use carto_core::library::{ColorRamp, RampKind, Swatch, SymbolLayerKind};
 /// style records).
 pub use carto_core::style;
 
+/// A raster source copied while the session is locked. Metadata reads and
+/// style preparation may block on HTTP, so run them after releasing the lock.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RasterSourceSnapshot {
+    source: RasterSource,
+    package_dir: Option<PathBuf>,
+    style: RasterStyle,
+}
+
+impl RasterSourceSnapshot {
+    pub fn read_info(&self) -> Result<RasterInfo, SessionError> {
+        Ok(
+            carto_data::RasterReader::open_source(&self.source, self.package_dir.as_deref())?
+                .info()
+                .clone(),
+        )
+    }
+
+    /// Validate outside the session lock. An unavailable source retains the
+    /// existing behavior: validate the style without a known band count.
+    pub fn prepare_style(self, style: RasterStyle) -> Result<PreparedRasterStyle, SessionError> {
+        style.validate(None)?;
+        let bands = self.read_info().ok().map(|info| info.bands);
+        style.validate(bands)?;
+        Ok(PreparedRasterStyle {
+            source: self,
+            style,
+        })
+    }
+}
+
+/// A style validated against one snapshot; application checks that the
+/// source and previous style still match before recording an undo step.
+pub struct PreparedRasterStyle {
+    source: RasterSourceSnapshot,
+    style: RasterStyle,
+}
+
 /// An opened raster ready to add to a session. Opening may fetch remote
 /// metadata; committing it only uses the metadata already held by the reader.
 pub struct PreparedRasterImport {
@@ -2735,17 +2773,21 @@ impl Session {
     /// What GDAL reports about a raster layer's file (its bands, for the
     /// raster inspector's band popups).
     pub fn layer_raster_info(&self, id: &str) -> Result<RasterInfo, SessionError> {
+        self.raster_source_snapshot(id)?.read_info()
+    }
+
+    /// Snapshot only: no file or network reads while the session is locked.
+    pub fn raster_source_snapshot(&self, id: &str) -> Result<RasterSourceSnapshot, SessionError> {
         let layer = self
             .project
             .layer(Self::parse_id(id)?)
             .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
         match &layer.kind {
-            LayerKind::Raster { source, .. } => Ok(carto_data::RasterReader::open_source(
-                source,
-                self.package_dir.as_deref(),
-            )?
-            .info()
-            .clone()),
+            LayerKind::Raster { source, style } => Ok(RasterSourceSnapshot {
+                source: source.clone(),
+                package_dir: self.raster_package_dir().map(Path::to_path_buf),
+                style: style.clone(),
+            }),
             _ => Err(SessionError::NotRasterLayer(id.to_string())),
         }
     }
@@ -2760,24 +2802,31 @@ impl Session {
     /// is validated ([`RasterStyle::validate`]) against the raster's band
     /// count when the raster can be read. Refused when the layer is locked.
     pub fn set_raster_style(&mut self, id: &str, style: RasterStyle) -> Result<bool, SessionError> {
-        let current = self.raster_style_ref(id)?;
+        let prepared = self.raster_source_snapshot(id)?.prepare_style(style)?;
+        self.apply_prepared_raster_style(id, prepared)
+    }
+
+    /// Commit without I/O. Do not overwrite a source change, Undo or an edit
+    /// from another window that happened while metadata was being read.
+    pub fn apply_prepared_raster_style(
+        &mut self,
+        id: &str,
+        prepared: PreparedRasterStyle,
+    ) -> Result<bool, SessionError> {
+        let current = self.raster_source_snapshot(id)?;
+        if current != prepared.source {
+            return Err(SessionError::Other(
+                "The raster source or style changed while metadata was loading; try again".into(),
+            ));
+        }
         let layer_id = Self::parse_id(id)?;
-        let bands = match self.project.layer(layer_id).map(|l| &l.kind) {
-            Some(LayerKind::Raster { source, .. }) => {
-                carto_data::RasterReader::open_source(source, self.raster_package_dir())
-                    .ok()
-                    .map(|r| r.info().bands)
-            }
-            _ => None,
-        };
-        style.validate(bands)?;
         self.check_unlocked(layer_id)?;
-        if *current == style {
+        if current.style == prepared.style {
             return Ok(false);
         }
         self.history.execute(
             &mut self.project,
-            Box::new(SetRasterStyle::new(layer_id, style)),
+            Box::new(SetRasterStyle::new(layer_id, prepared.style)),
         )?;
         Ok(true)
     }
@@ -8522,6 +8571,56 @@ mod tests {
         assert!(s.set_crs("EPSG:4326").unwrap());
         let view = s.view_extent();
         assert!(view.min_x < -10.0 && view.max_x > 32.0, "{view:?}");
+    }
+
+    /// Concurrent source/style changes or locking cannot apply a stale preparation.
+    #[test]
+    fn prepared_raster_style_refuses_changes_during_metadata_read() {
+        for changed in ["source", "package", "style", "locked"] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut session, id) = raster_session(dir.path());
+            let original = session.raster_style(&id).unwrap();
+            let mut style = original.clone();
+            style.resampling = carto_core::Resampling::Nearest;
+            let prepared = session
+                .raster_source_snapshot(&id)
+                .unwrap()
+                .prepare_style(style)
+                .unwrap();
+            match changed {
+                "source" => {
+                    let LayerKind::Raster { source, .. } = &mut session.project.layers[0].kind
+                    else {
+                        panic!("raster")
+                    };
+                    *source = RasterSource::File {
+                        path: dir.path().join("replacement.tif"),
+                    };
+                }
+                "package" => session.package_dir = Some(dir.path().join("elsewhere.bcarto")),
+                "style" => {
+                    let mut another = original;
+                    another.resampling = carto_core::Resampling::Cubic;
+                    session.set_raster_style(&id, another).unwrap();
+                }
+                "locked" => {
+                    session.set_layer_locked(&id, true).unwrap();
+                }
+                _ => unreachable!(),
+            }
+            let before = session.project.clone();
+            let undo = session.undo_label().map(str::to_owned);
+            let error = session
+                .apply_prepared_raster_style(&id, prepared)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("changed") || error.contains("locked"),
+                "{error}"
+            );
+            assert_eq!(session.project, before, "{changed}");
+            assert_eq!(session.undo_label(), undo.as_deref(), "{changed}");
+        }
     }
 
     /// The raster style is one undo step, validated against the raster,

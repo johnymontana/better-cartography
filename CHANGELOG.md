@@ -572,6 +572,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - `com.bettercartography` is the final organisation prefix (#5).
 
 ### Fixed
+- Remote raster metadata and style validation release the engine lock while reading HTTP;
+  the raster inspector validates edits off the main actor and refuses stale prepared edits (#214).
 - App: Copy as SVG renders off the main actor so large maps keep the window responsive
   (#243). A second copy is disabled while one runs; closing the document discards its
   pending clipboard result.

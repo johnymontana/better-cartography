@@ -267,6 +267,13 @@ impl From<carto_session::RasterInfo> for RasterInfoSpec {
     }
 }
 
+/// Validated off-thread without mutating history. The app applies this
+/// once on its main actor, together with NSUndoManager registration.
+#[derive(uniffi::Object)]
+pub struct PreparedRasterStyle {
+    prepared: std::sync::Mutex<Option<carto_session::PreparedRasterStyle>>,
+}
+
 /// An XYZ/TMS raster basemap. URL placeholders are {z}/{x}/{y} or {-y}.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct TileLayerSpec {
@@ -330,7 +337,40 @@ impl Engine {
         layer_id: String,
         style: RasterStyleSpec,
     ) -> Result<bool, EngineError> {
-        self.with(|s| s.set_raster_style(&layer_id, style.into()))
+        let prepared = self.prepare_raster_style(layer_id.clone(), style)?;
+        self.apply_prepared_raster_style(layer_id, prepared)
+    }
+
+    /// Read and validate metadata without holding the engine lock or
+    /// changing history. Call off the main actor for remote sources.
+    pub fn prepare_raster_style(
+        &self,
+        layer_id: String,
+        style: RasterStyleSpec,
+    ) -> Result<std::sync::Arc<PreparedRasterStyle>, EngineError> {
+        let source = self.with(|s| s.raster_source_snapshot(&layer_id))?;
+        let prepared = source.prepare_style(style.into())?;
+        Ok(std::sync::Arc::new(PreparedRasterStyle {
+            prepared: std::sync::Mutex::new(Some(prepared)),
+        }))
+    }
+
+    /// Apply a preparation once, without file or network I/O. The app calls
+    /// this on its main actor and registers undo before handling more input.
+    pub fn apply_prepared_raster_style(
+        &self,
+        layer_id: String,
+        prepared: std::sync::Arc<PreparedRasterStyle>,
+    ) -> Result<bool, EngineError> {
+        let prepared = prepared
+            .prepared
+            .lock()
+            .map_err(|_| EngineError::Failed("raster preparation lock poisoned".into()))?
+            .take()
+            .ok_or_else(|| {
+                EngineError::Failed("raster style preparation was already applied".into())
+            })?;
+        self.with(|s| s.apply_prepared_raster_style(&layer_id, prepared))
     }
 
     /// What GDAL reports about the raster at `path`.
@@ -343,7 +383,8 @@ impl Engine {
     /// What GDAL reports about a raster layer's file, for the inspector's
     /// band popups. Reads the file: call it off the main thread.
     pub fn layer_raster_info(&self, layer_id: String) -> Result<RasterInfoSpec, EngineError> {
-        self.with(|s| s.layer_raster_info(&layer_id).map(Into::into))
+        let source = self.with(|s| s.raster_source_snapshot(&layer_id))?;
+        source.read_info().map(Into::into).map_err(Into::into)
     }
 
     /// Add a layer for any file: a raster (`carto_session::is_raster_file`)
@@ -390,6 +431,142 @@ pub fn file_kind(path: String) -> FileKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hold a real HTTP metadata response until another engine read and
+    /// mutation finish. This fails deterministically if either call keeps
+    /// the session mutex while GDAL waits for the response.
+    #[test]
+    fn remote_raster_metadata_and_style_validation_release_engine_lock() {
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
+        use std::time::Duration;
+
+        for edit_style in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("rgb.tif");
+            carto_data::raster::test_rasters::write_rgb(&file);
+            let bytes = std::fs::read(&file).unwrap();
+            let (started_tx, started) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let release_rx = Mutex::new(release_rx);
+            let first = AtomicBool::new(true);
+            let server = carto_testkit::tiles::TileServer::start(move |_| {
+                if first.swap(false, Ordering::SeqCst) {
+                    started_tx.send(()).unwrap();
+                    release_rx
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(15))
+                        .unwrap();
+                }
+                Some(("image/tiff", bytes.clone()))
+            });
+            // Release the handler on an assertion failure too, before the
+            // test server's Drop joins its thread.
+            struct Release(mpsc::Sender<()>);
+            impl Drop for Release {
+                fn drop(&mut self) {
+                    let _ = self.0.send(());
+                }
+            }
+            let release = Release(release_tx);
+            let engine = Engine::new();
+            let local = file.canonicalize().unwrap().to_string_lossy().into_owned();
+            let layer = engine.import_raster(local.clone(), None).unwrap();
+            let json = engine.project_json().unwrap();
+            let remote = json.replace(&local, &server.url("/cold-raster"));
+            assert_ne!(remote, json);
+            engine.load_project_json(remote).unwrap();
+            let mut style = engine.raster_style(layer.id.clone()).unwrap();
+            style.resampling = Resampling::Nearest;
+            let worker_engine = engine.clone();
+            let worker_id = layer.id.clone();
+            let work = std::thread::spawn(move || {
+                if edit_style {
+                    worker_engine
+                        .set_raster_style(worker_id, style)
+                        .map(|changed| assert!(changed))
+                } else {
+                    worker_engine
+                        .layer_raster_info(worker_id)
+                        .map(|info| assert_eq!(info.bands, 3))
+                }
+            });
+            started
+                .recv_timeout(Duration::from_secs(5))
+                .expect("metadata read reached HTTP gate");
+            let probe_engine = engine.clone();
+            let probe_id = layer.id.clone();
+            let (finished_tx, finished) = mpsc::channel();
+            let probe = std::thread::spawn(move || {
+                probe_engine.project_json().unwrap();
+                probe_engine.set_layer_visibility(probe_id, false).unwrap();
+                finished_tx.send(()).unwrap();
+            });
+            let responsive = finished.recv_timeout(Duration::from_secs(2)).is_ok();
+            drop(release);
+            probe.join().unwrap();
+            work.join().unwrap().unwrap();
+            assert!(
+                responsive,
+                "engine lock held during metadata HTTP (style edit: {edit_style})"
+            );
+            assert!(!engine.list_layers()[0].visible);
+            if edit_style {
+                assert_eq!(
+                    engine.raster_style(layer.id.clone()).unwrap().resampling,
+                    Resampling::Nearest
+                );
+                engine.undo().unwrap();
+                assert_eq!(
+                    engine.raster_style(layer.id).unwrap().resampling,
+                    Resampling::Bilinear
+                );
+                assert!(
+                    !engine.list_layers()[0].visible,
+                    "style undo leaves the concurrent edit intact"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn prepared_style_changes_history_only_when_applied_and_is_single_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rgb.tif");
+        carto_data::raster::test_rasters::write_rgb(&file);
+        let engine = Engine::new();
+        let layer = engine
+            .import_raster(file.to_string_lossy().into_owned(), None)
+            .unwrap();
+        let before = engine.project_json().unwrap();
+        let mut style = engine.raster_style(layer.id.clone()).unwrap();
+        style.resampling = Resampling::Nearest;
+        let prepared = engine
+            .prepare_raster_style(layer.id.clone(), style.clone())
+            .unwrap();
+        assert_eq!(engine.project_json().unwrap(), before);
+        assert!(
+            engine
+                .apply_prepared_raster_style(layer.id.clone(), prepared.clone())
+                .unwrap()
+        );
+        assert!(
+            engine
+                .apply_prepared_raster_style(layer.id.clone(), prepared)
+                .unwrap_err()
+                .to_string()
+                .contains("already applied")
+        );
+        assert_eq!(engine.raster_style(layer.id.clone()).unwrap(), style);
+        engine.undo().unwrap();
+        assert_eq!(engine.project_json().unwrap(), before);
+        engine.redo().unwrap();
+        assert_eq!(engine.raster_style(layer.id).unwrap(), style);
+    }
 
     /// Every record converts both ways without loss, and the engine imports,
     /// reads, sets and undoes a raster style through them.
