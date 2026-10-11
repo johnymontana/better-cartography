@@ -440,7 +440,9 @@ mod tests {
         assert!(err.contains("population"), "{err}");
         let err = filtered("pop >").unwrap_err().to_string();
         assert!(err.contains("Parser Error"), "{err}");
-        assert!(filtered("pop > ?").is_err(), "no parameters");
+        let err = filtered("pop > ?").unwrap_err().to_string();
+        assert!(err.contains("SQL can't use query parameters"), "{err}");
+        assert!(!err.contains("style SQL"), "{err}");
 
         assert!(db.check_filter("strips", "pop > 10").is_ok());
         let err = db.check_filter("strips", "nope = 1").unwrap_err();

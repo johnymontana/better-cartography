@@ -1163,14 +1163,14 @@ pub fn check_type_name(data_type: &str) -> Result<(), DataError> {
 }
 
 /// How [`one_select`] refuses a single statement that is not a `SELECT`.
-const NOT_A_SELECT: &str = "style SQL must stay one SELECT statement: the query is not a SELECT";
+const NOT_A_SELECT: &str = "SQL must stay one SELECT statement: the query is not a SELECT";
 
 /// How [`one_select`] refuses SQL that holds no statement (only comments).
-const NO_STATEMENT: &str = "style SQL must stay one SELECT statement: the query holds none";
+const NO_STATEMENT: &str = "SQL must stay one SELECT statement: the query holds none";
 
 /// How [`one_select`] and [`prepare_style`] refuse style SQL that holds a
 /// query parameter of its own (#187).
-pub(crate) const NO_PARAMETERS: &str = "style SQL can't use query parameters (?, $1, $name)";
+pub(crate) const NO_PARAMETERS: &str = "SQL can't use query parameters (?, $1, $name)";
 
 /// How DuckDB's parser refuses a `$name` beside a `?`, which every compiled
 /// query holds.
