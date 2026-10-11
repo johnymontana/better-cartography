@@ -264,6 +264,25 @@ $ carto style check map.bcarto <layer> --color "color_ramp('viridis', POP_EST / 
 ok
 ```
 
+### Hatch and pattern fills
+
+Polygon symbol layers accept hatching and repeating assets, in page points:
+
+| Layer | Properties | Meaning |
+|-------|------------|---------|
+| `hatch` | `color`, `width`, `spacing`, `angle_deg` | Parallel lines clipped to each feature, including holes. Colour and width take constants or SQL; spacing is positive, width non-negative, angle finite (45 is diagonal). |
+| `hatch` | `cross: false`, optional `background` | Add perpendicular lines; optionally fill the polygon behind them with a constant or SQL colour. |
+| `pattern` | `asset`, `scale: 1`, `opacity: 1` | Tile a PNG or SVG package asset from the page origin. Scale is positive; opacity is 0–1. Adjacent polygons use the same tile origin. |
+
+For example, add `{"type":"hatch","color":"#555","width":0.5,"spacing":4,"angle_deg":45}`
+to a countries symbol. A pattern is `{"type":"pattern","asset":"sand.png","scale":1}`;
+import its asset with `carto asset add map.bcarto sand.png`. PNG scale 1 is one pixel per
+point; SVG scale 1 uses its viewBox size (canvas size when absent), rasterised once per scale using the same
+parser as SVG markers. Pattern tiles are limited to 4096 pixels per side. Missing or
+unreadable assets skip that symbol layer and report one warning per layer and problem.
+SVG export preserves one clipping group per hatched feature and one `<pattern>` per
+distinct tile and scale, using embedded or linked PNGs according to the export options.
+
 ### Gradients
 
 A `fill` or `stroke` symbol layer can take a `gradient`, painted across each
@@ -987,3 +1006,31 @@ converted. Unmatched layer values are NULL. All added columns are one undo step;
 imported snapshot stays in the database, so redo remains stable if the file later changes.
 Choose scalar attributes: list, array, map, struct, union, variant and geometry columns are
 refused because updating nested values can change DuckDB rowids and detach feature labels.
+
+### M1 reference world map
+
+The `world-regions` preset colours Natural Earth countries by `REGION_UN` and labels
+`NAME`, prioritised by `POP_EST`. Apply it to the countries layer from the app’s Preset
+menu or with `carto style apply <project> <layer> world-regions`. Rivers, lakes and places
+use their corresponding library presets.
+
+To reproduce the M1 acceptance package and its 1600 × 1000 PNG and Illustrator SVG,
+run `make fixtures` at the repository root, then from `engine/`:
+
+```sh
+cargo build --workspace --examples
+target/debug/examples/reference_map /tmp/m1-reference-review
+cargo test --workspace --test reference_map
+```
+
+Choose a new output directory; the example refuses to overwrite an existing package.
+The example and test share one recipe. The test compares the image with
+`carto-render/tests/golden/reference-world.png`, checks all region colours, one geometry
+group per layer and editable label/halo text. Missing downloaded fixtures skip the test.
+
+Open `reference-world.svg` in Illustrator 2026. Its Layers panel should show `Countries`,
+`1 Seen & Flüsse`, `Rivers`, `Populated places`, and `labels` (with per-layer subgroups).
+The unusual lake name deliberately checks Illustrator’s ID decoding. Text should remain
+editable; replacing `Canada` should change its fill and halo text objects, then undo should
+restore both. Compare the colours with `reference-world.png`. The cartographer’s visual
+signoff remains the acceptance check in #28; the automated test does not replace it.

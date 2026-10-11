@@ -41,7 +41,7 @@ gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea99
 criterion ={ version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 # The SVG writer's renderer comparison (`svg::tests`): a second, independent
 # renderer for the SVGs it writes. `text` and `system-fonts` for `<text>`.
-resvg = { version = "0.48", default-features = false, features = ["text", "system-fonts"] }
+resvg = { version = "0.48", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 objc2 = "0.6"
 objc2-metal = "0.3"
 tempfile = { workspace = true }

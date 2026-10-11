@@ -13,8 +13,8 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 
 use crate::style::{
-    Color, Expr, FillSymbol, LabelSymbol, MarkerShape, MarkerSymbol, StrokeSymbol, SymbolLayer,
-    VectorStyle,
+    Color, Expr, FillSymbol, HatchSymbol, LabelSymbol, MarkerShape, MarkerSymbol, PatternSymbol,
+    StrokeSymbol, SymbolLayer, VectorStyle,
 };
 
 /// What a colour ramp is for.
@@ -119,7 +119,7 @@ pub struct StylePreset {
 /// with a matching word wins, so `admin` comes before `water` (a countries
 /// layer "without lakes" is still countries). `land`, `line` and `point`
 /// are each geometry's default.
-const PRESET_FILES: [(&str, &str); 9] = [
+const PRESET_FILES: [(&str, &str); 10] = [
     ("admin", include_str!("../assets/presets/admin.json")),
     ("water", include_str!("../assets/presets/water.json")),
     ("land", include_str!("../assets/presets/land.json")),
@@ -132,6 +132,10 @@ const PRESET_FILES: [(&str, &str); 9] = [
     ("line", include_str!("../assets/presets/line.json")),
     ("places", include_str!("../assets/presets/places.json")),
     ("point", include_str!("../assets/presets/point.json")),
+    (
+        "world-regions",
+        include_str!("../assets/presets/world-regions.json"),
+    ),
 ];
 
 const RAMPS_JSON: &str = include_str!("../assets/ramps.json");
@@ -360,6 +364,8 @@ fn label_column(columns: &[&str]) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolLayerKind {
     Fill,
+    Hatch,
+    Pattern,
     Stroke,
     Marker,
     Label,
@@ -379,6 +385,19 @@ pub fn new_symbol_layer(kind: SymbolLayerKind, columns: &[&str]) -> SymbolLayer 
         SymbolLayerKind::Fill => SymbolLayer::Fill(FillSymbol {
             color: Color::rgb(0xcf, 0xd8, 0xdc).into(),
             gradient: None,
+        }),
+        SymbolLayerKind::Hatch => SymbolLayer::Hatch(HatchSymbol {
+            color: Color::rgb(0x60, 0x7d, 0x8b).into(),
+            width: 0.5.into(),
+            spacing: 4.0,
+            angle_deg: 45.0,
+            cross: false,
+            background: None,
+        }),
+        SymbolLayerKind::Pattern => SymbolLayer::Pattern(PatternSymbol {
+            asset: "pattern.png".into(),
+            scale: 1.0,
+            opacity: 1.0,
         }),
         SymbolLayerKind::Stroke => SymbolLayer::Stroke(StrokeSymbol::default()),
         SymbolLayerKind::Marker => SymbolLayer::Marker(MarkerSymbol {
@@ -438,6 +457,8 @@ mod tests {
         // Each is a valid style on its own.
         for kind in [
             SymbolLayerKind::Fill,
+            SymbolLayerKind::Hatch,
+            SymbolLayerKind::Pattern,
             SymbolLayerKind::Stroke,
             SymbolLayerKind::Marker,
             SymbolLayerKind::Label,

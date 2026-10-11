@@ -59,6 +59,9 @@ pub const GEN_ALIAS: &str = "__carto_gen";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Property {
     FillColor,
+    HatchColor,
+    HatchWidth,
+    HatchBackground,
     StrokeColor,
     StrokeWidth,
     /// Signed: points to the left of the line.
@@ -92,7 +95,9 @@ impl Property {
     pub fn is_color(self) -> bool {
         matches!(
             self,
-            Property::FillColor
+            Property::HatchColor
+                | Property::HatchBackground
+                | Property::FillColor
                 | Property::StrokeColor
                 | Property::MarkerFill
                 | Property::MarkerStrokeColor
@@ -116,6 +121,9 @@ impl Property {
     pub fn label(self) -> String {
         let label = match self {
             Property::FillColor => "fill color",
+            Property::HatchColor => "hatch color",
+            Property::HatchWidth => "hatch width",
+            Property::HatchBackground => "hatch background",
             Property::StrokeColor => "stroke color",
             Property::StrokeWidth => "stroke width",
             Property::StrokeOffset => "stroke offset",
@@ -313,6 +321,16 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
                     add(i, Property::FillGradientStop(n), stop.color.sql());
                 }
             }
+            SymbolLayer::Hatch(h) => {
+                add(i, Property::HatchColor, h.color.sql());
+                add(i, Property::HatchWidth, h.width.sql());
+                add(
+                    i,
+                    Property::HatchBackground,
+                    h.background.as_ref().and_then(|e| e.sql()),
+                );
+            }
+            SymbolLayer::Pattern(_) => {}
             SymbolLayer::Stroke(s) => {
                 add(i, Property::StrokeColor, s.color.sql());
                 add(i, Property::StrokeWidth, s.width.sql());
@@ -687,6 +705,24 @@ pub fn probe_rule(filter: Option<&str>, property: Option<(Property, &str)>) -> R
                     color: sql(text),
                     gradient: None,
                 }),
+                Property::HatchColor | Property::HatchWidth | Property::HatchBackground => {
+                    SymbolLayer::Hatch(carto_core::HatchSymbol {
+                        color: if property == Property::HatchColor {
+                            sql(text)
+                        } else {
+                            black()
+                        },
+                        width: if property == Property::HatchWidth {
+                            sql(text)
+                        } else {
+                            one()
+                        },
+                        background: (property == Property::HatchBackground).then(|| sql(text)),
+                        spacing: 4.0,
+                        angle_deg: 45.0,
+                        cross: false,
+                    })
+                }
                 Property::StrokeColor => SymbolLayer::Stroke(stroke(sql(text), one())),
                 Property::StrokeWidth => SymbolLayer::Stroke(stroke(black(), sql(text))),
                 Property::StrokeOffset => SymbolLayer::Stroke(StrokeSymbol {

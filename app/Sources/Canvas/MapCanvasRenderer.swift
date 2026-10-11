@@ -32,6 +32,8 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     /// Called after each settled frame is drawn, when the engine's
     /// `lastRenderWarnings` are those of the scene on screen.
     var onSettledFrame: (() -> Void)?
+    /// Clear selection geometry as soon as a live frame or resize starts.
+    var onUnsettledFrame: (() -> Void)?
 
     /// The drawable size changed recently (live resize, sidebar animation).
     private var resizing = false
@@ -68,6 +70,7 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
         // Draw the cached scene scaled into each new size; once the size has
         // stayed put for a moment, draw one settled frame, which rebuilds it.
         resizing = true
+        onUnsettledFrame?()
         resizeSettle?.cancel()
         resizeSettle = Task { [weak self, weak view] in
             try? await Task.sleep(for: Self.resizeSettleDelay)
@@ -83,6 +86,7 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
               let drawable = view.currentDrawable
         else { return }
         let texture = drawable.texture
+        if live || resizing { onUnsettledFrame?() }
         let signpost = Self.signposter.beginInterval("frame")
         defer { Self.signposter.endInterval("frame", signpost) }
         #if DEBUG

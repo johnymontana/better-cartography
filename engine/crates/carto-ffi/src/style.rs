@@ -7,10 +7,10 @@
 
 use crate::{Engine, EngineError, StyleColor};
 use carto_session::style::{
-    Arrows, Expr, FillSymbol, GradientShape, GradientSpec as CoreGradientSpec, LabelFont,
-    LabelHalo, LabelObstacle, LabelSymbol, LineCap, LineJoin, MarkerPlacement, MarkerShape,
-    MarkerSymbol, Placement, Rule, StopSpec as CoreStopSpec, StrokeSymbol, SvgMarkerSymbol, Symbol,
-    SymbolLayer, VectorStyle,
+    Arrows, Expr, FillSymbol, GradientShape, GradientSpec as CoreGradientSpec, HatchSymbol,
+    LabelFont, LabelHalo, LabelObstacle, LabelSymbol, LineCap, LineJoin, MarkerPlacement,
+    MarkerShape, MarkerSymbol, PatternSymbol, Placement, Rule, StopSpec as CoreStopSpec,
+    StrokeSymbol, SvgMarkerSymbol, Symbol, SymbolLayer, VectorStyle,
 };
 
 /// A colour property: a constant, or SQL giving a hex colour per feature.
@@ -154,6 +154,19 @@ pub enum SymbolLayerSpec {
         /// gives nothing usable.
         color: ColorValue,
         gradient: Option<GradientSpec>,
+    },
+    Hatch {
+        color: ColorValue,
+        width: NumberValue,
+        spacing: f64,
+        angle_deg: f64,
+        cross: bool,
+        background: Option<ColorValue>,
+    },
+    Pattern {
+        asset: String,
+        scale: f64,
+        opacity: f64,
     },
     Stroke {
         stroke: StrokeSpec,
@@ -457,6 +470,30 @@ impl From<SymbolLayer> for SymbolLayerSpec {
                 color: color.into(),
                 gradient: gradient.map(Into::into),
             },
+            SymbolLayer::Hatch(HatchSymbol {
+                color,
+                width,
+                spacing,
+                angle_deg,
+                cross,
+                background,
+            }) => SymbolLayerSpec::Hatch {
+                color: color.into(),
+                width: width.into(),
+                spacing,
+                angle_deg,
+                cross,
+                background: background.map(Into::into),
+            },
+            SymbolLayer::Pattern(PatternSymbol {
+                asset,
+                scale,
+                opacity,
+            }) => SymbolLayerSpec::Pattern {
+                asset,
+                scale,
+                opacity,
+            },
             SymbolLayer::Stroke(s) => SymbolLayerSpec::Stroke { stroke: s.into() },
             SymbolLayer::Marker(MarkerSymbol {
                 shape,
@@ -501,6 +538,30 @@ impl From<SymbolLayerSpec> for SymbolLayer {
             SymbolLayerSpec::Fill { color, gradient } => SymbolLayer::Fill(FillSymbol {
                 color: color.into(),
                 gradient: gradient.map(Into::into),
+            }),
+            SymbolLayerSpec::Hatch {
+                color,
+                width,
+                spacing,
+                angle_deg,
+                cross,
+                background,
+            } => SymbolLayer::Hatch(HatchSymbol {
+                color: color.into(),
+                width: width.into(),
+                spacing,
+                angle_deg,
+                cross,
+                background: background.map(Into::into),
+            }),
+            SymbolLayerSpec::Pattern {
+                asset,
+                scale,
+                opacity,
+            } => SymbolLayer::Pattern(PatternSymbol {
+                asset,
+                scale,
+                opacity,
             }),
             SymbolLayerSpec::Stroke { stroke } => SymbolLayer::Stroke(stroke.into()),
             SymbolLayerSpec::Marker {
@@ -1009,6 +1070,8 @@ impl Engine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum SymbolLayerKind {
     Fill,
+    Hatch,
+    Pattern,
     Stroke,
     Marker,
     Label,
@@ -1018,6 +1081,8 @@ impl From<SymbolLayerKind> for carto_session::SymbolLayerKind {
     fn from(k: SymbolLayerKind) -> Self {
         match k {
             SymbolLayerKind::Fill => carto_session::SymbolLayerKind::Fill,
+            SymbolLayerKind::Hatch => carto_session::SymbolLayerKind::Hatch,
+            SymbolLayerKind::Pattern => carto_session::SymbolLayerKind::Pattern,
             SymbolLayerKind::Stroke => carto_session::SymbolLayerKind::Stroke,
             SymbolLayerKind::Marker => carto_session::SymbolLayerKind::Marker,
             SymbolLayerKind::Label => carto_session::SymbolLayerKind::Label,
@@ -1168,6 +1233,12 @@ mod tests {
             ("gradients", GRADIENTS),
             ("markers", MARKERS),
             ("SVG markers", SVG_MARKERS),
+            (
+                "hatch and pattern",
+                r##"{"rules":[{"name":"fills","symbol":{"layers":[
+                {"type":"hatch","color":{"sql":"'#555'"},"width":{"sql":"0.5"},"spacing":4,"angle_deg":45,"cross":true,"background":{"sql":"'#fff'"}},
+                {"type":"pattern","asset":"sand.png","scale":2,"opacity":0.6}]}}]}"##,
+            ),
         ] {
             let style = VectorStyle::from_json(json).unwrap_or_else(|e| panic!("{name}: {e}"));
             styles.push((name, style));

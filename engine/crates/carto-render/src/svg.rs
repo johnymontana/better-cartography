@@ -177,6 +177,7 @@ pub fn write_svg(
         clips: 0,
         text_paths: 0,
         gradients: HashMap::new(),
+        patterns: Vec::new(),
         linked_images: Vec::new(),
     };
     let (page_w, page_h) = (f64::from(width), f64::from(height));
@@ -282,6 +283,7 @@ struct Writer<'a> {
     /// The id of each gradient in the defs, by its definition without the
     /// id: one `<linearGradient>` serves every path painted alike.
     gradients: HashMap<String, String>,
+    patterns: Vec<(carto_core::display_list::Pattern, String)>,
     linked_images: Vec<LinkedImage>,
 }
 
@@ -531,6 +533,49 @@ impl Writer<'_> {
         out
     }
 
+    fn paint_ref(&mut self, paint: &Paint, bounds: Option<[f32; 4]>) -> Option<String> {
+        let Some(pattern) = &paint.pattern else {
+            return self.gradient_ref(paint, bounds);
+        };
+        if let Some((_, id)) = self.patterns.iter().find(|(p, _)| p == pattern) {
+            return Some(format!("url(#{id})"));
+        }
+        let width = pattern.image.width as f32 * pattern.scale;
+        let height = pattern.image.height as f32 * pattern.scale;
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        let item = ImageItem {
+            width: pattern.image.width,
+            height: pattern.image.height,
+            rgba: pattern.image.rgba.clone(),
+            dest: [0.0, 0.0, width, height],
+        };
+        let href = self.image_href(&item).ok()??;
+        let id = self.unique_id(&format!("pattern-{}", self.patterns.len() + 1));
+        let (w, h) = (
+            fmt_num(f64::from(width), self.style_precision()),
+            fmt_num(f64::from(height), self.style_precision()),
+        );
+        let out = &mut self.defs;
+        out.push_str("<pattern");
+        attr(out, "id", &id);
+        attr(out, "patternUnits", "userSpaceOnUse");
+        attr(out, "x", "0");
+        attr(out, "y", "0");
+        attr(out, "width", &w);
+        attr(out, "height", &h);
+        out.push_str("><image");
+        attr(out, "width", &w);
+        attr(out, "height", &h);
+        attr(out, "preserveAspectRatio", "none");
+        attr(out, "image-rendering", "optimizeSpeed");
+        attr(out, "xlink:href", &href);
+        out.push_str("/></pattern>\n");
+        self.patterns.push((pattern.clone(), id.clone()));
+        Some(format!("url(#{id})"))
+    }
+
     fn path(&mut self, p: &PathItem, scope: Option<&str>) {
         // A stroke without width draws nothing in the raster backend either
         // (not a hairline, which SVG cannot express).
@@ -558,8 +603,8 @@ impl Writer<'_> {
             .chain(stroke.map(|s| &s.paint))
             .any(|paint| paint.gradient.is_some());
         let bounds = if has_gradient { p.path.bounds() } else { None };
-        let fill_ref = p.fill.as_ref().and_then(|f| self.gradient_ref(f, bounds));
-        let stroke_ref = stroke.and_then(|s| self.gradient_ref(&s.paint, bounds));
+        let fill_ref = p.fill.as_ref().and_then(|f| self.paint_ref(f, bounds));
+        let stroke_ref = stroke.and_then(|s| self.paint_ref(&s.paint, bounds));
         let out = &mut self.body;
         out.push_str("<path");
         if let Some(id) = &id {
@@ -570,13 +615,32 @@ impl Writer<'_> {
             attr(out, "fill-rule", "evenodd");
         }
         match (&p.fill, fill_ref) {
-            (_, Some(url)) => attr(out, "fill", &url),
+            (Some(fill), Some(url)) => {
+                attr(out, "fill", &url);
+                if fill.pattern.is_some() && fill.color.a < 255 {
+                    attr(
+                        out,
+                        "fill-opacity",
+                        &fmt_num(f64::from(fill.color.a) / 255.0, 3),
+                    );
+                }
+            }
+            (None, Some(_)) => unreachable!(),
             (Some(fill), None) => paint_attrs(out, "fill", fill.color),
             (None, None) => attr(out, "fill", "none"),
         }
         if let Some(stroke) = stroke {
             match stroke_ref {
-                Some(url) => attr(out, "stroke", &url),
+                Some(url) => {
+                    attr(out, "stroke", &url);
+                    if stroke.paint.pattern.is_some() && stroke.paint.color.a < 255 {
+                        attr(
+                            out,
+                            "stroke-opacity",
+                            &fmt_num(f64::from(stroke.paint.color.a) / 255.0, 3),
+                        );
+                    }
+                }
                 None => paint_attrs(out, "stroke", stroke.paint.color),
             }
             stroke_attrs(out, stroke, style_precision);
@@ -893,10 +957,10 @@ impl Writer<'_> {
         out
     }
 
-    fn image(&mut self, i: &ImageItem) -> Result<(), RenderError> {
+    fn image_href(&mut self, i: &ImageItem) -> Result<Option<String>, RenderError> {
         // Skipped, as in the raster backend, when the pixels do not form an image.
         let Some(image) = sk_image(i) else {
-            return Ok(());
+            return Ok(None);
         };
         let png = image
             .encode(None, EncodedImageFormat::PNG, 100)
@@ -914,6 +978,13 @@ impl Writer<'_> {
                 self.linked_images.push(LinkedImage { path, png });
                 href
             }
+        };
+        Ok(Some(href))
+    }
+
+    fn image(&mut self, i: &ImageItem) -> Result<(), RenderError> {
+        let Some(href) = self.image_href(i)? else {
+            return Ok(());
         };
         let [x, y, w, h] = i.dest.map(|v| self.num(f64::from(v)));
         let out = &mut self.body;
@@ -1829,6 +1900,70 @@ mod tests {
         );
     }
 
+    #[test]
+    fn patterns_share_page_origin_and_svg_definition() {
+        use carto_core::display_list::{ImageData, Pattern, PatternOrigin};
+        let image = Arc::new(ImageData {
+            width: 2,
+            height: 2,
+            rgba: Arc::new(PIXELS.to_vec()),
+        });
+        let paint = Paint {
+            color: Color::WHITE.with_alpha(128),
+            gradient: None,
+            pattern: Some(Pattern {
+                image,
+                scale: 2.0,
+                origin: PatternOrigin::Page,
+            }),
+        };
+        let mut dl = DisplayList::default();
+        // The shared boundary deliberately falls inside a tile.
+        for (x0, x1) in [(0.0, 7.0), (7.0, 16.0)] {
+            dl.root.push(Item::Path(PathItem {
+                path: Path::polygon(&[[x0, 0.0], [x1, 0.0], [x1, 8.0], [x0, 8.0]]),
+                fill: Some(paint.clone()),
+                stroke: None,
+                feature: None,
+            }));
+        }
+        let doc = write_svg(&dl, 16, 8, Some(Color::WHITE), &SvgOptions::default()).unwrap();
+        assert_eq!(doc.svg.matches("<pattern ").count(), 1);
+        assert_eq!(doc.svg.matches("fill=\"url(#pattern-1)\"").count(), 2);
+        assert!(doc.svg.contains("patternUnits=\"userSpaceOnUse\""));
+        let pixels = crate::raster::render_rgba(&dl, 16, 8, Some(Color::WHITE)).unwrap();
+        for y in 0..8 {
+            for x in 0..12 {
+                assert_eq!(
+                    &pixels[(y * 16 + x) * 4..(y * 16 + x + 1) * 4],
+                    &pixels[(y * 16 + x + 4) * 4..(y * 16 + x + 5) * 4]
+                );
+            }
+        }
+        let other = resvg_rgba(&doc.svg, 16, 8, Color::WHITE, false);
+        assert!(
+            pixels.iter().zip(&other).all(|(a, b)| a.abs_diff(*b) <= 2),
+            "skia {:?}, svg {:?}",
+            &pixels[..64],
+            &other[..64]
+        );
+        let linked = write_svg(
+            &dl,
+            16,
+            8,
+            None,
+            &SvgOptions {
+                images: SvgImages::Link {
+                    prefix: "tiles/".into(),
+                },
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(linked.linked_images.len(), 1);
+        assert!(linked.svg.contains("tiles/1.png"));
+    }
+
     /// Every path painted with the same gradient refers to one definition;
     /// another gradient gets its own, a stroke's too, and a path without
     /// area takes the solid colour.
@@ -1848,6 +1983,7 @@ mod tests {
             ]
         };
         let lake = Paint {
+            pattern: None,
             color: Color::rgb(0x90, 0xca, 0xf9),
             gradient: Some(Gradient::linear_at_angle(
                 90.0,
@@ -1855,6 +1991,7 @@ mod tests {
             )),
         };
         let radial = Paint {
+            pattern: None,
             color: Color::BLACK,
             gradient: Some(Gradient::radial_in_bounds(stops(Color::rgba(0, 0, 0, 128)))),
         };
@@ -1929,6 +2066,7 @@ mod tests {
         };
         let mut root = Group::default();
         let paint = Paint {
+            pattern: None,
             color: Color::BLACK,
             gradient: Some(points),
         };

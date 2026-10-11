@@ -149,8 +149,10 @@ fn code_order(e: &CrsEntry) -> (u8, &str, u64, &str) {
 ///   adjective such as `swiss` also finds the country's name),
 ///
 /// case-insensitively, with deprecated entries after current ones (but for
-/// an exact code), and in catalog order within each rank. Several words
-/// must each be found, in any order. An empty query matches nothing.
+/// an exact code). A projection-method query (`robinson`) ranks world-area
+/// entries first, preferring the named World variant to the Sphere variant,
+/// and whole name words to substrings. Ties follow catalog order. Several words must each be found, in any order.
+/// An empty query matches nothing.
 pub fn search(query: &str, limit: usize) -> Vec<&'static CrsEntry> {
     let q = query.trim().to_lowercase();
     if q.is_empty() || limit == 0 {
@@ -158,7 +160,22 @@ pub fn search(query: &str, limit: usize) -> Vec<&'static CrsEntry> {
     }
     let exact = normalize_code(&q);
     let words: Vec<&str> = q.split_whitespace().collect();
-    let mut hits: Vec<(u8, bool, usize, &'static CrsEntry)> = Vec::new();
+    let method_query = catalog().iter().any(|e| {
+        e.method
+            .as_deref()
+            .is_some_and(|method| method.eq_ignore_ascii_case(&q))
+            // GDAL's catalog omits method metadata for some ESRI entries.
+            // Their World_/Sphere_ names supply the method unambiguously.
+            || {
+                let name = e.name.to_lowercase();
+                is_world(e)
+                    && name
+                        .strip_prefix("world_")
+                        .or_else(|| name.strip_prefix("sphere_"))
+                        .is_some_and(|method| method.replace('_', " ") == q)
+            }
+    });
+    let mut hits = Vec::new();
     for (i, e) in catalog().iter().enumerate() {
         let rank = if exact
             .as_deref()
@@ -169,6 +186,8 @@ pub fn search(query: &str, limit: usize) -> Vec<&'static CrsEntry> {
             let name = e.name.to_lowercase();
             if name.starts_with(&q) {
                 1
+            } else if method_query && words.iter().all(|w| whole_word_found(&name, w)) {
+                2
             } else {
                 let mut text = name;
                 for extra in [&e.area, &e.method].into_iter().flatten() {
@@ -178,16 +197,40 @@ pub fn search(query: &str, limit: usize) -> Vec<&'static CrsEntry> {
                 text.push('\n');
                 text.push_str(&e.crs.to_lowercase());
                 if words.iter().all(|w| word_found(&text, w)) {
-                    2
+                    3
                 } else {
                     continue;
                 }
             }
         };
-        hits.push((rank, rank > 0 && e.deprecated, i, e));
+        let area_rank = if method_query {
+            match (
+                is_world(e),
+                whole_word_found(&e.name.to_lowercase(), "world"),
+            ) {
+                (true, true) => 0,
+                (true, false) => 1,
+                (false, _) => 2,
+            }
+        } else {
+            0
+        };
+        hits.push((rank, rank > 0 && e.deprecated, area_rank, i, e));
     }
-    hits.sort_by_key(|&(rank, deprecated, i, _)| (rank.min(1), deprecated, rank, i));
+    hits.sort_by_key(|&(rank, deprecated, area, i, _)| (rank.min(1), deprecated, area, rank, i));
     hits.into_iter().take(limit).map(|(.., e)| e).collect()
+}
+
+fn is_world(entry: &CrsEntry) -> bool {
+    entry
+        .bounds
+        .is_some_and(|b| lon_span(b.min_x, b.max_x) >= 360.0 && b.height() >= 180.0)
+}
+
+/// Name components use spaces, underscores, slashes and hyphens alike.
+fn whole_word_found(text: &str, word: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric())
+        .any(|part| part == word)
 }
 
 /// Adjectives people search by, and the country names areas of use spell.
@@ -377,6 +420,21 @@ mod tests {
         assert!(search("lv95", 0).is_empty());
         assert!(search("no such projection anywhere", 10).is_empty());
         assert_eq!(search("utm zone", 7).len(), 7);
+    }
+
+    #[test]
+    fn method_search_prefers_world_projections_to_local_namesakes() {
+        let hits = search("robinson", 100);
+        assert_eq!(hits[0].crs, "ESRI:54030", "{hits:?}");
+        let position = |code| hits.iter().position(|e| e.crs == code).unwrap();
+        assert!(position("ESRI:53030") < position("EPSG:23328"));
+        assert_eq!(search("ROBINSON", 1)[0].crs, "ESRI:54030");
+        // An explicit local code remains exact, and a local name is still
+        // searchable rather than removed by a world-projection preference.
+        assert_eq!(search("EPSG:23328", 1)[0].crs, "EPSG:23328");
+        assert_eq!(search("ICS83-Robinson", 1)[0].crs, "EPSG:23328");
+        assert!(whole_word_found("world_robinson", "robinson"));
+        assert!(!whole_word_found("world_robinson", "robin"));
     }
 
     #[test]

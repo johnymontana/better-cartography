@@ -92,6 +92,7 @@ targets:
       - path: Sources/Inspectors/LabelOptions.swift
       - path: Sources/Projection/ProjectionParameters.swift
       - path: Sources/Inspectors/RasterOptions.swift
+      - path: Sources/Canvas/LabelGeometry.swift
       - path: Sources/Table/AttributeTableModel.swift
       - path: Sources/Table/AttributeTableValues.swift
       - path: Sources/Table/NativeAttributeTable.swift

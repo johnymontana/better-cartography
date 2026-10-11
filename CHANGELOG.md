@@ -19,6 +19,19 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   selected columns, preserves feature ids and indexes, reports unmatched/conversion-lost
   keys, and rejects duplicate file keys. Imported snapshots remain available for redo.
   Nested and geometry attributes are refused to keep stable feature ids.
+- Hatch and pattern polygon fills (#209): page-sized parallel or crossed hatches clipped
+  per feature, optional background and SQL colour/width; PNG and SVG asset patterns with
+  a shared page origin, scale and opacity. Skia uses repeating image shaders; SVG keeps
+  clipping groups and deduplicates pattern definitions, with embedded or linked images.
+  Typed FFI variants and JSON schemas preserve both kinds; `fills-3857` covers the output.
+- App label editing (#200): choose Pan or Labels in the toolbar (L on the canvas).
+  Select a label, drag it to move with a leader, drag its handle to rotate (Shift snaps
+  to 15°), or double-click to edit its text. Context menus hide/reset labels and restore
+  all labels in a layer, including hidden labels; every edit is one undo step and
+  respects layer locks. Selection geometry stays clear during pan, zoom and rebuilds.
+- The World regions preset and reproducible M1 reference map: countries by UN region,
+  labelled countries and places, rivers and lakes in Equal Earth, with a committed
+  1600 × 1000 golden image and Illustrator SVG layer/text checks (#28).
 - App attribute table (#204): View › Attribute Table (⌥⌘T) opens a bottom pane for
   the selected vector layer, with sortable paged rows, SQL filtering with completion
   and validation, multiple selection and Zoom to Selection. Add, recalculate and delete
@@ -555,6 +568,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - User columns and imported table schemas refuse the engine's reserved `__carto_` prefix
   in any case, before changing existing data. CLI SQL queries cannot inject mutations
   that bypass those checks (#258).
+- CRS searches prefer whole name words and world-area projections for method queries;
+  `robinson` now lists ESRI:54030 World_Robinson before sphere and county grids (#255).
+- Invalid custom projection parameters report PROJ's specific diagnostic, including
+  degenerate Albers standard parallels, instead of an unrecognized-CRS message (#256).
 - Paris prime-meridian clipping uses PROJ's transformation offset instead of its rounded
   CRS metadata; the seam and transformed vertices agree to within 1e-12 degrees (#245).
 - SQL guard messages describe SQL neutrally, so attribute-table filter errors no longer

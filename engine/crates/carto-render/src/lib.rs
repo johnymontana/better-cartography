@@ -5,9 +5,11 @@
 
 pub mod cache;
 pub mod geometry;
+mod hatch;
 mod labels;
 mod markers;
 pub mod metal;
+mod pattern;
 pub mod picture;
 pub mod raster;
 pub mod raster_layer;

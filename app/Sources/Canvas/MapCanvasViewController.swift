@@ -15,6 +15,9 @@ final class MapCanvasViewController: NSViewController {
     private let renderer: MapCanvasRenderer
     private var canvas: MapCanvasView?
     private var observing = false
+    private var labelEditor: CanvasLabelEditor?
+    var onLabelsModeChanged: ((Bool) -> Void)?
+    private(set) var labelsMode = false
 
     /// The extent on screen. During a gesture it runs ahead of the engine's
     /// view; `commitExtent` pushes it.
@@ -33,7 +36,10 @@ final class MapCanvasViewController: NSViewController {
     /// A gesture has moved `extent` and not committed it yet; its frames are
     /// drawn live, from the cached scene.
     private var gestureActive = false {
-        didSet { renderer.live = gestureActive }
+        didSet {
+            renderer.live = gestureActive
+            if gestureActive { labelEditor?.suspend() }
+        }
     }
 
     init(document: MapDocument) {
@@ -51,11 +57,25 @@ final class MapCanvasViewController: NSViewController {
     override func loadView() {
         let v = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), device: CanvasGPU.device)
         v.delegate = renderer
+        let overlay = LabelOverlayView(frame: v.bounds)
+        overlay.autoresizingMask = [.width, .height]
+        v.addSubview(overlay)
+        let editor = CanvasLabelEditor(document: document, overlay: overlay)
+        labelEditor = editor
+        v.onLabelMouseDown = { [weak editor] point, clicks in editor?.mouseDown(at: point, clickCount: clicks) }
+        v.onLabelMouseDragged = { [weak editor] point, shift in editor?.mouseDragged(to: point, shift: shift) }
+        v.onLabelMouseUp = { [weak editor] point, shift in editor?.mouseUp(at: point, shift: shift) }
+        v.labelContextMenu = { [weak editor] point in editor?.contextMenu(at: point) }
+        v.onClearLabelSelection = { [weak editor] in editor?.clearSelection() }
+        v.onToggleLabels = { [weak self] in self?.toggleLabels(nil) }
+        renderer.onUnsettledFrame = { [weak editor] in editor?.suspend() }
         renderer.redrawWhenScenesAreReady(in: v)
         // The style editor shows the warnings of the scene on screen.
         renderer.onSettledFrame = { [weak self] in
             guard let self else { return }
             document.state.updateRenderWarnings(document.engine.lastRenderWarnings())
+            if document.engine.lastFrameWasStale() { labelEditor?.suspend() }
+            else { labelEditor?.refresh() }
         }
         v.onPan = { [weak self] dx, dy in self?.pan(dx: dx, dy: dy) }
         v.onMagnify = { [weak self] delta, point in self?.magnify(by: delta, at: point) }
@@ -110,6 +130,7 @@ final class MapCanvasViewController: NSViewController {
     /// the on-screen extent, which runs ahead of it during a gesture, and
     /// redraw for whatever else changed (a layer, a style).
     private func syncWithEngine() {
+        labelEditor?.suspend()
         let engineExtent = document.engine.viewExtent()
         if engineExtent != committedExtent {
             committedExtent = engineExtent
@@ -122,6 +143,22 @@ final class MapCanvasViewController: NSViewController {
     /// Ask for a frame; AppKit coalesces requests to one per display refresh.
     private func redraw() {
         canvas?.needsDisplay = true
+    }
+
+    @IBAction func toggleLabels(_ sender: Any?) { setLabelsMode(!labelsMode) }
+
+    func setLabelsMode(_ enabled: Bool) {
+        loadViewIfNeeded()
+        canvas?.finishPendingGesture()
+        if gestureActive { commitExtent() }
+        labelsMode = enabled
+        canvas?.labelsMode = enabled
+        labelEditor?.enabled = enabled
+        canvas?.toolTip = enabled
+            ? "Click a label to select; drag to move; drag its handle to rotate (Shift snaps 15°). Double-click to edit text. Restore hidden labels with Reset All Labels in the layer menu. L switches to Pan; Escape clears selection."
+            : "Drag to pan; scroll or pinch to zoom. Press L to edit labels."
+        onLabelsModeChanged?(enabled)
+        redraw()
     }
 
     // MARK: - Viewport
