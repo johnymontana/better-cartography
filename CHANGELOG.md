@@ -535,6 +535,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - App: Copy as SVG renders off the main actor so large maps keep the window responsive
   (#243). A second copy is disabled while one runs; closing the document discards its
   pending clipboard result.
+- SVG scene construction and label placement use an independent snapshot outside the
+  app engine mutex, so Copy as SVG and SVG export let the canvas keep responding. The
+  export retains its captured view, styles and assets; data edits during preparation
+  refuse the result with a clear retry message before any SVG is exposed or written (#262).
 - User columns and imported table schemas refuse the engine's reserved `__carto_` prefix
   in any case, before changing existing data. CLI SQL queries cannot inject mutations
   that bypass those checks (#258).
