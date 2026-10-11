@@ -530,6 +530,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - App: Copy as SVG renders off the main actor so large maps keep the window responsive
   (#243). A second copy is disabled while one runs; closing the document discards its
   pending clipboard result.
+- Paris prime-meridian clipping uses PROJ's transformation offset instead of its rounded
+  CRS metadata; the seam and transformed vertices agree to within 1e-12 degrees (#245).
 - SQL guard messages describe SQL neutrally, so attribute-table filter errors no longer
   refer to style SQL (#247).
 - `square` and `triangle` markers draw their shape; every marker was drawn as a circle (#206).
