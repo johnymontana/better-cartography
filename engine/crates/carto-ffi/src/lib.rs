@@ -9,6 +9,8 @@ use carto_session::{MetalTarget, Session, SessionError};
 uniffi::setup_scaffolding!();
 
 mod raster;
+mod tiles;
+pub use tiles::{TileUrlSpec, VectorTileSpec};
 mod style;
 mod table;
 pub use raster::*;

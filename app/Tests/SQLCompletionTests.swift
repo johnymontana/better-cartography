@@ -32,6 +32,16 @@ struct SQLCompletionTests {
         #expect(try #require(complete("s")).1 == ["step", "size_by_scale", "scale_denominator"])
     }
 
+    @Test func tilePropertiesInsertJSONExtraction() throws {
+        let token = try #require(SQLCompletion.token(in: "class", caret: 5))
+        let property = SQLCompletion.Candidate(jsonProperty: "class")
+        #expect(SQLCompletion.candidates(for: token, columns: [property], helpers: []) == [property])
+        #expect(SQLCompletion.insertion(of: property, for: token) == "properties->>'class'")
+        #expect(SQLCompletion.insertion(of: .init(jsonProperty: "owner's name"), for: token)
+                == "properties->>'owner''s name'")
+        #expect(property.spokenDescription == "class, JSON property")
+    }
+
     @Test func columnsCarryTheirType() {
         let candidate = SQLCompletion.Candidate(column: "POP_EST", type: "BIGINT")
         #expect(candidate.detail == "BIGINT")

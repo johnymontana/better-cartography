@@ -28,8 +28,10 @@ extension EnvironmentValues {
 final class LayerSchemaCache {
     /// By layer id; a layer the engine could not describe has none.
     private(set) var columns: [String: [ColumnInfo]] = [:]
+    private(set) var jsonProperties: [String: [ColumnInfo]] = [:]
     private(set) var helpers: [String]?
     @ObservationIgnored private var loading: Set<String> = []
+    @ObservationIgnored private var tileLayers: Set<String> = []
     /// Bumped by `reset`, so a fetch that started before it is dropped and
     /// the fields on screen (which watch it) load their layer's columns again.
     private(set) var generation = 0
@@ -46,7 +48,15 @@ final class LayerSchemaCache {
             guard generation == self.generation else { return }
             loading.remove(layerID)
             columns[layerID] = schema?.columns ?? []
+            jsonProperties[layerID] = schema?.jsonProperties ?? []
+            if schema?.table.hasPrefix("__carto_tiles_") == true { tileLayers.insert(layerID) }
         }
+    }
+
+    /// A completed scene may have discovered more tile properties. Reset
+    /// an in-flight first describe too, so a pre-fetch result cannot win.
+    func sceneDidLoad() {
+        if !tileLayers.isEmpty || !loading.isEmpty { reset() }
     }
 
     /// Forget every layer's columns (the layer list changed).
@@ -54,6 +64,8 @@ final class LayerSchemaCache {
         guard !columns.isEmpty || !loading.isEmpty else { return }
         generation += 1
         columns = [:]
+        jsonProperties = [:]
+        tileLayers = []
         loading = []
     }
 }
@@ -137,6 +149,7 @@ struct ExpressionField: View {
 
     private var columns: [SQLCompletion.Candidate] {
         (context?.schemas.columns[layerID] ?? []).map { .init(column: $0.name, type: $0.dataType) }
+        + (context?.schemas.jsonProperties[layerID] ?? []).map { .init(jsonProperty: $0.name) }
     }
 
     private var helpers: [SQLCompletion.Candidate] {
@@ -587,7 +600,7 @@ private struct CompletionList: View {
 
     private func row(_ candidate: SQLCompletion.Candidate, selected: Bool) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: candidate.kind == .column ? "tablecells" : "function")
+            Image(systemName: candidate.kind == .helper ? "function" : "tablecells")
                 .frame(width: 14)
                 .foregroundStyle(selected ? .white : .secondary)
             Text(candidate.name)

@@ -11,6 +11,8 @@ enum SQLCompletion {
         enum Kind: Hashable, Sendable {
             /// A column of the layer's table; `detail` is its DuckDB type.
             case column
+            /// One key in an MVT feature's properties object.
+            case jsonProperty
             /// A macro or render parameter (`Engine.styleSqlHelpers`).
             case helper
         }
@@ -25,6 +27,12 @@ enum SQLCompletion {
             kind = .column
         }
 
+        init(jsonProperty name: String) {
+            self.name = name
+            detail = "JSON"
+            kind = .jsonProperty
+        }
+
         init(helper name: String) {
             self.name = name
             detail = nil
@@ -36,6 +44,7 @@ enum SQLCompletion {
             switch kind {
             case .column: "\(name), \(detail ?? "") column"
             case .helper: "\(name), helper"
+            case .jsonProperty: "\(name), JSON property"
             }
         }
     }
@@ -93,7 +102,7 @@ enum SQLCompletion {
         let wanted = token.prefix.lowercased()
         return (columns + helpers).filter { candidate in
             candidate.name.lowercased().hasPrefix(wanted)
-                && !(candidate.name == token.prefix && !token.quoted)
+                && !(candidate.name == token.prefix && !token.quoted && candidate.kind != .jsonProperty)
         }
     }
 
@@ -101,6 +110,9 @@ enum SQLCompletion {
     /// whose name is not a plain SQL identifier (`pop est`, `1 Seen`, a
     /// keyword) in double quotes, as is any name typed after a `"`.
     static func insertion(of candidate: Candidate, for token: Token) -> String {
+        if candidate.kind == .jsonProperty {
+            return "properties->>'" + candidate.name.replacingOccurrences(of: "'", with: "''") + "'"
+        }
         if token.quoted || (candidate.kind == .column && needsQuoting(candidate.name)) {
             return quoted(candidate.name)
         }

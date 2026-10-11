@@ -308,6 +308,51 @@
           ]
         },
         {
+          "description": "Vector tiles cached in the project database in Web Mercator.",
+          "type": "object",
+          "properties": {
+            "url": {
+              "$ref": "#/$defs/TileUrl"
+            },
+            "source_layer": {
+              "type": "string"
+            },
+            "min_zoom": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "max_zoom": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "attribution": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "table": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "tiles"
+            }
+          },
+          "required": [
+            "kind",
+            "url",
+            "source_layer",
+            "min_zoom",
+            "max_zoom",
+            "table"
+          ]
+        },
+        {
           "description": "A file read on demand through GDAL (not imported). Not drawn yet:\na render leaves the layer empty and warns, naming it.",
           "type": "object",
           "properties": {
@@ -338,6 +383,27 @@
           "required": [
             "kind",
             "path"
+          ]
+        }
+      ]
+    },
+    "TileUrl": {
+      "description": "Where an on-demand vector tile set is read. Tile cache tables are\nshared by source, while each map layer selects one named source layer.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "xyz"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "url"
           ]
         }
       ]

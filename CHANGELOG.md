@@ -10,12 +10,21 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   local CI. Missing caches and failed clones fall back cleanly to a cold build; concurrent
   local CI runs serialize so they cannot copy or reset a running build (#244).
 ### Fixed
+- SQL completion refreshes newly discovered vector tile properties after a scene loads,
+  using the reserved tile-cache namespace (#216, #258).
 - Joined-table snapshots live in the reserved `__carto_join_` namespace, so later file
   imports cannot overwrite the source values used by Undo and Redo (#280).
+- Table joins reject vector tile caches before reading a source file or changing data;
+  joins continue to support imported vector layers (#205, #216).
+- Vector tile caches use the reserved `__carto_tiles_` namespace, preventing file imports
+  from replacing cached features or fetch records (#216, #258).
 - Wide attribute tables use native reusable cells, preventing excessive memory use and
   stalls when opening or switching a layer with hundreds of columns (#204).
 
 ### Added
+- Add MVT vector tile layers from XYZ URLs, with persistent bounded caches, stable feature IDs,
+  JSON attribute SQL and completion, projection-aware zoom selection, and the same styles and
+  export backends as imported vectors (#216).
 - Marker reshaping (#253): shape and SVG markers accept SQL-capable lateral `offset`
   and `smooth` settings, also editable in the inspector. Matching stroke values aligns
   interval ticks and vertices with smoothed, offset lines and polygon outlines; existing

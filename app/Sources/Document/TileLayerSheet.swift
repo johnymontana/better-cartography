@@ -7,6 +7,8 @@ import SwiftUI
 struct TileLayerSheet: View {
     let document: MapDocument
     let close: () -> Void
+    @State private var kind = TileKind.raster
+    @State private var sourceLayer = "water"
     @State private var preset = TilePreset.openStreetMap
     @State private var name = "OpenStreetMap"
     @State private var url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -19,27 +21,53 @@ struct TileLayerSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Add Tile Layer").font(.title2)
             Form {
-                Picker("Preset", selection: $preset) {
-                    ForEach(TilePreset.allCases) { Text($0.rawValue).tag($0) }
+                Picker("Kind", selection: $kind) {
+                    ForEach(TileKind.allCases) { Text($0.rawValue).tag($0) }
+                }
+                if kind == .raster {
+                    Picker("Preset", selection: $preset) {
+                        ForEach(TilePreset.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                } else {
+                    TextField("Source layer", text: $sourceLayer, prompt: Text("water, transportation, place…"))
                 }
                 TextField("Name", text: $name)
-                TextField("URL template", text: $url, prompt: Text("https://…/{z}/{x}/{y}.png"))
+                TextField("URL template", text: $url, prompt: Text(kind == .raster ? "https://…/{z}/{x}/{y}.png" : "https://…/{z}/{x}/{y}.pbf"))
                     .textContentType(.URL)
                 Stepper("Maximum zoom: \(maximumZoom)", value: $maximumZoom, in: 0...22)
-                TextField("Subdomains", text: $subdomains, prompt: Text("a,b,c — only for {s} templates"))
+                if kind == .raster {
+                    TextField("Subdomains", text: $subdomains, prompt: Text("a,b,c — only for {s} templates"))
+                }
                 TextField("Attribution", text: $attribution)
             }
-            Text("Use {z}, {x} and {y}; use {-y} for TMS tiles. Tiles are drawn under your data and cached in saved maps.")
+            Text(kind == .raster
+                 ? "Use {z}, {x} and {y}; use {-y} for TMS tiles. Tiles are drawn under your data and cached in saved maps."
+                 : "Choose a named source layer in the MVT tile set. Style its attributes with SQL such as properties->>'class'. Visited tiles are cached in saved maps.")
                 .font(.caption).foregroundStyle(.secondary)
             if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel, action: close).keyboardShortcut(.cancelAction)
                 Button("Add Tile Layer", action: add).keyboardShortcut(.defaultAction)
-                    .disabled(url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              || (kind == .vector && sourceLayer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
         }
         .padding(20).frame(width: 560)
+        .onChange(of: kind) { _, value in
+            if value == .vector {
+                name = "Water"
+                url = "https://tiles.openfreemap.org/planet/20261004_113936_pt/{z}/{x}/{y}.pbf"
+                maximumZoom = 14
+                attribution = "© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors"
+            } else {
+                name = preset.rawValue
+                url = preset.url
+                maximumZoom = preset.maximumZoom
+                attribution = preset.attribution
+            }
+            error = nil
+        }
         .onChange(of: preset) { _, value in
             guard value != .custom else { return }
             name = value.rawValue
@@ -53,20 +81,34 @@ struct TileLayerSheet: View {
 
     private func add() {
         let credits = attribution.trimmingCharacters(in: .whitespacesAndNewlines)
-        let spec = TileLayerSpec(
-            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            url: url.trimmingCharacters(in: .whitespacesAndNewlines),
-            minZoom: 0, maxZoom: UInt8(maximumZoom), tileSize: 256,
-            subdomains: subdomains.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) },
-            attribution: credits.isEmpty ? nil : credits
-        )
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
         document.performEngineEdit("Add Tile Layer", onError: { error = tableErrorMessage($0) }) { engine in
-            let layer = try engine.addTileLayer(spec: spec)
+            let layer: LayerSummary
+            if kind == .vector {
+                layer = try engine.addVectorTileLayer(spec: VectorTileSpec(
+                    name: cleanName, url: .xyz(url: cleanURL),
+                    sourceLayer: sourceLayer.trimmingCharacters(in: .whitespacesAndNewlines),
+                    minZoom: 0, maxZoom: UInt8(maximumZoom),
+                    attribution: credits.isEmpty ? nil : credits))
+            } else {
+                layer = try engine.addTileLayer(spec: TileLayerSpec(
+                    name: cleanName, url: cleanURL,
+                    minZoom: 0, maxZoom: UInt8(maximumZoom), tileSize: 256,
+                    subdomains: subdomains.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) },
+                    attribution: credits.isEmpty ? nil : credits))
+            }
             document.state.selectedLayerIDs = [layer.id]
             close()
             return true
         }
     }
+}
+
+private enum TileKind: String, CaseIterable, Identifiable {
+    case raster = "Raster tiles (XYZ/TMS)"
+    case vector = "Vector tiles (MVT)"
+    var id: String { rawValue }
 }
 
 private enum TilePreset: String, CaseIterable, Identifiable {

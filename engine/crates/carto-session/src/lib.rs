@@ -33,18 +33,20 @@ use serde::{Deserialize, Serialize};
 
 mod data_commands;
 mod tile_layers;
+mod vector_tiles;
 pub use tile_layers::TileLayerSpec;
 mod joins;
+pub use vector_tiles::VectorTileSpec;
 mod projection;
 pub use carto_data::JoinSummary;
 pub use data_commands::{AddColumn, DropColumn, JoinColumns, SetColumn};
 use data_commands::{DataLink, UNDO_TABLE_PREFIX, drop_undo_tables};
 
-pub use carto_core::Bbox;
 pub use carto_core::library::{ColorRamp, RampKind, Swatch, SymbolLayerKind};
 /// The style model, for callers that convert it (the UniFFI layer's typed
 /// style records).
 pub use carto_core::style;
+pub use carto_core::{Bbox, TileUrl};
 
 /// A raster source copied while the session is locked. Metadata reads and
 /// style preparation may block on HTTP, so run them after releasing the lock.
@@ -262,6 +264,8 @@ pub struct LayerSchema {
     /// Every column in table order, the geometry column included, with
     /// DuckDB's type name (`VARCHAR`, `BIGINT`, `GEOMETRY('EPSG:4326')`).
     pub columns: Vec<ColumnInfo>,
+    /// Keys observed in a tile layer's properties JSON (up to 100), each typed JSON.
+    pub json_properties: Vec<ColumnInfo>,
 }
 
 /// What a piece of style SQL is, for [`Session::check_style_sql`]: a rule's
@@ -1417,6 +1421,10 @@ impl Session {
                 out.push(LayerSummary {
                     attribution: match &l.kind {
                         LayerKind::Raster { source, .. } => source.attribution().map(str::to_owned),
+                        LayerKind::Vector {
+                            source: VectorSource::Tiles { attribution, .. },
+                            ..
+                        } => attribution.clone(),
                         _ => None,
                     },
                     id: l.id.to_string(),
@@ -2414,6 +2422,10 @@ impl Session {
                 ..
             } => Ok((table, geometry_column, crs)),
             LayerKind::Vector {
+                source: VectorSource::Tiles { table, .. },
+                ..
+            } => Ok((table, "geom", &Crs::WEB_MERCATOR)),
+            LayerKind::Vector {
                 source: VectorSource::File { .. },
                 ..
             } => Err(SessionError::Other(format!(
@@ -2429,6 +2441,9 @@ impl Session {
     /// style SQL can refer to, for the inspector, `carto describe` and the
     /// agent's `describe_layer`.
     pub fn describe_layer(&self, id: &str) -> Result<LayerSchema, SessionError> {
+        if let Some(schema) = self.vector_tile_schema(id)? {
+            return Ok(schema);
+        }
         let (table, geometry_column, crs) = self.layer_table(id)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         Ok(LayerSchema {
@@ -2438,6 +2453,7 @@ impl Session {
             crs: crs.to_auth_string(),
             row_count: db.row_count(table)?,
             columns: db.describe(table)?,
+            json_properties: Vec::new(),
         })
     }
 
@@ -2476,6 +2492,8 @@ impl Session {
             crs: &source_crs,
             // The table's own columns are what style SQL sees either way.
             generalized: None,
+            extra_where: None,
+            feature_id_column: None,
         };
         let (filter, property) = match kind.property() {
             None => (Some(sql), None),
@@ -2493,6 +2511,7 @@ impl Session {
     /// keeps ([`Database::query_table`]). The filter is guarded as style
     /// SQL is, and nothing is written, so a locked layer may be read.
     pub fn query_table(&self, id: &str, query: &TableQuery) -> Result<TablePage, SessionError> {
+        self.require_imported_attributes(id)?;
         let (table, geometry_column, _) = self.layer_table(id)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         Ok(db.query_table(table, geometry_column, query)?)
@@ -2509,6 +2528,7 @@ impl Session {
         id: &str,
         filter: &str,
     ) -> Result<Option<String>, SessionError> {
+        self.require_imported_attributes(id)?;
         let (table, _, _) = self.layer_table(id)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         match db.check_filter(table, filter) {
@@ -2526,6 +2546,7 @@ impl Session {
         id: &str,
         feature_ids: &[i64],
     ) -> Result<Option<Bbox>, SessionError> {
+        self.require_imported_attributes(id)?;
         let (table, geometry_column, crs) = self.layer_table(id)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         Ok(db.features_extent(
@@ -2579,6 +2600,7 @@ impl Session {
     /// not the render parameters (`scale_denominator`, `view_bbox`), which
     /// only a render has.
     pub fn check_column_expr(&self, id: &str, expr: &str) -> Result<Option<String>, SessionError> {
+        self.require_imported_attributes(id)?;
         let (table, _, _) = self.layer_table(id)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         Ok(column_check(db.check_column_expr(table, expr, None))?.err())
@@ -2608,6 +2630,7 @@ impl Session {
         data_type: Option<&str>,
         expr: &str,
     ) -> Result<(), SessionError> {
+        self.require_imported_attributes(id)?;
         let (table, _, _) = self.layer_table(id)?;
         let table = table.to_string();
         self.check_unlocked(Self::parse_id(id)?)?;
@@ -2694,6 +2717,7 @@ impl Session {
         id: &str,
         name: &str,
     ) -> Result<(String, String, String), SessionError> {
+        self.require_imported_attributes(id)?;
         let (table, geometry_column, _) = self.layer_table(id)?;
         self.check_unlocked(Self::parse_id(id)?)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;

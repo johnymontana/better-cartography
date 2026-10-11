@@ -10,7 +10,7 @@ struct AttributeTableTests {
 
     nonisolated private static func schema(_ layer: String) -> LayerSchema {
         LayerSchema(table: layer, geometryColumn: "geom", geometryType: nil, crs: "EPSG:4326",
-                    rowCount: 401, columns: columns)
+                    rowCount: 401, columns: columns, jsonProperties: [])
     }
 
     private func settle(_ condition: @MainActor () -> Bool) async throws {

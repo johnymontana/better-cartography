@@ -29,6 +29,7 @@ impl Session {
         columns: Option<&[String]>,
         prefix: Option<&str>,
     ) -> Result<JoinSummary, SessionError> {
+        self.require_imported_attributes(id)?;
         let (table, _, _) = self.layer_table(id)?;
         let table = table.to_owned();
         self.check_unlocked(Self::parse_id(id)?)?;
@@ -346,6 +347,43 @@ mod tests {
             session.database().unwrap().query_json(joined()).unwrap(),
             before
         );
+    }
+
+    #[test]
+    fn tile_layers_refuse_joins_before_reading_files_or_changing_data() {
+        let Some((mut session, _, dir)) = project() else {
+            return;
+        };
+        let layer = session
+            .add_vector_tile_layer(crate::VectorTileSpec {
+                name: "Water".into(),
+                url: crate::TileUrl::Xyz("https://tiles.example/{z}/{x}/{y}.pbf".into()),
+                source_layer: "water".into(),
+                min_zoom: 0,
+                max_zoom: 14,
+                attribution: None,
+            })
+            .unwrap();
+        let before = session.project.clone();
+        let tables = session.database().unwrap().list_tables().unwrap();
+        let revision = session.data_revision;
+        let undo = session.undo_label().map(str::to_owned);
+        let error = session
+            .join_table(
+                &layer.id,
+                &dir.path().join("missing.csv"),
+                "fid",
+                "id",
+                None,
+                None,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("require imported vector data"), "{error}");
+        assert_eq!(session.project, before);
+        assert_eq!(session.database().unwrap().list_tables().unwrap(), tables);
+        assert_eq!(session.data_revision, revision);
+        assert_eq!(session.undo_label(), undo.as_deref());
     }
 
     #[test]

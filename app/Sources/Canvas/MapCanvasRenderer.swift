@@ -34,6 +34,8 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     var onSettledFrame: (() -> Void)?
     /// Clear selection geometry as soon as a live frame or resize starts.
     var onUnsettledFrame: (() -> Void)?
+    /// A fresh scene may have fetched new vector-tile properties.
+    var onSceneReady: (() -> Void)?
 
     /// The drawable size changed recently (live resize, sidebar animation).
     private var resizing = false
@@ -61,8 +63,11 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     /// Redraw `view` whenever the engine's render thread has built a scene
     /// it asked for (a settled frame drew the previous one meanwhile).
     func redrawWhenScenesAreReady(in view: MTKView) {
-        engine.setSceneObserver(observer: SceneReadyRelay { [weak view] in
-            Task { @MainActor in view?.needsDisplay = true }
+        engine.setSceneObserver(observer: SceneReadyRelay { [weak self, weak view] in
+            Task { @MainActor in
+                view?.needsDisplay = true
+                self?.onSceneReady?()
+            }
         })
     }
 

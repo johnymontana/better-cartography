@@ -14,3 +14,8 @@ own, beyond the Apache-2.0/MIT crates listed by `cargo tree`:
   this project does not use them. Its dependencies tiny-skia-path
   (BSD-3-Clause), fontdb, harfrust and imagesize (MIT) are likewise linked
   unmodified.
+
+- geozero 0.15 (https://github.com/georust/geozero), MVT decoding and
+  geometry conversion (carto-data::tiles, #216), Apache-2.0 OR MIT,
+  unmodified. Its protobuf reader uses prost 0.14 (Apache-2.0); compressed
+  tile payloads use flate2 (Apache-2.0 OR MIT) with its pure Rust backend.

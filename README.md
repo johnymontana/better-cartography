@@ -110,3 +110,43 @@ viewports are skipped. Remote COGs do not create a disk cache in the package's
 defaults, including its 10-second connection and 30-second request timeouts. HTTP
 directory probing is disabled only for remote opens, so local world files and
 external overviews remain available.
+
+## Vector tiles
+
+Use **File → Add Tile Layer… → Vector tiles (MVT)**, or add a named source layer from an
+HTTP(S) XYZ template:
+
+```sh
+carto add /tmp/demo.bcarto \
+  --mvt 'https://tiles.openfreemap.org/planet/20261004_113936_pt/{z}/{x}/{y}.pbf' \
+  --source-layer water --name Water \
+  --attribution '© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors'
+```
+
+This OpenFreeMap template was verified on 2026-10-10; retrieve the current template from
+[its TileJSON](https://tiles.openfreemap.org/planet) when a snapshot expires. Tile layers
+use the same style rules and SQL as imported data. Attributes are JSON: a filter can be
+`properties->>'class' = 'ocean'`, and a fill expression can be
+`CASE properties->>'class' WHEN 'ocean' THEN '#cfe3f3' ELSE '#9cc7e6' END`.
+`carto describe` and the inspector's SQL completion list up to 100 observed property keys;
+completion inserts their JSON extraction expression. The attribute table and field
+calculator currently apply to imported vectors; the remote tile cache is read-only.
+
+Decoded geometry is stored in Web Mercator in a `__carto_tiles_<source hash>` table inside
+`data.duckdb`. Source layers from the same URL share that table; stable feature IDs survive
+re-fetches. Saved maps reopen offline in previously visited areas and zoom levels. Zooms
+are selected for 512-point tiles and at most 64 tiles are requested per scene; broad views
+use a lower zoom, or display a warning if the source's minimum zoom cannot fit that limit.
+The cache keeps at most two million feature rows, evicting the oldest tiles. Tile buffers
+are retained, so adjacent features can overlap. Gzipped tiles and absent (404/204) tiles
+are supported. Tile layers do not change Zoom to Data's extent. In this first slice vector
+tile fetching runs synchronously on the render thread; background loading follows the
+raster loader in a subsequent change.
+
+The deterministic tests use a local tile server. To run the optional live decoder check:
+
+```sh
+cd engine
+cargo test --workspace openfreemap_water_network_smoke -- --ignored
+# Optional override: CARTO_MVT_URL='https://…/{z}/{x}/{y}.pbf'
+```

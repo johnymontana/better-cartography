@@ -271,7 +271,7 @@ pub(crate) fn drawn_layers<'a>(project: &'a Project, vp: &Viewport) -> Vec<&'a L
             match &layer.kind {
                 LayerKind::Group { children } => walk(children, scale, out),
                 LayerKind::Vector {
-                    source: VectorSource::Table { .. },
+                    source: VectorSource::Table { .. } | VectorSource::Tiles { .. },
                     ..
                 }
                 | LayerKind::Raster { .. } => out.push(layer),
@@ -340,7 +340,7 @@ fn assemble_layer(
             labels.leave_group();
         }
         LayerKind::Vector {
-            source: VectorSource::Table { .. },
+            source: VectorSource::Table { .. } | VectorSource::Tiles { .. },
             style,
             ..
         } => {
@@ -425,12 +425,7 @@ pub(crate) fn build_fragment(
         ));
     }
     let LayerKind::Vector {
-        source:
-            VectorSource::Table {
-                table,
-                geometry_column,
-                crs,
-            },
+        source,
         style,
         label_overrides,
     } = &layer.kind
@@ -439,13 +434,81 @@ pub(crate) fn build_fragment(
     };
     let mut group = Group::default();
     let mut warnings = Vec::new();
-    let source_crs = crs.to_auth_string();
     let target_crs = project.crs.to_auth_string();
+    let (table, geometry_column, source_crs, tile_filter) = match source {
+        VectorSource::Table {
+            table,
+            geometry_column,
+            crs,
+        } => (
+            table.as_str(),
+            geometry_column.as_str(),
+            crs.to_auth_string(),
+            None,
+        ),
+        VectorSource::Tiles {
+            url,
+            table,
+            source_layer,
+            min_zoom,
+            max_zoom,
+            ..
+        } => {
+            use carto_data::tiles::{
+                MERCATOR_WIDTH, TileCoord, XyzFetcher, tile_zoom, tiles_for_window,
+            };
+            let width = vp.extent.width() / f64::from(vp.width_px.max(1));
+            let centre = [
+                (vp.extent.min_x + vp.extent.max_x) / 2.0,
+                (vp.extent.min_y + vp.extent.max_y) / 2.0,
+            ];
+            let mapped = carto_data::transform_points(
+                &[centre, [centre[0] + width, centre[1]]],
+                &target_crs,
+                "EPSG:3857",
+            );
+            let metres = match (mapped[0], mapped[1]) {
+                (Some(a), Some(b)) => (b[0] - a[0]).hypot(b[1] - a[1]),
+                _ => MERCATOR_WIDTH / 512.0,
+            };
+            let z = tile_zoom(metres, *min_zoom, *max_zoom);
+            let window = carto_data::layer_window(query_rect(&vp.extent), "EPSG:3857", &target_crs)
+                .unwrap_or_else(|| TileCoord { z: 0, x: 0, y: 0 }.bounds());
+            let tiles = tiles_for_window(window, z, *min_zoom);
+            if tiles.is_empty() {
+                warnings.push(format!(
+                    "layer “{}”: tile coverage exceeds 64 tiles at minimum zoom {}",
+                    layer.name, min_zoom
+                ));
+                return Ok(Fragment {
+                    warnings,
+                    ..Default::default()
+                });
+            }
+            let z = tiles[0].z;
+            let carto_core::TileUrl::Xyz(template) = url;
+            let fetched = XyzFetcher::new(template)
+                .and_then(|fetcher| db.ensure_tiles(table, &tiles, &fetcher));
+            if let Err(error) = fetched {
+                warnings.push(format!("layer “{}”: vector tiles: {error}", layer.name));
+                // Keep showing already cached regions when a server fails.
+                db.tile_table(table)?;
+            }
+            let source_layer = source_layer.replace('\'', "''");
+            (
+                table.as_str(),
+                "geom",
+                "EPSG:3857".into(),
+                Some(format!("z = {z} AND source_layer = '{source_layer}'")),
+            )
+        }
+        VectorSource::File { .. } => return Ok(Fragment::default()),
+    };
     let scale_denominator = map_scale_denominator(project, vp);
     // The geometry simplified for the scale (#11), unless the style asks for
     // it as stored. If the simplified copy cannot be made the layer draws
     // its own geometry, with a warning.
-    let generalized = if style.generalize {
+    let generalized = if style.generalize && tile_filter.is_none() {
         db.generalized_for_scale(table, geometry_column, &source_crs, scale_denominator)
             .unwrap_or_else(|e| {
                 warnings.push(format!(
@@ -463,6 +526,8 @@ pub(crate) fn build_fragment(
         geometry_column,
         crs: &source_crs,
         generalized: generalized.as_deref(),
+        extra_where: tile_filter.as_deref(),
+        feature_id_column: tile_filter.as_ref().map(|_| "fid"),
     };
     let params = RenderParams {
         target_crs: &target_crs,

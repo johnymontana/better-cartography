@@ -1878,6 +1878,8 @@ mod tests {
         geometry_column: "geom",
         crs: "EPSG:4326",
         generalized: None,
+        extra_where: None,
+        feature_id_column: None,
     };
 
     /// Web Mercator coordinates of a longitude and latitude.
@@ -2200,6 +2202,8 @@ mod tests {
             geometry_column: "geom",
             crs: "EPSG:3857",
             generalized: None,
+            extra_where: None,
+            feature_id_column: None,
         };
         let (names, bbox) = view_bbox_in(&db, &merc, &view_of("EPSG:4326", near_a));
         assert_eq!(names, ["A"]);
@@ -2277,6 +2281,8 @@ mod tests {
                 geometry_column: "geom",
                 crs,
                 generalized: None,
+                extra_where: None,
+                feature_id_column: None,
             };
             let (names, bbox) = view_bbox_in(&db, &source, &params(None));
             assert_eq!(names, ["P", "Q", "R"], "{crs}");
@@ -3583,6 +3589,8 @@ mod tests {
                 geometry_column: "geom",
                 crs: PARIS_DEGREES,
                 generalized: None,
+                extra_where: None,
+                feature_id_column: None,
             };
             let params = |window| RenderParams {
                 target_crs: target,
@@ -3889,6 +3897,8 @@ mod tests {
                     geometry_column: "geom",
                     crs,
                     generalized: None,
+                    extra_where: None,
+                    feature_id_column: None,
                 };
                 let params = |window| RenderParams {
                     target_crs: target,
@@ -3986,6 +3996,8 @@ mod tests {
                 geometry_column: "geom",
                 crs,
                 generalized: None,
+                extra_where: None,
+                feature_id_column: None,
             };
             let params = |window| RenderParams {
                 target_crs: target,
@@ -4579,6 +4591,8 @@ mod tests {
             geometry_column: "geom",
             crs: "EPSG:4326",
             generalized: None,
+            extra_where: None,
+            feature_id_column: None,
         };
         let rule = VectorStyle::default_point().rules[0].clone();
         let everything = Bbox::new(-1.0, -1.0, 101.0, 51.0);
@@ -4891,6 +4905,8 @@ mod tests {
             geometry_column: "geom",
             crs: "EPSG:4326",
             generalized: None,
+            extra_where: None,
+            feature_id_column: None,
         };
         let simplified = TableSource {
             generalized: Some(&generalized),

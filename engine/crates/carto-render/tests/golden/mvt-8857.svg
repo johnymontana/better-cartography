@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <rect fill="#ffffff" height="200" id="background" width="320"/>
+  <g data-layer="water" id="water">
+    <path d="M68.22 25.81L251.78 25.81L251.78 174.19L68.22 174.19L68.22 25.81ZM105.97 33.82L105.97 166.18L214.03 166.18L214.03 33.82L105.97 33.82Z" data-id="8361414829423483759" fill="#9cc7e6" fill-rule="evenodd" id="water.8361414829423483759"/>
+  </g>
+  <g data-layer="Tile bounds" data-name="Tile bounds" id="Tile_bounds">
+    <path d="M68.22 174.19L68.22 25.81L251.78 25.81L251.78 174.19L68.22 174.19Z" data-id="0" fill="none" fill-rule="evenodd" id="Tile_bounds.0" stroke="#2e7d32" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.2"/>
+  </g>
+</svg>
