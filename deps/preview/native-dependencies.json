@@ -1,0 +1,18 @@
+{
+  "gdal": {
+    "version": "3.13.1",
+    "url": "https://github.com/OSGeo/gdal/releases/download/v3.13.1/gdal-3.13.1.tar.gz",
+    "sha256": "e04e9813bd215b56753d5554330c53be25f3df2d7ed7e6413a19e6b66751c675",
+    "license": "MIT and notices in LICENSE.TXT"
+  },
+  "homebrew": {
+    "proj": {"version": "9.8.1", "license": "MIT", "notices": ["COPYING"]},
+    "geos": {"version": "3.14.1", "license": "LGPL-2.1-or-later", "notices": ["COPYING"], "source_url": "https://download.osgeo.org/geos/geos-3.14.1.tar.bz2", "source_sha256": "3c20919cda9a505db07b5216baa980bacdaa0702da715b43f176fb07eff7e716"},
+    "libtiff": {"version": "4.7.1_1", "license": "libtiff", "notices": ["LICENSE.md"]},
+    "jpeg-turbo": {"version": "3.1.4.1", "license": "IJG and BSD-3-Clause and Zlib", "notices": ["LICENSE.md"], "source_url": "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.4.1/libjpeg-turbo-3.1.4.1.tar.gz", "source_sha256": "ecae8008e2cc9ade2f2c1bb9d5e6d4fb73e7c433866a056bd82980741571a022"},
+    "libpng": {"version": "1.6.58", "license": "Libpng", "notices": ["LICENSE"]},
+    "zstd": {"version": "1.5.7_1", "license": "BSD-3-Clause", "notices": ["LICENSE"]},
+    "xz": {"version": "5.8.3", "license": "0BSD (liblzma)", "notices": ["COPYING", "COPYING.0BSD", "COPYING.LGPLv2.1"]},
+    "webp": {"version": "1.6.0", "license": "BSD-3-Clause", "notices": ["COPYING"]}
+  }
+}

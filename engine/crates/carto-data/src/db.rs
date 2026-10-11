@@ -49,7 +49,11 @@ pub const STORAGE_VERSION: &str = "v1.5.0";
 /// The configuration of every project connection: databases it creates are
 /// written in [`STORAGE_VERSION`].
 fn config() -> Result<duckdb::Config, DataError> {
-    Ok(duckdb::Config::default().with("storage_compatibility_version", STORAGE_VERSION)?)
+    let config = match crate::runtime::resources() {
+        Some(resources) => resources.config()?,
+        None => duckdb::Config::default(),
+    };
+    Ok(config.with("storage_compatibility_version", STORAGE_VERSION)?)
 }
 
 /// Databases opened so far in this process, for [`Database::id`].
@@ -128,15 +132,19 @@ pub struct ImportSummary {
 impl Database {
     pub fn open_in_memory() -> Result<Self, DataError> {
         let conn = Connection::open_in_memory_with_flags(config()?)?;
-        conn.execute_batch("INSTALL spatial;")
-            .map_err(spatial_error)?;
+        if crate::runtime::resources().is_none() {
+            conn.execute_batch("INSTALL spatial;")
+                .map_err(spatial_error)?;
+        }
         Self::init(conn, DATABASES_OPENED.fetch_add(1, Ordering::Relaxed) + 1)
     }
 
     pub fn open(path: &Path) -> Result<Self, DataError> {
         let conn = Connection::open_with_flags(path, config()?)?;
-        conn.execute_batch("INSTALL spatial;")
-            .map_err(spatial_error)?;
+        if crate::runtime::resources().is_none() {
+            conn.execute_batch("INSTALL spatial;")
+                .map_err(spatial_error)?;
+        }
         Self::init(conn, DATABASES_OPENED.fetch_add(1, Ordering::Relaxed) + 1)
     }
 
@@ -162,10 +170,13 @@ impl Database {
     }
 
     fn init(conn: Connection, id: u64) -> Result<Self, DataError> {
-        // INSTALL (in `open`) downloads the extension on first use (into
-        // ~/.duckdb). Packaged builds set `extension_directory` to the bundle
-        // before this runs. Loading it again on a clone is a no-op.
-        conn.execute_batch("LOAD spatial;").map_err(spatial_error)?;
+        // Packaged apps load the signed extension by absolute bundle path;
+        // development retains DuckDB's normal per-user installation cache.
+        if let Some(resources) = crate::runtime::resources() {
+            resources.load_spatial(&conn)?;
+        } else {
+            conn.execute_batch("LOAD spatial;").map_err(spatial_error)?;
+        }
         for statement in helper_macros_sql() {
             conn.execute_batch(&statement).map_err(|e| {
                 let name = macro_name(&statement).unwrap_or_default();

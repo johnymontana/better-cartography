@@ -16,6 +16,7 @@ use crate::DataError;
 /// configuration (including environment variables) always takes precedence.
 /// No extension allow-list is set: signed and extensionless COG URLs work too.
 pub fn configure_gdal() {
+    crate::runtime::begin_use();
     static CONFIGURED: Once = Once::new();
     CONFIGURED.call_once(|| {
         for (key, value) in HTTP_DEFAULTS {

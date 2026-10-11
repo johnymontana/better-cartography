@@ -51,6 +51,11 @@ pub use carto_core::library::{ColorRamp, RampKind, Swatch, SymbolLayerKind};
 pub use carto_core::style;
 pub use carto_core::{Bbox, TileUrl};
 
+/// Set the packaged app's native resources before creating any session.
+pub fn initialize_bundled_runtime(directory: &Path) -> Result<(), SessionError> {
+    Ok(carto_data::runtime::initialize_bundled_runtime(directory)?)
+}
+
 /// A raster source copied while the session is locked. Metadata reads and
 /// style preparation may block on HTTP, so run them after releasing the lock.
 #[derive(Clone, Debug, PartialEq)]
@@ -1153,6 +1158,7 @@ pub struct Session {
 
 impl Session {
     pub fn new(name: impl Into<String>) -> Self {
+        carto_data::runtime::begin_use();
         Session {
             project: Project::new(name),
             history: History::new(),
@@ -1218,6 +1224,7 @@ impl Session {
     }
 
     pub fn open_package(dir: &Path) -> Result<Self, SessionError> {
+        carto_data::runtime::begin_use();
         let project = package::load(dir)?;
         let assets = Assets::read_dir(&dir.join(package::ASSETS_DIR))?;
         let db_path = package::database_path(dir);

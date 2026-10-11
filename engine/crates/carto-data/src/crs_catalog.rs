@@ -100,6 +100,7 @@ fn lon_span(west: f64, east: f64) -> f64 {
 /// order: EPSG first, then ESRI, then the others by name, each by code.
 /// Read from GDAL once, on first use, then kept.
 pub fn catalog() -> &'static [CrsEntry] {
+    crate::runtime::begin_use();
     static CATALOG: OnceLock<Vec<CrsEntry>> = OnceLock::new();
     CATALOG.get_or_init(|| {
         let mut entries = read_catalog();

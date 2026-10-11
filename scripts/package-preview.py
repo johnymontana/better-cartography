@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Package a verified local Release build without modifying the build product."""
+
+import argparse
+from datetime import datetime, timezone
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parent.parent
+DUCKDB_VERSION = "1.5.6"
+DUCKDB_CRATE_VERSION = "1.10506.0"
+SPATIAL_GZ_SHA256 = "a5f5ee0e73379ce7dcc7a8745cf199a0aea56726f82998af4386132fd1147249"
+SPATIAL_SHA256 = "e326286e0ff4651680bfa2918fb22990fed50cb7d27d79dd21143ac7e74b0da9"
+SPATIAL_URL = f"https://extensions.duckdb.org/v{DUCKDB_VERSION}/osx_arm64/spatial.duckdb_extension.gz"
+
+
+def run(*args, **kwargs):
+    return subprocess.run([str(arg) for arg in args], check=True, **kwargs)
+
+
+def output(*args):
+    return subprocess.check_output([str(arg) for arg in args], text=True).strip()
+
+
+def sha256(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def spatial_extension():
+    """Pin the official bytes, including DuckDB's own extension signature."""
+    import tomllib
+    lock = tomllib.loads((ROOT / "engine/Cargo.lock").read_text())
+    actual = next(p["version"] for p in lock["package"] if p["name"] == "libduckdb-sys")
+    require(actual == DUCKDB_CRATE_VERSION, "Update and validate the spatial extension pin for this DuckDB version")
+    cache = ROOT / "deps/downloads" / f"duckdb-{DUCKDB_VERSION}" / "extensions"
+    cache.mkdir(parents=True, exist_ok=True)
+    extension = cache / "spatial.duckdb_extension"
+    if extension.exists():
+        require(sha256(extension) == SPATIAL_SHA256, "Cached spatial extension checksum mismatch")
+        return extension
+    with tempfile.TemporaryDirectory(prefix="spatial-", dir=cache) as directory:
+        archive = Path(directory) / "spatial.gz"
+        run("curl", "--fail", "--location", "--retry", "3", SPATIAL_URL, "--output", archive)
+        require(sha256(archive) == SPATIAL_GZ_SHA256, "Downloaded spatial extension checksum mismatch")
+        expanded = Path(directory) / "spatial.duckdb_extension"
+        with gzip.open(archive, "rb") as source, expanded.open("wb") as target:
+            shutil.copyfileobj(source, target)
+        require(sha256(expanded) == SPATIAL_SHA256, "Expanded spatial extension checksum mismatch")
+        expanded.replace(extension)
+    return extension
+
+
+def package(args):
+    require(re.fullmatch(r"\d+\.\d+\.\d+-[0-9A-Za-z.-]+", args.version), "Use an explicit prerelease version, e.g. 0.1.0-m1")
+    require(output("uname", "-m") == "arm64", "Package on an Apple silicon Mac")
+    require(not output("git", "-C", ROOT, "status", "--porcelain", "--untracked-files=normal"),
+            "Commit source changes before packaging")
+    commit = output("git", "-C", ROOT, "rev-parse", "--verify", f"{args.source_commit or 'HEAD'}^{{commit}}")
+    run("git", "-C", ROOT, "diff", "--exit-code", commit, "HEAD")
+    build = json.loads((ROOT / "app/build/PreviewBuild.json").read_text())
+    run("git", "-C", ROOT, "diff", "--exit-code", build["source_commit"], commit, "--", "app", "engine", "vendor")
+    require(sha256(ROOT / "engine/Cargo.lock") == build["cargo_lock_sha256"], "Cargo lockfile differs from the Release build")
+    resolved = ROOT / "app/BetterCartography.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+    require(json.loads(resolved.read_text())["pins"] == build["swift_packages"],
+            "Swift package pins differ from the Release build")
+    app = args.app.resolve()
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    executable = app / "Contents/MacOS" / info["CFBundleExecutable"]
+    require(build["configuration"] == "Release" and build["architecture"] == "arm64", "A Release arm64 build is required")
+    require(sha256(executable) == build["executable_sha256"], "App executable differs from the recorded Release build")
+    require(output("lipo", "-archs", executable) == "arm64", "Unexpected app architecture")
+    require(info["CFBundleShortVersionString"] == args.version.split("-", 1)[0], "App version and release version differ")
+    require(info["LSMinimumSystemVersion"] == "27.0", "Unexpected minimum macOS version")
+    destination = args.output.resolve()
+    destination.mkdir(parents=True, exist_ok=True)
+    basename = f"Better-Cartography-{args.version}-macos-arm64"
+    archive = destination / f"{basename}.zip"
+    checksum = destination / "SHA256SUMS"
+    metadata_path = destination / "release-manifest.json"
+    for target in (archive, checksum, metadata_path):
+        require(not target.exists(), f"Refusing to overwrite {target}; use a new output directory")
+    with tempfile.TemporaryDirectory(prefix="preview-stage-", dir=destination) as directory:
+        staging = Path(directory)
+        staged_app = staging / "Better Cartography.app"
+        run("ditto", app, staged_app)
+        run("python3", ROOT / "scripts/bundle-preview-native.py", "--app", staged_app,
+            "--prefix", args.native_prefix.resolve())
+        resources = staged_app / "Contents/Resources"
+        duckdb = resources / "duckdb" / f"v{DUCKDB_VERSION}" / "osx_arm64"
+        duckdb.mkdir(parents=True)
+        bundled_extension = duckdb / "spatial.duckdb_extension"
+        shutil.copy2(spatial_extension(), bundled_extension)
+        notices = resources / "licenses"
+        notices.mkdir(exist_ok=True)
+        for source, name in ((ROOT / "LICENSE", "Engine-APACHE-2.0.txt"),
+                             (ROOT / "NOTICE", "Engine-NOTICE.txt"),
+                             (ROOT / "app/LICENSE", "Application-LICENSE.txt")):
+            shutil.copy2(source, notices / name)
+        run("python3", ROOT / "scripts/collect-preview-licenses.py", "--output", notices)
+        shutil.copy2(ROOT / "docs/releases/m1-preview.md", resources / "Preview-Readme.md")
+        info["CartoBundledRuntime"] = True
+        (staged_app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+        metadata = dict(version=args.version, tag=f"v{args.version}", source_commit=commit,
+                        build_source_commit=build["source_commit"], configuration="Release",
+                        application_build=info["CFBundleVersion"],
+                        architecture="arm64", minimum_macos="27.0", signing="ad-hoc",
+                        notarized=False, built_at=datetime.now(timezone.utc).isoformat(),
+                        toolchain=dict(xcode=build["xcode"], rustc=build["rustc"]),
+                        swift_packages=build["swift_packages"], cargo_lock_sha256=build["cargo_lock_sha256"],
+                        spatial=dict(version=DUCKDB_VERSION, url=SPATIAL_URL, sha256=SPATIAL_SHA256))
+        (resources / "ReleaseMetadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
+        # Sign individual relocated dylibs before sealing the app. The official
+        # DuckDB extension stays byte-identical; never use codesign --deep to sign.
+        for library in sorted((staged_app / "Contents/Frameworks").glob("*.dylib")):
+            if not library.is_symlink():
+                run("codesign", "--force", "--sign", "-", "--timestamp=none", library)
+        # An internal ad-hoc build has no Team ID for hardened runtime's library
+        # validation. Production Developer ID signing/notarization is separate.
+        run("codesign", "--force", "--sign", "-", "--timestamp=none", staged_app)
+        run("codesign", "--verify", "--deep", "--strict", staged_app)
+        require(sha256(bundled_extension) == SPATIAL_SHA256, "Packaging changed DuckDB's signed extension")
+        run("python3", ROOT / "scripts/bundle-preview-native.py", "--app", staged_app, "--verify-only")
+        pending_archive = staging / archive.name
+        run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", staged_app, pending_archive)
+        # Re-extract the actual downloadable bytes and validate the sealed bundle.
+        extracted = staging / "extracted"
+        run("ditto", "-x", "-k", pending_archive, extracted)
+        run("codesign", "--verify", "--deep", "--strict", extracted / staged_app.name)
+        metadata["asset"] = dict(name=archive.name, bytes=pending_archive.stat().st_size,
+                                 sha256=sha256(pending_archive))
+        require(metadata["asset"]["bytes"] < 2 * 1024**3, "Asset exceeds GitHub's 2 GiB limit")
+        pending_archive.replace(archive)
+        metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
+        checksum.write_text(f"{metadata['asset']['sha256']}  {archive.name}\n")
+    print(json.dumps(metadata, indent=2))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", default="0.1.0-m1")
+    parser.add_argument("--app", type=Path, default=ROOT / "app/build/Build/Products/Release/Better Cartography.app")
+    parser.add_argument("--native-prefix", type=Path, default=ROOT / "deps/downloads/preview/install")
+    parser.add_argument("--output", type=Path, default=ROOT / "dist/0.1.0-m1")
+    parser.add_argument("--source-commit", help="Equivalent integrated commit to identify in release metadata")
+    args = parser.parse_args()
+    try:
+        package(args)
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"Packaging failed: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
