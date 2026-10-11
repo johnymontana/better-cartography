@@ -11,7 +11,7 @@ struct PendingDocumentEditsTests {
         var engineColor = "#90caf9"
         var inspectorColor = "#a9d3f2"
         var commits = 0
-        let commit = {
+        let commit: @MainActor () -> Void = {
             engineColor = inspectorColor
             commits += 1
         }
