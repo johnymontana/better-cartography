@@ -214,7 +214,7 @@ pub struct RasterWindow {
 /// a caller keeps readers between renders; a `Dataset` may move between
 /// threads but not be shared, so the renderer keeps one per thread.
 pub struct RasterReader {
-    ds: Dataset,
+    ds: ReaderDataset,
     /// The path as the layer has it.
     path: PathBuf,
     info: RasterInfo,
@@ -223,6 +223,11 @@ pub struct RasterReader {
     srs: Option<SpatialRef>,
     /// The local file's modification time and size when it was opened.
     stamp: Option<FileStamp>,
+}
+
+enum ReaderDataset {
+    Gdal(Dataset),
+    Pmtiles(Box<crate::raster_pmtiles::PmtilesRaster>),
 }
 
 /// A local file's modification time and size; `None` for a URL or a file
@@ -246,6 +251,9 @@ impl RasterReader {
         source: &RasterSource,
         package_dir: Option<&Path>,
     ) -> Result<Self, DataError> {
+        if let RasterSource::Pmtiles { path_or_url, .. } = source {
+            return Self::open_pmtiles(path_or_url);
+        }
         Self::open(&crate::xyz::raster_source_path(source, package_dir)?)
     }
 
@@ -253,6 +261,14 @@ impl RasterReader {
     /// A file GDAL cannot open, or one without raster bands, is
     /// [`DataError::Raster`] with GDAL's message.
     pub fn open(path: &Path) -> Result<Self, DataError> {
+        if path
+            .to_string_lossy()
+            .split(['?', '#'])
+            .next()
+            .is_some_and(|p| p.ends_with(".pmtiles"))
+        {
+            return Self::open_pmtiles(&path.to_string_lossy());
+        }
         let ds = open_raster(path).map_err(|e| raster_error(path, &e))?;
         if ds.raster_count() == 0 {
             return Err(DataError::Raster {
@@ -260,18 +276,45 @@ impl RasterReader {
                 message: "it has no raster bands".into(),
             });
         }
+        Self::from_dataset(path.to_path_buf(), ds)
+    }
+
+    pub(crate) fn from_dataset(path: PathBuf, ds: Dataset) -> Result<Self, DataError> {
         let info = info_of(&ds)?;
         let srs = ds.spatial_ref().ok().map(|mut s| {
             s.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
             s
         });
         Ok(RasterReader {
-            ds,
-            path: path.to_path_buf(),
+            ds: ReaderDataset::Gdal(ds),
+            path: path.clone(),
             info,
             srs,
-            stamp: file_stamp(path),
+            stamp: file_stamp(&path),
         })
+    }
+
+    fn open_pmtiles(path: &str) -> Result<Self, DataError> {
+        let archive = crate::raster_pmtiles::PmtilesRaster::open(path)?;
+        let info = archive.info()?;
+        let mut srs = SpatialRef::from_epsg(3857)?;
+        srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+        Ok(Self {
+            ds: ReaderDataset::Pmtiles(Box::new(archive)),
+            path: path.into(),
+            info,
+            srs: Some(srs),
+            stamp: file_stamp(Path::new(path)),
+        })
+    }
+
+    fn dataset(&self) -> Result<&Dataset, DataError> {
+        match &self.ds {
+            ReaderDataset::Gdal(ds) => Ok(ds),
+            ReaderDataset::Pmtiles(_) => Err(DataError::Other(
+                "PMTiles windows need a tile mosaic".into(),
+            )),
+        }
     }
 
     /// Whether the file is still the one the reader opened: a local file
@@ -297,6 +340,9 @@ impl RasterReader {
     /// excluded, as GDAL computes them from an overview when there is one;
     /// computed once per path and band in the process.
     pub fn statistics(&self, band: u32) -> Result<(f64, f64), DataError> {
+        if matches!(self.ds, ReaderDataset::Pmtiles(_)) && (1..=4).contains(&band) {
+            return Ok((0.0, 255.0));
+        }
         let key = (self.path.clone(), self.stamp, band);
         if let Some(stats) = STATISTICS.lock().ok().and_then(|s| s.get(&key).copied()) {
             return Ok(stats);
@@ -319,7 +365,7 @@ impl RasterReader {
                 message: format!("band {band} does not exist: it has {}", self.info.bands),
             });
         }
-        self.ds
+        self.dataset()?
             .rasterband(band as usize)
             .map_err(|e| raster_error(&self.path, &e))
     }
@@ -391,6 +437,10 @@ impl RasterReader {
         resampling: Resampling,
         nodata: bool,
     ) -> Result<RasterWindow, DataError> {
+        if let ReaderDataset::Pmtiles(archive) = &self.ds {
+            return archive
+                .read_window(target_crs, extent, width, height, bands, resampling, nodata);
+        }
         if width == 0 || height == 0 || !extent.is_valid() {
             return Ok(RasterWindow {
                 width,
@@ -590,7 +640,7 @@ impl RasterReader {
             if options.is_null() {
                 return Err(raster_error(&self.path, &last_gdal_error()));
             }
-            let mut src = self.ds.c_dataset();
+            let mut src = self.dataset()?.c_dataset();
             let mut usage_error = 0;
             let out = gdal_sys::GDALWarp(
                 std::ptr::null(),

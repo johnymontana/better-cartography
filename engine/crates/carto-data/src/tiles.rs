@@ -79,6 +79,57 @@ pub trait TileFetcher {
     fn fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, DataError>;
 }
 
+/// Archive readers survive scene builds, so their root and leaf directories
+/// are fetched once. Raster readers retain their own archive handle.
+pub struct PmtilesFetcher {
+    path_or_url: String,
+}
+
+impl PmtilesFetcher {
+    /// Delay opening until a tile is missing from the project database;
+    /// previously visited vector views then reopen without the archive.
+    pub fn new(path_or_url: &str) -> Result<Self, DataError> {
+        TileUrl::Pmtiles(path_or_url.into())
+            .validate()
+            .map_err(DataError::Other)?;
+        Ok(Self {
+            path_or_url: path_or_url.into(),
+        })
+    }
+
+    fn reader(&self) -> Result<std::sync::Arc<crate::pmtiles::PmtilesReader>, DataError> {
+        let path_or_url = self.path_or_url.as_str();
+        type Cached = (String, std::sync::Arc<crate::pmtiles::PmtilesReader>);
+        static READERS: std::sync::LazyLock<Mutex<std::collections::VecDeque<Cached>>> =
+            std::sync::LazyLock::new(Mutex::default);
+        let mut readers = READERS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(index) = readers.iter().position(|(path, _)| path == path_or_url) {
+            let (path, reader) = readers.remove(index).expect("known cache position");
+            readers.push_front((path, reader.clone()));
+            return Ok(reader);
+        }
+        drop(readers);
+        let reader = std::sync::Arc::new(crate::pmtiles::PmtilesReader::open(path_or_url)?);
+        if reader.info().tile_type != crate::pmtiles::TileType::Mvt {
+            return Err(DataError::Other(
+                "this PMTiles archive contains raster tiles".into(),
+            ));
+        }
+        let mut readers = READERS.lock().unwrap_or_else(PoisonError::into_inner);
+        readers.retain(|(path, _)| path != path_or_url);
+        readers.push_front((path_or_url.into(), reader.clone()));
+        readers.truncate(16);
+        Ok(reader)
+    }
+}
+
+impl TileFetcher for PmtilesFetcher {
+    fn fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, DataError> {
+        TileCoord::new(z, x, y)?;
+        self.reader()?.tile(z, x, y)
+    }
+}
+
 pub struct XyzFetcher {
     template: String,
 }

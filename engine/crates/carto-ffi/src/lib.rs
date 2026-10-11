@@ -10,7 +10,9 @@ uniffi::setup_scaffolding!();
 
 mod raster;
 mod tiles;
-pub use tiles::{TileUrlSpec, VectorTileSpec};
+pub use tiles::{
+    PmtilesInfoSpec, PmtilesSpec, PmtilesVectorLayerSpec, TileTypeSpec, TileUrlSpec, VectorTileSpec,
+};
 mod style;
 mod table;
 pub use raster::*;

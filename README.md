@@ -150,3 +150,45 @@ cd engine
 cargo test --workspace openfreemap_water_network_smoke -- --ignored
 # Optional override: CARTO_MVT_URL='https://…/{z}/{x}/{y}.pbf'
 ```
+
+## PMTiles archives
+
+Use **File → Add Tile Layer… → PMTiles** to open a local archive or an HTTP(S) URL.
+The sheet lists vector source layers from the archive metadata; select one or add all
+of them as an undoable group. Raster archives become a single RGBA raster layer. The
+archive's zoom range and attribution are used by default.
+
+```sh
+carto tiles info /path/to/basemap.pmtiles
+carto add /tmp/demo.bcarto --pmtiles /path/to/basemap.pmtiles --all-layers
+carto add /tmp/demo.bcarto --pmtiles /path/to/basemap.pmtiles \
+  --source-layer water --name Water
+carto add /tmp/demo.bcarto --pmtiles /path/to/imagery.pmtiles --name Imagery
+```
+
+`--pmtiles` and `carto tiles info` also accept remote URLs. The engine reads only the
+requested byte ranges, so adding a large archive does not download the whole file.
+Local paths are saved as absolute paths; keep the archive available at that location.
+Vector layers use the same JSON attribute expressions and persistent visited-tile cache
+as XYZ vector tiles. Raster tiles follow the background raster loader, are warped to the
+map projection, and have the usual raster style controls. Missing tiles are transparent.
+
+PMTiles version 3 supports uncompressed, gzip and zstd directories and tiles. Vector
+payloads use MVT; PNG, JPEG, WebP and AVIF raster payloads use the installed GDAL decoders.
+Each open reader retains its header, root directory and metadata, with at most 64 leaf
+directories (64 MiB) and 256 decoded raster tiles (256 MiB). Raster windows request at
+most 64 tiles and use a bounded mosaic before warping. Remote archives are not copied
+into the package: use a local archive for complete offline coverage, or the persistent
+vector cache for previously visited views.
+
+The deterministic tests generate small archives and serve them over loopback HTTP. An
+optional live check reads the world tile of a public Protomaps daily build:
+
+```sh
+cd engine
+cargo test --workspace pmtiles_remote_reads_a_public_archive_by_range -- --ignored
+# Optional override: CARTO_PMTILES_URL='https://build.protomaps.com/YYYYMMDD.pmtiles'
+```
+
+The default build was verified on 2026-10-10. Find current archives on
+[Protomaps Builds](https://maps.protomaps.com/builds/) if that snapshot expires.

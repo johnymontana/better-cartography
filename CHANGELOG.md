@@ -24,6 +24,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   stalls when opening or switching a layer with hundreds of columns (#204).
 
 ### Added
+- PMTiles v3 archives (#217): open local files or HTTP range URLs, inspect metadata with
+  `carto tiles info`, and add one vector source layer, all layers as an undoable group,
+  or a raster layer through `carto add --pmtiles` and File › Add Tile Layer. Gzip/zstd
+  decoding, bounded directory/raster caches, persistent vector tile reuse, RGBA raster
+  mosaics and projection warping share the existing tile styles and export backends.
 - Add MVT vector tile layers from XYZ URLs, with persistent bounded caches, stable feature IDs,
   JSON attribute SQL and completion, projection-aware zoom selection, and the same styles and
   export backends as imported vectors (#216).

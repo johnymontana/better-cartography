@@ -29,6 +29,9 @@ pub fn raster_source_path(
     package_dir: Option<&Path>,
 ) -> Result<PathBuf, DataError> {
     source.validate().map_err(DataError::Other)?;
+    if let RasterSource::Pmtiles { path_or_url, .. } = source {
+        return Ok(format!("PMTiles:{path_or_url}").into());
+    }
     let RasterSource::Xyz {
         url,
         min_zoom,

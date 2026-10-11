@@ -455,7 +455,8 @@ pub(crate) fn build_fragment(
             ..
         } => {
             use carto_data::tiles::{
-                MERCATOR_WIDTH, TileCoord, XyzFetcher, tile_zoom, tiles_for_window,
+                MERCATOR_WIDTH, PmtilesFetcher, TileCoord, TileFetcher, XyzFetcher, tile_zoom,
+                tiles_for_window,
             };
             let width = vp.extent.width() / f64::from(vp.width_px.max(1));
             let centre = [
@@ -486,9 +487,16 @@ pub(crate) fn build_fragment(
                 });
             }
             let z = tiles[0].z;
-            let carto_core::TileUrl::Xyz(template) = url;
-            let fetched = XyzFetcher::new(template)
-                .and_then(|fetcher| db.ensure_tiles(table, &tiles, &fetcher));
+            let fetcher: Result<Box<dyn TileFetcher>, _> = match url {
+                carto_core::TileUrl::Xyz(template) => {
+                    XyzFetcher::new(template).map(|f| Box::new(f) as Box<dyn TileFetcher>)
+                }
+                carto_core::TileUrl::Pmtiles(path) => {
+                    PmtilesFetcher::new(path).map(|f| Box::new(f) as Box<dyn TileFetcher>)
+                }
+            };
+            let fetched =
+                fetcher.and_then(|fetcher| db.ensure_tiles(table, &tiles, fetcher.as_ref()));
             if let Err(error) = fetched {
                 warnings.push(format!("layer “{}”: vector tiles: {error}", layer.name));
                 // Keep showing already cached regions when a server fails.

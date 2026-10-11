@@ -16,11 +16,33 @@ pub struct VectorTileSpec {
 
 impl Session {
     /// Add one named MVT source layer above raster basemaps, without
-    /// contacting the source or changing the view; one undo transaction.
+    /// contacting an XYZ source or changing the view; one undo transaction.
     pub fn add_vector_tile_layer(
         &mut self,
         spec: VectorTileSpec,
     ) -> Result<LayerSummary, SessionError> {
+        if let TileUrl::Pmtiles(path) = &spec.url {
+            let prepared = crate::prepare_pmtiles(path)?;
+            return self.add_prepared_pmtiles(
+                prepared,
+                crate::PmtilesSpec {
+                    name: spec.name,
+                    source_layer: Some(spec.source_layer),
+                    all_layers: false,
+                    min_zoom: Some(spec.min_zoom),
+                    max_zoom: Some(spec.max_zoom),
+                    attribution: spec.attribution,
+                },
+            );
+        }
+        let layer = self.vector_tile_layer(spec)?;
+        self.insert_tile_layer(layer, false)
+    }
+
+    pub(crate) fn vector_tile_layer(
+        &mut self,
+        spec: VectorTileSpec,
+    ) -> Result<Layer, SessionError> {
         spec.url.validate().map_err(SessionError::Other)?;
         if spec.min_zoom > spec.max_zoom || spec.max_zoom > 30 {
             return Err(SessionError::Other(
@@ -49,8 +71,10 @@ impl Session {
             spec.name
         };
         let geometry = match spec.source_layer.to_ascii_lowercase().as_str() {
-            "water" | "landuse" | "landcover" | "building" => "POLYGON",
-            "place" | "places" | "poi" => "POINT",
+            "water" | "landuse" | "landcover" | "land" | "earth" | "building" | "buildings" => {
+                "POLYGON"
+            }
+            "place" | "places" | "poi" | "pois" => "POINT",
             _ => "LINESTRING",
         };
         let preset_name = match spec.source_layer.as_str() {
@@ -71,21 +95,38 @@ impl Session {
             },
             style,
         );
+        Ok(layer)
+    }
+
+    pub(crate) fn insert_tile_layer(
+        &mut self,
+        layer: Layer,
+        raster: bool,
+    ) -> Result<LayerSummary, SessionError> {
+        if self.db.is_none() {
+            self.db = Some(match &self.package_dir {
+                Some(dir) => Database::open(&package::database_path(dir))?,
+                None => Database::open_in_memory()?,
+            });
+        }
         let (id, label) = (layer.id, format!("Add “{}”", layer.name));
-        let index = self
-            .project
-            .layers
-            .iter()
-            .position(|layer| {
-                !matches!(
-                    &layer.kind,
-                    LayerKind::Raster {
-                        source: RasterSource::Xyz { .. },
-                        ..
-                    }
-                )
-            })
-            .unwrap_or(self.project.layers.len());
+        let index = if raster {
+            0
+        } else {
+            self.project
+                .layers
+                .iter()
+                .position(|layer| {
+                    !matches!(
+                        &layer.kind,
+                        LayerKind::Raster {
+                            source: RasterSource::Xyz { .. } | RasterSource::Pmtiles { .. },
+                            ..
+                        }
+                    )
+                })
+                .unwrap_or(self.project.layers.len())
+        };
         self.history.transaction(&mut self.project, label, |h, p| {
             h.execute(
                 p,

@@ -38,27 +38,37 @@ enum Command {
     /// read in place, by its absolute path.
     Add {
         package: PathBuf,
-        #[arg(required_unless_present_any = ["xyz", "mvt"], conflicts_with_all = ["xyz", "mvt", "source_layer", "min_zoom", "max_zoom", "tile_size", "subdomains", "attribution"])]
+        #[arg(required_unless_present_any = ["xyz", "mvt", "pmtiles"], conflicts_with_all = ["xyz", "mvt", "pmtiles", "all_layers", "source_layer", "min_zoom", "max_zoom", "tile_size", "subdomains", "attribution"])]
         file: Option<PathBuf>,
-        #[arg(long, conflicts_with_all = ["file", "mvt"], group = "tile_source")]
+        #[arg(long, conflicts_with_all = ["file", "mvt", "pmtiles"], group = "tile_source")]
         xyz: Option<String>,
         /// MVT template; properties are available to style SQL as properties->>'key'.
-        #[arg(long, conflicts_with_all = ["file", "xyz"], requires = "source_layer", group = "tile_source")]
+        #[arg(long, conflicts_with_all = ["file", "xyz", "pmtiles"], requires = "source_layer", group = "tile_source")]
         mvt: Option<String>,
-        #[arg(long, requires = "mvt")]
+        /// Local or remote PMTiles v3 archive; its header determines vector/raster.
+        #[arg(long, conflicts_with_all = ["file", "xyz", "mvt"], group = "tile_source")]
+        pmtiles: Option<String>,
+        #[arg(long, requires = "tile_source", conflicts_with_all = ["xyz", "all_layers"])]
         source_layer: Option<String>,
+        #[arg(long, requires = "pmtiles", conflicts_with = "source_layer")]
+        all_layers: bool,
         #[arg(long)]
         name: Option<String>,
         #[arg(long, requires = "tile_source")]
         min_zoom: Option<u8>,
         #[arg(long, requires = "tile_source")]
         max_zoom: Option<u8>,
-        #[arg(long, requires = "xyz", conflicts_with = "mvt")]
+        #[arg(long, requires = "xyz", conflicts_with_all = ["mvt", "pmtiles"])]
         tile_size: Option<u32>,
-        #[arg(long, requires = "xyz", conflicts_with = "mvt", value_delimiter = ',')]
+        #[arg(long, requires = "xyz", conflicts_with_all = ["mvt", "pmtiles"], value_delimiter = ',')]
         subdomains: Vec<String>,
         #[arg(long, requires = "tile_source")]
         attribution: Option<String>,
+    },
+    /// Inspect a PMTiles archive's header and declared vector layers.
+    Tiles {
+        #[command(subcommand)]
+        action: TilesAction,
     },
     /// List the layer tree of a package in drawing order (first drawn first,
     /// at the bottom), groups indented, with opacity, blend mode, lock and
@@ -1299,7 +1309,9 @@ fn main() -> Result<()> {
             file,
             xyz,
             mvt,
+            pmtiles,
             source_layer,
+            all_layers,
             name,
             min_zoom,
             max_zoom,
@@ -1308,7 +1320,20 @@ fn main() -> Result<()> {
             attribution,
         } => {
             let mut s = Session::open_package(&package).context("opening package")?;
-            let layer = if let Some(url) = mvt {
+            let layer = if let Some(path_or_url) = pmtiles {
+                s.add_pmtiles(
+                    &path_or_url,
+                    carto_session::PmtilesSpec {
+                        name: name.unwrap_or_default(),
+                        source_layer,
+                        all_layers,
+                        min_zoom,
+                        max_zoom,
+                        attribution,
+                    },
+                )
+                .context("adding PMTiles archive")?
+            } else if let Some(url) = mvt {
                 let source_layer = source_layer.context("--mvt requires --source-layer")?;
                 s.add_vector_tile_layer(carto_session::VectorTileSpec {
                     name: name.unwrap_or_else(|| source_layer.clone()),
@@ -1332,7 +1357,7 @@ fn main() -> Result<()> {
                 .context("adding tile layer")?
             } else {
                 s.import_file(
-                    &file.context("a file, --xyz or --mvt is required")?,
+                    &file.context("a file, --xyz, --mvt or --pmtiles is required")?,
                     name.as_deref(),
                 )
                 .context("importing")?
@@ -1342,6 +1367,38 @@ fn main() -> Result<()> {
                 "added layer “{}” ({}) id={}",
                 layer.name, layer.kind, layer.id
             );
+        }
+        Command::Tiles {
+            action: TilesAction::Info { path_or_url },
+        } => {
+            let info =
+                carto_session::tiles_info(&path_or_url).context("reading PMTiles metadata")?;
+            println!(
+                "PMTiles v3\ntile type: {:?}\nzoom: {}–{}",
+                info.tile_type, info.min_zoom, info.max_zoom
+            );
+            println!(
+                "bounds: {},{},{},{}",
+                info.bounds.min_x, info.bounds.min_y, info.bounds.max_x, info.bounds.max_y
+            );
+            println!(
+                "center: {},{},{}",
+                info.center[0], info.center[1], info.center[2]
+            );
+            if let Some(attribution) = info.attribution {
+                println!("attribution: {attribution}");
+            }
+            for layer in info.vector_layers {
+                println!(
+                    "layer {} (zoom {}–{})",
+                    layer.id,
+                    layer.min_zoom.unwrap_or(info.min_zoom),
+                    layer.max_zoom.unwrap_or(info.max_zoom)
+                );
+                for (field, kind) in layer.fields {
+                    println!("  {field}: {kind}");
+                }
+            }
         }
         Command::Layers { package } => {
             let s = Session::open_package(&package).context("opening package")?;
@@ -2916,6 +2973,12 @@ mod tests {
     }
 }
 
+#[derive(Subcommand)]
+enum TilesAction {
+    /// Read PMTiles v3 metadata without adding it to a project.
+    Info { path_or_url: String },
+}
+
 #[cfg(test)]
 mod mvt_cli_tests {
     use super::*;
@@ -2985,6 +3048,41 @@ mod mvt_cli_tests {
                 "256",
             ],
         ] {
+            assert!(Cli::try_parse_from(&args).is_err(), "accepted {args:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod pmtiles_cli_tests {
+    use super::*;
+    #[test]
+    fn pmtiles_parses_vector_raster_info_and_rejects_ambiguous_sources() {
+        for extra in [
+            vec![],
+            vec!["--source-layer", "water"],
+            vec!["--all-layers"],
+        ] {
+            let mut args = vec!["carto", "add", "map.bcarto", "--pmtiles", "map.pmtiles"];
+            args.extend(extra);
+            assert!(Cli::try_parse_from(args).is_ok());
+        }
+        assert!(matches!(
+            Cli::try_parse_from(["carto", "tiles", "info", "map.pmtiles"])
+                .unwrap()
+                .command,
+            Command::Tiles {
+                action: TilesAction::Info { .. }
+            }
+        ));
+        for extra in [
+            vec!["--all-layers", "--source-layer", "water"],
+            vec!["--xyz", "https://example/{z}/{x}/{y}.png"],
+            vec!["data.tif"],
+            vec!["--tile-size", "256"],
+        ] {
+            let mut args = vec!["carto", "add", "map.bcarto", "--pmtiles", "map.pmtiles"];
+            args.extend(extra);
             assert!(Cli::try_parse_from(&args).is_err(), "accepted {args:?}");
         }
     }

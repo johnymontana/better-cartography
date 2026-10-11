@@ -19,3 +19,7 @@ own, beyond the Apache-2.0/MIT crates listed by `cargo tree`:
   geometry conversion (carto-data::tiles, #216), Apache-2.0 OR MIT,
   unmodified. Its protobuf reader uses prost 0.14 (Apache-2.0); compressed
   tile payloads use flate2 (Apache-2.0 OR MIT) with its pure Rust backend.
+
+- ruzstd 0.9 (https://github.com/KillingSpark/zstd-rs), pure Rust Zstandard
+  decompression for PMTiles archives (carto-data::pmtiles, #217), MIT,
+  unmodified. PMTiles gzip blocks use the existing flate2 Rust backend.

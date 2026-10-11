@@ -8,6 +8,11 @@ pub enum RasterSource {
     File {
         path: PathBuf,
     },
+    Pmtiles {
+        path_or_url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attribution: Option<String>,
+    },
     Xyz {
         url: String,
         #[serde(default)]
@@ -33,17 +38,25 @@ impl RasterSource {
     pub fn file_path(&self) -> Option<&Path> {
         match self {
             Self::File { path } => Some(path),
-            Self::Xyz { .. } => None,
+            Self::Xyz { .. } | Self::Pmtiles { .. } => None,
         }
     }
     pub fn attribution(&self) -> Option<&str> {
         match self {
-            Self::Xyz { attribution, .. } => attribution.as_deref(),
+            Self::Xyz { attribution, .. } | Self::Pmtiles { attribution, .. } => {
+                attribution.as_deref()
+            }
             _ => None,
         }
     }
     /// Check a template without contacting its server.
     pub fn validate(&self) -> Result<(), String> {
+        if let Self::Pmtiles { path_or_url, .. } = self {
+            if path_or_url.trim().is_empty() || path_or_url.chars().any(char::is_control) {
+                return Err("a PMTiles source needs a file path or HTTP URL".into());
+            }
+            return Ok(());
+        }
         let Self::Xyz {
             url,
             min_zoom,
@@ -148,5 +161,30 @@ mod tests {
             let source: RasterSource = serde_json::from_value(serde_json::json!({"url":"https://a/{z}/{x}/{y}","min_zoom":values.0,"max_zoom":values.1,"tile_size":values.2})).unwrap();
             assert!(source.validate().is_err());
         }
+    }
+
+    #[test]
+    fn pmtiles_file_and_url_sources_round_trip_with_attribution() {
+        for path in [
+            "/tmp/My imagery.pmtiles",
+            "https://example.test/map.pmtiles?token=abc",
+        ] {
+            let source = RasterSource::Pmtiles {
+                path_or_url: path.into(),
+                attribution: Some("Contributors".into()),
+            };
+            source.validate().unwrap();
+            let json = serde_json::to_string(&source).unwrap();
+            assert_eq!(serde_json::from_str::<RasterSource>(&json).unwrap(), source);
+            assert_eq!(source.attribution(), Some("Contributors"));
+        }
+        assert!(
+            RasterSource::Pmtiles {
+                path_or_url: " ".into(),
+                attribution: None
+            }
+            .validate()
+            .is_err()
+        );
     }
 }
