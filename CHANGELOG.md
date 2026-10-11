@@ -14,6 +14,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   stalls when opening or switching a layer with hundreds of columns (#204).
 
 ### Added
+- App label editing (#200): choose Pan or Labels in the toolbar (L on the canvas).
+  Select a label, drag it to move with a leader, drag its handle to rotate (Shift snaps
+  to 15°), or double-click to edit its text. Context menus hide/reset labels and restore
+  all labels in a layer, including hidden labels; every edit is one undo step and
+  respects layer locks. Selection geometry stays clear during pan, zoom and rebuilds.
 - The World regions preset and reproducible M1 reference map: countries by UN region,
   labelled countries and places, rivers and lakes in Equal Earth, with a committed
   1600 × 1000 golden image and Illustrator SVG layer/text checks (#28).
