@@ -6,6 +6,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 ## [Unreleased]
 
 ### Added
+- Bounded tiled terrain execution for legacy classic hillshade and grayscale color,
+  with CPU/Metal parity, cumulative support planning, cancelable preview scheduling,
+  retained memory accounting, compiled kernels and CLI timing reports (#30).
 - Versioned terrain sources, metric processing grids and typed pipeline contracts, with
   safe schema-v1 migration and explicit unresolved legacy settings (#309).
 

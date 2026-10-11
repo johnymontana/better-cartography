@@ -20,6 +20,10 @@ case "$PROFILE" in
     TARGET="$ENGINE/target/debug" ;;
 esac
 
+# The engine embeds the compiled terrain kernels. Refuse a package in which
+# either app's static archive or UniFFI's dynamic library lost that payload.
+python3 "$ROOT/scripts/check-terrain-kernel.py" "$TARGET"
+
 GEN="$PKG/Generated"
 rm -rf "$GEN"
 mkdir -p "$GEN/include" "$PKG/Sources/CartoEngine"
