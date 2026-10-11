@@ -8,8 +8,9 @@ Better Cartography: a Mac-native cartography app. `PLAN.md` is the product and e
 plan; `docs/adr/` holds the architecture decisions; GitHub milestones M0–M7 and their issues
 track execution. Each issue has Context, Tasks, Acceptance and Pointers sections and names
 the issues it depends on. Pick issues labelled `agent-ready` in the earliest open milestone.
-`docs/m1-status.md` is the current state of play: what is merged, what is left in M1 and in
-which order, the checks only a person can do, and how merging works right now. Read it first.
+`docs/m1-status.md` records the accepted baseline, retained limitations and local merge policy.
+`docs/m2-status.md` tracks the active terrain work and its engineering/native/human gates.
+Read both first; M2 issue #40 is the authoritative dependency and acceptance index.
 
 ## Layout and ownership
 

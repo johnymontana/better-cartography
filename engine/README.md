@@ -1160,3 +1160,11 @@ The unusual lake name deliberately checks Illustrator’s ID decoding. Text shou
 editable; replacing `Canada` should change its fill and halo text objects, then undo should
 restore both. Compare the colours with `reference-world.png`. The cartographer’s visual
 signoff remains the acceptance check in #28; the automated test does not replace it.
+
+
+Terrain domain contracts for M2 live in `carto_core::terrain`; see
+[ADR 0009](../docs/adr/0009-versioned-terrain-contracts.md). Project schema 2 migrates
+v1 terrain without inferring missing units/CRS/grid settings; unresolved legacy
+settings remain readable but cannot compute. Typed DAG validation, explicit validity,
+managed-file references and checked metric grid addressing are shared by the later
+source, execution and editor issues. This foundation does not yet render terrain.

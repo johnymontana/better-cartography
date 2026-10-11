@@ -217,6 +217,9 @@ impl Command for AddLayer {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        self.layer
+            .validate_terrain_storage()
+            .map_err(CommandError::Other)?;
         let index = self
             .index
             .unwrap_or(project.layers.len())

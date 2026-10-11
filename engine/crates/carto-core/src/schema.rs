@@ -1,8 +1,8 @@
 //! JSON Schemas for the documents this crate reads: `project.json`, a
 //! layer's style, and a style preset file. They are derived from the serde
 //! types with `schemars`, so the files under `schemas/` at the repository
-//! root describe exactly what the engine accepts; a test fails when they are
-//! stale, and `cargo run -p carto-core --example schemas` rewrites them.
+//! root describe current writes (Project also migrates legacy v1 reads). A test
+//! fails when they are stale, and `cargo run -p carto-core --example schemas` rewrites them.
 //!
 //! A schema checks shape, not meaning: what [`VectorStyle::validate`] checks
 //! on top of serde (constant widths that are not negative, SQL that is not
@@ -32,14 +32,26 @@ pub fn preset() -> Schema {
     root::<StylePreset>()
 }
 
+/// Current versioned terrain settings, independent of a containing layer.
+pub fn terrain() -> Schema {
+    root::<crate::terrain::TerrainDocument>()
+}
+
+/// A versioned reusable terrain pipeline preset.
+pub fn terrain_preset() -> Schema {
+    root::<crate::terrain::TerrainPreset>()
+}
+
 /// Generates one schema.
 pub type Generate = fn() -> Schema;
 
 /// Each schema file under `schemas/` and what generates it.
-pub const FILES: [(&str, Generate); 3] = [
+pub const FILES: [(&str, Generate); 5] = [
     ("project.schema.json", project),
     ("style.schema.json", style),
     ("preset.schema.json", preset),
+    ("terrain.schema.json", terrain),
+    ("terrain-preset.schema.json", terrain_preset),
 ];
 
 /// A schema as it is written to its file: pretty-printed, with a final
@@ -72,7 +84,9 @@ mod tests {
         LabelObstacle, LabelSymbol, LineCap, LineJoin, MarkerPlacement, MarkerShape, MarkerSymbol,
         Placement, Rule, StopSpec, StrokeSymbol, SvgMarkerSymbol, Symbol, SymbolLayer,
     };
-    use crate::terrain::{TerrainNode, TerrainPipeline};
+    use crate::terrain::{
+        LegacyTerrainNode as TerrainNode, LegacyTerrainPipeline as TerrainPipeline, TerrainDocument,
+    };
 
     fn schemas_dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../schemas")
@@ -323,27 +337,29 @@ mod tests {
         let terrain = Layer::new(
             "Relief",
             LayerKind::Terrain {
-                source: RasterSource::File {
-                    path: "dem.tif".into(),
-                },
-                pipeline: TerrainPipeline {
-                    nodes: vec![
-                        TerrainNode::Generalize { radius_px: 1.0 },
-                        TerrainNode::Hillshade {
-                            azimuth_deg: 315.0,
-                            altitude_deg: 45.0,
-                            z_factor: 1.0,
-                        },
-                        TerrainNode::Multidirectional {
-                            altitude_deg: 45.0,
-                            z_factor: 1.0,
-                        },
-                        TerrainNode::AerialPerspective { strength: 0.5 },
-                        TerrainNode::Curve {
-                            points: vec![[0.0, 0.0], [1.0, 1.0]],
-                        },
-                    ],
-                },
+                document: TerrainDocument::from_legacy(
+                    RasterSource::File {
+                        path: "dem.tif".into(),
+                    },
+                    TerrainPipeline {
+                        nodes: vec![
+                            TerrainNode::Generalize { radius_px: 1.0 },
+                            TerrainNode::Hillshade {
+                                azimuth_deg: 315.0,
+                                altitude_deg: 45.0,
+                                z_factor: 1.0,
+                            },
+                            TerrainNode::Multidirectional {
+                                altitude_deg: 45.0,
+                                z_factor: 1.0,
+                            },
+                            TerrainNode::AerialPerspective { strength: 0.5 },
+                            TerrainNode::Curve {
+                                points: vec![[0.0, 0.0], [1.0, 1.0]],
+                            },
+                        ],
+                    },
+                ),
             },
         );
         p.layers = vec![

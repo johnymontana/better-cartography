@@ -3435,6 +3435,47 @@ pub fn fit_extent(extent: Bbox, width: f64, height: f64) -> Bbox {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn terrain_version_errors_preserve_native_json_session_and_history() {
+        let mut session = super::Session::new("Open document");
+        session
+            .history
+            .execute(
+                &mut session.project,
+                Box::new(carto_core::command::AddLayer {
+                    layer: carto_core::Layer::group("Existing", vec![]),
+                    index: None,
+                }),
+            )
+            .unwrap();
+        let before = session.project_json().unwrap();
+        let undo = session.undo_label().map(str::to_owned);
+        let mut replacement = serde_json::from_str::<serde_json::Value>(&before).unwrap();
+        replacement["schema_version"] = 999.into();
+        assert!(session.load_project_json(&replacement.to_string()).is_err());
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.undo_label(), undo.as_deref());
+
+        let document = carto_core::terrain::TerrainDocument::from_legacy(
+            carto_core::RasterSource::File {
+                path: "missing-relative-dem.tif".into(),
+            },
+            carto_core::terrain::LegacyTerrainPipeline::classic(),
+        );
+        let mut replacement = carto_core::Project::new("Replacement");
+        replacement.layers.push(carto_core::Layer::new(
+            "Relief",
+            carto_core::LayerKind::Terrain { document },
+        ));
+        let mut json = serde_json::to_value(replacement).unwrap();
+        json["layers"][0]["document"]["pipeline"]["version"] = 999.into();
+        assert!(session.load_project_json(&json.to_string()).is_err());
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.undo_label(), undo.as_deref());
+        assert!(session.undo().unwrap().is_some());
+        assert!(session.project.layers.is_empty());
+    }
+
     use super::*;
     use carto_render::metal::offscreen::Offscreen;
     use std::sync::Arc;

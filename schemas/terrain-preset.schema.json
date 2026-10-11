@@ -1,0 +1,664 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TerrainPreset",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 1,
+      "maximum": 1
+    },
+    "id": {
+      "type": "string"
+    },
+    "revision": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "pipeline": {
+      "$ref": "#/$defs/TerrainPipeline"
+    },
+    "map_scale_denominator": {
+      "type": "number",
+      "format": "double"
+    }
+  },
+  "required": [
+    "version",
+    "id",
+    "revision",
+    "pipeline",
+    "map_scale_denominator"
+  ],
+  "$defs": {
+    "TerrainPipeline": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainNode"
+          }
+        },
+        "output": {
+          "$ref": "#/$defs/TerrainInput"
+        }
+      },
+      "required": [
+        "version",
+        "nodes",
+        "output"
+      ]
+    },
+    "TerrainNode": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "bypass": {
+          "description": "A disabled type-changing node needs an explicit, correctly typed bypass.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operation": {
+          "$ref": "#/$defs/TerrainOperation"
+        }
+      },
+      "required": [
+        "id",
+        "enabled",
+        "operation"
+      ]
+    },
+    "TerrainInput": {
+      "oneOf": [
+        {
+          "description": "Original decoded, metre-valued, ordered source mosaic. Never a shade.",
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string",
+              "const": "original_elevation"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "input": {
+              "type": "string",
+              "const": "node"
+            }
+          },
+          "required": [
+            "input",
+            "id"
+          ]
+        }
+      ]
+    },
+    "TerrainOperation": {
+      "description": "Variant/version names identify exact math, not a runtime function registry.\nNew algorithms extend this enum and its validation/typed-input declarations.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "elevation": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "sigma_m": {
+              "type": "number",
+              "format": "double"
+            },
+            "truncate_sigma": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "gaussian_v1"
+            }
+          },
+          "required": [
+            "type",
+            "elevation",
+            "sigma_m",
+            "truncate_sigma"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "elevation": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "algorithm": {
+              "$ref": "#/$defs/ClassicAlgorithm"
+            },
+            "azimuth_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "altitude_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "z_factor": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "classic"
+            }
+          },
+          "required": [
+            "type",
+            "elevation",
+            "algorithm",
+            "azimuth_deg",
+            "altitude_deg",
+            "z_factor"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "elevation": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "algorithm": {
+              "$ref": "#/$defs/MultidirectionalAlgorithm"
+            },
+            "altitude_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "z_factor": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "multidirectional"
+            }
+          },
+          "required": [
+            "type",
+            "elevation",
+            "algorithm",
+            "altitude_deg",
+            "z_factor"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "inputs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WeightedShade"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "combine_shade_v1"
+            }
+          },
+          "required": [
+            "type",
+            "inputs"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "shade": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "elevation": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "range_m": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "strength": {
+              "type": "number",
+              "format": "double"
+            },
+            "brightness": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "aerial_perspective_v1"
+            }
+          },
+          "required": [
+            "type",
+            "shade",
+            "elevation",
+            "range_m",
+            "strength",
+            "brightness"
+          ]
+        },
+        {
+          "description": "Piecewise-linear, endpoint-clamped scalar mapping.",
+          "type": "object",
+          "properties": {
+            "shade": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "points": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "curve_v1"
+            }
+          },
+          "required": [
+            "type",
+            "shade",
+            "points"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "elevation": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "range_m": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "type": {
+              "type": "string",
+              "const": "elevation_mask_v1"
+            }
+          },
+          "required": [
+            "type",
+            "elevation",
+            "range_m"
+          ]
+        },
+        {
+          "description": "Linear-light interpolation (or lower-stop step), endpoint clamping.",
+          "type": "object",
+          "properties": {
+            "elevation": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "stops": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TerrainTintStop"
+              }
+            },
+            "stepped": {
+              "type": "boolean"
+            },
+            "reference_m": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "tint_v1"
+            }
+          },
+          "required": [
+            "type",
+            "elevation",
+            "stops",
+            "stepped",
+            "reference_m"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "shade": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "type": {
+              "type": "string",
+              "const": "shade_to_color_v1"
+            }
+          },
+          "required": [
+            "type",
+            "shade"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bottom": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "top": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "mask": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TerrainInput"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mode": {
+              "$ref": "#/$defs/TerrainBlend"
+            },
+            "opacity": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "blend_v1"
+            }
+          },
+          "required": [
+            "type",
+            "bottom",
+            "top",
+            "mode",
+            "opacity"
+          ]
+        },
+        {
+          "description": "Old parameters had no implemented execution semantics. Preserve them,\nbut require an explicit user resolution; never silently invent an image.",
+          "type": "object",
+          "properties": {
+            "parameters": {
+              "$ref": "#/$defs/LegacyTerrainNode"
+            },
+            "input": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "type": {
+              "type": "string",
+              "const": "legacy_unresolved"
+            }
+          },
+          "required": [
+            "type",
+            "parameters",
+            "input"
+          ]
+        },
+        {
+          "description": "Retains an ambiguous/empty legacy sequence without inventing typed wiring.",
+          "type": "object",
+          "properties": {
+            "pipeline": {
+              "$ref": "#/$defs/LegacyTerrainPipeline"
+            },
+            "type": {
+              "type": "string",
+              "const": "legacy_unresolved_pipeline"
+            }
+          },
+          "required": [
+            "type",
+            "pipeline"
+          ]
+        }
+      ]
+    },
+    "ClassicAlgorithm": {
+      "type": "string",
+      "enum": [
+        "horn_lambert_v1",
+        "legacy_horn_lambert_v0"
+      ]
+    },
+    "MultidirectionalAlgorithm": {
+      "type": "string",
+      "enum": [
+        "mark_v1",
+        "legacy_equal_four_v0"
+      ]
+    },
+    "WeightedShade": {
+      "type": "object",
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/TerrainInput"
+        },
+        "weight": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "input",
+        "weight"
+      ]
+    },
+    "TerrainTintStop": {
+      "type": "object",
+      "properties": {
+        "elevation_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "srgb": {
+          "description": "Durable UI color is unpremultiplied sRGB [0,1]. TintV1 converts to\nlinear sRGB, interpolates there, and produces premultiplied float RGBA.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "elevation_m",
+        "srgb"
+      ]
+    },
+    "TerrainBlend": {
+      "type": "string",
+      "enum": [
+        "normal",
+        "multiply",
+        "screen",
+        "overlay"
+      ]
+    },
+    "LegacyTerrainNode": {
+      "oneOf": [
+        {
+          "description": "Detail removal before shading (Gaussian radius in DEM cells).",
+          "type": "object",
+          "properties": {
+            "radius_px": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "generalize"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "radius_px"
+          ]
+        },
+        {
+          "description": "Classic Lambertian hillshade from one light direction.",
+          "type": "object",
+          "properties": {
+            "azimuth_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "altitude_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "z_factor": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "hillshade"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "azimuth_deg",
+            "altitude_deg",
+            "z_factor"
+          ]
+        },
+        {
+          "description": "Historical implementation used an equal blend of four lights, not Mark.",
+          "type": "object",
+          "properties": {
+            "altitude_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "z_factor": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "multidirectional"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "altitude_deg",
+            "z_factor"
+          ]
+        },
+        {
+          "description": "Imhof-style aerial perspective: contrast fades toward low elevations.",
+          "type": "object",
+          "properties": {
+            "strength": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "aerial_perspective"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "strength"
+          ]
+        },
+        {
+          "description": "Tone curve as control points (input, output) in 0..1.",
+          "type": "object",
+          "properties": {
+            "points": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "curve"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "points"
+          ]
+        }
+      ]
+    },
+    "LegacyTerrainPipeline": {
+      "description": "Relief pipeline for a terrain layer, executed top to bottom. Parameters\nonly; execution lives in `carto-terrain`.",
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LegacyTerrainNode"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "nodes"
+      ]
+    }
+  }
+}

@@ -9,11 +9,11 @@ use uuid::Uuid;
 use crate::display_list::BlendMode;
 use crate::geo::{Bbox, Crs};
 use crate::style::{RasterStyle, VectorStyle};
-use crate::terrain::TerrainPipeline;
+use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument};
 
 /// Bumped whenever `project.json` changes shape; `package::load` refuses
 /// newer versions and migrates older ones.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
@@ -44,8 +44,9 @@ impl FromStr for LayerId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 pub struct Project {
+    #[schemars(range(min = 2, max = 2))]
     pub schema_version: u32,
     pub name: String,
     /// Map CRS. Every layer is reprojected into it on the fly.
@@ -54,7 +55,138 @@ pub struct Project {
     pub layers: Vec<Layer>,
 }
 
+// A single version gate covers package loading, native document JSON, session
+// replacement, raw serde and command payloads. project.json is authoritative;
+// manifest.json contains advisory package metadata, not an independent format.
+#[derive(Deserialize)]
+struct ProjectWire {
+    schema_version: u32,
+    name: String,
+    crs: Crs,
+    view: View,
+    layers: Vec<Layer>,
+}
+impl<'de> Deserialize<'de> for Project {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        let version = value
+            .get("schema_version")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| serde::de::Error::custom("missing/invalid project schema_version"))?;
+        if !(1..=u64::from(SCHEMA_VERSION)).contains(&version) {
+            return Err(serde::de::Error::custom(format!(
+                "unsupported project schema version {version}; supported versions are 1–{SCHEMA_VERSION}"
+            )));
+        }
+        fn migrate_layers(value: &mut serde_json::Value, depth: usize) -> Result<(), String> {
+            if depth > 128 {
+                return Err("layer nesting exceeds 128".into());
+            }
+            let layers = value
+                .as_array_mut()
+                .ok_or("layers/children must be arrays")?;
+            for layer in layers {
+                match layer.get("type").and_then(serde_json::Value::as_str) {
+                    Some("group") => migrate_layers(
+                        layer.get_mut("children").ok_or("group missing children")?,
+                        depth + 1,
+                    )?,
+                    Some("terrain") => {
+                        if layer.get("document").is_some() {
+                            return Err(
+                                "schema 1 terrain cannot contain a versioned document".into()
+                            );
+                        }
+                        let source: RasterSource = serde_json::from_value(
+                            layer
+                                .get("source")
+                                .cloned()
+                                .ok_or("legacy terrain missing source")?,
+                        )
+                        .map_err(|e| e.to_string())?;
+                        let pipeline: LegacyTerrainPipeline = serde_json::from_value(
+                            layer
+                                .get("pipeline")
+                                .cloned()
+                                .ok_or("legacy terrain missing pipeline")?,
+                        )
+                        .map_err(|e| e.to_string())?;
+                        let document = TerrainDocument::from_legacy(source, pipeline);
+                        let object = layer.as_object_mut().ok_or("layer must be an object")?;
+                        object.remove("source");
+                        object.remove("pipeline");
+                        object.insert(
+                            "document".into(),
+                            serde_json::to_value(document).map_err(|e| e.to_string())?,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+        if version == 1 {
+            migrate_layers(
+                value
+                    .get_mut("layers")
+                    .ok_or_else(|| serde::de::Error::custom("missing layers"))?,
+                0,
+            )
+            .map_err(serde::de::Error::custom)?;
+            value["schema_version"] = SCHEMA_VERSION.into();
+        }
+        let wire: ProjectWire = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+        let project = Project {
+            schema_version: wire.schema_version,
+            name: wire.name,
+            crs: wire.crs,
+            view: wire.view,
+            layers: wire.layers,
+        };
+        project
+            .validate_terrain_storage()
+            .map_err(serde::de::Error::custom)?;
+        Ok(project)
+    }
+}
+impl Serialize for Project {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.validate_terrain_storage()
+            .map_err(serde::ser::Error::custom)?;
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            schema_version: u32,
+            name: &'a str,
+            crs: &'a Crs,
+            view: &'a View,
+            layers: &'a [Layer],
+        }
+        Wire {
+            schema_version: self.schema_version,
+            name: &self.name,
+            crs: &self.crs,
+            view: &self.view,
+            layers: &self.layers,
+        }
+        .serialize(serializer)
+    }
+}
+
 impl Project {
+    /// Validate before any project publication, replacement or package write.
+    pub fn validate_terrain_storage(&self) -> Result<(), String> {
+        if self.schema_version != SCHEMA_VERSION {
+            return Err(format!(
+                "unsupported project schema version {}",
+                self.schema_version
+            ));
+        }
+        for layer in &self.layers {
+            layer.validate_terrain_storage()?;
+        }
+        Ok(())
+    }
+
     pub fn new(name: impl Into<String>) -> Self {
         Project {
             schema_version: SCHEMA_VERSION,
@@ -286,6 +418,33 @@ impl Layer {
         Self::new(name, LayerKind::Group { children })
     }
 
+    pub fn validate_terrain_storage(&self) -> Result<(), String> {
+        match &self.kind {
+            LayerKind::Terrain { document } => {
+                document
+                    .validate_storage()
+                    .map_err(|errors: Vec<TerrainDiagnostic>| {
+                        format!(
+                            "terrain layer {}: {}",
+                            self.id,
+                            errors
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                                .join("; ")
+                        )
+                    })
+            }
+            LayerKind::Group { children } => {
+                for child in children {
+                    child.validate_terrain_storage()?;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn find(&self, id: LayerId) -> Option<&Layer> {
         if self.id == id {
             return Some(self);
@@ -333,8 +492,7 @@ pub enum LayerKind {
         style: RasterStyle,
     },
     Terrain {
-        source: RasterSource,
-        pipeline: TerrainPipeline,
+        document: TerrainDocument,
     },
     Group {
         children: Vec<Layer>,
@@ -540,10 +698,12 @@ mod tests {
             vec![Layer::new(
                 "Relief",
                 LayerKind::Terrain {
-                    source: RasterSource::File {
-                        path: "dem.tif".into(),
-                    },
-                    pipeline: TerrainPipeline::classic(),
+                    document: TerrainDocument::from_legacy(
+                        RasterSource::File {
+                            path: "dem.tif".into(),
+                        },
+                        LegacyTerrainPipeline::classic(),
+                    ),
                 },
             )],
         ));
@@ -666,12 +826,12 @@ mod tests {
         let back = Project::from_json(&json).unwrap();
         assert_eq!(back, p);
         assert_eq!(back.schema_version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 1);
+        assert_eq!(SCHEMA_VERSION, 2);
     }
 
     /// Label overrides round-trip with only the fields set; a project
-    /// written before them reads with none and writes none, so schema 1
-    /// keeps its shape.
+    /// written before them reads with none and writes none, preserving its
+    /// non-terrain shape during migration.
     #[test]
     fn label_overrides_default_and_round_trip() {
         let mut p = sample();
@@ -716,7 +876,7 @@ mod tests {
         );
         let back = Project::from_json(&json).unwrap();
         assert_eq!(back, p);
-        assert_eq!(back.schema_version, 1);
+        assert_eq!(back.schema_version, SCHEMA_VERSION);
         let ids: Vec<i64> = back.layers[0]
             .kind
             .label_overrides()

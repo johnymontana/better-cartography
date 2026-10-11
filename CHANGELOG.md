@@ -5,6 +5,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 
 ## [Unreleased]
 
+### Added
+- Versioned terrain sources, metric processing grids and typed pipeline contracts, with
+  safe schema-v1 migration and explicit unresolved legacy settings (#309).
+
 ### Build tooling
 - Terrain tests share deterministic analytical DEM fixtures, validity-aware tiled/CPU/GPU
   comparisons and contour checks, plus opt-in checksum-pinned Alps and coastal DEM
