@@ -9,6 +9,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - Worktrees seed independent build caches from an immutable APFS snapshot published after
   local CI. Missing caches and failed clones fall back cleanly to a cold build; concurrent
   local CI runs serialize so they cannot copy or reset a running build (#244).
+### Fixed
+- Wide attribute tables use native reusable cells, preventing excessive memory use and
+  stalls when opening or switching a layer with hundreds of columns (#204).
 
 ### Added
 - Hatch and pattern polygon fills (#209): page-sized parallel or crossed hatches clipped
@@ -16,6 +19,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   a shared page origin, scale and opacity. Skia uses repeating image shaders; SVG keeps
   clipping groups and deduplicates pattern definitions, with embedded or linked images.
   Typed FFI variants and JSON schemas preserve both kinds; `fills-3857` covers the output.
+- App attribute table (#204): View › Attribute Table (⌥⌘T) opens a bottom pane for
+  the selected vector layer, with sortable paged rows, SQL filtering with completion
+  and validation, multiple selection and Zoom to Selection. Add, recalculate and delete
+  columns through the SQL field calculator, each as one undo step; schema changes and
+  their undo/redo update the style inspector’s completion.
 - M0 foundations: monorepo layout, licenses, ADRs 0001–0008, CI, Makefile.
 - Engine: project/style/display-list model with undo transactions and the `.bcarto` package
   (`carto-core`); DuckDB + spatial project database and GDAL access (`carto-data`); Skia raster
@@ -540,9 +548,17 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - App: Copy as SVG renders off the main actor so large maps keep the window responsive
   (#243). A second copy is disabled while one runs; closing the document discards its
   pending clipboard result.
+- SVG scene construction and label placement use an independent snapshot outside the
+  app engine mutex, so Copy as SVG and SVG export let the canvas keep responding. The
+  export retains its captured view, styles and assets; data edits during preparation
+  refuse the result with a clear retry message before any SVG is exposed or written (#262).
 - User columns and imported table schemas refuse the engine's reserved `__carto_` prefix
   in any case, before changing existing data. CLI SQL queries cannot inject mutations
   that bypass those checks (#258).
+- CRS searches prefer whole name words and world-area projections for method queries;
+  `robinson` now lists ESRI:54030 World_Robinson before sphere and county grids (#255).
+- Invalid custom projection parameters report PROJ's specific diagnostic, including
+  degenerate Albers standard parallels, instead of an unrecognized-CRS message (#256).
 - Paris prime-meridian clipping uses PROJ's transformation offset instead of its rounded
   CRS metadata; the seam and transformed vertices agree to within 1e-12 degrees (#245).
 - SQL guard messages describe SQL neutrally, so attribute-table filter errors no longer

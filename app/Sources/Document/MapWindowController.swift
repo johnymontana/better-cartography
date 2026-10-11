@@ -8,6 +8,8 @@ final class MapWindowController: NSWindowController {
     /// chain whatever has focus (the layer list, an inspector field), the
     /// canvas controller only while the canvas has it.
     private var canvas: MapCanvasViewController?
+    private var attributeTable: NSSplitViewItem?
+    private var layersSidebar: NSSplitViewItem?
 
     convenience init(document: MapDocument) {
         let window = NSWindow(
@@ -27,13 +29,33 @@ final class MapWindowController: NSWindowController {
         sidebar.minimumThickness = 220
         sidebar.canCollapse = true
         split.addSplitViewItem(sidebar)
+        self.layersSidebar = sidebar
         let canvas = MapCanvasViewController(document: document)
-        split.addSplitViewItem(NSSplitViewItem(viewController: canvas))
+        let content = NSSplitViewController()
+        content.splitView.isVertical = false
+        content.addSplitViewItem(NSSplitViewItem(viewController: canvas))
+        let table = NSSplitViewItem(viewController: NSHostingController(rootView: AttributeTableView(document: document)))
+        table.minimumThickness = 160
+        table.canCollapse = true
+        table.isCollapsed = true
+        content.addSplitViewItem(table)
+        split.addSplitViewItem(NSSplitViewItem(viewController: content))
+        self.attributeTable = table
         window.contentViewController = split
         self.canvas = canvas
     }
 
     // MARK: - View menu
+
+    @IBAction func toggleLayersSidebar(_ sender: Any?) {
+        guard let layersSidebar else { return }
+        layersSidebar.animator().isCollapsed.toggle()
+    }
+
+    @IBAction func toggleAttributeTable(_ sender: Any?) {
+        guard let attributeTable else { return }
+        attributeTable.animator().isCollapsed.toggle()
+    }
 
     @IBAction func zoomToFit(_ sender: Any?) { canvas?.zoomToFit(sender) }
     @IBAction func zoomIn(_ sender: Any?) { canvas?.zoomIn(sender) }
