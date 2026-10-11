@@ -5,6 +5,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 
 ## [Unreleased]
 
+### Build tooling
+- Worktrees seed independent build caches from an immutable APFS snapshot published after
+  local CI. Missing caches and failed clones fall back cleanly to a cold build; concurrent
+  local CI runs serialize so they cannot copy or reset a running build (#244).
+
 ### Added
 - M0 foundations: monorepo layout, licenses, ADRs 0001–0008, CI, Makefile.
 - Engine: project/style/display-list model with undo transactions and the `.bcarto` package

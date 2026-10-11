@@ -13,6 +13,10 @@ set -euo pipefail
 pr=${1:?usage: local-ci.sh <pr-number>}
 # The main checkout, also when this script runs from a worktree.
 REPO=$(cd "$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
+CACHE_TOOL=$(cd "$(dirname "$0")" && pwd)/worktree-cache.py
+if [ -z "${CARTO_LOCAL_CI_LOCKED:-}" ]; then
+  exec python3 "$CACHE_TOOL" run-ci "$0" "$@"
+fi
 WT=$REPO/.claude/worktrees/localci
 cd "$REPO"
 git fetch -q origin
@@ -20,11 +24,10 @@ base=$(git rev-parse origin/main)
 head=$(gh pr view "$pr" --json headRefOid --jq .headRefOid)
 git fetch -q origin "$head"
 # One persistent worktree (gitignored under .claude/), so engine/target, debug and release,
-# and app/build stay warm between runs; seeded from the main checkout's caches by APFS clone.
+# and app/build stay warm between runs; seed only from the immutable published snapshot.
 if [ ! -d "$WT" ]; then
   git worktree add -q --detach "$WT" "$base"
-  [ -d "$REPO/engine/target" ] && cp -c -R "$REPO/engine/target" "$WT/engine/target" || true
-  cp -c -R "$REPO/app/build" "$WT/app/build" 2>/dev/null || true
+  python3 "$CACHE_TOOL" seed "$WT"
 fi
 cd "$WT"
 git merge --abort 2>/dev/null || true
@@ -70,4 +73,5 @@ if [ -f "$shallow" ]; then cp "$shallow" "$saved"; else : > "$saved.none"; fi
 restore_shallow() { if [ -f "$saved.none" ]; then rm -f "$shallow"; else cp "$saved" "$shallow"; fi; }
 trap restore_shallow EXIT
 bash "$script"
+python3 "$CACHE_TOOL" publish "$WT"
 echo "LOCAL CI PASSED $merge base $base head $head"
