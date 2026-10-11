@@ -91,6 +91,13 @@ pub struct PmtilesInfoSpec {
     pub attribution: Option<String>,
 }
 
+/// Metadata prepared without mutating a project. The app commits this
+/// once on its main actor together with native Undo registration.
+#[derive(uniffi::Object)]
+pub struct PreparedPmtilesImport {
+    prepared: std::sync::Mutex<Option<carto_session::PreparedPmtiles>>,
+}
+
 #[uniffi::export]
 impl Engine {
     /// Reads metadata without locking the document engine.
@@ -128,7 +135,33 @@ impl Engine {
         path_or_url: String,
         spec: PmtilesSpec,
     ) -> Result<LayerSummary, EngineError> {
+        let prepared = self.prepare_pmtiles_import(path_or_url)?;
+        self.add_prepared_pmtiles(prepared, spec)
+    }
+
+    pub fn prepare_pmtiles_import(
+        &self,
+        path_or_url: String,
+    ) -> Result<std::sync::Arc<PreparedPmtilesImport>, EngineError> {
         let prepared = carto_session::prepare_pmtiles(&path_or_url)?;
+        Ok(std::sync::Arc::new(PreparedPmtilesImport {
+            prepared: std::sync::Mutex::new(Some(prepared)),
+        }))
+    }
+
+    /// Commit once without reading archive metadata. Call on the main
+    /// actor and register native Undo before handling another edit.
+    pub fn add_prepared_pmtiles(
+        &self,
+        prepared: std::sync::Arc<PreparedPmtilesImport>,
+        spec: PmtilesSpec,
+    ) -> Result<LayerSummary, EngineError> {
+        let prepared = prepared
+            .prepared
+            .lock()
+            .map_err(|_| EngineError::Failed("PMTiles preparation lock poisoned".into()))?
+            .take()
+            .ok_or_else(|| EngineError::Failed("PMTiles preparation was already used".into()))?;
         self.with(|session| {
             session
                 .add_prepared_pmtiles(

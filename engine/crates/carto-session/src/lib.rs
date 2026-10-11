@@ -89,10 +89,11 @@ pub struct PreparedRasterStyle {
     style: RasterStyle,
 }
 
-/// An opened raster ready to add to a session. Opening may fetch remote
-/// metadata; committing it only uses the metadata already held by the reader.
+/// A raster's plain metadata ready to add to a session. Dataset and CRS
+/// handles stay on the preparation thread; committing needs no source I/O.
 pub struct PreparedRasterImport {
-    reader: carto_data::RasterReader,
+    path: PathBuf,
+    info: RasterInfo,
 }
 
 /// Open and validate a raster before taking the engine mutex.
@@ -109,7 +110,10 @@ pub fn prepare_raster_import(path: &Path) -> Result<PreparedRasterImport, Sessio
             .map_err(|e| SessionError::Other(format!("{}: {e}", path.display())))?
     };
     let reader = carto_data::RasterReader::open(&path)?;
-    Ok(PreparedRasterImport { reader })
+    Ok(PreparedRasterImport {
+        path: reader.path().to_path_buf(),
+        info: reader.info().clone(),
+    })
 }
 
 /// Whether `path` is a raster to add with
@@ -1818,9 +1822,7 @@ impl Session {
         prepared: PreparedRasterImport,
         name: Option<&str>,
     ) -> Result<LayerSummary, SessionError> {
-        let reader = prepared.reader;
-        let path = reader.path().to_path_buf();
-        let info = reader.info();
+        let PreparedRasterImport { path, info } = prepared;
         let display_name = name.map(str::to_string).unwrap_or_else(|| {
             let raw = path.to_string_lossy();
             let display_path = if raw.starts_with("http://") || raw.starts_with("https://") {
@@ -1840,7 +1842,7 @@ impl Session {
                 None => Database::open_in_memory()?,
             });
         }
-        let extent = reader.extent_in(&self.project.crs.to_auth_string());
+        let extent = info.extent_in(&self.project.crs.to_auth_string());
         let style = RasterStyle::default_for(info.bands, info.alpha_band);
         let layer = Layer::raster(display_name, RasterSource::File { path }, style);
         let id = layer.id;

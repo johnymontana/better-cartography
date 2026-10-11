@@ -61,6 +61,49 @@ pub struct RasterInfo {
     pub alpha_band: Option<u32>,
 }
 
+impl RasterInfo {
+    /// Project the sampled raster footprint using metadata only. No dataset
+    /// handle or image reads are needed, so prepared imports can cross threads.
+    pub fn extent_in(&self, target_crs: &str) -> Option<Bbox> {
+        const N: usize = 20;
+        let gt = self.geo_transform?;
+        let (w, h) = (self.width as f64, self.height as f64);
+        let mut xs = Vec::with_capacity((N + 1) * (N + 1));
+        let mut ys = Vec::with_capacity(xs.capacity());
+        for i in 0..=N {
+            for j in 0..=N {
+                let (px, py) = (w * i as f64 / N as f64, h * j as f64 / N as f64);
+                xs.push(gt[0] + px * gt[1] + py * gt[2]);
+                ys.push(gt[3] + px * gt[4] + py * gt[5]);
+            }
+        }
+        if let Some(src) = self.crs_wkt.as_deref().and_then(target_srs) {
+            let target = target_srs(target_crs)?;
+            if src != target {
+                let to_target = CoordTransform::new(&src, &target).ok()?;
+                for k in 0..xs.len() {
+                    let (x, y) = (&mut xs[k..=k], &mut ys[k..=k]);
+                    if to_target.transform_coords(x, y, &mut []).is_err() {
+                        xs[k] = f64::NAN;
+                    }
+                }
+            }
+        }
+        let mut bbox: Option<Bbox> = None;
+        for (x, y) in xs.into_iter().zip(ys) {
+            if !(x.is_finite() && y.is_finite()) {
+                continue;
+            }
+            let p = Bbox::new(x, y, x, y);
+            match &mut bbox {
+                Some(b) => b.expand_to_include(&p),
+                None => bbox = Some(p),
+            }
+        }
+        bbox
+    }
+}
+
 /// What GDAL opens for a raster source: `http(s)://` URLs through
 /// `/vsicurl/`, anything else as it is.
 pub fn gdal_path(path: &Path) -> PathBuf {
@@ -375,42 +418,7 @@ impl RasterReader {
     /// (beyond the projection's domain) left out. `None` without a
     /// geotransform or when no point maps.
     pub fn extent_in(&self, target_crs: &str) -> Option<Bbox> {
-        const N: usize = 20;
-        let gt = self.info.geo_transform?;
-        let (w, h) = (self.info.width as f64, self.info.height as f64);
-        let mut xs = Vec::with_capacity((N + 1) * (N + 1));
-        let mut ys = Vec::with_capacity(xs.capacity());
-        for i in 0..=N {
-            for j in 0..=N {
-                let (px, py) = (w * i as f64 / N as f64, h * j as f64 / N as f64);
-                xs.push(gt[0] + px * gt[1] + py * gt[2]);
-                ys.push(gt[3] + px * gt[4] + py * gt[5]);
-            }
-        }
-        if let Some(src) = &self.srs {
-            let target = target_srs(target_crs)?;
-            if *src != target {
-                let to_target = CoordTransform::new(src, &target).ok()?;
-                for k in 0..xs.len() {
-                    let (x, y) = (&mut xs[k..=k], &mut ys[k..=k]);
-                    if to_target.transform_coords(x, y, &mut []).is_err() {
-                        xs[k] = f64::NAN;
-                    }
-                }
-            }
-        }
-        let mut bbox: Option<Bbox> = None;
-        for (x, y) in xs.into_iter().zip(ys) {
-            if !(x.is_finite() && y.is_finite()) {
-                continue;
-            }
-            let p = Bbox::new(x, y, x, y);
-            match &mut bbox {
-                Some(b) => b.expand_to_include(&p),
-                None => bbox = Some(p),
-            }
-        }
-        bbox
+        self.info.extent_in(target_crs)
     }
 
     /// Read `bands` (1-based) for `extent` of the map in `target_crs`, as

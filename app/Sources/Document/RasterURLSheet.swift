@@ -53,9 +53,11 @@ struct RasterURLSheet: View {
         let path = address
         Task {
             do {
-                let layer = try await Task.detached(priority: .userInitiated) {
-                    try engine.importRaster(path: path, name: nil)
+                let prepared = try await Task.detached(priority: .userInitiated) {
+                    try engine.prepareRasterImport(path: path)
                 }.value
+                // Commit and native Undo registration share one main-actor turn.
+                let layer = try engine.importPreparedRaster(prepared: prepared, name: nil)
                 document.registerEngineUndo(actionName: "Import “\(layer.name)”")
                 document.changed()
                 dismiss()
