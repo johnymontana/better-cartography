@@ -592,7 +592,7 @@ mod tests {
             let json = serde_json::to_string(&url).unwrap();
             assert!(json.contains("pmtiles"));
             assert_eq!(serde_json::from_str::<TileUrl>(&json).unwrap(), url);
-            assert!(url.table_name().starts_with("__tiles_"));
+            assert!(url.table_name().starts_with("__carto_tiles_"));
         }
         for path in ["", " ", "ftp://example/map.pmtiles", "/tmp/map\n.pmtiles"] {
             assert!(TileUrl::Pmtiles(path.into()).validate().is_err());
