@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "gdal_reference_version": "3.13.1",
+  "maximum_source_bytes": 52428800,
+  "fixtures": [
+    {
+      "id": "alps-mattertal",
+      "region": "Swiss Alps: Mattertal and surrounding relief",
+      "source_url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N46_00_E007_00_DEM/Copernicus_DSM_COG_10_N46_00_E007_00_DEM.tif",
+      "source_filename": "N46_00_E007_00.tif",
+      "source_bytes": 41776750,
+      "source_sha256": "426e3d1492d94e4f23d444843f852ff5be675da5c4c14e661b5642006864047d",
+      "source_crs": "EPSG:4326",
+      "source_affine": [
+        6.9998611111111115,
+        0.0002777777777778,
+        0.0,
+        47.00013888888889,
+        0.0,
+        -0.0002777777777778
+      ],
+      "source_dimensions": [
+        3600,
+        3600
+      ],
+      "srcwin": [
+        1800,
+        2750,
+        512,
+        512
+      ],
+      "window_filename": "alps-mattertal.tif",
+      "window_sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+      "window_bytes": 1049710,
+      "window_affine": [
+        7.4998611111111115,
+        0.0002777777777778,
+        0.0,
+        46.23625,
+        0.0,
+        -0.0002777777777778
+      ],
+      "bbox_wgs84_pixel_edges": [
+        7.4998611111111115,
+        46.09402777777777,
+        7.642083333333345,
+        46.23625
+      ],
+      "vertical_unit": "metres",
+      "vertical_reference": "EGM2008 orthometric heights; preserved, not transformed",
+      "surface_kind": "DSM including buildings and vegetation; not a bare-earth DTM",
+      "nodata": null,
+      "zero_is_valid": true,
+      "reference_processing_crs": "EPSG:2056",
+      "reference_resolution_m": 30,
+      "reference_resampling": "cubic",
+      "license_review": {
+        "status": "reviewed_for_test_fixture_use",
+        "reviewed_date": "2026-10-11",
+        "basis": "GLO-30 Public license permits use/reproduction/adaptation; record attribution for source and adapted products. No dataset-training or human-review approval is inferred.",
+        "source_registry": "https://registry.opendata.aws/copernicus-dem/",
+        "license_url": "https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf",
+        "product_description": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM",
+        "source_release": "AWS GLO-30 Public, Copernicus DEM 2021 release; S3 Last-Modified2022-05-09; identity enforced by SHA256",
+        "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved"
+      },
+      "reference_extent": [
+        2604720.0,
+        1104720.0,
+        2615730.0,
+        1120560.0
+      ],
+      "reference_dimensions": [
+        367,
+        528
+      ]
+    },
+    {
+      "id": "coast-somme",
+      "region": "Northern France: Somme estuary and rolling coastal terrain",
+      "source_url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N50_00_E001_00_DEM/Copernicus_DSM_COG_10_N50_00_E001_00_DEM.tif",
+      "source_filename": "N50_00_E001_00.tif",
+      "source_bytes": 14742990,
+      "source_sha256": "40872a8107b95a2f06b0cdd234fb00bef89bacdccfeb5214bfacfaf784c79f18",
+      "source_crs": "EPSG:4326",
+      "source_affine": [
+        0.9997916666666666,
+        0.0004166666666667,
+        0.0,
+        51.00013888888889,
+        0.0,
+        -0.0002777777777778
+      ],
+      "source_dimensions": [
+        2400,
+        3600
+      ],
+      "srcwin": [
+        1200,
+        2700,
+        512,
+        512
+      ],
+      "window_filename": "coast-somme.tif",
+      "window_sha256": "543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24",
+      "window_bytes": 1049710,
+      "window_affine": [
+        1.4997916666666666,
+        0.0004166666666667,
+        0.0,
+        50.25013888888889,
+        0.0,
+        -0.0002777777777778
+      ],
+      "bbox_wgs84_pixel_edges": [
+        1.4997916666666666,
+        50.10791666666666,
+        1.713125000000017,
+        50.25013888888889
+      ],
+      "vertical_unit": "metres",
+      "vertical_reference": "EGM2008 orthometric heights; preserved, not transformed",
+      "surface_kind": "DSM including buildings and vegetation; not a bare-earth DTM",
+      "nodata": null,
+      "zero_is_valid": true,
+      "reference_processing_crs": "EPSG:32631",
+      "reference_resolution_m": 30,
+      "reference_resampling": "cubic",
+      "license_review": {
+        "status": "reviewed_for_test_fixture_use",
+        "reviewed_date": "2026-10-11",
+        "basis": "GLO-30 Public license permits use/reproduction/adaptation; record attribution for source and adapted products. No dataset-training or human-review approval is inferred.",
+        "source_registry": "https://registry.opendata.aws/copernicus-dem/",
+        "license_url": "https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf",
+        "product_description": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM",
+        "source_release": "AWS GLO-30 Public, Copernicus DEM 2021 release; S3 Last-Modified2022-05-09; identity enforced by SHA256",
+        "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved"
+      },
+      "reference_extent": [
+        392730.0,
+        5551410.0,
+        408270.0,
+        5567520.0
+      ],
+      "reference_dimensions": [
+        518,
+        537
+      ]
+    }
+  ],
+  "proj_reference_version": "9.8.1"
+}
