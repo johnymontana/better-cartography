@@ -7,10 +7,11 @@ struct RasterURLSheet: View {
     let document: MapDocument
     @Environment(\.dismiss) private var dismiss
     @State private var url = ""
-    @State private var loading = false
+    @State private var request = MetadataRequest()
     @State private var error: String?
 
     private var address: String { url.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var loading: Bool { request.isLoading }
     private var validURL: Bool {
         guard let value = URL(string: address), let host = value.host, !host.isEmpty else { return false }
         return value.scheme == "https" || value.scheme == "http"
@@ -34,9 +35,8 @@ struct RasterURLSheet: View {
                     Text("Opening raster…").foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button("Cancel") { request.cancel(); dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .disabled(loading)
                 Button("Add") { add() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!validURL || loading)
@@ -44,28 +44,19 @@ struct RasterURLSheet: View {
         }
         .padding(24)
         .frame(width: 480)
+        .onDisappear { request.cancel() }
     }
 
     private func add() {
-        loading = true
         error = nil
         let engine = document.engine
         let path = address
-        Task {
-            do {
-                let prepared = try await Task.detached(priority: .userInitiated) {
-                    try engine.prepareRasterImport(path: path)
-                }.value
-                // Commit and native Undo registration share one main-actor turn.
-                let layer = try engine.importPreparedRaster(prepared: prepared, name: nil)
-                document.registerEngineUndo(actionName: "Import “\(layer.name)”")
-                document.changed()
-                dismiss()
-            } catch {
-                self.error = error.localizedDescription
-                loading = false
-            }
-        }
+        request.start(prepare: { try engine.prepareRasterImport(path: path) }, apply: { prepared in
+            let layer = try engine.importPreparedRaster(prepared: prepared, name: nil)
+            document.registerEngineUndo(actionName: "Import “\(layer.name)”")
+            document.changed()
+            dismiss()
+        }, failure: { error = $0.localizedDescription })
     }
 }
 

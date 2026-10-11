@@ -10,6 +10,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   local CI. Missing caches and failed clones fall back cleanly to a cold build; concurrent
   local CI runs serialize so they cannot copy or reset a running build (#244).
 ### Fixed
+- Remote raster and PMTiles metadata sheets remain cancelable while loading and
+  discard results after dismissal, so a canceled request cannot later add a layer
+  or an Undo step (#296).
 - SQL completion refreshes newly discovered vector tile properties after a scene loads,
   using the reserved tile-cache namespace (#216, #258).
 - Raster URL and PMTiles imports prepare metadata without changing history, then commit
