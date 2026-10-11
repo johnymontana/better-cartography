@@ -970,3 +970,31 @@ failed.
 Render threads are not joined. An `atexit` hook stops new builds and waits up to 5 s for
 running ones when the process exits, since a query still running while `exit` tears
 down DuckDB's and libarrow's state can crash the process on its way out.
+
+### M1 reference world map
+
+The `world-regions` preset colours Natural Earth countries by `REGION_UN` and labels
+`NAME`, prioritised by `POP_EST`. Apply it to the countries layer from the app’s Preset
+menu or with `carto style apply <project> <layer> world-regions`. Rivers, lakes and places
+use their corresponding library presets.
+
+To reproduce the M1 acceptance package and its 1600 × 1000 PNG and Illustrator SVG,
+run `make fixtures` at the repository root, then from `engine/`:
+
+```sh
+cargo build --workspace --examples
+target/debug/examples/reference_map /tmp/m1-reference-review
+cargo test --workspace --test reference_map
+```
+
+Choose a new output directory; the example refuses to overwrite an existing package.
+The example and test share one recipe. The test compares the image with
+`carto-render/tests/golden/reference-world.png`, checks all region colours, one geometry
+group per layer and editable label/halo text. Missing downloaded fixtures skip the test.
+
+Open `reference-world.svg` in Illustrator 2026. Its Layers panel should show `Countries`,
+`1 Seen & Flüsse`, `Rivers`, `Populated places`, and `labels` (with per-layer subgroups).
+The unusual lake name deliberately checks Illustrator’s ID decoding. Text should remain
+editable; replacing `Canada` should change its fill and halo text objects, then undo should
+restore both. Compare the colours with `reference-world.png`. The cartographer’s visual
+signoff remains the acceptance check in #28; the automated test does not replace it.

@@ -14,6 +14,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   stalls when opening or switching a layer with hundreds of columns (#204).
 
 ### Added
+- The World regions preset and reproducible M1 reference map: countries by UN region,
+  labelled countries and places, rivers and lakes in Equal Earth, with a committed
+  1600 × 1000 golden image and Illustrator SVG layer/text checks (#28).
 - App attribute table (#204): View › Attribute Table (⌥⌘T) opens a bottom pane for
   the selected vector layer, with sortable paged rows, SQL filtering with completion
   and validation, multiple selection and Zoom to Selection. Add, recalculate and delete
