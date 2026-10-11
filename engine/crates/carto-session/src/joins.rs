@@ -5,6 +5,7 @@ use crate::{
     ColumnInfo, Database, JoinColumns, Session, SessionError, check_column_name,
     sanitize_table_name,
 };
+use carto_data::join::JOIN_SNAPSHOT_PREFIX;
 use carto_data::{JoinSummary, check_join_column_type, quote_ident};
 
 impl Session {
@@ -91,15 +92,14 @@ impl Session {
             joined.push((column.name, target, column.data_type));
         }
         let existing = db.list_tables()?;
-        let base = format!("{table}_join_{stem}");
-        let mut other_table = base.clone();
-        let mut suffix = 2;
+        let mut suffix = 1;
+        let mut other_table = format!("{JOIN_SNAPSHOT_PREFIX}{suffix}");
         while existing
             .iter()
             .any(|t| t.name.eq_ignore_ascii_case(&other_table))
         {
-            other_table = format!("{base}_{suffix}");
             suffix += 1;
+            other_table = format!("{JOIN_SNAPSHOT_PREFIX}{suffix}");
         }
         // Importing the snapshot is already a database write, even if a
         // later key check rejects the join and removes it again.
@@ -107,7 +107,7 @@ impl Session {
         self.db
             .as_ref()
             .ok_or(SessionError::NoDatabase)?
-            .import_table(path, &other_table)?;
+            .import_join_snapshot(path, &other_table)?;
         let result = (|| {
             let summary = self
                 .db
@@ -228,7 +228,7 @@ mod tests {
                 .list_tables()
                 .unwrap()
                 .iter()
-                .any(|t| t.name == "places_join_stats")
+                .any(|t| t.name == "__carto_join_1")
         );
         // A redo uses the imported snapshot even if the original file changed.
         std::fs::write(&csv, "code,hdi\n1,0.1\n").unwrap();
@@ -262,6 +262,89 @@ mod tests {
                 .columns
                 .iter()
                 .any(|c| c.name == "hdi")
+        );
+    }
+
+    #[test]
+    fn imports_cannot_replace_join_snapshots_or_change_redo_values() {
+        let Some((mut session, id, dir)) = project() else {
+            return;
+        };
+        let csv = dir.path().join("stats.csv");
+        std::fs::write(&csv, "code,hdi\n1,0.9\n3,0.5\n").unwrap();
+        session
+            .join_table(&id, &csv, "key", "code", None, None)
+            .unwrap();
+        let joined = || "SELECT rowid AS fid, key, hdi FROM places ORDER BY rowid";
+        let before = session.database().unwrap().query_json(joined()).unwrap();
+        let snapshot = session
+            .database()
+            .unwrap()
+            .list_tables()
+            .unwrap()
+            .into_iter()
+            .find(|table| table.name.starts_with(JOIN_SNAPSHOT_PREFIX))
+            .unwrap()
+            .name;
+        let replacement = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"code":1,"hdi":0.1},"geometry":{"type":"Point","coordinates":[0,0]}}]}"#;
+        // This was the old snapshot name. It remains a valid ordinary
+        // import, but cannot replace the join's now-reserved source.
+        let ordinary = dir.path().join("places_join_stats.geojson");
+        std::fs::write(&ordinary, replacement).unwrap();
+        session.import_vector(&ordinary, None).unwrap();
+        session.undo().unwrap(); // Remove the ordinary imported layer.
+        session.undo().unwrap(); // Remove the joined columns.
+        std::fs::write(&csv, "code,hdi\n1,0.2\n").unwrap();
+        session.redo().unwrap();
+        assert_eq!(
+            session.database().unwrap().query_json(joined()).unwrap(),
+            before
+        );
+        for name in [snapshot.clone(), snapshot.to_ascii_uppercase()] {
+            let reserved = dir.path().join(format!("{name}.geojson"));
+            std::fs::write(&reserved, replacement).unwrap();
+            let project = session.project.clone();
+            let history = session.undo_label().map(str::to_owned);
+            // Session filenames are normalized into the user namespace;
+            // an explicit reserved table name is refused by Database.
+            let imported = session.import_vector(&reserved, None).unwrap();
+            assert_ne!(
+                session.describe_layer(&imported.id).unwrap().table,
+                snapshot
+            );
+            assert_eq!(
+                session.database().unwrap().query_json(joined()).unwrap(),
+                before
+            );
+            session.undo().unwrap();
+            assert_eq!(session.project, project);
+            assert_eq!(session.undo_label(), history.as_deref());
+            assert_eq!(
+                session.database().unwrap().query_json(joined()).unwrap(),
+                before
+            );
+        }
+        // A later join gets a new immutable snapshot even after undo.
+        session
+            .join_table(&id, &csv, "key", "code", None, Some("later_"))
+            .unwrap();
+        assert_eq!(
+            session
+                .database()
+                .unwrap()
+                .list_tables()
+                .unwrap()
+                .iter()
+                .filter(|table| table.name.starts_with(JOIN_SNAPSHOT_PREFIX))
+                .count(),
+            2
+        );
+        session.undo().unwrap();
+        session.undo().unwrap();
+        session.redo().unwrap();
+        assert_eq!(
+            session.database().unwrap().query_json(joined()).unwrap(),
+            before
         );
     }
 

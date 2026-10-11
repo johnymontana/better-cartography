@@ -6,6 +6,9 @@ use crate::{
     quote_literal,
 };
 
+/// Immutable source tables retained by join commands for deterministic redo.
+pub const JOIN_SNAPSHOT_PREFIX: &str = "__carto_join_";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JoinSummary {
     /// Layer rows with a matching file key (not the number of pairs).
@@ -81,6 +84,29 @@ impl Database {
     /// Existing tables are refused, never replaced underneath an undo step.
     pub fn import_table(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
         check_user_identifier(table)?;
+        self.import_table_inner(path, table)
+    }
+
+    /// Create a join-owned snapshot only. User imports cannot address this
+    /// reserved namespace, and CREATE TABLE refuses an existing snapshot.
+    /// Source column names retain the usual user-schema validation.
+    pub fn import_join_snapshot(
+        &self,
+        path: &Path,
+        table: &str,
+    ) -> Result<ImportSummary, DataError> {
+        if !table
+            .strip_prefix(JOIN_SNAPSHOT_PREFIX)
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+        {
+            return Err(DataError::Other(
+                "invalid internal join snapshot name".into(),
+            ));
+        }
+        self.import_table_inner(path, table)
+    }
+
+    fn import_table_inner(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
         self.table_columns(path)?;
         let reader = self.table_reader(path)?;
         self.execute_batch(&format!(
@@ -338,6 +364,35 @@ mod tests {
         );
         assert!(db.list_tables().unwrap().is_empty());
         assert!(db.import_table(&csv, "__carto_data").is_err());
+    }
+
+    #[test]
+    fn join_snapshot_import_is_narrow_and_never_replaces_existing_data() {
+        let Some(db) = database() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stats.csv");
+        std::fs::write(&path, "code,value\nA,1\n").unwrap();
+        for name in [
+            "stats",
+            "__carto_undo_1",
+            "__carto_join_",
+            "__carto_join_bad",
+        ] {
+            assert!(db.import_join_snapshot(&path, name).is_err(), "{name}");
+        }
+        let name = "__carto_join_1";
+        assert!(db.import_table(&path, name).is_err());
+        db.import_join_snapshot(&path, name).unwrap();
+        let before = db.query_json("SELECT * FROM __carto_join_1").unwrap();
+        std::fs::write(&path, "code,value\nB,2\n").unwrap();
+        assert!(db.import_join_snapshot(&path, name).is_err());
+        assert_eq!(
+            db.query_json("SELECT * FROM __carto_join_1").unwrap(),
+            before
+        );
+        std::fs::write(&path, "__carto_secret,value\nB,2\n").unwrap();
+        assert!(db.import_join_snapshot(&path, "__carto_join_2").is_err());
+        assert_eq!(db.list_tables().unwrap().len(), 1);
     }
     #[test]
     fn imports_a_geopackage_attribute_table() {
