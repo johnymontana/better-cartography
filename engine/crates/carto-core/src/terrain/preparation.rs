@@ -47,7 +47,8 @@ pub struct FootprintCubicV1 {
     pub max_axis_samples: u32,
     pub max_contributors: u64,
     /// Largest permitted centre/edge deviation from bilinear interpolation of
-    /// the four mapped corners, in source pixels. Zero permits affine maps only.
+    /// the four mapped corners, measured per coordinate (L-infinity) in source
+    /// pixels. Zero permits affine maps only.
     /// This is a fixed nine-point distortion check, not a proof of all interior
     /// extrema. Native preparation must also validate the operation/AOI domain.
     pub max_stencil_residual_px: f64,
@@ -145,7 +146,9 @@ pub enum TerrainDependencyState {
         managed_file: Option<ManagedTerrainFile>,
     },
     Missing {
-        /// Only 204/404; transport failures are errors, never missing terrain.
+        /// The format permits 204/404; transport failures are never missing.
+        /// The current CPL provider can verify 404, but rejects ambiguous empty
+        /// 2xx responses rather than guessing that they were HTTP 204.
         http_status: u16,
     },
 }

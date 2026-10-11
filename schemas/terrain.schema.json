@@ -999,7 +999,7 @@
           "minimum": 0
         },
         "max_stencil_residual_px": {
-          "description": "Largest permitted centre/edge deviation from bilinear interpolation of\nthe four mapped corners, in source pixels. Zero permits affine maps only.\nThis is a fixed nine-point distortion check, not a proof of all interior\nextrema. Native preparation must also validate the operation/AOI domain.",
+          "description": "Largest permitted centre/edge deviation from bilinear interpolation of\nthe four mapped corners, measured per coordinate (L-infinity) in source\npixels. Zero permits affine maps only.\nThis is a fixed nine-point distortion check, not a proof of all interior\nextrema. Native preparation must also validate the operation/AOI domain.",
           "type": "number",
           "format": "double"
         }

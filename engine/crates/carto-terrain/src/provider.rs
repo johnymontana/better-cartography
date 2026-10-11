@@ -15,6 +15,7 @@ pub enum TerrainReadError {
     UnsupportedFootprint(String),
     InvalidTransform(String),
     Io(String),
+    AllocationFailed(String),
 }
 impl std::fmt::Display for TerrainReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -35,10 +36,27 @@ impl std::fmt::Display for TerrainReadError {
             }
             Self::InvalidTransform(s) => write!(f, "invalid terrain horizontal transform: {s}"),
             Self::Io(s) => write!(f, "terrain I/O failed: {s}"),
+            Self::AllocationFailed(s) => write!(f, "terrain allocation failed: {s}"),
         }
     }
 }
 impl std::error::Error for TerrainReadError {}
+
+/// Call only after reserving the matching bytes. A process-level allocator
+/// refusal is explicit even when the configured terrain budget had room.
+pub(crate) fn buffer<T>(capacity: usize) -> Result<Vec<T>, TerrainReadError> {
+    let mut result = Vec::new();
+    result
+        .try_reserve_exact(capacity)
+        .map_err(|e| TerrainReadError::AllocationFailed(e.to_string()))?;
+    Ok(result)
+}
+
+pub(crate) fn filled_buffer<T: Clone>(count: usize, value: T) -> Result<Vec<T>, TerrainReadError> {
+    let mut result = buffer(count)?;
+    result.resize(count, value);
+    Ok(result)
+}
 
 #[derive(Debug)]
 struct MemoryBudget {
@@ -77,6 +95,10 @@ impl TerrainReadControl {
     }
     pub fn cancellation_token(&self) -> &Arc<AtomicBool> {
         &self.cancelled
+    }
+    /// A provider's retained caches belong to one token AND one memory ledger.
+    pub fn same_job(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cancelled, &other.cancelled) && Arc::ptr_eq(&self.memory, &other.memory)
     }
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
@@ -207,6 +229,11 @@ mod tests {
     #[test]
     fn accounting_follows_retained_output_and_is_shared_across_threads() {
         let control = TerrainReadControl::new(100).unwrap();
+        assert!(control.same_job(&control.clone()));
+        let separate_ledger =
+            TerrainReadControl::with_cancellation(100, Arc::clone(control.cancellation_token()))
+                .unwrap();
+        assert!(!control.same_job(&separate_ledger));
         let retained = control.reserve_bytes(60).unwrap();
         let other = control.clone();
         std::thread::spawn(move || {

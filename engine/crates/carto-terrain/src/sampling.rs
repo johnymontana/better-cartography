@@ -139,12 +139,20 @@ pub fn footprint_cubic_v1(
         _ => {}
     }
     let _weights = control.reserve_bytes((nx + ny) * size_of::<f64>() as u64)?;
-    let xs: Vec<_> = (x0..=x1)
-        .map(|x| kernel((q - x as f64) / ax) / ax)
-        .collect();
-    let ys: Vec<_> = (y0..=y1)
-        .map(|y| kernel((r - y as f64) / ay) / ay)
-        .collect();
+    let mut xs = crate::provider::buffer(nx as usize)?;
+    let mut ys = crate::provider::buffer(ny as usize)?;
+    for x in x0..=x1 {
+        if (x - x0) % 4096 == 0 {
+            control.check_cancelled()?;
+        }
+        xs.push(kernel((q - x as f64) / ax) / ax);
+    }
+    for y in y0..=y1 {
+        if (y - y0) % 4096 == 0 {
+            control.check_cancelled()?;
+        }
+        ys.push(kernel((r - y as f64) / ay) / ay);
+    }
     let denominator = xs.iter().sum::<f64>() * ys.iter().sum::<f64>();
     if !denominator.is_finite() || denominator <= 0.0 {
         return Err(TerrainReadError::UnsupportedFootprint(
@@ -159,6 +167,9 @@ pub fn footprint_cubic_v1(
         }
         let mut row = 0.0;
         for (i, wx) in xs.iter().copied().enumerate() {
+            if i % 4096 == 0 {
+                control.check_cancelled()?;
+            }
             if wx == 0.0 {
                 continue;
             }

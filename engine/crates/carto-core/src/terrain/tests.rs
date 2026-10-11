@@ -1198,3 +1198,55 @@ fn cache_material_tracks_content_scale_window_quality_and_producer() {
         TerrainErrorCode::InvalidParameter,
     );
 }
+
+#[test]
+fn acquisition_and_document_share_location_and_prepared_source_guards() {
+    let tile = |zoom, size| TerrainLocation::TerrainTiles {
+        template: "https://example.org/{z}/{x}/{y}.png".into(),
+        encoding: TerrainEncoding::Terrarium,
+        min_zoom: 0,
+        max_zoom: zoom,
+        tile_size: size,
+    };
+    for (zoom, size, accepted) in [
+        (22, 4096, true),
+        (0, 1, true),
+        (23, 256, false),
+        (22, 0, false),
+        (22, 1000, false),
+        (22, 8192, false),
+    ] {
+        let location = tile(zoom, size);
+        assert_eq!(location.validate().is_ok(), accepted);
+        let mut doc = document();
+        doc.sources[0].location = location;
+        doc.sources[0]
+            .preparation
+            .as_mut()
+            .unwrap()
+            .acquisition_zoom = Some(0);
+        assert_eq!(doc.validate_storage().is_ok(), accepted);
+    }
+    let mut doc = document();
+    let grid = &doc.processing.as_ref().unwrap().grid;
+    assert!(
+        doc.sources[0]
+            .validate_prepared(grid, &doc.managed_files)
+            .is_ok()
+    );
+    assert!(doc.sources[0].validate_prepared(grid, &[]).is_err());
+    doc.sources[0].band.sample_type = None;
+    assert!(
+        doc.sources[0]
+            .validate_prepared(grid, &doc.managed_files)
+            .is_err()
+    );
+    doc.sources[0].band.sample_type = Some(TerrainSampleType::Float32);
+    doc.sources[0].geo_transform = Some([0.0, 1e308, 0.0, 0.0, 0.0, 1e308]);
+    assert!(
+        doc.sources[0]
+            .validate_prepared(grid, &doc.managed_files)
+            .is_err()
+    );
+    assert!(doc.validate_storage().is_err());
+}
