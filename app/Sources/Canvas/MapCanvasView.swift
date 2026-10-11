@@ -15,6 +15,16 @@ final class MapCanvasView: MTKView {
     /// A gesture is over: once per pinch, per trackpad scroll including its
     /// momentum, and per burst of mouse-wheel ticks.
     var onGestureEnd: (() -> Void)?
+    var labelsMode = false {
+        didSet { mousePanPoint = nil; window?.invalidateCursorRects(for: self) }
+    }
+    var onLabelMouseDown: ((CGPoint, Int) -> Void)?
+    var onLabelMouseDragged: ((CGPoint, Bool) -> Void)?
+    var onLabelMouseUp: ((CGPoint, Bool) -> Void)?
+    var labelContextMenu: ((CGPoint) -> NSMenu?)?
+    var onToggleLabels: (() -> Void)?
+    var onClearLabelSelection: (() -> Void)?
+    private var mousePanPoint: CGPoint?
 
     /// After the fingers lift, how long to wait for momentum scrolling to
     /// start before the scroll counts as ended. Momentum follows at once.
@@ -48,7 +58,56 @@ final class MapCanvasView: MTKView {
     /// (and the controller's actions) go to the canvas.
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        super.mouseDown(with: event)
+        if labelsMode {
+            if event.modifierFlags.contains(.control) { rightMouseDown(with: event); return }
+            onLabelMouseDown?(canvasPoint(event), event.clickCount)
+        } else {
+            mousePanPoint = canvasPoint(event)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let point = canvasPoint(event)
+        if labelsMode {
+            onLabelMouseDragged?(point, event.modifierFlags.contains(.shift))
+        } else if let previous = mousePanPoint {
+            onPan?(point.x - previous.x, point.y - previous.y)
+            mousePanPoint = point
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if labelsMode {
+            onLabelMouseUp?(canvasPoint(event), event.modifierFlags.contains(.shift))
+        } else if mousePanPoint != nil {
+            mousePanPoint = nil
+            onGestureEnd?()
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        if labelsMode, let menu = labelContextMenu?(canvasPoint(event)) {
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+        } else { super.rightMouseDown(with: event) }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           event.charactersIgnoringModifiers?.lowercased() == "l" {
+            onToggleLabels?()
+        } else if event.keyCode == 53 && labelsMode {
+            onClearLabelSelection?()
+        } else { super.keyDown(with: event) }
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: labelsMode ? .crosshair : .openHand)
+    }
+
+    private func canvasPoint(_ event: NSEvent) -> CGPoint {
+        let point = convert(event.locationInWindow, from: nil)
+        return CGPoint(x: point.x, y: bounds.height - point.y)
     }
 
     override func scrollWheel(with event: NSEvent) {

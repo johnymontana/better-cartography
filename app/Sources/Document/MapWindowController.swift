@@ -8,6 +8,8 @@ final class MapWindowController: NSWindowController {
     /// chain whatever has focus (the layer list, an inspector field), the
     /// canvas controller only while the canvas has it.
     private var canvas: MapCanvasViewController?
+    private var toolControl: NSSegmentedControl?
+    private static let canvasTools = NSToolbarItem.Identifier("CanvasTools")
 
     convenience init(document: MapDocument) {
         let window = NSWindow(
@@ -31,9 +33,18 @@ final class MapWindowController: NSWindowController {
         split.addSplitViewItem(NSSplitViewItem(viewController: canvas))
         window.contentViewController = split
         self.canvas = canvas
+        canvas.onLabelsModeChanged = { [weak self] enabled in self?.toolControl?.selectedSegment = enabled ? 1 : 0 }
+        let toolbar = NSToolbar(identifier: "MapToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
     }
 
     // MARK: - View menu
+
+    @IBAction func toggleLabels(_ sender: Any?) { canvas?.toggleLabels(sender) }
+    @objc private func chooseCanvasTool(_ sender: NSSegmentedControl) { canvas?.setLabelsMode(sender.selectedSegment == 1) }
 
     @IBAction func zoomToFit(_ sender: Any?) { canvas?.zoomToFit(sender) }
     @IBAction func zoomIn(_ sender: Any?) { canvas?.zoomIn(sender) }
@@ -65,5 +76,30 @@ private struct SidebarView: View {
             .frame(maxHeight: inspectorHeight)
             .layoutPriority(1)
         }
+    }
+}
+
+
+extension MapWindowController: NSToolbarDelegate {
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.canvasTools, .flexibleSpace]
+    }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.canvasTools, .flexibleSpace]
+    }
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        guard identifier == Self.canvasTools else { return nil }
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = "Canvas Tool"
+        let control = NSSegmentedControl(labels: ["Pan", "Labels"], trackingMode: .selectOne,
+                                         target: self, action: #selector(chooseCanvasTool(_:)))
+        control.selectedSegment = canvas?.labelsMode == true ? 1 : 0
+        control.setToolTip("Pan the map. Press L on the canvas to switch tools.", forSegment: 0)
+        control.setToolTip("Select, move, rotate and edit labels. Press L on the canvas to switch tools.", forSegment: 1)
+        control.setAccessibilityLabel("Canvas tool")
+        item.view = control
+        toolControl = control
+        return item
     }
 }

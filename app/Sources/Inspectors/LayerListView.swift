@@ -148,6 +148,13 @@ struct LayerListView: View {
             }
             .disabled(anyLocked)
         }
+        if targets.count == 1, let layer = targets.first, layer.kind == "vector",
+           let overrides = try? document.engine.labelOverrides(layerId: layer.id), !overrides.isEmpty {
+            Divider()
+            Button("Reset All Labels…") { document.resetAllLabels(layerID: layer.id) }
+                .disabled(anyLocked)
+                .help("Restore automatic placement and text, including hidden labels")
+        }
         if !targets.isEmpty {
             Divider()
             Button(targets.count > 1 ? "Delete \(targets.count) Layers" : "Delete") {
