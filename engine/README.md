@@ -1003,7 +1003,9 @@ The file key must be unique after conversion to the layer key’s type. Ambiguou
 refused rather than choosing an arbitrary match; NULL keys never match. The summary counts
 matched layer rows, unmatched rows on both sides, and non-NULL file keys that could not be
 converted. Unmatched layer values are NULL. All added columns are one undo step; the file’s
-imported snapshot stays in the database, so redo remains stable if the file later changes.
+imported snapshot stays in the reserved `__carto_join_` namespace, so redo remains stable
+if the file later changes or another file is imported. Ordinary imports cannot replace
+these snapshots, and each subsequent join creates a new one.
 Choose scalar attributes: list, array, map, struct, union, variant and geometry columns are
 refused because updating nested values can change DuckDB rowids and detach feature labels.
 

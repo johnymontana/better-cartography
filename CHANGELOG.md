@@ -10,6 +10,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   local CI. Missing caches and failed clones fall back cleanly to a cold build; concurrent
   local CI runs serialize so they cannot copy or reset a running build (#244).
 ### Fixed
+- Joined-table snapshots live in the reserved `__carto_join_` namespace, so later file
+  imports cannot overwrite the source values used by Undo and Redo (#280).
 - Wide attribute tables use native reusable cells, preventing excessive memory use and
   stalls when opening or switching a layer with hundreds of columns (#204).
 
