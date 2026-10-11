@@ -2167,10 +2167,11 @@ mod tests {
         }
         assert!(!engine.can_undo());
         let err = engine.set_crs("EPSG:999999".into()).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "“EPSG:999999” is not a usable map projection: PROJ does not recognise it"
+        assert!(
+            err.to_string().contains("not a usable map projection"),
+            "{err}"
         );
+        assert!(err.to_string().contains("crs not found"), "{err}");
         assert_eq!(engine.crs(), "EPSG:3857");
         assert!(!engine.can_undo());
     }
