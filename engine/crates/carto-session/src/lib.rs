@@ -952,6 +952,7 @@ fn check_column_name(name: &str) -> Result<(), SessionError> {
         return Err(SessionError::Other("a column needs a name".into()));
     }
     check_not_feature_id(name)?;
+    carto_data::check_user_identifier(name)?;
     if !name
         .chars()
         .all(|c| c.is_alphanumeric() || c == '_' || c == ' ')
@@ -8549,6 +8550,8 @@ mod tests {
             ("  ", None, "1", "a column needs a name"),
             ("Pop", None, "1", "already has a column “pop”"),
             ("rowid", None, "1", "is the name of the features' ids"),
+            ("__carto_geom", None, "1", "reserved prefix “__carto_”"),
+            (" __CaRtO_undo_1 ", None, "1", "reserved prefix “__carto_”"),
             (
                 " RowID ",
                 None,

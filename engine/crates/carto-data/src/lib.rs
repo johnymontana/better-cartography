@@ -72,6 +72,22 @@ pub(crate) fn quote_literal(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
+/// Refuse engine-owned names for user-created columns and tables. Internal
+/// geometry columns, query aliases and undo tables use this namespace.
+/// Call before executing any statement that would create the user object.
+pub fn check_user_identifier(name: &str) -> Result<(), DataError> {
+    const RESERVED_PREFIX: &str = "__carto_";
+    if name
+        .get(..RESERVED_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(RESERVED_PREFIX))
+    {
+        return Err(DataError::Other(format!(
+            "“{name}” uses the reserved prefix “{RESERVED_PREFIX}”"
+        )));
+    }
+    Ok(())
+}
+
 /// Turn an arbitrary name (file stem, layer name) into a safe table name.
 pub fn sanitize_table_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
@@ -108,6 +124,18 @@ mod tests {
         );
         assert_eq!(sanitize_table_name("2024 rivers"), "t_2024_rivers");
         assert_eq!(sanitize_table_name("***"), "layer");
+    }
+
+    #[test]
+    fn engine_identifier_namespace_is_reserved_case_insensitively() {
+        for name in ["__carto_geom", "__CARTO_undo_1", "__CaRtO_", "__carto_é"] {
+            let err = check_user_identifier(name).unwrap_err().to_string();
+            assert!(err.contains("reserved prefix “__carto_”"), "{err}");
+            check_user_identifier(&sanitize_table_name(name)).unwrap();
+        }
+        for name in ["name", "carto_geom", "__cartography", "ééééé", ""] {
+            check_user_identifier(name).unwrap();
+        }
     }
 
     #[test]
