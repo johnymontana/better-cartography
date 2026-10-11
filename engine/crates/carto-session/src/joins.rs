@@ -5,7 +5,7 @@ use crate::{
     ColumnInfo, Database, JoinColumns, Session, SessionError, check_column_name,
     sanitize_table_name,
 };
-use carto_data::{JoinSummary, quote_ident};
+use carto_data::{JoinSummary, check_join_column_type, quote_ident};
 
 impl Session {
     pub fn table_columns(&self, path: &Path) -> Result<Vec<ColumnInfo>, SessionError> {
@@ -68,6 +68,7 @@ impl Session {
         let mut joined = Vec::new();
         let mut sources = HashSet::new();
         for column in chosen {
+            check_join_column_type(&column.name, &column.data_type)?;
             if !sources.insert(column.name.to_lowercase()) {
                 return Err(SessionError::Other(format!(
                     "column “{}” was selected more than once",
@@ -360,5 +361,53 @@ mod tests {
                 "Map data changed during export; try again"
             );
         }
+    }
+
+    #[test]
+    fn nested_file_columns_are_refused_before_import_without_changing_ids_or_history() {
+        let Some((mut session, id, dir)) = project() else {
+            return;
+        };
+        let file = dir.path().join("nested.parquet");
+        session.database().unwrap().execute_batch(&format!(
+            "COPY (SELECT * FROM (VALUES (1, [10,20], 0.9), (3, [30], 0.5)) v(code, vals, hdi)) TO '{}' (FORMAT PARQUET)",
+            file.to_string_lossy().replace('\'', "''")
+        )).unwrap();
+        let tables = session.database().unwrap().list_tables().unwrap();
+        let ids = session
+            .database()
+            .unwrap()
+            .query_json("SELECT rowid AS fid FROM places ORDER BY rowid")
+            .unwrap();
+        let undo = session.undo_label().map(str::to_owned);
+        let error = session
+            .join_table(&id, &file, "key", "code", None, None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("vals") && error.contains("preserving feature IDs"),
+            "{error}"
+        );
+        assert_eq!(session.database().unwrap().list_tables().unwrap(), tables);
+        assert_eq!(session.undo_label(), undo.as_deref());
+        assert_eq!(
+            session
+                .database()
+                .unwrap()
+                .query_json("SELECT rowid AS fid FROM places ORDER BY rowid")
+                .unwrap(),
+            ids
+        );
+        session
+            .join_table(&id, &file, "key", "code", Some(&["hdi".into()]), None)
+            .unwrap();
+        assert_eq!(
+            session
+                .database()
+                .unwrap()
+                .query_json("SELECT rowid AS fid FROM places ORDER BY rowid")
+                .unwrap(),
+            ids
+        );
     }
 }

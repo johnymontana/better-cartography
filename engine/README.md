@@ -985,3 +985,5 @@ refused rather than choosing an arbitrary match; NULL keys never match. The summ
 matched layer rows, unmatched rows on both sides, and non-NULL file keys that could not be
 converted. Unmatched layer values are NULL. All added columns are one undo step; the file’s
 imported snapshot stays in the database, so redo remains stable if the file later changes.
+Choose scalar attributes: list, array, map, struct, union, variant and geometry columns are
+refused because updating nested values can change DuckDB rowids and detach feature labels.

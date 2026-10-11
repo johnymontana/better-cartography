@@ -57,7 +57,7 @@ struct JoinTableSheet: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(minHeight: 80, maxHeight: 180)
-                Text("File keys must be unique. Different key types are converted to the layer key’s type; the results report keys that cannot be converted.")
+                Text("Choose scalar attributes such as text, numbers or dates. File keys must be unique. Different key types are converted to the layer key’s type; the results report keys that cannot be converted.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }

@@ -18,6 +18,7 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   by key with `carto join` or the attribute pane’s Join Table sheet. One undo step adds
   selected columns, preserves feature ids and indexes, reports unmatched/conversion-lost
   keys, and rejects duplicate file keys. Imported snapshots remain available for redo.
+  Nested and geometry attributes are refused to keep stable feature ids.
 - App attribute table (#204): View › Attribute Table (⌥⌘T) opens a bottom pane for
   the selected vector layer, with sortable paged rows, SQL filtering with completion
   and validation, multiple selection and Zoom to Selection. Add, recalculate and delete

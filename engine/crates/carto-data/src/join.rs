@@ -16,6 +16,23 @@ pub struct JoinSummary {
     pub unconvertible_keys: i64,
 }
 
+/// DuckDB updates nested and geometry values with DELETE + INSERT, which
+/// changes the feature rowids used by labels and selections. Accept scalar
+/// attributes only until those updates can retain stable feature identity.
+pub fn check_join_column_type(name: &str, data_type: &str) -> Result<(), DataError> {
+    let ty = data_type.trim().to_ascii_uppercase();
+    if ty.ends_with(']')
+        || ["STRUCT(", "MAP(", "UNION(", "VARIANT", "GEOMETRY"]
+            .iter()
+            .any(|prefix| ty.starts_with(prefix))
+    {
+        return Err(DataError::Other(format!(
+            "column “{name}” has type {data_type}, which cannot be joined while preserving feature IDs; choose scalar columns instead"
+        )));
+    }
+    Ok(())
+}
+
 impl Database {
     fn table_reader(&self, path: &Path) -> Result<String, DataError> {
         let extension = path
@@ -172,6 +189,9 @@ impl Database {
         other_key: &str,
         columns: &[(String, String, String)],
     ) -> Result<(), DataError> {
+        for (source, _, data_type) in columns {
+            check_join_column_type(source, data_type)?;
+        }
         self.join_summary(table, key, other_table, other_key)?;
         let (left, right, _) = self.join_keys(table, key, other_table, other_key)?;
         let t = quote_ident(table);
@@ -263,6 +283,45 @@ mod tests {
                 .unwrap(),
             ["{\"score\":1}", "{\"score\":1}", "{\"score\":null}"]
         );
+    }
+
+    #[test]
+    fn nested_columns_are_refused_without_rewriting_feature_rowids() {
+        let Some(db) = database() else { return };
+        db.execute_batch("CREATE TABLE target AS SELECT * FROM (VALUES (1), (2), (3)) v(key); CREATE TABLE source AS SELECT * FROM (VALUES (1, [10,20]), (3, [30])) v(key, vals)").unwrap();
+        let before = db
+            .query_json("SELECT rowid AS fid, key FROM target ORDER BY key")
+            .unwrap();
+        assert!(
+            db.join_columns(
+                "target",
+                "key",
+                "source",
+                "key",
+                &[("vals".into(), "vals".into(), "INTEGER[]".into())]
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("preserving feature IDs")
+        );
+        assert_eq!(
+            db.query_json("SELECT rowid AS fid, key FROM target ORDER BY key")
+                .unwrap(),
+            before
+        );
+        assert_eq!(db.describe("target").unwrap().len(), 1);
+        for ty in [
+            "INTEGER[]",
+            "INTEGER[2]",
+            "MAP(VARCHAR, INTEGER)",
+            "STRUCT(x INTEGER)",
+            "UNION(i INTEGER, s VARCHAR)",
+            "VARIANT",
+            "GEOMETRY",
+            "GEOMETRY('EPSG:4326')",
+        ] {
+            assert!(check_join_column_type("v", ty).is_err(), "{ty}");
+        }
     }
 
     #[test]
