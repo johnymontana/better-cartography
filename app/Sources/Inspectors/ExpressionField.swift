@@ -49,7 +49,7 @@ final class LayerSchemaCache {
             loading.remove(layerID)
             columns[layerID] = schema?.columns ?? []
             jsonProperties[layerID] = schema?.jsonProperties ?? []
-            if schema?.table.hasPrefix("__tiles_") == true { tileLayers.insert(layerID) }
+            if schema?.table.hasPrefix("__carto_tiles_") == true { tileLayers.insert(layerID) }
         }
     }
 

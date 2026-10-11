@@ -10,6 +10,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   local CI. Missing caches and failed clones fall back cleanly to a cold build; concurrent
   local CI runs serialize so they cannot copy or reset a running build (#244).
 ### Fixed
+- SQL completion refreshes newly discovered vector tile properties after a scene loads,
+  using the reserved tile-cache namespace (#216, #258).
 - Joined-table snapshots live in the reserved `__carto_join_` namespace, so later file
   imports cannot overwrite the source values used by Undo and Redo (#280).
 - Table joins reject vector tile caches before reading a source file or changing data;

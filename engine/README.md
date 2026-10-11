@@ -623,10 +623,52 @@ the file with a fractional window, so it stays aligned zoomed in; any other is w
 view with `GDALWarp`, which marks what lies outside the raster in an alpha band and, with
 `CHECK_WITH_INVERT_PROJ`, leaves out what lies beyond the projection's domain. Both let GDAL
 read the overview that fits the samples, so a COG with overviews is not read at full resolution
-at the world view (`RUST_LOG=carto_data=debug` logs each read's window and buffer). The render
-thread keeps one reader per file on each worker, reopened when the file changes. A raster that
-cannot be read draws nothing and is a render warning: `layer “dem”: could not read dem.tif:
-<GDAL's message>`.
+at the world view (`RUST_LOG=carto_data=debug` logs each read's window and buffer). The dedicated
+raster worker retains readers, reopening a local file when it changes. A raster that cannot
+be read produces a render warning: `layer “dem”: could not read dem.tif: <GDAL's message>`.
+
+### Remote COGs and background loading
+
+Use **File › Add from URL…** to add an HTTP(S) raster in the app, or
+`carto add map.bcarto 'https://example.com/imagery.tif'` in the CLI. The project retains the
+URL; it does not download a complete copy into the package. GDAL uses `/vsicurl/` range reads
+and available overviews for the requested window. Signed and extensionless URLs are accepted;
+the engine does not set `CPL_VSIL_CURL_ALLOWED_EXTENSIONS`.
+
+`RasterLoader` runs canvas raster reads on one process-wide `carto-raster` worker, independently
+of vector scene assembly. Completed windows trigger progressive redraws. Superseded requests
+are skipped before they start; an in-flight GDAL read finishes normally. Exports wait for the
+complete raster window on the same worker. Each scene cache retains at most 64 decoded windows
+per layer and 256 MiB across layers, with least-recently-used eviction. Window keys include
+source/style, projection, sample-grid-snapped extent, output size, data version and effective
+cache directory.
+
+Raster import metadata is prepared outside the engine lock before adding the layer. Inspector
+metadata reads likewise copy the source and effective cache directory under the lock, then open
+the source after releasing it. Style edits use `prepare_raster_style` off the main actor and
+engine lock, followed by `apply_prepared_raster_style` on the main actor together with document
+Undo registration. A changed source, style or cache directory rejects the prepared edit; the
+layer must also be unlocked when it is applied.
+
+The following process defaults are installed once, only when the corresponding GDAL option or
+environment variable is unset. Existing values, including an explicitly empty value, take
+precedence; set overrides before launching the app or CLI.
+
+| Option | Default |
+|---|---|
+| `GDAL_HTTP_MULTIRANGE` | `YES` |
+| `GDAL_HTTP_MERGE_CONSECUTIVE_RANGES` | `YES` |
+| `CPL_VSIL_CURL_CACHE_SIZE` | `256000000` bytes |
+| `VSI_CACHE` / `VSI_CACHE_SIZE` | `TRUE` / `25000000` bytes |
+| `GDAL_CACHEMAX` | `512` MiB |
+| `GDAL_HTTP_CONNECTTIMEOUT` / `GDAL_HTTP_TIMEOUT` | `10` / `30` seconds |
+| `GDAL_HTTP_USERAGENT` | `BetterCartography/<crate version>` |
+
+Remote opens also default `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` on their thread to avoid
+directory and sidecar requests; the setting is restored afterwards, so local world files and
+external overviews remain available. These GDAL range/block caches and decoded COG windows
+are in memory. Remote COG reads have no persistent disk cache or offline guarantee; the separate
+XYZ/PMTiles tile caches do not turn a COG URL into an offline source.
 
 ## Export
 
