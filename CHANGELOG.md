@@ -10,6 +10,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   local CI. Missing caches and failed clones fall back cleanly to a cold build; concurrent
   local CI runs serialize so they cannot copy or reset a running build (#244).
 ### Fixed
+- Raster URL and PMTiles imports prepare metadata without changing history, then commit
+  and register native Undo together so pending edits cannot reorder the two histories (#288).
 - Joined-table snapshots live in the reserved `__carto_join_` namespace, so later file
   imports cannot overwrite the source values used by Undo and Redo (#280).
 - Table joins reject vector tile caches before reading a source file or changing data;

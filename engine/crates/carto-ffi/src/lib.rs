@@ -11,8 +11,11 @@ uniffi::setup_scaffolding!();
 mod raster;
 mod tiles;
 pub use tiles::{
-    PmtilesInfoSpec, PmtilesSpec, PmtilesVectorLayerSpec, TileTypeSpec, TileUrlSpec, VectorTileSpec,
+    PmtilesInfoSpec, PmtilesSpec, PmtilesVectorLayerSpec, PreparedPmtilesImport, TileTypeSpec,
+    TileUrlSpec, VectorTileSpec,
 };
+#[cfg(test)]
+mod import_tests;
 mod style;
 mod table;
 pub use raster::*;

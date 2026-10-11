@@ -15,6 +15,7 @@ thiserror = { workspace = true }
 uniffi = "0.32"
 
 [dev-dependencies]
+serde_json = { workspace = true }
 carto-testkit = { workspace = true }
 # Writes the test rasters (`carto_data::raster::test_rasters`).
 carto-data = { workspace = true }

@@ -157,9 +157,11 @@ struct TileLayerSheet: View {
         Task {
             defer { loading = false }
             do {
-                let layer = try await Task.detached(priority: .userInitiated) {
-                    try engine.addPmtiles(pathOrUrl: address, spec: spec)
+                let prepared = try await Task.detached(priority: .userInitiated) {
+                    try engine.preparePmtilesImport(pathOrUrl: address)
                 }.value
+                // Commit and native Undo registration share one main-actor turn.
+                let layer = try engine.addPreparedPmtiles(prepared: prepared, spec: spec)
                 document.registerEngineUndo(actionName: "Add “\(layer.name)”")
                 document.state.selectedLayerIDs = [layer.id]
                 document.changed()

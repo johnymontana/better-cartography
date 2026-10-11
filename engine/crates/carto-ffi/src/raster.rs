@@ -274,6 +274,13 @@ pub struct PreparedRasterStyle {
     prepared: std::sync::Mutex<Option<carto_session::PreparedRasterStyle>>,
 }
 
+/// Metadata prepared off-thread, without a project or history mutation.
+/// Commit once on the main actor together with native Undo registration.
+#[derive(uniffi::Object)]
+pub struct PreparedRasterImport {
+    prepared: std::sync::Mutex<Option<carto_session::PreparedRasterImport>>,
+}
+
 /// An XYZ/TMS raster basemap. URL placeholders are {z}/{x}/{y} or {-y}.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct TileLayerSpec {
@@ -317,8 +324,37 @@ impl Engine {
         path: String,
         name: Option<String>,
     ) -> Result<LayerSummary, EngineError> {
+        let prepared = self.prepare_raster_import(path)?;
+        self.import_prepared_raster(prepared, name)
+    }
+
+    /// Opens metadata without locking or mutating this engine.
+    pub fn prepare_raster_import(
+        &self,
+        path: String,
+    ) -> Result<std::sync::Arc<PreparedRasterImport>, EngineError> {
         let prepared = carto_session::prepare_raster_import(Path::new(&path))
             .map_err(|e| EngineError::Failed(e.to_string()))?;
+        Ok(std::sync::Arc::new(PreparedRasterImport {
+            prepared: std::sync::Mutex::new(Some(prepared)),
+        }))
+    }
+
+    /// Commit once without reading remote metadata. The app calls this
+    /// on its main actor and registers Undo before handling another edit.
+    pub fn import_prepared_raster(
+        &self,
+        prepared: std::sync::Arc<PreparedRasterImport>,
+        name: Option<String>,
+    ) -> Result<LayerSummary, EngineError> {
+        let prepared = prepared
+            .prepared
+            .lock()
+            .map_err(|_| EngineError::Failed("raster import preparation lock poisoned".into()))?
+            .take()
+            .ok_or_else(|| {
+                EngineError::Failed("raster import preparation was already used".into())
+            })?;
         self.with(|s| {
             s.import_prepared_raster(prepared, name.as_deref())
                 .map(Into::into)
