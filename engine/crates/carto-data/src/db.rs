@@ -13,7 +13,7 @@ use crate::style_query::{
     ClipRepair, CompiledQuery, Property, RenderParams, SlotValue, StyledRow, TableSource, compile,
     helper_macros_sql, macro_name, probe_rule,
 };
-use crate::{DataError, quote_ident, quote_literal};
+use crate::{DataError, check_user_identifier, quote_ident, quote_literal};
 
 /// The project database: one DuckDB file inside the `.bcarto` package (or
 /// in memory for unsaved projects) with the spatial extension loaded and the
@@ -289,6 +289,7 @@ impl Database {
     /// render makes of the old table while the file is read is dropped
     /// with the others.
     pub fn import_vector(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
+        check_user_identifier(table)?;
         let t = quote_ident(table);
         let p = quote_literal(&path.to_string_lossy());
         // DuckDB spatial's GDAL has no Parquet driver; DuckDB reads GeoParquet
@@ -297,6 +298,16 @@ impl Database {
             e.eq_ignore_ascii_case("parquet") || e.eq_ignore_ascii_case("geoparquet")
         });
         let reader = if parquet { "read_parquet" } else { "ST_Read" };
+        // Check the reader's schema before replacing a table. A rejected
+        // source must leave an earlier import and its generalized copies
+        // intact. DESCRIBE binds the source without materializing its rows.
+        let columns: Vec<String> = self.run(|conn| {
+            let mut stmt = conn.prepare(&format!("DESCRIBE SELECT * FROM {reader}({p})"))?;
+            stmt.query_map([], |r| r.get(0))?.collect()
+        })?;
+        for column in columns {
+            check_user_identifier(&column)?;
+        }
         self.execute_batch(&format!(
             "CREATE OR REPLACE TABLE {t} AS SELECT * FROM {reader}({p});"
         ))?;
@@ -660,6 +671,9 @@ impl Database {
     pub fn query_json(&self, sql: &str) -> Result<Vec<String>, DataError> {
         let inner = sql.trim().trim_end_matches(';');
         let wrapped = format!("SELECT to_json(q) FROM ({inner}) q");
+        // The CLI exposes this query. An injected second statement must
+        // not create tables or columns behind the mutation APIs' checks.
+        one_select(self.parser()?, &wrapped, 0)?;
         self.run(|conn| {
             let mut stmt = conn.prepare(&wrapped)?;
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
@@ -2919,6 +2933,59 @@ mod tests {
             .into_iter()
             .map(|c| c.name)
             .collect()
+    }
+
+    #[test]
+    fn vector_import_refuses_reserved_tables_and_columns_without_replacing_data() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source.geojson");
+        std::fs::write(&source, GEOJSON).unwrap();
+        for table in ["__carto_undo_1", "__CaRtO_geom"] {
+            let err = db.import_vector(&source, table).unwrap_err().to_string();
+            assert!(err.contains("reserved prefix “__carto_”"), "{err}");
+            assert!(!db.has_table(table).unwrap());
+        }
+        db.import_vector(&source, "original").unwrap();
+        let before = db
+            .query_json("SELECT name, pop FROM original ORDER BY rowid")
+            .unwrap();
+        let columns = column_names(&db, "original");
+        std::fs::write(&source, GEOJSON.replace("\"name\":", "\"__CaRtO_geom\":")).unwrap();
+        let parquet = tmp.path().join("reserved.parquet");
+        db.execute_batch(&format!(
+            "COPY (SELECT 1 AS __CARTO_value, ST_Point(1, 2) AS geom) TO {} (FORMAT PARQUET)",
+            quote_literal(&parquet.to_string_lossy())
+        ))
+        .unwrap();
+        for path in [&source, &parquet] {
+            for table in ["original", "new"] {
+                let err = db.import_vector(path, table).unwrap_err().to_string();
+                assert!(err.contains("reserved prefix “__carto_”"), "{err}");
+            }
+            assert!(!db.has_table("new").unwrap());
+            assert_eq!(column_names(&db, "original"), columns);
+            assert_eq!(
+                db.query_json("SELECT name, pop FROM original ORDER BY rowid")
+                    .unwrap(),
+                before
+            );
+        }
+    }
+
+    #[test]
+    fn json_queries_cannot_create_reserved_objects_with_injected_statements() {
+        let Some(db) = spatial_available() else {
+            return;
+        };
+        let sql = "SELECT 1) q; CREATE TABLE __carto_injected AS SELECT 1 AS x; SELECT to_json(q) FROM (SELECT 1";
+        assert!(matches!(
+            db.query_json(sql),
+            Err(DataError::Db(duckdb::Error::MultipleStatement))
+        ));
+        assert!(!db.has_table("__carto_injected").unwrap());
     }
 
     /// A database file, written directly or copied from memory, keeps the
