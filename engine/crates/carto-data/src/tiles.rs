@@ -246,6 +246,7 @@ pub fn decode_mvt(bytes: &[u8], z: u8, x: u32, y: u32) -> Result<Vec<TileFeature
                 .process_geom(&mut writer)
                 .map_err(|e| DataError::Other(format!("invalid MVT geometry: {e}")))?;
             if !geometry.is_empty() {
+                let geometry = prepare_tile_geometry(&geometry)?;
                 out.push(TileFeature {
                     source_layer: layer.name.clone(),
                     fid: feature_id(coord, &layer.name, index),
@@ -256,6 +257,60 @@ pub fn decode_mvt(bytes: &[u8], z: u8, x: u32, y: u32) -> Result<Vec<TileFeature
         }
     }
     Ok(out)
+}
+
+/// Tile edges need intermediate vertices before a nonlinear projection.
+/// Keep this once-per-fetch work in the cache, in its original Mercator CRS.
+/// Only buffers outside the world's valid Mercator square are discarded.
+fn prepare_tile_geometry(wkb: &[u8]) -> Result<Vec<u8>, DataError> {
+    use gdal::vector::Geometry;
+    const STEP: f64 = 50_000.0;
+    const MAX_VERTICES: usize = 2_000_000;
+    let mut geometry = Geometry::from_wkb(wkb)?;
+    let half = MERCATOR_WIDTH / 2.0 - 1e-7;
+    let b = geometry.envelope();
+    if b.MinX < -half || b.MaxX > half || b.MinY < -half || b.MaxY > half {
+        let world = Geometry::bbox(-half, -half, half, half)?;
+        geometry = geometry
+            .intersection(&world)
+            .or_else(|| {
+                geometry
+                    .make_valid(&gdal::cpl::CslStringList::new())
+                    .ok()?
+                    .intersection(&world)
+            })
+            .ok_or_else(|| {
+                DataError::Other("cannot clip MVT geometry to the Web Mercator world".into())
+            })?;
+    }
+    fn estimated_vertices(geometry: &Geometry, remaining: &mut usize) -> bool {
+        let mut last: Option<(f64, f64)> = None;
+        for i in 0..geometry.point_count() {
+            let (x, y, _) = geometry.get_point(i as i32);
+            let added = last.map_or(1, |(px, py)| {
+                ((x - px).hypot(y - py) / STEP).ceil().max(1.0) as usize
+            });
+            let Some(left) = remaining.checked_sub(added) else {
+                return false;
+            };
+            *remaining = left;
+            last = Some((x, y));
+        }
+        (0..geometry.geometry_count())
+            .all(|i| estimated_vertices(&geometry.get_geometry(i), remaining))
+    }
+    let mut remaining = MAX_VERTICES;
+    if !estimated_vertices(&geometry, &mut remaining) {
+        return Err(DataError::Other(
+            "densified MVT geometry exceeds two million vertices".into(),
+        ));
+    }
+    // SAFETY: geometry owns a live OGR handle. Segmentize changes only its
+    // coordinates and STEP is a positive, finite length in source metres.
+    unsafe {
+        gdal_sys::OGR_G_Segmentize(geometry.c_geometry(), STEP);
+    }
+    Ok(geometry.wkb()?)
 }
 
 fn feature_properties(layer: &tile::Layer, feature: &tile::Feature) -> Result<Value, DataError> {
@@ -418,7 +473,8 @@ impl Database {
         self.run(|conn| conn.execute_batch(&format!(
             "CREATE TABLE IF NOT EXISTS {t} (z INTEGER, x INTEGER, y INTEGER, source_layer VARCHAR, fid BIGINT, geom GEOMETRY('EPSG:3857'), properties JSON);\n\
              CREATE INDEX IF NOT EXISTS {index} ON {t} USING RTREE (geom);\n\
-             CREATE TABLE IF NOT EXISTS {fetched} (z INTEGER, x INTEGER, y INTEGER, fetched_at TIMESTAMP, status SMALLINT, PRIMARY KEY (z, x, y));"
+             CREATE TABLE IF NOT EXISTS {fetched} (z INTEGER, x INTEGER, y INTEGER, fetched_at TIMESTAMP, status SMALLINT, PRIMARY KEY (z, x, y));\n\
+             ALTER TABLE {fetched} ADD COLUMN IF NOT EXISTS geometry_version UTINYINT DEFAULT 0;"
         )))
     }
 
@@ -435,14 +491,19 @@ impl Database {
         let fetched = quote_ident(&format!("{name}_fetched"));
         let mut count = 0;
         for &tile in tiles {
-            let present: bool = self.run(|conn| {
+            let version: Option<u8> = self.run(|conn| {
                 conn.query_row(
-                    &format!("SELECT EXISTS(SELECT 1 FROM {fetched} WHERE z=? AND x=? AND y=?)"),
+                    &format!(
+                        "SELECT max(geometry_version) FROM {fetched} WHERE z=? AND x=? AND y=?"
+                    ),
                     duckdb::params![tile.z, tile.x, tile.y],
                     |row| row.get(0),
                 )
             })?;
-            if present {
+            if let Some(version) = version {
+                if version == 0 {
+                    self.prepare_cached_tile(name, tile)?;
+                }
                 continue;
             }
             let bytes = fetcher.fetch(tile.z, tile.x, tile.y)?;
@@ -492,7 +553,44 @@ impl Database {
                 appender.flush()?;
             }
             conn.execute_batch(&format!("INSERT INTO {t} SELECT z,x,y,source_layer,fid,ST_GeomFromWKB(wkb),properties::JSON FROM __carto_tile_insert; DROP TABLE __carto_tile_insert;"))?;
-            conn.execute(&format!("INSERT INTO {fetched} VALUES (?, ?, ?, current_timestamp, ?)"), duckdb::params![tile.z, tile.x, tile.y, status])?;
+            conn.execute(&format!("INSERT INTO {fetched} VALUES (?, ?, ?, current_timestamp, ?, 1)"), duckdb::params![tile.z, tile.x, tile.y, status])?;
+            conn.execute_batch("COMMIT;")
+        });
+        if result.is_err() {
+            let _ = self.conn().execute_batch("ROLLBACK;");
+            self.recover();
+        }
+        result
+    }
+
+    /// Upgrade previously visited tiles offline, preserving feature IDs,
+    /// attributes and the negative cache while making their edges projectable.
+    fn prepare_cached_tile(&self, name: &str, tile: TileCoord) -> Result<(), DataError> {
+        let t = quote_ident(name);
+        let fetched = quote_ident(&format!("{name}_fetched"));
+        let rows: Vec<(i64, Vec<u8>)> = self.run(|conn| {
+            let mut statement = conn.prepare(&format!(
+                "SELECT fid, ST_AsWKB(geom) FROM {t} WHERE z=? AND x=? AND y=?"
+            ))?;
+            statement
+                .query_map(duckdb::params![tile.z, tile.x, tile.y], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?
+                .collect()
+        })?;
+        let prepared = rows
+            .into_iter()
+            .map(|(fid, wkb)| Ok((fid, prepare_tile_geometry(&wkb)?)))
+            .collect::<Result<Vec<_>, DataError>>()?;
+        let result = self.run(|conn| {
+            conn.execute_batch("BEGIN; CREATE TEMP TABLE __carto_tile_prepared (fid BIGINT, wkb BLOB);")?;
+            {
+                let mut appender = conn.appender("__carto_tile_prepared")?;
+                for (fid,wkb) in &prepared { appender.append_row(duckdb::params![fid,wkb])?; }
+                appender.flush()?;
+            }
+            conn.execute_batch(&format!("UPDATE {t} SET geom=ST_GeomFromWKB(p.wkb) FROM __carto_tile_prepared p WHERE {t}.fid=p.fid; DROP TABLE __carto_tile_prepared;"))?;
+            conn.execute(&format!("UPDATE {fetched} SET geometry_version=1 WHERE z=? AND x=? AND y=?"),duckdb::params![tile.z,tile.x,tile.y])?;
             conn.execute_batch("COMMIT;")
         });
         if result.is_err() {
@@ -702,6 +800,57 @@ mod tests {
     }
 
     #[test]
+    fn old_tile_cache_geometry_is_upgraded_offline_without_changing_features() {
+        let Some(db) = db() else {
+            return;
+        };
+        let name = TileUrl::Xyz("https://example.test/{z}/{x}/{y}.pbf".into()).table_name();
+        db.tile_table(&name).unwrap();
+        let tile = TileCoord::new(0, 0, 0).unwrap();
+        let features = decode_mvt(&test_tiles::mvt(), 0, 0, 0).unwrap();
+        db.insert_tile(&name, tile, &features, 200).unwrap();
+        let t = quote_ident(&name);
+        let f = quote_ident(&format!("{name}_fetched"));
+        let h = MERCATOR_WIDTH / 2.0;
+        db.execute_batch(&format!("UPDATE {t} SET geom=ST_MakeEnvelope({},{},{},{}) WHERE source_layer='water'; ALTER TABLE {f} DROP COLUMN geometry_version",-h,-h,h,h)).unwrap();
+        let identity = db
+            .query_json(&format!("SELECT fid,properties FROM {t} ORDER BY fid"))
+            .unwrap();
+        struct Offline;
+        impl TileFetcher for Offline {
+            fn fetch(&self, _: u8, _: u32, _: u32) -> Result<Option<Vec<u8>>, DataError> {
+                panic!("visited tiles must not be fetched for geometry upgrade")
+            }
+        }
+        assert_eq!(db.ensure_tiles(&name, &[tile], &Offline).unwrap(), 0);
+        assert_eq!(
+            db.query_json(&format!("SELECT fid,properties FROM {t} ORDER BY fid"))
+                .unwrap(),
+            identity
+        );
+        let points: i64 = db
+            .conn()
+            .query_row(
+                &format!("SELECT ST_NPoints(geom) FROM {t} WHERE source_layer='water'"),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            points > 1000,
+            "long cached world edges need intermediate points: {points}"
+        );
+        let version: u8 = db
+            .conn()
+            .query_row(&format!("SELECT geometry_version FROM {f}"), [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(version, 1);
+        assert_eq!(db.ensure_tiles(&name, &[tile], &Offline).unwrap(), 0);
+    }
+
+    #[test]
     fn mvt_decodes_winding_properties_and_mercator_coordinates() {
         let Some(db) = db() else {
             return;
@@ -734,7 +883,14 @@ mod tests {
                     |r| r.get(0),
                 )
                 .unwrap();
-            assert!(min_x < bounds.min_x, "tile buffers are preserved");
+            if tile.z == 0 {
+                assert!(
+                    (min_x - bounds.min_x).abs() < 1e-6,
+                    "world overflow is clipped"
+                );
+            } else {
+                assert!(min_x < bounds.min_x, "interior tile buffers are preserved");
+            }
         }
         for geometry in [
             vec![],

@@ -208,6 +208,9 @@ pub struct TableSource<'a> {
     pub extra_where: Option<&'a str>,
     /// A stable id column for tile caches; imported tables use `rowid`.
     pub feature_id_column: Option<&'a str>,
+    /// Web Mercator tiles have buffered coordinates and sparse straight
+    /// edges. Prepare those edges before projecting into a different CRS.
+    pub tile_geometry: bool,
 }
 
 /// What a render binds into every expression.
@@ -408,10 +411,16 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
     };
     // Clipped without the repair, which a second query makes for the
     // features it fails for (#178; `Database::query_styled`).
-    let clipped = try_clip_expr(&g, source.crs, params.target_crs);
+    let (projection_geometry, projection_crs) =
+        if source.tile_geometry && source.crs != params.target_crs {
+            (tile_projection_geometry(&g), "EPSG:4326")
+        } else {
+            (g.clone(), source.crs)
+        };
+    let clipped = try_clip_expr(&projection_geometry, projection_crs, params.target_crs);
     let geom = transform_sql(
-        clipped.as_deref().unwrap_or(&g),
-        source.crs,
+        clipped.as_deref().unwrap_or(&projection_geometry),
+        projection_crs,
         params.target_crs,
     );
     let mut sql = format!("SELECT {t}.{fid}, ST_AsGeoJSON({geom}) AS geom");
@@ -484,7 +493,7 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
         sql.push_str(&format!(" AND ({filter}\n)"));
     }
     let repair_sql = clipped.is_some().then(|| {
-        let geom = transform_expr(&g, source.crs, params.target_crs);
+        let geom = transform_expr(&projection_geometry, projection_crs, params.target_crs);
         match source.generalized {
             Some(generalized) => format!(
                 "SELECT {GEN_ALIAS}.rowid, ST_AsGeoJSON({geom}) FROM {} AS {GEN_ALIAS} \
@@ -500,6 +509,13 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
         params: values,
         slots,
     }
+}
+
+/// Decoded tile geometry has been clipped to the Mercator world and
+/// densified. Bring it into geographic coordinates so the existing domain
+/// clip can split it at the target projection's cuts before transforming.
+fn tile_projection_geometry(g: &str) -> String {
+    transform_sql(g, "EPSG:3857", "EPSG:4326")
 }
 
 /// Grid segments per side when mapping the view into the layer's CRS.
@@ -935,6 +951,7 @@ mod tests {
         generalized: None,
         extra_where: None,
         feature_id_column: None,
+        tile_geometry: false,
     };
 
     fn params() -> RenderParams<'static> {
@@ -966,6 +983,7 @@ mod tests {
             crs: "EPSG:3857",
             extra_where: Some("z=3 AND source_layer='water'"),
             feature_id_column: Some("fid"),
+            tile_geometry: false,
             ..SOURCE
         };
         let mut style = carto_core::VectorStyle::default_polygon();

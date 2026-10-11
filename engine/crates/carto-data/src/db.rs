@@ -1880,6 +1880,7 @@ mod tests {
         generalized: None,
         extra_where: None,
         feature_id_column: None,
+        tile_geometry: false,
     };
 
     /// Web Mercator coordinates of a longitude and latitude.
@@ -2204,6 +2205,7 @@ mod tests {
             generalized: None,
             extra_where: None,
             feature_id_column: None,
+            tile_geometry: false,
         };
         let (names, bbox) = view_bbox_in(&db, &merc, &view_of("EPSG:4326", near_a));
         assert_eq!(names, ["A"]);
@@ -2283,6 +2285,7 @@ mod tests {
                 generalized: None,
                 extra_where: None,
                 feature_id_column: None,
+                tile_geometry: false,
             };
             let (names, bbox) = view_bbox_in(&db, &source, &params(None));
             assert_eq!(names, ["P", "Q", "R"], "{crs}");
@@ -3591,6 +3594,7 @@ mod tests {
                 generalized: None,
                 extra_where: None,
                 feature_id_column: None,
+                tile_geometry: false,
             };
             let params = |window| RenderParams {
                 target_crs: target,
@@ -3899,6 +3903,7 @@ mod tests {
                     generalized: None,
                     extra_where: None,
                     feature_id_column: None,
+                    tile_geometry: false,
                 };
                 let params = |window| RenderParams {
                     target_crs: target,
@@ -3998,6 +4003,7 @@ mod tests {
                 generalized: None,
                 extra_where: None,
                 feature_id_column: None,
+                tile_geometry: false,
             };
             let params = |window| RenderParams {
                 target_crs: target,
@@ -4593,6 +4599,7 @@ mod tests {
             generalized: None,
             extra_where: None,
             feature_id_column: None,
+            tile_geometry: false,
         };
         let rule = VectorStyle::default_point().rules[0].clone();
         let everything = Bbox::new(-1.0, -1.0, 101.0, 51.0);
@@ -4907,6 +4914,7 @@ mod tests {
             generalized: None,
             extra_where: None,
             feature_id_column: None,
+            tile_geometry: false,
         };
         let simplified = TableSource {
             generalized: Some(&generalized),
