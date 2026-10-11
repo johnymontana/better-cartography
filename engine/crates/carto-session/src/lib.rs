@@ -8576,7 +8576,7 @@ mod tests {
     /// Concurrent source/style changes or locking cannot apply a stale preparation.
     #[test]
     fn prepared_raster_style_refuses_changes_during_metadata_read() {
-        for changed in ["source", "package", "style", "locked"] {
+        for changed in ["source", "package", "cache", "style", "locked"] {
             let dir = tempfile::tempdir().unwrap();
             let (mut session, id) = raster_session(dir.path());
             let original = session.raster_style(&id).unwrap();
@@ -8598,6 +8598,7 @@ mod tests {
                     };
                 }
                 "package" => session.package_dir = Some(dir.path().join("elsewhere.bcarto")),
+                "cache" => session.set_tile_cache_directory(Some(dir.path().join("saved.bcarto"))),
                 "style" => {
                     let mut another = original;
                     another.resampling = carto_core::Resampling::Cubic;

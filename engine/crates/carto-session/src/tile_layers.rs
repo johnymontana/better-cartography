@@ -76,7 +76,15 @@ mod tests {
         assert_eq!(session.package_dir(), None);
         assert_eq!(session.raster_package_dir(), Some(cache.path()));
         assert_eq!(session.project_json().unwrap(), before);
-        session.add_tile_layer(spec()).unwrap();
+        let layer = session.add_tile_layer(spec()).unwrap();
+        assert_eq!(
+            session
+                .raster_source_snapshot(&layer.id)
+                .unwrap()
+                .package_dir
+                .as_deref(),
+            Some(cache.path())
+        );
         assert!(!cache.path().join("data.duckdb").exists());
         assert_eq!(
             session.export_scene_options().package_dir.as_deref(),
