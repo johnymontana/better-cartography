@@ -357,17 +357,17 @@ struct SymbolDefaults {
     }
 
     var markerSize: Double {
-        if case let .marker(_, size, _, _, _, _) = layers[.marker], let v = size.constantValue { return v }
+        if case let .marker(_, size, _, _, _, _, _, _) = layers[.marker], let v = size.constantValue { return v }
         return 6
     }
 
     var markerFill: StyleColor {
-        if case let .marker(_, _, fill, _, _, _) = layers[.marker], let c = fill.constantValue { return c }
+        if case let .marker(_, _, fill, _, _, _, _, _) = layers[.marker], let c = fill.constantValue { return c }
         return .black
     }
 
     var markerOutline: StrokeSpec {
-        if case let .marker(_, _, _, stroke?, _, _) = layers[.marker] { return stroke }
+        if case let .marker(_, _, _, stroke?, _, _, _, _) = layers[.marker] { return stroke }
         return self.stroke
     }
 

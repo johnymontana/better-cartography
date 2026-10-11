@@ -16,6 +16,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   stalls when opening or switching a layer with hundreds of columns (#204).
 
 ### Added
+- Marker reshaping (#253): shape and SVG markers accept SQL-capable lateral `offset`
+  and `smooth` settings, also editable in the inspector. Matching stroke values aligns
+  interval ticks and vertices with smoothed, offset lines and polygon outlines; existing
+  styles retain zero offset and no smoothing. The railway golden covers casing, dashes
+  and ticks with offset 3 pt and smoothing 2.
 - Table joins (#205): import CSV/TSV, Parquet, GeoPackage/DBF and optional XLSX attributes
   by key with `carto join` or the attribute pane’s Join Table sheet. One undo step adds
   selected columns, preserves feature ids and indexes, reports unmatched/conversion-lost

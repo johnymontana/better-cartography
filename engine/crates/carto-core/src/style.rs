@@ -336,6 +336,8 @@ impl VectorStyle {
                 }),
                 rotation: 0.0.into(),
                 placement: MarkerPlacement::Point,
+                offset: zero_expr(),
+                smooth: 0,
             })],
         })
     }
@@ -963,6 +965,14 @@ pub struct MarkerSymbol {
     /// Where on the feature markers go.
     #[serde(default, skip_serializing_if = "MarkerPlacement::is_default")]
     pub placement: MarkerPlacement,
+    /// Points beside a line or polygon ring, positive to its left. Applied
+    /// after smoothing and before marker placement, like a stroke's offset.
+    #[serde(default = "zero_expr", skip_serializing_if = "is_zero_expr")]
+    pub offset: Expr<f64>,
+    /// Chaikin iterations (0–4) before placing markers along lines or rings.
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(range(max = 4))]
+    pub smooth: u8,
 }
 
 impl MarkerSymbol {
@@ -975,6 +985,8 @@ impl MarkerSymbol {
             stroke: None,
             rotation: Self::default_rotation(),
             placement: MarkerPlacement::Point,
+            offset: zero_expr(),
+            smooth: 0,
         }
     }
 
@@ -999,8 +1011,23 @@ impl MarkerSymbol {
             }
         }
         check_rotation(rule, &self.rotation)?;
+        check_marker_reshape(rule, &self.offset, self.smooth)?;
         self.placement.validate(rule)
     }
+}
+
+fn check_marker_reshape(rule: &str, offset: &Expr<f64>, smooth: u8) -> Result<(), StyleError> {
+    check_sql(rule, "marker offset", offset)?;
+    if offset.constant().is_some_and(|v| !v.is_finite()) {
+        return Err(StyleError::invalid(rule, "marker offset must be finite"));
+    }
+    if smooth > MAX_SMOOTH {
+        return Err(StyleError::invalid(
+            rule,
+            format!("marker smooth must be 0 to {MAX_SMOOTH}"),
+        ));
+    }
+    Ok(())
 }
 
 fn check_rotation(rule: &str, rotation: &Expr<f64>) -> Result<(), StyleError> {
@@ -1040,6 +1067,15 @@ pub struct SvgMarkerSymbol {
     /// Where on the feature markers go.
     #[serde(default, skip_serializing_if = "MarkerPlacement::is_default")]
     pub placement: MarkerPlacement,
+    /// Points beside a line or polygon ring, positive to its left. Applied
+    /// after smoothing and before marker placement, like a stroke's offset.
+    #[serde(default = "zero_expr", skip_serializing_if = "is_zero_expr")]
+    pub offset: Expr<f64>,
+    /// Chaikin iterations (0–4) before placing markers along lines or rings.
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(range(max = 4))]
+    pub smooth: u8,
+
     /// Recolour every filled path of the SVG with this colour (each keeps
     /// its own opacity); `None` keeps the file's colours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1058,6 +1094,8 @@ impl SvgMarkerSymbol {
             size,
             rotation: MarkerSymbol::default_rotation(),
             placement: MarkerPlacement::Point,
+            offset: zero_expr(),
+            smooth: 0,
             fill: None,
             stroke: None,
         }
@@ -1082,6 +1120,7 @@ impl SvgMarkerSymbol {
         if let Some(stroke) = &self.stroke {
             check_sql(rule, "SVG marker stroke", stroke)?;
         }
+        check_marker_reshape(rule, &self.offset, self.smooth)?;
         self.placement.validate(rule)
     }
 }
@@ -1699,6 +1738,65 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("marker rotation must be a number")
+        );
+    }
+
+    #[test]
+    fn marker_reshaping_defaults_round_trip_and_validate() {
+        for kind in ["marker", "svg_marker"] {
+            let mut layer = serde_json::json!({"type": kind, "size": 4});
+            if kind == "marker" {
+                layer["shape"] = "bar".into();
+                layer["fill"] = "#000".into();
+            } else {
+                layer["asset"] = "bar.svg".into();
+            }
+            let style = |layer| {
+                VectorStyle::from_json(
+                    &serde_json::json!({
+                        "rules": [{"name": "rail", "symbol": {"layers": [layer]}}]
+                    })
+                    .to_string(),
+                )
+            };
+            let defaults = style(layer.clone()).unwrap().to_json().unwrap();
+            assert!(!defaults.contains("offset") && !defaults.contains("smooth"));
+            for offset in [serde_json::json!(-3), serde_json::json!({"sql": "-width"})] {
+                layer["offset"] = offset;
+                layer["smooth"] = 2.into();
+                let parsed = style(layer.clone()).unwrap();
+                assert_eq!(
+                    VectorStyle::from_json(&parsed.to_json().unwrap()).unwrap(),
+                    parsed
+                );
+            }
+            layer["smooth"] = 5.into();
+            assert!(
+                style(layer.clone())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("marker smooth")
+            );
+            layer["smooth"] = 0.into();
+            layer["offset"] = serde_json::json!({"sql": " "});
+            assert!(style(layer).unwrap_err().to_string().contains("empty SQL"));
+        }
+        let mut marker = MarkerSymbol::new(MarkerShape::Bar, 4.0.into(), Color::BLACK.into());
+        marker.offset = f64::NAN.into();
+        assert!(
+            marker
+                .validate("rail")
+                .unwrap_err()
+                .to_string()
+                .contains("finite")
+        );
+        let mut svg = SvgMarkerSymbol::new("bar.svg", 4.0.into());
+        svg.offset = f64::INFINITY.into();
+        assert!(
+            svg.validate("rail")
+                .unwrap_err()
+                .to_string()
+                .contains("finite")
         );
     }
 

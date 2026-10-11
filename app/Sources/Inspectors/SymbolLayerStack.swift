@@ -127,8 +127,8 @@ extension SymbolLayerSpec {
         case let .hatch(color, _, _, _, _, _): color
         case .pattern: nil
         case let .stroke(stroke): stroke.color
-        case let .marker(_, _, fill, _, _, _): fill
-        case let .svgMarker(_, _, _, _, fill, _): fill
+        case let .marker(_, _, fill, _, _, _, _, _): fill
+        case let .svgMarker(_, _, _, _, fill, _, _, _): fill
         case .label: nil
         }
     }

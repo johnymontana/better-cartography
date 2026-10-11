@@ -157,6 +157,14 @@ placement puts it. Each marker is a path in the display list with its feature's 
 | `rotation` | `0` | Degrees clockwise about the centre, e.g. `{"sql": "BEARING"}`; a triangle points up unturned |
 | `placement` | `{"type": "point"}` | `point`: at points, a line's midpoint (of its longest part), a polygon's pole of inaccessibility (of its largest part); `{"type": "vertices"}`: every vertex of lines and rings; `{"type": "interval", "spacing": 12, "align": true, "offset": 0}`: along lines and polygon rings every `spacing` points from `offset`, at least one per part, turned to the line's direction (added to `rotation`) when `align` |
 
+The outer `offset` (constant or SQL, default `0`) moves the marker's line sideways in
+points, positive to its left; `smooth` (`0`–`4`, default `0`) applies Chaikin iterations
+before that offset. Set both to the same values as a stroke to place markers on its
+drawn line. They apply to line midpoints, vertices and intervals, and polygon ring
+vertices and intervals; point features and polygon poles keep their original location.
+The interval placement's inner `offset` is the distance along the line to the first marker.
+Both shape and SVG markers support these properties.
+
 Points take one marker whatever the placement. Markers along lines are made only within
 the area a scene reads around the view, and closer than half a point apart are drawn
 half a point apart. The canvas draws runs of identical circles as one sprite atlas; other
@@ -167,16 +175,16 @@ shapes are drawn path by path. Markers on lines and polygons block labels as the
 # A railway: a dark line, white dashes over it, and ticks across it every 12 pt.
 carto style set map.bcarto <layer> --json - <<'EOF'
 {"symbol_levels": true, "rules": [{"name": "rail", "symbol": {"layers": [
-  {"type": "stroke", "color": "#37474f", "width": 3},
-  {"type": "stroke", "color": "#ffffff", "width": 1.6, "dash": [6, 6]},
-  {"type": "marker", "shape": "bar", "size": 5, "fill": "#37474f",
+  {"type": "stroke", "color": "#37474f", "width": 3, "offset": 3, "smooth": 2},
+  {"type": "stroke", "color": "#ffffff", "width": 1.6, "dash": [6, 6], "offset": 3, "smooth": 2},
+  {"type": "marker", "shape": "bar", "size": 5, "fill": "#37474f", "offset": 3, "smooth": 2,
    "placement": {"type": "interval", "spacing": 12, "align": true}}]}}]}
 EOF
 ```
 
 ### Assets and SVG markers
 
-A package keeps files styles use in `assets/`: SVG markers now, pattern images later.
+A package keeps files styles use in `assets/`: SVG markers and PNG/SVG patterns.
 Styles name an asset by its file name only (`"asset": "pin.svg"`), never by a path, so a
 package moves as a whole. `carto asset add` copies a file in under its name, or `pin-2.svg`
 when one has that name, and prints the name to use; `carto asset list` lists them. The app
@@ -338,8 +346,8 @@ and only lines get them. Defaults are left out of the style's JSON.
 
 A stroke's `gradient` spans the reshaped line's bounding box; a head, which has a box of
 its own, is painted the solid colour the gradient has at the head instead. Markers placed
-along a line or ring (`vertices`, `interval`) follow the feature's own geometry, as labels
-do, not a stroke's smoothed or offset line: each symbol layer reshapes only what it draws.
+along a line or ring use their own `offset` and `smooth`; matching the stroke's values
+keeps them aligned with its drawn line. Each symbol layer reshapes only what it draws.
 
 ```sh
 carto style set map.bcarto <rivers> --json - <<'EOF'

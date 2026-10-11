@@ -618,6 +618,17 @@
         "placement": {
           "description": "Where on the feature markers go.",
           "$ref": "#/$defs/MarkerPlacement"
+        },
+        "offset": {
+          "description": "Points beside a line or polygon ring, positive to its left. Applied\nafter smoothing and before marker placement, like a stroke's offset.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "smooth": {
+          "description": "Chaikin iterations (0–4) before placing markers along lines or rings.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 4
         }
       },
       "required": [
@@ -645,6 +656,17 @@
         "placement": {
           "description": "Where on the feature markers go.",
           "$ref": "#/$defs/MarkerPlacement"
+        },
+        "offset": {
+          "description": "Points beside a line or polygon ring, positive to its left. Applied\nafter smoothing and before marker placement, like a stroke's offset.",
+          "$ref": "#/$defs/Expr_of_double"
+        },
+        "smooth": {
+          "description": "Chaikin iterations (0–4) before placing markers along lines or rings.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 4
         },
         "fill": {
           "description": "Recolour every filled path of the SVG with this colour (each keeps\nits own opacity); `None` keeps the file's colours.",
