@@ -38,21 +38,26 @@ enum Command {
     /// read in place, by its absolute path.
     Add {
         package: PathBuf,
-        #[arg(required_unless_present = "xyz", conflicts_with_all = ["xyz", "min_zoom", "max_zoom", "tile_size", "subdomains", "attribution"])]
+        #[arg(required_unless_present_any = ["xyz", "mvt"], conflicts_with_all = ["xyz", "mvt", "source_layer", "min_zoom", "max_zoom", "tile_size", "subdomains", "attribution"])]
         file: Option<PathBuf>,
-        #[arg(long, conflicts_with = "file")]
+        #[arg(long, conflicts_with_all = ["file", "mvt"], group = "tile_source")]
         xyz: Option<String>,
+        /// MVT template; properties are available to style SQL as properties->>'key'.
+        #[arg(long, conflicts_with_all = ["file", "xyz"], requires = "source_layer", group = "tile_source")]
+        mvt: Option<String>,
+        #[arg(long, requires = "mvt")]
+        source_layer: Option<String>,
         #[arg(long)]
         name: Option<String>,
-        #[arg(long, requires = "xyz")]
+        #[arg(long, requires = "tile_source")]
         min_zoom: Option<u8>,
-        #[arg(long, requires = "xyz")]
+        #[arg(long, requires = "tile_source")]
         max_zoom: Option<u8>,
-        #[arg(long, requires = "xyz")]
+        #[arg(long, requires = "xyz", conflicts_with = "mvt")]
         tile_size: Option<u32>,
-        #[arg(long, requires = "xyz", value_delimiter = ',')]
+        #[arg(long, requires = "xyz", conflicts_with = "mvt", value_delimiter = ',')]
         subdomains: Vec<String>,
-        #[arg(long, requires = "xyz")]
+        #[arg(long, requires = "tile_source")]
         attribution: Option<String>,
     },
     /// List the layer tree of a package in drawing order (first drawn first,
@@ -1077,6 +1082,13 @@ fn describe_lines(schema: &LayerSchema) -> Vec<String> {
             }
         })
         .collect();
+    for property in &schema.json_properties {
+        lines.push(format!(
+            "{}  JSON  (properties->>'{}')",
+            property.name,
+            property.name.replace('\'', "''")
+        ));
+    }
     lines.push(format!(
         "{} {} in {}, CRS {}",
         schema.row_count,
@@ -1286,6 +1298,8 @@ fn main() -> Result<()> {
             package,
             file,
             xyz,
+            mvt,
+            source_layer,
             name,
             min_zoom,
             max_zoom,
@@ -1294,7 +1308,18 @@ fn main() -> Result<()> {
             attribution,
         } => {
             let mut s = Session::open_package(&package).context("opening package")?;
-            let layer = if let Some(url) = xyz {
+            let layer = if let Some(url) = mvt {
+                let source_layer = source_layer.context("--mvt requires --source-layer")?;
+                s.add_vector_tile_layer(carto_session::VectorTileSpec {
+                    name: name.unwrap_or_else(|| source_layer.clone()),
+                    url: carto_core::TileUrl::Xyz(url),
+                    source_layer,
+                    min_zoom: min_zoom.unwrap_or(0),
+                    max_zoom: max_zoom.unwrap_or(14),
+                    attribution,
+                })
+                .context("adding vector tile layer")?
+            } else if let Some(url) = xyz {
                 s.add_tile_layer(carto_session::TileLayerSpec {
                     name: name.unwrap_or_else(|| "Tile basemap".into()),
                     url,
@@ -1307,7 +1332,7 @@ fn main() -> Result<()> {
                 .context("adding tile layer")?
             } else {
                 s.import_file(
-                    &file.context("a file or --xyz is required")?,
+                    &file.context("a file, --xyz or --mvt is required")?,
                     name.as_deref(),
                 )
                 .context("importing")?
@@ -2709,6 +2734,7 @@ mod tests {
             data_type: data_type.into(),
         };
         let schema = LayerSchema {
+            json_properties: Vec::new(),
             table: "countries".into(),
             geometry_column: "geom".into(),
             geometry_type: Some("MULTIPOLYGON".into()),
@@ -2886,6 +2912,80 @@ mod tests {
         for out in ["map", "map.pdf", "map.svg.bak"] {
             let err = format(None, out).unwrap_err().to_string();
             assert!(err.contains("--format svg"), "{out}: {err}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod mvt_cli_tests {
+    use super::*;
+
+    #[test]
+    fn mvt_requires_source_layer_and_conflicts_with_other_sources() {
+        let url = "https://example.test/{z}/{x}/{y}.pbf";
+        let cli = Cli::try_parse_from([
+            "carto",
+            "add",
+            "map.bcarto",
+            "--mvt",
+            url,
+            "--source-layer",
+            "water",
+            "--min-zoom",
+            "2",
+            "--max-zoom",
+            "12",
+            "--attribution",
+            "© Map",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Add {
+                mvt: Some(_),
+                source_layer: Some(_),
+                min_zoom: Some(2),
+                max_zoom: Some(12),
+                ..
+            }
+        ));
+        for args in [
+            vec!["carto", "add", "map.bcarto", "--mvt", url],
+            vec!["carto", "add", "map.bcarto", "--source-layer", "water"],
+            vec![
+                "carto",
+                "add",
+                "map.bcarto",
+                "data.geojson",
+                "--mvt",
+                url,
+                "--source-layer",
+                "water",
+            ],
+            vec![
+                "carto",
+                "add",
+                "map.bcarto",
+                "--xyz",
+                url,
+                "--mvt",
+                url,
+                "--source-layer",
+                "water",
+            ],
+            vec![
+                "carto",
+                "add",
+                "map.bcarto",
+                "--mvt",
+                url,
+                "--source-layer",
+                "water",
+                "--tile-size",
+                "256",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(&args).is_err(), "accepted {args:?}");
         }
     }
 }

@@ -942,11 +942,20 @@ pub struct LayerSchema {
     pub row_count: i64,
     /// Every column in table order, the geometry column included.
     pub columns: Vec<ColumnInfo>,
+    pub json_properties: Vec<ColumnInfo>,
 }
 
 impl From<carto_session::LayerSchema> for LayerSchema {
     fn from(s: carto_session::LayerSchema) -> Self {
         LayerSchema {
+            json_properties: s
+                .json_properties
+                .into_iter()
+                .map(|c| ColumnInfo {
+                    name: c.name,
+                    data_type: c.data_type,
+                })
+                .collect(),
             table: s.table,
             geometry_column: s.geometry_column,
             geometry_type: s.geometry_type,

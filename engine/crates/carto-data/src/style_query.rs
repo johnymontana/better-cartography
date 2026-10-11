@@ -203,6 +203,11 @@ pub struct TableSource<'a> {
     /// style expression and filter sees the table's columns, `geom` and
     /// `rowid` included.
     pub generalized: Option<&'a str>,
+    /// Trusted engine selection (e.g. tile zoom and source layer), applied
+    /// in addition to the style's filter. Never populated from style SQL.
+    pub extra_where: Option<&'a str>,
+    /// A stable id column for tile caches; imported tables use `rowid`.
+    pub feature_id_column: Option<&'a str>,
 }
 
 /// What a render binds into every expression.
@@ -382,6 +387,10 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
     }
 
     let t = quote_ident(source.table);
+    let fid = source
+        .feature_id_column
+        .map(quote_ident)
+        .unwrap_or_else(|| "rowid".into());
     // The table, joined to its generalized copy if it has one, and the
     // geometry the query reads.
     let table_geom = format!("{t}.{}", quote_ident(source.geometry_column));
@@ -405,7 +414,7 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
         source.crs,
         params.target_crs,
     );
-    let mut sql = format!("SELECT {t}.rowid, ST_AsGeoJSON({geom}) AS geom");
+    let mut sql = format!("SELECT {t}.{fid}, ST_AsGeoJSON({geom}) AS geom");
     for (i, slot) in slots.iter().enumerate() {
         // The newline ends a trailing `--` comment in the expression before
         // the closing parenthesis.
@@ -468,6 +477,9 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
             sql.push_str(&format!(" AND {kept}"));
         }
     }
+    if let Some(selection) = source.extra_where {
+        sql.push_str(&format!(" AND ({selection})"));
+    }
     if let Some(filter) = rule.filter.as_deref().filter(|f| !f.trim().is_empty()) {
         sql.push_str(&format!(" AND ({filter}\n)"));
     }
@@ -479,7 +491,7 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
                  WHERE {GEN_ALIAS}.rowid IN ",
                 quote_ident(generalized)
             ),
-            None => format!("SELECT {t}.rowid, ST_AsGeoJSON({geom}) FROM {t} WHERE {t}.rowid IN "),
+            None => format!("SELECT {t}.{fid}, ST_AsGeoJSON({geom}) FROM {t} WHERE {t}.{fid} IN "),
         }
     });
     CompiledQuery {
@@ -921,6 +933,8 @@ mod tests {
         geometry_column: "geom",
         crs: "EPSG:4326",
         generalized: None,
+        extra_where: None,
+        feature_id_column: None,
     };
 
     fn params() -> RenderParams<'static> {
@@ -945,6 +959,47 @@ mod tests {
     /// A rule's whole SQL, without a generalized copy as before #11, and
     /// with one: the copy joined by feature id, its geometry read, tested
     /// against the window and projected, the rest the table's.
+    #[test]
+    fn tile_selection_keeps_fids_and_cannot_be_bypassed_by_a_rule_or() {
+        let source = TableSource {
+            table: "__tiles_deadbeef",
+            crs: "EPSG:3857",
+            extra_where: Some("z=3 AND source_layer='water'"),
+            feature_id_column: Some("fid"),
+            ..SOURCE
+        };
+        let mut style = carto_core::VectorStyle::default_polygon();
+        style.rules[0].filter = Some("properties->>'class'='ocean' OR true".into());
+        let query = compile(&style.rules[0], &source, &params());
+        assert!(
+            query
+                .sql
+                .starts_with("SELECT \"__tiles_deadbeef\".\"fid\","),
+            "{}",
+            query.sql
+        );
+        assert!(
+            query.sql.contains(
+                "AND (z=3 AND source_layer='water') AND (properties->>'class'='ocean' OR true\n)"
+            ),
+            "{}",
+            query.sql
+        );
+        assert!(
+            compile(
+                &style.rules[0],
+                &TableSource {
+                    crs: "EPSG:4326",
+                    ..source
+                },
+                &params()
+            )
+            .repair_sql
+            .unwrap()
+            .contains("\"__tiles_deadbeef\".\"fid\" IN")
+        );
+    }
+
     #[test]
     fn generalized_copies_change_only_the_geometry_read() {
         let rule = rule(

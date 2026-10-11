@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg height="200px" version="1.1" viewBox="0 0 320 200" width="320px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <rect fill="#ffffff" height="200" id="background" width="320"/>
+  <g data-layer="water" id="water">
+    <path d="M60 -400L460 -400L460 0L60 0L60 -400ZM160 -300L160 -100L360 -100L360 -300L160 -300Z" data-id="1487876625980095407" fill="#9cc7e6" fill-rule="evenodd" id="water.1487876625980095407"/>
+    <path d="M-340 400L60 400L60 800L-340 800L-340 400ZM-240 500L-240 700L-40 700L-40 500L-240 500Z" data-id="1968947041833366988" fill="#9cc7e6" fill-rule="evenodd" id="water.1968947041833366988"/>
+    <path d="M-340 -400L60 -400L60 0L-340 0L-340 -400ZM-240 -300L-240 -100L-40 -100L-40 -300L-240 -300Z" data-id="2121813321729654402" fill="#9cc7e6" fill-rule="evenodd" id="water.2121813321729654402"/>
+    <path d="M60 400L460 400L460 800L60 800L60 400ZM160 500L160 700L360 700L360 500L160 500Z" data-id="2185907986926739373" fill="#9cc7e6" fill-rule="evenodd" id="water.2185907986926739373"/>
+    <path d="M460 400L860 400L860 800L460 800L460 400ZM560 500L560 700L760 700L760 500L560 500Z" data-id="2372288569418438722" fill="#9cc7e6" fill-rule="evenodd" id="water.2372288569418438722"/>
+    <path d="M-340 0L60 0L60 400L-340 400L-340 0ZM-240 100L-240 300L-40 300L-40 100L-240 100Z" data-id="5055564104723513933" fill="#9cc7e6" fill-rule="evenodd" id="water.5055564104723513933"/>
+    <path d="M60 0L460 0L460 400L60 400L60 0ZM160 100L160 300L360 300L360 100L160 100Z" data-id="5328276274590110252" fill="#9cc7e6" fill-rule="evenodd" id="water.5328276274590110252"/>
+    <path d="M460 0L860 0L860 400L460 400L460 0ZM560 100L560 300L760 300L760 100L560 100Z" data-id="7596990790228206351" fill="#9cc7e6" fill-rule="evenodd" id="water.7596990790228206351"/>
+    <path d="M460 -400L860 -400L860 0L460 0L460 -400ZM560 -300L560 -100L760 -100L760 -300L560 -300Z" data-id="8693290869862381452" fill="#9cc7e6" fill-rule="evenodd" id="water.8693290869862381452"/>
+  </g>
+  <g data-layer="Tile bounds" data-name="Tile bounds" id="Tile_bounds">
+    <path d="M-740 1200L-740 -400L860 -400L860 1200L-740 1200Z" data-id="0" fill="none" fill-rule="evenodd" id="Tile_bounds.0" stroke="#2e7d32" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.2"/>
+  </g>
+</svg>

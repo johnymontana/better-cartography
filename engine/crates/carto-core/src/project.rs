@@ -431,6 +431,16 @@ pub enum VectorSource {
         geometry_column: String,
         crs: Crs,
     },
+    /// Vector tiles cached in the project database in Web Mercator.
+    Tiles {
+        url: TileUrl,
+        source_layer: String,
+        min_zoom: u8,
+        max_zoom: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attribution: Option<String>,
+        table: String,
+    },
     /// A file read on demand through GDAL (not imported). Not drawn yet:
     /// a render leaves the layer empty and warns, naming it.
     //
@@ -449,6 +459,52 @@ pub enum VectorSource {
 }
 
 pub use crate::raster_source::RasterSource;
+/// Where an on-demand vector tile set is read. Tile cache tables are
+/// shared by source, while each map layer selects one named source layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", content = "url", rename_all = "snake_case")]
+pub enum TileUrl {
+    Xyz(String),
+}
+
+impl TileUrl {
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Xyz(url) => {
+                if !(url.starts_with("https://") || url.starts_with("http://")) {
+                    return Err("vector tile URL must use http:// or https://".into());
+                }
+                if !url.contains("{z}")
+                    || !url.contains("{x}")
+                    || !(url.contains("{y}") || url.contains("{-y}"))
+                {
+                    return Err(
+                        "vector tile URL needs {z}, {x}, and {y} (or {-y}) placeholders".into(),
+                    );
+                }
+                let rest = ["{z}", "{x}", "{y}", "{-y}", "{s}"]
+                    .iter()
+                    .fold(url.clone(), |s, key| s.replace(key, ""));
+                if rest.contains(['{', '}']) || url.chars().any(char::is_control) {
+                    return Err(
+                        "vector tile URL has an unsupported placeholder or control character"
+                            .into(),
+                    );
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// FNV-1a, deliberately fixed across processes and Rust versions.
+    pub fn table_name(&self) -> String {
+        let Self::Xyz(url) = self;
+        let hash = url.as_bytes().iter().fold(0x811c9dc5u32, |hash, byte| {
+            (hash ^ u32::from(*byte)).wrapping_mul(0x01000193)
+        });
+        format!("__tiles_{hash:08x}")
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -478,6 +534,37 @@ mod tests {
             )],
         ));
         p
+    }
+
+    #[test]
+    fn vector_tile_sources_validate_and_round_trip() {
+        let url = TileUrl::Xyz("https://tiles.example/{z}/{x}/{y}.pbf".into());
+        url.validate().unwrap();
+        assert_eq!(url.table_name(), "__tiles_feafaf67");
+        let source = VectorSource::Tiles {
+            url,
+            source_layer: "water".into(),
+            min_zoom: 0,
+            max_zoom: 14,
+            attribution: Some("Test contributors".into()),
+            table: "__tiles_feafaf67".into(),
+        };
+        let json = serde_json::to_string(&source).unwrap();
+        assert_eq!(serde_json::from_str::<VectorSource>(&json).unwrap(), source);
+        for invalid in [
+            "file:///{z}/{x}/{y}",
+            "https://tiles.example/planet",
+            "https://tiles.example/{z}/{x}/{t}",
+            "https://tiles.example/{z}/{x}/{y}\n",
+        ] {
+            assert!(
+                TileUrl::Xyz(invalid.into()).validate().is_err(),
+                "{invalid:?}"
+            );
+        }
+        TileUrl::Xyz("https://{s}.tiles.example/{z}/{x}/{-y}.pbf".into())
+            .validate()
+            .unwrap();
     }
 
     #[test]

@@ -2206,6 +2206,8 @@ fn world_scenes_have_only_finite_coordinates() {
                 geometry_column,
                 crs: &source_crs,
                 generalized: None,
+                extra_where: None,
+                feature_id_column: None,
             };
             let params = carto_data::RenderParams {
                 target_crs: &target,
@@ -2229,4 +2231,118 @@ fn world_scenes_have_only_finite_coordinates() {
             }
         }
     }
+}
+
+/// MVTs use the normal SQL rule, projection and display-list paths. The
+/// green imported outline has the exact bounds of the world tile, so it
+/// remains registered with the blue tiled fill after reprojection.
+#[test]
+fn mvt_tiles_render_filter_cache_and_project() {
+    use carto_data::tiles::{TileCoord, test_tiles};
+    use carto_testkit::tiles::TileServer;
+    let server = TileServer::start(|_| Some(("application/x-protobuf", test_tiles::mvt())));
+    let db = Database::open_in_memory().unwrap();
+    let url = carto_core::TileUrl::Xyz(server.url("/{z}/{x}/{y}.pbf"));
+    let table = url.table_name();
+    let water = VectorStyle::from_json(r##"{"rules":[{"name":"ocean","filter":"properties->>'class'='ocean'","symbol":{"layers":[{"type":"fill","color":{"sql":"CASE properties->>'class' WHEN 'ocean' THEN '#9cc7e6' ELSE '#ff0000' END"}}]}}]}"##).unwrap();
+    let mut project = Project::new("MVT");
+    project.layers.push(Layer::vector(
+        "water",
+        VectorSource::Tiles {
+            url,
+            source_layer: "water".into(),
+            min_zoom: 0,
+            max_zoom: 14,
+            attribution: None,
+            table: table.clone(),
+        },
+        water,
+    ));
+    db.execute_batch("CREATE TABLE tile_outline (geom GEOMETRY('EPSG:3857'))")
+        .unwrap();
+    let world = TileCoord::new(0, 0, 0).unwrap().bounds();
+    db.conn()
+        .execute(
+            "INSERT INTO tile_outline VALUES (ST_MakeEnvelope(?,?,?,?))",
+            [world.min_x, world.min_y, world.max_x, world.max_y],
+        )
+        .unwrap();
+    let outline = VectorStyle::from_json(r##"{"rules":[{"name":"bounds","symbol":{"layers":[{"type":"stroke","color":"#2e7d32","width":1.2}]}}]}"##).unwrap();
+    project.layers.push(Layer::vector(
+        "Tile bounds",
+        VectorSource::Table {
+            table: "tile_outline".into(),
+            geometry_column: "geom".into(),
+            crs: Crs::WEB_MERCATOR,
+        },
+        outline,
+    ));
+    let view = world.padded(0.02);
+    for (name, crs, extent) in [
+        ("mvt-3857", Crs::WEB_MERCATOR, view),
+        (
+            "mvt-3857-city",
+            Crs::WEB_MERCATOR,
+            TileCoord::new(3, 4, 2).unwrap().bounds(),
+        ),
+        (
+            "mvt-8857",
+            EQUAL_EARTH,
+            Bbox::new(-18e6, -8.5e6, 18e6, 8.5e6),
+        ),
+    ] {
+        project.crs = crs;
+        let vp = Viewport::fit(extent, WIDTH, HEIGHT);
+        let dl = display_list(&db, &project, &vp);
+        let requests = server.requests();
+        let again = display_list(&db, &project, &vp);
+        assert_eq!(dl, again, "feature IDs and paths are stable");
+        assert_eq!(server.requests(), requests, "same view hits the tile cache");
+        assert_golden(name, &dl, &vp);
+        let svg = write_svg(
+            &dl,
+            WIDTH,
+            HEIGHT,
+            Some(Color::WHITE),
+            &SvgOptions::default(),
+        )
+        .unwrap();
+        assert!(!svg.svg.contains("#ff0000"), "JSON rule uses ocean colour");
+        assert!(svg.svg.contains("#9cc7e6"), "MVT polygon is present");
+        #[cfg(feature = "offscreen")]
+        {
+            use carto_render::metal::MetalRenderer;
+            use carto_render::metal::offscreen::Offscreen;
+            if let Some(gpu) = Offscreen::for_test(name) {
+                let texture = gpu.texture(WIDTH, HEIGHT);
+                let target = gpu.target(&texture);
+                // SAFETY: gpu owns the device and queue and outlives the renderer.
+                let mut renderer =
+                    unsafe { MetalRenderer::new(target.device, target.queue) }.unwrap();
+                // SAFETY: target describes a live texture owned by gpu.
+                unsafe {
+                    renderer.render(
+                        &target,
+                        &dl,
+                        Some(Color::WHITE),
+                        carto_render::ViewTransform::IDENTITY,
+                    )
+                }
+                .unwrap();
+                let pixels = gpu.read_rgba(&texture);
+                let cpu = render_rgba(&dl, WIDTH, HEIGHT, Some(Color::WHITE)).unwrap();
+                assert!(golden::dssim(&cpu, &pixels, WIDTH, HEIGHT) < THRESHOLD);
+            }
+        }
+    }
+    let zooms = db
+        .query_json(&format!(
+            "SELECT DISTINCT z FROM {} ORDER BY z",
+            carto_data::quote_ident(&table)
+        ))
+        .unwrap();
+    assert!(
+        zooms.len() >= 2,
+        "world and city chose different tile zooms: {zooms:?}"
+    );
 }
