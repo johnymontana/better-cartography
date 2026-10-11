@@ -227,3 +227,44 @@ Those remain the explicitly listed downstream gates in #40. Native regression
 for this contract is opening and saving an accepted M1 non-terrain package and
 confirming its layers/styles remain unchanged except project schema version; an
 unsupported-future project must show an error without replacing the open document.
+
+## Elevation preparation refinement (#29)
+
+Terrain documents now write version 2; Project schema remains 2 and graph/preset
+versions remain 1. Reading a terrain v1 document preserves all prior metadata and
+parameters but leaves preprocessing, native sample types and resolved source
+preparation absent. Computation requires explicit preparation. A v1 document may
+not smuggle in v2 preparation fields, and v1-only readers reject the new document
+version rather than silently discarding the new numerical settings.
+
+Native Int64/UInt64 nodata uses canonical decimal strings on the wire. Native
+samples are compared with that exact sentinel before conversion to floating point,
+scale/offset and physical metres. Zero and negative finite heights remain valid.
+
+FootprintCubicV1 records support caps and a source-pixel nine-point residual limit.
+It uses base samples, the Catmull–Rom kernel with axis widths derived from absolute
+mapped cell geometry, full nonzero support plus containing-centre validity,
+row-major f64 accumulation and a single f32 result. It retains signed overshoot.
+The fixed centre/corner/edge stencil is an explicit approximation: bounded residual
+is not proof of arbitrary interior projection extrema. Native preparation must
+validate its AOI and pin a concrete horizontal operation. Quality limits at normal
+coarse scales require the independent experiment; no numeric safe range is claimed
+by this contract alone. Budget/support exhaustion is an error, never a modified
+validity mask, truncated filter or automatic overview selection.
+
+Optional BoundedIdwV1 uses four-connected holes, full-cell area, half the full-cell
+bounding-box diagonal, and per-target circular donor radii in metres. Components
+open to the processing boundary remain missing. Donors are original valid cells,
+never earlier filled outputs; deterministic nearest-neighbour ties use global row
+then column. Original values remain unchanged and filled provenance is explicit.
+
+Each source retains its original revision. A separately hashed managed manifest
+records ordered VRT children/terrain tiles, nested content revisions and explicit
+204/404 missing members. Transport failures are errors. Manifests are bounded and
+streamed rather than stored in the in-memory marker asset collection. Resolved
+horizontal operations record processing-to-source XY direction, fixed AOI, PROJ
+version/database hash and required grid identities; no vertical transformation,
+credential-bearing URLs, absolute resource paths or network-selected PROJ grids.
+These records and preprocessing parameters are included by the document's complete
+cache-key material. Native resources and output tiles retain RAII memory reservations
+for their actual lifetimes; cancellation and accounting share a job control object.

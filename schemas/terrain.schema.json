@@ -6,8 +6,8 @@
     "version": {
       "type": "integer",
       "format": "uint32",
-      "minimum": 1,
-      "maximum": 1
+      "minimum": 2,
+      "maximum": 2
     },
     "sources": {
       "description": "Last valid source wins; ordering is durable, not completion order.",
@@ -21,6 +21,17 @@
       "anyOf": [
         {
           "$ref": "#/$defs/TerrainProcessing"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "preprocessing": {
+      "description": "None after migration: preparation must explicitly choose a numeric policy.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TerrainPreprocessing"
         },
         {
           "type": "null"
@@ -131,6 +142,17 @@
         },
         "provenance": {
           "$ref": "#/$defs/TerrainProvenance"
+        },
+        "preparation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PreparedTerrainSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -451,6 +473,18 @@
           "format": "uint32",
           "minimum": 0
         },
+        "sample_type": {
+          "description": "None preserves unprepared v1 metadata; execution requires inspection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerrainSampleType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "scale": {
           "type": "number",
           "format": "double"
@@ -478,6 +512,30 @@
         "nodata",
         "vertical_unit",
         "vertical_reference"
+      ]
+    },
+    "TerrainSampleType": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "uint8",
+            "int8",
+            "uint16",
+            "int16",
+            "uint32",
+            "int32",
+            "uint64",
+            "int64",
+            "float32",
+            "float64"
+          ]
+        },
+        {
+          "description": "RGB is decoded into metres before any numeric interpolation.",
+          "type": "string",
+          "const": "packed_rgb"
+        }
       ]
     },
     "TerrainNodata": {
@@ -521,6 +579,39 @@
           },
           "required": [
             "type"
+          ]
+        },
+        {
+          "description": "Decimal strings on the wire avoid loss in clients with float JSON numbers.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "int64"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "uint64"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
           ]
         }
       ]
@@ -627,6 +718,141 @@
         "reason"
       ]
     },
+    "PreparedTerrainSource": {
+      "description": "Immutable preparation result. The source's original revision remains its\ncontent identity; this manifest's hash adds ordered child/tile dependencies.",
+      "type": "object",
+      "properties": {
+        "dependency_manifest": {
+          "$ref": "#/$defs/ManagedTerrainFile"
+        },
+        "horizontal_operation": {
+          "$ref": "#/$defs/ResolvedHorizontalOperation"
+        },
+        "acquisition_zoom": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dependency_manifest",
+        "horizontal_operation"
+      ]
+    },
+    "ResolvedHorizontalOperation": {
+      "description": "Direction is processing XY -> source horizontal XY, traditional GIS axis\norder, with no transformed Z and no PROJ network access. Operation text uses\nresource basenames resolved against the verified resource list, never an\nabsolute user path or a credential-bearing URL.",
+      "type": "object",
+      "properties": {
+        "source_crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "processing_crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "pipeline": {
+          "type": "string"
+        },
+        "area_of_interest_wgs84": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "source_epoch": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "processing_epoch": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "proj_version": {
+          "type": "string"
+        },
+        "proj_db_sha256": {
+          "type": "string"
+        },
+        "grids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainProjectionResource"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_crs",
+        "processing_crs",
+        "pipeline",
+        "area_of_interest_wgs84",
+        "proj_version",
+        "proj_db_sha256",
+        "grids"
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "TerrainProjectionResource": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "managed_file": {
+          "description": "None means a pinned bundled resource; Some is a package-managed resource.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManagedTerrainFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256"
+      ]
+    },
     "TerrainProcessing": {
       "type": "object",
       "properties": {
@@ -715,32 +941,115 @@
         }
       ]
     },
-    "Bbox": {
-      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+    "TerrainPreprocessing": {
       "type": "object",
       "properties": {
-        "min_x": {
-          "type": "number",
-          "format": "double"
+        "resampling": {
+          "$ref": "#/$defs/TerrainResampling"
         },
-        "min_y": {
-          "type": "number",
-          "format": "double"
+        "void_fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoundedIdwV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resampling"
+      ]
+    },
+    "TerrainResampling": {
+      "description": "Base samples only, Catmull–Rom with signed lobes, complete nonzero support,\ncentre validity, row-major f64 accumulation and one final f32 conversion.\nA missing contributor invalidates the result; budgets instead return errors.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "algorithm": {
+              "type": "string",
+              "const": "footprint_cubic_v1"
+            },
+            "parameters": {
+              "$ref": "#/$defs/FootprintCubicV1"
+            }
+          },
+          "required": [
+            "algorithm",
+            "parameters"
+          ]
+        }
+      ]
+    },
+    "FootprintCubicV1": {
+      "type": "object",
+      "properties": {
+        "max_axis_samples": {
+          "description": "Caps reject unsupported requests; they never truncate a kernel.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
         },
-        "max_x": {
-          "type": "number",
-          "format": "double"
+        "max_contributors": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
         },
-        "max_y": {
+        "max_stencil_residual_px": {
+          "description": "Largest permitted centre/edge deviation from bilinear interpolation of\nthe four mapped corners, in source pixels. Zero permits affine maps only.\nThis is a fixed nine-point distortion check, not a proof of all interior\nextrema. Native preparation must also validate the operation/AOI domain.",
           "type": "number",
           "format": "double"
         }
       },
+      "additionalProperties": false,
       "required": [
-        "min_x",
-        "min_y",
-        "max_x",
-        "max_y"
+        "max_axis_samples",
+        "max_contributors",
+        "max_stencil_residual_px"
+      ]
+    },
+    "BoundedIdwV1": {
+      "description": "Four-connected missing components; area counts full cells and radius is\nhalf the full-cell bounding-box diagonal. Components touching the processing\ndomain edge remain missing. Each target uses original valid donors inside\nits own circular radius, sorted by distance, then global row and column.",
+      "type": "object",
+      "properties": {
+        "max_hole_area_m2": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_hole_radius_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "search_radius_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "power": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_neighbors": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "max_neighbors": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "max_hole_area_m2",
+        "max_hole_radius_m",
+        "search_radius_m",
+        "power",
+        "min_neighbors",
+        "max_neighbors"
       ]
     },
     "TerrainPipeline": {

@@ -151,6 +151,7 @@ impl TerrainDocument {
                 size: None,
                 band: TerrainBand {
                     band: 1,
+                    sample_type: None,
                     scale: 1.0,
                     offset: 0.0,
                     nodata: TerrainNodata::None,
@@ -158,8 +159,10 @@ impl TerrainDocument {
                     vertical_reference: VerticalReference::Unknown,
                 },
                 provenance: TerrainProvenance::default(),
+                preparation: None,
             }],
             processing: None,
+            preprocessing: None,
             map_scale_denominator: None,
             pipeline: TerrainPipeline {
                 version: PIPELINE_VERSION,

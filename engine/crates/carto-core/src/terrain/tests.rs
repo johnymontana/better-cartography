@@ -129,6 +129,11 @@ fn branched_pipeline() -> TerrainPipeline {
     }
 }
 fn document() -> TerrainDocument {
+    let manifest = ManagedTerrainFile {
+        path: "assets/terrain/dependencies.json".into(),
+        sha256: "cd".repeat(32),
+        bytes: 123,
+    };
     TerrainDocument {
         version: TERRAIN_VERSION,
         sources: vec![TerrainSource {
@@ -144,12 +149,28 @@ fn document() -> TerrainDocument {
             size: Some([512, 512]),
             band: TerrainBand {
                 band: 1,
+                sample_type: Some(TerrainSampleType::Float64),
                 scale: 0.5,
                 offset: -100.0,
                 nodata: TerrainNodata::Value(-9999.0),
                 vertical_unit: VerticalUnit::Metres,
                 vertical_reference: VerticalReference::Unknown,
             },
+            preparation: Some(PreparedTerrainSource {
+                dependency_manifest: manifest.clone(),
+                horizontal_operation: ResolvedHorizontalOperation {
+                    source_crs: Crs::WGS84,
+                    processing_crs: Crs::Epsg { code: 32632 },
+                    pipeline: "+proj=pipeline +step +inv +proj=utm +zone=32 +ellps=WGS84 +step +proj=unitconvert +xy_in=rad +xy_out=deg".into(),
+                    area_of_interest_wgs84: Bbox::new(8.0, 46.0, 9.0, 47.0),
+                    source_epoch: None,
+                    processing_epoch: None,
+                    proj_version: "test-pinned".into(),
+                    proj_db_sha256: "ef".repeat(32),
+                    grids: vec![],
+                },
+                acquisition_zoom: None,
+            }),
             provenance: TerrainProvenance {
                 dataset: "synthetic-alps".into(),
                 provider: "test".into(),
@@ -160,6 +181,10 @@ fn document() -> TerrainDocument {
                 assumptions: vec![],
             },
         }],
+        preprocessing: Some(TerrainPreprocessing {
+            resampling: TerrainResampling::FootprintCubicV1(FootprintCubicV1 { max_axis_samples: 256, max_contributors: 65536, max_stencil_residual_px: 0.05 }),
+            void_fill: None,
+        }),
         processing: Some(TerrainProcessing {
             grid: ProcessingGrid {
                 crs: Crs::Epsg { code: 32632 },
@@ -172,10 +197,216 @@ fn document() -> TerrainDocument {
         }),
         map_scale_denominator: Some(100000.0),
         pipeline: branched_pipeline(),
-        managed_files: vec![],
+        managed_files: vec![manifest],
         legacy_notes: vec![],
         legacy: None,
     }
+}
+
+#[test]
+fn integer_nodata_roundtrips_without_a_floating_point_intermediate() {
+    for (nodata, expected) in [
+        (
+            TerrainNodata::Int64(i64::MIN),
+            json!({"type":"int64", "value":"-9223372036854775808"}),
+        ),
+        (
+            TerrainNodata::Int64(i64::MAX),
+            json!({"type":"int64", "value":"9223372036854775807"}),
+        ),
+        (
+            TerrainNodata::UInt64(u64::MAX),
+            json!({"type":"uint64", "value":"18446744073709551615"}),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(nodata).unwrap(), expected);
+        assert_eq!(
+            serde_json::from_value::<TerrainNodata>(expected).unwrap(),
+            nodata
+        );
+    }
+    for value in [
+        json!({"type":"uint64", "value":18446744073709551615u64}),
+        json!({"type":"int64", "value":"+1"}),
+        json!({"type":"uint64", "value":"01"}),
+        json!({"type":"int64", "value":"9223372036854775808"}),
+    ] {
+        assert!(serde_json::from_value::<TerrainNodata>(value).is_err());
+    }
+    let mut d = document();
+    d.sources[0].band.sample_type = Some(TerrainSampleType::UInt64);
+    d.sources[0].band.nodata = TerrainNodata::UInt64(u64::MAX);
+    d.validate_storage().unwrap();
+    d.sources[0].band.nodata = TerrainNodata::Value(u64::MAX as f64);
+    has(d.validate_storage(), TerrainErrorCode::InvalidParameter);
+}
+
+#[test]
+fn terrain_v1_migration_preserves_data_but_requires_explicit_preparation() {
+    let mut old = document();
+    old.preprocessing = None;
+    old.sources[0].preparation = None;
+    old.sources[0].band.sample_type = None;
+    let mut json = serde_json::to_value(&old).unwrap();
+    json["version"] = json!(1);
+    json.as_object_mut().unwrap().remove("preprocessing");
+    json["sources"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("preparation");
+    json["sources"][0]["band"]
+        .as_object_mut()
+        .unwrap()
+        .remove("sample_type");
+    let migrated: TerrainDocument = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(migrated, old);
+    migrated.validate_storage().unwrap();
+    has(
+        migrated.validate_for_execution(0.0, inspect),
+        TerrainErrorCode::MissingPreparation,
+    );
+    assert_eq!(serde_json::to_value(&migrated).unwrap()["version"], 2);
+    json["preprocessing"] = serde_json::to_value(document().preprocessing).unwrap();
+    assert!(serde_json::from_value::<TerrainDocument>(json).is_err());
+}
+
+#[test]
+fn prepared_identity_changes_cache_and_must_match_inventory_and_crs() {
+    let d = document();
+    let key = |d: &TerrainDocument| {
+        d.cache_key_material(
+            GridWindow {
+                x: 0,
+                y: 0,
+                width: 8,
+                height: 8,
+            },
+            TerrainQuality::Final,
+            "test-v1",
+        )
+        .unwrap()
+    };
+    let original = key(&d);
+    let mut changed = d.clone();
+    let TerrainResampling::FootprintCubicV1(policy) =
+        &mut changed.preprocessing.as_mut().unwrap().resampling;
+    policy.max_stencil_residual_px = 0.1;
+    assert_ne!(key(&changed), original);
+    let mut changed = d.clone();
+    changed.sources[0]
+        .preparation
+        .as_mut()
+        .unwrap()
+        .horizontal_operation
+        .proj_db_sha256 = "01".repeat(32);
+    assert_ne!(key(&changed), original);
+    let mut changed = d.clone();
+    changed.sources[0]
+        .preparation
+        .as_mut()
+        .unwrap()
+        .dependency_manifest
+        .sha256 = "02".repeat(32);
+    has(
+        changed.validate_storage(),
+        TerrainErrorCode::UnsafeReference,
+    );
+    changed.managed_files[0].sha256 = "02".repeat(32);
+    assert_ne!(key(&changed), original);
+    changed.sources[0]
+        .preparation
+        .as_mut()
+        .unwrap()
+        .horizontal_operation
+        .processing_crs = Crs::WGS84;
+    has(changed.validate_storage(), TerrainErrorCode::InvalidCrs);
+}
+
+#[test]
+fn preparation_rejects_unbounded_numbers_and_unsafe_operation_resources() {
+    let mut d = document();
+    let TerrainResampling::FootprintCubicV1(policy) =
+        &mut d.preprocessing.as_mut().unwrap().resampling;
+    policy.max_stencil_residual_px = f64::NAN;
+    has(d.validate_storage(), TerrainErrorCode::InvalidParameter);
+    let mut d = document();
+    d.sources[0]
+        .preparation
+        .as_mut()
+        .unwrap()
+        .horizontal_operation
+        .pipeline = "+proj=hgridshift +grids=/tmp/private/grid.tif".into();
+    has(d.validate_storage(), TerrainErrorCode::InvalidParameter);
+    let fill = BoundedIdwV1 {
+        max_hole_area_m2: 100.0,
+        max_hole_radius_m: 10.0,
+        search_radius_m: 20.0,
+        power: 2.0,
+        min_neighbors: 1,
+        max_neighbors: 8,
+    };
+    fill.validate().unwrap();
+    assert!(
+        BoundedIdwV1 {
+            search_radius_m: f64::MAX,
+            ..fill
+        }
+        .validate()
+        .is_err()
+    );
+    assert!(
+        BoundedIdwV1 {
+            min_neighbors: 9,
+            ..fill
+        }
+        .validate()
+        .is_err()
+    );
+}
+
+#[test]
+fn dependency_manifest_preserves_order_missing_members_and_exact_revisions() {
+    let revision = SourceRevision::Sha256 {
+        value: "ab".repeat(32),
+    };
+    let member = TerrainDependency {
+        key: "root".into(),
+        parent: None,
+        location: TerrainLocation::Https {
+            url: "https://example.test/0/0/0.png".into(),
+        },
+        tile: Some(TerrainTileAddress {
+            zoom: 0,
+            x: 0,
+            y: 0,
+        }),
+        state: TerrainDependencyState::Missing { http_status: 404 },
+        provenance: TerrainProvenance::default(),
+    };
+    let mut manifest = TerrainDependencyManifest {
+        version: 1,
+        source_id: TerrainSourceId::new(),
+        root_revision: revision,
+        members: vec![
+            member.clone(),
+            TerrainDependency {
+                key: "child".into(),
+                parent: Some("root".into()),
+                ..member
+            },
+        ],
+    };
+    manifest.validate().unwrap();
+    let json = serde_json::to_string(&manifest).unwrap();
+    assert_eq!(
+        serde_json::from_str::<TerrainDependencyManifest>(&json).unwrap(),
+        manifest
+    );
+    manifest.members.reverse();
+    assert!(manifest.validate().is_err());
+    manifest.members.reverse();
+    manifest.members[0].state = TerrainDependencyState::Missing { http_status: 500 };
+    assert!(manifest.validate().is_err());
 }
 fn inspect(crs: &Crs) -> Result<TerrainCrsFacts, String> {
     match crs {
@@ -793,13 +1024,21 @@ fn managed_source_inventory_and_revision_must_agree() {
     d.managed_files.push(file.clone());
     d.validate_storage().unwrap();
     let mut bad = d.clone();
-    bad.managed_files[0].sha256 = "cd".repeat(32);
+    bad.managed_files
+        .iter_mut()
+        .find(|f| f.path == file.path)
+        .unwrap()
+        .sha256 = "cd".repeat(32);
     assert!(
         bad.validate_storage().is_err(),
         "reference hash must match inventory"
     );
     let mut bad = d.clone();
-    bad.managed_files[0].bytes += 1;
+    bad.managed_files
+        .iter_mut()
+        .find(|f| f.path == file.path)
+        .unwrap()
+        .bytes += 1;
     assert!(
         bad.validate_storage().is_err(),
         "reference byte length must match inventory"

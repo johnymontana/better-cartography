@@ -5,6 +5,13 @@
 //! what exports use when GPU memory is tight.
 
 pub mod hillshade;
+pub mod provider;
+pub mod sampling;
+
+pub use provider::{
+    BudgetedTerrainTile, ElevationProvider, TerrainMemoryReservation, TerrainReadControl,
+    TerrainReadError,
+};
 
 pub use hillshade::{HillshadeParams, hillshade, multidirectional};
 

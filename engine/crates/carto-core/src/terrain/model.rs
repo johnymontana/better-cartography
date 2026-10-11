@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::{Bbox, Crs, RasterSource};
 
-pub const TERRAIN_VERSION: u32 = 1;
+pub const TERRAIN_VERSION: u32 = 2;
 pub const PIPELINE_VERSION: u32 = 1;
 pub const PRESET_VERSION: u32 = 1;
 
@@ -139,13 +139,53 @@ pub enum TerrainNodata {
     None,
     Value(f64),
     Nan,
+    /// Decimal strings on the wire avoid loss in clients with float JSON numbers.
+    Int64(
+        #[serde(with = "signed_decimal")]
+        #[schemars(with = "String")]
+        i64,
+    ),
+    #[serde(rename = "uint64")]
+    UInt64(
+        #[serde(with = "unsigned_decimal")]
+        #[schemars(with = "String")]
+        u64,
+    ),
 }
+
+macro_rules! decimal_serde {
+    ($module:ident, $ty:ty) => {
+        mod $module {
+            use serde::{Deserialize, Deserializer, Serializer};
+            pub fn serialize<S: Serializer>(value: &$ty, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(&value.to_string())
+            }
+            pub fn deserialize<'de, D: Deserializer<'de>>(
+                deserializer: D,
+            ) -> Result<$ty, D::Error> {
+                let text = String::deserialize(deserializer)?;
+                let value = text.parse::<$ty>().map_err(serde::de::Error::custom)?;
+                if value.to_string() != text {
+                    return Err(serde::de::Error::custom(
+                        "integer nodata must use canonical decimal text",
+                    ));
+                }
+                Ok(value)
+            }
+        }
+    };
+}
+decimal_serde!(signed_decimal, i64);
+decimal_serde!(unsigned_decimal, u64);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TerrainBand {
     /// One-based source band. Decode packed RGB before resampling, independently
     /// of this numeric-band path. Compare raw nodata before scale/offset.
     pub band: u32,
+    /// None preserves unprepared v1 metadata; execution requires inspection.
+    #[serde(default)]
+    pub sample_type: Option<super::TerrainSampleType>,
     pub scale: f64,
     pub offset: f64,
     pub nodata: TerrainNodata,
@@ -185,6 +225,8 @@ pub struct TerrainSource {
     pub size: Option<[u64; 2]>,
     pub band: TerrainBand,
     pub provenance: TerrainProvenance,
+    #[serde(default)]
+    pub preparation: Option<super::PreparedTerrainSource>,
 }
 
 /// Grid north is -row; X is +column. Origin is the upper-left pixel CORNER.
@@ -393,21 +435,82 @@ pub struct TerrainPreset {
     pub map_scale_denominator: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct TerrainDocument {
-    #[serde(deserialize_with = "version")]
-    #[schemars(range(min = 1, max = 1))]
+    #[schemars(range(min = 2, max = 2))]
     pub version: u32,
     /// Last valid source wins; ordering is durable, not completion order.
     pub sources: Vec<TerrainSource>,
     /// Missing only in an unresolved legacy import, never a runtime default.
     pub processing: Option<TerrainProcessing>,
+    /// None after migration: preparation must explicitly choose a numeric policy.
+    pub preprocessing: Option<super::TerrainPreprocessing>,
     pub map_scale_denominator: Option<f64>,
     pub pipeline: TerrainPipeline,
     pub managed_files: Vec<ManagedTerrainFile>,
     pub legacy_notes: Vec<String>,
     /// Original v1 parameters, retained verbatim while processing is unresolved.
     pub legacy: Option<super::LegacyTerrainPipeline>,
+}
+
+impl<'de> Deserialize<'de> for TerrainDocument {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let version = value
+            .get("version")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| serde::de::Error::custom("terrain document version is required"))?;
+        if !(1..=u64::from(TERRAIN_VERSION)).contains(&version) {
+            return Err(serde::de::Error::custom(format!(
+                "unsupported terrain format version {version}; supported versions are 1–{TERRAIN_VERSION}"
+            )));
+        }
+        if version == 1 {
+            let supplied = value.get("preprocessing").is_some_and(|v| !v.is_null())
+                || value
+                    .get("sources")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|sources| {
+                        sources.iter().any(|s| {
+                            s.get("preparation").is_some_and(|v| !v.is_null())
+                                || s.pointer("/band/sample_type").is_some_and(|v| !v.is_null())
+                                || s.pointer("/band/nodata/type")
+                                    .and_then(serde_json::Value::as_str)
+                                    .is_some_and(|kind| {
+                                        matches!(kind, "int64" | "u_int64" | "uint64")
+                                    })
+                        })
+                    });
+            if supplied {
+                return Err(serde::de::Error::custom(
+                    "terrain version 1 cannot contain version 2 preparation metadata",
+                ));
+            }
+        }
+        #[derive(Deserialize)]
+        struct Wire {
+            sources: Vec<TerrainSource>,
+            processing: Option<TerrainProcessing>,
+            preprocessing: Option<super::TerrainPreprocessing>,
+            map_scale_denominator: Option<f64>,
+            pipeline: TerrainPipeline,
+            managed_files: Vec<ManagedTerrainFile>,
+            legacy_notes: Vec<String>,
+            legacy: Option<super::LegacyTerrainPipeline>,
+        }
+        let wire: Wire = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            version: TERRAIN_VERSION,
+            sources: wire.sources,
+            processing: wire.processing,
+            preprocessing: wire.preprocessing,
+            map_scale_denominator: wire.map_scale_denominator,
+            pipeline: wire.pipeline,
+            managed_files: wire.managed_files,
+            legacy_notes: wire.legacy_notes,
+            legacy: wire.legacy,
+        })
+    }
 }
 
 /// Runtime tile values are row-major. Validity is explicit, never inferred from

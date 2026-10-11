@@ -17,6 +17,7 @@ pub enum TerrainErrorCode {
     Cycle,
     MissingProcessing,
     MissingSourceMetadata,
+    MissingPreparation,
     UnknownUnits,
     InvalidCrs,
     LegacyNeedsResolution,
@@ -59,22 +60,22 @@ fn normalized(v: f64) -> bool {
 fn range(v: [f64; 2]) -> bool {
     v.iter().all(|v| finite(*v)) && v[0] < v[1]
 }
-fn sha256(s: &str) -> bool {
+pub(super) fn sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|v| v.is_ascii_hexdigit())
 }
-fn text(s: &str) -> bool {
+pub(super) fn text(s: &str) -> bool {
     !s.trim().is_empty() && !s.chars().any(char::is_control)
 }
 
 // A linked file is a filesystem path, not GDAL's virtual filesystem URL
 // language. In particular /vsicurl?url=... can hide an encoded signed URL.
-fn local_file(s: &str) -> bool {
+pub(super) fn local_file(s: &str) -> bool {
     text(s) && !s.contains("://") && !s.starts_with("/vsi")
 }
 
 /// Credential-bearing URLs are resolved outside the document. Deliberately
 /// reject all query strings rather than guess which key names contain secrets.
-fn safe_https(s: &str) -> bool {
+pub(super) fn safe_https(s: &str) -> bool {
     s.strip_prefix("https://").is_some_and(|rest| {
         let host = rest.split('/').next().unwrap_or_default();
         !host.is_empty()
@@ -533,6 +534,11 @@ impl TerrainDocument {
             );
         }
         let unresolved = self.is_unresolved_legacy();
+        if let Some(preprocessing) = &self.preprocessing
+            && let Err(e) = preprocessing.validate()
+        {
+            errors.push(e);
+        }
         if self.legacy.as_ref().is_some_and(|p| !p.finite()) {
             error(
                 &mut errors,
@@ -647,6 +653,83 @@ impl TerrainDocument {
                 );
             }
             let band = &source.band;
+            let nodata_type_valid = match (band.sample_type, band.nodata) {
+                (
+                    Some(TerrainSampleType::Int64),
+                    TerrainNodata::Value(_) | TerrainNodata::UInt64(_) | TerrainNodata::Nan,
+                )
+                | (
+                    Some(TerrainSampleType::UInt64),
+                    TerrainNodata::Value(_) | TerrainNodata::Int64(_) | TerrainNodata::Nan,
+                ) => false,
+                (Some(TerrainSampleType::Int64), TerrainNodata::Int64(_))
+                | (Some(TerrainSampleType::UInt64), TerrainNodata::UInt64(_)) => true,
+                (_, TerrainNodata::Int64(_) | TerrainNodata::UInt64(_)) => false,
+                (Some(kind), TerrainNodata::Nan) => matches!(
+                    kind,
+                    TerrainSampleType::Float32 | TerrainSampleType::Float64
+                ),
+                _ => true,
+            };
+            if !nodata_type_valid {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::InvalidParameter,
+                    &path,
+                    "nodata must match the inspected native sample type; 64-bit integer sentinels use exact decimal variants",
+                );
+            }
+            if let Some(preparation) = &source.preparation {
+                if let Err(e) = preparation.validate() {
+                    errors.push(e);
+                }
+                let operation = &preparation.horizontal_operation;
+                if source.horizontal_crs.as_ref() != Some(&operation.source_crs)
+                    || self
+                        .processing
+                        .as_ref()
+                        .is_none_or(|p| p.grid.crs != operation.processing_crs)
+                {
+                    error(
+                        &mut errors,
+                        TerrainErrorCode::InvalidCrs,
+                        &path,
+                        "prepared horizontal operation must match the source and processing CRS",
+                    );
+                }
+                if !self
+                    .managed_files
+                    .contains(&preparation.dependency_manifest)
+                    || operation.grids.iter().any(|g| {
+                        g.managed_file
+                            .as_ref()
+                            .is_some_and(|f| !self.managed_files.contains(f))
+                    })
+                {
+                    error(
+                        &mut errors,
+                        TerrainErrorCode::UnsafeReference,
+                        &path,
+                        "prepared manifests and managed projection resources must match the durable inventory",
+                    );
+                }
+                let zoom_valid = match &source.location {
+                    TerrainLocation::TerrainTiles {
+                        min_zoom, max_zoom, ..
+                    } => preparation
+                        .acquisition_zoom
+                        .is_some_and(|z| (*min_zoom..=*max_zoom).contains(&z)),
+                    _ => preparation.acquisition_zoom.is_none(),
+                };
+                if !zoom_valid {
+                    error(
+                        &mut errors,
+                        TerrainErrorCode::InvalidParameter,
+                        &path,
+                        "terrain tile preparation needs an acquisition zoom inside its declared range; numeric files have no tile zoom",
+                    );
+                }
+            }
             if band.band == 0
                 || !finite(band.scale)
                 || !finite(band.offset)
@@ -789,6 +872,14 @@ impl TerrainDocument {
         inspect_crs: impl Fn(&Crs) -> Result<TerrainCrsFacts, String>,
     ) -> Result<ValidatedTerrainPipeline, Vec<TerrainDiagnostic>> {
         let mut errors = self.validate_storage().err().unwrap_or_default();
+        if self.preprocessing.is_none() {
+            error(
+                &mut errors,
+                TerrainErrorCode::MissingPreparation,
+                "preprocessing",
+                "prepare a versioned resampling and optional void-fill policy before computing terrain",
+            );
+        }
         if !view_rotation_deg.is_finite() || view_rotation_deg != 0.0 {
             error(
                 &mut errors,
@@ -833,6 +924,14 @@ impl TerrainDocument {
         }
         for s in &self.sources {
             let path = format!("sources.{}", s.id.0);
+            if s.preparation.is_none() || s.band.sample_type.is_none() {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::MissingPreparation,
+                    &path,
+                    "prepare native sample types, dependency identities and a resolved horizontal operation before computation",
+                );
+            }
             if s.revision.is_none()
                 || s.horizontal_crs.is_none()
                 || s.geo_transform.is_none()
