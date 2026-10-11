@@ -82,7 +82,7 @@ pub(crate) fn build_raster_fragment(
     vp: &Viewport,
     package_dir: Option<&Path>,
 ) -> Fragment {
-    read_raster_fragment(project, layer, vp, package_dir)
+    crate::raster_loader::RasterLoader::blocking(project, layer, vp, package_dir)
 }
 
 /// Blocking GDAL read, shared by exports and the background raster loader.

@@ -47,6 +47,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   and validation, multiple selection and Zoom to Selection. Add, recalculate and delete
   columns through the SQL field calculator, each as one undo step; schema changes and
   their undo/redo update the style inspector’s completion.
+- Remote COG loading (#214): HTTP range/cache defaults that respect the environment,
+  a dedicated raster worker with bounded window reuse and progressive canvas scenes,
+  and File › Add from URL… with metadata opened off the main thread. Exports wait for
+  complete raster images; queued obsolete views are skipped without network reads.
 - M0 foundations: monorepo layout, licenses, ADRs 0001–0008, CI, Makefile.
 - Engine: project/style/display-list model with undo transactions and the `.bcarto` package
   (`carto-core`); DuckDB + spatial project database and GDAL access (`carto-data`); Skia raster

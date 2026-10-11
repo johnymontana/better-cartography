@@ -60,8 +60,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::raster_loader::RasterLoader;
 use carto_core::display_list::DisplayList;
-use carto_core::{Assets, Layer, LayerId, Project};
+use carto_core::{Assets, Layer, LayerId, LayerKind, Project};
 use carto_data::Database;
 use rayon::prelude::*;
 
@@ -140,6 +141,7 @@ pub struct SceneCache {
     /// The package's assets, which SVG markers draw.
     assets: Assets,
     package_dir: Option<PathBuf>,
+    rasters: RasterLoader,
 }
 
 impl std::fmt::Debug for SceneCache {
@@ -167,11 +169,21 @@ struct Key {
     project: Project,
     viewport: Viewport,
     data_version: u64,
+    raster_version: u64,
 }
 
 impl Key {
-    fn is(&self, project: &Project, viewport: &Viewport, data_version: u64) -> bool {
-        self.data_version == data_version && self.viewport == *viewport && self.project == *project
+    fn is(
+        &self,
+        project: &Project,
+        viewport: &Viewport,
+        data_version: u64,
+        raster_version: u64,
+    ) -> bool {
+        self.raster_version == raster_version
+            && self.data_version == data_version
+            && self.viewport == *viewport
+            && self.project == *project
     }
 
     /// Whether a scene of `other` shows the map a scene of `self` shows,
@@ -200,6 +212,7 @@ struct Entry {
     key: Key,
     list: DisplayList,
     pictures: PictureKeys,
+    incomplete: bool,
 }
 
 /// Numbers the scenes of every cache in the process, for [`PictureKeys`].
@@ -270,6 +283,7 @@ impl SceneCache {
             empty: DisplayList::default(),
             assets: Assets::new(),
             package_dir: None,
+            rasters: RasterLoader::new(),
         }
     }
 
@@ -283,7 +297,7 @@ impl SceneCache {
         }
     }
 
-    /// Package root for the raster tile disk cache; changes rebuild readers.
+    /// The package directory for disk-cached tile sources.
     pub fn set_package_dir(&mut self, package_dir: Option<&Path>) {
         if self.package_dir.as_deref() != package_dir {
             self.package_dir = package_dir.map(Path::to_path_buf);
@@ -322,6 +336,7 @@ impl SceneCache {
         if let Some(worker) = &self.worker {
             *lock(&worker.shared.observer) = observer.clone();
         }
+        self.rasters.set_observer(observer.clone());
         self.observer = observer;
     }
 
@@ -340,13 +355,14 @@ impl SceneCache {
         self.ensure_worker(db)?;
         self.collect();
         let dv = self.data_version;
+        let rv = self.rasters.version();
         let fresh = self
             .current
             .as_ref()
-            .is_some_and(|e| e.key.is(project, &viewport, dv));
+            .is_some_and(|e| e.key.is(project, &viewport, dv, rv));
         if !fresh {
             if let Some((key, error)) = &self.failed
-                && key.is(project, &viewport, dv)
+                && key.is(project, &viewport, dv, rv)
             {
                 self.last_stale = false;
                 return Err(RenderError::Build(error.clone()));
@@ -389,12 +405,12 @@ impl SceneCache {
             });
         }
         self.withdraw();
-        self.last_stale = false;
         let e = self.current.as_ref().expect("fresh means current");
+        self.last_stale = e.incomplete;
         Ok(Frame {
             list: &e.list,
             transform: ViewTransform::IDENTITY,
-            stale: false,
+            stale: e.incomplete,
             pictures: Some(&e.pictures),
         })
     }
@@ -408,16 +424,10 @@ impl SceneCache {
         project: &Project,
         viewport: Viewport,
     ) -> Result<Frame<'_>, RenderError> {
-        if self.frame(db, project, viewport, FrameKind::Settled)?.stale {
+        while self.frame(db, project, viewport, FrameKind::Settled)?.stale {
             self.wait();
         }
-        let frame = self.frame(db, project, viewport, FrameKind::Settled)?;
-        if frame.stale {
-            return Err(RenderError::Build(
-                "the render thread did not build the scene".into(),
-            ));
-        }
-        Ok(frame)
+        self.frame(db, project, viewport, FrameKind::Settled)
     }
 
     /// Block until the render thread has built every scene asked of it, and
@@ -435,6 +445,7 @@ impl SceneCache {
                     .unwrap_or_else(PoisonError::into_inner);
             }
         }
+        self.rasters.wait();
         self.collect();
         start.elapsed()
     }
@@ -455,6 +466,7 @@ impl SceneCache {
             db.try_clone()?,
             self.observer.clone(),
             self.builds.clone(),
+            self.rasters.clone(),
         )?);
         Ok(())
     }
@@ -463,10 +475,11 @@ impl SceneCache {
     /// the newest scene asked for already.
     fn request(&mut self, project: &Project, viewport: Viewport) {
         let dv = self.data_version;
+        let rv = self.rasters.version();
         if self
             .requested
             .as_ref()
-            .is_some_and(|k| k.is(project, &viewport, dv))
+            .is_some_and(|k| k.is(project, &viewport, dv, rv))
         {
             return;
         }
@@ -476,6 +489,7 @@ impl SceneCache {
             project: project.clone(),
             viewport,
             data_version: dv,
+            raster_version: rv,
         };
         self.requested = Some(key.clone());
         let mut state = lock(&worker.shared.state);
@@ -536,11 +550,12 @@ impl SceneCache {
             return;
         }
         match built.result {
-            Ok((list, layers)) => {
+            Ok((list, layers, incomplete)) => {
                 self.current = Some(Entry {
                     generation: built.generation,
                     key: built.key,
                     list,
+                    incomplete,
                     pictures: PictureKeys {
                         scene: SCENES.fetch_add(1, Ordering::Relaxed) + 1,
                         layers,
@@ -592,7 +607,7 @@ struct Built {
     generation: u64,
     key: Key,
     /// The scene, with the hash of each layer group's fragment key.
-    result: Result<(DisplayList, HashMap<String, u64>), String>,
+    result: Result<(DisplayList, HashMap<String, u64>, bool), String>,
 }
 
 impl Worker {
@@ -600,12 +615,10 @@ impl Worker {
         db: Database,
         observer: Option<SceneObserver>,
         builds: Arc<Counters>,
+        rasters: RasterLoader,
     ) -> Result<Worker, RenderError> {
         let database = db.id();
-        EXIT_HOOK.call_once(|| {
-            // SAFETY: registers a plain function; it only locks and waits.
-            unsafe { atexit(wait_for_builds_at_exit) };
-        });
+        register_exit_hook();
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             wake: Condvar::new(),
@@ -615,7 +628,7 @@ impl Worker {
         let thread_shared = shared.clone();
         std::thread::Builder::new()
             .name("carto-scene".into())
-            .spawn(move || run(&thread_shared, db, &builds))
+            .spawn(move || run(&thread_shared, db, &builds, rasters))
             .map_err(|e| RenderError::Build(format!("could not start the render thread: {e}")))?;
         Ok(Worker { shared, database })
     }
@@ -661,6 +674,13 @@ unsafe extern "C" {
     fn atexit(callback: extern "C" fn()) -> std::ffi::c_int;
 }
 
+pub(crate) fn register_exit_hook() {
+    EXIT_HOOK.call_once(|| {
+        // SAFETY: registers a plain function; it only locks and waits.
+        unsafe { atexit(wait_for_builds_at_exit) };
+    });
+}
+
 extern "C" fn wait_for_builds_at_exit() {
     let deadline = Instant::now() + EXIT_WAIT;
     let mut running = lock(&RUNNING);
@@ -679,10 +699,10 @@ extern "C" fn wait_for_builds_at_exit() {
 
 /// Counts a build as running while it lives; `None` once the process is
 /// exiting.
-struct BuildGuard;
+pub(crate) struct BuildGuard;
 
 impl BuildGuard {
-    fn begin() -> Option<BuildGuard> {
+    pub(crate) fn begin() -> Option<BuildGuard> {
         let mut running = lock(&RUNNING);
         if running.exiting {
             return None;
@@ -703,9 +723,12 @@ fn exiting() -> bool {
     lock(&RUNNING).exiting
 }
 
-fn run(shared: &Shared, db: Database, builds: &Counters) {
+fn run(shared: &Shared, db: Database, builds: &Counters, rasters: RasterLoader) {
     let connections = Connections::new(db);
-    let mut layers = LayerCache::default();
+    let mut layers = LayerCache {
+        rasters,
+        ..LayerCache::default()
+    };
     loop {
         let (job, _running) = {
             let mut state = lock(&shared.state);
@@ -730,6 +753,7 @@ fn run(shared: &Shared, db: Database, builds: &Counters) {
             project,
             viewport,
             data_version,
+            ..
         } = &job.key;
         let result = catch_unwind(AssertUnwindSafe(|| {
             layers.build(
@@ -738,8 +762,8 @@ fn run(shared: &Shared, db: Database, builds: &Counters) {
                 viewport,
                 *data_version,
                 &job.assets,
-                job.package_dir.as_deref(),
                 &builds.layers,
+                job.package_dir.as_deref(),
             )
         }))
         .unwrap_or_else(|_| Err(RenderError::Build("building the scene panicked".into())))
@@ -807,6 +831,7 @@ struct FragmentKey {
     /// Unique in the process ([`next_data_version`]), so the hash of a key
     /// names a layer picture of this cache's data only.
     data_version: u64,
+    raster_version: u64,
 }
 
 impl FragmentKey {
@@ -820,6 +845,7 @@ impl FragmentKey {
             extent: [e.min_x, e.min_y, e.max_x, e.max_y].map(f64::to_bits),
             size: (vp.width_px, vp.height_px),
             data_version,
+            raster_version: 0,
         }
     }
 }
@@ -830,6 +856,7 @@ impl FragmentKey {
 struct LayerCache {
     fragments: HashMap<FragmentKey, (Fragment, u64)>,
     scenes: u64,
+    rasters: RasterLoader,
 }
 
 impl LayerCache {
@@ -844,38 +871,55 @@ impl LayerCache {
         vp: &Viewport,
         data_version: u64,
         assets: &Assets,
-        package_dir: Option<&Path>,
         layer_builds: &AtomicU64,
-    ) -> Result<(DisplayList, HashMap<String, u64>), RenderError> {
+        package_dir: Option<&Path>,
+    ) -> Result<(DisplayList, HashMap<String, u64>, bool), RenderError> {
         self.scenes += 1;
         let scene = self.scenes;
         let layers = drawn_layers(project, vp);
+        self.rasters
+            .retain_requests(&layers.iter().map(|l| l.id).collect());
         let keys: Vec<FragmentKey> = layers
             .iter()
-            .map(|l| FragmentKey::new(l, project, vp, data_version))
+            .map(|l| {
+                let mut key = FragmentKey::new(l, project, vp, data_version);
+                if matches!(l.kind, LayerKind::Raster { .. }) {
+                    key.raster_version = self.rasters.layer_version(l.id);
+                }
+                key
+            })
             .collect();
         let mut missing = Vec::new();
         for (i, key) in keys.iter().enumerate() {
             match self.fragments.get_mut(key) {
-                Some((_, used)) => *used = scene,
-                None => missing.push(i),
+                Some((fragment, used)) if !fragment.pending => *used = scene,
+                // A queued request may have been withdrawn while the layer
+                // was hidden. Ask again instead of retaining an empty pending
+                // fragment forever when it returns at the same viewport.
+                _ => missing.push(i),
             }
         }
         layer_builds.fetch_add(missing.len() as u64, Ordering::Relaxed);
         let built: Vec<Result<Fragment, RenderError>> = missing
             .par_iter()
             .map(|&i| {
-                connections.with(|db| {
-                    build_fragment(
-                        db,
-                        project,
-                        layers[i],
-                        vp,
-                        VERTEX_BUDGET,
-                        assets,
-                        package_dir,
-                    )
-                })
+                if matches!(layers[i].kind, LayerKind::Raster { .. }) {
+                    Ok(self
+                        .rasters
+                        .request(project, layers[i], vp, data_version, package_dir))
+                } else {
+                    connections.with(|db| {
+                        build_fragment(
+                            db,
+                            project,
+                            layers[i],
+                            vp,
+                            VERTEX_BUDGET,
+                            assets,
+                            package_dir,
+                        )
+                    })
+                }
             })
             .collect();
         // Keep what was built; fail with the first error in drawing order.
@@ -914,7 +958,10 @@ impl LayerCache {
                 (l.id.to_string(), h.finish())
             })
             .collect();
-        Ok((list, hashes))
+        let incomplete = by_layer
+            .values()
+            .any(|key| fragments.get(*key).is_some_and(|(f, _)| f.pending));
+        Ok((list, hashes, incomplete))
     }
 }
 
@@ -936,6 +983,201 @@ mod tests {
         let f = cache.frame(db, project, viewport, Settled).unwrap();
         assert!(!f.stale);
         assert_eq!(f.transform, ViewTransform::IDENTITY);
+    }
+
+    #[test]
+    fn showing_a_layer_again_resumes_its_queued_raster_read() {
+        use std::sync::mpsc;
+        let db = Database::open_in_memory().unwrap();
+        let connections = Connections::new(db);
+        let mut project = Project::new("pending");
+        let raster = Layer::raster(
+            "remote",
+            carto_core::RasterSource::File {
+                path: "cog.tif".into(),
+            },
+            carto_core::RasterStyle::default(),
+        );
+        project.layers.push(raster);
+        let calls = Arc::new(AtomicU64::new(0));
+        let counter = calls.clone();
+        let (release, blocked) = mpsc::channel();
+        let blocked = Mutex::new(blocked);
+        let (started_tx, started) = mpsc::channel();
+        let loader = RasterLoader::with_test_reader(move |_| {
+            if counter.fetch_add(1, Ordering::Relaxed) == 0 {
+                started_tx.send(()).unwrap();
+                let _ = lock(&blocked).recv();
+            }
+            Fragment::default()
+        });
+        let view = vp(Bbox::new(0.0, 0.0, 10.0, 10.0));
+        let blocker = Layer::raster(
+            "blocker",
+            carto_core::RasterSource::File {
+                path: "other.tif".into(),
+            },
+            carto_core::RasterStyle::default(),
+        );
+        loader.request(&project, &blocker, &view, 1, None);
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        let mut layers = LayerCache {
+            rasters: loader.clone(),
+            ..LayerCache::default()
+        };
+        let built = AtomicU64::new(0);
+        assert!(
+            layers
+                .build(
+                    &connections,
+                    &project,
+                    &view,
+                    1,
+                    &Assets::new(),
+                    &built,
+                    None
+                )
+                .unwrap()
+                .2
+        );
+        project.layers[0].visible = false;
+        assert!(
+            !layers
+                .build(
+                    &connections,
+                    &project,
+                    &view,
+                    1,
+                    &Assets::new(),
+                    &built,
+                    None
+                )
+                .unwrap()
+                .2
+        );
+        project.layers[0].visible = true;
+        assert!(
+            layers
+                .build(
+                    &connections,
+                    &project,
+                    &view,
+                    1,
+                    &Assets::new(),
+                    &built,
+                    None
+                )
+                .unwrap()
+                .2
+        );
+        release.send(()).unwrap();
+        loader.wait();
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            2,
+            "the shown layer's pending read was restored"
+        );
+        assert!(
+            !layers
+                .build(
+                    &connections,
+                    &project,
+                    &view,
+                    1,
+                    &Assets::new(),
+                    &built,
+                    None
+                )
+                .unwrap()
+                .2
+        );
+    }
+
+    #[test]
+    fn a_slow_raster_does_not_delay_vectors_or_warn_while_pending() {
+        use carto_core::display_list::{ImageItem, Item};
+        use std::sync::mpsc;
+        let Some((db, mut project, _tmp)) = three_layers() else {
+            return;
+        };
+        project.layers.push(Layer::raster(
+            "slow",
+            carto_core::RasterSource::File {
+                path: "slow.tif".into(),
+            },
+            carto_core::RasterStyle::default(),
+        ));
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let blocked = gate.clone();
+        let (started_tx, started) = mpsc::channel();
+        let mut cache = SceneCache::new();
+        cache.rasters = RasterLoader::with_test_reader(move |_| {
+            started_tx.send(()).unwrap();
+            let (ready, wake) = &*blocked;
+            let mut ready = lock(ready);
+            while !*ready {
+                ready = wake.wait(ready).unwrap();
+            }
+            Fragment {
+                items: vec![Item::Image(ImageItem {
+                    width: 1,
+                    height: 1,
+                    rgba: Arc::new(vec![0, 0, 255, 255]),
+                    dest: [0.0, 0.0, 400.0, 200.0],
+                })],
+                ..Fragment::default()
+            }
+        });
+        // Release even when an assertion fails, so the test cannot strand a
+        // worker holding GDAL's shutdown guard.
+        struct Release(Arc<(Mutex<bool>, Condvar)>);
+        impl Drop for Release {
+            fn drop(&mut self) {
+                *lock(&self.0.0) = true;
+                self.0.1.notify_all();
+            }
+        }
+        let release = Release(gate);
+        let (changed_tx, changed) = mpsc::channel();
+        cache.set_observer(Some(Arc::new(move || {
+            let _ = changed_tx.send(());
+        })));
+        let [x0, y0] = mercator(-2.0, -2.0);
+        let [x1, y1] = mercator(32.0, 32.0);
+        let view = vp(Bbox::new(x0, y0, x1, y1));
+        assert!(cache.frame(&db, &project, view, Settled).unwrap().stale);
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        // A scene arrives while the raster is deliberately blocked.
+        changed.recv_timeout(Duration::from_secs(5)).unwrap();
+        let frame = cache.frame(&db, &project, view, Settled).unwrap();
+        fn counts(items: &[Item]) -> (usize, usize) {
+            items
+                .iter()
+                .fold((0, 0), |(paths, images), item| match item {
+                    Item::Group(g) => {
+                        let (p, i) = counts(&g.items);
+                        (paths + p, images + i)
+                    }
+                    Item::Path(_) => (paths + 1, images),
+                    Item::Image(_) => (paths, images + 1),
+                    _ => (paths, images),
+                })
+        }
+        assert!(frame.stale, "a pending raster keeps the scene incomplete");
+        assert!(frame.list.warnings.is_empty(), "{:?}", frame.list.warnings);
+        assert!(counts(&frame.list.root.items).0 > 0, "vectors already draw");
+        assert_eq!(counts(&frame.list.root.items).1, 0);
+        drop(release);
+        changed.recv_timeout(Duration::from_secs(5)).unwrap();
+        let frame = cache.settled_scene(&db, &project, view).unwrap();
+        assert!(!frame.stale);
+        assert_eq!(counts(&frame.list.root.items).1, 1);
+        assert!(frame.list.warnings.is_empty());
+        assert_eq!(
+            cache.layer_builds(),
+            5,
+            "three vectors build once, raster twice"
+        );
     }
 
     #[test]
@@ -1117,7 +1359,7 @@ mod tests {
             lock(&self.0.state).done = Some(Built {
                 generation: job.generation,
                 key: job.key,
-                result: Ok((list, HashMap::new())),
+                result: Ok((list, HashMap::new(), false)),
             });
         }
     }
@@ -1460,8 +1702,8 @@ mod tests {
                 &view,
                 1,
                 &Assets::new(),
-                None,
                 &built,
+                None,
             );
             assert!(err.is_err());
             assert_eq!(built.load(Ordering::Relaxed), 4 * (i + 1));

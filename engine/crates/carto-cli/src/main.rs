@@ -1874,6 +1874,21 @@ mod tests {
     }
 
     #[test]
+    fn add_accepts_remote_raster_urls_without_rewriting_them() {
+        let url = "https://example.test/cog?token=example&version=1";
+        let cli = Cli::try_parse_from(["carto", "add", "map.bcarto", url]).unwrap();
+        let Command::Add {
+            file: Some(file),
+            xyz: None,
+            ..
+        } = cli.command
+        else {
+            panic!("raster URL")
+        };
+        assert_eq!(file.to_str(), Some(url));
+    }
+
+    #[test]
     fn add_detects_rasters() {
         let dir = tempfile::tempdir().unwrap();
         let tif = dir.path().join("dem.tif");

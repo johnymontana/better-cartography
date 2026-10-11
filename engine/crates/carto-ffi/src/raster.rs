@@ -310,8 +310,10 @@ impl Engine {
         path: String,
         name: Option<String>,
     ) -> Result<LayerSummary, EngineError> {
+        let prepared = carto_session::prepare_raster_import(Path::new(&path))
+            .map_err(|e| EngineError::Failed(e.to_string()))?;
         self.with(|s| {
-            s.import_raster(Path::new(&path), name.as_deref())
+            s.import_prepared_raster(prepared, name.as_deref())
                 .map(Into::into)
         })
     }

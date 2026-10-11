@@ -255,6 +255,8 @@ pub(crate) struct Fragment {
     /// The labels its features ask for, placed by the label pass.
     pub labels: LayerLabels,
     pub warnings: Vec<String>,
+    /// The raster window is queued; an empty fragment here is not an error.
+    pub pending: bool,
 }
 
 /// The layers a scene of `project` at `vp` builds a [`Fragment`] for:
@@ -622,6 +624,7 @@ pub(crate) fn build_fragment(
         items: group.items,
         labels: labels.into_layer_labels(),
         warnings,
+        pending: false,
     })
 }
 

@@ -93,3 +93,20 @@ Saved maps cache downloaded tiles in `cache/tiles/<SHA-1 of the URL template>/` 
 be removed to refetch tiles. Attribution is saved with the source and shown by `carto layers`;
 include the provider's required credit in published maps. Public tile services have their
 own usage limits; custom sources can use the same template with a hosted or local service.
+
+## Raster layers and remote COGs
+
+Add a Cloud Optimized GeoTIFF with `carto add map.bcarto 'https://…/image.tif'`,
+or File › Add from URL… in the app. The package stores the URL; GDAL reads the
+visible area and suitable overviews through HTTP range requests. A URL without a
+file extension works too. Exports wait for complete raster windows. The canvas
+builds vectors and labels while raster reads are pending, then redraws when the
+images arrive; actual read errors appear with the layer name.
+
+Recent decoded windows are cached in memory (at most 64 per layer and 256 MiB per
+open scene cache), alongside GDAL's HTTP and block caches. Superseded queued
+viewports are skipped. Remote COGs do not create a disk cache in the package's
+`cache/` directory. GDAL HTTP/cache environment settings override the engine's
+defaults, including its 10-second connection and 30-second request timeouts. HTTP
+directory probing is disabled only for remote opens, so local world files and
+external overviews remain available.

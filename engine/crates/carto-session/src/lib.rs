@@ -46,6 +46,29 @@ pub use carto_core::library::{ColorRamp, RampKind, Swatch, SymbolLayerKind};
 /// style records).
 pub use carto_core::style;
 
+/// An opened raster ready to add to a session. Opening may fetch remote
+/// metadata; committing it only uses the metadata already held by the reader.
+pub struct PreparedRasterImport {
+    reader: carto_data::RasterReader,
+}
+
+/// Open and validate a raster before taking the engine mutex.
+pub fn prepare_raster_import(path: &Path) -> Result<PreparedRasterImport, SessionError> {
+    let is_url = path
+        .to_str()
+        .is_some_and(|p| p.starts_with("http://") || p.starts_with("https://"));
+    let path = if is_url {
+        path.to_path_buf()
+    } else {
+        // A missing file keeps its path, for GDAL's message below.
+        path.canonicalize()
+            .or_else(|_| std::path::absolute(path))
+            .map_err(|e| SessionError::Other(format!("{}: {e}", path.display())))?
+    };
+    let reader = carto_data::RasterReader::open(&path)?;
+    Ok(PreparedRasterImport { reader })
+}
+
 /// Whether `path` is a raster to add with
 /// [`Session::import_raster`](Session::import_raster) rather than a vector
 /// file to import: GDAL opens it as a raster with bands, and finds no vector
@@ -1736,21 +1759,28 @@ impl Session {
         path: &Path,
         name: Option<&str>,
     ) -> Result<LayerSummary, SessionError> {
-        let is_url = path
-            .to_str()
-            .is_some_and(|p| p.starts_with("http://") || p.starts_with("https://"));
-        let path = if is_url {
-            path.to_path_buf()
-        } else {
-            // A missing file keeps its path, for GDAL's message below.
-            path.canonicalize()
-                .or_else(|_| std::path::absolute(path))
-                .map_err(|e| SessionError::Other(format!("{}: {e}", path.display())))?
-        };
-        let reader = carto_data::RasterReader::open(&path)?;
+        self.import_prepared_raster(prepare_raster_import(path)?, name)
+    }
+
+    /// Add an already opened raster as one undo step. The current map CRS
+    /// is used, even if it changed while remote metadata was being fetched.
+    pub fn import_prepared_raster(
+        &mut self,
+        prepared: PreparedRasterImport,
+        name: Option<&str>,
+    ) -> Result<LayerSummary, SessionError> {
+        let reader = prepared.reader;
+        let path = reader.path().to_path_buf();
         let info = reader.info();
         let display_name = name.map(str::to_string).unwrap_or_else(|| {
-            path.file_stem()
+            let raw = path.to_string_lossy();
+            let display_path = if raw.starts_with("http://") || raw.starts_with("https://") {
+                raw.split(['?', '#']).next().unwrap_or(&raw)
+            } else {
+                &raw
+            };
+            Path::new(display_path)
+                .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| "raster".into())
         });
@@ -8316,6 +8346,62 @@ mod tests {
 
     /// An import adds the layer and frames the view on it as one undo step;
     /// the style defaults by band count; save and reopen keeps both.
+    #[test]
+    fn remote_raster_import_reads_extensionless_urls_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rgb.tif");
+        carto_data::raster::test_rasters::write_rgb(&file);
+        let bytes = std::fs::read(&file).unwrap();
+        let server = carto_testkit::tiles::TileServer::start(move |path| {
+            (path == "/cog?token=example").then(|| ("image/tiff", bytes.clone()))
+        });
+        let url = server.url("/cog?token=example");
+        let mut session = Session::new("remote");
+        let layer = session.import_file(Path::new(&url), None).unwrap();
+        assert_eq!(layer.kind, "raster");
+        assert_eq!(
+            layer.name, "cog",
+            "query tokens are not used as the display name"
+        );
+        assert_eq!(session.undo_label(), Some("Import “cog”"));
+        let png = session.render_png(80, 60).unwrap();
+        assert!(!png.is_empty());
+        assert!(session.last_render_warnings().is_empty());
+        let package = dir.path().join("remote.bcarto");
+        session.save_package(&package).unwrap();
+        let reopened = Session::open_package(&package).unwrap();
+        let LayerKind::Raster { source, .. } = &reopened.project.layers[0].kind else {
+            panic!("raster")
+        };
+        assert_eq!(source.file_path(), Some(Path::new(&url)));
+        assert!(!reopened.render_png(80, 60).unwrap().is_empty());
+        session.undo().unwrap();
+        assert!(session.project.layers.is_empty());
+        let error = session
+            .import_raster(Path::new(&server.url("/missing")), None)
+            .unwrap_err();
+        assert!(error.to_string().contains("404"), "{error}");
+        assert!(session.project.layers.is_empty());
+    }
+
+    #[test]
+    fn prepared_raster_import_uses_the_current_map_crs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rgb.tif");
+        carto_data::raster::test_rasters::write_rgb(&path);
+        let prepared = prepare_raster_import(&path).unwrap();
+        let mut session = Session::new("prepared");
+        session.set_crs("EPSG:4326").unwrap();
+        session.import_prepared_raster(prepared, None).unwrap();
+        let extent = session.project.view.extent;
+        assert!(
+            extent.min_x >= -190.0 && extent.max_x <= 190.0,
+            "{extent:?}"
+        );
+        session.undo().unwrap();
+        assert!(session.project.layers.is_empty());
+    }
+
     #[test]
     fn import_raster_adds_a_layer_as_one_undo_step() {
         let dir = tempfile::tempdir().unwrap();
