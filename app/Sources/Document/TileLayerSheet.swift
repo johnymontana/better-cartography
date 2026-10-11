@@ -16,9 +16,10 @@ struct TileLayerSheet: View {
     @State private var subdomains = ""
     @State private var attribution = "© OpenStreetMap contributors"
     @State private var error: String?
-    @State private var loading = false
+    @State private var request = MetadataRequest()
     @State private var pmtilesInfo: PmtilesInfoSpec?
     @State private var allLayers = false
+    private var loading: Bool { request.isLoading }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -76,13 +77,15 @@ struct TileLayerSheet: View {
             if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel, action: close).keyboardShortcut(.cancelAction).disabled(loading)
+                Button("Cancel", role: .cancel) { request.cancel(); close() }
+                    .keyboardShortcut(.cancelAction)
                 Button("Add Tile Layer", action: add).keyboardShortcut(.defaultAction)
                     .disabled(loading || (kind == .pmtiles && pmtilesInfo == nil) || url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                               || (kind == .vector && sourceLayer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
         }
         .padding(20).frame(width: 560)
+        .onDisappear { request.cancel() }
         .onChange(of: kind) { _, value in
             if value == .vector {
                 name = "Water"
@@ -123,29 +126,21 @@ struct TileLayerSheet: View {
     }
 
     private func readArchive() {
-        loading = true
         error = nil
         let engine = document.engine
         let address = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task {
-            defer { loading = false }
-            do {
-                let info = try await Task.detached(priority: .userInitiated) {
-                    try engine.tilesInfo(pathOrUrl: address)
-                }.value
-                pmtilesInfo = info
-                sourceLayer = info.vectorLayers.first?.id ?? ""
-                attribution = info.attribution ?? ""
-                if name.isEmpty {
-                    name = URL(string: address)?.deletingPathExtension().lastPathComponent ?? "PMTiles"
-                }
-            } catch { self.error = tableErrorMessage(error) }
-        }
+        request.start(prepare: { try engine.tilesInfo(pathOrUrl: address) }, apply: { info in
+            pmtilesInfo = info
+            sourceLayer = info.vectorLayers.first?.id ?? ""
+            attribution = info.attribution ?? ""
+            if name.isEmpty {
+                name = URL(string: address)?.deletingPathExtension().lastPathComponent ?? "PMTiles"
+            }
+        }, failure: { error = tableErrorMessage($0) })
     }
 
     private func addArchive() {
         guard let info = pmtilesInfo else { return }
-        loading = true
         error = nil
         let engine = document.engine
         let address = url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -154,20 +149,13 @@ struct TileLayerSheet: View {
                               sourceLayer: info.tileType == .mvt && !allLayers ? sourceLayer : nil,
                               allLayers: info.tileType == .mvt && allLayers,
                               minZoom: nil, maxZoom: nil, attribution: credits.isEmpty ? nil : credits)
-        Task {
-            defer { loading = false }
-            do {
-                let prepared = try await Task.detached(priority: .userInitiated) {
-                    try engine.preparePmtilesImport(pathOrUrl: address)
-                }.value
-                // Commit and native Undo registration share one main-actor turn.
-                let layer = try engine.addPreparedPmtiles(prepared: prepared, spec: spec)
-                document.registerEngineUndo(actionName: "Add “\(layer.name)”")
-                document.state.selectedLayerIDs = [layer.id]
-                document.changed()
-                close()
-            } catch { self.error = tableErrorMessage(error) }
-        }
+        request.start(prepare: { try engine.preparePmtilesImport(pathOrUrl: address) }, apply: { prepared in
+            let layer = try engine.addPreparedPmtiles(prepared: prepared, spec: spec)
+            document.registerEngineUndo(actionName: "Add “\(layer.name)”")
+            document.state.selectedLayerIDs = [layer.id]
+            document.changed()
+            close()
+        }, failure: { error = tableErrorMessage($0) })
     }
 
     private func add() {

@@ -18,6 +18,7 @@ extension UTType {
 final class MapDocument: NSDocument {
     let engine = Engine()
     let state = DocumentState()
+    let pendingEdits = PendingDocumentEdits()
 
     /// Only one clipboard render at a time; closing the document discards
     /// its result even if the engine is still finishing the render.
@@ -66,6 +67,16 @@ final class MapDocument: NSDocument {
     }
 
     // MARK: - Package I/O
+
+    override func save(_ sender: Any?) {
+        pendingEdits.flush()
+        super.save(sender)
+    }
+
+    override func saveAs(_ sender: Any?) {
+        pendingEdits.flush()
+        super.saveAs(sender)
+    }
 
     override func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {
         guard let data = fileWrapper.fileWrappers?[Self.packageProject]?.regularFileContents,

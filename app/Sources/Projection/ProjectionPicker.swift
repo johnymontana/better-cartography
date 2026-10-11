@@ -334,12 +334,18 @@ private struct ProjectionPreviewPane: View {
                         .aspectRatio(contentMode: .fit)
                         .accessibilityLabel("Preview of the map in the highlighted projection")
                 case let .failed(message):
-                    Label(message, systemImage: "exclamationmark.triangle")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .padding(10)
-                        .accessibilityLabel("Preview unavailable: \(message)")
+                    // A selectable Label with an accessibility-label override
+                    // recurses through AppKit's attribute bridge on macOS 27.
+                    // Keep one ordinary text node with the full spoken error.
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .accessibilityHidden(true)
+                        Text("Preview unavailable: \(message)")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(10)
                 }
             }
             .frame(width: CGFloat(ProjectionPickerModel.previewSize.width),
