@@ -15,7 +15,9 @@ use std::sync::Arc;
 
 use carto_core::display_list::{ImageItem, Item};
 use carto_core::library;
-use carto_core::{BandStyle, Color, Layer, LayerKind, Levels, Project, RampSpec, RasterStyle};
+use carto_core::{
+    BandStyle, Color, Layer, LayerKind, Levels, Project, RampSpec, RasterSource, RasterStyle,
+};
 use carto_data::{DataError, RasterReader, RasterWindow};
 
 use crate::scene::{Fragment, Viewport};
@@ -38,24 +40,26 @@ thread_local! {
 
 /// Run `f` with this thread's reader of `path`, opening it if needed.
 fn with_reader<T>(
-    path: &Path,
+    source: &RasterSource,
+    package_dir: Option<&Path>,
     f: impl FnOnce(&RasterReader) -> Result<T, DataError>,
 ) -> Result<T, DataError> {
+    let path = carto_data::xyz::raster_source_path(source, package_dir)?;
     READERS.with(|readers| {
         let mut readers = readers.borrow_mut();
         // A file changed or gone since it was opened is opened again, so a
         // render sees what is on disk (and says when it is missing).
-        if readers.get(path).is_some_and(|r| !r.is_current()) {
-            readers.remove(path);
+        if readers.get(&path).is_some_and(|r| !r.is_current()) {
+            readers.remove(&path);
         }
-        if !readers.contains_key(path) {
-            let reader = RasterReader::open(path)?;
+        if !readers.contains_key(&path) {
+            let reader = RasterReader::open_source(source, package_dir)?;
             if readers.len() >= READERS_PER_THREAD {
                 readers.clear();
             }
             readers.insert(path.to_path_buf(), reader);
         }
-        f(&readers[path])
+        f(&readers[&path])
     })
 }
 
@@ -72,13 +76,28 @@ pub(crate) fn sample_size(vp: &Viewport) -> (usize, usize) {
 /// Build a raster layer for `vp`: one image over the whole viewport. A
 /// raster that cannot be read is a warning naming the layer and GDAL's
 /// message, and an empty fragment, never a failed scene.
-pub(crate) fn build_raster_fragment(project: &Project, layer: &Layer, vp: &Viewport) -> Fragment {
+pub(crate) fn build_raster_fragment(
+    project: &Project,
+    layer: &Layer,
+    vp: &Viewport,
+    package_dir: Option<&Path>,
+) -> Fragment {
+    read_raster_fragment(project, layer, vp, package_dir)
+}
+
+/// Blocking GDAL read, shared by exports and the background raster loader.
+pub(crate) fn read_raster_fragment(
+    project: &Project,
+    layer: &Layer,
+    vp: &Viewport,
+    package_dir: Option<&Path>,
+) -> Fragment {
     let LayerKind::Raster { source, style } = &layer.kind else {
         return Fragment::default();
     };
     let target_crs = project.crs.to_auth_string();
     let (width, height) = sample_size(vp);
-    let image = with_reader(&source.path, |reader| {
+    let image = with_reader(source, package_dir, |reader| {
         let bands = style.bands_read();
         let window = reader.read_window(
             &target_crs,

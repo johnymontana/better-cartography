@@ -267,8 +267,42 @@ impl From<carto_session::RasterInfo> for RasterInfoSpec {
     }
 }
 
+/// An XYZ/TMS raster basemap. URL placeholders are {z}/{x}/{y} or {-y}.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TileLayerSpec {
+    pub name: String,
+    pub url: String,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub tile_size: u32,
+    pub subdomains: Vec<String>,
+    pub attribution: Option<String>,
+}
+
 #[uniffi::export]
 impl Engine {
+    /// Derived-cache location only; NSDocument keeps its database working copy.
+    pub fn set_tile_cache_directory(&self, path: Option<String>) -> Result<(), EngineError> {
+        self.with(|s| {
+            s.set_tile_cache_directory(path.map(std::path::PathBuf::from));
+            Ok(())
+        })
+    }
+    pub fn add_tile_layer(&self, spec: TileLayerSpec) -> Result<crate::LayerSummary, EngineError> {
+        self.with(|s| {
+            s.add_tile_layer(carto_session::TileLayerSpec {
+                name: spec.name,
+                url: spec.url,
+                min_zoom: spec.min_zoom,
+                max_zoom: spec.max_zoom,
+                tile_size: spec.tile_size,
+                subdomains: spec.subdomains,
+                attribution: spec.attribution,
+            })
+            .map(Into::into)
+        })
+    }
+
     /// Add a raster layer for a GDAL raster (a path, or an `http(s)://`
     /// URL); one undo step.
     pub fn import_raster(
@@ -422,6 +456,31 @@ mod tests {
 
     /// `file_kind` and `import_file` route a raster to the raster importer;
     /// `layer_raster_info` reads the layer's bands.
+    #[test]
+    fn tile_source_records_forward_validation_attribution_and_undo() {
+        let engine = Engine::new();
+        let spec = TileLayerSpec {
+            name: "Basemap".into(),
+            url: "https://example.test/{z}/{x}/{y}.png".into(),
+            min_zoom: 0,
+            max_zoom: 19,
+            tile_size: 256,
+            subdomains: vec![],
+            attribution: Some("© fixture".into()),
+        };
+        let layer = engine.add_tile_layer(spec.clone()).unwrap();
+        assert_eq!(layer.kind, "raster");
+        assert_eq!(layer.attribution, spec.attribution);
+        engine.undo().unwrap();
+        assert!(engine.list_layers().is_empty());
+        engine.redo().unwrap();
+        assert_eq!(engine.list_layers().len(), 1);
+        let mut invalid = spec;
+        invalid.max_zoom = 23;
+        assert!(engine.add_tile_layer(invalid).is_err());
+        assert_eq!(engine.list_layers().len(), 1);
+    }
+
     #[test]
     fn import_file_routes_a_raster() {
         let dir = tempfile::tempdir().unwrap();

@@ -1293,15 +1293,61 @@
       }
     },
     "RasterSource": {
-      "description": "A raster file read through GDAL on demand: a local path, or an\n`http(s)://` URL (a cloud-optimized GeoTIFF), read through `/vsicurl/`.",
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "string"
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "min_zoom": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255,
+              "default": 0
+            },
+            "max_zoom": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255,
+              "default": 19
+            },
+            "tile_size": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "default": 256
+            },
+            "subdomains": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "attribution": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "url"
+          ]
         }
-      },
-      "required": [
-        "path"
       ]
     },
     "RasterStyle": {

@@ -3,7 +3,7 @@ use std::ffi::CStr;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
-use carto_core::{Bbox, Resampling};
+use carto_core::{Bbox, RasterSource, Resampling};
 use gdal::cpl::CslStringList;
 use gdal::errors::GdalError;
 use gdal::raster::{Buffer, ColorInterpretation, GdalType, RasterBand, RasterCreationOptions};
@@ -177,6 +177,14 @@ static STATISTICS: LazyLock<Mutex<HashMap<StatisticsKey, (f64, f64)>>> =
     LazyLock::new(Mutex::default);
 
 impl RasterReader {
+    /// Open a file or XYZ source, with the package's tile cache when saved.
+    pub fn open_source(
+        source: &RasterSource,
+        package_dir: Option<&Path>,
+    ) -> Result<Self, DataError> {
+        Self::open(&crate::xyz::raster_source_path(source, package_dir)?)
+    }
+
     /// Open the raster at `path` (an `http(s)://` URL through `/vsicurl/`).
     /// A file GDAL cannot open, or one without raster bands, is
     /// [`DataError::Raster`] with GDAL's message.
@@ -207,7 +215,7 @@ impl RasterReader {
     /// reader kept between renders should be opened again. A URL always is.
     pub fn is_current(&self) -> bool {
         let s = self.path.to_string_lossy();
-        if s.starts_with("http://") || s.starts_with("https://") {
+        if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("<GDAL_WMS>") {
             return true;
         }
         self.stamp.is_some() && file_stamp(&self.path) == self.stamp

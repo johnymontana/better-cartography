@@ -55,6 +55,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -138,6 +139,7 @@ pub struct SceneCache {
     empty: DisplayList,
     /// The package's assets, which SVG markers draw.
     assets: Assets,
+    package_dir: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for SceneCache {
@@ -267,6 +269,7 @@ impl SceneCache {
             last_stale: false,
             empty: DisplayList::default(),
             assets: Assets::new(),
+            package_dir: None,
         }
     }
 
@@ -276,6 +279,14 @@ impl SceneCache {
     pub fn set_assets(&mut self, assets: &Assets) {
         if !self.assets.same(assets) && self.assets != *assets {
             self.assets = assets.clone();
+            self.invalidate();
+        }
+    }
+
+    /// Package root for the raster tile disk cache; changes rebuild readers.
+    pub fn set_package_dir(&mut self, package_dir: Option<&Path>) {
+        if self.package_dir.as_deref() != package_dir {
+            self.package_dir = package_dir.map(Path::to_path_buf);
             self.invalidate();
         }
     }
@@ -473,6 +484,7 @@ impl SceneCache {
             generation: self.generation,
             key,
             assets: self.assets.clone(),
+            package_dir: self.package_dir.clone(),
         });
         worker.shared.wake.notify_all();
     }
@@ -573,6 +585,7 @@ struct Job {
     /// What SVG markers draw; a change of it changes the key's data
     /// version.
     assets: Assets,
+    package_dir: Option<PathBuf>,
 }
 
 struct Built {
@@ -725,6 +738,7 @@ fn run(shared: &Shared, db: Database, builds: &Counters) {
                 viewport,
                 *data_version,
                 &job.assets,
+                job.package_dir.as_deref(),
                 &builds.layers,
             )
         }))
@@ -822,6 +836,7 @@ impl LayerCache {
     /// Build the scene of `project` at `vp`: the fragments it lacks, in
     /// parallel and within the canvas's [`VERTEX_BUDGET`] each, then the
     /// assembly and label pass.
+    #[allow(clippy::too_many_arguments)]
     fn build(
         &mut self,
         connections: &Connections,
@@ -829,6 +844,7 @@ impl LayerCache {
         vp: &Viewport,
         data_version: u64,
         assets: &Assets,
+        package_dir: Option<&Path>,
         layer_builds: &AtomicU64,
     ) -> Result<(DisplayList, HashMap<String, u64>), RenderError> {
         self.scenes += 1;
@@ -849,8 +865,17 @@ impl LayerCache {
         let built: Vec<Result<Fragment, RenderError>> = missing
             .par_iter()
             .map(|&i| {
-                connections
-                    .with(|db| build_fragment(db, project, layers[i], vp, VERTEX_BUDGET, assets))
+                connections.with(|db| {
+                    build_fragment(
+                        db,
+                        project,
+                        layers[i],
+                        vp,
+                        VERTEX_BUDGET,
+                        assets,
+                        package_dir,
+                    )
+                })
             })
             .collect();
         // Keep what was built; fail with the first error in drawing order.
@@ -1429,7 +1454,15 @@ mod tests {
             // A pan: every view is new.
             let dx = i as f64 * 1e5;
             let view = Viewport::fit(Bbox::new(x0 + dx, y0, x1 + dx, y1), 400, 300);
-            let err = layers.build(&connections, &project, &view, 1, &Assets::new(), &built);
+            let err = layers.build(
+                &connections,
+                &project,
+                &view,
+                1,
+                &Assets::new(),
+                None,
+                &built,
+            );
             assert!(err.is_err());
             assert_eq!(built.load(Ordering::Relaxed), 4 * (i + 1));
             assert!(

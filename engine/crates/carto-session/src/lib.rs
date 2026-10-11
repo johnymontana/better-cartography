@@ -32,6 +32,8 @@ use carto_render::{
 use serde::{Deserialize, Serialize};
 
 mod data_commands;
+mod tile_layers;
+pub use tile_layers::TileLayerSpec;
 mod joins;
 mod projection;
 pub use carto_data::JoinSummary;
@@ -163,6 +165,8 @@ pub struct AssetInfo {
 /// followed by its children.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayerSummary {
+    /// Credits supplied by a tile source, displayed with the layer.
+    pub attribution: Option<String>,
     pub id: String,
     pub name: String,
     pub kind: String,
@@ -1043,6 +1047,8 @@ pub struct Session {
     /// operations that may already have replaced a table.
     data_revision: u64,
     package_dir: Option<PathBuf>,
+    // NSDocument owns package I/O but still supplies a root for derived tile caches.
+    tile_cache_directory: Option<PathBuf>,
     /// The canvas scene, reused across frames while only the view moves.
     scene: SceneCache,
     /// The package's assets (`assets/`), in memory: written into a package
@@ -1073,6 +1079,7 @@ impl Session {
             db: None,
             data_revision: 0,
             package_dir: None,
+            tile_cache_directory: None,
             scene: SceneCache::new(),
             assets: Assets::new(),
             last_warnings: RefCell::default(),
@@ -1148,6 +1155,7 @@ impl Session {
             db,
             data_revision: 0,
             package_dir: Some(dir.to_path_buf()),
+            tile_cache_directory: None,
             scene: SceneCache::new(),
             assets,
             last_warnings: RefCell::default(),
@@ -1260,8 +1268,21 @@ impl Session {
     fn export_scene_options(&self) -> SceneOptions {
         SceneOptions {
             assets: self.assets.clone(),
+            package_dir: self.raster_package_dir().map(Path::to_path_buf),
             ..SceneOptions::default()
         }
+    }
+
+    /// Set only the derived-cache root for a document whose database lives
+    /// in a working copy. This never redirects database reads or saves.
+    pub fn set_tile_cache_directory(&mut self, path: Option<PathBuf>) {
+        self.tile_cache_directory = path;
+    }
+
+    fn raster_package_dir(&self) -> Option<&Path> {
+        self.tile_cache_directory
+            .as_deref()
+            .or(self.package_dir.as_deref())
     }
 
     pub fn package_dir(&self) -> Option<&Path> {
@@ -1333,6 +1354,10 @@ impl Session {
         ) {
             for l in layers {
                 out.push(LayerSummary {
+                    attribution: match &l.kind {
+                        LayerKind::Raster { source, .. } => source.attribution().map(str::to_owned),
+                        _ => None,
+                    },
                     id: l.id.to_string(),
                     name: l.name.clone(),
                     kind: l.kind.type_name().to_string(),
@@ -1738,7 +1763,7 @@ impl Session {
         }
         let extent = reader.extent_in(&self.project.crs.to_auth_string());
         let style = RasterStyle::default_for(info.bands, info.alpha_band);
-        let layer = Layer::raster(display_name, RasterSource { path }, style);
+        let layer = Layer::raster(display_name, RasterSource::File { path }, style);
         let id = layer.id;
         let view = extent
             .filter(|ext| self.project.layers.is_empty() && ext.is_valid())
@@ -1931,7 +1956,10 @@ impl Session {
         };
         for layer in leaves {
             if let LayerKind::Raster { source, .. } = &layer.kind {
-                if let Some(ext) = carto_data::RasterReader::open(&source.path)
+                let Some(path) = source.file_path() else {
+                    continue;
+                };
+                if let Some(ext) = carto_data::RasterReader::open(path)
                     .ok()
                     .and_then(|r| r.extent_in(target_crs))
                 {
@@ -2682,7 +2710,12 @@ impl Session {
             .layer(Self::parse_id(id)?)
             .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
         match &layer.kind {
-            LayerKind::Raster { source, .. } => Ok(carto_data::raster_info(&source.path)?),
+            LayerKind::Raster { source, .. } => Ok(carto_data::RasterReader::open_source(
+                source,
+                self.package_dir.as_deref(),
+            )?
+            .info()
+            .clone()),
             _ => Err(SessionError::NotRasterLayer(id.to_string())),
         }
     }
@@ -2701,7 +2734,9 @@ impl Session {
         let layer_id = Self::parse_id(id)?;
         let bands = match self.project.layer(layer_id).map(|l| &l.kind) {
             Some(LayerKind::Raster { source, .. }) => {
-                carto_data::raster_info(&source.path).ok().map(|i| i.bands)
+                carto_data::RasterReader::open_source(source, self.raster_package_dir())
+                    .ok()
+                    .map(|r| r.info().bands)
             }
             _ => None,
         };
@@ -3042,6 +3077,8 @@ impl Session {
         let viewport = Viewport::fit(extent, points(target.width), points(target.height));
         let empty = DisplayList::default();
         self.scene.set_assets(&self.assets);
+        let cache_dir = self.raster_package_dir().map(Path::to_path_buf);
+        self.scene.set_package_dir(cache_dir.as_deref());
         let frame = match (&self.db, kind) {
             (Some(db), Some(kind)) => self.scene.frame(db, &self.project, viewport, kind)?,
             (Some(db), None) => self.scene.settled_scene(db, &self.project, viewport)?,
@@ -8313,7 +8350,7 @@ mod tests {
         let LayerKind::Raster { source, .. } = &reopened.project().layers[0].kind else {
             panic!("a raster layer");
         };
-        assert!(source.path.is_absolute(), "{}", source.path.display());
+        assert!(source.file_path().unwrap().is_absolute());
 
         let err = s
             .import_raster(&dir.path().join("missing.tif"), None)

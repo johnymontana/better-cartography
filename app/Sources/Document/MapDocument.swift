@@ -22,6 +22,9 @@ final class MapDocument: NSDocument {
     /// Only one clipboard render at a time; closing the document discards
     /// its result even if the engine is still finishing the render.
     private var copySVGTask: Task<Void, Never>?
+    override var fileURL: URL? {
+        didSet { try? engine.setTileCacheDirectory(path: fileURL?.path) }
+    }
 
     private nonisolated static let packageDatabase = "data.duckdb"
     private nonisolated static let packageProject = "project.json"

@@ -38,9 +38,22 @@ enum Command {
     /// read in place, by its absolute path.
     Add {
         package: PathBuf,
-        file: PathBuf,
+        #[arg(required_unless_present = "xyz", conflicts_with_all = ["xyz", "min_zoom", "max_zoom", "tile_size", "subdomains", "attribution"])]
+        file: Option<PathBuf>,
+        #[arg(long, conflicts_with = "file")]
+        xyz: Option<String>,
         #[arg(long)]
         name: Option<String>,
+        #[arg(long, requires = "xyz")]
+        min_zoom: Option<u8>,
+        #[arg(long, requires = "xyz")]
+        max_zoom: Option<u8>,
+        #[arg(long, requires = "xyz")]
+        tile_size: Option<u32>,
+        #[arg(long, requires = "xyz", value_delimiter = ',')]
+        subdomains: Vec<String>,
+        #[arg(long, requires = "xyz")]
+        attribution: Option<String>,
     },
     /// List the layer tree of a package in drawing order (first drawn first,
     /// at the bottom), groups indented, with opacity, blend mode, lock and
@@ -639,6 +652,9 @@ fn layer_line(l: &LayerSummary) -> String {
     let indent = "  ".repeat(l.depth as usize);
     let vis = if l.visible { "●" } else { "○" };
     let mut line = format!("{indent}{vis} {} [{}] {}", l.name, l.kind, l.id);
+    if let Some(attribution) = &l.attribution {
+        line += &format!(" attribution={attribution:?}");
+    }
     if l.opacity != 1.0 {
         line += &format!(" opacity={}", l.opacity);
     }
@@ -1269,10 +1285,33 @@ fn main() -> Result<()> {
         Command::Add {
             package,
             file,
+            xyz,
             name,
+            min_zoom,
+            max_zoom,
+            tile_size,
+            subdomains,
+            attribution,
         } => {
             let mut s = Session::open_package(&package).context("opening package")?;
-            let layer = s.import_file(&file, name.as_deref()).context("importing")?;
+            let layer = if let Some(url) = xyz {
+                s.add_tile_layer(carto_session::TileLayerSpec {
+                    name: name.unwrap_or_else(|| "Tile basemap".into()),
+                    url,
+                    min_zoom: min_zoom.unwrap_or(0),
+                    max_zoom: max_zoom.unwrap_or(19),
+                    tile_size: tile_size.unwrap_or(256),
+                    subdomains,
+                    attribution,
+                })
+                .context("adding tile layer")?
+            } else {
+                s.import_file(
+                    &file.context("a file or --xyz is required")?,
+                    name.as_deref(),
+                )
+                .context("importing")?
+            };
             s.save_package(&package).context("saving package")?;
             println!(
                 "added layer “{}” ({}) id={}",
@@ -1783,6 +1822,58 @@ mod tests {
     /// `carto add` adds a raster as a raster layer and a vector file as an
     /// imported table, and `style set --json` takes inline JSON.
     #[test]
+    fn add_xyz_parses_options_and_refuses_ambiguous_file_inputs() {
+        let url = "https://{s}.example/{z}/{x}/{y}.png";
+        let cli = Cli::try_parse_from([
+            "carto",
+            "add",
+            "m.bcarto",
+            "--xyz",
+            url,
+            "--min-zoom",
+            "2",
+            "--max-zoom",
+            "16",
+            "--tile-size",
+            "512",
+            "--subdomains",
+            "a,b",
+            "--attribution",
+            "© fixture",
+        ])
+        .unwrap();
+        let Command::Add {
+            file,
+            xyz,
+            min_zoom,
+            max_zoom,
+            tile_size,
+            subdomains,
+            attribution,
+            ..
+        } = cli.command
+        else {
+            panic!("not add")
+        };
+        assert_eq!(file, None);
+        assert_eq!(xyz.as_deref(), Some(url));
+        assert_eq!(
+            (min_zoom, max_zoom, tile_size),
+            (Some(2), Some(16), Some(512))
+        );
+        assert_eq!(subdomains, ["a", "b"]);
+        assert_eq!(attribution.as_deref(), Some("© fixture"));
+        assert!(Cli::try_parse_from(["carto", "add", "m.bcarto"]).is_err());
+        assert!(
+            Cli::try_parse_from(["carto", "add", "m.bcarto", "data.tif", "--xyz", url]).is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["carto", "add", "m.bcarto", "data.tif", "--max-zoom", "4"])
+                .is_err()
+        );
+    }
+
+    #[test]
     fn add_detects_rasters() {
         let dir = tempfile::tempdir().unwrap();
         let tif = dir.path().join("dem.tif");
@@ -1809,7 +1900,7 @@ mod tests {
         let Command::Add { file, name, .. } = cli.command else {
             panic!("not add");
         };
-        assert_eq!((file, name.as_deref()), (tif, Some("DEM")));
+        assert_eq!((file, name.as_deref()), (Some(tif), Some("DEM")));
         let cli = Cli::try_parse_from([
             "carto",
             "style",
@@ -2354,6 +2445,7 @@ mod tests {
     #[test]
     fn layer_lines_show_what_is_not_the_default() {
         let mut l = LayerSummary {
+            attribution: None,
             id: "id".into(),
             name: "Lakes".into(),
             kind: "vector".into(),
@@ -2367,6 +2459,9 @@ mod tests {
             max_scale: None,
         };
         assert_eq!(layer_line(&l), "  ● Lakes [vector] id");
+        l.attribution = Some("© Fixture".into());
+        assert!(layer_line(&l).contains("© Fixture"));
+        l.attribution = None;
         l.visible = false;
         l.opacity = 0.5;
         l.blend = "multiply".into();

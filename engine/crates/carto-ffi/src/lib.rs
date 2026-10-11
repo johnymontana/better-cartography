@@ -32,6 +32,7 @@ impl From<SessionError> for EngineError {
 /// its children.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct LayerSummary {
+    pub attribution: Option<String>,
     pub id: String,
     pub name: String,
     pub kind: String,
@@ -54,6 +55,7 @@ pub struct LayerSummary {
 impl From<carto_session::LayerSummary> for LayerSummary {
     fn from(l: carto_session::LayerSummary) -> Self {
         LayerSummary {
+            attribution: l.attribution,
             id: l.id,
             name: l.name,
             kind: l.kind,
