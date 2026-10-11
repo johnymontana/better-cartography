@@ -14,6 +14,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   stalls when opening or switching a layer with hundreds of columns (#204).
 
 ### Added
+- Table joins (#205): import CSV/TSV, Parquet, GeoPackage/DBF and optional XLSX attributes
+  by key with `carto join` or the attribute pane’s Join Table sheet. One undo step adds
+  selected columns, preserves feature ids and indexes, reports unmatched/conversion-lost
+  keys, and rejects duplicate file keys. Imported snapshots remain available for redo.
+  Nested and geometry attributes are refused to keep stable feature ids.
 - Hatch and pattern polygon fills (#209): page-sized parallel or crossed hatches clipped
   per feature, optional background and SQL colour/width; PNG and SVG asset patterns with
   a shared page origin, scale and opacity. Skia uses repeating image shaders; SVG keeps

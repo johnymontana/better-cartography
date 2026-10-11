@@ -136,6 +136,21 @@ enum Command {
         #[command(subcommand)]
         action: AssetAction,
     },
+    /// Join columns from a CSV, Parquet or OGR table file into a layer by key.
+    Join {
+        package: PathBuf,
+        layer: String,
+        file: PathBuf,
+        /// Layer key, optionally followed by =FILEKEY (otherwise the same name).
+        #[arg(long, value_parser = parse_join_keys)]
+        on: (String, String),
+        /// Comma-separated source columns; by default every non-key column.
+        #[arg(long, value_delimiter = ',')]
+        columns: Option<Vec<String>>,
+        /// Prefix for every added column; default prefixes only name collisions.
+        #[arg(long)]
+        prefix: Option<String>,
+    },
     /// Field calculator: add, recompute or drop a column of a vector
     /// layer's table with a SQL expression, and save the package.
     Column {
@@ -1227,6 +1242,15 @@ fn parse_extent(s: &str) -> Result<Bbox, String> {
     Ok(Bbox::new(min_x, min_y, max_x, max_y))
 }
 
+fn parse_join_keys(text: &str) -> Result<(String, String), String> {
+    let (key, other) = text.split_once('=').unwrap_or((text, text));
+    let (key, other) = (key.trim(), other.trim());
+    if key.is_empty() || other.is_empty() || other.contains('=') {
+        return Err("--on takes KEY or KEY=FILEKEY".into());
+    }
+    Ok((key.to_owned(), other.to_owned()))
+}
+
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -1398,6 +1422,37 @@ fn main() -> Result<()> {
             let database = Database::open(&db).context("opening database")?;
             for line in database.query_json(&query).context("running query")? {
                 println!("{line}");
+            }
+        }
+        Command::Join {
+            package,
+            layer,
+            file,
+            on: (key, other_key),
+            columns,
+            prefix,
+        } => {
+            let mut session = Session::open_package(&package).context("opening package")?;
+            let summary = session
+                .join_table(
+                    &layer,
+                    &file,
+                    &key,
+                    &other_key,
+                    columns.as_deref(),
+                    prefix.as_deref(),
+                )
+                .context("joining table")?;
+            session.save_package(&package).context("saving package")?;
+            println!(
+                "matched {}, unmatched layer rows {}, unmatched file rows {}",
+                summary.matched, summary.unmatched_layer_rows, summary.unmatched_other_rows
+            );
+            if summary.unconvertible_keys > 0 {
+                println!(
+                    "{} file keys could not be converted to the layer key type",
+                    summary.unconvertible_keys
+                );
             }
         }
         Command::Column { action } => {
@@ -1935,6 +1990,45 @@ mod tests {
             "42\tposition=-5,45.5\trotation=30\thidden\ttext=\"Gaul \\\"a\\\"\""
         );
         assert_eq!(label_override_line(1, &Default::default()), "1");
+    }
+
+    #[test]
+    fn join_command_parses_key_mapping_columns_and_prefix() {
+        let command = Cli::try_parse_from([
+            "carto",
+            "join",
+            "m.bcarto",
+            "L1",
+            "hdi.csv",
+            "--on",
+            "ISO_A3=code",
+            "--columns",
+            "hdi,pop",
+            "--prefix",
+            "stats_",
+        ])
+        .unwrap()
+        .command;
+        let Command::Join {
+            on,
+            columns,
+            prefix,
+            ..
+        } = command
+        else {
+            panic!("join expected")
+        };
+        assert_eq!(on, ("ISO_A3".into(), "code".into()));
+        assert_eq!(columns.unwrap(), ["hdi", "pop"]);
+        assert_eq!(prefix.as_deref(), Some("stats_"));
+        assert_eq!(
+            parse_join_keys("code").unwrap(),
+            ("code".into(), "code".into())
+        );
+        for bad in ["", "=code", "key=", "a=b=c"] {
+            assert!(parse_join_keys(bad).is_err());
+        }
+        assert!(Cli::try_parse_from(["carto", "join", "m", "L1", "hdi.csv"]).is_err());
     }
 
     #[test]

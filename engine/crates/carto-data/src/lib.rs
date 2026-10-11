@@ -6,6 +6,8 @@ pub mod crs_catalog;
 pub mod db;
 mod domain;
 pub mod generalization;
+pub mod join;
+pub use join::{JoinSummary, check_join_column_type};
 pub mod raster;
 pub mod style_query;
 pub mod table;
