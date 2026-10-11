@@ -1,0 +1,56 @@
+{
+  "id": "world-regions",
+  "name": "World regions",
+  "description": "Natural Earth countries coloured by REGION_UN, with NAME labels prioritised by POP_EST.",
+  "geometry": "polygon",
+  "match": [],
+  "style": {
+    "rules": [
+      {
+        "name": "default",
+        "symbol": {
+          "layers": [
+            {
+              "type": "fill",
+              "color": {
+                "sql": "CASE REGION_UN WHEN 'Africa' THEN '#e8c997' WHEN 'Asia' THEN '#d7b4c5' WHEN 'Europe' THEN '#a9cbb8' WHEN 'Americas' THEN '#b2c8df' WHEN 'Oceania' THEN '#e9dca6' ELSE '#e8e8e3' END"
+              }
+            },
+            {
+              "type": "stroke",
+              "color": "#727b7e",
+              "width": 0.35
+            }
+          ]
+        }
+      },
+      {
+        "name": "Country names",
+        "filter": "POP_EST > 2000000",
+        "symbol": {
+          "layers": [
+            {
+              "type": "label",
+              "text": {
+                "sql": "NAME"
+              },
+              "size": 9.0,
+              "color": "#344149",
+              "halo": {
+                "color": "#ffffff",
+                "width": 0.7
+              },
+              "placement": {
+                "type": "polygon",
+                "follow_shape": false
+              },
+              "priority": {
+                "sql": "POP_EST"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -119,7 +119,7 @@ pub struct StylePreset {
 /// with a matching word wins, so `admin` comes before `water` (a countries
 /// layer "without lakes" is still countries). `land`, `line` and `point`
 /// are each geometry's default.
-const PRESET_FILES: [(&str, &str); 9] = [
+const PRESET_FILES: [(&str, &str); 10] = [
     ("admin", include_str!("../assets/presets/admin.json")),
     ("water", include_str!("../assets/presets/water.json")),
     ("land", include_str!("../assets/presets/land.json")),
@@ -132,6 +132,10 @@ const PRESET_FILES: [(&str, &str); 9] = [
     ("line", include_str!("../assets/presets/line.json")),
     ("places", include_str!("../assets/presets/places.json")),
     ("point", include_str!("../assets/presets/point.json")),
+    (
+        "world-regions",
+        include_str!("../assets/presets/world-regions.json"),
+    ),
 ];
 
 const RAMPS_JSON: &str = include_str!("../assets/ramps.json");

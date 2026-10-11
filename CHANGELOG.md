@@ -19,6 +19,14 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   a shared page origin, scale and opacity. Skia uses repeating image shaders; SVG keeps
   clipping groups and deduplicates pattern definitions, with embedded or linked images.
   Typed FFI variants and JSON schemas preserve both kinds; `fills-3857` covers the output.
+- App label editing (#200): choose Pan or Labels in the toolbar (L on the canvas).
+  Select a label, drag it to move with a leader, drag its handle to rotate (Shift snaps
+  to 15°), or double-click to edit its text. Context menus hide/reset labels and restore
+  all labels in a layer, including hidden labels; every edit is one undo step and
+  respects layer locks. Selection geometry stays clear during pan, zoom and rebuilds.
+- The World regions preset and reproducible M1 reference map: countries by UN region,
+  labelled countries and places, rivers and lakes in Equal Earth, with a committed
+  1600 × 1000 golden image and Illustrator SVG layer/text checks (#28).
 - App attribute table (#204): View › Attribute Table (⌥⌘T) opens a bottom pane for
   the selected vector layer, with sortable paged rows, SQL filtering with completion
   and validation, multiple selection and Zoom to Selection. Add, recalculate and delete
