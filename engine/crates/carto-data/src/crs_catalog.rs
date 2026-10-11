@@ -144,14 +144,14 @@ fn code_order(e: &CrsEntry) -> (u8, &str, u64, &str) {
 /// The catalog entries that match `query`, best first, at most `limit`:
 /// - an exact `AUTH:CODE` or bare EPSG code (`EPSG:2056`, `esri:54030`,
 ///   `2056`), then
-/// - names that start with the query, then whole words of a name, then
+/// - names that start with the query, then
 /// - names, areas of use or projection methods that contain it (a country
 ///   adjective such as `swiss` also finds the country's name),
 ///
 /// case-insensitively, with deprecated entries after current ones (but for
 /// an exact code). A projection-method query (`robinson`) ranks world-area
-/// entries first, preferring the named World variant to the Sphere variant.
-/// Ties follow catalog order. Several words must each be found, in any order.
+/// entries first, preferring the named World variant to the Sphere variant,
+/// and whole name words to substrings. Ties follow catalog order. Several words must each be found, in any order.
 /// An empty query matches nothing.
 pub fn search(query: &str, limit: usize) -> Vec<&'static CrsEntry> {
     let q = query.trim().to_lowercase();
@@ -164,6 +164,16 @@ pub fn search(query: &str, limit: usize) -> Vec<&'static CrsEntry> {
         e.method
             .as_deref()
             .is_some_and(|method| method.eq_ignore_ascii_case(&q))
+            // GDAL's catalog omits method metadata for some ESRI entries.
+            // Their World_/Sphere_ names supply the method unambiguously.
+            || {
+                let name = e.name.to_lowercase();
+                is_world(e)
+                    && name
+                        .strip_prefix("world_")
+                        .or_else(|| name.strip_prefix("sphere_"))
+                        .is_some_and(|method| method.replace('_', " ") == q)
+            }
     });
     let mut hits = Vec::new();
     for (i, e) in catalog().iter().enumerate() {
@@ -176,7 +186,7 @@ pub fn search(query: &str, limit: usize) -> Vec<&'static CrsEntry> {
             let name = e.name.to_lowercase();
             if name.starts_with(&q) {
                 1
-            } else if words.iter().all(|w| whole_word_found(&name, w)) {
+            } else if method_query && words.iter().all(|w| whole_word_found(&name, w)) {
                 2
             } else {
                 let mut text = name;
@@ -194,10 +204,10 @@ pub fn search(query: &str, limit: usize) -> Vec<&'static CrsEntry> {
             }
         };
         let area_rank = if method_query {
-            let world = e
-                .bounds
-                .is_some_and(|b| lon_span(b.min_x, b.max_x) >= 360.0 && b.height() >= 180.0);
-            match (world, whole_word_found(&e.name.to_lowercase(), "world")) {
+            match (
+                is_world(e),
+                whole_word_found(&e.name.to_lowercase(), "world"),
+            ) {
                 (true, true) => 0,
                 (true, false) => 1,
                 (false, _) => 2,
@@ -209,6 +219,12 @@ pub fn search(query: &str, limit: usize) -> Vec<&'static CrsEntry> {
     }
     hits.sort_by_key(|&(rank, deprecated, area, i, _)| (rank.min(1), deprecated, area, rank, i));
     hits.into_iter().take(limit).map(|(.., e)| e).collect()
+}
+
+fn is_world(entry: &CrsEntry) -> bool {
+    entry
+        .bounds
+        .is_some_and(|b| lon_span(b.min_x, b.max_x) >= 360.0 && b.height() >= 180.0)
 }
 
 /// Name components use spaces, underscores, slashes and hyphens alike.
