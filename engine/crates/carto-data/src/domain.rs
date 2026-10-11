@@ -1162,7 +1162,7 @@ mod tests {
         assert_eq!(sheet(&domain("ESRI:54052")).2.len(), 4);
         // A Paris-based CRS is centred on the Paris meridian.
         let paris = sheet(&domain("EPSG:27572")).0;
-        assert!((paris - 2.33722917).abs() < 1e-12, "{paris}");
+        assert!((paris - PARIS).abs() < 1e-12, "{paris}");
 
         for none in [
             "EPSG:4326",
