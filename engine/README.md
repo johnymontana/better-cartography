@@ -990,8 +990,8 @@ cargo run -p carto-session --example canvas_frame_time -- ../testdata/natural-ea
 cargo run -p carto-session --example canvas_frame_time -- --points 1000000   # GeoParquet
 ```
 
-On an M3 Max in the dev profile (`carto-render` and `carto-data` are optimized in dev
-builds, like `carto-labels`), at 2560 × 1600 px, frame times until the GPU is done
+Earlier M3 Max measurements in the dev profile (`carto-render` and `carto-data` are optimized in dev
+builds, like `carto-labels`), at 2560 × 1600 px, recorded frame times until the GPU was done
 (the engine call alone in brackets): Natural Earth 1:10 m (about 850 000 path
 coordinates at the world view) pans at 10.5 ms p50 and 10.7 ms p95 (7.2 ms) and pinches
 at 11.2 ms p50 and 11.7 ms p95 (7.2 ms); the settled frame after a gesture redraws the
@@ -1005,6 +1005,64 @@ pinch 11.5 ms p50 and 15 ms p95 (7.2 ms). A
 million points imported from GeoParquet are on screen about a second after the first
 frame; their pans take about 24 ms a frame (12 ms). A live resize allocates the
 multisampled target for each new size: on 1:10 m its frames take 13 ms p50 and 42 ms p95.
+
+### Release measurements — 2026-10-10 (#114)
+
+Measured engine revision `74af8d8` on an Apple M3 Max (16 CPU / 40 GPU cores, 64 GiB),
+macOS 27.0.1 (26A434), Xcode 27.0 (27A266a), Rust 1.97.1. The Rust Release profile uses
+optimization level 3, thin LTO and one codegen unit. Each process imported a fresh session;
+three Natural Earth 10m runs alternated with three million-point GeoParquet runs while
+other builds and app interaction were paused. All six exited successfully. The texture
+was 2560 × 1600 px at 2×, with 120 frames per gesture and EPSG:3857. Natural Earth used
+countries, rivers, then populated places, with their default import styles **including
+place-name labels**. The earlier dev figures above are historical, not an A/B comparison
+of the same revision and configuration.
+
+The table reports the median of the three runs' p50 and p95 statistics, and the largest
+single frame across all three runs. Values are milliseconds **until GPU completion**;
+they measure an offscreen texture, not frames presented by a display.
+
+| Dataset | Phase | p50 | p95 | Maximum |
+|---|---|---:|---:|---:|
+| Natural Earth 10m | Cached pan | 3.25 | 4.02 | 10.48 |
+| Natural Earth 10m | Cached pinch | 19.82 | 22.89 | 45.51 |
+| Natural Earth 10m | Pinch past 2×, with rebuild | 18.40 | 23.09 | 68.39 |
+| Natural Earth 10m | Live resize | 5.09 | 6.98 | 10.12 |
+| 1M points | Cached pan | 27.40 | 28.94 | 40.66 |
+| 1M points | Cached pinch | 34.40 | 39.61 | 40.71 |
+| 1M points | Pinch past 2×, with rebuild | 33.91 | 39.83 | 133.40 |
+| 1M points | Live resize | 25.68 | 27.87 | 190.04 |
+
+The 10m map first appeared after 563–798 ms (median 566 ms); the million-point map after
+1,008–1,016 ms (median 1,015 ms). During the deeper pinch, the new 10m scene arrived
+586–605 ms after the first stale frame and its arrival frame took 38.87–68.39 ms.
+For 1M points the corresponding figures were 882–897 ms and 121.58–123.64 ms. Settled
+rebuilds on the render thread had median p50 costs of 108.95 ms and 823.39 ms;
+the first fresh-scene redraw had median p95 GPU costs of 25.68 ms and 113.93 ms.
+The 190.04 ms resize outlier in the point stress test remains in the maximum above.
+
+These results do **not** establish the 60 fps target: the labeled 10m pinch exceeds the
+16.67 ms budget, scene arrivals have distinct peaks, and the million-point stress test
+exceeds the budget throughout. The on-screen trackpad, display-presentation and Instruments
+review remains required; no M2 Air was available for this sample. The
+[acceptance checklist](../docs/canvas-performance-acceptance.md) explains how to build an
+optimized app with opt-in `CANVAS_METRICS`, replay gestures and inspect these phases.
+[Raw samples and fixture hashes](../docs/performance/2026-10-10-release.txt) preserve every
+phase, including engine-call durations and the expected label-collision warnings.
+
+To repeat from `engine/`, build once with the workspace's unified dependency features,
+then run the executable directly three times per dataset, alternating datasets:
+
+```sh
+cargo build --release --workspace --example canvas_frame_time
+"${CARGO_TARGET_DIR:-target}/release/examples/canvas_frame_time" \
+  ../testdata/natural-earth/ne_10m_admin_0_countries.geojson \
+  ../testdata/natural-earth/ne_10m_rivers_lake_centerlines.geojson \
+  ../testdata/natural-earth/ne_10m_populated_places.geojson
+"${CARGO_TARGET_DIR:-target}/release/examples/canvas_frame_time" --points 1000000
+```
+
+### Scene performance gates
 
 `carto add` and `Session::import_vector` read GeoParquet (`.parquet`, `.geoparquet`)
 with DuckDB, which types the geometry column with the file's CRS.

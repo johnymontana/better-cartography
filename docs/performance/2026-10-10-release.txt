@@ -1,0 +1,209 @@
+Release canvas measurements — 2026-10-10
+Engine source: 74af8d8 (canvas/render code unchanged by the metrics preparation)
+Apple M3 Max: 16 CPU cores, 40 GPU cores, 64 GiB RAM
+macOS 27.0.1 (26A434); Xcode 27.0 (27A266a); rustc 1.97.1
+Rust release profile: opt-level 3, thin LTO, codegen-units 1
+2560×1600 pixels, 2× scale, 120 frames per gesture; EPSG:3857
+CI and other agent builds paused; app interaction paused. Offscreen only, not display cadence.
+Each process creates a new session and imports its data. Three alternating samples per dataset.
+Natural Earth input order: countries, rivers, populated places; default styles.
+Million-point samples use the example’s random GeoParquet generator.
+
+Fixture manifest (SHA-256):
+[
+  {
+    "file": "ne_10m_admin_0_countries.geojson",
+    "bytes": 13287234,
+    "sha256": "239eec57ac17f100a11e2536cffc56752c318b50ae765b0918ff7aab4ce8f255"
+  },
+  {
+    "file": "ne_10m_rivers_lake_centerlines.geojson",
+    "bytes": 7307743,
+    "sha256": "bb854a900ecbd3b408df46d5e16e3e0f974ba55993f9d8b5c26e855273c0905a"
+  },
+  {
+    "file": "ne_10m_populated_places.geojson",
+    "bytes": 19359003,
+    "sha256": "9b8e3de09048ef00dfc70357dbb9fa324493f214b5e0ae4daf1aa79a8d10116b"
+  }
+]
+
+=== Natural Earth 10m: sample 1 at 2026-10-11T04:06:32.582674+00:00 ===
+imported in 2751 ms
+3 layer(s), 2560×1600 px at 2×, 120 frames per gesture
+first frame (cold)            1 frames (1 stale)  engine call ms: mean   16.76  p50   16.76  p95   16.76  max   16.76
+                                             until GPU done ms: mean   29.48  p50   29.48  p95   29.48  max   29.48
+first frame with the map      1 frames (0 stale)  engine call ms: mean  264.18  p50  264.18  p95  264.18  max  264.18
+                                             until GPU done ms: mean  271.18  p50  271.18  p95  271.18  max  271.18
+map on screen              798.1 ms after the first frame
+pan (cached scene)          120 frames (0 stale)  engine call ms: mean    2.15  p50    2.10  p95    2.41  max    6.11
+                                             until GPU done ms: mean    3.43  p50    3.25  p95    4.15  max   10.48
+pinch (cached scene)        120 frames (0 stale)  engine call ms: mean   17.33  p50   17.17  p95   19.86  max   42.67
+                                             until GPU done ms: mean   19.96  p50   19.68  p95   23.70  max   45.51
+pinch past 2× (rebuild)     120 frames (33 stale)  engine call ms: mean   16.27  p50   15.88  p95   19.73  max   62.64
+                                             until GPU done ms: mean   19.08  p50   18.40  p95   22.27  max   68.39
+new scene mid-gesture      frame 95 of 120, 33 after the first stale one (605 ms later)
+                                             engine call ms:   62.64  until GPU done ms:   68.39
+gesture end (stale redraw)   10 frames (10 stale)  engine call ms: mean   17.34  p50   17.23  p95   18.94  max   18.94
+                                             until GPU done ms: mean   20.16  p50   20.24  p95   22.14  max   22.14
+rebuild (render thread)      10 scenes            ms: mean  106.74  p50  108.19  p95  111.55  max  111.55
+gesture end (new scene)      10 frames (0 stale)  engine call ms: mean   19.48  p50   19.69  p95   20.80  max   20.80
+                                             until GPU done ms: mean   23.12  p50   22.70  p95   25.68  max   25.68
+live resize (cached)        120 frames (0 stale)  engine call ms: mean    1.84  p50    1.84  p95    2.11  max    2.52
+                                             until GPU done ms: mean    4.98  p50    4.84  p95    6.98  max    9.31
+resize end (stale redraw)     1 frames (1 stale)  engine call ms: mean    1.91  p50    1.91  p95    1.91  max    1.91
+                                             until GPU done ms: mean    4.82  p50    4.82  p95    4.82  max    4.82
+resize rebuild (render)       1 scenes            ms: mean  100.77  p50  100.77  p95  100.77  max  100.77
+scene builds: 1 for the first frame and 240 gesture frames, 2 for the 120-frame pinch past 2×, 0 for 120 live resize frames; 45 layer builds in all
+warning: layer “ne_10m_populated_places”: 6219 of 6495 labels found no room and are not shown
+Process exit: 0; elapsed: 12.26 s
+
+=== 1M GeoParquet points: sample 1 at 2026-10-11T04:06:44.838576+00:00 ===
+wrote 1000000 points to GeoParquet in 137 ms
+imported in 297 ms
+1 layer(s), 2560×1600 px at 2×, 120 frames per gesture
+first frame (cold)            1 frames (1 stale)  engine call ms: mean   11.08  p50   11.08  p95   11.08  max   11.08
+                                             until GPU done ms: mean   23.42  p50   23.42  p95   23.42  max   23.42
+first frame with the map      1 frames (0 stale)  engine call ms: mean   94.64  p50   94.64  p95   94.64  max   94.64
+                                             until GPU done ms: mean  126.29  p50  126.29  p95  126.29  max  126.29
+map on screen              1008.4 ms after the first frame
+pan (cached scene)          120 frames (0 stale)  engine call ms: mean   12.69  p50   12.64  p95   12.98  max   15.52
+                                             until GPU done ms: mean   27.31  p50   27.18  p95   28.89  max   38.76
+pinch (cached scene)        120 frames (0 stale)  engine call ms: mean   12.69  p50   12.64  p95   13.00  max   14.64
+                                             until GPU done ms: mean   34.23  p50   34.54  p95   39.23  max   39.92
+pinch past 2× (rebuild)     120 frames (23 stale)  engine call ms: mean   15.70  p50   12.74  p95   15.33  max  116.68
+                                             until GPU done ms: mean   35.19  p50   35.15  p95   40.28  max  133.40
+new scene mid-gesture      frame 85 of 120, 23 after the first stale one (882 ms later)
+                                             engine call ms:  114.15  until GPU done ms:  123.64
+gesture end (stale redraw)   10 frames (10 stale)  engine call ms: mean   13.76  p50   13.84  p95   14.42  max   14.42
+                                             until GPU done ms: mean   25.40  p50   24.43  p95   40.55  max   40.55
+rebuild (render thread)      10 scenes            ms: mean  827.14  p50  825.76  p95  842.62  max  842.62
+gesture end (new scene)      10 frames (0 stale)  engine call ms: mean   87.10  p50   86.63  p95   90.51  max   90.51
+                                             until GPU done ms: mean  107.81  p50  107.83  p95  113.93  max  113.93
+live resize (cached)        120 frames (0 stale)  engine call ms: mean   15.91  p50   15.94  p95   16.52  max   18.14
+                                             until GPU done ms: mean   25.64  p50   25.68  p95   27.87  max   29.19
+resize end (stale redraw)     1 frames (1 stale)  engine call ms: mean   17.20  p50   17.20  p95   17.20  max   17.20
+                                             until GPU done ms: mean   28.34  p50   28.34  p95   28.34  max   28.34
+resize rebuild (render)       1 scenes            ms: mean  826.17  p50  826.17  p95  826.17  max  826.17
+scene builds: 1 for the first frame and 240 gesture frames, 2 for the 120-frame pinch past 2×, 0 for 120 live resize frames; 15 layer builds in all
+Process exit: 0; elapsed: 27.64 s
+
+=== Natural Earth 10m: sample 2 at 2026-10-11T04:07:12.482859+00:00 ===
+imported in 2738 ms
+3 layer(s), 2560×1600 px at 2×, 120 frames per gesture
+first frame (cold)            1 frames (1 stale)  engine call ms: mean   10.88  p50   10.88  p95   10.88  max   10.88
+                                             until GPU done ms: mean   23.39  p50   23.39  p95   23.39  max   23.39
+first frame with the map      1 frames (0 stale)  engine call ms: mean   40.23  p50   40.23  p95   40.23  max   40.23
+                                             until GPU done ms: mean   47.55  p50   47.55  p95   47.55  max   47.55
+map on screen              565.6 ms after the first frame
+pan (cached scene)          120 frames (0 stale)  engine call ms: mean    2.12  p50    2.07  p95    2.36  max    6.00
+                                             until GPU done ms: mean    3.36  p50    3.25  p95    4.02  max    8.52
+pinch (cached scene)        120 frames (0 stale)  engine call ms: mean   16.68  p50   17.13  p95   19.30  max   20.24
+                                             until GPU done ms: mean   19.42  p50   19.82  p95   22.89  max   25.59
+pinch past 2× (rebuild)     120 frames (32 stale)  engine call ms: mean   16.16  p50   15.93  p95   19.82  max   36.05
+                                             until GPU done ms: mean   18.89  p50   18.39  p95   23.09  max   38.93
+new scene mid-gesture      frame 94 of 120, 32 after the first stale one (586 ms later)
+                                             engine call ms:   36.05  until GPU done ms:   38.93
+gesture end (stale redraw)   10 frames (10 stale)  engine call ms: mean   16.91  p50   16.90  p95   18.71  max   18.71
+                                             until GPU done ms: mean   19.68  p50   19.36  p95   23.28  max   23.28
+rebuild (render thread)      10 scenes            ms: mean  107.23  p50  109.08  p95  112.87  max  112.87
+gesture end (new scene)      10 frames (0 stale)  engine call ms: mean   19.56  p50   19.75  p95   20.92  max   20.92
+                                             until GPU done ms: mean   23.58  p50   23.72  p95   25.68  max   25.68
+live resize (cached)        120 frames (0 stale)  engine call ms: mean    1.88  p50    1.89  p95    2.12  max    2.45
+                                             until GPU done ms: mean    5.22  p50    5.09  p95    6.76  max    8.69
+resize end (stale redraw)     1 frames (1 stale)  engine call ms: mean    2.19  p50    2.19  p95    2.19  max    2.19
+                                             until GPU done ms: mean    5.56  p50    5.56  p95    5.56  max    5.56
+resize rebuild (render)       1 scenes            ms: mean  101.36  p50  101.36  p95  101.36  max  101.36
+scene builds: 1 for the first frame and 240 gesture frames, 2 for the 120-frame pinch past 2×, 0 for 120 live resize frames; 45 layer builds in all
+warning: layer “ne_10m_populated_places”: 6219 of 6495 labels found no room and are not shown
+Process exit: 0; elapsed: 10.75 s
+
+=== 1M GeoParquet points: sample 2 at 2026-10-11T04:07:23.229981+00:00 ===
+wrote 1000000 points to GeoParquet in 142 ms
+imported in 303 ms
+1 layer(s), 2560×1600 px at 2×, 120 frames per gesture
+first frame (cold)            1 frames (1 stale)  engine call ms: mean   10.82  p50   10.82  p95   10.82  max   10.82
+                                             until GPU done ms: mean   23.52  p50   23.52  p95   23.52  max   23.52
+first frame with the map      1 frames (0 stale)  engine call ms: mean   95.70  p50   95.70  p95   95.70  max   95.70
+                                             until GPU done ms: mean  133.19  p50  133.19  p95  133.19  max  133.19
+map on screen              1016.0 ms after the first frame
+pan (cached scene)          120 frames (0 stale)  engine call ms: mean   12.75  p50   12.69  p95   13.06  max   15.75
+                                             until GPU done ms: mean   27.55  p50   27.64  p95   28.94  max   40.18
+pinch (cached scene)        120 frames (0 stale)  engine call ms: mean   12.74  p50   12.72  p95   13.06  max   13.22
+                                             until GPU done ms: mean   34.22  p50   34.40  p95   39.71  max   40.71
+pinch past 2× (rebuild)     120 frames (23 stale)  engine call ms: mean   13.87  p50   12.76  p95   13.45  max  112.33
+                                             until GPU done ms: mean   32.66  p50   33.83  p95   39.62  max  121.58
+new scene mid-gesture      frame 85 of 120, 23 after the first stale one (892 ms later)
+                                             engine call ms:  112.33  until GPU done ms:  121.58
+gesture end (stale redraw)   10 frames (10 stale)  engine call ms: mean   13.81  p50   13.78  p95   14.22  max   14.22
+                                             until GPU done ms: mean   24.77  p50   23.14  p95   39.96  max   39.96
+rebuild (render thread)      10 scenes            ms: mean  828.79  p50  823.39  p95  878.40  max  878.40
+gesture end (new scene)      10 frames (0 stale)  engine call ms: mean   88.12  p50   86.93  p95   93.22  max   93.22
+                                             until GPU done ms: mean  108.91  p50  109.83  p95  116.12  max  116.12
+live resize (cached)        120 frames (0 stale)  engine call ms: mean   17.96  p50   16.03  p95   18.82  max  169.19
+                                             until GPU done ms: mean   28.55  p50   25.81  p95   29.85  max  190.04
+resize end (stale redraw)     1 frames (1 stale)  engine call ms: mean   17.20  p50   17.20  p95   17.20  max   17.20
+                                             until GPU done ms: mean   26.93  p50   26.93  p95   26.93  max   26.93
+resize rebuild (render)       1 scenes            ms: mean  827.28  p50  827.28  p95  827.28  max  827.28
+scene builds: 1 for the first frame and 240 gesture frames, 2 for the 120-frame pinch past 2×, 0 for 120 live resize frames; 15 layer builds in all
+Process exit: 0; elapsed: 27.65 s
+
+=== Natural Earth 10m: sample 3 at 2026-10-11T04:07:50.877638+00:00 ===
+imported in 2746 ms
+3 layer(s), 2560×1600 px at 2×, 120 frames per gesture
+first frame (cold)            1 frames (1 stale)  engine call ms: mean   10.69  p50   10.69  p95   10.69  max   10.69
+                                             until GPU done ms: mean   22.68  p50   22.68  p95   22.68  max   22.68
+first frame with the map      1 frames (0 stale)  engine call ms: mean   37.17  p50   37.17  p95   37.17  max   37.17
+                                             until GPU done ms: mean   42.59  p50   42.59  p95   42.59  max   42.59
+map on screen              562.8 ms after the first frame
+pan (cached scene)          120 frames (0 stale)  engine call ms: mean    2.13  p50    2.09  p95    2.36  max    6.07
+                                             until GPU done ms: mean    3.39  p50    3.28  p95    3.99  max    7.64
+pinch (cached scene)        120 frames (0 stale)  engine call ms: mean   16.63  p50   16.97  p95   19.20  max   19.94
+                                             until GPU done ms: mean   19.31  p50   19.86  p95   22.78  max   24.89
+pinch past 2× (rebuild)     120 frames (32 stale)  engine call ms: mean   16.35  p50   16.08  p95   20.11  max   35.64
+                                             until GPU done ms: mean   19.20  p50   18.87  p95   23.31  max   38.87
+new scene mid-gesture      frame 94 of 120, 32 after the first stale one (597 ms later)
+                                             engine call ms:   35.64  until GPU done ms:   38.87
+gesture end (stale redraw)   10 frames (10 stale)  engine call ms: mean   17.19  p50   17.02  p95   19.00  max   19.00
+                                             until GPU done ms: mean   20.44  p50   20.46  p95   22.43  max   22.43
+rebuild (render thread)      10 scenes            ms: mean  107.38  p50  108.95  p95  112.81  max  112.81
+gesture end (new scene)      10 frames (0 stale)  engine call ms: mean   19.53  p50   19.65  p95   20.93  max   20.93
+                                             until GPU done ms: mean   22.91  p50   23.53  p95   24.50  max   24.50
+live resize (cached)        120 frames (0 stale)  engine call ms: mean    1.92  p50    1.90  p95    2.21  max    2.86
+                                             until GPU done ms: mean    5.52  p50    5.13  p95    8.64  max   10.12
+resize end (stale redraw)     1 frames (1 stale)  engine call ms: mean    2.21  p50    2.21  p95    2.21  max    2.21
+                                             until GPU done ms: mean    6.20  p50    6.20  p95    6.20  max    6.20
+resize rebuild (render)       1 scenes            ms: mean  102.15  p50  102.15  p95  102.15  max  102.15
+scene builds: 1 for the first frame and 240 gesture frames, 2 for the 120-frame pinch past 2×, 0 for 120 live resize frames; 45 layer builds in all
+warning: layer “ne_10m_populated_places”: 6219 of 6495 labels found no room and are not shown
+Process exit: 0; elapsed: 10.81 s
+
+=== 1M GeoParquet points: sample 3 at 2026-10-11T04:08:01.685038+00:00 ===
+wrote 1000000 points to GeoParquet in 139 ms
+imported in 299 ms
+1 layer(s), 2560×1600 px at 2×, 120 frames per gesture
+first frame (cold)            1 frames (1 stale)  engine call ms: mean   11.28  p50   11.28  p95   11.28  max   11.28
+                                             until GPU done ms: mean   23.63  p50   23.63  p95   23.63  max   23.63
+first frame with the map      1 frames (0 stale)  engine call ms: mean   94.52  p50   94.52  p95   94.52  max   94.52
+                                             until GPU done ms: mean  130.93  p50  130.93  p95  130.93  max  130.93
+map on screen              1014.7 ms after the first frame
+pan (cached scene)          120 frames (0 stale)  engine call ms: mean   12.86  p50   12.70  p95   13.59  max   16.12
+                                             until GPU done ms: mean   27.62  p50   27.40  p95   29.32  max   40.66
+pinch (cached scene)        120 frames (0 stale)  engine call ms: mean   12.76  p50   12.68  p95   13.10  max   14.40
+                                             until GPU done ms: mean   34.19  p50   34.38  p95   39.61  max   40.15
+pinch past 2× (rebuild)     120 frames (23 stale)  engine call ms: mean   13.79  p50   12.73  p95   13.31  max  113.27
+                                             until GPU done ms: mean   32.74  p50   33.91  p95   39.83  max  122.80
+new scene mid-gesture      frame 85 of 120, 23 after the first stale one (897 ms later)
+                                             engine call ms:  113.27  until GPU done ms:  122.80
+gesture end (stale redraw)   10 frames (10 stale)  engine call ms: mean   13.74  p50   13.73  p95   14.21  max   14.21
+                                             until GPU done ms: mean   25.10  p50   23.58  p95   40.46  max   40.46
+rebuild (render thread)      10 scenes            ms: mean  817.82  p50  819.10  p95  826.94  max  826.94
+gesture end (new scene)      10 frames (0 stale)  engine call ms: mean   86.91  p50   86.58  p95   89.11  max   89.11
+                                             until GPU done ms: mean  107.12  p50  107.62  p95  111.37  max  111.37
+live resize (cached)        120 frames (0 stale)  engine call ms: mean   15.90  p50   15.95  p95   16.78  max   17.86
+                                             until GPU done ms: mean   25.41  p50   25.46  p95   27.33  max   29.51
+resize end (stale redraw)     1 frames (1 stale)  engine call ms: mean   17.83  p50   17.83  p95   17.83  max   17.83
+                                             until GPU done ms: mean   27.75  p50   27.75  p95   27.75  max   27.75
+resize rebuild (render)       1 scenes            ms: mean  829.88  p50  829.88  p95  829.88  max  829.88
+scene builds: 1 for the first frame and 240 gesture frames, 2 for the 120-frame pinch past 2×, 0 for 120 live resize frames; 15 layer builds in all
+Process exit: 0; elapsed: 27.19 s

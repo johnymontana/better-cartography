@@ -24,6 +24,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   stalls when opening or switching a layer with hundreds of columns (#204).
 
 ### Added
+- Opt-in `CANVAS_METRICS` for optimized Release app builds, including presentation-gap
+  diagnostics and a repeatable 10m Natural Earth trackpad acceptance checklist (#114).
 - PMTiles v3 archives (#217): open local files or HTTP range URLs, inspect metadata with
   `carto tiles info`, and add one vector source layer, all layers as an undoable group,
   or a raster layer through `carto add --pmtiles` and File › Add Tile Layer. Gzip/zstd
