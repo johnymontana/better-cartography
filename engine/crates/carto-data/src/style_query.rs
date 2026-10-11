@@ -962,7 +962,7 @@ mod tests {
     #[test]
     fn tile_selection_keeps_fids_and_cannot_be_bypassed_by_a_rule_or() {
         let source = TableSource {
-            table: "__tiles_deadbeef",
+            table: "__carto_tiles_deadbeef",
             crs: "EPSG:3857",
             extra_where: Some("z=3 AND source_layer='water'"),
             feature_id_column: Some("fid"),
@@ -974,7 +974,7 @@ mod tests {
         assert!(
             query
                 .sql
-                .starts_with("SELECT \"__tiles_deadbeef\".\"fid\","),
+                .starts_with("SELECT \"__carto_tiles_deadbeef\".\"fid\","),
             "{}",
             query.sql
         );
@@ -996,7 +996,7 @@ mod tests {
             )
             .repair_sql
             .unwrap()
-            .contains("\"__tiles_deadbeef\".\"fid\" IN")
+            .contains("\"__carto_tiles_deadbeef\".\"fid\" IN")
         );
     }
 

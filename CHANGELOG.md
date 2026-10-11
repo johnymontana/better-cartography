@@ -12,6 +12,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 ### Fixed
 - Joined-table snapshots live in the reserved `__carto_join_` namespace, so later file
   imports cannot overwrite the source values used by Undo and Redo (#280).
+- Vector tile caches use the reserved `__carto_tiles_` namespace, preventing file imports
+  from replacing cached features or fetch records (#216, #258).
 - Wide attribute tables use native reusable cells, preventing excessive memory use and
   stalls when opening or switching a layer with hundreds of columns (#204).
 

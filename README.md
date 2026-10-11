@@ -132,7 +132,7 @@ use the same style rules and SQL as imported data. Attributes are JSON: a filter
 completion inserts their JSON extraction expression. The attribute table and field
 calculator currently apply to imported vectors; the remote tile cache is read-only.
 
-Decoded geometry is stored in Web Mercator in a `__tiles_<source hash>` table inside
+Decoded geometry is stored in Web Mercator in a `__carto_tiles_<source hash>` table inside
 `data.duckdb`. Source layers from the same URL share that table; stable feature IDs survive
 re-fetches. Saved maps reopen offline in previously visited areas and zoom levels. Zooms
 are selected for 512-point tiles and at most 64 tiles are requested per scene; broad views

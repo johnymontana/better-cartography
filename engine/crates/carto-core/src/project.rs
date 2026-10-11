@@ -496,13 +496,14 @@ impl TileUrl {
         }
     }
 
-    /// FNV-1a, deliberately fixed across processes and Rust versions.
+    /// FNV-1a, deliberately fixed across processes and Rust versions. The
+    /// reserved prefix prevents imported user tables from replacing caches.
     pub fn table_name(&self) -> String {
         let Self::Xyz(url) = self;
         let hash = url.as_bytes().iter().fold(0x811c9dc5u32, |hash, byte| {
             (hash ^ u32::from(*byte)).wrapping_mul(0x01000193)
         });
-        format!("__tiles_{hash:08x}")
+        format!("__carto_tiles_{hash:08x}")
     }
 }
 
@@ -540,14 +541,14 @@ mod tests {
     fn vector_tile_sources_validate_and_round_trip() {
         let url = TileUrl::Xyz("https://tiles.example/{z}/{x}/{y}.pbf".into());
         url.validate().unwrap();
-        assert_eq!(url.table_name(), "__tiles_feafaf67");
+        assert_eq!(url.table_name(), "__carto_tiles_feafaf67");
         let source = VectorSource::Tiles {
             url,
             source_layer: "water".into(),
             min_zoom: 0,
             max_zoom: 14,
             attribution: Some("Test contributors".into()),
-            table: "__tiles_feafaf67".into(),
+            table: "__carto_tiles_feafaf67".into(),
         };
         let json = serde_json::to_string(&source).unwrap();
         assert_eq!(serde_json::from_str::<VectorSource>(&json).unwrap(), source);

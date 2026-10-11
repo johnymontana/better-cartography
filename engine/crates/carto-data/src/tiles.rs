@@ -553,9 +553,9 @@ impl Database {
 }
 
 fn check_table_name(name: &str) -> Result<(), DataError> {
-    if name.len() != 16
-        || !name.starts_with("__tiles_")
-        || !name[8..].bytes().all(|b| b.is_ascii_hexdigit())
+    if !name
+        .strip_prefix("__carto_tiles_")
+        .is_some_and(|hash| hash.len() == 8 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
     {
         return Err(DataError::Other(
             "invalid vector tile cache table name".into(),
@@ -765,7 +765,7 @@ mod tests {
         let Some(db) = db() else {
             return;
         };
-        let name = "__tiles_deadbeef";
+        let name = "__carto_tiles_deadbeef";
         db.tile_table(name).unwrap();
         let tile = TileCoord::new(0, 0, 0).unwrap();
         let mut features = decode_mvt(&test_tiles::mvt(), 0, 0, 0).unwrap();
@@ -776,6 +776,36 @@ mod tests {
         assert_eq!(db.row_count(&format!("{name}_fetched")).unwrap(), 0);
         db.insert_tile(name, tile, &good, 200).unwrap();
         assert_eq!(db.row_count(name).unwrap(), 2);
+    }
+
+    #[test]
+    fn vector_import_cannot_replace_reserved_tile_cache_tables() {
+        let Some(db) = db() else { return };
+        let url = carto_core::TileUrl::Xyz("https://tiles.example/{z}/{x}/{y}.pbf".into());
+        let table = url.table_name();
+        db.tile_table(&table).unwrap();
+        db.insert_tile(
+            &table,
+            TileCoord::new(0, 0, 0).unwrap(),
+            &decode_mvt(&test_tiles::mvt(), 0, 0, 0).unwrap(),
+            200,
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("{table}.geojson"));
+        std::fs::write(&path, r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"replacement"},"geometry":{"type":"Point","coordinates":[0,0]}}]}"#).unwrap();
+        for name in [table.clone(), format!("{table}_fetched")] {
+            let query = format!("SELECT * FROM {} ORDER BY rowid", quote_ident(&name));
+            let before = db.query_json(&query).unwrap();
+            let schema = db.describe(&name).unwrap();
+            for spelling in [name.clone(), name.to_ascii_uppercase()] {
+                let error = db.import_vector(&path, &spelling).unwrap_err().to_string();
+                assert!(error.contains("reserved"), "{error}");
+                assert_eq!(db.query_json(&query).unwrap(), before);
+                assert_eq!(db.describe(&name).unwrap(), schema);
+            }
+        }
+        assert!(db.tile_table("__tiles_deadbeef").is_err());
     }
 
     #[test]
