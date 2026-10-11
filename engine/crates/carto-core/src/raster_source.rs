@@ -8,6 +8,11 @@ pub enum RasterSource {
     File {
         path: PathBuf,
     },
+    Pmtiles {
+        path_or_url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attribution: Option<String>,
+    },
     Xyz {
         url: String,
         #[serde(default)]
@@ -33,17 +38,25 @@ impl RasterSource {
     pub fn file_path(&self) -> Option<&Path> {
         match self {
             Self::File { path } => Some(path),
-            Self::Xyz { .. } => None,
+            Self::Xyz { .. } | Self::Pmtiles { .. } => None,
         }
     }
     pub fn attribution(&self) -> Option<&str> {
         match self {
-            Self::Xyz { attribution, .. } => attribution.as_deref(),
+            Self::Xyz { attribution, .. } | Self::Pmtiles { attribution, .. } => {
+                attribution.as_deref()
+            }
             _ => None,
         }
     }
     /// Check a template without contacting its server.
     pub fn validate(&self) -> Result<(), String> {
+        if let Self::Pmtiles { path_or_url, .. } = self {
+            if path_or_url.trim().is_empty() || path_or_url.chars().any(char::is_control) {
+                return Err("a PMTiles source needs a file path or HTTP URL".into());
+            }
+            return Ok(());
+        }
         let Self::Xyz {
             url,
             min_zoom,

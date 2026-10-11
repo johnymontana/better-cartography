@@ -19,6 +19,7 @@ tracing = { workspace = true }
 sha1 = "0.10"
 geozero = { version = "0.15.1", default-features = false, features = ["with-mvt", "with-wkb", "with-geo"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+ruzstd = "0.9"
 
 [dev-dependencies]
 carto-testkit = { workspace = true }

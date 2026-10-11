@@ -1374,6 +1374,23 @@
         {
           "type": "object",
           "properties": {
+            "path_or_url": {
+              "type": "string"
+            },
+            "attribution": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "path_or_url"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "url": {
               "type": "string"
             },
