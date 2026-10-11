@@ -1,0 +1,30 @@
+Native Release trackpad review on M3 Max, 60 Hz Studio Display
+Natural Earth 10m, default imported styles and automatic place labels
+Human result: Smooth overall; no obvious jumps
+These per-gesture summaries include idle intervals and do not identify which gesture produced each sample.
+
+2026-10-11 04:48:20 +0000 gesture: 30 frames; draw(in:) ms mean 22.64 p95 50.04 max 317.25; present interval ms mean 17.46 p95 16.67 max 33.33; gaps >=100 ms (idle or hitch): 3, mean 312990.85 p95 937922.55 max 937922.55
+2026-10-11 04:48:22 +0000 gesture: 29 frames; draw(in:) ms mean 8.50 p95 21.44 max 24.24; present interval ms mean 23.21 p95 66.67 max 66.67; gaps >=100 ms (idle or hitch): 2, mean 458.34 p95 516.67 max 516.67
+2026-10-11 04:48:24 +0000 gesture: 27 frames; draw(in:) ms mean 10.94 p95 13.26 max 20.16; present interval ms mean 16.67 p95 16.67 max 16.67; gaps >=100 ms (idle or hitch): 3, mean 622.23 p95 1216.67 max 1216.67
+2026-10-11 04:48:26 +0000 gesture: 12 frames; draw(in:) ms mean 10.06 p95 11.09 max 60.68; present interval ms mean 16.67 p95 16.67 max 16.67; gaps >=100 ms (idle or hitch): 4, mean 687.50 p95 1750.01 max 1750.01
+2026-10-11 04:48:27 +0000 gesture: 12 frames; draw(in:) ms mean 8.57 p95 13.56 max 15.87; present interval ms mean 16.67 p95 16.67 max 16.67; gaps >=100 ms (idle or hitch): 1, mean 250.00 p95 250.00 max 250.00
+2026-10-11 04:48:27 +0000 gesture: 11 frames; draw(in:) ms mean 7.59 p95 9.16 max 9.16; present interval ms mean 16.67 p95 16.67 max 16.67; gaps >=100 ms (idle or hitch): 1, mean 300.00 p95 300.00 max 300.00
+2026-10-11 04:48:28 +0000 gesture: 10 frames; draw(in:) ms mean 10.26 p95 18.61 max 18.61; present interval ms mean 16.67 p95 16.67 max 16.67; gaps >=100 ms (idle or hitch): 1, mean 266.67 p95 266.67 max 266.67
+2026-10-11 04:48:29 +0000 gesture: 10 frames; draw(in:) ms mean 12.87 p95 25.62 max 25.62; present interval ms mean 27.08 p95 83.33 max 83.33; gaps >=100 ms (idle or hitch): 2, mean 416.67 p95 633.34 max 633.34
+2026-10-11 04:48:43 +0000 gesture: 37 frames; draw(in:) ms mean 6.52 p95 8.19 max 14.54; present interval ms mean 21.76 p95 66.67 max 83.33; gaps >=100 ms (idle or hitch): 1, mean 13166.75 p95 13166.75 max 13166.75
+2026-10-11 04:48:45 +0000 gesture: 22 frames; draw(in:) ms mean 6.10 p95 7.67 max 12.44; present interval ms mean 16.67 p95 16.67 max 16.67; gaps >=100 ms (idle or hitch): 3, mean 677.78 p95 1783.34 max 1783.34
+2026-10-11 04:48:46 +0000 gesture: 17 frames; draw(in:) ms mean 4.08 p95 7.01 max 11.40; present interval ms mean 18.89 p95 16.67 max 50.00; gaps >=100 ms (idle or hitch): 2, mean 100.00 p95 100.00 max 100.00
+2026-10-11 04:48:46 +0000 gesture: 3 frames; draw(in:) ms mean 8.07 p95 11.51 max 11.51; present interval ms mean 16.67 p95 16.67 max 16.67; gaps >=100 ms (idle or hitch): 2, mean 133.33 p95 133.33 max 133.33
+2026-10-11 04:48:47 +0000 gesture: 1 frames; draw(in:) ms mean 7.39 p95 7.39 max 7.39; present interval ms n/a; gaps >=100 ms (idle or hitch): 1, mean 416.67 p95 416.67 max 416.67
+2026-10-11 04:48:49 +0000 gesture: 15 frames; draw(in:) ms mean 12.88 p95 15.22 max 26.08; present interval ms mean 16.67 p95 16.67 max 16.67; gaps >=100 ms (idle or hitch): 2, mean 1066.67 p95 1516.68 max 1516.68
+2026-10-11 04:48:49 +0000 gesture: 18 frames; draw(in:) ms mean 12.36 p95 23.89 max 25.37; present interval ms mean 19.61 p95 33.33 max 50.00; gaps >=100 ms (idle or hitch): 1, mean 150.00 p95 150.00 max 150.00
+2026-10-11 04:48:51 +0000 gesture: 53 frames; draw(in:) ms mean 5.84 p95 14.07 max 27.53; present interval ms mean 18.27 p95 16.67 max 66.67; gaps >=100 ms (idle or hitch): 2, mean 291.67 p95 433.34 max 433.34
+2026-10-11 04:48:51 +0000 gesture: 19 frames; draw(in:) ms mean 10.24 p95 12.75 max 23.81; present interval ms mean 18.63 p95 33.33 max 33.33; gaps >=100 ms (idle or hitch): 1, mean 300.00 p95 300.00 max 300.00
+2026-10-11 04:48:52 +0000 gesture: 18 frames; draw(in:) ms mean 13.68 p95 24.94 max 30.01; present interval ms mean 17.78 p95 16.67 max 33.33; gaps >=100 ms (idle or hitch): 1, mean 266.67 p95 266.67 max 266.67
+2026-10-11 04:48:53 +0000 gesture: 44 frames; draw(in:) ms mean 3.05 p95 12.35 max 24.46; present interval ms mean 18.12 p95 16.67 max 83.33; gaps >=100 ms (idle or hitch): 2, mean 166.67 p95 183.33 max 183.33
+2026-10-11 04:48:54 +0000 gesture: 23 frames; draw(in:) ms mean 2.53 p95 5.27 max 12.96; present interval ms mean 19.17 p95 16.67 max 66.67; gaps >=100 ms (idle or hitch): 3, mean 200.00 p95 283.34 max 283.34
+2026-10-11 04:48:55 +0000 gesture: 56 frames; draw(in:) ms mean 12.84 p95 15.98 max 25.66; present interval ms mean 19.93 p95 50.00 max 83.33; gaps >=100 ms (idle or hitch): 2, mean 241.67 p95 366.67 max 366.67
+2026-10-11 04:51:11 +0000 gesture: 47 frames; draw(in:) ms mean 2.21 p95 15.35 max 21.02; present interval ms mean 18.18 p95 16.67 max 83.33; gaps >=100 ms (idle or hitch): 1, mean 134534.15 p95 134534.15 max 134534.15
+2026-10-11 04:51:11 +0000 gesture: 36 frames; draw(in:) ms mean 0.36 p95 0.47 max 2.17; present interval ms mean 17.12 p95 16.67 max 33.33; gaps >=100 ms (idle or hitch): 0, n/a
+2026-10-11 04:51:12 +0000 gesture: 26 frames; draw(in:) ms mean 0.35 p95 0.42 max 1.99; present interval ms mean 16.67 p95 16.67 max 16.67; gaps >=100 ms (idle or hitch): 0, n/a
+2026-10-11 04:51:13 +0000 gesture: 60 frames; draw(in:) ms mean 2.58 p95 4.24 max 4.93; present interval ms mean 16.95 p95 16.67 max 33.33; gaps >=100 ms (idle or hitch): 0, n/a

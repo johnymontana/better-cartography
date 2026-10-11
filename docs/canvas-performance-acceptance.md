@@ -3,7 +3,33 @@
 The Release measurements in [engine/README.md](../engine/README.md#canvas-rendering)
 measure an offscreen Metal texture. They do not establish smooth presentation in an
 `MTKView`, real trackpad behavior, or the M2 Air target. The steps below complete that
-remaining review. Do not close #114 solely because the offscreen numbers pass.
+review reproducibly. Do not close #114 solely because the offscreen numbers pass.
+
+## M1 review, 2026-10-11
+
+The cartographer tested the optimized Release app with the default-style Natural Earth
+10m document on this M3 Max and reported **“Smooth overall; no obvious jumps.”** The
+requested interactions were pan, flick/momentum, pinch toward Europe and window resizing.
+The Studio Display cadence was 60 Hz; the initial window was 1120 × 632 points, with a
+900 × 600-point canvas at 2×. The user also opened the attribute pane during review.
+Builds were paused. This is a visual result, not a claim of sustained 60 fps.
+
+The [25 native gesture summaries](performance/2026-10-11-native-trackpad.txt) retain the
+observed draw and presentation timings. Per-gesture draw p95 ranged from 0.42 to 50.04 ms,
+with a 317.25 ms maximum in the first recorded gesture. Presentation p95 reached 83.33 ms.
+The log aggregates gestures without identifying pan versus pinch and includes pauses
+between interactions; gaps of at least 100 ms therefore remain labelled **idle or hitch**.
+They cannot be classified from these summaries alone. The offscreen Release runs separately
+identify labelled-pinch and scene-arrival costs above the 16.67 ms budget.
+
+[#286](https://github.com/johnymontana/better-cartography/issues/286) records these budget
+misses and the remaining profiling work. An Animation Hitches attempt was not valid:
+`xctrace --launch` resolved a different worktree's app with the same bundle identifier;
+the subsequent attach reported a kperf lock conflict and an unsupported GPU counter
+profile. Neither attempt establishes hitch-free presentation. A clean Instruments trace
+and a controlled 120 Hz run remain outstanding. An M2 Air was not available. The M1
+acceptance permits an issue explaining the 60 fps shortfall; #286 preserves that work for
+the PLAN §5 M6 performance pass without claiming the target was achieved.
 
 ## Build the app to measure
 
