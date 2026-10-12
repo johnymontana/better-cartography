@@ -141,6 +141,18 @@ struct AttributeTableTests {
         #expect(model.filterError == nil)
     }
 
+    @Test func sharedEngineErrorMessagePreservesCompleteRecoveryGuidance() {
+        let message = """
+        Class replacement needs review: manual label override 297 is attached to the old geometry.
+        Compare feature keys and geometry signatures before replacing the layer; retain the current edits or create a new layer.
+        """
+        #expect(tableErrorMessage(EngineError.Failed(message: message)) == message)
+        let other = NSError(domain: "ClassGenerationTest", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "The generation could not finish. Try again.",
+        ])
+        #expect(tableErrorMessage(other) == other.localizedDescription)
+    }
+
     @Test func cellFormattingPreservesIntegersAndSortKeepsNullLast() {
         #expect(CellValue.null.tableText == "∅")
         #expect(CellValue.integer(9_007_199_254_740_993).tableText == "9007199254740993")

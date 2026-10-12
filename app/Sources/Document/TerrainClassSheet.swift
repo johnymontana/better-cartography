@@ -66,7 +66,10 @@ struct TerrainClassSheet: View {
                 Text("Current styling and the layer name are retained. Changed settings with manual label edits require review before replacement.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error {
+                TerrainDiagnosticsView(messages: [error], maximumHeight: 100)
+                    .foregroundStyle(.red)
+            }
             HStack {
                 if request.isLoading {
                     ProgressView().controlSize(.small)
@@ -79,6 +82,9 @@ struct TerrainClassSheet: View {
                     .disabled(options == nil || request.isLoading || (!replace && name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
         }.padding(24).frame(width: 600)
+        // Match preferredContentSize when an asynchronous failure adds the
+        // bounded diagnostic, keeping the title and actions inside the sheet.
+        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             aspect = sourceInfo.kind == .aspect
             boundaries = sourceInfo.boundariesDeg.map { String($0) }.joined(separator: ", ")
@@ -109,9 +115,9 @@ struct TerrainClassSheet: View {
                     document.changed()
                     document.state.selectedLayerIDs = [layer.id]
                     close()
-                } catch { self.error = error.localizedDescription }
-            }, failure: { error = $0.localizedDescription })
-        } catch { self.error = error.localizedDescription }
+                } catch { self.error = tableErrorMessage(error) }
+            }, failure: { error = tableErrorMessage($0) })
+        } catch { self.error = tableErrorMessage(error) }
     }
 }
 
