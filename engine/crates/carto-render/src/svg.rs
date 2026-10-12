@@ -548,7 +548,7 @@ impl Writer<'_> {
         let item = ImageItem {
             width: pattern.image.width,
             height: pattern.image.height,
-            rgba: pattern.image.rgba.clone(),
+            rgba: pattern.image.rgba.clone().into(),
             dest: [0.0, 0.0, width, height],
         };
         let href = self.image_href(&item).ok()??;
@@ -1369,7 +1369,7 @@ mod tests {
         layer.push(Item::Image(ImageItem {
             width: 2,
             height: 2,
-            rgba: Arc::new(PIXELS.to_vec()),
+            rgba: Arc::new(PIXELS.to_vec()).into(),
             dest: [0.0, 0.0, 8.0, 8.0],
         }));
         let mut root = Group::named("map");

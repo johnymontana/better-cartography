@@ -61,6 +61,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::raster_loader::RasterLoader;
+use crate::terrain_scene::{
+    TerrainDatabaseFactory, TerrainDatabaseVersion, TerrainOutputGrid, TerrainSceneSource,
+};
 use carto_core::display_list::DisplayList;
 use carto_core::{Assets, Layer, LayerId, LayerKind, Project};
 use carto_data::Database;
@@ -142,6 +145,9 @@ pub struct SceneCache {
     assets: Assets,
     package_dir: Option<PathBuf>,
     rasters: RasterLoader,
+    terrain: Option<Arc<dyn TerrainSceneSource>>,
+    terrain_target: Option<(u32, u32, f64)>,
+    terrain_database_version: Option<TerrainDatabaseVersion>,
 }
 
 impl std::fmt::Debug for SceneCache {
@@ -170,17 +176,27 @@ struct Key {
     viewport: Viewport,
     data_version: u64,
     raster_version: u64,
+    terrain_version: u64,
+    terrain_compatibility: u64,
+    terrain_grid: TerrainOutputGrid,
 }
 
 impl Key {
+    #[allow(clippy::too_many_arguments)]
     fn is(
         &self,
         project: &Project,
         viewport: &Viewport,
         data_version: u64,
         raster_version: u64,
+        terrain_version: u64,
+        terrain_compatibility: u64,
+        terrain_grid: &TerrainOutputGrid,
     ) -> bool {
-        self.raster_version == raster_version
+        self.terrain_version == terrain_version
+            && self.terrain_compatibility == terrain_compatibility
+            && self.terrain_grid == *terrain_grid
+            && self.raster_version == raster_version
             && self.data_version == data_version
             && self.viewport == *viewport
             && self.project == *project
@@ -200,6 +216,7 @@ impl Key {
             terrain_presets: _,
         } = &self.project;
         self.data_version == other.data_version
+            && self.terrain_compatibility == other.terrain_compatibility
             && *schema_version == other.project.schema_version
             && *name == other.project.name
             && *crs == other.project.crs
@@ -269,6 +286,20 @@ fn finite(t: &ViewTransform) -> bool {
     t.scale.is_finite() && t.scale > 0.0 && t.translate.iter().all(|v| v.is_finite())
 }
 
+fn same_terrain_content(a: &Project, b: &Project) -> bool {
+    fn has_terrain(layer: &Layer) -> bool {
+        match &layer.kind {
+            LayerKind::Terrain { .. } => true,
+            LayerKind::Group { children } => children.iter().any(has_terrain),
+            _ => false,
+        }
+    }
+    a.layers
+        .iter()
+        .filter(|l| has_terrain(l))
+        .eq(b.layers.iter().filter(|l| has_terrain(l)))
+}
+
 impl SceneCache {
     pub fn new() -> Self {
         SceneCache {
@@ -285,7 +316,53 @@ impl SceneCache {
             assets: Assets::new(),
             package_dir: None,
             rasters: RasterLoader::new(),
+            terrain: None,
+            terrain_target: None,
+            terrain_database_version: None,
         }
+    }
+
+    /// Install a session-specific terrain controller. Updating its captured
+    /// model does not replace the controller; completion versions trigger cheap
+    /// scene assembly while immutable numeric caches remain reusable.
+    pub fn set_terrain_database_version(&mut self, version: Option<TerrainDatabaseVersion>) {
+        self.terrain_database_version = version;
+    }
+
+    pub fn set_terrain_source(&mut self, source: Option<Arc<dyn TerrainSceneSource>>) {
+        let unchanged = match (&self.terrain, &source) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
+        if let Some(old) = &self.terrain {
+            old.retain_visible(&Default::default());
+            old.set_observer(None);
+        }
+        if let Some(source) = &source {
+            source.set_observer(self.observer.clone());
+        }
+        self.terrain = source;
+        self.current = None;
+        self.requested = None;
+        self.failed = None;
+        self.worker = None;
+    }
+
+    /// Device dimensions used only for terrain image sampling. Vector positions
+    /// retain the existing point viewport. None uses one image pixel per point.
+    pub fn set_terrain_target(&mut self, target: Option<(u32, u32, f64)>) {
+        self.terrain_target = target;
+    }
+
+    fn terrain_grid(&self, viewport: &Viewport) -> Result<TerrainOutputGrid, RenderError> {
+        let (width, height, scale) =
+            self.terrain_target
+                .unwrap_or((viewport.width_px, viewport.height_px, 1.));
+        TerrainOutputGrid::from_viewport(viewport, width, height, scale)
     }
 
     /// The assets scenes draw SVG markers with (none at first). A set
@@ -338,6 +415,9 @@ impl SceneCache {
             *lock(&worker.shared.observer) = observer.clone();
         }
         self.rasters.set_observer(observer.clone());
+        if let Some(terrain) = &self.terrain {
+            terrain.set_observer(observer.clone());
+        }
         self.observer = observer;
     }
 
@@ -353,27 +433,46 @@ impl SceneCache {
         viewport: Viewport,
         kind: FrameKind,
     ) -> Result<Frame<'_>, RenderError> {
+        self.frame_with_optional_database(Some(db), project, viewport, kind)
+    }
+
+    /// Raster/terrain scenes do not require a vector database. Only a vector
+    /// fragment asks the worker's optional connection pool for a reader.
+    pub fn frame_with_optional_database(
+        &mut self,
+        db: Option<&Database>,
+        project: &Project,
+        viewport: Viewport,
+        kind: FrameKind,
+    ) -> Result<Frame<'_>, RenderError> {
         self.ensure_worker(db)?;
         self.collect();
         let dv = self.data_version;
         let rv = self.rasters.version();
+        let tv = self.terrain.as_ref().map_or(0, |s| s.version());
+        let tc = self.terrain.as_ref().map_or(0, |s| s.compatibility());
+        let grid = self.terrain_grid(&viewport)?;
         let fresh = self
             .current
             .as_ref()
-            .is_some_and(|e| e.key.is(project, &viewport, dv, rv));
+            .is_some_and(|e| e.key.is(project, &viewport, dv, rv, tv, tc, &grid));
         if !fresh {
             if let Some((key, error)) = &self.failed
-                && key.is(project, &viewport, dv, rv)
+                && key.is(project, &viewport, dv, rv, tv, tc, &grid)
             {
                 self.last_stale = false;
                 return Err(RenderError::Build(error.clone()));
             }
             let live = match (&self.current, kind) {
-                (Some(e), FrameKind::Live) => e.live_transform(project, &viewport, dv),
+                (Some(e), FrameKind::Live)
+                    if e.key.terrain_compatibility == tc && e.key.terrain_version == tv =>
+                {
+                    e.live_transform(project, &viewport, dv)
+                }
                 _ => None,
             };
             if live.is_none() {
-                self.request(project, viewport);
+                self.request(project, viewport, grid);
             } else {
                 self.withdraw();
             }
@@ -382,7 +481,10 @@ impl SceneCache {
             // metres, say): no transform puts it in place, so paper until the
             // new scene is ready.
             let movable = |e: &Entry| {
-                e.key.project.crs == project.crs && finite(&e.key.viewport.transform_to(&viewport))
+                e.key.project.crs == project.crs
+                    && e.key.terrain_compatibility == tc
+                    && same_terrain_content(&e.key.project, project)
+                    && finite(&e.key.viewport.transform_to(&viewport))
             };
             return Ok(match (&self.current, live) {
                 (Some(e), Some(t)) => Frame {
@@ -425,10 +527,22 @@ impl SceneCache {
         project: &Project,
         viewport: Viewport,
     ) -> Result<Frame<'_>, RenderError> {
-        while self.frame(db, project, viewport, FrameKind::Settled)?.stale {
+        self.settled_scene_with_optional_database(Some(db), project, viewport)
+    }
+
+    pub fn settled_scene_with_optional_database(
+        &mut self,
+        db: Option<&Database>,
+        project: &Project,
+        viewport: Viewport,
+    ) -> Result<Frame<'_>, RenderError> {
+        while self
+            .frame_with_optional_database(db, project, viewport, FrameKind::Settled)?
+            .stale
+        {
             self.wait();
         }
-        self.frame(db, project, viewport, FrameKind::Settled)
+        self.frame_with_optional_database(db, project, viewport, FrameKind::Settled)
     }
 
     /// Block until the render thread has built every scene asked of it, and
@@ -447,14 +561,18 @@ impl SceneCache {
             }
         }
         self.rasters.wait();
+        if let Some(terrain) = &self.terrain {
+            terrain.wait();
+        }
         self.collect();
         start.elapsed()
     }
 
     /// Start the render thread on `db`, or restart it when `db` is another
     /// database than the one it reads (the scene is then rebuilt).
-    fn ensure_worker(&mut self, db: &Database) -> Result<(), RenderError> {
-        if self.worker.as_ref().is_some_and(|w| w.database == db.id()) {
+    fn ensure_worker(&mut self, db: Option<&Database>) -> Result<(), RenderError> {
+        let id = db.map(Database::id);
+        if self.worker.as_ref().is_some_and(|w| w.database == id) {
             return Ok(());
         }
         if self.worker.is_some() {
@@ -464,7 +582,7 @@ impl SceneCache {
         self.requested = None;
         self.failed = None;
         self.worker = Some(Worker::start(
-            db.try_clone()?,
+            db.map(Database::try_clone).transpose()?,
             self.observer.clone(),
             self.builds.clone(),
             self.rasters.clone(),
@@ -474,13 +592,15 @@ impl SceneCache {
 
     /// Ask the render thread for the scene of `viewport`, unless that is
     /// the newest scene asked for already.
-    fn request(&mut self, project: &Project, viewport: Viewport) {
+    fn request(&mut self, project: &Project, viewport: Viewport, grid: TerrainOutputGrid) {
         let dv = self.data_version;
         let rv = self.rasters.version();
+        let tv = self.terrain.as_ref().map_or(0, |s| s.version());
+        let tc = self.terrain.as_ref().map_or(0, |s| s.compatibility());
         if self
             .requested
             .as_ref()
-            .is_some_and(|k| k.is(project, &viewport, dv, rv))
+            .is_some_and(|k| k.is(project, &viewport, dv, rv, tv, tc, &grid))
         {
             return;
         }
@@ -491,6 +611,9 @@ impl SceneCache {
             viewport,
             data_version: dv,
             raster_version: rv,
+            terrain_version: tv,
+            terrain_compatibility: tc,
+            terrain_grid: grid,
         };
         self.requested = Some(key.clone());
         let mut state = lock(&worker.shared.state);
@@ -500,6 +623,8 @@ impl SceneCache {
             key,
             assets: self.assets.clone(),
             package_dir: self.package_dir.clone(),
+            terrain: self.terrain.clone(),
+            terrain_database_version: self.terrain_database_version,
         });
         worker.shared.wake.notify_all();
     }
@@ -573,7 +698,7 @@ impl SceneCache {
 struct Worker {
     shared: Arc<Shared>,
     /// [`Database::id`] of the database it reads.
-    database: u64,
+    database: Option<u64>,
 }
 
 struct Shared {
@@ -602,6 +727,8 @@ struct Job {
     /// version.
     assets: Assets,
     package_dir: Option<PathBuf>,
+    terrain: Option<Arc<dyn TerrainSceneSource>>,
+    terrain_database_version: Option<TerrainDatabaseVersion>,
 }
 
 struct Built {
@@ -613,12 +740,12 @@ struct Built {
 
 impl Worker {
     fn start(
-        db: Database,
+        db: Option<Database>,
         observer: Option<SceneObserver>,
         builds: Arc<Counters>,
         rasters: RasterLoader,
     ) -> Result<Worker, RenderError> {
-        let database = db.id();
+        let database = db.as_ref().map(Database::id);
         register_exit_hook();
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
@@ -724,8 +851,8 @@ fn exiting() -> bool {
     lock(&RUNNING).exiting
 }
 
-fn run(shared: &Shared, db: Database, builds: &Counters, rasters: RasterLoader) {
-    let connections = Connections::new(db);
+fn run(shared: &Shared, db: Option<Database>, builds: &Counters, rasters: RasterLoader) {
+    let connections = Arc::new(Connections::optional(db));
     let mut layers = LayerCache {
         rasters,
         ..LayerCache::default()
@@ -757,7 +884,7 @@ fn run(shared: &Shared, db: Database, builds: &Counters, rasters: RasterLoader) 
             ..
         } = &job.key;
         let result = catch_unwind(AssertUnwindSafe(|| {
-            layers.build(
+            layers.build_with_terrain(
                 &connections,
                 project,
                 viewport,
@@ -765,6 +892,9 @@ fn run(shared: &Shared, db: Database, builds: &Counters, rasters: RasterLoader) 
                 &job.assets,
                 &builds.layers,
                 job.package_dir.as_deref(),
+                job.terrain.as_ref(),
+                job.key.terrain_grid,
+                job.terrain_database_version,
             )
         }))
         .unwrap_or_else(|_| Err(RenderError::Build("building the scene panicked".into())))
@@ -789,16 +919,36 @@ fn run(shared: &Shared, db: Database, builds: &Counters, rasters: RasterLoader) 
 /// Connections to the project database for the layers built in parallel:
 /// one per layer being built, made as needed and kept.
 struct Connections {
-    base: Mutex<Database>,
+    base: Option<Mutex<Database>>,
     free: Mutex<Vec<Database>>,
 }
 
 impl Connections {
+    #[cfg(test)]
     fn new(db: Database) -> Self {
+        Self::optional(Some(db))
+    }
+
+    fn optional(db: Option<Database>) -> Self {
         Connections {
-            base: Mutex::new(db),
+            base: db.map(Mutex::new),
             free: Mutex::new(Vec::new()),
         }
+    }
+
+    fn terrain_factory(
+        self: &Arc<Self>,
+        version: Option<TerrainDatabaseVersion>,
+    ) -> Option<TerrainDatabaseFactory> {
+        self.base.as_ref()?;
+        let connections = self.clone();
+        Some(TerrainDatabaseFactory::new(
+            version,
+            Arc::new(move || {
+                let base = connections.base.as_ref().expect("retained database");
+                Ok(lock(base).try_clone()?)
+            }),
+        ))
     }
 
     fn with<T>(
@@ -811,7 +961,10 @@ impl Connections {
         let free = lock(&self.free).pop();
         let db = match free {
             Some(db) => db,
-            None => lock(&self.base).try_clone()?,
+            None => lock(self.base.as_ref().ok_or_else(|| {
+                RenderError::Build("this vector layer requires a project database".into())
+            })?)
+            .try_clone()?,
         };
         let out = f(&db);
         lock(&self.free).push(db);
@@ -833,6 +986,8 @@ struct FragmentKey {
     /// names a layer picture of this cache's data only.
     data_version: u64,
     raster_version: u64,
+    terrain_version: u64,
+    terrain_grid: Option<[u64; 9]>,
 }
 
 impl FragmentKey {
@@ -847,6 +1002,8 @@ impl FragmentKey {
             size: (vp.width_px, vp.height_px),
             data_version,
             raster_version: 0,
+            terrain_version: 0,
+            terrain_grid: None,
         }
     }
 }
@@ -865,6 +1022,7 @@ impl LayerCache {
     /// parallel and within the canvas's [`VERTEX_BUDGET`] each, then the
     /// assembly and label pass.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     fn build(
         &mut self,
         connections: &Connections,
@@ -875,17 +1033,90 @@ impl LayerCache {
         layer_builds: &AtomicU64,
         package_dir: Option<&Path>,
     ) -> Result<(DisplayList, HashMap<String, u64>, bool), RenderError> {
+        let grid = TerrainOutputGrid::from_viewport(vp, vp.width_px, vp.height_px, 1.)?;
+        self.build_with_terrain_inner(
+            connections,
+            project,
+            vp,
+            data_version,
+            assets,
+            layer_builds,
+            package_dir,
+            None,
+            grid,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_with_terrain(
+        &mut self,
+        connections: &Arc<Connections>,
+        project: &Project,
+        vp: &Viewport,
+        data_version: u64,
+        assets: &Assets,
+        layer_builds: &AtomicU64,
+        package_dir: Option<&Path>,
+        terrain: Option<&Arc<dyn TerrainSceneSource>>,
+        grid: TerrainOutputGrid,
+        database_version: Option<TerrainDatabaseVersion>,
+    ) -> Result<(DisplayList, HashMap<String, u64>, bool), RenderError> {
+        let factory = terrain.and_then(|_| connections.terrain_factory(database_version));
+        self.build_with_terrain_inner(
+            connections,
+            project,
+            vp,
+            data_version,
+            assets,
+            layer_builds,
+            package_dir,
+            terrain,
+            grid,
+            factory,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_with_terrain_inner(
+        &mut self,
+        connections: &Connections,
+        project: &Project,
+        vp: &Viewport,
+        data_version: u64,
+        assets: &Assets,
+        layer_builds: &AtomicU64,
+        package_dir: Option<&Path>,
+        terrain: Option<&Arc<dyn TerrainSceneSource>>,
+        grid: TerrainOutputGrid,
+        database: Option<TerrainDatabaseFactory>,
+    ) -> Result<(DisplayList, HashMap<String, u64>, bool), RenderError> {
         self.scenes += 1;
         let scene = self.scenes;
         let layers = drawn_layers(project, vp);
         self.rasters
             .retain_requests(&layers.iter().map(|l| l.id).collect());
+        if let Some(terrain) = terrain {
+            terrain.retain_visible(
+                &layers
+                    .iter()
+                    .filter(|l| matches!(l.kind, LayerKind::Terrain { .. }))
+                    .map(|l| l.id)
+                    .collect(),
+            );
+        }
         let keys: Vec<FragmentKey> = layers
             .iter()
             .map(|l| {
                 let mut key = FragmentKey::new(l, project, vp, data_version);
                 if matches!(l.kind, LayerKind::Raster { .. }) {
                     key.raster_version = self.rasters.layer_version(l.id);
+                } else if matches!(l.kind, LayerKind::Terrain { .. }) {
+                    // Session proves selected mask/source dependencies. A global
+                    // vector edit alone is not a terrain numeric dependency.
+                    key.data_version = 0;
+                    key.terrain_version = terrain.map_or(0, |s| s.layer_version(l.id));
+                    key.terrain_grid = Some(grid.key());
                 }
                 key
             })
@@ -908,6 +1139,28 @@ impl LayerCache {
                     Ok(self
                         .rasters
                         .request(project, layers[i], vp, data_version, package_dir))
+                } else if matches!(layers[i].kind, LayerKind::Terrain { .. }) {
+                    let reply = terrain
+                        .map(|source| source.request(project, layers[i], grid, database.clone()));
+                    Ok(match reply {
+                        Some(reply) => Fragment {
+                            items: reply
+                                .image
+                                .into_iter()
+                                .map(carto_core::display_list::Item::Image)
+                                .collect(),
+                            warnings: reply.warnings,
+                            pending: reply.pending,
+                            ..Fragment::default()
+                        },
+                        None => Fragment {
+                            warnings: vec![format!(
+                                "layer “{}” has no prepared terrain scene source",
+                                layers[i].name
+                            )],
+                            ..Fragment::default()
+                        },
+                    })
                 } else {
                     connections.with(|db| {
                         build_fragment(
@@ -956,6 +1209,23 @@ impl LayerCache {
             .map(|(l, k)| {
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 k.hash(&mut h);
+                if matches!(l.kind, LayerKind::Terrain { .. }) {
+                    // request() may collect a new image after the key sampled
+                    // layer_version. Native Pictures must name the actual
+                    // immutable fragment, not that earlier controller state.
+                    // The image identity is process-unique across same-UUID
+                    // document copies and survives every retained native owner.
+                    let (fragment, _) = fragments.get(k).expect("built terrain fragment");
+                    fragment.items.len().hash(&mut h);
+                    for item in &fragment.items {
+                        if let carto_core::display_list::Item::Image(image) = item {
+                            image.rgba.cache_identity().hash(&mut h);
+                            image.width.hash(&mut h);
+                            image.height.hash(&mut h);
+                            image.dest.map(f32::to_bits).hash(&mut h);
+                        }
+                    }
+                }
                 (l.id.to_string(), h.finish())
             })
             .collect();
@@ -984,6 +1254,88 @@ mod tests {
         let f = cache.frame(db, project, viewport, Settled).unwrap();
         assert!(!f.stale);
         assert_eq!(f.transform, ViewTransform::IDENTITY);
+    }
+
+    #[test]
+    fn raster_only_group_renders_without_a_database_and_applies_opacity_once() {
+        use carto_core::display_list::{ImageItem, Item};
+        let mut raster = Layer::raster(
+            "image",
+            carto_core::RasterSource::File {
+                path: "unused.tif".into(),
+            },
+            carto_core::RasterStyle::default(),
+        );
+        raster.opacity = 0.5;
+        let mut group = Layer::group("group", vec![raster]);
+        group.opacity = 0.25;
+        let mut project = Project::new("no database");
+        project.layers.push(group);
+        let mut cache = SceneCache::new();
+        cache.rasters = RasterLoader::with_test_reader(|_| Fragment {
+            items: vec![Item::Image(ImageItem {
+                width: 1,
+                height: 1,
+                rgba: vec![200, 100, 50, 128].into(),
+                dest: [0., 0., 400., 200.],
+            })],
+            ..Fragment::default()
+        });
+        let frame = cache
+            .settled_scene_with_optional_database(None, &project, vp(Bbox::new(0., 0., 100., 50.)))
+            .unwrap();
+        assert!(!frame.stale);
+        assert!(frame.list.warnings.is_empty());
+        let Item::Group(group) = &frame.list.root.items[0] else {
+            panic!("group missing")
+        };
+        let Item::Group(layer) = &group.items[0] else {
+            panic!("layer missing")
+        };
+        let Item::Image(image) = &layer.items[0] else {
+            panic!("image missing")
+        };
+        assert_eq!(group.opacity, 0.25);
+        assert_eq!(layer.opacity, 0.5);
+        assert_eq!(image.rgba.as_ref(), &[200, 100, 50, 128]);
+    }
+
+    #[test]
+    fn optional_database_transitions_rebuild_and_missing_vector_is_explained() {
+        let mut cache = SceneCache::new();
+        let mut project = Project::new("optional database");
+        let view = vp(Bbox::new(0., 0., 100., 50.));
+        let db = Database::open_in_memory().unwrap();
+        let other = Database::open_in_memory().unwrap();
+        for (index, database) in [None, Some(&db), Some(&other), None]
+            .into_iter()
+            .enumerate()
+        {
+            let frame = cache
+                .settled_scene_with_optional_database(database, &project, view)
+                .unwrap();
+            assert!(!frame.stale);
+            assert!(frame.list.root.items.is_empty());
+            assert_eq!(cache.builds(), index as u64 + 1);
+        }
+        project.layers.push(Layer::vector(
+            "vector",
+            carto_core::VectorSource::Table {
+                table: "shapes".into(),
+                geometry_column: "geom".into(),
+                crs: carto_core::Crs::WGS84,
+                derived: None,
+            },
+            VectorStyle::default_polygon(),
+        ));
+        let error = cache
+            .settled_scene_with_optional_database(None, &project, view)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("vector layer requires a project database")
+        );
     }
 
     #[test]
@@ -1123,7 +1475,7 @@ mod tests {
                 items: vec![Item::Image(ImageItem {
                     width: 1,
                     height: 1,
-                    rgba: Arc::new(vec![0, 0, 255, 255]),
+                    rgba: Arc::new(vec![0, 0, 255, 255]).into(),
                     dest: [0.0, 0.0, 400.0, 200.0],
                 })],
                 ..Fragment::default()
@@ -1223,7 +1575,8 @@ mod tests {
                         vec![0, 255, 0, 255]
                     } else {
                         vec![0, 0, 255, 255]
-                    }),
+                    })
+                    .into(),
                     dest: [0.0, 0.0, 400.0, 200.0],
                 })],
                 ..Fragment::default()
@@ -1433,7 +1786,7 @@ mod tests {
             });
             cache.worker = Some(Worker {
                 shared: shared.clone(),
-                database: db.id(),
+                database: Some(db.id()),
             });
             Manual(shared)
         }

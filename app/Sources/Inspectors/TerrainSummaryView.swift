@@ -18,7 +18,16 @@ struct TerrainSummaryView: View {
                     Text("\(summary.sourceCount) elevation source(s)")
                     if let resolution = summary.resolutionM { Text("\(resolution.formatted()) m cells") }
                     if let scale = summary.mapScaleDenominator { Text("Map scale 1 : \(scale.formatted())") }
-                    Text("Relief preview unavailable").font(.caption).foregroundStyle(.secondary)
+                    if let status = state.terrainRenderStatus.first(where: { $0.layerId == id }) {
+                        TerrainDiagnosticsView(messages: [TerrainRenderStatusText.summary(status)])
+                            .foregroundStyle(.secondary)
+                        if let diagnostic = status.diagnostic {
+                            TerrainDiagnosticsView(messages: [diagnostic])
+                                .foregroundStyle(.red)
+                        }
+                        TerrainDiagnosticsView(messages: status.fallbackReasons)
+                            .foregroundStyle(.secondary)
+                    }
                     TerrainDiagnosticsView(messages: summary.diagnostics)
                         .foregroundStyle(.secondary)
                 }

@@ -93,7 +93,46 @@ struct Lifecycle {
 /// publish after their owning document closes or its session is replaced.
 #[derive(Clone)]
 pub(crate) struct TerrainReadGuard(Arc<Lifecycle>);
+pub(crate) struct TerrainReadLease {
+    guard: TerrainReadGuard,
+    control: Arc<TerrainReadControl>,
+}
+impl TerrainReadLease {
+    pub(crate) fn check(&self) -> Result<(), SessionError> {
+        self.guard.check()?;
+        self.control.check_cancelled()?;
+        Ok(())
+    }
+}
 impl TerrainReadGuard {
+    /// Register preview work from its worker, without requiring an editable
+    /// document or acquiring Session. Closing/replacing this document cancels
+    /// the same shared token; immutable export snapshots use a separate lease.
+    pub(crate) fn register(
+        &self,
+        control: &TerrainReadControl,
+    ) -> Result<TerrainReadLease, SessionError> {
+        self.check()?;
+        control.check_cancelled()?;
+        let control = Arc::new(control.clone());
+        let mut jobs = self
+            .0
+            .jobs
+            .lock()
+            .map_err(|_| error("terrain job registry unavailable"))?;
+        jobs.retain(|job| job.strong_count() > 0);
+        if jobs.len() >= 4096 {
+            return Err(error("too many terrain jobs for one document"));
+        }
+        // Close sets alive=false before acquiring this registry; either the
+        // close cancels our registered token, or this second check refuses it.
+        self.check()?;
+        jobs.push(Arc::downgrade(&control));
+        Ok(TerrainReadLease {
+            guard: self.clone(),
+            control,
+        })
+    }
     pub(crate) fn check(&self) -> Result<(), SessionError> {
         if self.0.alive.load(Ordering::Acquire) {
             Ok(())
@@ -345,6 +384,54 @@ impl Session {
             _ => Err(error("layer is not terrain")),
         }
     }
+    fn active_terrain_preview(
+        &self,
+        layer: LayerId,
+        durable: &TerrainDocument,
+    ) -> Option<&Preview> {
+        self.terrain_authoring.previews.values().rev().find(|p| {
+            p.layer == layer && &p.expected == durable && self.project.lock_holder(layer).is_none()
+        })
+    }
+    /// Latest still-valid transient authoring state, without cloning or I/O.
+    pub(crate) fn terrain_render_document<'a>(
+        &'a self,
+        layer: LayerId,
+        durable: &'a TerrainDocument,
+    ) -> &'a TerrainDocument {
+        self.active_terrain_preview(layer, durable)
+            .map_or(durable, |p| &p.replacement)
+    }
+    /// Editing quality belongs to the shared session, independently of canvas
+    /// gestures. An active token affects only its layer; immutable exports keep
+    /// the quality explicitly supplied by their own capture policy.
+    pub(crate) fn terrain_render_quality(
+        &self,
+        layer: LayerId,
+        durable: &TerrainDocument,
+        requested: TerrainQuality,
+    ) -> TerrainQuality {
+        if self.active_terrain_preview(layer, durable).is_some() {
+            TerrainQuality::Preview
+        } else {
+            requested
+        }
+    }
+    /// Lock/model changes revoke affected gestures immediately, including when
+    /// no canvas draw follows the command. Unlocking cannot resurrect a preview.
+    pub(crate) fn revoke_invalid_terrain_previews(&mut self) {
+        let before = self.terrain_authoring.previews.len();
+        let project = &self.project;
+        self.terrain_authoring.previews.retain(|_, preview| {
+            project.lock_holder(preview.layer).is_none()
+                && project.layer(preview.layer).is_some_and(|layer| {
+                    matches!(&layer.kind, LayerKind::Terrain { document } if document == &preview.expected)
+                })
+        });
+        if before != self.terrain_authoring.previews.len() {
+            self.terrain_authoring.generation = self.terrain_authoring.generation.wrapping_add(1);
+        }
+    }
     pub fn validate_terrain_document(document: &TerrainDocument) -> Vec<TerrainDiagnostic> {
         document.validate_storage().err().unwrap_or_default()
     }
@@ -398,6 +485,7 @@ impl Session {
     pub(crate) fn invalidate_terrain_edits(&mut self) {
         self.terrain_authoring.previews.clear();
         self.terrain_authoring.generation = self.terrain_authoring.generation.wrapping_add(1);
+        self.terrain_model_changed();
     }
     pub fn set_terrain_edit_permission(&mut self, writable: bool) {
         self.terrain_authoring
@@ -410,6 +498,10 @@ impl Session {
         }
     }
     pub fn close_terrain_authoring(&mut self) {
+        if let Some(controller) = self.terrain_scene.take() {
+            controller.close();
+            self.scene.set_terrain_source(None);
+        }
         self.terrain_authoring
             .lifecycle
             .alive
@@ -673,6 +765,7 @@ impl Session {
                 expected,
             },
         );
+        self.terrain_model_changed();
         Ok(token)
     }
     fn check_token(&self, token: TerrainEditToken) -> Result<&Preview, SessionError> {
@@ -706,6 +799,7 @@ impl Session {
             .ok_or_else(|| error("terrain gesture has ended"))?
             .replacement = candidate;
         self.terrain_authoring.generation = self.terrain_authoring.generation.wrapping_add(1);
+        self.terrain_model_changed();
         Ok(())
     }
     pub fn terrain_preview(
@@ -718,6 +812,7 @@ impl Session {
         if let Err(e) = self.check_token(token) {
             if token.instance == self.terrain_authoring.instance {
                 self.terrain_authoring.previews.remove(&token.id);
+                self.terrain_model_changed();
             }
             return Err(e);
         }
@@ -737,6 +832,7 @@ impl Session {
             && self.terrain_authoring.previews.remove(&token.id).is_some()
         {
             self.terrain_authoring.generation = self.terrain_authoring.generation.wrapping_add(1);
+            self.terrain_model_changed();
         }
     }
     pub fn list_terrain_presets(&self) -> Vec<TerrainPreset> {
@@ -1017,6 +1113,32 @@ mod modulation_remap_tests {
                 shade: TerrainInput::Node { id: after[1] },
                 strength: 0.,
             }
+        );
+    }
+}
+
+#[cfg(test)]
+mod read_job_tests {
+    use super::*;
+    #[test]
+    fn locked_documents_render_but_close_and_replacement_cancel_read_jobs() {
+        let mut session = Session::new("read only");
+        session.set_terrain_edit_permission(false);
+        let control = TerrainReadControl::new(1 << 20).unwrap();
+        let guard = session.terrain_read_guard().unwrap();
+        let lease = guard.register(&control).unwrap();
+        lease.check().unwrap();
+        assert!(
+            session.terrain_job(control.clone()).is_err(),
+            "edits remain locked"
+        );
+        session.close_terrain_authoring();
+        assert!(lease.check().is_err());
+        assert!(control.check_cancelled().is_err());
+        assert!(
+            guard
+                .register(&TerrainReadControl::new(1 << 20).unwrap())
+                .is_err()
         );
     }
 }

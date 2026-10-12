@@ -3,6 +3,10 @@
 //! Preparation owns immutable source identities and bounded staging leases;
 //! native datasets and horizontal transforms are opened on their execution worker.
 mod acquire;
+mod bounds;
+pub use bounds::processing_grid_extent;
+mod display;
+pub use display::TerrainDisplayTransform;
 mod grid;
 mod http;
 pub use grid::fit_processing_grid;

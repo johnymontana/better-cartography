@@ -5,6 +5,12 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 
 ## [Unreleased]
 
+- Draw terrain relief through the shared canvas layer stack, with bounded background
+  work, compatible Preview/Final continuity, explicit fallback/error status, and
+  aligned vector masks/tints. Terrain-only documents need no vector database and
+  Zoom to All fits stored grid metadata. Retained pixels and immutable export
+  snapshots preserve their source/resource lifetimes (#35).
+
 - Generate physical slope/aspect class polygons from the native app or CLI, with
   exact cell boundaries, dissolved four-connected regions, nodata holes and a
   separate flat-aspect class. Shared immutable generations preserve lineage,

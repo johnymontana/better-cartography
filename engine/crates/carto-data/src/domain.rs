@@ -232,6 +232,81 @@ impl Polygon {
 }
 
 impl ProjectionDomain {
+    /// Admit a sampled navigation footprint in degrees relative to this domain's
+    /// source prime meridian. The first `perimeter_len` samples are a closed,
+    /// ordered perimeter; remaining samples are interior probes. This reuses the
+    /// renderer's known caps, latitude limits and cut meridians, but is not an
+    /// exact containment proof between samples or a clipping operation.
+    pub(crate) fn admits_sampled_footprint(
+        &self,
+        lon: &[f64],
+        lat: &[f64],
+        perimeter_len: usize,
+    ) -> bool {
+        if lon.len() != lat.len()
+            || perimeter_len < 4
+            || perimeter_len > lon.len()
+            || lon[0] != lon[perimeter_len - 1]
+            || lat[0] != lat[perimeter_len - 1]
+            || lon.iter().chain(lat).any(|v| !v.is_finite())
+            || lat.iter().any(|v| v.abs() > 90.)
+        {
+            return false;
+        }
+        match &self.shape {
+            Shape::Cap { center, radius } => lon
+                .iter()
+                .zip(lat)
+                .all(|(&x, &y)| angular_distance((x, y), *center) <= *radius),
+            Shape::Sheet {
+                lon_0,
+                lat_range: (south, north),
+                interruptions,
+                ..
+            } => {
+                let relative = |x| normalize_lon(x - lon_0);
+                if lon.iter().zip(lat).any(|(&x, &y)| {
+                    let x = relative(x);
+                    y < *south
+                        || y > *north
+                        || x.abs() >= 180. - GAP
+                        || interruptions.iter().any(|&(cut, northern)| {
+                            (x - cut).abs() <= GAP && if northern { y >= 0. } else { y <= 0. }
+                        })
+                }) {
+                    return false;
+                }
+                for i in 1..perimeter_len {
+                    let (a, b) = (relative(lon[i - 1]), relative(lon[i]));
+                    if (b - a).abs() > 180. {
+                        return false;
+                    }
+                    for &(cut, northern) in interruptions {
+                        if a == b {
+                            // Points on a slit were refused above.
+                            continue;
+                        }
+                        let t0 = (cut - GAP - a) / (b - a);
+                        let t1 = (cut + GAP - a) / (b - a);
+                        let first = t0.min(t1).max(0.);
+                        let last = t0.max(t1).min(1.);
+                        if first <= last {
+                            let at = |t| lat[i - 1] + t * (lat[i] - lat[i - 1]);
+                            if if northern {
+                                at(first).max(at(last)) >= 0.
+                            } else {
+                                at(first).min(at(last)) <= 0.
+                            } {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                true
+            }
+        }
+    }
+
     /// Latitude bounds for a map drawn on a sheet, in degrees. Raster
     /// footprints use the same finite limits as vector domain clipping;
     /// spherical-cap projections have no single latitude interval.
@@ -1092,6 +1167,31 @@ fn num(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sampled_navigation_uses_shifted_seams_interrupted_half_sheets_and_caps() {
+        let rectangle = |domain: &ProjectionDomain, west, south, east, north| {
+            domain.admits_sampled_footprint(
+                &[west, east, east, west, west, (west + east) / 2.],
+                &[north, north, south, south, north, (south + north) / 2.],
+                5,
+            )
+        };
+        let shifted =
+            ProjectionDomain::from_proj4("+proj=eqearth +lon_0=-177", None, 0., 1., 0.).unwrap();
+        assert!(!rectangle(&shifted, 2., -1., 4., 1.));
+        assert!(rectangle(&shifted, 4., -1., 5., 1.));
+        let interrupted =
+            ProjectionDomain::from_proj4("+proj=igh +lon_0=0", None, 0., 1., 0.).unwrap();
+        assert!(!rectangle(&interrupted, -41., 1., -39., 2.));
+        assert!(rectangle(&interrupted, -41., -2., -39., -1.));
+        assert!(!rectangle(&interrupted, -41., -1., -39., 1.));
+        let cap = ProjectionDomain::from_proj4("+proj=ortho +lon_0=0 +lat_0=0", None, 0., 1., 0.)
+            .unwrap();
+        assert!(rectangle(&cap, -1., -1., 1., 1.));
+        assert!(!rectangle(&cap, 88., -1., 90., 1.));
+        assert!(!cap.admits_sampled_footprint(&[], &[], 0));
+    }
 
     fn domain(crs: &str) -> Arc<ProjectionDomain> {
         ProjectionDomain::for_crs(crs, 0.0, 1.0, 0.0)

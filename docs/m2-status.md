@@ -28,8 +28,8 @@ Dependencies must merge before implementation of dependent features begins.
 | #312 | Local light and horizon AO | Foundation merged in [#461](https://github.com/johnymontana/better-cartography/pull/461); exact local CI, native authoring and small-fixture Release cost measurements passed; integrated appearance/Final export acceptance remains open |
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
 | #313, #314 | Masks and tint | Mask foundation merged in [#419](https://github.com/johnymontana/better-cartography/pull/419); tint foundation merged in [#428](https://github.com/johnymontana/better-cartography/pull/428); downstream acceptance remains open |
-| #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes under validation in [#459](https://github.com/johnymontana/better-cartography/pull/459), not yet merged or accepted |
-| #35, #315 | Scene integration and georeferenced raster/SVG export | Scene integration in progress; export follows #35 |
+| #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes merged in [#459](https://github.com/johnymontana/better-cartography/pull/459) after exact CI and final-product native checks |
+| #35, #315 | Scene integration and georeferenced raster/SVG export | Integrated scene/Zoom-to-All source passed 1,190 required-GPU/fixture and 71 app tests; exact-CI/native gates pending. Export follows #35 |
 | #36, #317, #318 | Native authoring, retouch, source refresh and offline integrity | Waiting for their listed dependencies |
 | #320, #40 | Integrated qualification and human acceptance | Pending implementation |
 | #37, #319, #38, #39 | Optional dataset/neural research | Owner deferred to [separate follow-up](https://github.com/johnymontana/better-cartography/milestone/10); remains open |
@@ -231,7 +231,7 @@ shoreline alignment in #35/#315; this foundation does not establish appearance,
 export, whole-process memory, performance qualification or human quality.
 [Exact CI and native evidence](https://github.com/johnymontana/better-cartography/pull/419#issuecomment-6116566775).
 
-The class-polygon implementation (#316) is under validation in PR #459. Its
+The class-polygon implementation (#316) merged in PR #459. Its earlier
 `e5d3f65` candidate passed full local CI on merge `9bcfad0`, base `d46ed55`, with
 1,089 required-GPU/fixture Rust tests (eight existing ignores), 67 app tests,
 21 Python tests and all lint/schema/smoke/budget checks. Maximum interleaved
@@ -253,9 +253,9 @@ cancellable tool window associated with its document. Busy Quit, native tool
 close, parent-document close, duplicate invocation, readable errors and successful
 regeneration now pass. Quit also preserves a prior parent opacity edit without
 publishing the in-flight class layer. The saved project, styles, manual labels and
-managed sources remain intact. Final exact-current-base CI remains the merge gate;
-this record does not yet close #316.
-[Native progress and remaining gates](https://github.com/johnymontana/better-cartography/issues/316#issuecomment-6118414605).
+managed sources remain intact. Final exact-current-base CI and final-product
+native checks passed before merge; the final tuple is recorded below.
+[Final native and CI evidence](https://github.com/johnymontana/better-cartography/issues/316#issuecomment-6119254121).
 
 The tint foundation [#428](https://github.com/johnymontana/better-cartography/pull/428)
 merged as `292db943a7b51160d75f60fb99fd5c747c84486c` after full local CI passed
@@ -365,3 +365,70 @@ experiment does not establish application export acceptance. #32 stays open for
 integrated Alps visual comparison and fixed-scale output through #35/#315; no
 cartographer approval or final terrain appearance pass is implied.
 [Final CI and native-source evidence](https://github.com/johnymontana/better-cartography/pull/429#issuecomment-6117484244).
+
+The local-illumination foundation [#461](https://github.com/johnymontana/better-cartography/pull/461)
+merged as `d46ed5510ed5d4d01f9e020c6d63868ee33bd53d`, with a tree identical to
+exact tested merge `94b01e81495f8a5c08c5ad919cc29ef2e0bafe48`, base
+`76f65864e3ee0f0c3819c9cfada6fb988ccc8a76`, head
+`07d0073b13fe36bd586fdab105513314a2b6fd89`. Required-GPU/fixture local CI passed
+1,071 engine tests (eight intentional ignores), 67 app tests and 21 Python tests;
+strict lint, schema equality, CLI smoke and performance budgets passed, with a
+maximum interleaved scene regression of +0.8%. Native Local/Sky/Combined presets,
+full Undo/Redo, pending-draft Cancel, locked controls, Save As/reopen and unchanged
+managed hashes passed. A separate quiet M3 Max Release run measured six small
+129×131 Mattertal workloads on CPU and Metal, each with one warmup and ten fresh
+processes: all 132 runs completed with zero fallback and stable per-case checksums.
+Those measurements cover radius/ray cost on that fixture, not 100M throughput,
+warm native preview latency or whole-process RSS. #312 remains open for downstream
+canvas/editor/export/DPI and visual acceptance.
+[Native, exact-CI and runtime evidence](https://github.com/johnymontana/better-cartography/issues/312#issuecomment-6117969726).
+
+The class-polygon implementation [#459](https://github.com/johnymontana/better-cartography/pull/459)
+merged as `cebb148820ee31cb30167f89821c82a26c9b4de2`; its tree equals verified
+candidate `a1f2210da5a28c34f1dd1e6f6d1438695e5aee8f`. Final exact local CI passed
+merge `c0b53b9b3d26b738097c0fe11b5ddb237ede8d7f`, base
+`d46ed5510ed5d4d01f9e020c6d63868ee33bd53d`, head
+`be8763adf78be137187e1b5aa739337064b472b3`: 1,089 Rust tests (eight existing
+ignored), 68 app tests and 21 Python tests, plus lint/schema, smoke and performance
+gates. Every interleaved scene comparison was faster than its base. Final-product
+native generation, regeneration, persistence and modeless tool/Quit checks passed.
+[Final native and CI evidence](https://github.com/johnymontana/better-cartography/issues/316#issuecomment-6119254121).
+
+The #35 source integrated with merged #316 passed formatting, strict workspace Clippy and
+1,190 Rust tests with actual GPU and pinned fixtures required (eight existing
+intentional ignores). The source adds bounded asynchronous terrain images to the
+ordinary display list, optional-database scenes, selected-mask/source revalidation,
+shared color warping and immutable export snapshots. Actual Metal/CPU tests check
+absolute colors, alpha and vector/mask alignment in EPSG:2056 and EPSG:3857. A
+gated SceneCache regression distinguishes available completed quality from the
+last successfully submitted list: Final completion cannot relabel retained Preview.
+This is submission evidence, not a display-server presentation callback.
+Terrain-only Zoom to All now includes stored grid metadata without opening DEM
+assets or requiring a database. Nine additional regressions cover exact fitting,
+Undo/Redo, deleted sources, mixed layers, transformed Swiss bounds and projection
+cuts/domain refusal. A successful-CRS controller test now uses a resolved managed
+fixture; unresolved-grid refusal is separately tested before history mutation.
+The integrated source passed schema equality, standard bindings/Debug build and
+71 hostless app tests. Its complete 121,752-byte Metal payload is embedded in the
+final app and the ad-hoc signature verifies. No native launch is inferred from
+hostless tests.
+Before the #316 integration, six bounded 800×600 CLI GPU canvas readbacks completed
+without warnings: terrain
+above/below the exact Natural Earth Switzerland feature in EPSG:2056/3857, plus
+terrain-only and generalized relief. Images were inspected; ordinary vector/CRS
+commands preserved the complete terrain documents and managed hashes. These are
+functional readbacks, not timing, native UI or cartographer acceptance.
+Exact-current-base CI and native Natural Earth
+ordering/continuity/persistence acceptance remain pending; #35 is not accepted.
+
+Initial native #35 QA observed one transient white terrain-only canvas after Zoom
+to All with Final-ready status; it later recovered, and a fresh unique-layer
+trial did not reproduce it. Independent deterministic tests then reproduced an
+empty native picture replay after request-time completion, cross-document
+same-layer-ID picture bleed, and old-Final/new-Final status ambiguity. The narrow
+correction uses actual post-build immutable image identity/dimensions/destination
+for picture keys, and exact submitted-image identity for fallback status. Three
+SkPicture readback regressions plus the gated status case pass in the 1,190-test
+required-GPU/fixture run. The original native timing is not conclusively attributed;
+corrected native acceptance and exact-merge CI are still pending.
+[Initial blocker and regression evidence](https://github.com/johnymontana/better-cartography/issues/35#issuecomment-6119515071).

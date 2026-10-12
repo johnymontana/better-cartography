@@ -194,7 +194,7 @@ pub fn colorize(
     ImageItem {
         width: window.width as u32,
         height: window.height as u32,
-        rgba: Arc::new(rgba),
+        rgba: Arc::new(rgba).into(),
         dest: [0.0, 0.0, vp.width_px as f32, vp.height_px as f32],
     }
 }

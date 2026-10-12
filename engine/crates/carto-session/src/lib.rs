@@ -25,7 +25,7 @@ use carto_data::{DataError, Database, GeoTiffLayout, GeoTiffWriter, sanitize_tab
 use carto_render::build_scene;
 use carto_render::metal::with_shared_renderer;
 use carto_render::{
-    DEFAULT_TILE, Frame, JPEG_MAX_SIDE, JpegError, PngWriter, RenderError, SampleDepth, SceneCache,
+    DEFAULT_TILE, JPEG_MAX_SIDE, JpegError, PngWriter, RenderError, SampleDepth, SceneCache,
     SceneOptions, Strip, StripRenderer, ViewTransform, Viewport, build_scene_with, has_alpha,
     map_scale_denominator, render_tiled, write_jpeg, write_svg,
 };
@@ -38,6 +38,7 @@ pub mod terrain;
 mod terrain_assets;
 pub mod terrain_execution;
 pub mod terrain_masks;
+pub mod terrain_render;
 pub use terrain_assets::{
     ManagedAssetLease, TerrainAssetStore, TerrainSourceCheck, TerrainSourceOwnership,
     TerrainSourceVerification,
@@ -1141,6 +1142,7 @@ fn check_not_feature_id(name: &str) -> Result<(), SessionError> {
 
 pub struct Session {
     terrain_assets: TerrainAssetStore,
+    terrain_scene: Option<std::sync::Arc<terrain_render::TerrainSceneController>>,
     terrain_authoring: terrain::TerrainAuthoringState,
     project: Project,
     history: History,
@@ -1180,6 +1182,7 @@ impl Session {
         carto_data::runtime::begin_use();
         Session {
             terrain_assets: TerrainAssetStore::default(),
+            terrain_scene: None,
             terrain_authoring: terrain::TerrainAuthoringState::default(),
             package_working: None,
             project: Project::new(name),
@@ -1237,6 +1240,7 @@ impl Session {
                 }
                 Ok::<_, SessionError>(())
             })?;
+        self.terrain_model_changed();
         Ok(true)
     }
 
@@ -1555,6 +1559,7 @@ impl Session {
             return Ok(false);
         }
         self.history.execute(&mut self.project, command(layer_id))?;
+        self.terrain_model_changed();
         Ok(true)
     }
 
@@ -1602,6 +1607,7 @@ impl Session {
             &mut self.project,
             Box::new(MoveLayer::new(layer_id, parent, index)),
         )?;
+        self.terrain_model_changed();
         Ok(true)
     }
 
@@ -1628,6 +1634,7 @@ impl Session {
         let command = GroupLayers::new(ids, name);
         let group = command.group_id;
         self.history.execute(&mut self.project, Box::new(command))?;
+        self.terrain_model_changed();
         self.layer_summary(group)
     }
 
@@ -1637,6 +1644,7 @@ impl Session {
         self.check_unlocked_within(layer_id)?;
         self.history
             .execute(&mut self.project, Box::new(UngroupLayers::new(layer_id)))?;
+        self.terrain_model_changed();
         Ok(())
     }
 
@@ -1886,6 +1894,7 @@ impl Session {
             &mut self.project,
             Box::new(SetLayerVisibility::new(id, visible)),
         )?;
+        self.terrain_model_changed();
         Ok(())
     }
 
@@ -2009,12 +2018,9 @@ impl Session {
         out
     }
 
-    /// Set the view to the union of every table-backed vector layer's and
-    /// raster layer's extent.
+    /// Set the view to the union of vector, raster and stored terrain-grid
+    /// extents. A terrain/raster-only project needs no vector database.
     pub fn zoom_to_all(&mut self) -> Result<bool, SessionError> {
-        if self.db.is_none() {
-            return Err(SessionError::NoDatabase);
-        }
         let Some(extent) = self.data_extent()? else {
             return Ok(false);
         };
@@ -2022,22 +2028,22 @@ impl Session {
         Ok(true)
     }
 
-    /// The extent that shows every table-backed vector layer and raster
+    /// The extent that shows every table-backed vector, raster and terrain
     /// layer, in the map CRS and padded by 5 %: the view [`zoom_to_all`](Self::zoom_to_all)
     /// sets, and the "all layers" extent of an export. `None` when there is
-    /// no data to show (or no database).
+    /// no data to show. Terrain bounds use only the stored processing grid.
     pub fn data_extent(&self) -> Result<Option<Bbox>, SessionError> {
         self.data_extent_in(&self.project.crs.to_auth_string())
     }
 
-    /// The view extent that shows every table-backed vector layer and every
-    /// raster layer in `target_crs`, padded by 5 %, or `None` when there is
+    /// The view extent that shows vectors, rasters and stored terrain grids
+    /// in `target_crs`, padded by 5 %, or `None` when there is
     /// no data to show. A raster that cannot be read is left out.
     fn data_extent_in(&self, target_crs: &str) -> Result<Option<Bbox>, SessionError> {
         Ok(self.data_bounds(target_crs)?.map(|ext| ext.padded(0.05)))
     }
 
-    /// The union of every table-backed vector layer's and raster layer's
+    /// The union of vector, raster and stored terrain-grid
     /// extent in `target_crs`, unpadded, or `None` when there is no data.
     fn data_bounds(&self, target_crs: &str) -> Result<Option<Bbox>, SessionError> {
         let mut union: Option<Bbox> = None;
@@ -2056,6 +2062,21 @@ impl Session {
             None => union = Some(ext),
         };
         for layer in leaves {
+            if let LayerKind::Terrain { document } = &layer.kind {
+                let processing = document.processing.as_ref().ok_or_else(|| {
+                    SessionError::Other(format!(
+                        "Terrain “{}” has no resolved processing grid; configure it before fitting the view",
+                        layer.name
+                    ))
+                })?;
+                let extent =
+                    carto_data::terrain::processing_grid_extent(&processing.grid, target_crs)
+                        .map_err(|error| {
+                            SessionError::Other(format!("Terrain “{}”: {error}", layer.name))
+                        })?;
+                include(extent);
+                continue;
+            }
             if let LayerKind::Raster { source, .. } = &layer.kind {
                 let Some(path) = source.file_path() else {
                     continue;
@@ -2134,12 +2155,15 @@ impl Session {
     fn after_history(&mut self) {
         if self.history.last_touched_data() {
             self.invalidate_data();
+        } else {
+            self.terrain_model_changed();
         }
     }
 
     /// Invalidate caches and exports after a logical database mutation.
     fn invalidate_data(&mut self) {
         self.data_revision = self.data_revision.wrapping_add(1);
+        self.terrain_model_changed();
         self.scene.invalidate();
     }
 
@@ -3210,19 +3234,35 @@ impl Session {
         };
         let points = |px: u32| ((px as f64 / scale).round() as u32).max(1);
         let viewport = Viewport::fit(extent, points(target.width), points(target.height));
-        let empty = DisplayList::default();
+        self.synchronize_terrain_scene(if kind == Some(FrameKind::Live) {
+            carto_core::terrain::TerrainQuality::Preview
+        } else {
+            carto_core::terrain::TerrainQuality::Final
+        })?;
+        self.scene
+            .set_terrain_database_version(self.db.as_ref().map(|db| {
+                carto_render::terrain_scene::TerrainDatabaseVersion {
+                    database_id: db.id(),
+                    revision: self.data_revision,
+                }
+            }));
         self.scene.set_assets(&self.assets);
+        self.scene
+            .set_terrain_target(Some((target.width, target.height, scale)));
         let cache_dir = self.raster_package_dir().map(Path::to_path_buf);
         self.scene.set_package_dir(cache_dir.as_deref());
-        let frame = match (&self.db, kind) {
-            (Some(db), Some(kind)) => self.scene.frame(db, &self.project, viewport, kind)?,
-            (Some(db), None) => self.scene.settled_scene(db, &self.project, viewport)?,
-            (None, _) => Frame {
-                list: &empty,
-                transform: ViewTransform::IDENTITY,
-                stale: false,
-                pictures: None,
-            },
+        let frame = match kind {
+            Some(kind) => self.scene.frame_with_optional_database(
+                self.db.as_ref(),
+                &self.project,
+                viewport,
+                kind,
+            )?,
+            None => self.scene.settled_scene_with_optional_database(
+                self.db.as_ref(),
+                &self.project,
+                viewport,
+            )?,
         };
         if *self.last_warnings.borrow() != frame.list.warnings {
             self.last_warnings.replace(frame.list.warnings.clone());
@@ -3247,6 +3287,9 @@ impl Session {
                 )
             })
         }?;
+        if let Some(terrain) = &self.terrain_scene {
+            terrain.record_submitted(&self.project, frame.list);
+        }
         Ok(())
     }
 
@@ -3279,9 +3322,6 @@ impl Session {
     #[cfg(feature = "offscreen")]
     pub fn render_png_gpu(&mut self, width: u32, height: u32) -> Result<Vec<u8>, SessionError> {
         use carto_render::metal::offscreen::Offscreen;
-        if self.db.is_none() {
-            return Err(SessionError::NoDatabase);
-        }
         if width == 0 || height == 0 {
             return Err(RenderError::Surface(width, height).into());
         }
@@ -4259,7 +4299,7 @@ mod tests {
             root.push(Item::Image(ImageItem {
                 width: 1,
                 height: 1,
-                rgba: std::sync::Arc::new(vec![255, 0, 0, 255]),
+                rgba: std::sync::Arc::new(vec![255, 0, 0, 255]).into(),
                 dest: [0.0, 0.0, 4.0, 4.0],
             }));
         }

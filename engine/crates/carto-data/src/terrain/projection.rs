@@ -213,7 +213,7 @@ pub(super) fn wkt2(srs: &SpatialRef) -> Result<String> {
     unsafe { gdal_sys::VSIFree(text.cast()) };
     result
 }
-fn reject_dynamic(srs: &SpatialRef) -> Result<()> {
+pub(super) fn reject_dynamic(srs: &SpatialRef) -> Result<()> {
     if unsafe { gdal_sys::OSRGetCoordinateEpoch(srs.to_c_hsrs()) } != 0.0 {
         return Err(TerrainReadError::InvalidTransform(
             "epoch-tagged terrain CRS requires explicit epoch support".into(),
@@ -302,7 +302,7 @@ pub(crate) fn validate_grid(grid: &ProcessingGrid) -> Result<()> {
     }
     Ok(())
 }
-fn area(grid: &ProcessingGrid) -> Result<Bbox> {
+fn area(grid: &ProcessingGrid, display: bool) -> Result<Bbox> {
     let mut source = SpatialRef::from_definition(&grid.crs.to_auth_string())
         .map_err(|_| invalid("processing CRS unavailable"))?;
     let mut target = SpatialRef::from_epsg(4326).map_err(|_| invalid("WGS84 unavailable"))?;
@@ -333,7 +333,15 @@ fn area(grid: &ProcessingGrid) -> Result<Bbox> {
             result.max_y = result.max_y.max(y[0]);
         }
     }
-    if result.max_x - result.min_x > 180.0 {
+    if display && result.max_x - result.min_x > 180.0 {
+        // Display may place a prepared processing grid on a world map. Use a
+        // conservative complete longitude AOI instead of choosing a local datum
+        // operation from wrapped samples. The executable operation must still
+        // be a single pinned static pipeline; domain/fold checks happen while
+        // sampling. Source preparation retains its compact-region restriction.
+        result.min_x = -180.0;
+        result.max_x = 180.0;
+    } else if result.max_x - result.min_x > 180.0 {
         return Err(invalid(
             "antimeridian-spanning terrain preparation needs a split processing region",
         ));
@@ -348,7 +356,26 @@ pub(crate) fn resolve(
 ) -> Result<ResolvedHorizontalOperation> {
     validate_grid(grid)?;
     control.check_cancelled()?;
-    let aoi = area(grid)?;
+    let aoi = area(grid, false)?;
+    resolve_in_area(grid, source, control, aoi)
+}
+
+pub(super) fn resolve_display(
+    grid: &ProcessingGrid,
+    map_crs: &Crs,
+    control: &TerrainReadControl,
+) -> Result<ResolvedHorizontalOperation> {
+    validate_grid(grid)?;
+    control.check_cancelled()?;
+    resolve_in_area(grid, map_crs, control, area(grid, true)?)
+}
+
+fn resolve_in_area(
+    grid: &ProcessingGrid,
+    source: &Crs,
+    control: &TerrainReadControl,
+    aoi: Bbox,
+) -> Result<ResolvedHorizontalOperation> {
     let context = Context::new()?;
     let from = Object::new(&context, &horizontal(&grid.crs)?.to_auth_string())?;
     let to = Object::new(&context, &source.to_auth_string())?;

@@ -559,6 +559,7 @@ mod tests {
 
 /// Plain source metadata captured under the engine lock. Verification is an
 /// explicit worker operation and never changes model/history/source revisions.
+#[derive(Clone)]
 pub struct TerrainSourceCheck {
     document: carto_core::terrain::TerrainDocument,
     store: TerrainAssetStore,
@@ -576,43 +577,65 @@ impl crate::Session {
         })
     }
 }
+/// Retains the coherent managed root while the native prepared snapshot is in use.
+pub(crate) struct PreparedTerrainSources {
+    pub sources: PreparedElevationSources,
+    _store: TerrainAssetStore,
+    _root: Arc<tempfile::TempDir>,
+}
 impl TerrainSourceCheck {
+    pub(crate) fn new(
+        document: carto_core::terrain::TerrainDocument,
+        store: TerrainAssetStore,
+    ) -> Self {
+        Self { document, store }
+    }
+    pub(crate) fn prepare(
+        &self,
+        control: &TerrainReadControl,
+    ) -> Result<PreparedTerrainSources, SessionError> {
+        check(control)?;
+        let store = self
+            .store
+            .materialize(&self.document.managed_files, control)?;
+        let root = store.root()?;
+        let resolver = TerrainResolver {
+            package_dir: Some(root.path().to_path_buf()),
+            ..Default::default()
+        };
+        let processing = self
+            .document
+            .processing
+            .as_ref()
+            .ok_or_else(|| fail("Terrain processing grid is unresolved"))?;
+        let preprocessing = self
+            .document
+            .preprocessing
+            .as_ref()
+            .ok_or_else(|| fail("Terrain preprocessing policy is unresolved"))?;
+        let sources = carto_data::terrain::reopen_elevation_sources(
+            &self.document.sources,
+            &processing.grid,
+            preprocessing,
+            &resolver,
+            control,
+        )?;
+        check(control)?;
+        Ok(PreparedTerrainSources {
+            sources,
+            _store: store,
+            _root: root,
+        })
+    }
     pub fn verify(
         self,
         control: &TerrainReadControl,
     ) -> Result<TerrainSourceVerification, SessionError> {
         check(control)?;
-        let result = (|| {
-            let store = self
-                .store
-                .materialize(&self.document.managed_files, control)?;
-            let root = store.root()?;
-            let resolver = TerrainResolver {
-                package_dir: Some(root.path().to_path_buf()),
-                ..Default::default()
-            };
-            let processing = self
-                .document
-                .processing
-                .as_ref()
-                .ok_or_else(|| fail("Terrain processing grid is unresolved"))?;
-            let preprocessing = self
-                .document
-                .preprocessing
-                .as_ref()
-                .ok_or_else(|| fail("Terrain preprocessing policy is unresolved"))?;
-            carto_data::terrain::reopen_elevation_sources(
-                &self.document.sources,
-                &processing.grid,
-                preprocessing,
-                &resolver,
-                control,
-            )?;
-            Ok::<_, SessionError>(())
-        })();
+        let result = self.prepare(control);
         check(control)?;
         Ok(match result {
-            Ok(()) => TerrainSourceVerification {
+            Ok(_) => TerrainSourceVerification {
                 ready: true,
                 diagnostics: vec![],
             },

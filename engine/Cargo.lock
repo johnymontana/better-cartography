@@ -661,6 +661,7 @@ dependencies = [
  "rayon",
  "resvg",
  "serde_json",
+ "skia-bindings",
  "skia-safe",
  "tempfile",
  "thiserror 2.0.21",

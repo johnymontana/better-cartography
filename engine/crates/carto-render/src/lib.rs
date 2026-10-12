@@ -6,6 +6,7 @@
 pub mod cache;
 pub mod geometry;
 mod hatch;
+mod image_resource;
 mod labels;
 mod markers;
 pub mod metal;
@@ -17,6 +18,7 @@ mod raster_loader;
 pub mod scene;
 pub mod svg;
 pub mod svg_symbol;
+pub mod terrain_scene;
 mod text;
 
 pub use cache::{Frame, FrameKind, SceneCache, SceneObserver};
@@ -53,3 +55,6 @@ pub enum RenderError {
     #[error("SVG precision must be 0 to {max}, got {0}", max = SvgOptions::MAX_PRECISION)]
     SvgPrecision(usize),
 }
+
+#[cfg(test)]
+mod terrain_picture_tests;

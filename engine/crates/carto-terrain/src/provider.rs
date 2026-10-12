@@ -8,7 +8,15 @@ use std::sync::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerrainReadError {
     Cancelled,
-    BudgetExceeded { requested: u64, available: u64 },
+    /// Transient queue pressure. Retry only after the scheduler capacity epoch
+    /// advances; notifying submissions receive one wakeup at that boundary.
+    SchedulerBusy {
+        capacity_epoch: u64,
+    },
+    BudgetExceeded {
+        requested: u64,
+        available: u64,
+    },
     InvalidSource(String),
     SourceChanged(String),
     InvalidConfiguration(String),
@@ -21,6 +29,7 @@ impl std::fmt::Display for TerrainReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Cancelled => f.write_str("terrain read cancelled"),
+            Self::SchedulerBusy { .. } => f.write_str("terrain worker queue is busy"),
             Self::BudgetExceeded {
                 requested,
                 available,

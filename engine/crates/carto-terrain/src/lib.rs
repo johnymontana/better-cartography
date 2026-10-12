@@ -5,6 +5,7 @@
 //! what exports use when GPU memory is tight.
 
 pub mod classes;
+pub mod color_sampling;
 pub mod contours;
 pub mod executor;
 pub mod fill;

@@ -481,7 +481,7 @@ mod tests {
             items: vec![Item::Image(ImageItem {
                 width: 1,
                 height: 1,
-                rgba: Arc::new(vec![1, 2, 3, 255]),
+                rgba: Arc::new(vec![1, 2, 3, 255]).into(),
                 dest: [0.0, 0.0, 10.0, 10.0],
             })],
             ..Fragment::default()

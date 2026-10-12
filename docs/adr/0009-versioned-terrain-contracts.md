@@ -867,3 +867,137 @@ refusal is an explicit Auto fallback or RequireMetal error, and actual producer
 identity continues through downstream cache keys. These bounds are admission
 policy, not a measured performance claim; actual-device parity/resource tests and
 pinned terrain evidence remain required before feature acceptance.
+
+### Canvas terrain ownership and worker policy (#35)
+
+Canvas requests use one process-wide terrain scheduler and allocation ledger,
+requesting 512 MiB under the existing physical-RAM cap. Additional documents share
+that budget and worker rather than multiplying them. Tests may inject a separate
+scheduler/backend/budget. Each document/layer gets a process-unique preview
+channel. Closing a document cancels/releases only its channels, without joining
+the shared worker on the UI thread. Released channels free registry entries and
+invalidate delivered results; unique ticket serials prevent a reused explicit
+channel/generation from revalidating an old delivery. Immutable export work has
+separate cancellation/lifetime and is not cancelled as a preview (#315).
+
+One aggregate generation includes source/mask preparation, bounded execution
+windows, display resampling, encoding and publication. Queue retirement, failed
+result sends and automatic payload destruction occur outside the generation
+mutex. The short publication callback receives an immutable retained result and
+must not call Session, observers or the scheduler. Observer notification happens
+after unlocking. Inline task/result allocations and their retained buffers carry
+leases; no API detaches a published result's allocation from its ownership.
+
+An `ImageItem` retains immutable `ImagePixels`. The renderer transfers one retained
+pixel owner into SkData's supported release callback without copying the pixels.
+SkImages, nested Pictures and their clones thereby keep the host allocation charge
+alive even after scene/session eviction. Each immutable pixel resource also has a
+process-unique, clone-stable runtime ID. Native terrain picture keys include the
+actual built image ID, dimensions and destination, rather than relying only on a
+controller version sampled before request-time completion. This separates same-ID
+document copies and empty-pending versus completed fragments without changing
+semantic executor caches. The runtime ID never enters durable serialization or
+pixel-value equality. The callback can run on another thread,
+requires Send+Sync ownership and cannot unwind through C++. This establishes host
+pixel lifetime only: native GPU texture/surface/cache allowances and in-flight
+commands must be bounded and measured independently before whole canvas memory
+claims. A soft Skia cache limit alone does not bound pinned resources or total RSS.
+
+Scene assembly accepts an optional vector database. Raster/terrain-only documents
+need no synthetic database; a table-backed vector or external vector mask reports
+its missing database explicitly. Zoom to All likewise accepts an absent vector
+database and includes each stored processing-grid rectangle alongside ordinary
+vector/raster bounds, including nested and hidden layers under existing All rules.
+It uses no DEM/source reads: a fixed 64-interval perimeter and centre navigation
+fit uses traditional XY order. The existing projection-domain metadata admits
+samples in the target's geographic datum/prime meridian, rejecting its known
+latitude limits, caps, central-meridian sheet cut and hemispheric interruptions.
+Same-CRS fitting retains exact stored bounds after this admission. Invalid or
+unresolved grids, failed samples and geographic wrapping fail before the
+view/history mutation. This sampled fit is not a display-coverage proof or a new
+pinned execution operation.
+Terrain pixel centres come from the inverse of
+the actual canvas point-to-device transform, including rounded point dimensions
+and fractional backing scale. The fixed processing grid and durable map scale do
+not change with canvas pixel dimensions. Current nonzero view-rotation limitations
+remain explicit. Both transformed whole-scene fallback paths refuse incompatible
+terrain model/source/mask/CRS state; compatible pans retain world placement.
+
+Requested quality is selected in the shared Session: live viewport gestures or a
+still-valid active terrain edit token request Preview for that layer; a settled
+layer without an active token requests Final. Other layers are unaffected by an
+inspector gesture. Status distinguishes requested quality, the latest compatible
+completed image's available quality, and the last successfully submitted canvas
+list's quality. Immutable pixel provenance follows retained display lists; a
+Final completion cannot relabel an older Preview frame retained by SceneCache.
+The latch records exact immutable image identity too: a previous Final at another
+viewport remains an explicit fallback until the newly completed image is submitted.
+Only a successful renderer submission updates that display latch, and a submitted
+blank frame clears it. Completed-image statistics are not frame statistics or
+progress percentages. Immutable export capture keeps its explicit caller-supplied
+quality policy.
+
+Completed terrain images are quarantined when a referenced database epoch changes.
+The worker compares newly prepared selected-content fingerprints, verifies current
+source revisions, and reuses the retained image only when its quality, world/pixel
+lattice and pinned display operation also match. Unrelated table edits may therefore
+reuse masks, numeric cache entries and image ownership; changed selected geometry
+cannot pass that proof. A later epoch/model mutation retires the publication channel
+immediately, including between preparation and delivery. Layer/ancestor visibility
+and scale-range metadata similarly retire eligibility without native work under the
+Session lock. Locking a layer/ancestor revokes its transient authoring gesture;
+starting a replacement gesture withdraws the previous preview before another draw.
+
+Canvas color uses the shared premultiplied linear-sRGB area/bilinear sampler, then
+canonical unpremultiplied sRGB RGBA8 encoding at the IR boundary. Finite adaptive
+patches require convex unfurled geometry and a nine-probe residual of at most 0.05
+processing pixels, with depth at most six. Mixed sampled projection-domain patches
+may subdivide to depth twelve: unresolved coverage of at most 1/1024 of an output
+pixel is transparent in the complete-pixel denominator; greater loss is an explicit
+error. This bounds only observed mixed leaves, not unsampled islands (nine invalid
+samples are admitted as outside). Inverse/forward consistency rejects clamped PROJ
+rim coordinates. Two-dimensional datum operations can discard ellipsoid height,
+making their nominal inverse approximate: the Swiss datum regression measured a
+1.7 mm forward residual, incorrectly rejected by the numerical domain guard.
+Display sampling now permits at most three checked local Newton corrections of
+that inverse seed through the same pinned forward operation. Derivative probes
+are 0.01–1 metre in the processing CRS; each correction and total displacement
+stay within one metre per ordinate (an L∞ bound). Nonfinite, ill-conditioned or nonconverging neighborhoods
+remain outside; the final guard is unchanged at `1e-9 + 1e-12 * |map coordinate|`.
+One counted warp transform probe uses at most eleven native PROJ calls: the
+inverse seed plus up to ten forward calls. It does not select
+another operation, wrap coordinates or relax the domain threshold.
+Display operation selection admits a conservative global longitude
+AOI for a world grid; elevation-source preparation keeps its compact-region rule.
+Discontinuities, folds, resource changes and unsupported operations are not repaired
+by wrapping or choosing a different pipeline during rendering.
+
+The canvas policy permits at most 65,536 in-grid candidate cells per footprint,
+256 million candidates and 512 million transform probes per job, with 128-square
+processing windows, eight retained color windows, and a 16,777,216-pixel output cap.
+Outside-grid area is clipped for work admission while retaining the full footprint
+denominator. These bounds permit source-area workloads above 100 million cells by
+count; they are not throughput evidence. Fixed processing resolution, ground radii,
+map-scale intent and requested quality never change to meet the canvas work limit.
+The pure sampler and warp expose explicit limits for deterministic resource tests.
+
+Native terrain frames reserve a separate process-wide 512 MiB workload allowance
+before drawing: two aligned RGBA copies per owned image occurrence for staging and
+texture work, BGRA8 main MSAA/resolve surfaces, and conservative isolated-group
+surface allowances. A callback-free surface flush first resolves the wrapped MSAA surface into the
+drawable. The reservation then transfers only through context-wide Skia flush,
+whose finished callback covers preceding work and native failure/teardown paths;
+surface/image overloads can return before callback adoption and are not used for
+this ownership boundary. Failed submit never releases the reservation manually.
+The callback touches only atomic accounting, not Session, renderer or UI locks.
+Skia's resource cache additionally has a 128 MiB soft limit. These explicit workload
+coefficients and host leases do not claim a hard bound on opaque driver allocations
+or whole-process RSS; those require the measured #320 qualification.
+
+The immutable export seam captures metadata and asset leases under Session, prepares
+sources/masks/operations off-lock, and requires a fresh short model plus selected-data
+publication proof before completion. A published snapshot owns prepared source and
+mask lifetimes independently of preview closure and executes with its own cancellation
+control. Reopened sources and the exact captured display operation verify identities
+again. The seam shares execution and color warping with canvas; output layout,
+DPI/strip policy and file publication remain #315 responsibilities.

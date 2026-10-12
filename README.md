@@ -85,8 +85,8 @@ Use **File › Import Terrain…** for a numeric GeoTIFF/VRT or HTTPS COG. Selec
 inspect its metadata, and supply height units or a source CRS override only when needed.
 Choose a projected metric processing CRS appropriate to the area, a cell size in metres,
 and a map-scale denominator. **Prepare** fits the processing grid to the source extent;
-**Add** commits the prepared terrain as one undoable layer. Relief previews are not yet
-available in this authoring slice.
+**Add** commits the prepared terrain as one undoable layer. Its relief is prepared in the
+background for the canvas; the inspector reports pending work and any source or rendering error.
 
 **Copy elevation into map** preserves an ordinary local TIFF inside the `.bcarto` package.
 Leave VRTs and remote sources linked; materialize a VRT to GeoTIFF first if you need a
@@ -154,6 +154,30 @@ For a remote source, use `"location": {"type": "https", "url": "https://…/dem.
 `show`, `validate` and `presets` do not save the package. `validate` checks document
 structure, not current source availability. Successful mutations save the package once.
 
+### Terrain on the canvas
+
+Prepared terrain draws in the ordinary layer stack alongside vectors and rasters,
+including layer/group opacity and selected vector masks. Terrain-only documents
+need no vector database; **Zoom to All** fits their stored processing grids even
+when an elevation source is unavailable. Rendering still reports a missing source
+instead of substituting new data.
+
+Pan, zoom and terrain-setting gestures request background previews. Compatible
+relief remains visible while replacement work finishes; the inspector distinguishes
+available output from the Preview or Final image last submitted to the canvas and
+reports errors or CPU fallback. Display zoom does not alter stored ground-unit
+filter settings or map scale. Nonzero canvas rotation reports the current terrain
+limitation explicitly.
+
+The CLI can read back the same canvas path on a Mac with Metal:
+
+```sh
+carto render /tmp/terrain.bcarto --gpu --width 800 --height 600 --out /tmp/terrain.png
+```
+
+Terrain file-export/DPI support remains the separate #315 workflow; this canvas
+readback does not establish georeferenced export or print-resolution acceptance.
+
 ### Scale-aware relief settings
 
 Terrain graphs support Gaussian, bilateral and Perona–Malik elevation filtering,
@@ -170,8 +194,8 @@ carto terrain project /tmp/terrain.bcarto scale "$layer" 500000
 
 The existing native Terrain Settings sheet preserves these typed graphs, can
 save them as editable project presets, and edits their explicit scale. Dedicated
-filter controls and rendered terrain previews follow in the terrain-editor and
-scene-integration work. The presets are editable starting points, not an official
+filter controls follow in the terrain editor; the canvas evaluates the current
+graph through the shared engine. The presets are editable starting points, not an official
 Swiss style. [Definitions, finite support, limits and comparison recipes](testdata/terrain/generalization/README.md)
 record the exact settings. Legacy pixel-radius terrain remains unresolved until
 its processing resolution and replacement settings are explicitly supplied.
