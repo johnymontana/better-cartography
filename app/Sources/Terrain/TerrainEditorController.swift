@@ -101,6 +101,7 @@ final class TerrainEditorController {
             }
         } catch {
             pending.cancel()
+            draft.clear()
             sourceRequest.cancel()
             unavailable = true
             self.error = TerrainEditorError.message(error)
@@ -109,6 +110,11 @@ final class TerrainEditorController {
 
     func reload() {
         guard let document, !shuttingDown else { return }
+        // A clean focused field may outlive its accepted/autosaved draft.
+        // Explicit reload also retires that presentation and its callbacks,
+        // even when pending.cancel() has no remaining registration to cancel.
+        pending.cancel()
+        draft.clear()
         do {
             locked = document.isLocked || document.state.isLocked(layerID)
             summary = try document.engine.terrainSummary(layerId: layerID)
@@ -267,6 +273,7 @@ final class TerrainEditorController {
     func select(_ id: String?) {
         guard id != selectedNode else { return }
         guard flush() else { return }
+        draft.clear()
         selectedNode = id
         refreshRows()
     }
@@ -317,8 +324,16 @@ final class TerrainEditorController {
         }
     }
 
-    func parameter(_ parameter: TerrainParameterSpec, value: TerrainParameterValueSpec, finish: Bool = false) {
+    func parameter(_ parameter: TerrainParameterSpec, value: TerrainParameterValueSpec,
+                   finish: Bool = false, replacingFields: Bool = false) {
         guard editable else { return }
+        if replacingFields {
+            // Table insertion/removal can reuse an index for a different
+            // point/stop. Validate the old draft before retiring its fields;
+            // invalid text must remain correctable rather than disappear.
+            guard flush() else { return }
+            draft.clear()
+        }
         draft.change(fieldID(parameter.key)) { try update(parameter.key, value: value) }
         if finish { _ = flush() }
     }

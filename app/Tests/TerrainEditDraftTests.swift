@@ -2,9 +2,50 @@
 import Foundation
 import CartoEngine
 import Testing
+import SwiftUI
 
 @MainActor
 struct TerrainEditDraftTests {
+    @Test func retiredNumberBindingCannotChangeRetainedSpellingOrNewDraft() throws {
+        var candidate = 370.0
+        var retained: String?
+        var saved: [Double] = []
+        let draft = TerrainEditDraft(register: {}, validate: {}, preview: {},
+                                     commit: { saved.append(candidate) }, cancel: {})
+        func binding(_ field: TerrainDraftFieldCallbacks) -> Binding<String> {
+            TerrainNumberControl.editingBinding(text: Binding(
+                get: { draft.numberText("radius", value: candidate) },
+                set: { raw in
+                    field.perform { draft.number("radius", title: "Radius", text: raw) { candidate = $0 } }
+                }), retained: Binding(get: { retained }, set: { retained = $0 }), field: field)
+        }
+        let oldField = draft.fieldCallbacks()
+        let old = binding(oldField)
+        old.wrappedValue = "3"
+        try draft.accept()
+        #expect(saved == [3] && retained == "3" && !draft.isDirty)
+        // The old callback still shares the native control's retained state.
+        // It must not change that state before its outer model guard refuses.
+        old.wrappedValue = "-"
+        #expect(retained == "3" && old.wrappedValue == "3" && !draft.isDirty)
+        let fresh = binding(draft.fieldCallbacks())
+        fresh.wrappedValue = "380"
+        old.wrappedValue = "999"
+        #expect(retained == "380" && candidate == 380 && draft.isDirty)
+        try oldField.perform { try draft.accept() }
+        #expect(saved == [3] && draft.isDirty)
+        try draft.accept()
+        #expect(saved == [3, 380] && retained == "380")
+        fresh.wrappedValue = "-"
+        #expect(retained == "380" && !draft.isDirty && draft.errors.isEmpty)
+        let cancelled = binding(draft.fieldCallbacks())
+        cancelled.wrappedValue = "-"
+        draft.discard()
+        retained = nil // Explicit native identity replacement discards its state.
+        cancelled.wrappedValue = "-"
+        #expect(retained == nil && !draft.isDirty && draft.errors.isEmpty)
+    }
+
     @Test func retiredNativeFieldCannotRestoreInvalidTextOrAcceptNewDraft() throws {
         var registered = 0
         var candidate = 300.0
