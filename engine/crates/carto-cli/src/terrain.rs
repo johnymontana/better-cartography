@@ -180,7 +180,7 @@ pub fn run(action: TerrainAction) -> Result<()> {
             println!(
                 "{}",
                 serde_json::to_string_pretty(
-                    &carto_session::terrain::builtin_generalization_presets()?
+                    &carto_session::terrain::builtin_terrain_presets()?
                 )?
             );
             return Ok(());

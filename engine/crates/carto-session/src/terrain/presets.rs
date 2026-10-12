@@ -33,7 +33,7 @@ impl Session {
         layer: &str,
         name: &str,
     ) -> Result<bool, SessionError> {
-        let preset = builtin_generalization_presets()?
+        let preset = builtin_terrain_presets()?
             .into_iter()
             .find(|p| p.id == name)
             .ok_or_else(|| error("built-in terrain preset not found"))?;
@@ -100,4 +100,16 @@ mod tests {
             }
         ));
     }
+}
+
+/// Full frozen starter catalog, including the independent sky-view composition.
+pub fn builtin_terrain_presets() -> Result<Vec<TerrainPreset>, SessionError> {
+    let mut presets = builtin_generalization_presets()?;
+    let sky: TerrainPreset = serde_json::from_str(include_str!(
+        "presets/multidirectional-sky-view-25000-v1.json"
+    ))
+    .map_err(|e| error(e.to_string()))?;
+    sky.validate().map_err(diagnostics)?;
+    presets.push(sky);
+    Ok(presets)
 }

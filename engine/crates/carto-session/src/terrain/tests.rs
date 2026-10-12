@@ -847,3 +847,248 @@ fn tint_preset_node_edits_undo_and_save_as_preserve_exact_metres_and_assets() {
         );
     }
 }
+
+#[test]
+fn editor_many_candidate_previews_commit_once_and_invalid_candidate_keeps_last_valid() {
+    let (_dir, mut s, id) = session();
+    let original = s.terrain_document(&id).unwrap();
+    let saved = s.project_json().unwrap();
+    let token = s.begin_terrain_edit(&id).unwrap();
+    for altitude in [10., 20., 30., 40.] {
+        let mut node = original.pipeline.nodes[0].clone();
+        if let TerrainOperation::Classic { altitude_deg, .. } = &mut node.operation {
+            *altitude_deg = altitude;
+        } else {
+            panic!("initial light");
+        }
+        s.preview_terrain_node(token, node).unwrap();
+        assert_eq!(s.project_json().unwrap(), saved);
+    }
+    let valid = s.terrain_preview(token).unwrap();
+    let mut bad = valid.pipeline.clone();
+    bad.nodes[0].operation = TerrainOperation::Classic {
+        elevation: TerrainInput::OriginalElevation,
+        algorithm: ClassicAlgorithm::HornLambertV1,
+        azimuth_deg: 315.,
+        altitude_deg: 0.,
+        z_factor: 1.,
+    };
+    assert!(s.preview_terrain_candidate(token, bad, 25000.).is_err());
+    assert_eq!(s.terrain_preview(token).unwrap(), valid);
+    assert!(s.commit_terrain_edit(token).unwrap());
+    assert_eq!(s.terrain_document(&id).unwrap(), valid);
+    s.undo().unwrap();
+    assert_eq!(s.terrain_document(&id).unwrap(), original);
+    s.redo().unwrap();
+    assert_eq!(s.terrain_document(&id).unwrap(), valid);
+    let token = s.begin_terrain_edit(&id).unwrap();
+    assert!(!s.commit_terrain_edit(token).unwrap());
+}
+#[test]
+fn editor_compare_preserves_current_draft_and_reset_is_one_reversible_settings_edit() {
+    let (_dir, mut s, id) = session();
+    let original = s.terrain_document(&id).unwrap();
+    let baseline = s.capture_terrain_editor_baseline(&id).unwrap();
+    s.set_terrain_settings(
+        &id,
+        TerrainSettings {
+            map_scale_denominator: 50_000.,
+        },
+    )
+    .unwrap();
+    let current = s.terrain_document(&id).unwrap();
+    let token = s.begin_terrain_edit(&id).unwrap();
+    s.preview_terrain_candidate(token, current.pipeline.clone(), 100_000.)
+        .unwrap();
+    let pending = s.terrain_preview(token).unwrap();
+    let saved = s.project_json().unwrap();
+    let layer = s.existing_layer(&id).unwrap();
+    s.set_terrain_compare_original(&baseline, true).unwrap();
+    assert_eq!(s.project_json().unwrap(), saved);
+    assert_eq!(s.terrain_render_document(layer, &current), &original);
+    assert_eq!(s.terrain_preview(token).unwrap(), pending);
+    assert!(s.end_terrain_comparisons());
+    assert_eq!(s.terrain_render_document(layer, &current), &pending);
+    s.commit_terrain_edit(token).unwrap();
+    let edited = s.terrain_document(&id).unwrap();
+    assert!(s.reset_terrain_to_baseline(&baseline).unwrap());
+    assert_eq!(s.terrain_document(&id).unwrap(), original);
+    s.undo().unwrap();
+    assert_eq!(s.terrain_document(&id).unwrap(), edited);
+    s.set_layer_locked(&id, true).unwrap();
+    assert!(s.capture_terrain_editor_baseline(&id).is_ok());
+    assert!(s.set_terrain_compare_original(&baseline, true).is_err());
+}
+#[test]
+fn editor_graph_compositions_removal_and_order_preserve_explicit_connections() {
+    let (_dir, mut s, id) = session();
+    let original = s.terrain_document(&id).unwrap();
+    let light = original.pipeline.nodes[0].id;
+    let shade = TerrainInput::Node { id: light };
+    let tone = compose_terrain_tone(original.pipeline.clone(), shade, "curve_v1").unwrap();
+    assert_eq!(tone.nodes.len(), 3);
+    let curve = tone.nodes[2].id;
+    assert!(remove_terrain_pipeline_node(tone.clone(), curve, None).is_err());
+    assert_eq!(
+        remove_terrain_pipeline_node(tone.clone(), curve, Some(shade)).unwrap(),
+        original.pipeline
+    );
+    let mut order: Vec<_> = tone.nodes.iter().map(|n| n.id).collect();
+    order.reverse();
+    let reversed = reorder_terrain_pipeline(tone.clone(), &order).unwrap();
+    assert_eq!(reversed.output, tone.output);
+    for n in &tone.nodes {
+        assert_eq!(reversed.nodes.iter().find(|m| m.id == n.id), Some(n));
+    }
+    let lake = compose_terrain_lake_flattening(
+        tone,
+        TerrainInput::Node { id: curve },
+        LayerId::new(),
+        None,
+        60.,
+    )
+    .unwrap();
+    assert_eq!(lake.nodes.len(), 6);
+    assert!(lake.validate().is_ok());
+    let tinted = compose_terrain_tint(
+        lake,
+        TerrainInput::Node { id: curve },
+        TerrainInput::OriginalElevation,
+        0.8,
+    )
+    .unwrap();
+    assert!(matches!(
+        tinted.nodes.last().unwrap().operation,
+        TerrainOperation::ModulateColorV1 { strength: 0.8, .. }
+    ));
+    let before = s.project_json().unwrap();
+    let token = s.begin_terrain_edit(&id).unwrap();
+    s.preview_terrain_pipeline(token, tinted).unwrap();
+    s.cancel_terrain_edit(token);
+    assert_eq!(s.project_json().unwrap(), before);
+}
+#[test]
+fn editor_preset_rename_duplicate_are_revision_checked_single_commands() {
+    let (_dir, mut s, id) = session();
+    s.save_terrain_preset(&id, "Original").unwrap();
+    let before = s.project_json().unwrap();
+    assert!(s.rename_terrain_preset("Original", 2, "Renamed").is_err());
+    assert!(
+        s.duplicate_terrain_preset("Original", 1, "Original")
+            .is_err()
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+    s.duplicate_terrain_preset("Original", 1, "Copy").unwrap();
+    let copied = s.project_json().unwrap();
+    assert_eq!(s.list_terrain_presets().len(), 2);
+    s.undo().unwrap();
+    assert_eq!(s.project_json().unwrap(), before);
+    s.redo().unwrap();
+    assert_eq!(s.project_json().unwrap(), copied);
+    s.rename_terrain_preset("Copy", 1, "Renamed").unwrap();
+    assert_eq!(s.list_terrain_presets().len(), 2);
+    s.undo().unwrap();
+    assert_eq!(s.project_json().unwrap(), copied);
+    assert!(s.rename_terrain_preset("Copy", 1, "\n").is_err());
+    assert_eq!(s.project_json().unwrap(), copied);
+}
+#[test]
+fn editor_support_preflight_catches_fixed_grid_halo_without_source_or_mask_io() {
+    let (_dir, mut s, id) = session();
+    let doc = s.terrain_document(&id).unwrap();
+    let token = s.begin_terrain_edit(&id).unwrap();
+    let mut sky = default_terrain_node("horizon_sky_view_v1", &[], None).unwrap();
+    if let TerrainOperation::HorizonSkyViewV1 { radius_m, .. } = &mut sky.operation {
+        *radius_m = 10_000.;
+    }
+    let mut pipeline = doc.pipeline.clone();
+    pipeline.nodes.push(sky);
+    let before = s.project_json().unwrap();
+    let history_before = (s.can_undo(), s.can_redo());
+    assert!(s.preview_terrain_pipeline(token, pipeline.clone()).is_err());
+    assert!(s.set_terrain_editor_pipeline(&id, pipeline).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!((s.can_undo(), s.can_redo()), history_before);
+    assert_eq!(s.terrain_preview(token).unwrap(), doc);
+    let ao = builtin_terrain_presets().unwrap().pop().unwrap();
+    assert_eq!(ao.id, "multidirectional-sky-view-v1-25000");
+    assert_eq!(ao.revision, 1);
+    assert_eq!(ao.pipeline.nodes.len(), 4);
+    s.apply_terrain_preset(&id, &ao).unwrap();
+    let applied = s.terrain_document(&id).unwrap();
+    assert!(terrain_editor_diagnostics(&applied).is_empty());
+    assert_eq!(applied.sources, doc.sources);
+    assert_eq!(applied.processing, doc.processing);
+}
+
+#[test]
+fn editor_atomic_begin_rejects_stale_settings_source_and_reused_document_identity() {
+    let (_dir, mut session, id) = session();
+    let original = session.terrain_document(&id).unwrap();
+    let baseline = session.capture_terrain_editor_baseline(&id).unwrap();
+    session
+        .set_terrain_settings(
+            &id,
+            TerrainSettings {
+                map_scale_denominator: 50_000.,
+            },
+        )
+        .unwrap();
+    let changed = session.project_json().unwrap();
+    assert!(
+        session
+            .begin_terrain_editor_edit(&baseline, &original.pipeline, 25_000.)
+            .is_err()
+    );
+    assert_eq!(session.project_json().unwrap(), changed);
+    let token = session
+        .begin_terrain_editor_edit(&baseline, &original.pipeline, 50_000.)
+        .unwrap();
+    session.cancel_terrain_edit(token);
+    session.load_project_json(&changed).unwrap();
+    assert!(
+        session
+            .begin_terrain_editor_edit(&baseline, &original.pipeline, 50_000.)
+            .is_err()
+    );
+    assert!(!session.can_undo());
+    let current = session.capture_terrain_editor_baseline(&id).unwrap();
+    let layer = session.existing_layer(&id).unwrap();
+    if let LayerKind::Terrain { document } = &mut session.project.layer_mut(layer).unwrap().kind {
+        document.processing.as_mut().unwrap().grid.resolution_m *= 2.;
+    }
+    assert!(
+        session
+            .begin_terrain_editor_edit(&current, &original.pipeline, 50_000.)
+            .is_err()
+    );
+}
+#[test]
+fn editor_effective_scale_and_horizon_metadata_come_from_shared_resolvers() {
+    let (_dir, s, id) = session();
+    let presets = builtin_terrain_presets().unwrap();
+    let blend = presets[0]
+        .pipeline
+        .nodes
+        .iter()
+        .find(|n| matches!(n.operation, TerrainOperation::ScaleBlendShadeV1 { .. }))
+        .unwrap();
+    let details = s
+        .terrain_node_effective_details(&id, blend, (25_000_f64 * 500_000.).sqrt())
+        .unwrap();
+    assert!(details.iter().any(|s| s.contains("0.5000")));
+    let sky = default_terrain_node("horizon_sky_view_v1", &[], None).unwrap();
+    let details = s
+        .terrain_node_effective_details(&id, &sky, 25_000.)
+        .unwrap();
+    assert!(
+        details
+            .iter()
+            .any(|s| s.contains("Preview: 8 directions × 5"))
+    );
+    assert!(
+        details
+            .iter()
+            .any(|s| s.contains("Final: 16 directions × 10"))
+    );
+}

@@ -46,6 +46,7 @@ impl From<TerrainRenderStage> for TerrainRenderStageSpec {
 pub struct TerrainRenderStatusSpec {
     pub layer_id: String,
     pub generation: u64,
+    pub request_id: String,
     pub quality: TerrainRenderQualitySpec,
     pub available_quality: Option<TerrainRenderQualitySpec>,
     pub displayed_quality: Option<TerrainRenderQualitySpec>,
@@ -66,6 +67,7 @@ impl From<TerrainRenderStatus> for TerrainRenderStatusSpec {
         Self {
             layer_id: value.layer.to_string(),
             generation: value.generation,
+            request_id: value.request_id,
             quality: value.quality.into(),
             available_quality: value.available_quality.map(Into::into),
             displayed_quality: value.displayed_quality.map(Into::into),
@@ -83,6 +85,21 @@ impl From<TerrainRenderStatus> for TerrainRenderStatusSpec {
 }
 #[uniffi::export]
 impl Engine {
+    pub fn cancel_terrain_render(
+        &self,
+        layer_id: String,
+        request_id: String,
+    ) -> Result<bool, EngineError> {
+        self.with(|s| s.cancel_terrain_render(&layer_id, &request_id))
+    }
+    pub fn retry_terrain_render(
+        &self,
+        layer_id: String,
+        request_id: String,
+    ) -> Result<bool, EngineError> {
+        self.with(|s| s.retry_terrain_render(&layer_id, &request_id))
+    }
+
     pub fn terrain_render_status(&self) -> Result<Vec<TerrainRenderStatusSpec>, EngineError> {
         self.with(|s| {
             Ok(s.terrain_render_status()
@@ -100,6 +117,7 @@ mod tests {
         let source = TerrainRenderStatus {
             layer: carto_session::terrain::MaskLayerId::new(),
             generation: 7,
+            request_id: "test-request".into(),
             quality: TerrainQuality::Final,
             available_quality: Some(TerrainQuality::Preview),
             displayed_quality: Some(TerrainQuality::Preview),

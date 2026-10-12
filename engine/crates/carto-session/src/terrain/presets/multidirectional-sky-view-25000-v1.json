@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "id": "multidirectional-sky-view-v1-25000",
+  "revision": 1,
+  "pipeline": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "bc360000-0000-4000-8000-000000000001",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "multidirectional",
+          "elevation": {
+            "input": "original_elevation"
+          },
+          "algorithm": "mark_v1",
+          "altitude_deg": 45.0,
+          "z_factor": 1.0
+        }
+      },
+      {
+        "id": "bc360000-0000-4000-8000-000000000002",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "horizon_sky_view_v1",
+          "elevation": {
+            "input": "original_elevation"
+          },
+          "radius_m": 300.0,
+          "preview": {
+            "directions": 8,
+            "sample_spacing_m": 60.0
+          },
+          "final_sampling": {
+            "directions": 16,
+            "sample_spacing_m": 30.0
+          }
+        }
+      },
+      {
+        "id": "bc360000-0000-4000-8000-000000000003",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "combine_shade_v1",
+          "inputs": [
+            {
+              "input": {
+                "input": "node",
+                "id": "bc360000-0000-4000-8000-000000000001"
+              },
+              "weight": 0.8
+            },
+            {
+              "input": {
+                "input": "node",
+                "id": "bc360000-0000-4000-8000-000000000002"
+              },
+              "weight": 0.2
+            }
+          ]
+        }
+      },
+      {
+        "id": "bc360000-0000-4000-8000-000000000004",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "shade_to_color_v1",
+          "shade": {
+            "input": "node",
+            "id": "bc360000-0000-4000-8000-000000000003"
+          }
+        }
+      }
+    ],
+    "output": {
+      "input": "node",
+      "id": "bc360000-0000-4000-8000-000000000004"
+    }
+  },
+  "map_scale_denominator": 25000.0
+}

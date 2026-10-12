@@ -26,7 +26,7 @@ impl From<core::TerrainInput> for TerrainInputSpec {
         }
     }
 }
-fn node_id(value: &str) -> Result<core::TerrainNodeId, EngineError> {
+pub(super) fn node_id(value: &str) -> Result<core::TerrainNodeId, EngineError> {
     value
         .parse::<uuid::Uuid>()
         .map(core::TerrainNodeId)
@@ -895,7 +895,7 @@ impl TryFrom<TerrainPresetSpec> for core::TerrainPreset {
 #[uniffi::export]
 impl Engine {
     pub fn builtin_terrain_presets(&self) -> Result<Vec<TerrainPresetSpec>, EngineError> {
-        carto_session::terrain::builtin_generalization_presets()
+        carto_session::terrain::builtin_terrain_presets()
             .map_err(super::failed)?
             .into_iter()
             .map(|preset| {

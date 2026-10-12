@@ -17,6 +17,69 @@ pub struct ProjectArgs {
 
 #[derive(Subcommand)]
 enum ProjectAction {
+    /// List engine-owned node defaults, named ports and parameter domains.
+    Catalog,
+    /// Validate candidate graph and scale against this terrain's fixed grid.
+    EditorValidate {
+        layer: String,
+        file: PathBuf,
+        #[arg(long)]
+        scale: f64,
+    },
+    /// Set a typed parameter value (number/choice/pairs/stops record) from a file.
+    Parameter {
+        layer: String,
+        node: String,
+        key: String,
+        value: PathBuf,
+    },
+    Insert {
+        layer: String,
+        node: PathBuf,
+        #[arg(long)]
+        index: usize,
+    },
+    NodeRemove {
+        layer: String,
+        node: String,
+        #[arg(long)]
+        replacement: Option<PathBuf>,
+    },
+    Output {
+        layer: String,
+        node: String,
+    },
+    Tone {
+        layer: String,
+        shade: String,
+        #[arg(long, default_value = "curve_v1")]
+        kind: String,
+    },
+    LakeFlatten {
+        layer: String,
+        shade: String,
+        polygon: String,
+        #[arg(long)]
+        filter: Option<String>,
+        #[arg(long, default_value_t = 60.)]
+        feather_m: f64,
+    },
+    Tint {
+        layer: String,
+        shade: String,
+        #[arg(long, default_value_t = 1.)]
+        strength: f64,
+    },
+    PresetRename {
+        name: String,
+        revision: u32,
+        new_name: String,
+    },
+    PresetDuplicate {
+        name: String,
+        revision: u32,
+        new_name: String,
+    },
     /// Prepare sources without mutation, then add one layer and save the package.
     Add {
         #[arg(long)]
@@ -113,6 +176,131 @@ pub fn run(args: ProjectArgs) -> Result<()> {
     let mut session = Session::open_package(&args.package).context("opening terrain project")?;
     let mut added_layer = None;
     let changed = match args.action {
+        ProjectAction::Catalog => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&terrain_operation_catalog()?)?
+            );
+            false
+        }
+        ProjectAction::EditorValidate { layer, file, scale } => {
+            let mut document = session.terrain_document(&layer)?;
+            document.pipeline = serde_json::from_value(json(&file)?)?;
+            document.map_scale_denominator = Some(scale);
+            let errors = terrain_editor_diagnostics(&document);
+            if !errors.is_empty() {
+                bail!("{}", errors.join("; "));
+            }
+            println!(
+                "Terrain graph and fixed-grid support are valid; source/mask availability is checked separately."
+            );
+            false
+        }
+        ProjectAction::Parameter {
+            layer,
+            node,
+            key,
+            value,
+        } => {
+            let node_id = node_id(node)?;
+            let mut pipeline = session.terrain_document(&layer)?.pipeline;
+            let node = pipeline
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == node_id)
+                .context("terrain node not found")?;
+            *node = update_terrain_node_parameter(
+                node.clone(),
+                &key,
+                serde_json::from_value(json(&value)?)?,
+            )?;
+            session.set_terrain_editor_pipeline(&layer, pipeline)?
+        }
+        ProjectAction::Insert { layer, node, index } => {
+            let pipeline = insert_terrain_pipeline_node(
+                session.terrain_document(&layer)?.pipeline,
+                serde_json::from_value(json(&node)?)?,
+                index,
+            )?;
+            session.set_terrain_editor_pipeline(&layer, pipeline)?
+        }
+        ProjectAction::NodeRemove {
+            layer,
+            node,
+            replacement,
+        } => {
+            let replacement = replacement
+                .as_deref()
+                .map(|path| Ok::<TerrainInput, anyhow::Error>(serde_json::from_value(json(path)?)?))
+                .transpose()?;
+            let pipeline = remove_terrain_pipeline_node(
+                session.terrain_document(&layer)?.pipeline,
+                node_id(node)?,
+                replacement,
+            )?;
+            session.set_terrain_editor_pipeline(&layer, pipeline)?
+        }
+        ProjectAction::Output { layer, node } => {
+            let pipeline = set_terrain_pipeline_output(
+                session.terrain_document(&layer)?.pipeline,
+                TerrainInput::Node { id: node_id(node)? },
+            )?;
+            session.set_terrain_editor_pipeline(&layer, pipeline)?
+        }
+        ProjectAction::Tone { layer, shade, kind } => {
+            let pipeline = compose_terrain_tone(
+                session.terrain_document(&layer)?.pipeline,
+                TerrainInput::Node {
+                    id: node_id(shade)?,
+                },
+                &kind,
+            )?;
+            session.set_terrain_editor_pipeline(&layer, pipeline)?
+        }
+        ProjectAction::LakeFlatten {
+            layer,
+            shade,
+            polygon,
+            filter,
+            feather_m,
+        } => {
+            let polygon = serde_json::from_value(serde_json::Value::String(polygon))?;
+            let pipeline = compose_terrain_lake_flattening(
+                session.terrain_document(&layer)?.pipeline,
+                TerrainInput::Node {
+                    id: node_id(shade)?,
+                },
+                polygon,
+                filter,
+                feather_m,
+            )?;
+            session.set_terrain_editor_pipeline(&layer, pipeline)?
+        }
+        ProjectAction::Tint {
+            layer,
+            shade,
+            strength,
+        } => {
+            let pipeline = compose_terrain_tint(
+                session.terrain_document(&layer)?.pipeline,
+                TerrainInput::Node {
+                    id: node_id(shade)?,
+                },
+                TerrainInput::OriginalElevation,
+                strength,
+            )?;
+            session.set_terrain_editor_pipeline(&layer, pipeline)?
+        }
+        ProjectAction::PresetRename {
+            name,
+            revision,
+            new_name,
+        } => session.rename_terrain_preset(&name, revision, &new_name)?,
+        ProjectAction::PresetDuplicate {
+            name,
+            revision,
+            new_name,
+        } => session.duplicate_terrain_preset(&name, revision, &new_name)?,
         ProjectAction::Add { spec, name } => {
             let spec: TerrainImportSpec = serde_json::from_value(json(&spec)?)?;
             let snapshot = session

@@ -499,9 +499,9 @@ fn typed_tone_nodes_preserve_parameters_and_invalid_edit_keeps_redo() {
 #[test]
 fn builtin_generalization_presets_have_lossless_typed_ffi_parameters() {
     let engine = Engine::new();
-    let expected = core::builtin_generalization_presets().unwrap();
+    let expected = core::builtin_terrain_presets().unwrap();
     let specs = engine.builtin_terrain_presets().unwrap();
-    assert_eq!(specs.len(), 6);
+    assert_eq!(specs.len(), 7);
     for (spec, preset) in specs.into_iter().zip(expected) {
         let roundtrip: core::TerrainPreset = spec.try_into().unwrap();
         assert_eq!(roundtrip, preset);
@@ -564,4 +564,50 @@ fn typed_tint_stops_roundtrip_and_invalid_edit_preserves_redo() {
     assert!(engine.can_redo());
     engine.redo().unwrap();
     assert_eq!(engine.project_json().unwrap(), after);
+}
+
+#[test]
+fn editor_catalog_and_typed_parameter_helpers_match_session_without_second_defaults() {
+    let engine = Engine::new();
+    let catalog = engine.terrain_operation_catalog().unwrap();
+    assert_eq!(catalog.len(), 29);
+    let light = engine
+        .default_terrain_node("classic".into(), vec![], None)
+        .unwrap();
+    let changed = engine
+        .update_terrain_node_parameter(
+            light.clone(),
+            "altitude_deg".into(),
+            TerrainParameterValueSpec::Number { value: 35. },
+        )
+        .unwrap();
+    let expected = core::update_terrain_node_parameter(
+        light.try_into().unwrap(),
+        "altitude_deg",
+        core::TerrainParameterValue::Number { value: 35. },
+    )
+    .unwrap();
+    assert_eq!(
+        core::TerrainNode::try_from(changed.clone()).unwrap(),
+        expected
+    );
+    assert!(
+        engine
+            .update_terrain_node_parameter(
+                changed,
+                "altitude_deg".into(),
+                TerrainParameterValueSpec::Number { value: 0. }
+            )
+            .is_err()
+    );
+    let presets = engine.builtin_terrain_presets().unwrap();
+    assert_eq!(presets.len(), 7);
+    for preset in presets {
+        let original = core::builtin_terrain_presets()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == preset.name)
+            .unwrap();
+        assert_eq!(core::TerrainPreset::try_from(preset).unwrap(), original);
+    }
 }

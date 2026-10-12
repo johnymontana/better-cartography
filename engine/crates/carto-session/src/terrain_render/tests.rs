@@ -1114,3 +1114,124 @@ fn a_second_epoch_during_revalidation_cannot_publish_the_old_request() {
         assert_ne!(current.image.rgba, first.image.rgba);
     });
 }
+
+#[test]
+fn editor_cancel_survives_redraw_and_retry_rejects_old_channel_identity() {
+    bounded(|| {
+        let (mut session, controller, id) = setup(scheduler());
+        let first = controller.statuses()[0].request_id.clone();
+        assert!(
+            session
+                .cancel_terrain_render(&id.to_string(), &first)
+                .unwrap()
+        );
+        let cancelled = controller.statuses()[0].clone();
+        assert_eq!(cancelled.stage, TerrainRenderStage::Cancelled);
+        assert_ne!(cancelled.request_id, first);
+        let layer = session.project.layer(id).unwrap();
+        for _ in 0..4 {
+            let reply = controller.request(&session.project, layer, grid(), None);
+            assert!(!reply.pending);
+        }
+        assert_eq!(controller.statuses()[0].request_id, cancelled.request_id);
+        assert!(
+            session
+                .retry_terrain_render(&id.to_string(), &first)
+                .is_err()
+        );
+        assert!(
+            session
+                .retry_terrain_render(&id.to_string(), &cancelled.request_id)
+                .unwrap()
+        );
+        let resumed = controller.statuses()[0].clone();
+        assert_eq!(resumed.stage, TerrainRenderStage::Idle);
+        assert_ne!(resumed.request_id, cancelled.request_id);
+        assert!(
+            session
+                .cancel_terrain_render(&id.to_string(), &cancelled.request_id)
+                .is_err()
+        );
+        assert!(!session.can_undo());
+    });
+}
+#[test]
+fn editor_cancel_retires_worker_and_late_delivery_without_touching_other_document() {
+    bounded(|| {
+        let scheduler = scheduler();
+        let (mut session, controller, id) = setup(scheduler.clone());
+        let (_other, other, other_id) = setup(scheduler.clone());
+        let before_other = other.statuses()[0].request_id.clone();
+        let old_channel = channel(&controller, id);
+        let (started, start) = mpsc::channel();
+        let (done, finished) = mpsc::channel();
+        let task = scheduler
+            .submit_preview_task::<(), _>(old_channel, 1, move |_, control| {
+                started.send(()).unwrap();
+                while control.check_cancelled().is_ok() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                done.send(()).unwrap();
+                Err(TerrainReadError::Cancelled)
+            })
+            .unwrap();
+        start.recv_timeout(Duration::from_secs(2)).unwrap();
+        let token = controller.statuses()[0].request_id.clone();
+        session
+            .cancel_terrain_render(&id.to_string(), &token)
+            .unwrap();
+        finished.recv_timeout(Duration::from_secs(2)).unwrap();
+        drop(task);
+        controller.finish_error(id, old_channel, 1, invalid("late failure"));
+        assert_eq!(
+            controller.statuses()[0].stage,
+            TerrainRenderStage::Cancelled
+        );
+        assert!(controller.statuses()[0].diagnostic.is_none());
+        assert_eq!(other.statuses()[0].layer, other_id);
+        assert_eq!(other.statuses()[0].request_id, before_other);
+    });
+}
+
+#[test]
+fn editor_cancel_is_retained_across_quality_only_replacement_and_pan() {
+    bounded(|| {
+        let (mut session, controller, id) = setup(scheduler());
+        let token = controller.statuses()[0].request_id.clone();
+        session
+            .cancel_terrain_render(&id.to_string(), &token)
+            .unwrap();
+        for quality in [
+            TerrainQuality::Preview,
+            TerrainQuality::Final,
+            TerrainQuality::Preview,
+        ] {
+            controller.synchronize(&session, quality).unwrap();
+            let status = controller.statuses()[0].clone();
+            assert_eq!(status.stage, TerrainRenderStage::Cancelled);
+            let mut moved = grid();
+            moved.origin[0] += 10.;
+            assert!(
+                !controller
+                    .request(
+                        &session.project,
+                        session.project.layer(id).unwrap(),
+                        moved,
+                        None
+                    )
+                    .pending
+            );
+            assert_eq!(controller.statuses()[0].request_id, status.request_id);
+            assert_eq!(controller.scheduler.state().unwrap().queued, 0);
+        }
+        // A real model edit intentionally removes suppression.
+        if let LayerKind::Terrain { document } = &mut session.project.layer_mut(id).unwrap().kind {
+            document.map_scale_denominator = Some(50_000.);
+        }
+        session.terrain_model_changed();
+        controller
+            .synchronize(&session, TerrainQuality::Final)
+            .unwrap();
+        assert_eq!(controller.statuses()[0].stage, TerrainRenderStage::Idle);
+    });
+}

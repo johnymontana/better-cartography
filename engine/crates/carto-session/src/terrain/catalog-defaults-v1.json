@@ -1,0 +1,444 @@
+[
+  {
+    "key": "gaussian_v1",
+    "title": "Gaussian elevation",
+    "operation": {
+      "type": "gaussian_v1",
+      "elevation": {
+        "input": "original_elevation"
+      },
+      "sigma_m": 30.0,
+      "truncate_sigma": 3.0
+    }
+  },
+  {
+    "key": "bilateral_v1",
+    "title": "Bilateral elevation",
+    "operation": {
+      "type": "bilateral_v1",
+      "elevation": {
+        "input": "original_elevation"
+      },
+      "spatial_sigma_m": 30.0,
+      "range_sigma_m": 30.0,
+      "truncate_sigma": 3.0
+    }
+  },
+  {
+    "key": "perona_malik_v1",
+    "title": "Perona\u2013Malik elevation",
+    "operation": {
+      "type": "perona_malik_v1",
+      "elevation": {
+        "input": "original_elevation"
+      },
+      "diffusion_sigma_m": 60.0,
+      "gradient_threshold": 0.8
+    }
+  },
+  {
+    "key": "classic",
+    "title": "Classic light",
+    "operation": {
+      "type": "classic",
+      "elevation": {
+        "input": "original_elevation"
+      },
+      "algorithm": "horn_lambert_v1",
+      "azimuth_deg": 315.0,
+      "altitude_deg": 45.0,
+      "z_factor": 1.0
+    }
+  },
+  {
+    "key": "multidirectional",
+    "title": "Mark multidirectional light",
+    "operation": {
+      "type": "multidirectional",
+      "elevation": {
+        "input": "original_elevation"
+      },
+      "algorithm": "mark_v1",
+      "altitude_deg": 45.0,
+      "z_factor": 1.0
+    }
+  },
+  {
+    "key": "slope_degrees_v1",
+    "title": "Physical slope",
+    "operation": {
+      "type": "slope_degrees_v1",
+      "elevation": {
+        "input": "original_elevation"
+      }
+    }
+  },
+  {
+    "key": "aspect_degrees_v1",
+    "title": "Downhill aspect",
+    "operation": {
+      "type": "aspect_degrees_v1",
+      "elevation": {
+        "input": "original_elevation"
+      }
+    }
+  },
+  {
+    "key": "local_curvature_light_v1",
+    "title": "Local curvature light",
+    "operation": {
+      "type": "local_curvature_light_v1",
+      "elevation": {
+        "input": "original_elevation"
+      },
+      "radius_m": 90.0,
+      "curvature_scale_per_m": 0.01,
+      "azimuth_deg": 315.0,
+      "altitude_deg": 45.0,
+      "z_factor": 1.0,
+      "max_turn_deg": 20.0,
+      "strength": 0.5
+    }
+  },
+  {
+    "key": "horizon_sky_view_v1",
+    "title": "Horizon sky view",
+    "operation": {
+      "type": "horizon_sky_view_v1",
+      "elevation": {
+        "input": "original_elevation"
+      },
+      "radius_m": 300.0,
+      "preview": {
+        "directions": 8,
+        "sample_spacing_m": 60.0
+      },
+      "final_sampling": {
+        "directions": 16,
+        "sample_spacing_m": 30.0
+      }
+    }
+  },
+  {
+    "key": "scale_blend_shade_v1",
+    "title": "Map-scale shade blend",
+    "operation": {
+      "type": "scale_blend_shade_v1",
+      "fine": {
+        "input": "original_elevation"
+      },
+      "coarse": {
+        "input": "original_elevation"
+      },
+      "scale_anchors": [
+        25000.0,
+        500000.0
+      ]
+    }
+  },
+  {
+    "key": "combine_shade_v1",
+    "title": "Weighted shade combination",
+    "operation": {
+      "type": "combine_shade_v1",
+      "inputs": [
+        {
+          "input": {
+            "input": "original_elevation"
+          },
+          "weight": 1.0
+        },
+        {
+          "input": {
+            "input": "original_elevation"
+          },
+          "weight": 1.0
+        }
+      ]
+    }
+  },
+  {
+    "key": "aerial_perspective_v1",
+    "title": "Aerial perspective",
+    "operation": {
+      "type": "aerial_perspective_v1",
+      "shade": {
+        "input": "original_elevation"
+      },
+      "elevation": {
+        "input": "original_elevation"
+      },
+      "range_m": [
+        0.0,
+        4000.0
+      ],
+      "strength": 0.3,
+      "brightness": 1.0
+    }
+  },
+  {
+    "key": "curve_v1",
+    "title": "Tone curve",
+    "operation": {
+      "type": "curve_v1",
+      "shade": {
+        "input": "original_elevation"
+      },
+      "points": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.5,
+          0.5
+        ],
+        [
+          1.0,
+          1.0
+        ]
+      ]
+    }
+  },
+  {
+    "key": "levels_v1",
+    "title": "Levels",
+    "operation": {
+      "type": "levels_v1",
+      "shade": {
+        "input": "original_elevation"
+      },
+      "input_range": [
+        0.0,
+        1.0
+      ],
+      "gamma": 1.0,
+      "output_range": [
+        0.0,
+        1.0
+      ]
+    }
+  },
+  {
+    "key": "clamp_shade_v1",
+    "title": "Clamp shade",
+    "operation": {
+      "type": "clamp_shade_v1",
+      "shade": {
+        "input": "original_elevation"
+      },
+      "range": [
+        0.0,
+        1.0
+      ]
+    }
+  },
+  {
+    "key": "blur_shade_v1",
+    "title": "Blur shade",
+    "operation": {
+      "type": "blur_shade_v1",
+      "shade": {
+        "input": "original_elevation"
+      },
+      "sigma_m": 30.0,
+      "truncate_sigma": 3.0
+    }
+  },
+  {
+    "key": "unsharp_shade_v1",
+    "title": "Unsharp shade",
+    "operation": {
+      "type": "unsharp_shade_v1",
+      "shade": {
+        "input": "original_elevation"
+      },
+      "sigma_m": 30.0,
+      "truncate_sigma": 3.0,
+      "amount": 0.5
+    }
+  },
+  {
+    "key": "elevation_mask_v1",
+    "title": "Elevation mask",
+    "operation": {
+      "type": "elevation_mask_v1",
+      "elevation": {
+        "input": "original_elevation"
+      },
+      "range_m": [
+        0.0,
+        4000.0
+      ]
+    }
+  },
+  {
+    "key": "slope_mask_v1",
+    "title": "Slope mask",
+    "operation": {
+      "type": "slope_mask_v1",
+      "slope": {
+        "input": "original_elevation"
+      },
+      "range_deg": [
+        0.0,
+        30.0
+      ]
+    }
+  },
+  {
+    "key": "aspect_mask_v1",
+    "title": "Aspect mask",
+    "operation": {
+      "type": "aspect_mask_v1",
+      "slope": {
+        "input": "original_elevation"
+      },
+      "aspect": {
+        "input": "original_elevation"
+      },
+      "range": {
+        "kind": "full_circle"
+      },
+      "flat": "exclude"
+    }
+  },
+  {
+    "key": "vector_mask_v1",
+    "title": "Polygon mask",
+    "operation": {
+      "type": "vector_mask_v1",
+      "layer": "bc360000-0000-4000-8000-000000000001",
+      "filter": null
+    }
+  },
+  {
+    "key": "invert_mask_v1",
+    "title": "Invert mask",
+    "operation": {
+      "type": "invert_mask_v1",
+      "mask": {
+        "input": "original_elevation"
+      }
+    }
+  },
+  {
+    "key": "combine_mask_v1",
+    "title": "Combine masks",
+    "operation": {
+      "type": "combine_mask_v1",
+      "left": {
+        "input": "original_elevation"
+      },
+      "right": {
+        "input": "original_elevation"
+      },
+      "mode": "union"
+    }
+  },
+  {
+    "key": "feather_mask_v1",
+    "title": "Feather mask",
+    "operation": {
+      "type": "feather_mask_v1",
+      "mask": {
+        "input": "original_elevation"
+      },
+      "sigma_m": 60.0
+    }
+  },
+  {
+    "key": "flatten_shade_v1",
+    "title": "Flatten relief",
+    "operation": {
+      "type": "flatten_shade_v1",
+      "shade": {
+        "input": "original_elevation"
+      },
+      "mask": {
+        "input": "original_elevation"
+      }
+    }
+  },
+  {
+    "key": "tint_v1",
+    "title": "Hypsometric tint",
+    "operation": {
+      "type": "tint_v1",
+      "elevation": {
+        "input": "original_elevation"
+      },
+      "stops": [
+        {
+          "elevation_m": 0.0,
+          "srgb": [
+            0.2,
+            0.35,
+            0.18,
+            1.0
+          ]
+        },
+        {
+          "elevation_m": 2000.0,
+          "srgb": [
+            0.65,
+            0.56,
+            0.4,
+            1.0
+          ]
+        },
+        {
+          "elevation_m": 4000.0,
+          "srgb": [
+            0.95,
+            0.95,
+            0.95,
+            1.0
+          ]
+        }
+      ],
+      "stepped": false,
+      "reference_m": 0.0
+    }
+  },
+  {
+    "key": "modulate_color_v1",
+    "title": "Tint relief strength",
+    "operation": {
+      "type": "modulate_color_v1",
+      "color": {
+        "input": "original_elevation"
+      },
+      "shade": {
+        "input": "original_elevation"
+      },
+      "strength": 1.0
+    }
+  },
+  {
+    "key": "shade_to_color_v1",
+    "title": "Grayscale color",
+    "operation": {
+      "type": "shade_to_color_v1",
+      "shade": {
+        "input": "original_elevation"
+      }
+    }
+  },
+  {
+    "key": "blend_v1",
+    "title": "Color blend",
+    "operation": {
+      "type": "blend_v1",
+      "bottom": {
+        "input": "original_elevation"
+      },
+      "top": {
+        "input": "original_elevation"
+      },
+      "mask": null,
+      "mode": "normal",
+      "opacity": 1.0
+    }
+  }
+]

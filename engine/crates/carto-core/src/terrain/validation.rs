@@ -437,7 +437,9 @@ impl TerrainOperation {
             Self::LegacyUnresolvedPipeline { .. } => "unresolved-legacy-pipeline/0",
         }
     }
-    fn valid_parameters(&self) -> bool {
+    /// Parameter-only authoring preflight. Graph references and physical support
+    /// are checked separately by pipeline validation and the execution planner.
+    pub fn valid_parameters(&self) -> bool {
         let light = |a: f64, z: f64| positive(a) && a <= 90.0 && positive(z);
         let curve = |p: &[[f64; 2]]| {
             p.len() >= 2
