@@ -1,0 +1,103 @@
+{
+  "issue": 36,
+  "date": "2026-10-12",
+  "status": "Owner-reported basic-workflow timing accepted with recorded variations; technical closeout still separate.",
+  "participant": "qualified owner",
+  "exact_user_statements": [
+    "yes this worked under 5 minutes",
+    "3 minutes"
+  ],
+  "timing": {
+    "reported_seconds": 180,
+    "precision": "whole minutes",
+    "independently_clocked": false,
+    "start_timestamp": null,
+    "end_timestamp": null,
+    "under300_by_report": true
+  },
+  "prior_exposure": "Attempt 01 was interrupted at the Lake step; elapsed time was not reported. Its original card and package are preserved. Further rehearsal was not reported.",
+  "friction_feedback": null,
+  "additional_help_reported": null,
+  "completion_limits": [
+    "No strict literal action-card pass: the saved curve midpoint was 0.7 instead of 0.6, and the view changed.",
+    "Map saved in starter package; expected output directory empty. Human Save As/close/reopen not independently established.",
+    "Separate agent replay supplies technical Save As/reopen evidence; it is not added to human time.",
+    "The timing and package audit do not establish keyboard or visual comparison actions; separate native evidence is recorded in final-native-checks.json. No #476, #320 or whole #40 completion is inferred."
+  ],
+  "artifact_audit": "attempt-02-package-audit.json",
+  "artifact_project_sha256": "b6358d62d2dbc054080c41dc9f593ac548ca685f37de6871e74ea56416f1bb08",
+  "product": {
+    "validated_head": "4cfb4be599611f2e5a19cf1b77a318c4695d6b15",
+    "merged_main": "cfc7cd2711287730738a9344c373edd31f3b1f7f",
+    "profile": "Debug Swift / Release Rust",
+    "qa_identity": "com.bettercartography.m2-authoring-qa-3",
+    "prior_native_product_receipt_matches_committed_app_sources": true
+  },
+  "ci": {
+    "status": "PASSED",
+    "merge": "db96dea27971b02e1aa942101866c6f109c243c3",
+    "base": "b14fcc21655604dcf7d16dea9f695e896618fc13",
+    "head": "4cfb4be599611f2e5a19cf1b77a318c4695d6b15",
+    "rust_passed": 1271,
+    "rust_failed": 0,
+    "rust_ignored": 8,
+    "swift_passed": 114,
+    "python_passed": 21,
+    "workflow_stages": 19,
+    "log_sha256": "2bcbe36a1138014dee32b96505f4f27da9bb6fb4246fbbd2be58fe8914917405",
+    "requirements": {
+      "gpu": true,
+      "terrain_fixtures": true
+    },
+    "scene_regression": "Workflow correctly skipped A/B comparison because engine and vendor are unchanged."
+  },
+  "local_evidence_directories": [
+    "m2-36-human-attempt-02",
+    "m2-36-human-attempt-02-postrun",
+    "m2-36-step4-repro"
+  ],
+  "evidence_manifest": {
+    "setup-result.json": {
+      "sha256": "82c98fb5bc7f869f39efb3ec9006d05d429797a71935f5ce2b575265425b0a05",
+      "bytes": 2942
+    },
+    "action-card.txt": {
+      "sha256": "8bab33fa2db2fff569285196232fccec18170a49b5aec1ee47067172b729b2a4",
+      "bytes": 4245
+    },
+    "accepted-product-receipt.json": {
+      "sha256": "6e4269831882b6cdc731de8587da11d9834ed40b341226bb8e5cc7f6f2838188",
+      "bytes": 36266
+    },
+    "committed-candidate-identity.json": {
+      "sha256": "28c96a7a80a1c10f19261b09d0654026d7561e1f4d4bd33eb5ee2ac85d9111ee",
+      "bytes": 508
+    },
+    "pr484-merge-receipt.json": {
+      "sha256": "e8e3acfc456f4fa94faf6e12d7d638738a39f475cb416433087890d21935dd12",
+      "bytes": 377
+    },
+    "pr484-local-ci-result.json": {
+      "sha256": "6733769b7b26d46b50491389ddfa8c98d221eada2a27eb2105a59df83a47a313",
+      "bytes": 586
+    },
+    "raw-package-audit.json": {
+      "sha256": "f08ed2afe14c566855edc32fa71d6ab8b38e2df746b2bea3ed03b54ba341d88b",
+      "bytes": 12383
+    },
+    "snapshot-receipt.json": {
+      "sha256": "437031611acbea6d6d0475d6b7b875b2421e62a0fad75779d5118a71057080e0",
+      "bytes": 1154
+    },
+    "attempt-result.json": {
+      "sha256": "efa35d223d1da7f92ef0533306aaf35e61278a932835e00a800e308cbba3ae77",
+      "bytes": 5824
+    }
+  },
+  "source_notes": [
+    "Exact user statements are preserved from the owner report. The earlier raw audit used compact message spelling; that immutable receipt is retained, while this summary records the exact spaced quotations.",
+    "No datasets, databases, app products or rendered images are included in this documentation."
+  ],
+  "owner_report_url": "https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6134009463",
+  "separate_untimed_native_receipt": "final-native-checks.json"
+}

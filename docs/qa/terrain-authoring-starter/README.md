@@ -118,11 +118,14 @@ right strip of the canvas. Extra checks then found disabled editor Undo, while
 main-window Undo restored the exact completed project. The final correction passed
 114 app tests and native immediate Undo/Redo, Cancel/Escape focus and stale-shade
 selection checks, restoring that exact project again. Those targeted final checks
-do not claim a second full six-step replay. Exact-merge CI/source outcome is pending
-in [PR #484](https://github.com/johnymontana/better-cartography/pull/484), and the new
-human attempt remains pending. Do not replace the
-original attempt-01 card, package snapshot or result; use a new attempt 02
-directory after validation. Archive
+do not claim a second full six-step replay.
+[PR #484](https://github.com/johnymontana/better-cartography/pull/484) then merged
+with exact CI passing 1,271 Rust, 114 app and 21 Python tests. Attempt 02 used a
+fresh starter and that accepted source; the owner reported three minutes. Its
+[receipt and recorded variations](../terrain-authoring-walkthrough.md#human-attempt-02-reported-result-and-artifact-audit)
+distinguish basic-workflow acceptance from a literal card pass. Preserve the
+original attempt-01 card, package snapshot and result. For any separately
+authorized future attempt, use a new directory and archive
 the resolved card/hash and [blank attempt template](attempt-template.json), product
 receipt, machine/OS/display/cache state, setup receipt and untouched starter
 inventory. Record any primed file chooser. Leave one unoccluded app window and no
@@ -137,4 +140,7 @@ library; its helper binary SHA-256 was
 `dc4cfd18ce7461574b4a678f82a155541e057fc533194c14af35d38cdfcd8e0b`.
 This historical value is not a requirement that another build produce identical
 machine-code bytes. Attempt 01 was incomplete, with elapsed time unreported;
-successful human timing and feedback remain pending.
+attempt 02 subsequently has a self-reported 180-second basic-workflow result.
+The [attempt record](../terrain-authoring-walkthrough.md#human-attempt-02-reported-result-and-artifact-audit)
+preserves its variations and unknown friction/help, with technical replay evidence
+kept separate. The helper and action card are unchanged by this outcome record.

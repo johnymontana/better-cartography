@@ -1,0 +1,46 @@
+{
+  "recorded_at": "2026-10-12T22:40:46.331947+00:00",
+  "type": "untimed computer-use native verification",
+  "app_identity_receipt": "accepted-product-receipt.json (identified by attempt-02.json evidence manifest)",
+  "accepted_source_main": "cfc7cd2711287730738a9344c373edd31f3b1f7f",
+  "package": "<native verification directory>/Native gaps.bcarto",
+  "package_origin": "Disposable copy of the immutable human attempt-02 postrun snapshot. The original human package was untouched.",
+  "checks": [
+    {
+      "name": "Reopen saved human artifact",
+      "result": "PASS",
+      "observed": "The copied map reopened with a 12-node terrain pipeline, Final relief ready and the hidden Lake mask."
+    },
+    {
+      "name": "Arrow caret edit",
+      "result": "PASS",
+      "observed": "With Altitude 35.0 selected, Right collapsed the selection to the end and Shift-Left selected the final 0, as observed through accessibility. Typing 5 and Return produced 35.5 degrees in both the field and slider, with Final relief ready."
+    },
+    {
+      "name": "Keyboard probe limits",
+      "result": "NOT ESTABLISHED",
+      "observed": "A pointer click moved the slider from 35 to 45; subsequent Right did not change its value. Selecting the list with the pointer and pressing Down did not change the selection. Neither action established keyboard focus, and the system all-controls setting was not recorded. Numeric nudging is not promised by PR #463; ordinary field caret/navigation is the executed arrow check. Alt-Tab inserted a tab in the native field and Escape discarded it."
+    },
+    {
+      "name": "Original comparison activation",
+      "result": "PASS",
+      "observed": "The editor-open baseline was output 12 (Tint). Current was changed to output 6 (Grayscale) and saved. Selecting Original reported Current=0 and Original=1 through accessibility, disabled editing controls and reached Final ready."
+    },
+    {
+      "name": "Unobscured Original inspection by agent",
+      "result": "NOT ESTABLISHED",
+      "observed": "The floating editor covered most of the canvas. Title dragging and the Window Bottom action did not expose the full view. The prior right-strip comparison remains the narrower agent visual evidence, alongside the owner-reported successful workflow. No full unobscured Original inspection or new human/performance result is claimed."
+    },
+    {
+      "name": "Return Current and save",
+      "result": "PASS",
+      "observed": "Selecting Current reported Current=1 and Original=0, enabled editing controls and reached Final ready. Done dismissed the editor and exposed the grayscale canvas. Command-S completed without an error. This disposable copy retained altitude 35.5 and output 6."
+    }
+  ],
+  "human_timer": "These untimed checks are outside the completed self-reported three-minute human attempt.",
+  "source_receipt": {
+    "basename": "native-checks.json",
+    "sha256": "cf8245be6f96e4a6c90a625a6660f913ef2edf4603711a3e5b8ea4c079fec12e",
+    "normalization": "Observations rewritten for readability only; pass and not-established classifications are unchanged."
+  }
+}

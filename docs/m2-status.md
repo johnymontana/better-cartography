@@ -15,11 +15,12 @@ Read [AGENTS.md](../AGENTS.md) and
 
 The record began on 2026-10-11 at main `dd1fc4bc696118928e220c0ab2aed22f2e58a675`.
 The scope reconciliation recorded main `35df1df90edf860ef00613f994caa3cb8f78110d`.
-The current integration baseline, after #480, #471, #32, #312, #313 and #314 closed, is main
-`b14fcc21655604dcf7d16dea9f695e896618fc13`.
-Scene integration, native editor implementation and Final export are merged; open
-algorithm acceptance, editor correctness/walkthrough, local-input integrity and v1
-qualification are distinguished below. Historical test tuples remain evidence for
+The current integration baseline, after #480, #471, #32, #312, #313 and #314 closed
+and the #484 editor correction merged, is main
+`cfc7cd2711287730738a9344c373edd31f3b1f7f`.
+Scene integration, native editing and Final export are merged. The owner-reported
+180-second basic workflow is accepted; #36 documentation closeout, local-input
+integrity and v1 qualification remain distinguished below. Historical test tuples remain evidence for
 those exact artifacts, not new execution on current main.
 
 The old milestone-3 summary still described the two-cartographer Eduard exit when
@@ -49,10 +50,10 @@ Dependencies must merge before implementation of dependent features begins.
 | #314 | Tint | Closed by [PR #482](https://github.com/johnymontana/better-cartography/pull/482), merged as `b14fcc21` after exact-current-base CI, varying-ramp 150/300/600-DPI export and actual native RGB edit/Undo/Redo/reopen |
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes merged in [#459](https://github.com/johnymontana/better-cartography/pull/459) after exact CI and final-product native checks |
 | #35, #315 | Scene integration and georeferenced raster/SVG export | Scene #462 accepted; export [#464](https://github.com/johnymontana/better-cartography/pull/464) merged as `a98be4e6` after exact CI/native/QGIS and CLI equivalence; #315 closed |
-| #36 | Native authoring | Implementation [#463](https://github.com/johnymontana/better-cartography/pull/463) merged as `0a5162de`; [fixed walkthrough](qa/terrain-authoring-walkthrough.md) rehearsed, first human attempt interrupted at Lake with elapsed time unreported; clarified-card replay, new <300-second result and remaining native checks pending |
+| #36 | Native authoring | [#484](https://github.com/johnymontana/better-cartography/pull/484) correction merged as `cfc7cd27`; [owner-reported 180-second walkthrough and native evidence](qa/terrain-authoring-walkthrough.md) complete with recorded variations; documentation closeout PR pending |
 | #471 | Focused numeric autosave correctness | Closed by [PR #475](https://github.com/johnymontana/better-cartography/pull/475), merged as `7729226a`; exact-current-base CI, six native checks and ordinary valid Tab/Shift-Tab passed |
 | #476 | Local-input integrity | Open; closed prerequisites permit independent start when authorized; managed/linked network-denied cold recomputation and source-specific diagnostics still need qualification |
-| #320, #40 | V1 qualification and owner acceptance | Open; retained memory/cancel/integrity, measured latency, basic human workflow and visual sanity gates |
+| #320, #40 | V1 qualification and owner acceptance | Open; memory/cancel/integrity, measured latency, visual sanity and final owner handoff remain; basic human workflow accepted by report |
 | #317, #318, #477, #478, #479 | Required Terrain v2 | Open in milestone 12; execute after accepted M3, before M4; frozen development branches are not shipped v1 capabilities |
 | #37, #319, #38, #39 | Optional dataset/neural research | Owner deferred to [separate follow-up](https://github.com/johnymontana/better-cartography/milestone/10); remains open |
 
@@ -78,11 +79,12 @@ local illumination, #313 masks and #314 tint are closed after their exact-curren
 gates. #471's final native Tab/Shift-Tab and #314's actual RGB persistence checks
 also passed.
 
-1. Finish #36 editor/walkthrough acceptance against accepted
-   #35/#315 and the final editor fixes. #476 can proceed independently from its closed
+1. Publish #36 documentation closeout for the accepted 180-second owner report,
+   recorded variations and consolidated native evidence on #484. #476 can proceed independently from its closed
    #29/#311/#35/#315 prerequisites; it need not wait for retouch or the human walkthrough.
-2. Qualify #320 on the accepted v1 artifact; complete #40's native, visual sanity and
-   one-cartographer <300-second workflow, then obtain owner acceptance.
+2. Qualify #320 on the accepted v1 artifact; reconcile #40's remaining native and
+   visual sanity evidence, then obtain final owner handoff acceptance. Reuse the
+   recorded one-cartographer result without requiring another attempt.
 3. Begin M3 #321/#41 under #50. Milestone 12 and optional milestone 10 do not block
    this transition. After M3 acceptance, complete #317 → #318 → #477 → #478 → #479
    before M4. #317 supplies compatibility tests; #318 owns integrated replacement,
@@ -170,7 +172,8 @@ has not edited #328, #50, #321, #41 or any other-milestone issue.**
   1,207 Rust tests (eight existing ignored), 99 app tests and 21 Python checks,
   maximum scene A/B +2.7%. Native lifecycle/editor evidence is linked in
   [the handoff](https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6123843989).
-  The issue remains open; this is not the timed cartographer walkthrough.
+  This implementation receipt predates the later #484 correction and accepted
+  180-second owner report; #36 documentation closeout remains pending.
 - **#315 export:** [#464](https://github.com/johnymontana/better-cartography/pull/464)
   merged as `a98be4e6d5aef806aeba04ad9a9265a6b1023048`, exact tested tree
   `5132ec36dfebeef5c6e927288ab8a6d4a870b44c`: merge
@@ -586,9 +589,13 @@ rotation must refuse explicitly until #171; no PDF/CMYK scope is added here.
 
 One actual cartographer (the qualified owner is permitted) must complete #36's
 prepared-input basic workflow in **<300 seconds**, recording time, waits and friction.
-This remains an **unmet human gate**: attempt 01 was interrupted at the Lake step,
-with elapsed time unreported. Automated or agent-operated native checks do not
-supply the cartographer's timed walkthrough.
+On October 12 the owner [reported](https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6134009463)
+**“yes this worked under 5 minutes”**, then
+**“3 minutes”** for attempt 02. The basic workflow is accepted on that report:
+180 seconds at whole-minute precision, without independent start/end timestamps.
+Friction and additional help were not reported, not asserted absent. Attempt 01
+remains preserved as interrupted at the Lake step with elapsed time unreported;
+no agent rehearsal duration is substituted for the human report.
 
 The [fixed card and portable starter recipe](qa/terrain-authoring-walkthrough.md)
 preserve the executed, untimed October 12 rehearsal and original human handoff.
@@ -618,12 +625,29 @@ shade 10 instead of the stale ID. Done/Save/quit restored the same project hash.
 These final targeted checks complement the first candidate's full six-step replay;
 they are not a repeated full replay or human result. Source/product hashes and the
 diff from `a4f8312` are retained. [PR #484](https://github.com/johnymontana/better-cartography/pull/484)
-will record the exact-merge CI/source outcome; that run remains pending. The
+merged as `cfc7cd2711287730738a9344c373edd31f3b1f7f`, with exact merge
+`db96dea27971b02e1aa942101866c6f109c243c3` passing all 19 workflow stages:
+1,271 Rust tests (eight existing ignored), 114 app tests and 21 Python tests,
+actual GPU and terrain fixtures required. No engine A/B comparison was required
+for this app/docs-only change. The
 [walkthrough record](qa/terrain-authoring-walkthrough.md#corrected-replay-and-final-focus-checks)
-identifies the product, setup and native/audit receipts. Human elapsed time/feedback
-remain pending, as does a full unobscured Original inspection. The earlier declared
-arrow-nudge check has no located execution receipt and remains a narrow outstanding
-check, not an inferred failure. [Original handoff evidence](https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6131029970).
+identifies the product, setup and native/audit receipts. The final native check
+used a copy of the human artifact: reopen reached Final ready; Right/Shift-Left,
+typing and Return changed Altitude 35.0 to 35.5 in the field and slider. Original
+activation disabled editing controls; Current restored them. Original remained
+partly occluded, while Done exposed the Current grayscale canvas and Save
+completed. Comparison evidence combines the earlier visible right-strip difference
+and the owner's workflow report.
+[Original handoff evidence](https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6131029970).
+
+The [attempt-02 receipt and package audit](qa/terrain-authoring-walkthrough.md#human-attempt-02-reported-result-and-artifact-audit)
+record the verified graph/preset/source integrity and the curve-value, view and
+save-location variations. Separate technical replay supplies Save As/reopen
+coverage. Accepted editor keyboard/diagnostic/export receipts and the
+[final native receipt](qa/terrain-authoring-evidence/final-native-checks.json)
+support #36 closeout; this documentation branch's review and exact CI remain
+pending. #476 owns the new local-input integrity matrix, and #40's remaining
+visual/qualification/owner gates stay separate.
 
 Declared Alps and non-Alpine output must also pass visual sanity for seams/halos,
 water/tint, missing terrain and vector/label legibility. This output inspection remains
