@@ -49,6 +49,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   local CI. Missing caches and failed clones fall back cleanly to a cold build; concurrent
   local CI runs serialize so they cannot copy or reset a running build (#244).
 ### Fixed
+- Terrain diagnostics wrap their complete messages and repair guidance in Settings
+  and the inspector; long lists scroll without hiding the sheet controls (#426).
 - PNG and GeoTIFF exports embed the selected print resolution, preserving physical page
   size in other applications for both 8-bit and 16-bit TIFF output (#304).
 - Panning or zooming keeps a compatible previous raster image in map coordinates while
