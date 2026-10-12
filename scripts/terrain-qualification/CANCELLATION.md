@@ -34,4 +34,14 @@ python3 scripts/terrain-qualification/cancel.py --execute \
 
 The helper is `engine/target/release/examples/terrain_qualification_cancel`. Record its SHA, Rust Release profile, linked native/kernel provenance and exact head/tree. The existing four-map preparation supplies the unchanged composed Alps export package and the pinned original Classic import spec/source. All output paths must be new. The wrapper rechecks source inventories and frozen import graph/grid/settings; it never saves source packages. The final report is intentionally partial and normally includes three NOT_EXERCISED import phase rows. No whole-#320 PASS is emitted.
 
-Pure classification tests are in `test_cancel.py` (authored/unrun); the example itself is opt-in, never executed by `cargo test`. Before execution, independent source review must confirm each conservative bound and invariant. Actual phases may fail to be exercised; retain that result and identify a narrow missing seam rather than inventing evidence.
+The separate [native import-cancel recipe](NATIVE-IMPORT-CANCEL.md) reuses the
+existing local large-TIFF fixture and distinguishes UI cancellation, observed
+acquisition and owned worker return. Its earlier native receipt does not establish
+final-artifact latency; the final run remains pending.
+
+Pure classification tests in `test_cancel.py` passed as part of the 25-test Python
+suite recorded at preparation checkpoint `b15a5f34`. The Rust example itself
+remains uncompiled/unrun and is opt-in, never executed by `cargo test`.
+Independent source review checked the conservative bounds and invariants; actual
+phases may still fail to be exercised. Retain that result and identify the missing
+evidence rather than inferring execution from the source review.
