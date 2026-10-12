@@ -35,8 +35,9 @@ private final class TerrainEditorPanelAnimator: NSObject, NSViewControllerPresen
 
     func animatePresentation(of viewController: NSViewController, from fromViewController: NSViewController) {
         guard let parent else { editor.shutdown(); return }
-        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 940, height: 760),
+        let window = DocumentToolPanel(contentRect: NSRect(x: 0, y: 0, width: 940, height: 760),
                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
+        window.documentWindow = parent
         window.title = "Terrain · \(editor.title)"
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
