@@ -15,8 +15,8 @@ Read [AGENTS.md](../AGENTS.md) and
 
 The record began on 2026-10-11 at main `dd1fc4bc696118928e220c0ab2aed22f2e58a675`.
 The scope reconciliation recorded main `35df1df90edf860ef00613f994caa3cb8f78110d`.
-The current integration baseline, after #480, #471, #32, #312 and #313 closed, is main
-`30243e4c8deded96a33184bab8ff332f9b773824`.
+The current integration baseline, after #480, #471, #32, #312, #313 and #314 closed, is main
+`b14fcc21655604dcf7d16dea9f695e896618fc13`.
 Scene integration, native editor implementation and Final export are merged; open
 algorithm acceptance, editor correctness/walkthrough, local-input integrity and v1
 qualification are distinguished below. Historical test tuples remain evidence for
@@ -46,10 +46,10 @@ Dependencies must merge before implementation of dependent features begins.
 | #312 | Local light and horizon AO | Closed by [PR #474](https://github.com/johnymontana/better-cartography/pull/474), merged as `2cc3058b` after exact-current-base CI and review of [Alps/Somme, native Preview, Final export and executed portable-helper evidence](../testdata/terrain/local-illumination/README.md) |
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
 | #313 | Masks | Closed by [PR #473](https://github.com/johnymontana/better-cartography/pull/473), merged as `30243e4c` after exact-current-base CI, retaining the [fixed one-pixel exported-shoreline oracle](../testdata/terrain/shoreline-reference/README.md) |
-| #314 | Tint | Foundation #428 merged; varying-ramp fixed-scale DPI test integrated after #473 but not executed; existing composition/CPU/Metal/persistence evidence retained, native RGB edit validation pending |
+| #314 | Tint | Closed by [PR #482](https://github.com/johnymontana/better-cartography/pull/482), merged as `b14fcc21` after exact-current-base CI, varying-ramp 150/300/600-DPI export and actual native RGB edit/Undo/Redo/reopen |
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes merged in [#459](https://github.com/johnymontana/better-cartography/pull/459) after exact CI and final-product native checks |
 | #35, #315 | Scene integration and georeferenced raster/SVG export | Scene #462 accepted; export [#464](https://github.com/johnymontana/better-cartography/pull/464) merged as `a98be4e6` after exact CI/native/QGIS and CLI equivalence; #315 closed |
-| #36 | Native authoring | Implementation [#463](https://github.com/johnymontana/better-cartography/pull/463) merged as `0a5162de`; integrated verification and actual <300-second cartographer walkthrough remain open |
+| #36 | Native authoring | Implementation [#463](https://github.com/johnymontana/better-cartography/pull/463) merged as `0a5162de`; [fixed walkthrough](qa/terrain-authoring-walkthrough.md) rehearsed, first human attempt interrupted at Lake with elapsed time unreported; clarified-card replay, new <300-second result and remaining native checks pending |
 | #471 | Focused numeric autosave correctness | Closed by [PR #475](https://github.com/johnymontana/better-cartography/pull/475), merged as `7729226a`; exact-current-base CI, six native checks and ordinary valid Tab/Shift-Tab passed |
 | #476 | Local-input integrity | Open; closed prerequisites permit independent start when authorized; managed/linked network-denied cold recomputation and source-specific diagnostics still need qualification |
 | #320, #40 | V1 qualification and owner acceptance | Open; retained memory/cancel/integrity, measured latency, basic human workflow and visual sanity gates |
@@ -74,10 +74,11 @@ October 12 audit found ten open M2 issues and no explicit dependency on
 can include pull requests and are not the issue inventory.
 
 The #480 scope handoff, #471 focused-text correction, #32 generalization, #312
-local illumination and #313 masks are closed after their exact-current-base gates;
-#471's final native Tab/Shift-Tab check also passed.
+local illumination, #313 masks and #314 tint are closed after their exact-current-base
+gates. #471's final native Tab/Shift-Tab and #314's actual RGB persistence checks
+also passed.
 
-1. Finish #314 composition/DPI and #36 editor/walkthrough acceptance against accepted
+1. Finish #36 editor/walkthrough acceptance against accepted
    #35/#315 and the final editor fixes. #476 can proceed independently from its closed
    #29/#311/#35/#315 prerequisites; it need not wait for retouch or the human walkthrough.
 2. Qualify #320 on the accepted v1 artifact; complete #40's native, visual sanity and
@@ -280,18 +281,32 @@ has not edited #328, #50, #321, #41 or any other-milestone issue.**
   The unchanged shoreline test retains its declared one-pixel gate and fixture
   scope; existing composition, alpha and selective-invalidation evidence remains
   separate. This is not new #320 or human #40/#479 qualification.
-- **#314 source preparation:** the varying-color/varying-alpha ramp extension is
-  source-reviewed and integrated after #473, but uncompiled and unexecuted. Its
+- **#314 closed:** [PR #482](https://github.com/johnymontana/better-cartography/pull/482)
+  merged as `b14fcc21655604dcf7d16dea9f695e896618fc13`, exactly matching tested tree
+  `757af777b9516567532ee229fbf6f68ad46c1757`. All 19 local-CI stages passed on merge
+  `98225f6ddb142290b1c43dfdbfe83eb901bd381b`, base
+  `30243e4c8deded96a33184bab8ff332f9b773824`, head
+  `0171f63d77969c47d3016516d6037e6f75309f8c`: **1,271 Rust / eight existing
+  ignored, 113 app, 21 Python**, with required GPU/fixtures and immutable cache
+  publication. Maximum interleaved scene regression was +1.3%, within the +10%
+  gate. Full log SHA-256:
+  `58979f3009a4c4a6fd12980f2384c3ff420670ed03c6e47dc50320f802c95f63`.
+  The unchanged varying-color/varying-alpha ramp extension passed. Its
   managed 1 m plane, explicit reference and independent shade-0.5 oracle use the
   actual immutable Final PNG/worldfile path at 150/300/600 DPI, with predeclared
   RGBA8 intervals and common-physical-footprint comparisons. Test SHA-256:
   `53be3c416d34d092a20b65859b59d7429b9a2a970c80179448bd01460207928b`.
-  Accepted foundation/#35/#315 and current #473 checks separately cover composed
-  lake/tint/alpha, CPU/Metal, tiling and persistence; they do not execute this new
-  test. Reopened reference, stop-height and alpha edits with Undo/Redo passed.
-  The user confirmed the color chooser appears in the foreground; actual RGB
-  edit/persistence validation is still pending, and no picker defect is claimed.
-  #314 remains open pending those numerical/current-base and native gates.
+  Accepted foundation/#35/#315 and #473 checks separately cover composed
+  lake/tint/alpha, CPU/Metal, tiling and persistence. Reopened reference, stop-height
+  and alpha edits with Undo/Redo passed. The human then used the native color
+  chooser to change Stop 1 RGB only; alpha stayed 0.25. One Undo/Save restored the
+  entire original project, one Redo/Save restored the chosen RGB, and close/reopen
+  retained Current Final and those controls. Managed assets and the logical
+  contents of all 19 database tables were unchanged; storage bytes were not.
+  That stop lies below the viewport, so no new visible color-difference claim is
+  made from the RGB interaction. [Native RGB evidence](https://github.com/johnymontana/better-cartography/issues/314#issuecomment-6130509050)
+  and [exact-CI closeout](https://github.com/johnymontana/better-cartography/pull/482#issuecomment-6130751589)
+  cover tint's own criteria, not #36 human timing, #320 or #40 acceptance.
 
 Local receipts retain detailed source/product hashes and logs:
 `/tmp/m2-471-focused-text-source/exact-ci-result.json`, `/tmp/m2-471-local-ci.log`,
@@ -300,7 +315,10 @@ Local receipts retain detailed source/product hashes and logs:
 `/tmp/m2-v1-resume-20261012/475-merge-result.json`,
 `/tmp/m2-v1-resume-20261012/470-exact-ci-result.json`,
 `/tmp/m2-v1-resume-20261012/470-merge-result.json`,
-`/tmp/m2-v1-resume-20261012/474-exact-ci-result.json` and `/tmp/m2-315-native`. Durable PR/issue
+`/tmp/m2-v1-resume-20261012/474-exact-ci-result.json`,
+`/tmp/m2-v1-resume-20261012/473-exact-ci-result.json`,
+`/tmp/m2-v1-resume-20261012/482-exact-ci-result.json`,
+`/tmp/m2-314-rgb-native/native-rgb-result.json` and `/tmp/m2-315-native`. Durable PR/issue
 links above are the handoff index; a `/tmp` path alone is not a portable acceptance artifact.
 
 ## Engineering contracts to preserve
@@ -568,8 +586,44 @@ rotation must refuse explicitly until #171; no PDF/CMYK scope is added here.
 
 One actual cartographer (the qualified owner is permitted) must complete #36's
 prepared-input basic workflow in **<300 seconds**, recording time, waits and friction.
-This remains an **unexecuted human gate**; automated or agent-operated native checks
-do not supply the cartographer's timed walkthrough.
+This remains an **unmet human gate**: attempt 01 was interrupted at the Lake step,
+with elapsed time unreported. Automated or agent-operated native checks do not
+supply the cartographer's timed walkthrough.
+
+The [fixed card and portable starter recipe](qa/terrain-authoring-walkthrough.md)
+preserve the executed, untimed October 12 rehearsal and original human handoff.
+Native import actually fitted 368 × 528 cells at 30 m; the recipe does not force
+that grid. Original was occluded during the rehearsal, and Cmd-Shift-S invoked
+Duplicate before the actual File → Save As succeeded. Both deviations remain
+recorded. Attempt 01 reported only shades 3/4/5 in the Lake menu, without Tone
+curve 7; its original card and interrupted snapshot are preserved. The missing
+curve's cause remains unproven; no user-error cause is inferred.
+
+The portable helper has now been compiled/executed successfully, and the first
+corrected app `a4f83123f2ce117a1193e3ccfbcdb1f2b186e634` completed the revised six-step
+native replay: successive Compose defaults 7 then 10, the exact 12-node graph,
+My Alps preset, Save As and reopened Current Final. An independent 17-check
+snapshot audit verified the graph/values, preset equality, unchanged view and
+pinned DEM/manifest integrity. Original and Current visibly differed only in the
+exposed right strip; no full unobscured comparison or human timing is claimed.
+The candidate's bindings/app build/existing app tests passed after fixture repair.
+Extra invalid-sigma/Cancel/correct-and-add checks passed, but Undo was disabled
+in the floating editor. Main-window Undo restored the exact completed project
+SHA-256 `92490ae1cfd2c61cce421e357a2f253b297fb79e06867cc6fc640eeaf4982973`.
+The final focus/selection correction passed its app build and 114 tests in 16
+suites, plus native immediate Undo after success and SQL-focused Cancel, Escape
+with immediate Redo, menu Redo/Cmd-Z, click-away dismissal and restored map-scale
+focus. Undo removed temporary node 13, and reopening Compose selected existing
+shade 10 instead of the stale ID. Done/Save/quit restored the same project hash.
+These final targeted checks complement the first candidate's full six-step replay;
+they are not a repeated full replay or human result. Source/product hashes and the
+diff from `a4f8312` are retained. [PR #484](https://github.com/johnymontana/better-cartography/pull/484)
+will record the exact-merge CI/source outcome; that run remains pending. The
+[walkthrough record](qa/terrain-authoring-walkthrough.md#corrected-replay-and-final-focus-checks)
+identifies the product, setup and native/audit receipts. Human elapsed time/feedback
+remain pending, as does a full unobscured Original inspection. The earlier declared
+arrow-nudge check has no located execution receipt and remains a narrow outstanding
+check, not an inferred failure. [Original handoff evidence](https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6131029970).
 
 Declared Alps and non-Alpine output must also pass visual sanity for seams/halos,
 water/tint, missing terrain and vector/label legibility. This output inspection remains

@@ -19,6 +19,7 @@ struct TerrainSettingsSheet: View {
     @State private var lakeFilter = ""
     @State private var featherText = "60"
     @State private var showingComposition = false
+    @State private var compositionReturnsFocus = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -292,20 +293,44 @@ struct TerrainSettingsSheet: View {
                 Text("Display visibility does not change the mask. The worker checks polygon geometry.").font(.caption)
             }
             HStack {
-                Button("Cancel") { showingComposition = false }
+                Button("Cancel", action: dismissComposition)
                 Spacer()
                 Button("Add adjustment") {
+                    guard compositionHasCurrentShade else { return }
                     guard composition != "lake" || Double(featherText)?.isFinite == true else {
                         model.error = "Enter a finite feather sigma in metres."; return
                     }
-                    model.compose(kind: composition, shade: compositionShade, polygon: lakeLayer,
-                                  filter: lakeFilter, feather: Double(featherText) ?? 0)
-                    if model.messages.isEmpty { showingComposition = false }
-                }.disabled(compositionShade.isEmpty || (composition == "lake" && lakeLayer.isEmpty))
+                    if model.compose(kind: composition, shade: compositionShade, polygon: lakeLayer,
+                                     filter: lakeFilter, feather: Double(featherText) ?? 0) {
+                        // The next adjustment should start from the newly
+                        // composed shade, not bypass it via the old selection.
+                        compositionShade = ""
+                        dismissComposition()
+                    }
+                }.disabled(!compositionHasCurrentShade || (composition == "lake" && lakeLayer.isEmpty))
             }
         }.onAppear {
-            if compositionShade.isEmpty { compositionShade = model.inputs(.scalarShade).last?.id ?? "" }
+            compositionReturnsFocus = false
+            // Undo, preset changes or node removal can retire the selection
+            // retained by Cancel. Never present a blank, invalid picker value.
+            if !compositionHasCurrentShade { compositionShade = model.inputs(.scalarShade).last?.id ?? "" }
+        }.onExitCommand(perform: dismissComposition)
+        .onDisappear {
+            // A click outside the popover owns its newly selected control.
+            // Only an explicit dismissal returns command focus to this editor.
+            guard compositionReturnsFocus, !showingComposition else { return }
+            compositionReturnsFocus = false
+            model.compositionDidDismiss()
         }
+    }
+
+    private var compositionHasCurrentShade: Bool {
+        model.inputs(.scalarShade).contains { $0.id == compositionShade }
+    }
+
+    private func dismissComposition() {
+        compositionReturnsFocus = true
+        showingComposition = false
     }
 }
 

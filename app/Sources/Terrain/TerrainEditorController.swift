@@ -49,6 +49,7 @@ final class TerrainEditorController {
     @ObservationIgnored private var committedScale: Double?
     @ObservationIgnored private var shuttingDown = false
     @ObservationIgnored var activateWindow: (() -> Void)?
+    @ObservationIgnored var restoreCompositionFocus: (() -> Void)?
 
     @ObservationIgnored lazy var draft = TerrainEditDraft(
         register: { [weak self] in self?.registerDraft() },
@@ -263,6 +264,11 @@ final class TerrainEditorController {
         activateWindow?()
     }
 
+    func compositionDidDismiss() {
+        guard !shuttingDown, let document, !document.terrainRequests.isClosed else { return }
+        restoreCompositionFocus?()
+    }
+
     func shutdown() {
         guard !shuttingDown else { return }
         cancelDraft()
@@ -451,7 +457,7 @@ final class TerrainEditorController {
         }
     }
 
-    func compose(kind: String, shade: String, polygon: String, filter: String, feather: Double) {
+    func compose(kind: String, shade: String, polygon: String, filter: String, feather: Double) -> Bool {
         structural {
             let document = try permission()
             guard let pipeline, let shade = Self.input(shade) else {
@@ -472,16 +478,17 @@ final class TerrainEditorController {
         }
     }
 
-    private func structural(_ action: () throws -> Void) {
-        guard editable else { return }
+    @discardableResult
+    private func structural(_ action: () throws -> Void) -> Bool {
+        guard editable else { return false }
         // A rejected connection/bypass can be corrected in place. An unrelated
         // invalid text field must first be corrected or explicitly cancelled.
         if draft.errors.keys.contains(where: { $0 != "pipeline" }) || draft.errors.isEmpty {
-            guard flush() else { return }
+            guard flush() else { return false }
         }
         draft.change("pipeline", apply: action)
         refreshRows()
-        _ = flush()
+        return flush()
     }
 
     func compare(_ enabled: Bool) {

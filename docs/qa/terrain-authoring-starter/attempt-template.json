@@ -1,0 +1,26 @@
+{
+  "status": "NOT RUN",
+  "participant": {
+    "name": null,
+    "cartographer_qualification": null,
+    "app_familiarity": null,
+    "prior_exact_task_rehearsal": null
+  },
+  "artifact_receipt": null,
+  "setup_result": null,
+  "machine_os_display": null,
+  "cache_state": null,
+  "chooser_primed": null,
+  "untimed_setup_notes": [],
+  "start_monotonic_ns": null,
+  "end_monotonic_ns": null,
+  "elapsed_seconds": null,
+  "strictly_under_300_seconds": null,
+  "events": [],
+  "errors_backtracks_help": [],
+  "completed": null,
+  "participant_feedback": null,
+  "saved_package_inventory": null,
+  "reopened_current_final_evidence": null,
+  "separate_40_owner_acceptance": "NOT PROVIDED BY THIS RECEIPT"
+}
