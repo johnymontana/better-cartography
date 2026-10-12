@@ -201,6 +201,10 @@ impl Drop for TerrainHttpServer {
 }
 
 fn serve(mut stream: TcpStream, shared: Arc<(Mutex<State>, Condvar)>, stop: Arc<AtomicBool>) {
+    // Accepted sockets can inherit the listener's nonblocking mode on macOS.
+    // Timeouts do not clear it: a gap between header fragments would otherwise
+    // return WouldBlock and close a valid request before it reaches the log.
+    stream.set_nonblocking(false).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
@@ -416,6 +420,60 @@ mod tests {
         let mut text = String::new();
         stream.read_to_string(&mut text).unwrap();
         text
+    }
+    #[test]
+    fn fragmented_headers_wait_for_completion_and_record_one_request() {
+        let server = TerrainHttpServer::start();
+        server.set(
+            "/dem",
+            HttpResource::new(b"abcdefgh".to_vec(), "\"one\"", "application/octet-stream"),
+        );
+        let mut stream =
+            TcpStream::connect_timeout(&server.address, Duration::from_secs(2)).unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        // A read deadline creates a real gap on the wire, rather than assuming
+        // separate writes will arrive in separate reads. Neither an incomplete
+        // header value nor a split final CRLF may close or complete the request.
+        for fragment in [
+            &b"GET /dem HTTP/1.1\r\nHost: fixture\r\nRange: bytes=2-"[..],
+            &b"4\r\nIf-Match: \"one\"\r\n\r"[..],
+        ] {
+            stream.write_all(fragment).unwrap();
+            let waiting = stream.read(&mut [0; 1]);
+            assert!(
+                matches!(&waiting, Err(error) if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                )),
+                "Incomplete headers must keep the connection open: {waiting:?}"
+            );
+            assert!(server.requests().is_empty());
+        }
+        stream.write_all(b"\n").unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 206 Partial Content\r\n"));
+        assert!(response.contains("Content-Range: bytes 2-4/8\r\n"));
+        assert!(response.ends_with("\r\n\r\ncde"));
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.path, "/dem");
+        assert_eq!(request.headers["range"], "bytes=2-4");
+        assert_eq!(request.headers["if-match"], "\"one\"");
+        assert_eq!(request.status, 206);
+        assert_eq!(request.etag.as_deref(), Some("\"one\""));
+        assert_eq!(request.sent_body_bytes, 3);
+        assert!(request.completed);
     }
     #[test]
     fn revised_etags_ranges_and_preconditions_are_real_http() {
