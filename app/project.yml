@@ -81,6 +81,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.app
         PRODUCT_NAME: Better Cartography
         PRODUCT_MODULE_NAME: BetterCartography
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Document/DocumentCloseDecision.h
   # Unit tests of the app's plain logic. Hostless: the bundle compiles the files it
   # tests itself, so `xcodebuild test` (make app-test) never launches the app.
   BetterCartographyTests:
@@ -98,6 +99,10 @@ targets:
       - path: Sources/Table/AttributeTableValues.swift
       - path: Sources/Table/NativeAttributeTable.swift
       - path: Sources/Document/PendingDocumentEdits.swift
+      - path: Sources/Document/PendingTerrainEdits.swift
+      - path: Sources/Document/DraftAwareDocument.swift
+      - path: Sources/Document/DocumentCloseDecision.m
+      - path: Sources/Terrain/TerrainEditDraft.swift
       - path: Sources/Document/MetadataRequest.swift
       - path: Sources/Document/DocumentRequests.swift
       - path: Sources/Document/DocumentPackageIO.swift
@@ -109,6 +114,7 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.app.tests
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Document/DocumentCloseDecision.h
 schemes:
   BetterCartography:
     build:
