@@ -3,8 +3,8 @@
 M2 is in progress. This record begins on 2026-10-11 from main
 `dd1fc4bc696118928e220c0ab2aed22f2e58a675`, the published M1 internal preview.
 The contract, fixture, DEM provider and tiled executor foundations are merged.
-Terrain authoring, shading primitives, tone/blends, contours and the mask
-foundation are merged. Integrated rendering and customer acceptance remain
+Terrain authoring, shading primitives, tone/blends, contours and the mask/tint
+foundations are merged. Integrated rendering and customer acceptance remain
 pending.
 [Issue #40](https://github.com/johnymontana/better-cartography/issues/40) is the
 authoritative execution and acceptance index. Read `AGENTS.md` and
@@ -26,9 +26,9 @@ Dependencies must merge before implementation of dependent features begins.
 | #31 | Shading primitives and weighted shade combination | Merged in [#392](https://github.com/johnymontana/better-cartography/pull/392) |
 | #32, #312 | Generalization, local light and horizon AO | Foundations merged; implementation follows each listed dependency |
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
-| #313, #314 | Masks and tint | Mask foundation merged in [#419](https://github.com/johnymontana/better-cartography/pull/419); tint in progress; downstream acceptance remains open |
+| #313, #314 | Masks and tint | Mask foundation merged in [#419](https://github.com/johnymontana/better-cartography/pull/419); tint foundation merged in [#428](https://github.com/johnymontana/better-cartography/pull/428); downstream acceptance remains open |
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes in progress |
-| #35, #315 | Scene integration and georeferenced raster/SVG export | Waiting for their listed dependencies |
+| #35, #315 | Scene integration and georeferenced raster/SVG export | Scene integration in progress; export follows #35 |
 | #36, #317, #318 | Native authoring, retouch, source refresh and offline integrity | Waiting for their listed dependencies |
 | #320, #40 | Integrated qualification and human acceptance | Pending implementation |
 | #37, #319, #38, #39 | Optional dataset/neural research | Owner deferred to [separate follow-up](https://github.com/johnymontana/better-cartography/milestone/10); remains open |
@@ -216,6 +216,23 @@ the #36 handoff. #313 remains open for tint modulation and measured canvas/expor
 shoreline alignment in #35/#315; this foundation does not establish appearance,
 export, whole-process memory, performance qualification or human quality.
 [Exact CI and native evidence](https://github.com/johnymontana/better-cartography/pull/419#issuecomment-6116566775).
+
+The tint foundation [#428](https://github.com/johnymontana/better-cartography/pull/428)
+merged as `292db943a7b51160d75f60fb99fd5c747c84486c` after full local CI passed
+merge `33a4307178bce9e2c278ff835bf5c00cd0c8745a`, base
+`d2c6d8d940684dbce03a9f7f5914c3c3ddf1536d`, head
+`419e9799c180f7502b2230d5c6e3a717ea486c88`. Current refs and both tested parents
+were rechecked; GitHub's synthetic merge had the identical parents and tree.
+All 1,022 engine tests (eight existing ignored), 67 app tests and 21 Python tests
+passed, with actual Metal/pinned fixtures, strict lint/schema, CLI smoke and all
+budget gates. Maximum interleaved scene regression was +0.5%. The exact linked app
+retained its 97,080-byte Release terrain Metal payload. Native continuous/stepped
+preset application, full-project Undo/Redo, preset creation, Save As and reopen
+preserved exact graph/settings, managed bytes and the selected lake fingerprint.
+Known-color and feathered-mask oracles retain the normalized 1e-4 gate. #314 stays
+open for visible tint/lake composition, general controls and fixed-scale DPI
+acceptance with #35/#315/#36; no canvas or human quality pass is implied.
+[CI and native evidence](https://github.com/johnymontana/better-cartography/pull/428#issuecomment-6116928362).
 
 ## Required native and human gates
 

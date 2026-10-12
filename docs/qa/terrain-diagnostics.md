@@ -14,13 +14,19 @@ size and screenshots with the results.
 
 The #313 native handoff provides these disposable packages:
 
-- `/tmp/m2-313-native/missing-lake-reference-repair.bcarto`: missing terrain vector
+- `/tmp/m2-426-native/missing-lake-reference.bcarto`: fresh missing terrain vector
   reference, with an **independent valid** `QA · Lake mask 60 m` repair preset.
 - `/tmp/m2-313-native/lake-mask.bcarto`: valid control, with the same source/grid/assets.
 
 Do not use the original `missing-lake-reference.bcarto` to test repair: its first recipe
 aliased the preset and terrain pipeline before changing the missing reference. That
 fixture defect is documented in `/tmp/m2-313-native/qa.md`; it is not a product failure.
+The successful #313 run already repaired its working copy
+`missing-lake-reference-repair.bcarto`. The #426 preparation clones that package and
+restores its captured `broken-repair-before.json` only in the fresh copy above.
+`/tmp/m2-426-native/prepare_fixture.py` verifies the broken live reference, valid
+repair preset and unchanged original bytes; `missing-fixture-provenance.json` records
+the inputs and hashes. Do not assume a package remains broken after a prior QA run.
 Work on new copies and record their before/after hashes, never modify the originals.
 
 ## Native checks
@@ -102,7 +108,11 @@ PYTHON
 
 Use the exact validated CLI supplied by the coordinator as `CARTO`. Capture both commands'
 output and exit code: structural validation must succeed, and metadata must list all 24
-missing references. This recipe and its checks have not been executed by the source edit.
+missing references. Root executed this recipe with the #428 candidate CLI: both the
+single-warning and 24-warning fixtures passed structural validation; metadata reported
+exactly 1 and 24 missing references. Project bytes were unchanged. The command outputs
+and CLI hash are retained in `/tmp/m2-426-native/cli-fixture-checks.json`. Native layout
+and interaction checks remain pending; these CLI checks do not establish readability.
 
 Open the stress fixture and repeat steps 1–3. Settings must cap the diagnostic list height
 and scroll to the final message; its action buttons and form remain outside that scroll.
