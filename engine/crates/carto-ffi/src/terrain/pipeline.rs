@@ -230,6 +230,11 @@ pub enum TerrainOperationSpec {
         stepped: bool,
         reference_m: f64,
     },
+    ModulateColorV1 {
+        color: TerrainInputSpec,
+        shade: TerrainInputSpec,
+        strength: f64,
+    },
     ShadeToColorV1 {
         shade: TerrainInputSpec,
     },
@@ -402,6 +407,15 @@ impl TryFrom<TerrainOperationSpec> for core::TerrainOperation {
                     .collect(),
                 stepped,
                 reference_m,
+            },
+            TerrainOperationSpec::ModulateColorV1 {
+                color,
+                shade,
+                strength,
+            } => Self::ModulateColorV1 {
+                color: color.try_into()?,
+                shade: shade.try_into()?,
+                strength,
             },
             TerrainOperationSpec::ShadeToColorV1 { shade } => Self::ShadeToColorV1 {
                 shade: shade.try_into()?,
@@ -587,6 +601,15 @@ impl TryFrom<core::TerrainOperation> for TerrainOperationSpec {
                 stepped,
                 reference_m,
             },
+            core::TerrainOperation::ModulateColorV1 {
+                color,
+                shade,
+                strength,
+            } => Self::ModulateColorV1 {
+                color: color.into(),
+                shade: shade.into(),
+                strength,
+            },
             core::TerrainOperation::ShadeToColorV1 { shade } => Self::ShadeToColorV1 {
                 shade: shade.into(),
             },
@@ -758,6 +781,41 @@ impl Engine {
     pub fn put_terrain_preset(&self, preset: TerrainPresetSpec) -> Result<bool, EngineError> {
         let preset = preset.try_into()?;
         self.with(|session| session.put_terrain_preset(preset))
+    }
+}
+
+#[cfg(test)]
+mod modulation_tests {
+    use super::*;
+
+    #[test]
+    fn modulation_typed_ffi_preserves_both_inputs_and_strength() {
+        let color = core::TerrainInput::Node {
+            id: core::TerrainNodeId(uuid::Uuid::from_u128(1)),
+        };
+        let shade = core::TerrainInput::Node {
+            id: core::TerrainNodeId(uuid::Uuid::from_u128(2)),
+        };
+        for strength in [0., 0.1234567890123456, 1.] {
+            let expected = core::TerrainOperation::ModulateColorV1 {
+                color,
+                shade,
+                strength,
+            };
+            let wire: TerrainOperationSpec = expected.clone().try_into().unwrap();
+            let actual: core::TerrainOperation = wire.try_into().unwrap();
+            assert_eq!(actual, expected);
+        }
+        assert!(
+            core::TerrainOperation::try_from(TerrainOperationSpec::ModulateColorV1 {
+                color: TerrainInputSpec::Node {
+                    id: "not-a-node".into()
+                },
+                shade: shade.into(),
+                strength: 0.,
+            })
+            .is_err()
+        );
     }
 }
 
