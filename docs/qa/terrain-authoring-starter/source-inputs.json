@@ -1,0 +1,18 @@
+{
+  "mattertal-original-glo30-epsg4326.tif": {
+    "bytes": 1049710,
+    "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+  },
+  "reference-vectors.gpkg": {
+    "bytes": 434176,
+    "sha256": "aa7dddd14354468b0791b59bd21f9c9a720797922c00fdc7a5e8705b276eafd2"
+  },
+  "qa_lake_2056-source-records.json": {
+    "bytes": 764,
+    "sha256": "ba1dbda6416dde0bee3c0e6d578500a86cb859497f37ca2bb8c6b21f1325a97a"
+  },
+  "sources.json": {
+    "bytes": 5860,
+    "sha256": "a88299c0cbbd8f4ea3b010f38c6ebfee9b0b78ffc0cfc41bd77a0f797a3703d7"
+  }
+}

@@ -1,0 +1,35 @@
+ALPS STYLING — CARTOGRAPHER CHECK
+
+Read this before starting. Better Cartography M2 QA is open on “Alps styling starter.bcarto”, with one hidden Lake mask layer and a blank map. The polygon is a synthetic test lake with an island; keep it hidden and keep the starting map view.
+
+Input: <attempt directory>/Mattertal.tif
+Output folder: <attempt directory>/output
+In a file dialog, Cmd-Shift-G lets you paste a full path.
+
+Start your stopwatch when you invoke File > Import Terrain. Keep it running through waits, mistakes, saving and reopening. Reading this card is allowed. Report the actual result even if it exceeds five minutes or a step fails; do not silently restart.
+
+1. IMPORT
+Choose Local file > Choose > Mattertal.tif. Set layer name “Alps relief”, Band 1, Height units Metres. Leave source CRS override empty and Copy elevation into map checked. Set Processing CRS EPSG:2056, cell size 30 metres, Map scale 1: 25000. Inspect; wait; Prepare; wait for Ready; Add. The rehearsed fitted grid is 368 × 528 cells.
+
+2. SWISS + LIGHT
+Select Alps relief > Terrain Settings. Expand Presets, choose swiss-generalization-v1-25000 > Apply. Collapse Presets if it gets in the way. Select row 3, Mark multidirectional light; set Altitude Deg 35, Return.
+
+3. CURVE
+Compose > Adjustment: Tone curve; Relief shade: 5. Map-scale shade blend > Add adjustment. Select row 7 Tone curve. Scroll its detail pane down to Point 2: retain Input 0.5, set Output 0.6, Return.
+
+4. LAKE
+Compose > Adjustment: Lake flattening. Explicitly choose Relief shade: 7. Tone curve; Polygon layer: Lake mask; leave SQL blank; Feather sigma: 60 metres > Add adjustment. The new final shade is row 10 Flatten relief.
+
+5. TINT
+Compose > Adjustment: Hypsometric tint + relief. Explicitly choose Relief shade: 10. Flatten relief > Add adjustment. Inspect row 11 Hypsometric tint and retain its continuous default (Stepped off), Reference M 0 and stops 0 / 2000 / 4000 metres. Retain row 12 Tint relief strength 1.
+
+6. COMPARE, SAVE, REOPEN
+Move the editor aside enough to see the map. Choose Comparison > Original at editor open, inspect the map, then Current. Original means the imported map before this editor session. Save/autosave can return comparison to Current; if so, select Original again. Wait for Current to say Final relief ready.
+Expand Presets, type “My Alps” in Preset name, click Save Current As. Click Done.
+Use the actual File > Save As menu item (Cmd-Shift-S is Duplicate), save as “My Alps.bcarto” in the output folder above. Close the document, File > Open the saved output. Select Alps relief and confirm Final relief ready. Open Terrain Settings > Presets and confirm “My Alps” appears under Saved in this map; do not Apply it again.
+
+Stop your stopwatch when the reopened Current Final and saved preset are confirmed. Leave that map open.
+
+Reply with elapsed minutes:seconds, whether every step completed, and what was confusing or slow. Also say whether you have previously rehearsed this exact sequence. Please include any interruption or live help. The acceptance threshold is strictly under 5:00; a longer or incomplete result is useful evidence too.
+
+Contours and class polygons are available from the selected terrain inspector; export is File > Export. Those actions are outside this timed task.

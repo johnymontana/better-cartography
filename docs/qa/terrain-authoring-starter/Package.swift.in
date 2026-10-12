@@ -1,0 +1,8 @@
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(
+    name: "TerrainWalkthroughStarter",
+    platforms: [.macOS("27.0")],
+    dependencies: [.package(path: "ACCEPTED_CARTO_ENGINE_PACKAGE_PATH")],
+    targets: [.executableTarget(name: "Starter", dependencies: [
+        .product(name: "CartoEngine", package: "CartoEngine")])])
