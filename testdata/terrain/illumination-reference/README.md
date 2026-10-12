@@ -52,6 +52,14 @@ separate interior/seam/outer-edge counts. This does not measure whole-process
 RSS or runtime budgets. Missing fixtures/device may skip in routine environments;
 the two required flags make either omission fail acceptance.
 
+Set `CARTO_ILLUMINATION_OUTPUT_DIR=/tmp/illumination-comparisons` for the same
+required test run to write the baseline and both quality outputs as small CPU
+comparison PNGs. Each file is visibly named `preview` or `final`, with a JSON
+record containing its exact grid/pipeline, input and output hashes, quality,
+backend, display transfer and actual parity/fallback evidence. Invalid pixels
+are transparent black. This option is not a golden-image oracle and does not
+satisfy native preview labeling or Final-only export acceptance.
+
 At the source checkpoint that adds this recipe, these pinned tests are authored
 but **not yet run**. Stored before/after images, radius/ray runtime measurements,
 quality labeling and Final-only export verification remain pending. Final export

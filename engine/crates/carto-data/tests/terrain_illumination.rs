@@ -11,16 +11,20 @@ use carto_terrain::{
     TerrainReadControl, TerrainReadError,
     executor::{ActualBackend, Backend, CompiledTerrainPlan, TerrainExecution, TerrainExecutor},
 };
+use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, path::PathBuf};
 
 const BUDGET: u64 = 128 * 1024 * 1024;
 const TOLERANCE: f64 = 1e-4;
 const WIDTH: u32 = 97;
 const HEIGHT: u32 = 91;
+const CLASSIC: &str =
+    include_str!("../../../../testdata/terrain/illumination-reference/classic.json");
 const LOCAL: &str = include_str!("../../../../testdata/terrain/illumination-reference/local.json");
 const SKY: &str = include_str!("../../../../testdata/terrain/illumination-reference/sky.json");
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Serialize)]
 struct Evidence {
     max_error: [f64; 3], // interior, internal partition seam, outer grid edge
     valid: [usize; 3],
@@ -214,6 +218,26 @@ fn pinned_fixture(name: &str, hash: &str, epsg: u32, center: [f64; 2], require_a
         height: HEIGHT,
     };
     let mut cpu = TerrainExecutor::new(Backend::Cpu, 0);
+    // Opt-in images are CPU comparison artifacts, not visual test oracles.
+    // The baseline uses the same prepared source/grid as both new operators.
+    if std::env::var_os("CARTO_ILLUMINATION_OUTPUT_DIR").is_some() {
+        let baseline: TerrainPipeline = serde_json::from_str(CLASSIC).unwrap();
+        let plan =
+            CompiledTerrainPlan::procedural(&baseline, &grid, TerrainQuality::Final, hash).unwrap();
+        let mut provider = NativeElevationProvider::open(&prepared, &control).unwrap();
+        let result = cpu
+            .execute_window(&plan, &mut provider, whole, &control)
+            .unwrap();
+        save_comparison(
+            (name, hash),
+            "classic",
+            TerrainQuality::Final,
+            &baseline,
+            &grid,
+            &result,
+            None,
+        );
+    }
     for (recipe, json) in [("local", LOCAL), ("sky", SKY)] {
         let pipeline: TerrainPipeline = serde_json::from_str(json).unwrap();
         for quality in [TerrainQuality::Preview, TerrainQuality::Final] {
@@ -313,6 +337,15 @@ fn pinned_fixture(name: &str, hash: &str, epsg: u32, center: [f64; 2], require_a
             if require_admitted {
                 assert_eq!(evidence.cpu_fallback_windows, 0);
             }
+            save_comparison(
+                (name, hash),
+                recipe,
+                quality,
+                &pipeline,
+                &grid,
+                &full_cpu,
+                Some(&evidence),
+            );
             assert!(control.peak_bytes() <= BUDGET);
         }
     }
@@ -345,4 +378,72 @@ fn pinned_somme_local_light_and_sky_report_precision_refusal_without_weakening_p
         [400_516.640_577_58, 5_559_449.833_407],
         false,
     );
+}
+
+fn save_comparison(
+    fixture: (&str, &str),
+    recipe: &str,
+    quality: TerrainQuality,
+    pipeline: &TerrainPipeline,
+    grid: &ProcessingGrid,
+    execution: &TerrainExecution,
+    evidence: Option<&Evidence>,
+) {
+    let Some(directory) = std::env::var_os("CARTO_ILLUMINATION_OUTPUT_DIR") else {
+        return;
+    };
+    let directory = PathBuf::from(directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let quality_name = match quality {
+        TerrainQuality::Preview => "preview",
+        TerrainQuality::Final => "final",
+    };
+    let stem = format!(
+        "{}-{recipe}-{quality_name}",
+        fixture.0.trim_end_matches(".tif")
+    );
+    let mut rgba = Vec::with_capacity(execution.tile.valid.len() * 4);
+    let mut float_digest = Sha256::new();
+    for (&value, &valid) in shade(&execution.tile).iter().zip(&execution.tile.valid) {
+        float_digest.update(value.to_le_bytes());
+        float_digest.update([u8::from(valid)]);
+        if !valid {
+            rgba.extend_from_slice(&[0; 4]);
+            continue;
+        }
+        assert!(value.is_finite() && (0.0..=1.0).contains(&value));
+        let linear = f64::from(value);
+        let srgb = if linear <= 0.0031308 {
+            12.92 * linear
+        } else {
+            1.055 * linear.powf(1.0 / 2.4) - 0.055
+        };
+        let grey = (srgb * 255.).round() as u8;
+        rgba.extend_from_slice(&[grey, grey, grey, 255]);
+    }
+    let png_path = directory.join(format!("{stem}.png"));
+    let mut encoder = png::Encoder::new(std::fs::File::create(&png_path).unwrap(), WIDTH, HEIGHT);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&rgba)
+        .unwrap();
+    let record = serde_json::json!({
+        "source_fixture":fixture.0, "source_sha256":fixture.1,
+        "source_attribution_manifest":"testdata/terrain/sources.json",
+        "processing_grid":grid, "pipeline":pipeline, "quality":quality_name,
+        "rendered_backend":"cpu", "execution_stats":execution.stats,
+        "parity_evidence":evidence, "parity_tolerance":TOLERANCE,
+        "float_and_valid_sha256":format!("{:x}",float_digest.finalize()),
+        "png_sha256":format!("{:x}",Sha256::digest(std::fs::read(&png_path).unwrap())),
+        "display_transfer":"linear grayscale to sRGB; invalid pixels canonical transparent black",
+        "purpose":"algorithm comparison only; not map canvas/export or cartographer acceptance"
+    });
+    std::fs::write(
+        directory.join(format!("{stem}.json")),
+        serde_json::to_vec_pretty(&record).unwrap(),
+    )
+    .unwrap();
 }
