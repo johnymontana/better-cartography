@@ -247,7 +247,7 @@ fn pinned_mountain_and_coast_tint_graphs_match_cpu_and_reverse_partitions() {
                 for (i, (t, s)) in tint_color.iter().zip(shaded).enumerate() {
                     assert!((t[3] - s[3]).abs() <= 1e-4, "alpha changed at {i}");
                     if tint.tile.valid[i]
-                        && (i < 129 || i >= 129 * 130 || i % 129 == 0 || i % 129 == 128)
+                        && (!(129..129 * 130).contains(&i) || i % 129 == 0 || i % 129 == 128)
                     {
                         for channel in 0..4 {
                             assert!(

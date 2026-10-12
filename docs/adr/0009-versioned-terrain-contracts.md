@@ -255,6 +255,7 @@ is iterative and bounded to 4096 nodes, with stable UUID ordering for ties.
 | `ElevationMaskV1` | Elevation → Mask; strictly increasing metre interval, 1 inside inclusive interval and 0 outside. |
 | `TintV1` | Elevation → Color; ordered elevation stops in metres, finite reference elevation, normalized sRGB UI colors. Lower-stop step or linear-light interpolation, endpoint clamping. |
 | `ShadeToColorV1` | Shade → Color; explicit opaque linear grey for valid shade. |
+| `ModulateColorV1` | Color + ScalarShade → Color; strength [0,1] scales RGB relief while preserving alpha. Missing shade retains the color. |
 | `BlendV1` | Color + Color + optional Mask → Color; opacity [0,1], Normal/Multiply/Screen/Overlay in linear premultiplied representation. #33 adds exact compositing fixtures. |
 | `LegacyUnresolved` / `LegacyUnresolvedPipeline` | Preserved historical parameters; never executable until explicitly replaced. |
 

@@ -895,38 +895,6 @@ pub const INITIAL_MAP_SCALE_DENOMINATOR: f64 = 25_000.;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-mod modulation_remap_tests {
-    use super::*;
-
-    #[test]
-    fn modulation_preset_remaps_both_branches_at_zero_strength() {
-        let before = [
-            TerrainNodeId(uuid::Uuid::from_u128(1)),
-            TerrainNodeId(uuid::Uuid::from_u128(2)),
-        ];
-        let after = [
-            TerrainNodeId(uuid::Uuid::from_u128(3)),
-            TerrainNodeId(uuid::Uuid::from_u128(4)),
-        ];
-        let ids = BTreeMap::from([(before[0], after[0]), (before[1], after[1])]);
-        let mut op = TerrainOperation::ModulateColorV1 {
-            color: TerrainInput::Node { id: before[0] },
-            shade: TerrainInput::Node { id: before[1] },
-            strength: 0.,
-        };
-        remap_operation(&mut op, &ids);
-        assert_eq!(
-            op,
-            TerrainOperation::ModulateColorV1 {
-                color: TerrainInput::Node { id: after[0] },
-                shade: TerrainInput::Node { id: after[1] },
-                strength: 0.,
-            }
-        );
-    }
-}
-
 /// Shared lifecycle lease for derived work. Cancel/Close/read-only transitions
 /// use the same registry as prepared terrain imports.
 pub(crate) struct TerrainJobLease {
@@ -971,5 +939,31 @@ impl Session {
             lifecycle: self.terrain_authoring.lifecycle.clone(),
             control,
         })
+    }
+}
+
+#[cfg(test)]
+mod modulation_remap_tests {
+    use super::*;
+
+    #[test]
+    fn modulation_preset_remaps_both_branches_at_zero_strength() {
+        let before = [TerrainNodeId::new(), TerrainNodeId::new()];
+        let after = [TerrainNodeId::new(), TerrainNodeId::new()];
+        let ids = BTreeMap::from([(before[0], after[0]), (before[1], after[1])]);
+        let mut op = TerrainOperation::ModulateColorV1 {
+            color: TerrainInput::Node { id: before[0] },
+            shade: TerrainInput::Node { id: before[1] },
+            strength: 0.,
+        };
+        remap_operation(&mut op, &ids);
+        assert_eq!(
+            op,
+            TerrainOperation::ModulateColorV1 {
+                color: TerrainInput::Node { id: after[0] },
+                shade: TerrainInput::Node { id: after[1] },
+                strength: 0.,
+            }
+        );
     }
 }

@@ -16,6 +16,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   bounded executor (#31).
 
 ### Added
+- Editable metre-based hypsometric/bathymetric tint ramps with continuous or stepped
+  linear-light interpolation and explicit reference elevation. CPU/Metal color
+  modulation preserves tint coverage when combining relief, while presets and
+  document commands retain exact ramp settings (#314).
 - Versioned aerial perspective, curves, levels, clamp, Gaussian blur and unsharp
   shade nodes, plus linear-premultiplied Normal/Multiply/Screen/Overlay composition.
   CPU and Metal use the same typed graph, cumulative support and explicit validity;
