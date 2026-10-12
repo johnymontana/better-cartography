@@ -24,7 +24,7 @@ fn options() -> MapExportOptions {
         terrain_layer: None,
     }
 }
-fn setup(ownership: TerrainSourceOwnership) -> (tempfile::TempDir, Session, String) {
+pub(super) fn setup(ownership: TerrainSourceOwnership) -> (tempfile::TempDir, Session, String) {
     setup_samples(ownership, vec![1.; 1024])
 }
 fn setup_samples(

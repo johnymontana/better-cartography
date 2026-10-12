@@ -109,6 +109,9 @@ targets:
       - path: Sources/Document/DocumentRequests.swift
       - path: Sources/Document/DocumentPackageIO.swift
       - path: Sources/Document/DocumentReadError.swift
+      - path: Sources/Export/ExportOptions.swift
+      - path: Sources/Export/ExportOutcome.swift
+      - path: Sources/Export/ExportRunner.swift
     dependencies:
       - package: CartoEngine
         product: CartoEngine

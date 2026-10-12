@@ -1,18 +1,24 @@
 //! Immutable, bounded map export shared by the CLI and native application.
 mod capture;
+mod context;
 mod control;
 mod layout;
 mod publication;
 mod raster;
 mod svg;
 pub use capture::{MapExportCapture, MapExportJob, PreparedMapExport};
+pub use context::{
+    MapExportAllLayersBounds, MapExportBoundsCapture, MapExportBoundsVerification,
+    MapExportCoordinateContext, MapExportExtentMode,
+};
 pub use control::MapExportControl;
 pub use layout::ExportLayout;
 pub use publication::{ExportCommitState, ExportPublication};
 pub use raster::MapExportResult;
 
 use crate::{ExportSize, RasterExportOptions, RasterFormat, SessionError, SvgExportOptions};
-use carto_core::{Bbox, LayerId, style::Color};
+pub use carto_core::LayerId;
+use carto_core::{Bbox, style::Color};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MapExportFormat {

@@ -231,12 +231,20 @@ final class MapDocument: DraftAwareDocument {
     /// File › Export…: the export sheet on the document window, for the
     /// current view.
     @IBAction func exportMap(_ sender: Any?) {
+        do { try flushPendingDocumentEdits() }
+        catch { presentError(error); return }
         guard let presenter = windowForSheet?.contentViewController else { return }
         let runner = ExportRunner(
             engine: engine,
             documentName: exportName,
             directory: fileURL?.deletingLastPathComponent(),
-            canvasSize: state.canvasSize)
+            canvasSize: state.canvasSize,
+            preflight: { [weak self] in
+                guard let self, !self.windowControllers.isEmpty else {
+                    throw EngineError.Failed(message: "The document was closed before export capture.")
+                }
+                try self.flushPendingDocumentEdits()
+            })
         let sheet = NSHostingController(rootView: ExportSheet(runner: runner))
         sheet.sizingOptions = .preferredContentSize
         runner.host = sheet

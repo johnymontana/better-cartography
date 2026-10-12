@@ -18,6 +18,7 @@ use carto_render::{
 use carto_terrain::{TerrainMemoryReservation, TerrainReadControl};
 
 pub struct MapExportCapture {
+    pub(super) bounds_context: Option<super::MapExportCoordinateContext>,
     proof: Project,
     project: Project,
     instance: u64,
@@ -62,7 +63,7 @@ fn data(session: &Session) -> Option<DataVersion> {
     })
 }
 
-fn model_bytes(project: &Project) -> Result<u64, SessionError> {
+pub(super) fn model_bytes(project: &Project) -> Result<u64, SessionError> {
     struct Counter(u64);
     impl std::io::Write for Counter {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -164,6 +165,7 @@ impl Session {
             ));
         }
         Ok(MapExportCapture {
+            bounds_context: None,
             proof: self.project.clone(),
             project,
             instance: self.terrain_instance(),
@@ -225,6 +227,9 @@ impl MapExportCapture {
     pub fn prepare(mut self) -> Result<PreparedMapExport, SessionError> {
         self.control.check_cancelled()?;
         let guard = self.alive.register(&self.control)?;
+        if let Some(context) = &self.bounds_context {
+            context.verify_raster_bounds(&self.proof, Some(&self.control))?;
+        }
         let _interrupt = self
             .database
             .as_ref()
@@ -272,6 +277,9 @@ impl MapExportCapture {
         drop(database);
         guard.check()?;
         self.control.check_cancelled()?;
+        if let Some(context) = &self.bounds_context {
+            context.verify_raster_bounds(&self.proof, Some(&self.control))?;
+        }
         Ok(PreparedMapExport {
             capture: self,
             terrain,

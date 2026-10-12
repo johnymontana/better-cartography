@@ -20,6 +20,7 @@ final class ExportRunner {
         /// being built).
         case running(status: String, fraction: Double?, cancellable: Bool)
         case finished(files: [URL], warnings: [String])
+        case recovery(message: String, files: [URL], directory: URL?)
     }
 
     var options: ExportOptions {
@@ -28,39 +29,76 @@ final class ExportRunner {
     private(set) var phase: Phase = .editing(message: nil)
 
     /// Which extent is exported; the sheet starts at the current view.
-    var extentMode: ExportExtentMode = .view
+    var extentMode: ExportExtentMode = .view {
+        didSet { if extentMode == .all { loadAllLayersExtent() } }
+    }
     /// The extent of `custom`, in map units; it starts as the view the
     /// canvas shows.
     var customExtent: ViewExtent
     /// The view, as the project stores it.
-    @ObservationIgnored let viewExtent: ViewExtent
+    private(set) var viewExtent: ViewExtent
     /// Every layer's extent (`Engine.dataExtent`), or `nil` without data.
-    @ObservationIgnored let allLayersExtent: ViewExtent?
+    private(set) var allLayersExtent: ViewExtent?
+    private var allLayersLoading = false
+    private var allLayersProblem: String?
+    private var coordinateProblem: String?
+    @ObservationIgnored private var openingContext: MapExportCoordinateContext?
+    @ObservationIgnored private var allLayersContext: MapExportCoordinateContext?
+    @ObservationIgnored private var boundsControl: MapExportControl?
 
     @ObservationIgnored private let engine: Engine
     @ObservationIgnored private let documentName: String
     @ObservationIgnored private let directory: URL?
     @ObservationIgnored private let canvasSize: CGSize
     @ObservationIgnored private var relay: ExportProgressRelay?
+    @ObservationIgnored private var control: MapExportControl?
+    @ObservationIgnored private var operationID: UUID?
+    @ObservationIgnored private var isDismissed = false
+    @ObservationIgnored private let preflight: @MainActor () throws -> Void
+    private(set) var terrainLayers: [LayerSummary]
+    /// Empty exports the entire map. A relief-only job deliberately omits map
+    /// backdrop and group/layer opacity, as the shared engine contract defines.
+    var terrainLayerID = ""
+    var hasTerrain: Bool { !terrainLayers.isEmpty }
+    var usesBoundedExport: Bool { hasTerrain || (options.format == .svg && options.svgPhysicalPage) }
     /// The sheet, which hosts the save panel and is dismissed by Done.
     @ObservationIgnored weak var host: NSViewController?
 
-    init(engine: Engine, documentName: String, directory: URL?, canvasSize: CGSize) {
+    init(engine: Engine, documentName: String, directory: URL?, canvasSize: CGSize,
+         preflight: @escaping @MainActor () throws -> Void) {
         self.engine = engine
         self.documentName = documentName
         self.directory = directory
         self.canvasSize = canvasSize
+        self.preflight = preflight
+        terrainLayers = engine.listLayers().filter { $0.kind == "terrain" }
         options = ExportOptions.remembered(for: ExportOptions.lastFormat(), canvasSize: canvasSize)
         let view = engine.viewExtent()
         viewExtent = view
-        allLayersExtent = (try? engine.dataExtent()) ?? nil
+        allLayersExtent = nil
         customExtent = fitViewExtent(extent: view, width: Double(canvasSize.width), height: Double(canvasSize.height))
+        do {
+            let context = try engine.mapExportCoordinateContext()
+            openingContext = context
+            viewExtent = context.viewExtent()
+            customExtent = fitViewExtent(extent: viewExtent, width: Double(canvasSize.width), height: Double(canvasSize.height))
+        } catch { coordinateProblem = Self.message(of: error) }
+        if hasTerrain { options.requirePhysicalSvg(canvasSize: canvasSize) }
     }
 
-    /// The extent to pass to the engine: `nil` for the current view.
+    // The sheet owns cancellation; a published engine job itself remains
+    // independent of document close. Dropping the UI cannot keep work running.
+    deinit {
+        control?.cancel()
+        boundsControl?.cancel()
+        relay?.cancel()
+    }
+
+    /// The explicit coordinates shown by the sheet. Current View refreshes
+    /// synchronously after preflight and is atomically validated at capture.
     var exportExtent: ViewExtent? {
         switch extentMode {
-        case .view: nil
+        case .view: viewExtent
         case .all: allLayersExtent
         case .custom: customExtent
         }
@@ -68,24 +106,41 @@ final class ExportRunner {
 
     /// The page the export draws on: pixels for a raster, the canvas in
     /// points for SVG.
+    var layout: MapExportLayout? {
+        guard usesBoundedExport, let extent = exportExtent else { return nil }
+        return try? mapExportLayout(size: options.engineSize, extent: extent)
+    }
+
     var pageSize: (width: Int, height: Int) {
-        options.format.isRaster
+        options.format.isRaster || usesBoundedExport
             ? options.pixelSize
             : (Int(max(1, canvasSize.width.rounded())), Int(max(1, canvasSize.height.rounded())))
     }
 
     /// Map units per pixel (or, for SVG, per point) of the export.
     var unitsPerPageUnit: Double? {
+        guard let extent = exportExtent else { return nil }
         let size = pageSize
-        return ExportOptions.unitsPerPageUnit(extent: exportExtent ?? viewExtent, width: size.width, height: size.height)
+        return ExportOptions.unitsPerPageUnit(extent: extent, width: size.width, height: size.height)
     }
 
     /// Why the options or the extent cannot be exported, or `nil`.
     var problem: String? {
+        if let coordinateProblem { return coordinateProblem }
         if let problem = options.problem { return problem }
+        if usesBoundedExport {
+            do { _ = try mapExportLayout(size: options.engineSize, extent: exportExtent ?? viewExtent) }
+            catch { return Self.message(of: error) }
+        }
+        if !terrainLayerID.isEmpty, !terrainLayers.contains(where: { $0.id == terrainLayerID }) {
+            return "The selected terrain layer is no longer available."
+        }
         switch extentMode {
         case .view: return nil
-        case .all: return allLayersExtent == nil ? "No layer has data to export." : nil
+        case .all:
+            if allLayersLoading { return "Measuring all layer bounds…" }
+            if let allLayersProblem { return allLayersProblem }
+            return allLayersExtent == nil ? "No layer has data to export." : nil
         case .custom: return ExportOptions.problem(of: customExtent)
         }
     }
@@ -99,19 +154,75 @@ final class ExportRunner {
     func select(format: ExportFormat) {
         guard format != options.format else { return }
         options = ExportOptions.remembered(for: format, canvasSize: canvasSize)
+        if hasTerrain { options.requirePhysicalSvg(canvasSize: canvasSize) }
         options.remember()
     }
 
     /// Restore the defaults of the current format.
     func resetToDefaults() {
         options = ExportOptions.defaults(for: options.format, canvasSize: canvasSize)
+        if hasTerrain { options.requirePhysicalSvg(canvasSize: canvasSize) }
+    }
+
+    /// Existing All-bounds queries can read rasters and SQL. They run only on
+    /// this detached worker and return the proof together with the extent.
+    private func loadAllLayersExtent() {
+        guard !isDismissed, !allLayersLoading, allLayersContext == nil,
+              allLayersProblem == nil, let openingContext else { return }
+        let control: MapExportControl
+        do { control = try MapExportControl() }
+        catch { allLayersProblem = Self.message(of: error); return }
+        boundsControl = control
+        allLayersLoading = true
+        let engine = self.engine
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let bounds = try engine.mapExportAllLayersBounds(context: openingContext, control: control)
+                await self?.receivedAllLayers(.success(bounds))
+            } catch { await self?.receivedAllLayers(.failure(error)) }
+        }
+    }
+
+    private func receivedAllLayers(_ result: Result<MapExportAllLayersBounds, Error>) {
+        guard !isDismissed else { return }
+        allLayersLoading = false
+        boundsControl = nil
+        switch result {
+        case let .success(bounds):
+            allLayersExtent = bounds.extent
+            allLayersContext = bounds.context
+        case let .failure(error): allLayersProblem = Self.message(of: error)
+        }
+    }
+
+    /// Metadata only. Shared capture revalidates the returned proof under the
+    /// same lock as durable capture, closing the background-mutation gap.
+    func coordinatesForCapture() throws -> (context: MapExportCoordinateContext, mode: MapExportExtentMode, extent: ViewExtent) {
+        let context: MapExportCoordinateContext
+        if extentMode == .view {
+            guard let openingContext else {
+                throw EngineError.Failed(message: coordinateProblem ?? "The export document is unavailable; reopen Export")
+            }
+            context = try engine.refreshMapExportCoordinateContext(opening: openingContext)
+            viewExtent = context.viewExtent()
+        } else if extentMode == .all, let measured = allLayersContext {
+            context = measured
+        } else if extentMode == .custom, let openingContext {
+            context = openingContext
+        } else {
+            throw EngineError.Failed(message: coordinateProblem ?? allLayersProblem ?? "Layer bounds are not ready; reopen Export to choose the extent")
+        }
+        let extent = try engine.validateMapExportExtent(context: context, mode: extentMode.engine, extent: exportExtent)
+        return (context, extentMode.engine, extent)
     }
 
     // MARK: - Running
 
     /// Ask where to save, then run the export.
     func chooseDestinationAndExport() {
-        guard !isRunning, problem == nil else { return }
+        guard !isDismissed, !isRunning, problem == nil else { return }
+        do { try preflight() }
+        catch { phase = .editing(message: Self.message(of: error)); return }
         let panel = NSSavePanel()
         panel.title = "Export \(options.format.title)"
         panel.allowedContentTypes = [options.format.contentType]
@@ -119,8 +230,7 @@ final class ExportRunner {
         panel.canCreateDirectories = true
         if let directory { panel.directoryURL = directory }
         let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            self?.run(to: url)
+            self?.destinationChosen(response == .OK ? panel.url : nil)
         }
         if let window = host?.view.window {
             panel.beginSheetModal(for: window, completionHandler: completion)
@@ -129,33 +239,125 @@ final class ExportRunner {
         }
     }
 
+    /// A cancelled save panel leaves the sheet usable. A late completion from
+    /// a dismissed sheet never begins another capture, even if AppKit retains
+    /// its hosting controller through a closing animation.
+    func destinationChosen(_ url: URL?) {
+        guard !isDismissed, let url else { return }
+        run(to: url)
+    }
+
     func cancel() {
+        control?.cancel()
         relay?.cancel()
+    }
+
+    /// Dismissal/parent close cancels this UI-owned job and ignores late work.
+    func dismissed() {
+        guard !isDismissed else { return }
+        isDismissed = true
+        boundsControl?.cancel()
+        cancel()
+        operationID = nil
     }
 
     /// Back to the options after a result.
     func exportAgain() {
+        guard !isDismissed, !isRunning else { return }
+        operationID = nil
         phase = .editing(message: nil)
     }
 
     func done() {
+        dismissed()
         guard let host else { return }
         host.dismiss(nil)
     }
 
-    private func run(to url: URL) {
-        let options = self.options
-        options.remember()
-        let extent = exportExtent
-        if options.format.isRaster {
-            runRaster(options.rasterExportOptions(extent: extent), to: url)
-        } else {
-            runSvg(options.svgExportOptions(extent: extent), to: url)
+    func run(to url: URL) {
+        guard !isDismissed, !isRunning else { return }
+        do {
+            // The save panel can stay open while another editor changes.
+            // No await may separate this preflight from metadata capture.
+            try preflight()
+            terrainLayers = engine.listLayers().filter { $0.kind == "terrain" }
+            if hasTerrain { options.requirePhysicalSvg(canvasSize: canvasSize) }
+            let coordinates = try coordinatesForCapture()
+            if let problem { phase = .editing(message: problem); return }
+            if usesBoundedExport {
+                try runMap(to: url, context: coordinates.context, mode: coordinates.mode, extent: coordinates.extent)
+                return
+            }
+            let options = self.options
+            options.remember()
+            if options.format.isRaster {
+                runRaster(options.rasterExportOptions(extent: coordinates.extent), to: url, context: coordinates.context, mode: coordinates.mode)
+            } else {
+                runSvg(options.svgExportOptions(extent: coordinates.extent), to: url, context: coordinates.context, mode: coordinates.mode)
+            }
+        } catch {
+            phase = .editing(message: Self.message(of: error))
         }
     }
 
-    private func runRaster(_ rasterOptions: RasterExportOptions, to url: URL) {
-        let relay = makeRelay { done, total in
+    private func runMap(to url: URL, context: MapExportCoordinateContext, mode: MapExportExtentMode, extent: ViewExtent) throws {
+        options.remember()
+        let control = try MapExportControl()
+        let id = UUID()
+        let selected = terrainLayerID.isEmpty ? nil : terrainLayerID
+        let capture: MapExportCapture
+        if options.format.isRaster {
+            capture = try engine.captureMapRasterExportWithContext(
+                options: options.rasterExportOptions(extent: extent),
+                terrainLayer: selected, control: control, context: context, mode: mode)
+        } else {
+            capture = try engine.captureMapSvgExportWithContext(
+                size: options.engineSize, options: options.svgExportOptions(extent: extent),
+                terrainLayer: selected, control: control, context: context, mode: mode)
+        }
+        self.control = control
+        operationID = id
+        let relay = makeRelay(id: id) { done, total in
+            done >= total ? "Finishing publication…" : "Exporting \(done) of \(total)"
+        }
+        phase = .running(status: "Preparing Final relief and map…", fraction: nil, cancellable: true)
+        let engine = self.engine
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let job = try engine.prepareCapturedMapExport(capture: capture)
+                await self?.prepared(id: id)
+                let result = try job.run(path: url.path, listener: relay)
+                await self?.finishMap(ExportOutcome(result), id: id)
+            } catch {
+                // Preparation touches no output; do not replace its useful
+                // diagnostic just because cancellation was requested later.
+                await self?.finish(.failure(error), id: id)
+            }
+        }
+    }
+
+    private func prepared(id: UUID) {
+        guard operationID == id else { return }
+        phase = .running(status: "Writing the export…", fraction: nil, cancellable: true)
+    }
+
+    private func finishMap(_ outcome: ExportOutcome, id: UUID) {
+        guard operationID == id else { return }
+        operationID = nil
+        relay = nil
+        control = nil
+        switch outcome {
+        case let .committed(files, warnings): phase = .finished(files: files, warnings: warnings)
+        case let .uncommitted(message): phase = .editing(message: message)
+        case let .recovery(message, files, directory):
+            phase = .recovery(message: message, files: files, directory: directory)
+        }
+    }
+
+    private func runRaster(_ rasterOptions: RasterExportOptions, to url: URL, context: MapExportCoordinateContext, mode: MapExportExtentMode) {
+        let id = UUID()
+        operationID = id
+        let relay = makeRelay(id: id) { done, total in
             let strip = min(done + 1, total)
             return done >= total ? "Finishing…" : "Writing strip \(strip) of \(total)"
         }
@@ -166,20 +368,21 @@ final class ExportRunner {
             do {
                 // The scene is built under the engine's lock; the strips are
                 // drawn without it, so the canvas keeps drawing meanwhile.
-                let job = try engine.prepareRasterExport(options: rasterOptions)
+                let job = try engine.prepareRasterExportWithContext(options: rasterOptions, context: context, mode: mode)
                 let warnings = engine.lastRenderWarnings()
                 let result = try job.run(path: url.path, listener: relay)
                 outcome = .success((result.files.map { URL(fileURLWithPath: $0) }, warnings))
             } catch {
                 outcome = .failure(error)
             }
-            let cancelled = relay.isCancelled
-            await self?.finish(outcome, cancelled: cancelled)
+            await self?.finish(outcome, id: id)
         }
     }
 
-    private func runSvg(_ svgOptions: SvgExportOptions, to url: URL) {
-        let relay = makeRelay { done, total in
+    private func runSvg(_ svgOptions: SvgExportOptions, to url: URL, context: MapExportCoordinateContext, mode: MapExportExtentMode) {
+        let id = UUID()
+        operationID = id
+        let relay = makeRelay(id: id) { done, total in
             // Steps: the document, each linked image, the file.
             if done >= total { return "Finishing…" }
             return done + 1 < total ? "Writing image \(done) of \(total - 2)" : "Writing the SVG…"
@@ -193,7 +396,7 @@ final class ExportRunner {
             do {
                 // As for a raster: the scene and its labels are built under
                 // the engine's lock, the SVG is written without it.
-                let job = try engine.prepareSvgExport(width: width, height: height, options: svgOptions)
+                let job = try engine.prepareSvgExportWithContext(width: width, height: height, options: svgOptions, context: context, mode: mode)
                 let warnings = engine.lastRenderWarnings()
                 let result = try job.run(path: url.path, listener: relay)
                 let files = [result.svg] + result.images
@@ -201,36 +404,38 @@ final class ExportRunner {
             } catch {
                 outcome = .failure(error)
             }
-            let cancelled = relay.isCancelled
-            await self?.finish(outcome, cancelled: cancelled)
+            await self?.finish(outcome, id: id)
         }
     }
 
     /// A listener for the job about to run, which shows its progress with
     /// the status `describe` gives for `done` of `total` steps.
     private func makeRelay(
+        id: UUID,
         _ describe: @escaping @Sendable (UInt32, UInt32) -> String
     ) -> ExportProgressRelay {
         let relay = ExportProgressRelay { [weak self] done, total in
             let status = describe(done, total)
-            Task { @MainActor in self?.showProgress(done: done, total: total, status: status) }
+            Task { @MainActor in self?.showProgress(done: done, total: total, status: status, id: id) }
         }
         self.relay = relay
         return relay
     }
 
-    private func showProgress(done: UInt32, total: UInt32, status: String) {
+    private func showProgress(done: UInt32, total: UInt32, status: String, id: UUID) {
+        guard operationID == id else { return }
         guard case let .running(_, _, cancellable) = phase, total > 0 else { return }
         phase = .running(status: status, fraction: Double(done) / Double(total), cancellable: cancellable)
     }
 
-    private func finish(_ outcome: Result<([URL], [String]), Error>, cancelled: Bool) {
+    private func finish(_ outcome: Result<([URL], [String]), Error>, id: UUID) {
+        guard operationID == id else { return }
+        operationID = nil
         relay = nil
+        control = nil
         switch outcome {
         case let .success((files, warnings)):
             phase = .finished(files: files, warnings: warnings)
-        case .failure where cancelled:
-            phase = .editing(message: "The export was cancelled; nothing was written.")
         case let .failure(error):
             phase = .editing(message: Self.message(of: error))
         }
