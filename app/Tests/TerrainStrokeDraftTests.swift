@@ -135,6 +135,58 @@ struct TerrainStrokeDraftTests {
         draft = nil
     }
 
+    @Test func cancelledBrushFieldCannotReviveOptionsOrFlushAnotherEditorsNewDraft() throws {
+        let engine = Engine()
+        let registry = PendingTerrainEdits()
+        let configurationPending = PendingTerrainEdit()
+        let otherPending = PendingTerrainEdit()
+        var radius = 100.0
+        var savedRadius = radius
+        var accepted: [String] = []
+        var draft: TerrainEditDraft?
+        draft = TerrainEditDraft(register: {
+            configurationPending.set(in: registry, validate: { try draft?.validate() },
+                commit: { try draft?.accept() }, discard: { draft?.discard() })
+        }, validate: {
+            try engine.validateTerrainBrush(radiusM: radius, hardness: 0.5, strength: 0.25)
+        }, preview: {}, commit: {
+            savedRadius = radius
+            accepted.append("brush options")
+        }, cancel: { radius = savedRadius })
+        let editor = try #require(draft)
+        let oldField = editor.fieldCallbacks()
+        // Match the brush adapter's captured setter and global preflight. A
+        // late native blur must not flush another owner's newer registration.
+        let oldText: (String) -> Void = { text in
+            oldField.perform { editor.number("radius", title: "Radius", text: text) { radius = $0 } }
+        }
+        oldText("-")
+        #expect(throws: (any Error).self) { try registry.flush() }
+        configurationPending.cancel()
+        #expect(!registry.hasPendingEdits && radius == 100)
+        let currentField = editor.fieldCallbacks()
+        #expect(currentField.nativeRevision != oldField.nativeRevision)
+
+        otherPending.set(in: registry, validate: {}, commit: { accepted.append("other editor") }, discard: {})
+        oldText("-")
+        try oldField.perform { try registry.flush() }
+        #expect(!configurationPending.isPending && otherPending.isPending)
+        #expect(editor.errors.isEmpty && accepted.isEmpty)
+
+        currentField.perform { editor.number("radius", title: "Radius", text: "30") { radius = $0 } }
+        try oldField.perform { try registry.flush() }
+        #expect(configurationPending.isPending && otherPending.isPending && accepted.isEmpty)
+        try currentField.perform { try registry.flush() } // A fresh explicit Done accepts both owners.
+        #expect(accepted == ["other editor", "brush options"] && savedRadius == 30)
+        #expect(!registry.hasPendingEdits)
+        #expect(editor.fieldCallbacks().nativeRevision == currentField.nativeRevision,
+                "Successful acceptance preserves the native field for Tab/Return")
+        oldText("-")
+        #expect(!registry.hasPendingEdits && editor.errors.isEmpty)
+        editor.clear()
+        draft = nil
+    }
+
     @Test func documentCloseCancelsFinalWorkerWithoutAcceptingItsLatePrefix() async {
         let requests = DocumentRequests()
         let request = MetadataRequest()

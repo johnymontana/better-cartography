@@ -7,7 +7,6 @@ struct TerrainBrushView: View {
     let document: MapDocument
     @Bindable var model: TerrainBrushController
     let close: () -> Void
-    @FocusState private var focusedField: String?
     @State private var confirmReset = false
 
     var body: some View {
@@ -89,7 +88,6 @@ struct TerrainBrushView: View {
         .frame(minWidth: 390, idealWidth: 450, minHeight: 430, idealHeight: 660)
         .onChange(of: document.state.revision) { _, _ in model.refresh() }
         .onReceive(document.publisher(for: \.isLocked, options: [.initial, .new])) { _ in model.refresh() }
-        .onChange(of: model.optionsDraft.focusSerial) { _, _ in focusedField = model.optionsDraft.focusRequest }
         .onDisappear { model.shutdown() }
         .confirmationDialog("Reset this artwork?", isPresented: $confirmReset) {
             Button("Reset Artwork", role: .destructive, action: model.resetArtwork)
@@ -112,19 +110,26 @@ struct TerrainBrushView: View {
 
     private func number(_ key: String, title: String, unit: String, value: Double,
                         set: @escaping (Double) -> Void) -> some View {
-        HStack {
-            Text(title).frame(width: 85, alignment: .leading)
-            TextField(title, text: Binding(get: { model.optionsDraft.numberText(key, value: value) }, set: { text in
+        let field = model.optionsDraft.fieldCallbacks()
+        let update: (String) -> Void = { text in
+            field.perform {
                 model.optionsDraft.number(key, title: title, text: text) { number in
                     set(number)
                     try model.validateConfiguration()
                 }
-            }))
-            .focused($focusedField, equals: key)
-            .onSubmit { _ = model.flush() }
-            .accessibilityLabel("\(title), \(unit)")
-            Text(unit).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
-        }.disabled(!model.editable || model.stroke.isPending)
+            }
+        }
+        return TerrainNumberControl(title: title, unit: unit,
+            text: Binding(get: { model.optionsDraft.numberText(key, value: value) }, set: update),
+            value: value, valueChanged: { update(String($0)) },
+            editingChanged: { editing in field.perform { if !editing { _ = model.flush() } } },
+            accept: { field.perform { _ = model.flush() } },
+            cancel: { field.perform { model.cancelEdits() } },
+            requestFocus: model.optionsDraft.focusRequest == key,
+            focusSerial: model.optionsDraft.focusSerial)
+            .id(field.nativeRevision)
+            .id(key)
+            .disabled(!model.editable || model.stroke.isPending)
     }
 }
 
