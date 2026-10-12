@@ -10,6 +10,7 @@ pub mod fill;
 pub mod gaussian;
 pub mod generalization;
 pub mod hillshade;
+pub mod illumination;
 pub mod mosaic;
 pub mod provider;
 pub mod sampling;

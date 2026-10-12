@@ -1361,6 +1361,88 @@
           ]
         },
         {
+          "description": "Bounded, signed one-sided quadratic-structure light adjustment.\nAn application-specific approximation, not Brassel algorithm parity.",
+          "type": "object",
+          "properties": {
+            "elevation": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "radius_m": {
+              "type": "number",
+              "format": "double"
+            },
+            "curvature_scale_per_m": {
+              "type": "number",
+              "format": "double"
+            },
+            "azimuth_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "altitude_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "z_factor": {
+              "type": "number",
+              "format": "double"
+            },
+            "max_turn_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "strength": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "local_curvature_light_v1"
+            }
+          },
+          "required": [
+            "type",
+            "elevation",
+            "radius_m",
+            "curvature_scale_per_m",
+            "azimuth_deg",
+            "altitude_deg",
+            "z_factor",
+            "max_turn_deg",
+            "strength"
+          ]
+        },
+        {
+          "description": "Finite sampled solid-angle visible sky, analytically integrated vertically.",
+          "type": "object",
+          "properties": {
+            "elevation": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "radius_m": {
+              "type": "number",
+              "format": "double"
+            },
+            "preview": {
+              "$ref": "#/$defs/TerrainHorizonSamplingV1"
+            },
+            "final_sampling": {
+              "$ref": "#/$defs/TerrainHorizonSamplingV1"
+            },
+            "type": {
+              "type": "string",
+              "const": "horizon_sky_view_v1"
+            }
+          },
+          "required": [
+            "type",
+            "elevation",
+            "radius_m",
+            "preview",
+            "final_sampling"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "inputs": {
@@ -1930,6 +2012,26 @@
       "enum": [
         "mark_v1",
         "legacy_equal_four_v0"
+      ]
+    },
+    "TerrainHorizonSamplingV1": {
+      "description": "Stored ground-unit ray schedule. Preview samples must be an exact subset of\nFinal samples; both qualities use the same finite physical radius.",
+      "type": "object",
+      "properties": {
+        "directions": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "sample_spacing_m": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "directions",
+        "sample_spacing_m"
       ]
     },
     "WeightedShade": {

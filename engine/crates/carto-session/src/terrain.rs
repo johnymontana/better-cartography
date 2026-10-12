@@ -872,6 +872,8 @@ fn remap_operation(operation: &mut TerrainOperation, ids: &BTreeMap<TerrainNodeI
         | PeronaMalikV1 { elevation, .. }
         | Classic { elevation, .. }
         | Multidirectional { elevation, .. }
+        | LocalCurvatureLightV1 { elevation, .. }
+        | HorizonSkyViewV1 { elevation, .. }
         | SlopeDegreesV1 { elevation }
         | AspectDegreesV1 { elevation }
         | ElevationMaskV1 { elevation, .. }

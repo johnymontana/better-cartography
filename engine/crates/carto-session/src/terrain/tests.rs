@@ -607,6 +607,109 @@ fn tone_preset_remaps_all_edges_and_bypass_without_changing_source() {
 }
 
 #[test]
+fn illumination_preset_remaps_physical_inputs_and_undo_retains_stored_quality() {
+    let (_dir, mut session, layer) = session();
+    let before = session.terrain_document(&layer).unwrap();
+    let ids: Vec<_> = (0..5).map(|_| TerrainNodeId::new()).collect();
+    let input = |i: usize| TerrainInput::Node { id: ids[i] };
+    let operations = [
+        TerrainOperation::GaussianV1 {
+            elevation: TerrainInput::OriginalElevation,
+            sigma_m: 30.0,
+            truncate_sigma: 3.0,
+        },
+        TerrainOperation::LocalCurvatureLightV1 {
+            elevation: input(0),
+            radius_m: 90.0,
+            curvature_scale_per_m: 0.001,
+            azimuth_deg: 315.0,
+            altitude_deg: 45.0,
+            z_factor: 1.0,
+            max_turn_deg: -30.0,
+            strength: 0.75,
+        },
+        TerrainOperation::HorizonSkyViewV1 {
+            elevation: input(0),
+            radius_m: 300.0,
+            preview: TerrainHorizonSamplingV1 {
+                directions: 8,
+                sample_spacing_m: 60.0,
+            },
+            final_sampling: TerrainHorizonSamplingV1 {
+                directions: 32,
+                sample_spacing_m: 30.0,
+            },
+        },
+        TerrainOperation::CombineShadeV1 {
+            inputs: vec![
+                WeightedShade {
+                    input: input(1),
+                    weight: 1.0,
+                },
+                WeightedShade {
+                    input: input(2),
+                    weight: 1.0,
+                },
+            ],
+        },
+        TerrainOperation::ShadeToColorV1 { shade: input(3) },
+    ];
+    let preset = TerrainPreset {
+        version: PRESET_VERSION,
+        id: "Finite local illumination".into(),
+        revision: 1,
+        map_scale_denominator: 25_000.0,
+        pipeline: TerrainPipeline {
+            version: PIPELINE_VERSION,
+            nodes: operations
+                .into_iter()
+                .zip(&ids)
+                .map(|(operation, id)| TerrainNode {
+                    id: *id,
+                    enabled: true,
+                    bypass: None,
+                    operation,
+                })
+                .collect(),
+            output: input(4),
+        },
+    };
+    preset.validate().unwrap();
+    session.apply_terrain_preset(&layer, &preset).unwrap();
+    let applied = session.terrain_document(&layer).unwrap();
+    applied.validate_storage().unwrap();
+    let elevation = TerrainInput::Node {
+        id: applied.pipeline.nodes[0].id,
+    };
+    assert_ne!(elevation, input(0));
+    for i in [1, 2] {
+        assert_eq!(
+            applied.pipeline.nodes[i].operation.typed_inputs(),
+            vec![(elevation, TerrainValueType::Elevation)]
+        );
+    }
+    let TerrainOperation::HorizonSkyViewV1 {
+        preview,
+        final_sampling,
+        ..
+    } = applied.pipeline.nodes[2].operation
+    else {
+        panic!()
+    };
+    assert_eq!(preview.sample_spacing_m, 60.0);
+    assert_eq!(final_sampling.directions, 32);
+    assert_eq!(applied.sources, before.sources);
+    assert_eq!(applied.managed_files, before.managed_files);
+    let decoded: TerrainDocument =
+        serde_json::from_str(&serde_json::to_string(&applied).unwrap()).unwrap();
+    assert_eq!(decoded, applied);
+    session.undo().unwrap();
+    assert_eq!(session.terrain_document(&layer).unwrap(), before);
+    session.redo().unwrap();
+    assert_eq!(session.terrain_document(&layer).unwrap(), applied);
+}
+
+#[test]
 fn builtin_generalization_presets_remap_once_undo_and_preserve_source_assets() {
     let (_dir, mut session, layer) = session();
     let before = session.terrain_document(&layer).unwrap();
