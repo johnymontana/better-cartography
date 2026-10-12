@@ -1513,6 +1513,168 @@
           ]
         },
         {
+          "type": "object",
+          "properties": {
+            "slope": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "range_deg": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "type": {
+              "type": "string",
+              "const": "slope_mask_v1"
+            }
+          },
+          "required": [
+            "type",
+            "slope",
+            "range_deg"
+          ]
+        },
+        {
+          "description": "Slope validity separates undefined flat aspect from missing support.",
+          "type": "object",
+          "properties": {
+            "slope": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "aspect": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "range": {
+              "$ref": "#/$defs/TerrainAspectRange"
+            },
+            "flat": {
+              "$ref": "#/$defs/TerrainFlatAspect"
+            },
+            "type": {
+              "type": "string",
+              "const": "aspect_mask_v1"
+            }
+          },
+          "required": [
+            "type",
+            "slope",
+            "aspect",
+            "range",
+            "flat"
+          ]
+        },
+        {
+          "description": "Explicit project polygon input. The SQL filter belongs to this mask,\nnot to display style rules; hidden layers remain usable inputs.",
+          "type": "object",
+          "properties": {
+            "layer": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "filter": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "vector_mask_v1"
+            }
+          },
+          "required": [
+            "type",
+            "layer"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mask": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "type": {
+              "type": "string",
+              "const": "invert_mask_v1"
+            }
+          },
+          "required": [
+            "type",
+            "mask"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "left": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "right": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "mode": {
+              "$ref": "#/$defs/TerrainMaskCombine"
+            },
+            "type": {
+              "type": "string",
+              "const": "combine_mask_v1"
+            }
+          },
+          "required": [
+            "type",
+            "left",
+            "right",
+            "mode"
+          ]
+        },
+        {
+          "description": "Separable Gaussian at processing-cell centres; fixed 3-sigma support.\nMissing support stays invalid. Zero sigma is an exact bypass.",
+          "type": "object",
+          "properties": {
+            "mask": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "sigma_m": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "feather_mask_v1"
+            }
+          },
+          "required": [
+            "type",
+            "mask",
+            "sigma_m"
+          ]
+        },
+        {
+          "description": "Removes relief variation toward neutral white; never changes alpha/DEM.",
+          "type": "object",
+          "properties": {
+            "shade": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "mask": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "type": {
+              "type": "string",
+              "const": "flatten_shade_v1"
+            }
+          },
+          "required": [
+            "type",
+            "shade",
+            "mask"
+          ]
+        },
+        {
           "description": "Linear-light interpolation (or lower-stop step), endpoint clamping.",
           "type": "object",
           "properties": {
@@ -1668,6 +1830,61 @@
       "required": [
         "input",
         "weight"
+      ]
+    },
+    "TerrainAspectRange": {
+      "description": "Aspect bearings are clockwise from processing-grid north, in [0,360).",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "full_circle"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "start_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "end_deg": {
+              "type": "number",
+              "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "sector"
+            }
+          },
+          "required": [
+            "kind",
+            "start_deg",
+            "end_deg"
+          ]
+        }
+      ]
+    },
+    "TerrainFlatAspect": {
+      "type": "string",
+      "enum": [
+        "exclude",
+        "include"
+      ]
+    },
+    "TerrainMaskCombine": {
+      "description": "Fuzzy set operations on valid coverage, independent of color alpha.",
+      "type": "string",
+      "enum": [
+        "union",
+        "intersection",
+        "subtract"
       ]
     },
     "TerrainTintStop": {

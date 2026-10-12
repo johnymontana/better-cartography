@@ -106,6 +106,27 @@ pub fn execute_prepared_pipeline(
     tile_size: u32,
     backend: Backend,
     control: &TerrainReadControl,
+    sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
+) -> Result<(), TerrainReadError> {
+    execute_prepared_pipeline_with_masks(
+        prepared,
+        pipeline,
+        &mut carto_terrain::masks::NoVectorMasks,
+        tile_size,
+        backend,
+        control,
+        sink,
+    )
+}
+/// Read-only mask-aware adapter. Callers capture/validate Session mask dependency
+/// proofs separately; the inputs retain their pinned transform and geometry.
+pub fn execute_prepared_pipeline_with_masks(
+    prepared: &PreparedElevationSources,
+    pipeline: TerrainPipeline,
+    masks: &mut dyn carto_terrain::masks::VectorMaskProvider,
+    tile_size: u32,
+    backend: Backend,
+    control: &TerrainReadControl,
     mut sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
 ) -> Result<(), TerrainReadError> {
     if tile_size == 0 || tile_size > 1024 {
@@ -125,7 +146,8 @@ pub fn execute_prepared_pipeline(
                 width: (prepared.grid().width - x).min(tile_size as u64) as u32,
                 height: (prepared.grid().height - y).min(tile_size as u64) as u32,
             };
-            let result = executor.execute_window(&plan, &mut provider, window, control)?;
+            let result =
+                executor.execute_window_with_masks(&plan, &mut provider, masks, window, control)?;
             control.check_cancelled()?;
             sink(result)?;
         }
