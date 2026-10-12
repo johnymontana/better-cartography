@@ -12,3 +12,6 @@ pub use validation::*;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod mask_tests;

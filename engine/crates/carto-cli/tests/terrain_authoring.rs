@@ -289,3 +289,82 @@ fn actual_readonly_invalid_and_noop_commands_leave_every_package_byte_unchanged(
         );
     }
 }
+
+#[test]
+fn actual_mask_inspection_verifies_hidden_dependencies_and_never_rewrites_the_package() {
+    use carto_core::terrain::{TerrainInput, TerrainNode, TerrainNodeId};
+
+    let (dir, package, _raster, id) = fixture();
+    let mut session = Session::open_package(&package).unwrap();
+    let polygons = dir.path().join("lakes.geojson");
+    fs::write(
+        &polygons,
+        r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"keep":true},"geometry":{"type":"Polygon","coordinates":[[[1,1],[2,1],[2,2],[1,2],[1,1]]]}}]}"#,
+    )
+    .unwrap();
+    let lakes = session.import_vector(&polygons, Some("Lakes")).unwrap().id;
+    session.set_layer_visibility(&lakes, false).unwrap();
+    let mut pipeline = session.terrain_document(&id).unwrap().pipeline;
+    let shade = pipeline.nodes[0].id;
+    let mask = TerrainNodeId::new();
+    let flatten = TerrainNodeId::new();
+    pipeline.nodes.extend([
+        TerrainNode {
+            id: mask,
+            enabled: true,
+            bypass: None,
+            operation: TerrainOperation::VectorMaskV1 {
+                layer: lakes.parse().unwrap(),
+                filter: Some("keep".into()),
+            },
+        },
+        TerrainNode {
+            id: flatten,
+            enabled: true,
+            bypass: None,
+            operation: TerrainOperation::FlattenShadeV1 {
+                shade: TerrainInput::Node { id: shade },
+                mask: TerrainInput::Node { id: mask },
+            },
+        },
+    ]);
+    pipeline.nodes[1].operation = TerrainOperation::ShadeToColorV1 {
+        shade: TerrainInput::Node { id: flatten },
+    };
+    session.set_terrain_pipeline(&id, pipeline).unwrap();
+    session.save_package(&package).unwrap();
+    drop(session);
+
+    let before = files(&package);
+    let metadata: serde_json::Value =
+        serde_json::from_str(&success(&package, &["masks", &id])).unwrap();
+    assert_eq!(metadata[0]["node"], mask.0.to_string());
+    assert_eq!(metadata[0]["vector_layer"], lakes);
+    assert_eq!(metadata[0]["filter"], "keep");
+    assert!(metadata[0]["diagnostic"].is_null());
+    let verified = success(&package, &["masks", &id, "--verify"]);
+    let documents = serde_json::Deserializer::from_str(&verified)
+        .into_iter::<serde_json::Value>()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(documents.len(), 2);
+    assert_eq!(documents[0], metadata);
+    assert_eq!(documents[1][0]["layer"], lakes);
+    assert_eq!(documents[1][0]["features"], 1);
+    assert_eq!(documents[1][0]["sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(files(&package), before);
+
+    let mut session = Session::open_package(&package).unwrap();
+    session.remove_layer(&lakes).unwrap();
+    session.save_package(&package).unwrap();
+    drop(session);
+    let broken = files(&package);
+    let metadata: serde_json::Value =
+        serde_json::from_str(&success(&package, &["masks", &id])).unwrap();
+    let diagnostic = metadata[0]["diagnostic"].as_str().unwrap();
+    assert!(diagnostic.contains(&lakes) && diagnostic.contains("restore"));
+    let verification = run(&package, &["masks", &id, "--verify"]);
+    assert!(!verification.status.success());
+    assert!(String::from_utf8_lossy(&verification.stderr).contains("missing layer"));
+    assert_eq!(files(&package), broken);
+}

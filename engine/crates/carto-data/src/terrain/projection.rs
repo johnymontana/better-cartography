@@ -795,6 +795,41 @@ impl Projection {
         }
         Ok(result)
     }
+    /// Processing world to source world, using an identity source affine.
+    pub(crate) fn processing_to_source(&self, point: [f64; 2]) -> Result<[f64; 2]> {
+        self.map(point)
+    }
+    /// Inverse of the pinned processing-to-source operation, for vector masks.
+    /// Returns processing-world coordinates; does not apply the raster affine.
+    pub(crate) fn source_to_processing(&self, point: [f64; 2]) -> Result<[f64; 2]> {
+        let (mut x, mut y) = (point[0], point[1]);
+        let mut time = f64::INFINITY;
+        unsafe {
+            proj_errno_reset(self.operation.0);
+            proj_trans_generic(
+                self.operation.0,
+                -1,
+                &mut x,
+                size_of::<f64>(),
+                1,
+                &mut y,
+                size_of::<f64>(),
+                1,
+                std::ptr::null_mut(),
+                0,
+                0,
+                &mut time,
+                size_of::<f64>(),
+                1,
+            );
+        }
+        if unsafe { proj_errno(self.operation.0) } != 0 || !x.is_finite() || !y.is_finite() {
+            return Err(TerrainReadError::InvalidTransform(
+                "vector mask vertex is outside its fixed operation domain".into(),
+            ));
+        }
+        Ok([x, y])
+    }
     pub fn footprint(
         &self,
         grid: &ProcessingGrid,

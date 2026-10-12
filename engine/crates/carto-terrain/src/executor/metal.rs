@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+#[path = "metal_masks.rs"]
+mod masks;
 pub fn kernel_bytes() -> &'static [u8] {
     #[cfg(target_os = "macos")]
     {
@@ -67,16 +70,19 @@ mod native {
     type Device = Retained<ProtocolObject<dyn MTLDevice>>;
     type Pipeline = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
     pub struct MetalBackend {
-        device: Device,
-        queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+        pub(super) device: Device,
+        pub(super) queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
         classic: Pipeline,
         color: Pipeline,
         physical: Pipeline,
         equal_four: Pipeline,
         combine: Pipeline,
-        allocation_failure: bool,
-        command_failure: bool,
-        cancel_after_submit: bool,
+        pub(super) mask_point: Pipeline,
+        pub(super) mask_horizontal: Pipeline,
+        pub(super) mask_vertical: Pipeline,
+        pub(super) allocation_failure: bool,
+        pub(super) command_failure: bool,
+        pub(super) cancel_after_submit: bool,
     }
     impl MetalBackend {
         pub fn new() -> Result<Self, String> {
@@ -101,6 +107,9 @@ mod native {
             let physical = make("physical_shading")?;
             let equal_four = make("legacy_equal_four")?;
             let combine = make("combine_shade")?;
+            let mask_point = make("mask_point")?;
+            let mask_horizontal = make("mask_feather_horizontal")?;
+            let mask_vertical = make("mask_feather_vertical")?;
             let queue = device
                 .newCommandQueueWithMaxCommandBufferCount(1)
                 .ok_or("Metal queue allocation failed")?;
@@ -112,6 +121,9 @@ mod native {
                 physical,
                 equal_four,
                 combine,
+                mask_point,
+                mask_horizontal,
+                mask_vertical,
                 allocation_failure: false,
                 command_failure: false,
                 cancel_after_submit: false,
@@ -135,6 +147,9 @@ mod native {
             control: &TerrainReadControl,
             timing: &mut NodeTiming,
         ) -> Result<BudgetedTerrainTile, ExecutionError> {
+            if super::masks::supports(op) {
+                return super::masks::execute(self, op, inputs, window, grid, control, timing);
+            }
             if let TerrainOperation::CombineShadeV1 { inputs: weights } = op {
                 return self.execute_combine(weights, inputs, window, control, timing);
             }

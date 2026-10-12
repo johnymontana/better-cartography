@@ -13,6 +13,7 @@ mod provider;
 mod range_vsi;
 mod terrain_png;
 mod util;
+pub mod vector_masks;
 
 use std::path::PathBuf;
 use std::sync::Arc;

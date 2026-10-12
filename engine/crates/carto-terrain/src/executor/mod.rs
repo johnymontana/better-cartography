@@ -63,10 +63,8 @@ impl TerrainExecution {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CacheKey {
-    plan: [u8; 32],
-    node: usize,
+    identity: [u8; 32],
     window: [i64; 4],
-    backend: u8,
 }
 struct Cached {
     key: CacheKey,
@@ -145,7 +143,29 @@ impl TerrainExecutor {
         window: GridWindow,
         control: &TerrainReadControl,
     ) -> Result<TerrainExecution> {
+        self.execute_window_with_masks(
+            plan,
+            provider,
+            &mut crate::masks::NoVectorMasks,
+            window,
+            control,
+        )
+    }
+    pub fn execute_window_with_masks(
+        &mut self,
+        plan: &CompiledTerrainPlan,
+        provider: &mut dyn ElevationProvider,
+        masks: &mut dyn crate::masks::VectorMaskProvider,
+        window: GridWindow,
+        control: &TerrainReadControl,
+    ) -> Result<TerrainExecution> {
         control.check_cancelled()?;
+        if self.backend == Backend::RequireMetal && plan.requires_canonical_cpu_preparation() {
+            return Err(invalid(
+                "this hard-threshold graph requires canonical CPU preparation; RequireMetal cannot execute it; choose CPU or Auto",
+            ));
+        }
+        masks.validate_grid(plan.grid())?;
         if provider.grid() != plan.grid() {
             return Err(invalid("provider grid differs from compiled plan"));
         }
@@ -157,13 +177,13 @@ impl TerrainExecutor {
             self.clear_cache();
         }
         self.ledger = Some(control.clone());
-        let result = self.execute_once(plan, provider, window, control, true);
+        let result = self.execute_once(plan, provider, masks, window, control, true);
         if matches!(result, Err(TerrainReadError::BudgetExceeded { .. })) && !self.cache.is_empty()
         {
             self.clear_cache();
             // Retry without optional caching: intermediate branch entries must not
             // recreate the memory pressure that caused this retry.
-            self.execute_once(plan, provider, window, control, false)
+            self.execute_once(plan, provider, masks, window, control, false)
         } else {
             result
         }
@@ -172,6 +192,7 @@ impl TerrainExecutor {
         &mut self,
         plan: &CompiledTerrainPlan,
         provider: &mut dyn ElevationProvider,
+        masks: &mut dyn crate::masks::VectorMaskProvider,
         window: GridWindow,
         control: &TerrainReadControl,
         cache_results: bool,
@@ -179,6 +200,8 @@ impl TerrainExecutor {
         let metadata = control.reserve_bytes((plan.steps.len() as u64 + 1) * 4096)?;
         let needed = plan.required_windows(window)?;
         let mut stats = ExecutionStats::default();
+        let mut digests = vec![[0u8; 32]; needed.len()];
+        digests[0] = plan.elevation_identity;
         let mut values: Vec<Option<Arc<BudgetedTerrainTile>>> = vec![None; needed.len()];
         let mut consumers = vec![0usize; needed.len()];
         for (i, edges) in plan.edges.iter().enumerate() {
@@ -202,15 +225,29 @@ impl TerrainExecutor {
             let i = step_index + 1;
             let Some(w) = needed[i] else { continue };
             control.check_cancelled()?;
-            let key = CacheKey {
-                plan: plan.identity,
-                node: i,
+            let external = if step.node.enabled {
+                if let TerrainOperation::VectorMaskV1 { layer, filter } = &step.node.operation {
+                    Some(
+                        masks
+                            .revision(*layer, filter.as_deref())
+                            .ok_or_else(|| invalid("vector mask has not been prepared"))?,
+                    )
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let intended = if external.is_some() {
+                "vector-coverage-cpu/1"
+            } else if step.canonical_cpu || self.backend == Backend::Cpu {
+                "cpu-reference/1"
+            } else {
+                "metal/1"
+            };
+            let mut key = CacheKey {
+                identity: plan.node_identity(i, &digests, external, intended),
                 window: [w.x, w.y, w.width.into(), w.height.into()],
-                backend: match self.backend {
-                    Backend::Cpu => 0,
-                    Backend::Auto => 1,
-                    Backend::RequireMetal => 2,
-                },
             };
             let start = Instant::now();
             let mut timing = NodeTiming {
@@ -246,18 +283,38 @@ impl TerrainExecutor {
                             .ok_or_else(|| invalid("missing live dependency"))
                     })
                     .collect::<Result<Vec<_>>>()?;
-                let input = inputs[0];
                 let tiles: Vec<&TerrainTile> =
                     inputs.iter().map(|tile| &***tile as &TerrainTile).collect();
                 let tile = if !step.node.enabled {
+                    let input = inputs
+                        .first()
+                        .ok_or_else(|| invalid("missing bypass dependency"))?;
                     timing.backend = ActualBackend::Bypass;
                     if input.window == w {
                         Arc::clone(input)
                     } else {
                         Arc::new(cpu::crop(input, w, control)?)
                     }
+                } else if let TerrainOperation::VectorMaskV1 { layer, filter } =
+                    &step.node.operation
+                {
+                    let started = Instant::now();
+                    let tile = masks.read(*layer, filter.as_deref(), w, control)?;
+                    if tile.window != w || !matches!(tile.values, TerrainValues::Mask(_)) {
+                        return Err(invalid(
+                            "vector provider returned incorrect mask window/type",
+                        ));
+                    }
+                    timing.cpu_ns = ns(started);
+                    Arc::new(tile)
                 } else {
-                    let gpu = if self.backend == Backend::Cpu {
+                    if step.canonical_cpu && self.backend != Backend::Cpu {
+                        timing.fallback = Some(
+                            "canonical CPU preparation for exact hard-threshold classification"
+                                .into(),
+                        );
+                    }
+                    let gpu = if self.backend == Backend::Cpu || step.canonical_cpu {
                         None
                     } else {
                         Some(if let Some(metal) = self.metal.as_mut() {
@@ -329,7 +386,13 @@ impl TerrainExecutor {
                 // caching never changes admission of an otherwise valid result.
                 let entry_bytes = (2 * size_of::<Cached>()) as u64;
                 let cache_cost = tile.reserved_bytes() + entry_bytes;
-                if cache_results && timing.fallback.is_none() && cache_cost <= self.cache_limit {
+                if timing.backend == ActualBackend::Cpu && external.is_none() {
+                    key.identity = plan.node_identity(i, &digests, external, "cpu-reference/1");
+                }
+                if cache_results
+                    && (timing.fallback.is_none() || step.canonical_cpu)
+                    && cache_cost <= self.cache_limit
+                {
                     while self.cache_bytes + cache_cost > self.cache_limit {
                         if let Some(old) = self.cache.pop_back() {
                             self.cache_bytes -= old.tile.reserved_bytes() + old.metadata.bytes();
@@ -340,7 +403,7 @@ impl TerrainExecutor {
                     if let Ok(metadata) = control.reserve_bytes(entry_bytes) {
                         self.cache_bytes += cache_cost;
                         self.cache.push_front(Cached {
-                            key,
+                            key: key.clone(),
                             tile: Arc::clone(&tile),
                             metadata,
                         });
@@ -348,6 +411,7 @@ impl TerrainExecutor {
                 }
                 tile
             };
+            digests[i] = key.identity;
             timing.wall_ns = ns(start);
             timing.output_bytes = result.reserved_bytes();
             stats.nodes.push(timing);
