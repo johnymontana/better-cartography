@@ -131,6 +131,22 @@ pub struct TerrainTintStopSpec {
 
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum TerrainOperationSpec {
+    BilateralV1 {
+        elevation: TerrainInputSpec,
+        spatial_sigma_m: f64,
+        range_sigma_m: f64,
+        truncate_sigma: f64,
+    },
+    PeronaMalikV1 {
+        elevation: TerrainInputSpec,
+        diffusion_sigma_m: f64,
+        gradient_threshold: f64,
+    },
+    ScaleBlendShadeV1 {
+        fine: TerrainInputSpec,
+        coarse: TerrainInputSpec,
+        scale_anchors: TerrainPairSpec,
+    },
     GaussianV1 {
         elevation: TerrainInputSpec,
         sigma_m: f64,
@@ -250,6 +266,35 @@ impl TryFrom<TerrainOperationSpec> for core::TerrainOperation {
     type Error = EngineError;
     fn try_from(value: TerrainOperationSpec) -> Result<Self, Self::Error> {
         Ok(match value {
+            TerrainOperationSpec::BilateralV1 {
+                elevation,
+                spatial_sigma_m,
+                range_sigma_m,
+                truncate_sigma,
+            } => Self::BilateralV1 {
+                elevation: elevation.try_into()?,
+                spatial_sigma_m,
+                range_sigma_m,
+                truncate_sigma,
+            },
+            TerrainOperationSpec::PeronaMalikV1 {
+                elevation,
+                diffusion_sigma_m,
+                gradient_threshold,
+            } => Self::PeronaMalikV1 {
+                elevation: elevation.try_into()?,
+                diffusion_sigma_m,
+                gradient_threshold,
+            },
+            TerrainOperationSpec::ScaleBlendShadeV1 {
+                fine,
+                coarse,
+                scale_anchors,
+            } => Self::ScaleBlendShadeV1 {
+                fine: fine.try_into()?,
+                coarse: coarse.try_into()?,
+                scale_anchors: scale_anchors.into(),
+            },
             TerrainOperationSpec::GaussianV1 {
                 elevation,
                 sigma_m,
@@ -440,6 +485,35 @@ impl TryFrom<core::TerrainOperation> for TerrainOperationSpec {
     type Error = EngineError;
     fn try_from(value: core::TerrainOperation) -> Result<Self, Self::Error> {
         Ok(match value {
+            core::TerrainOperation::BilateralV1 {
+                elevation,
+                spatial_sigma_m,
+                range_sigma_m,
+                truncate_sigma,
+            } => Self::BilateralV1 {
+                elevation: elevation.into(),
+                spatial_sigma_m,
+                range_sigma_m,
+                truncate_sigma,
+            },
+            core::TerrainOperation::PeronaMalikV1 {
+                elevation,
+                diffusion_sigma_m,
+                gradient_threshold,
+            } => Self::PeronaMalikV1 {
+                elevation: elevation.into(),
+                diffusion_sigma_m,
+                gradient_threshold,
+            },
+            core::TerrainOperation::ScaleBlendShadeV1 {
+                fine,
+                coarse,
+                scale_anchors,
+            } => Self::ScaleBlendShadeV1 {
+                fine: fine.into(),
+                coarse: coarse.into(),
+                scale_anchors: scale_anchors.into(),
+            },
             core::TerrainOperation::GaussianV1 {
                 elevation,
                 sigma_m,
@@ -722,6 +796,28 @@ impl TryFrom<TerrainPresetSpec> for core::TerrainPreset {
 
 #[uniffi::export]
 impl Engine {
+    pub fn builtin_terrain_presets(&self) -> Result<Vec<TerrainPresetSpec>, EngineError> {
+        carto_session::terrain::builtin_generalization_presets()
+            .map_err(super::failed)?
+            .into_iter()
+            .map(|preset| {
+                Ok(TerrainPresetSpec {
+                    version: preset.version,
+                    name: preset.id,
+                    revision: preset.revision,
+                    pipeline: preset.pipeline.try_into()?,
+                    map_scale_denominator: preset.map_scale_denominator,
+                })
+            })
+            .collect()
+    }
+    pub fn apply_builtin_terrain_preset(
+        &self,
+        layer_id: String,
+        name: String,
+    ) -> Result<bool, EngineError> {
+        self.with(|session| session.apply_builtin_terrain_preset(&layer_id, &name))
+    }
     pub fn terrain_pipeline(&self, layer_id: String) -> Result<TerrainPipelineSpec, EngineError> {
         self.with(|session| session.terrain_document(&layer_id))?
             .pipeline
