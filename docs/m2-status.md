@@ -4,8 +4,8 @@ M2 is in progress. This record begins on 2026-10-11 from main
 `dd1fc4bc696118928e220c0ab2aed22f2e58a675`, the published M1 internal preview.
 The contract, fixture, DEM provider and tiled executor foundations are merged.
 Terrain authoring, shading primitives, tone/blends, contours, generalization and
-the mask/tint foundations are merged. Integrated rendering and customer acceptance remain
-pending.
+the mask/tint foundations are merged. Integrated terrain rendering is now accepted;
+general authoring, Final export, qualification and customer acceptance remain pending.
 [Issue #40](https://github.com/johnymontana/better-cartography/issues/40) is the
 authoritative execution and acceptance index. Read `AGENTS.md` and
 [the M1 handoff](m1-status.md) before changing code.
@@ -29,8 +29,8 @@ Dependencies must merge before implementation of dependent features begins.
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
 | #313, #314 | Masks and tint | Mask foundation merged in [#419](https://github.com/johnymontana/better-cartography/pull/419); tint foundation merged in [#428](https://github.com/johnymontana/better-cartography/pull/428); downstream acceptance remains open |
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes merged in [#459](https://github.com/johnymontana/better-cartography/pull/459) after exact CI and final-product native checks |
-| #35, #315 | Scene integration and georeferenced raster/SVG export | Integrated scene/Zoom-to-All source passed 1,190 required-GPU/fixture and 71 app tests; exact-CI/native gates pending. Export follows #35 |
-| #36, #317, #318 | Native authoring, retouch, source refresh and offline integrity | Waiting for their listed dependencies |
+| #35, #315 | Scene integration and georeferenced raster/SVG export | Scene/Zoom-to-All accepted in [#462](https://github.com/johnymontana/better-cartography/pull/462) after exact CI and native checks; #315 export implementation is in progress |
+| #36, #317, #318 | Native authoring, retouch, source refresh and offline integrity | #36 implementation is in progress after #35; retouch and source management await their listed dependencies |
 | #320, #40 | Integrated qualification and human acceptance | Pending implementation |
 | #37, #319, #38, #39 | Optional dataset/neural research | Owner deferred to [separate follow-up](https://github.com/johnymontana/better-cartography/milestone/10); remains open |
 
@@ -432,3 +432,33 @@ SkPicture readback regressions plus the gated status case pass in the 1,190-test
 required-GPU/fixture run. The original native timing is not conclusively attributed;
 corrected native acceptance and exact-merge CI are still pending.
 [Initial blocker and regression evidence](https://github.com/johnymontana/better-cartography/issues/35#issuecomment-6119515071).
+
+### Scene integration accepted (#35)
+
+The final scene implementation [#462](https://github.com/johnymontana/better-cartography/pull/462)
+merged as `2ceaf6cb2745b9fd96050111e068d0eb3353fca0`. Exact local CI passed
+merge `d60517f5c1400491255f16b99682133c1fe3e86b`, base
+`cebb148820ee31cb30167f89821c82a26c9b4de2`, head
+`461bfcea1b7555e084443165dc0ef0b545a66716`. GPU and pinned terrain fixtures were
+required: 1,190 Rust tests passed (eight existing ignores), 71 app tests and 21
+Python tests, with strict lint/schema, CLI smoke, bindings/app builds and all
+benchmark budgets. Maximum interleaved scene regression was +1.5%, below +10%.
+Immediately before merge, current refs and the tested parents/tree were checked;
+merged main has exactly the tested tree.
+
+Final-product native checks passed terrain-only fitting and same-UUID documents,
+terrain/vector composition in EPSG:2056 and EPSG:3857, same-document reprojection,
+pan/zoom alignment, masked lake flattening, tint/alpha, previous-Final status,
+rapid preset/visibility changes, independent stored generalization scale, locks,
+Undo/Redo, Save As and reopen. Source hashes and original vector feature IDs,
+attributes and WKB remained unchanged. Alternate layer orders were prepared as
+fixtures; the unsuccessful short row drags are not claimed as a reorder test.
+Close was tested with final work queued, without claiming exact GPU timing.
+
+The later blank screenshots were separately traced to occluded windows: raising
+the window exposed the already completed image without new render/worker events.
+That does not establish the cause of the original transient observation. Temporary
+tracing was removed; the verified clean native app retained its 121,752-byte terrain
+Metal payload. #35 is closed. Final export, broader node editing, physical-DPI
+qualification and the cartographers' visual review remain separate gates.
+[Final native and CI evidence](https://github.com/johnymontana/better-cartography/issues/35#issuecomment-6120386913).
