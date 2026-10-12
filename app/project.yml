@@ -104,6 +104,7 @@ targets:
       - path: Sources/Document/DocumentToolPanel.swift
       - path: Sources/Document/DocumentCloseDecision.m
       - path: Sources/Terrain/TerrainEditDraft.swift
+      - path: Sources/Terrain/TerrainDirectControls.swift
       - path: Sources/Terrain/TerrainEditorError.swift
       - path: Sources/Document/MetadataRequest.swift
       - path: Sources/Document/DocumentRequests.swift

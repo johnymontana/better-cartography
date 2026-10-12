@@ -2,6 +2,8 @@
 import AppKit
 import CartoEngine
 import ObjectiveC
+import Observation
+import SwiftUI
 import Testing
 
 @MainActor
@@ -147,6 +149,234 @@ struct DocumentPackageIOTests {
         defer { reopened.close() }
         try reopened.read(from: package, ofType: type)
         #expect(try reopened.engine.projectJson().contains("Package probe"))
+    }
+
+    @Test(arguments: [false, true])
+    func focusedNumberKeepsTextAndSelectionAcrossAutosave(timerDelegate: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("focused-number.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        document.setUndoableProjectName("Number 370.0")
+        try await save(document, to: package, operation: .saveOperation)
+        try await settleAcceptedCommand(document)
+        let model = FocusedNumberProbe(document: document, value: 370)
+        let (window, host) = numberHost(model)
+        defer { model.discard(); window.close() }
+        let field = try await numberField(host)
+        field.selectText(nil)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        try await settleNumberHost(host)
+        editor.insertText("3", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        #expect(model.value == 3 && model.draft.isDirty)
+        #expect(editor.string == "3" && editor.selectedRange() == NSRange(location: 1, length: 0))
+        let retired = model.draft.fieldCallbacks()
+        let beforeBody = model.bodyUpdates
+        try await numberAutosave(document, timerDelegate: timerDelegate)
+        // Observe beyond the synchronous acceptance and subsequent SwiftUI
+        // delivery. The regression was a later binding refresh/caret shift.
+        for _ in 0..<3 {
+            try await settleNumberHost(host)
+            #expect(model.bodyUpdates > beforeBody && model.lastReadText == "3.0",
+                    "The hidden host must deliver the accepted parent/binding update")
+            #expect(field.currentEditor() === editor)
+            #expect(window.firstResponder === editor)
+            #expect(editor.string == "3")
+            #expect(editor.selectedRange() == NSRange(location: 1, length: 0))
+        }
+        #expect(model.accepted == [3])
+        #expect(!model.draft.isDirty && !document.hasUnautosavedChanges)
+        #expect(try String(contentsOf: package.appendingPathComponent("project.json"), encoding: .utf8)
+            .contains("Number 3.0"))
+        // A clean retained spelling is presentation, not another pending edit.
+        let writes = document.probe.writeCount
+        try await numberAutosave(document, timerDelegate: timerDelegate)
+        #expect(document.probe.writeCount == writes && model.accepted == [3])
+        retired.perform { model.number("-") }
+        #expect(!model.draft.isDirty && model.draft.errors.isEmpty)
+
+        // Do not select or reposition the caret: continue at the actual native
+        // insertion point left by autosave, just like the failing product case.
+        editor.insertText("8", replacementRange: editor.selectedRange())
+        editor.insertText("0", replacementRange: editor.selectedRange())
+        #expect(editor.string == "380")
+        #expect(model.value == 380 && model.draft.isDirty)
+        #expect(document.hasUnautosavedChanges)
+        try await numberAutosave(document, timerDelegate: timerDelegate)
+        try await settleNumberHost(host)
+        #expect(model.accepted == [3, 380], "Continued typing creates a new accepted command")
+        #expect(editor.string == "380" && editor.selectedRange() == NSRange(location: 3, length: 0))
+        #expect(!document.hasUnautosavedChanges)
+        let reopened = PackageProbeDocument()
+        defer { reopened.close() }
+        try reopened.read(from: package, ofType: type)
+        #expect(try reopened.engine.projectJson().contains("Number 380.0"))
+        try await finishUndoEvent(document)
+        try #require(document.undoManager).undo()
+        #expect(try document.engine.projectJson().contains("Number 3.0"))
+        try #require(document.undoManager).redo()
+        #expect(try document.engine.projectJson().contains("Number 380.0"))
+    }
+
+    @Test func focusedNumberRefusalCancelAndCleanSemanticReplacementRetireText() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("focused-number-reset.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        document.setUndoableProjectName("Number 370.0")
+        try await save(document, to: package, operation: .saveOperation)
+        try await settleAcceptedCommand(document)
+        let original = try Data(contentsOf: package.appendingPathComponent("project.json"))
+        let model = FocusedNumberProbe(document: document, value: 370)
+        let (window, host) = numberHost(model)
+        defer { model.discard(); window.close() }
+        var field = try await numberField(host)
+        field.selectText(nil)
+        var editor = try #require(field.currentEditor() as? NSTextView)
+        try await settleNumberHost(host)
+        let invalidField = model.draft.fieldCallbacks()
+        editor.insertText("-", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        do { try await autosave(document); Issue.record("Focused invalid text must refuse autosave") }
+        catch { }
+        try await settleNumberHost(host)
+        #expect(editor.string == "-" && editor.selectedRange() == NSRange(location: 1, length: 0))
+        #expect(model.draft.isDirty && model.accepted.isEmpty)
+        #expect(try Data(contentsOf: package.appendingPathComponent("project.json")) == original)
+        model.discard()
+        try await settleNumberHost(host)
+        field = try await numberField(host)
+        #expect(field.stringValue == "370.0")
+        invalidField.perform { model.number("-") }
+        #expect(!model.draft.isDirty && model.draft.errors.isEmpty)
+
+        field.selectText(nil)
+        editor = try #require(field.currentEditor() as? NSTextView)
+        try await settleNumberHost(host)
+        editor.insertText("03", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        try await autosave(document)
+        try await settleNumberHost(host)
+        #expect(editor.string == "03" && !model.draft.isDirty)
+        let cleanField = model.draft.fieldCallbacks()
+        // Same ID and same numeric value, but a different authoritative model
+        // incarnation/row. Equality alone cannot detect this replacement.
+        model.replacePresentation(value: 3)
+        try await settleNumberHost(host)
+        field = try await numberField(host)
+        #expect(field.stringValue == "3.0")
+        #expect(model.draft.nativeFieldRevision != cleanField.nativeRevision)
+        cleanField.perform { model.number("999") }
+        #expect(model.value == 3 && !model.draft.isDirty)
+
+        field.selectText(nil)
+        editor = try #require(field.currentEditor() as? NSTextView)
+        try await settleNumberHost(host)
+        editor.insertText("03", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        try await autosave(document)
+        try await settleNumberHost(host)
+        // A sibling ColorPicker/slider can change the value of a clean active
+        // numeric field without replacing its semantic row. It must win over
+        // the old spelling, without a synthetic binding edit.
+        let acceptedBeforeOtherControl = model.accepted
+        model.changeFromOtherControl(4)
+        try await settleNumberHost(host)
+        #expect(editor.string == "4.0")
+        #expect(model.accepted == acceptedBeforeOtherControl)
+        try await autosave(document)
+        #expect(model.accepted == acceptedBeforeOtherControl + [4])
+    }
+
+    @Test func focusedNumberAdoptsSiblingValueWhenAutosaveClearsEarlierRawText() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("focused-number-sibling.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        document.setUndoableProjectName("Number 0.5")
+        try await save(document, to: package, operation: .saveOperation)
+        try await settleAcceptedCommand(document)
+        let model = FocusedNumberProbe(document: document, value: 0.5)
+        let (window, host) = numberHost(model)
+        defer { model.discard(); window.close() }
+        let field = try await numberField(host)
+        field.selectText(nil)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        try await settleNumberHost(host)
+        editor.insertText("0.30", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        #expect(model.value == 0.3 && model.draft.isDirty)
+        // A tint ColorPicker can update alpha while the numeric draft still
+        // owns its raw spelling. Value changes now; text clears only on save.
+        model.changeFromOtherControl(0.4)
+        try await settleNumberHost(host)
+        #expect(model.value == 0.4 && editor.string == "0.30")
+        #expect(model.accepted.isEmpty)
+        try await autosave(document)
+        try await settleNumberHost(host)
+        #expect(field.currentEditor() === editor && window.firstResponder === editor)
+        #expect(editor.string == "0.4", "A text-only acceptance update must adopt the authoritative value")
+        #expect(model.accepted == [0.4] && !model.draft.isDirty)
+        #expect(!document.hasUnautosavedChanges)
+        #expect(try String(contentsOf: package.appendingPathComponent("project.json"), encoding: .utf8)
+            .contains("Number 0.4"))
+        let writes = document.probe.writeCount
+        try await autosave(document)
+        #expect(document.probe.writeCount == writes && model.accepted == [0.4])
+    }
+
+    private func numberHost(_ model: FocusedNumberProbe) -> (NSWindow, NSHostingView<FocusedNumberProbeView>) {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 120),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: FocusedNumberProbeView(model: model))
+        host.frame = NSRect(x: 0, y: 0, width: 420, height: 120)
+        window.contentView = host
+        // Never order the test window front or launch the application. Exercise
+        // the real production SwiftUI control and its AppKit field editor.
+        return (window, host)
+    }
+
+    private func numberField(_ host: NSView) async throws -> NSTextField {
+        func find(_ view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            for child in view.subviews { if let field = find(child) { return field } }
+            return nil
+        }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < deadline {
+            host.layoutSubtreeIfNeeded()
+            if let field = find(host) { return field }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return try #require(find(host), "The production numeric field must exist; do not skip this gate")
+    }
+
+    private func settleNumberHost(_ host: NSView) async throws {
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(30))
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
+    }
+
+    private func numberAutosave(_ document: PackageProbeDocument, timerDelegate: Bool) async throws {
+        if !timerDelegate { try await autosave(document); return }
+        let delegate = CloseApprovalProbe()
+        var result: Bool?
+        delegate.completion = { result = $0 }
+        document.autosave(withDelegate: delegate,
+                          didAutosave: #selector(CloseApprovalProbe.document(_:shouldClose:contextInfo:)),
+                          contextInfo: nil)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while result == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(result == true, "Timer/delegate autosave must finish successfully")
+        #expect(delegate.callbacks == 1)
     }
 
     @Test func autosaveFlushesAnOtherwiseCleanDraftBeforeTestingDirtyState() async throws {
@@ -972,6 +1202,86 @@ struct DocumentPackageIOTests {
                 else { continuation.resume() }
             }
         }
+    }
+}
+
+@MainActor
+@Observable
+private final class FocusedNumberProbe {
+    var value: Double
+    private var committed: Double
+    private(set) var accepted: [Double] = []
+    @ObservationIgnored private(set) var bodyUpdates = 0
+    @ObservationIgnored private(set) var lastReadText = ""
+    func didRender() { bodyUpdates += 1 }
+    func displayText() -> String {
+        let current = draft.numberText("number", value: value)
+        lastReadText = current
+        return current
+    }
+    @ObservationIgnored private weak var document: PackageProbeDocument?
+    @ObservationIgnored private let pending = PendingTerrainEdit()
+    @ObservationIgnored lazy var draft = TerrainEditDraft(
+        register: { [weak self] in self?.register() }, validate: {}, preview: {},
+        commit: { [weak self] in try self?.commit() },
+        cancel: { [weak self] in if let self { value = committed } })
+
+    init(document: PackageProbeDocument, value: Double) {
+        self.document = document
+        self.value = value
+        committed = value
+    }
+
+    private func register() {
+        guard let document else { return }
+        pending.set(in: document.terrainEdits,
+                    validate: { [weak self] in try self?.draft.validate() },
+                    commit: { [weak self] in try self?.draft.accept() },
+                    discard: { [weak self] in self?.draft.discard() })
+    }
+
+    private func commit() throws {
+        guard let document else { throw CocoaError(.fileWriteUnknown) }
+        if value != committed {
+            document.setUndoableProjectName("Number \(value)")
+            committed = value
+            accepted.append(value)
+        }
+        pending.clear()
+    }
+
+    func number(_ text: String) {
+        draft.number("number", title: "Number", text: text) { value = $0 }
+    }
+    func flush() { try? document?.flushPendingDocumentEdits() }
+    func discard() { pending.cancel(); draft.clear(); value = committed }
+    func replacePresentation(value: Double) {
+        pending.cancel()
+        draft.clear()
+        self.value = value
+        committed = value
+    }
+    func changeFromOtherControl(_ value: Double) {
+        draft.change("other-control") { self.value = value }
+    }
+}
+
+private struct FocusedNumberProbeView: View {
+    @Bindable var model: FocusedNumberProbe
+
+    var body: some View {
+        let _ = model.didRender()
+        let field = model.draft.fieldCallbacks()
+        TerrainNumberControl(title: "Number", unit: "", field: field, text: Binding(
+            get: { model.displayText() },
+            set: { text in field.perform { model.number(text) } }), value: model.value,
+            valueChanged: { value in field.perform { model.number(String(value)) } },
+            editingChanged: { editing in field.perform { if !editing { model.flush() } } },
+            accept: { field.perform { model.flush() } },
+            cancel: { field.perform { model.discard() } },
+            requestFocus: model.draft.focusRequest == "number", focusSerial: model.draft.focusSerial)
+            .id(field.nativeRevision)
+            .padding()
     }
 }
 

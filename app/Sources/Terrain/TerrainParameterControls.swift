@@ -80,7 +80,7 @@ struct TerrainParameterControls: View {
                         }
                         Button("Remove point \(index + 1)") {
                             var next = values; next.remove(at: index)
-                            model.parameter(parameter, value: .pairs(values: next), finish: true)
+                            model.parameter(parameter, value: .pairs(values: next), finish: true, replacingFields: true)
                         }.disabled(values.count <= 2)
                     }
                 } }
@@ -93,7 +93,7 @@ struct TerrainParameterControls: View {
                     var next = values
                     next.insert(TerrainPairSpec(first: (values[index].first + values[index + 1].first) / 2,
                                                 second: (values[index].second + values[index + 1].second) / 2), at: index + 1)
-                    model.parameter(parameter, value: .pairs(values: next), finish: true)
+                    model.parameter(parameter, value: .pairs(values: next), finish: true, replacingFields: true)
                 }.disabled(values.count >= 4096)
             case let .stops(values):
                 Text("Stop elevations are relative to the explicit reference offset. Colors and alpha are sRGB inputs.")
@@ -121,7 +121,7 @@ struct TerrainParameterControls: View {
                         }
                         Button("Remove stop \(index + 1)") {
                             var next = values; next.remove(at: index)
-                            model.parameter(parameter, value: .stops(values: next), finish: true)
+                            model.parameter(parameter, value: .stops(values: next), finish: true, replacingFields: true)
                         }.disabled(values.count <= 2)
                     }.padding(.vertical, 5)
                 } }
@@ -133,7 +133,7 @@ struct TerrainParameterControls: View {
                     let left = values[index], right = values[index + 1]
                     next.insert(TerrainTintStopSpec(elevationM: (left.elevationM + right.elevationM) / 2,
                                                    red: left.red, green: left.green, blue: left.blue, alpha: left.alpha), at: index + 1)
-                    model.parameter(parameter, value: .stops(values: next), finish: true)
+                    model.parameter(parameter, value: .stops(values: next), finish: true, replacingFields: true)
                 }.disabled(values.count >= 4096)
             }
         }
@@ -147,7 +147,7 @@ struct TerrainParameterControls: View {
             bounds = minimum...maximum
         } else { bounds = nil }
         let field = model.draft.fieldCallbacks()
-        return TerrainNumberControl(title: title, unit: unit ?? parameter.unit,
+        return TerrainNumberControl(title: title, unit: unit ?? parameter.unit, field: field,
             text: Binding(get: { model.numberText(parameter.key, value: value, suffix: suffix) }, set: { text in
                 field.perform { model.number(parameter, suffix: suffix, text: text, value: replacement) }
             }), value: value, slider: bounds, sliderStep: parameter.step,

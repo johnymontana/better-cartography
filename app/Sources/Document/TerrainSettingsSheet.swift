@@ -123,7 +123,7 @@ struct TerrainSettingsSheet: View {
     private var scale: some View {
         let field = model.draft.fieldCallbacks()
         return VStack(alignment: .leading, spacing: 5) {
-            TerrainNumberControl(title: "Map scale 1 :", unit: "", text: Binding(
+            TerrainNumberControl(title: "Map scale 1 :", unit: "", field: field, text: Binding(
                 get: { model.draft.numberText("map-scale", value: model.scale) },
                 set: { text in field.perform { model.scaleText(text) } }),
                 value: model.scale, slider: 1_000...1_000_000,

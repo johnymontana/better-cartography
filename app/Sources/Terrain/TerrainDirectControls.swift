@@ -3,10 +3,12 @@ import CartoEngine
 import SwiftUI
 
 /// A numeric field never clamps its stored value to the convenient slider.
-/// Field text belongs to the editor's error-aware pending draft.
+/// Pending text belongs to the draft; the active native editor also keeps its
+/// lexical spelling across a successful autosave of that draft.
 struct TerrainNumberControl: View {
     let title: String
     let unit: String
+    let field: TerrainDraftFieldCallbacks
     @Binding var text: String
     let value: Double
     var slider: ClosedRange<Double>? = nil
@@ -18,18 +20,37 @@ struct TerrainNumberControl: View {
     var requestFocus = false
     var focusSerial: UInt64 = 0
     @FocusState private var focused: Bool
+    @State private var editingText: String?
+
+    private var fieldText: Binding<String> {
+        Self.editingBinding(text: $text, retained: $editingText, field: field)
+    }
+
+    /// The same captured callback lifetime protects both presentation and model
+    /// state. An accepted field keeps its native identity but retires old events.
+    static func editingBinding(text: Binding<String>, retained: Binding<String?>,
+                               field: TerrainDraftFieldCallbacks) -> Binding<String> {
+        Binding(get: { retained.wrappedValue ?? text.wrappedValue }, set: { next in
+            field.perform {
+                // A binding refresh is not another keystroke or engine command.
+                guard next != (retained.wrappedValue ?? text.wrappedValue) else { return }
+                retained.wrappedValue = next
+                text.wrappedValue = next
+            }
+        })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title)
                 Spacer()
-                TextField(title, text: $text)
+                TextField(title, text: fieldText)
                     .multilineTextAlignment(.trailing)
                     .frame(width: 115)
                     .focused($focused)
-                    .onSubmit(accept)
-                    .onExitCommand(perform: cancel)
+                    .onSubmit { field.perform(accept) }
+                    .onExitCommand { field.perform(cancel) }
                     .accessibilityLabel(unit.isEmpty ? title : "\(title), \(unit)")
                 if !unit.isEmpty { Text(unit).foregroundStyle(.secondary).frame(minWidth: 28, alignment: .leading) }
             }
@@ -41,9 +62,34 @@ struct TerrainNumberControl: View {
                     .accessibilityValue("\(value.formatted()) \(unit)")
             }
         }
-        .onChange(of: focused) { was, now in if was && !now { accept() } }
-        .onChange(of: requestFocus) { _, requested in if requested { focused = true } }
-        .onChange(of: focusSerial) { _, _ in if requestFocus { focused = true } }
+        .onChange(of: focused) { was, now in
+            field.perform {
+                if now { editingText = text }
+                else if was {
+                    accept()
+                    // A rejected draft still owns its invalid raw text. A valid
+                    // accepted value can be formatted once editing really ends.
+                    editingText = nil
+                }
+            }
+        }
+        .onChange(of: value) { _, _ in adoptAuthoritativeText() }
+        .onChange(of: text) { _, _ in adoptAuthoritativeText() }
+        .onChange(of: requestFocus) { _, requested in field.perform { if requested { focused = true } } }
+        .onChange(of: focusSerial) { _, _ in field.perform { if requestFocus { focused = true } } }
+    }
+
+    private func adoptAuthoritativeText() {
+        field.perform {
+            guard let editingText, editingText != text else { return }
+            // While the draft owns this spelling (including invalid text), keep
+            // it. After acceptance, own typing has the same parsed value. A
+            // slider/color picker may instead have changed the authoritative value
+            // before autosave; observe the text clear too, even if value is stable.
+            if Double(editingText.trimmingCharacters(in: .whitespacesAndNewlines)) != value {
+                self.editingText = nil
+            }
+        }
     }
 
     @ViewBuilder private func sliderControl(_ range: ClosedRange<Double>) -> some View {
