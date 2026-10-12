@@ -90,6 +90,9 @@ enum ProjectAction {
     /// Show durable terrain metadata and structural diagnostics.
     Show {
         layer: String,
+        /// Hash and reopen the exact recorded local inputs without saving.
+        #[arg(long)]
+        verify: bool,
     },
     /// Describe stable mask definitions; --verify prepares their current vector dependencies without mutation.
     Masks {
@@ -312,11 +315,20 @@ pub fn run(args: ProjectArgs) -> Result<()> {
             added_layer = Some(layer.id);
             true
         }
-        ProjectAction::Show { layer } => {
+        ProjectAction::Show { layer, verify } => {
             println!(
                 "{}",
                 serde_json::to_string_pretty(&session.terrain_summary(&layer)?)?
             );
+            if verify {
+                let control = TerrainReadControl::new(128 * 1024 * 1024)?;
+                let result = session.snapshot_terrain_sources(&layer)?.verify(&control)?;
+                let result = session.finish_terrain_source_verification(result)?;
+                println!("{}", serde_json::to_string_pretty(&result)?);
+                if !result.ready {
+                    bail!("{}", result.diagnostics.join("\n"));
+                }
+            }
             false
         }
         ProjectAction::Masks { layer, verify } => {

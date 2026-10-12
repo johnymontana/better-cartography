@@ -106,6 +106,8 @@ struct TerrainSettingsSheet: View {
                     Text("\(summary.sourceCount) source(s) · \(summary.width ?? 0) × \(summary.height ?? 0) cells")
                     Text(summary.processingCrs ?? "Processing CRS unresolved").textSelection(.enabled)
                     if let size = summary.resolutionM { Text("Cell size: \(size.formatted()) metres") }
+                    TerrainDiagnosticsView(messages: summary.sourceDetails, maximumHeight: 200)
+                        .textSelection(.enabled)
                     TerrainDiagnosticsView(messages: summary.diagnostics, maximumHeight: 130)
                 }
                 HStack {

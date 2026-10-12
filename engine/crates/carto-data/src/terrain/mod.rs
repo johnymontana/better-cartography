@@ -3,6 +3,8 @@
 //! Preparation owns immutable source identities and bounded staging leases;
 //! native datasets and horizontal transforms are opened on their execution worker.
 mod acquire;
+mod dependency;
+pub use dependency::{TerrainInputIdentity, TerrainRestoreFailure};
 mod bounds;
 pub use bounds::processing_grid_extent;
 mod display;
@@ -33,7 +35,7 @@ use serde::{Deserialize, Serialize};
 pub use inspect::inspect_elevation_source;
 pub use provider::{
     NativeElevationProvider, PreparedElevationSources, prepare_elevation_sources,
-    reopen_elevation_sources,
+    reopen_elevation_sources, reopen_elevation_sources_detailed,
 };
 
 /// Explicit inclusive XYZ coverage. A global template is never an implicit scan.

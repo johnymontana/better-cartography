@@ -555,7 +555,11 @@ final class TerrainEditorController {
             sourceRequest.start(cancelPreparation: { control.cancel() }, prepare: {
                 try engine.verifyTerrainSources(layerId: id, control: control)
             }, apply: { [weak self] result in
-                self?.sourceStatus = result.ready ? "Sources match their saved revisions." : result.diagnostics.joined(separator: "\n")
+                guard let self, !self.shuttingDown, let document = self.document, !document.terrainRequests.isClosed else { return }
+                self.sourceStatus = result.ready ? "Sources match their saved revisions." : result.diagnostics.joined(separator: "\n")
+                // Verification retired stale images in shared Session. Request
+                // the normal on-demand redraw after the engine lock is free.
+                document.changed()
             }, failure: { [weak self] in self?.sourceStatus = TerrainEditorError.message($0) })
         } catch { sourceStatus = TerrainEditorError.message(error) }
     }

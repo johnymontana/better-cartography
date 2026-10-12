@@ -1,4 +1,5 @@
 //! Source resolution/fingerprints. All native errors stay outside durable URLs.
+use std::cell::RefCell;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -30,10 +31,12 @@ pub(crate) struct FileStamp {
 }
 impl FileStamp {
     fn read(path: &Path) -> Result<Self> {
-        let metadata = fs::metadata(path)
-            .map_err(|_| TerrainReadError::Io("could not inspect elevation file".into()))?;
+        let metadata = fs::metadata(path).map_err(|_| invalid(format!("Local elevation file is unavailable: {}. Restore the exact recorded file at this path, or import a new terrain layer with the replacement DEM.", path.display())))?;
         if !metadata.is_file() {
-            return Err(invalid("elevation source must be a regular file"));
+            return Err(invalid(format!(
+                "Elevation source must be a regular file: {}. Restore the exact recorded file, or import a new terrain layer with the replacement DEM.",
+                path.display()
+            )));
         }
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
@@ -56,9 +59,10 @@ impl FileStamp {
         if equal {
             Ok(())
         } else {
-            Err(TerrainReadError::SourceChanged(
-                "linked file changed after preparation; refresh the source".into(),
-            ))
+            Err(TerrainReadError::SourceChanged(format!(
+                "Local elevation file changed: {}. Restore the exact recorded file, or import a new terrain layer with the replacement DEM.",
+                self.path.display()
+            )))
         }
     }
 }
@@ -196,7 +200,7 @@ pub(crate) fn local_path(
 ) -> Result<PathBuf> {
     match location {
         TerrainLocation::LinkedFile { path } => {
-            fs::canonicalize(path).map_err(|_| invalid("linked elevation file is unavailable"))
+            fs::canonicalize(path).map_err(|_| invalid(format!("Linked elevation file is unavailable: {path}. Restore the exact recorded file at this path, or import a new terrain layer with the replacement DEM.")))
         }
         TerrainLocation::Managed { file } => {
             if !file.path.starts_with("assets/terrain/")
@@ -213,7 +217,7 @@ pub(crate) fn local_path(
             let base =
                 fs::canonicalize(package).map_err(|_| invalid("package directory unavailable"))?;
             let path = fs::canonicalize(base.join(&file.path))
-                .map_err(|_| invalid("managed terrain file unavailable"))?;
+                .map_err(|_| invalid(format!("Managed terrain file is unavailable: {}. Restore this package asset from an intact copy, or import a new terrain layer with the replacement DEM.", file.path)))?;
             if !path.starts_with(&base) {
                 return Err(invalid("managed terrain file escapes its package"));
             }
@@ -223,6 +227,14 @@ pub(crate) fn local_path(
     }
 }
 
+pub(crate) struct AcquisitionFailure {
+    pub error: TerrainReadError,
+    pub member: Option<FailedAcquisitionMember>,
+}
+pub(crate) struct FailedAcquisitionMember {
+    pub key: String,
+    pub location: TerrainLocation,
+}
 pub(crate) fn acquire(
     request: &TerrainSourceRequest,
     resolver: &TerrainResolver,
@@ -230,27 +242,45 @@ pub(crate) fn acquire(
     prepare: bool,
     control: &TerrainReadControl,
 ) -> Result<AcquiredSource> {
-    if let TerrainLocation::TerrainTiles { .. } = request.location {
-        return super::terrain_png::acquire_tiles(request, resolver, staging, control);
-    }
-    request
-        .location
-        .validate()
-        .map_err(|e| invalid(e.to_string()))?;
-    let mut stack = Vec::new();
-    let mut members = 0usize;
-    let context = AcquisitionContext {
-        resolver,
-        staging,
-        prepare,
-        control,
-    };
-    acquire_one(request, &context, "root", None, &mut stack, &mut members)
+    acquire_detailed(request, resolver, staging, prepare, control).map_err(|failure| failure.error)
+}
+pub(crate) fn acquire_detailed(
+    request: &TerrainSourceRequest,
+    resolver: &TerrainResolver,
+    staging: &Path,
+    prepare: bool,
+    control: &TerrainReadControl,
+) -> std::result::Result<AcquiredSource, AcquisitionFailure> {
+    let failure = RefCell::new(None);
+    let result = (|| {
+        if let TerrainLocation::TerrainTiles { .. } = request.location {
+            return super::terrain_png::acquire_tiles(request, resolver, staging, control);
+        }
+        request
+            .location
+            .validate()
+            .map_err(|e| invalid(e.to_string()))?;
+        let mut stack = Vec::new();
+        let mut members = 0usize;
+        let context = AcquisitionContext {
+            resolver,
+            staging,
+            prepare,
+            control,
+            failure: &failure,
+        };
+        acquire_one(request, &context, "root", None, &mut stack, &mut members)
+    })();
+    result.map_err(|error| AcquisitionFailure {
+        error,
+        member: failure.into_inner(),
+    })
 }
 
 /// Job-wide inputs stay fixed while each VRT child advances its identity and
 /// bounded traversal state.
 struct AcquisitionContext<'a> {
+    failure: &'a RefCell<Option<FailedAcquisitionMember>>,
     resolver: &'a TerrainResolver,
     staging: &'a Path,
     prepare: bool,
@@ -269,6 +299,7 @@ fn acquire_one(
         staging,
         prepare,
         control,
+        failure,
     } = *context;
     control.check_cancelled()?;
     *visited += 1;
@@ -282,30 +313,44 @@ fn acquire_one(
     }
     let (path, revision, remotes, locals) = match &request.location {
         TerrainLocation::LinkedFile { .. } | TerrainLocation::Managed { .. } => {
-            let path = local_path(&request.location, resolver)?;
-            reject_sidecars(&path)?;
-            let stamp = FileStamp::read(&path)?;
-            let revision = if prepare || matches!(request.location, TerrainLocation::Managed { .. })
-            {
-                Some(SourceRevision::Sha256 {
-                    value: sha_file(&path, control)?,
-                })
-            } else {
-                None
-            };
-            stamp.check()?;
-            if let TerrainLocation::Managed { file } = &request.location
-                && (revision
-                    != Some(SourceRevision::Sha256 {
-                        value: file.sha256.clone(),
-                    })
-                    || stamp.length != file.bytes)
-            {
-                return Err(TerrainReadError::SourceChanged(
-                    "managed elevation hash/length mismatch".into(),
-                ));
-            }
-            (path, revision, Vec::new(), vec![stamp])
+            (|| -> Result<_> {
+                let path = local_path(&request.location, resolver)?;
+                reject_sidecars(&path)?;
+                let stamp = FileStamp::read(&path)?;
+                let revision =
+                    if prepare || matches!(request.location, TerrainLocation::Managed { .. }) {
+                        Some(SourceRevision::Sha256 {
+                            value: sha_file(&path, control)?,
+                        })
+                    } else {
+                        None
+                    };
+                stamp.check()?;
+                if let TerrainLocation::Managed { file } = &request.location
+                    && (revision
+                        != Some(SourceRevision::Sha256 {
+                            value: file.sha256.clone(),
+                        })
+                        || stamp.length != file.bytes)
+                {
+                    return Err(TerrainReadError::SourceChanged(
+                        "managed elevation hash/length mismatch".into(),
+                    ));
+                }
+                Ok((path, revision, Vec::new(), vec![stamp]))
+            })()
+            .map_err(|error| {
+                if matches!(
+                    error,
+                    TerrainReadError::InvalidSource(_) | TerrainReadError::SourceChanged(_)
+                ) {
+                    *failure.borrow_mut() = Some(FailedAcquisitionMember {
+                        key: key.to_owned(),
+                        location: request.location.clone(),
+                    });
+                }
+                error
+            })?
         }
         TerrainLocation::Https { url } => {
             let remote = RemoteObject::pin(
@@ -332,8 +377,17 @@ fn acquire_one(
             .as_ref()
             .is_some_and(|expected| Some(expected) != revision.as_ref())
     {
+        if matches!(
+            request.location,
+            TerrainLocation::LinkedFile { .. } | TerrainLocation::Managed { .. }
+        ) {
+            *failure.borrow_mut() = Some(FailedAcquisitionMember {
+                key: key.to_owned(),
+                location: request.location.clone(),
+            });
+        }
         return Err(TerrainReadError::SourceChanged(
-            "source fingerprint differs from its expected revision".into(),
+            "Source fingerprint differs from its recorded revision. Restore the exact recorded file, or import a new terrain layer with the replacement DEM.".into(),
         ));
     }
     let identity = match &request.location {
@@ -565,10 +619,9 @@ fn acquire_one(
         "vrt-{}.vrt",
         sha_bytes(&[key.as_bytes(), xml.as_slice()].concat())
     ));
-    let mut file =
-        File::create(&staged).map_err(|_| invalid("cannot stage immutable VRT descriptor"))?;
-    file.write_all(&writer.into_inner())
-        .map_err(|_| invalid("cannot write staged VRT descriptor"))?;
+    let file = File::create(&staged)
+        .map_err(|_| TerrainReadError::Io("cannot stage immutable VRT descriptor".into()))?;
+    write_staged_vrt(file, &writer.into_inner())?;
     // Include the VRT band buffers in addition to all ordered child blocks.
     result.native_scratch_bytes = result
         .native_scratch_bytes
@@ -578,6 +631,11 @@ fn acquire_one(
     result.path = staged;
     result.check()?;
     Ok(result)
+}
+
+fn write_staged_vrt(mut file: impl Write, bytes: &[u8]) -> Result<()> {
+    file.write_all(bytes)
+        .map_err(|_| TerrainReadError::Io("cannot write staged VRT descriptor".into()))
 }
 
 /// Count serialized metadata without constructing a potentially large Vec.
@@ -778,4 +836,70 @@ pub(crate) fn read_pinned_file(
     }
     control.check_cancelled()?;
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod integrity_tests {
+    use super::*;
+
+    #[test]
+    fn private_vrt_output_failures_are_io_without_invalid_dependency_evidence() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source.tif");
+        let dataset = gdal::DriverManager::get_driver_by_name("GTiff")
+            .unwrap()
+            .create_with_band_type::<f32, _>(&source, 2, 2, 1)
+            .unwrap();
+        drop(dataset);
+        let vrt = directory.path().join("source.vrt");
+        fs::write(&vrt, r#"<VRTDataset rasterXSize="2" rasterYSize="2"><VRTRasterBand dataType="Float32" band="1"><SimpleSource><SourceFilename relativeToVRT="1">source.tif</SourceFilename><SourceBand>1</SourceBand><SrcRect xOff="0" yOff="0" xSize="2" ySize="2"/><DstRect xOff="0" yOff="0" xSize="2" ySize="2"/></SimpleSource></VRTRasterBand></VRTDataset>"#).unwrap();
+        let control = TerrainReadControl::new(64 * 1024 * 1024).unwrap();
+        let before = [
+            sha_file(&source, &control).unwrap(),
+            sha_file(&vrt, &control).unwrap(),
+        ];
+        let request = TerrainSourceRequest::linked(vrt.to_string_lossy());
+        let resolver = TerrainResolver::default();
+        let staging = directory.path().join("valid-staging");
+        fs::create_dir(&staging).unwrap();
+        drop(acquire(&request, &resolver, &staging, true, &control).unwrap());
+        // A regular file in place of the private staging directory produces a
+        // deterministic create failure without changing permissions or filling disk.
+        let blocked = directory.path().join("blocked-staging");
+        fs::write(&blocked, b"occupied").unwrap();
+        let failure = match acquire_detailed(&request, &resolver, &blocked, true, &control) {
+            Ok(_) => panic!("private VRT staging unexpectedly succeeded"),
+            Err(failure) => failure,
+        };
+        assert!(matches!(failure.error, TerrainReadError::Io(_)));
+        assert!(failure.member.is_none());
+        assert_eq!(control.used_bytes(), 0);
+        assert_eq!(
+            before,
+            [
+                sha_file(&source, &control).unwrap(),
+                sha_file(&vrt, &control).unwrap()
+            ]
+        );
+
+        struct InterruptedWrite(bool);
+        impl Write for InterruptedWrite {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                if std::mem::replace(&mut self.0, true) {
+                    Err(std::io::Error::other("injected private output failure"))
+                } else {
+                    Ok(bytes.len().min(1))
+                }
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        // Exercise the same production write_all path after a successful short
+        // write: a partial private descriptor is an I/O error, never bad input.
+        assert!(matches!(
+            write_staged_vrt(InterruptedWrite(false), b"<VRTDataset/>"),
+            Err(TerrainReadError::Io(_))
+        ));
+    }
 }

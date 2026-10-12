@@ -68,7 +68,16 @@ struct TerrainImportSheet: View {
                     Text("International feet").tag("feet")
                     Text("US survey feet").tag("surveyFeet")
                 }
-                if !remote { Toggle("Copy elevation into map", isOn: configured($managed)) }
+                if !remote {
+                    Toggle("Copy elevation into map", isOn: configured($managed))
+                    Text(managed
+                         ? "The local DEM copy travels with the map package. Offline use also needs the recorded local PROJ resources."
+                         : "Linked DEMs remain outside the package. Keep the exact file at its recorded path; Save As does not copy it.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Remote acquisition is not covered by the local-input offline contract.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Divider()
                 TextField("Processing CRS", text: configured($processingCRS), prompt: Text("Projected metric CRS, e.g. EPSG:2056"))
                 TextField("Cell size (metres)", text: configured($resolution))
