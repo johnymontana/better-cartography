@@ -385,6 +385,30 @@ pub enum TerrainOperation {
         shade: TerrainInput,
         points: Vec<[f64; 2]>,
     },
+    /// Endpoint-clamped input normalization, pow(x, 1/gamma), output remapping.
+    LevelsV1 {
+        shade: TerrainInput,
+        input_range: [f64; 2],
+        gamma: f64,
+        output_range: [f64; 2],
+    },
+    ClampShadeV1 {
+        shade: TerrainInput,
+        range: [f64; 2],
+    },
+    /// Separable square Gaussian; complete support, physical ground metres.
+    BlurShadeV1 {
+        shade: TerrainInput,
+        sigma_m: f64,
+        truncate_sigma: f64,
+    },
+    /// clamp(shade + amount * (shade - Gaussian(shade)), 0, 1).
+    UnsharpShadeV1 {
+        shade: TerrainInput,
+        sigma_m: f64,
+        truncate_sigma: f64,
+        amount: f64,
+    },
     ElevationMaskV1 {
         elevation: TerrainInput,
         range_m: [f64; 2],

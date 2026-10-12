@@ -392,3 +392,106 @@ fn typed_shading_fields_roundtrip_and_invalid_combine_preserves_undo_redo() {
     engine.redo().unwrap();
     assert_eq!(engine.project_json().unwrap(), changed);
 }
+
+#[test]
+fn typed_tone_nodes_preserve_parameters_and_invalid_edit_keeps_redo() {
+    use super::core::{TerrainInput as I, TerrainOperation as O};
+    let (_dir, path) = fixture();
+    let engine = Engine::new();
+    let layer = import(&engine, options(&path));
+    let before = engine.project_json().unwrap();
+    let mut pipeline: core::TerrainPipeline = engine
+        .terrain_pipeline(layer.clone())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let mut shade = I::Node {
+        id: pipeline.nodes[0].id,
+    };
+    let mut levels_id = None;
+    for stage in 0..6 {
+        let operation = match stage {
+            0 => O::AerialPerspectiveV1 {
+                shade,
+                elevation: I::OriginalElevation,
+                range_m: [-200., 4200.],
+                strength: 0.35,
+                brightness: 0.92,
+            },
+            1 => O::CurveV1 {
+                shade,
+                points: vec![[0., 0.1], [0.4, 0.6], [1., 0.95]],
+            },
+            2 => O::LevelsV1 {
+                shade,
+                input_range: [0.15, 0.85],
+                gamma: 2.1,
+                output_range: [0.03, 0.98],
+            },
+            3 => O::ClampShadeV1 {
+                shade,
+                range: [0.1, 0.9],
+            },
+            4 => O::BlurShadeV1 {
+                shade,
+                sigma_m: 24.,
+                truncate_sigma: 3.,
+            },
+            _ => O::UnsharpShadeV1 {
+                shade,
+                sigma_m: 18.,
+                truncate_sigma: 4.,
+                amount: 1.7,
+            },
+        };
+        let id = core::TerrainNodeId::new();
+        if stage == 2 {
+            levels_id = Some(id);
+        }
+        pipeline.nodes.push(core::TerrainNode {
+            id,
+            enabled: true,
+            bypass: None,
+            operation,
+        });
+        shade = I::Node { id };
+    }
+    pipeline.nodes[1].operation = O::ShadeToColorV1 { shade };
+    let typed: TerrainPipelineSpec = pipeline.clone().try_into().unwrap();
+    assert!(
+        engine
+            .validate_terrain_pipeline(typed.clone())
+            .unwrap()
+            .is_empty()
+    );
+    engine.set_terrain_pipeline(layer.clone(), typed).unwrap();
+    let actual: core::TerrainPipeline = engine
+        .terrain_pipeline(layer.clone())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(actual, pipeline);
+    let after = engine.project_json().unwrap();
+    engine.undo().unwrap();
+    assert_eq!(engine.project_json().unwrap(), before);
+    let mut invalid = pipeline;
+    let O::LevelsV1 { gamma, .. } = &mut invalid
+        .nodes
+        .iter_mut()
+        .find(|node| Some(node.id) == levels_id)
+        .unwrap()
+        .operation
+    else {
+        panic!()
+    };
+    *gamma = 0.;
+    assert!(
+        engine
+            .set_terrain_pipeline(layer, invalid.try_into().unwrap())
+            .is_err()
+    );
+    assert_eq!(engine.project_json().unwrap(), before);
+    assert!(engine.can_redo());
+    engine.redo().unwrap();
+    assert_eq!(engine.project_json().unwrap(), after);
+}

@@ -3,6 +3,79 @@
 Status: accepted
 Date: 2026-10-11
 
+## Tone/composition V1 contract (#33)
+
+These transfer rules are frozen before their execution implementation. Scalar
+operators consume normalized shade, never colors or physical heights. Aerial
+perspective additionally requires an explicit Elevation reference. With
+`t=clamp((z-low)/(high-low),0,1)` and `f=strength*(1-t)`, its output is
+`(1-f)*shade + f*brightness`. Low elevations lose contrast toward the selected
+brightness; strength zero is identity. This is an artistic elevation-based
+approximation, not a simulation of atmospheric viewing distance. The range must
+increase; strength/brightness are in [0,1]. Suggested starting strength is .25,
+brightness 1, with a range chosen explicitly for the source.
+
+CurveV1 retains 2–4096 ordered normalized points, linear interpolation and endpoint
+clamping; the identity curve is [(0,0),(1,1)]. LevelsV1 normalizes/clamps its input range, raises it to `1/gamma`, and
+maps to the output range. Input endpoints strictly increase in [0,1]; output
+endpoints are nondecreasing in [0,1]; gamma is [.1,10]. Identity is [0,1], gamma 1,
+[0,1]. ClampShadeV1 clamps to nondecreasing normalized endpoints, default [0,1].
+
+BlurShadeV1 is a separable Gaussian with metre sigma and truncation in (0,8],
+radius `ceil(truncation*sigma_m/cell_size_m)` capped explicitly at 256 cells.
+The square product support is mandatory even for weights rounded to zero.
+Missing support at actual grid edges or nodata yields invalid output; a tile
+boundary never does. The two passes have budgeted intermediate values/masks.
+UnsharpShadeV1 returns `clamp(s + amount*(s-blur(s)),0,1)` for amount [0,8].
+Starting blur/unsharp parameters are sigma one processing cell in ground metres,
+truncation 3, amount 1; persisted values always remain metres. These operations
+do not alter the source or infer physical scale from zoom/export DPI.
+
+The shared Gaussian helper owns canonical symmetric f64 weights and their memory
+lease. GPU conversion is explicit and charged, with measured parity rather than
+a claim that f32 and f64 accumulation are bit-identical. Kernel support/weights
+are independent of whether an elevation or shade wrapper consumes them.
+
+BlendV1 uses the separable blend/source-over equations in
+[W3C Compositing and Blending Level 1](https://www.w3.org/TR/compositing-1/), in our
+explicit **linear sRGB** working space. Let `a=top_alpha*opacity*mask`,
+`b=bottom_alpha`; `out_alpha=a+b-a*b`. For unassociated channel values S and B,
+the premultiplied result is `(1-a)*bottom_rgb + (1-b)*top_rgb*opacity*mask + a*b*F(B,S)`.
+F is S (Normal), B*S (Multiply), B+S-B*S (Screen), or the piecewise Overlay
+function `2*B*S` for B≤.5 and `1-2*(1-B)*(1-S)` otherwise. Unassociation at zero
+alpha yields zero, and zero output alpha has exactly zero RGB. Opacity and mask
+multiply both source color and alpha; they are never applied only to RGB.
+
+An invalid color input contributes no coverage, like a missing image sample;
+a valid transparent color remains a valid sample. An invalid mask suppresses
+the top sample but preserves a valid bottom. Output validity is the union of
+the bottom's validity and the top's validity with valid mask support. Filled
+provenance is retained only from actual nonzero-alpha contributors. These rules
+avoid turning missing top relief into a dark edge over a valid lower color layer.
+Scalar tone operations require their typed input support and never treat black
+or zero metres as nodata. Renderer adapters must explicitly convert these linear
+premultiplied floats; no RGBA8 or transfer-curve assumption is implicit here.
+
+Metal must refuse unsupported precision ranges rather than collapse distinct
+curve/level thresholds or reinterpret f64 parameters. Auto may use the exact CPU
+operation with an explicit diagnostic; RequireMetal remains strict. Neighborhood
+dispatches are bounded by contribution count as well as pixel count, with
+cancellation checked between batches and all submitted buffers leased to completion.
+
+Per-primitive CPU/Metal tolerance does not imply tolerance after an amplifying
+transfer. An actual-Metal regression demonstrated Classic shade rounding followed
+by gamma 10 producing 0.16862664 where the CPU composition is exactly zero; a
+subnormal constant followed by gamma 10 produced 0 versus 0.00015848932. Increasing
+the tolerance would hide visible changes. Active amplifying tone nodes therefore
+require their numeric ancestor nodes to use canonical CPU execution in Auto;
+the tone kernel may still run on Metal with those canonical inputs. This is
+reported as CPU preparation, not an all-GPU pipeline. RequireMetal refuses a graph
+that needs that preparation before reading sources. Dead nodes and disabled
+operators do not force preparation. Direct native tests still require actual
+Metal execution for every supported tone primitive; nonamplifying compositions
+separately exercise complete GPU graphs. Extreme unrepresentable parameters and
+subnormal inputs use an explicit CPU fallback in Auto, or refusal in RequireMetal.
+
 ## Context
 
 M2 extends PLAN §4.2 beyond a parameter-only linear `TerrainPipeline`. Multiple

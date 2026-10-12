@@ -6,11 +6,13 @@
 
 pub mod executor;
 pub mod fill;
+pub mod gaussian;
 pub mod hillshade;
 pub mod mosaic;
 pub mod provider;
 pub mod sampling;
 pub mod shading;
+pub mod tone;
 
 pub use provider::{
     BudgetedTerrainTile, ElevationProvider, TerrainMemoryBudget, TerrainMemoryReservation,
