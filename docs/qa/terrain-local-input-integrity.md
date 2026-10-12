@@ -91,6 +91,10 @@ Use the existing fixed QA 3 app identity/path; do not create another bundle.
    A denied helper probe alone does not prove a separately launched app is denied.
    If the host cannot establish effective denial, keep this acceptance incomplete;
    do not weaken it to an environment-variable or airplane-mode claim.
+   The source-prepared [same-PID launcher](../../scripts/terrain-offline/README.md)
+   records a successful loopback positive control, explicit denied socket probe,
+   then execs the QA binary in that exact confined PID and verifies its live path.
+   It is currently unexecuted; its existence is not a network-denial pass.
 4. Quit the QA process. On the **disposable copies only**, inventory then clear
    only `cache/` if present. Preserve `project.json`, `data.duckdb`, manifests and
    every `assets/terrain` file: those are inputs, not disposable caches. Record
