@@ -191,6 +191,10 @@ final class TerrainEditorController {
         guard let pipeline else { return }
         guard let token else { throw TerrainDraftError.message("This terrain edit has ended. Cancel the draft and try again.") }
         try document.engine.previewTerrainCandidate(edit: token, pipeline: pipeline, mapScaleDenominator: scale)
+        // The canvas draws on demand. Publishing the transient engine candidate
+        // must request its first frame even when the map has been idle. This
+        // refreshes presentation only; the draft still owns acceptance and Undo.
+        document.changed()
     }
 
     private func commitCandidate() throws {
@@ -221,6 +225,9 @@ final class TerrainEditorController {
         pipeline = committedPipeline
         if let committedScale { scale = committedScale }
         refreshRows()
+        // Discard/Original cancellation likewise needs a frame to replace the
+        // displayed preview with the durable result, without an unrelated pan.
+        if let document, !document.terrainRequests.isClosed { document.changed() }
     }
 
     @discardableResult
