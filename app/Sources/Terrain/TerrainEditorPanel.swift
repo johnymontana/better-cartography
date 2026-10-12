@@ -48,6 +48,12 @@ private final class TerrainEditorPanelAnimator: NSObject, NSViewControllerPresen
         self.panel = window
         self.controller = viewController
         editor.activateWindow = { [weak window] in window?.makeKeyAndOrderFront(nil) }
+        editor.restoreCompositionFocus = { [weak self, weak window] in
+            guard let self, !self.dismissing, let window, self.panel === window,
+                  let parent = self.parent, window.parent === parent,
+                  parent.isVisible, window.isVisible else { return }
+            window.restoreDocumentFocus()
+        }
         // Keep the footer on the physical screen on smaller displays.
         if let visible = parent.screen?.visibleFrame {
             window.setFrame(NSRect(x: max(visible.minX, parent.frame.midX - window.frame.width / 2),
@@ -67,6 +73,7 @@ private final class TerrainEditorPanelAnimator: NSObject, NSViewControllerPresen
         dismissing = true
         editor.shutdown()
         editor.activateWindow = nil
+        editor.restoreCompositionFocus = nil
         NotificationCenter.default.removeObserver(self)
         controller = nil
         guard let panel else { return }

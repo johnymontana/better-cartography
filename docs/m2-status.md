@@ -595,16 +595,35 @@ preserve the executed, untimed October 12 rehearsal and original human handoff.
 Native import actually fitted 368 × 528 cells at 30 m; the recipe does not force
 that grid. Original was occluded during the rehearsal, and Cmd-Shift-S invoked
 Duplicate before the actual File → Save As succeeded. Both deviations remain
-recorded. The original temporary setup helper executed successfully; the new
-portable source copy is unrun. Human elapsed time/feedback and visible Original
-comparison remain pending. Attempt 01 reported only shades 3/4/5 in the Lake menu,
-without Tone curve 7; its original card and interrupted snapshot are preserved,
-and no user-error cause is inferred. A separate narrow replay successfully added
-the curve and offered 7 in Lake. The clarified revision-2 card still needs complete
-replay before a fresh attempt 02; neither reproduction nor revised wording is a
-human pass. The earlier declared arrow-nudge check has no located
-execution receipt and is retained as a narrow outstanding check, not an inferred
-failure. [Handoff evidence](https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6131029970).
+recorded. Attempt 01 reported only shades 3/4/5 in the Lake menu, without Tone
+curve 7; its original card and interrupted snapshot are preserved. The missing
+curve's cause remains unproven; no user-error cause is inferred.
+
+The portable helper has now been compiled/executed successfully, and the first
+corrected app `a4f83123f2ce117a1193e3ccfbcdb1f2b186e634` completed the revised six-step
+native replay: successive Compose defaults 7 then 10, the exact 12-node graph,
+My Alps preset, Save As and reopened Current Final. An independent 17-check
+snapshot audit verified the graph/values, preset equality, unchanged view and
+pinned DEM/manifest integrity. Original and Current visibly differed only in the
+exposed right strip; no full unobscured comparison or human timing is claimed.
+The candidate's bindings/app build/existing app tests passed after fixture repair.
+Extra invalid-sigma/Cancel/correct-and-add checks passed, but Undo was disabled
+in the floating editor. Main-window Undo restored the exact completed project
+SHA-256 `92490ae1cfd2c61cce421e357a2f253b297fb79e06867cc6fc640eeaf4982973`.
+The final focus/selection correction passed its app build and 114 tests in 16
+suites, plus native immediate Undo after success and SQL-focused Cancel, Escape
+with immediate Redo, menu Redo/Cmd-Z, click-away dismissal and restored map-scale
+focus. Undo removed temporary node 13, and reopening Compose selected existing
+shade 10 instead of the stale ID. Done/Save/quit restored the same project hash.
+These final targeted checks complement the first candidate's full six-step replay;
+they are not a repeated full replay or human result. Source/product hashes and the
+diff from `a4f8312` are retained. [PR #484](https://github.com/johnymontana/better-cartography/pull/484)
+will record the exact-merge CI/source outcome; that run remains pending. The
+[walkthrough record](qa/terrain-authoring-walkthrough.md#corrected-replay-and-final-focus-checks)
+identifies the product, setup and native/audit receipts. Human elapsed time/feedback
+remain pending, as does a full unobscured Original inspection. The earlier declared
+arrow-nudge check has no located execution receipt and remains a narrow outstanding
+check, not an inferred failure. [Original handoff evidence](https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6131029970).
 
 Declared Alps and non-Alpine output must also pass visual sanity for seams/halos,
 water/tint, missing terrain and vector/label legibility. This output inspection remains

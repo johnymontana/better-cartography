@@ -9,10 +9,15 @@ The original temporary helper executed successfully before the October 12
 rehearsal. `Sources/Starter/Starter.swift` is byte-identical to that source
 (SHA-256 `b22c195ee9ddbf39a86aa7426b5e4b0949832c5da560dbdfab375417080e6b93`).
 This portable copy changes only preparation documentation and path configuration:
-`--reference-root` is explicit and `source-inputs.json` uses basenames. **This copy
-has not been built or executed.** The prior run is not proof of a future product
-or input bundle. Build/run only in an authorized preparation slot, never during
-the participant's attempt or a benchmark window.
+`--reference-root` is explicit and `source-inputs.json` uses basenames. A copy of
+these exact Swift/template/preparation/input-manifest bytes **was compiled and
+executed** for the first corrected candidate, `a4f83123f2ce117a1193e3ccfbcdb1f2b186e634`.
+Its untimed setup passed; helper executable SHA-256 was
+`b2ef153b146662c6514c373d1ea598b1b4013a75ca46b2d56a8f3a64aef619f1`.
+The [walkthrough evidence](../terrain-authoring-walkthrough.md#corrected-replay-and-final-focus-checks)
+identifies its build log, exact command and setup receipt. This run is not proof
+of a future product or input bundle. Build/run only in an authorized preparation
+slot, never during the participant's attempt or a benchmark window.
 
 ## Inputs and provenance
 
@@ -107,9 +112,17 @@ do not patch the package to hide the difference. The human starter has no terrai
 Copy [ACTION-CARD.txt](ACTION-CARD.txt), replace `<attempt directory>` with the
 actual absolute directory, and let the participant read it before timing. The
 current card is revision 2, prepared after attempt 01 stopped at the Lake step
-without row 7 in the shade menu. Its complete replay and new human attempt remain
-pending. Do not replace the original attempt-01 card, package snapshot or result;
-use a new attempt 02 directory after validation. Archive
+without row 7 in the shade menu. The first corrected app completed all six steps,
+including Save As/reopen and the saved preset; comparison was visible only in the
+right strip of the canvas. Extra checks then found disabled editor Undo, while
+main-window Undo restored the exact completed project. The final correction passed
+114 app tests and native immediate Undo/Redo, Cancel/Escape focus and stale-shade
+selection checks, restoring that exact project again. Those targeted final checks
+do not claim a second full six-step replay. Exact-merge CI/source outcome is pending
+in [PR #484](https://github.com/johnymontana/better-cartography/pull/484), and the new
+human attempt remains pending. Do not replace the
+original attempt-01 card, package snapshot or result; use a new attempt 02
+directory after validation. Archive
 the resolved card/hash and [blank attempt template](attempt-template.json), product
 receipt, machine/OS/display/cache state, setup receipt and untouched starter
 inventory. Record any primed file chooser. Leave one unoccluded app window and no

@@ -49,6 +49,7 @@ final class TerrainEditorController {
     @ObservationIgnored private var committedScale: Double?
     @ObservationIgnored private var shuttingDown = false
     @ObservationIgnored var activateWindow: (() -> Void)?
+    @ObservationIgnored var restoreCompositionFocus: (() -> Void)?
 
     @ObservationIgnored lazy var draft = TerrainEditDraft(
         register: { [weak self] in self?.registerDraft() },
@@ -261,6 +262,11 @@ final class TerrainEditorController {
               !document.terrainRequests.isClosed,
               draft.restoreRejectedFocusAfterSheet() else { return }
         activateWindow?()
+    }
+
+    func compositionDidDismiss() {
+        guard !shuttingDown, let document, !document.terrainRequests.isClosed else { return }
+        restoreCompositionFocus?()
     }
 
     func shutdown() {

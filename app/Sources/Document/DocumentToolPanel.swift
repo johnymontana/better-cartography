@@ -9,11 +9,24 @@ final class DocumentToolPanel: NSPanel {
 
     override var undoManager: UndoManager? { documentWindow?.undoManager }
 
+    /// Call only after an explicitly dismissed tool form. An active text field
+    /// keeps its own history until that dismissal, even when its history is empty.
+    @discardableResult
+    func restoreDocumentFocus() -> Bool {
+        guard documentWindow != nil, makeFirstResponder(self) else { return false }
+        if isVisible { makeKey() }
+        return true
+    }
+
     private var actionUndoManager: UndoManager? {
-        guard let responder = firstResponder, responder !== self else { return undoManager }
-        // NSTextView can forward undo: to its window while supplying a local
-        // typing manager. Other views inherit this panel's document manager.
-        return responder.undoManager
+        // A dismissed popover can leave its field editor as first responder.
+        // Only an attached, visible editable text view owns typing history;
+        // obsolete editors and non-text rows must use document history.
+        guard let text = firstResponder as? NSTextView, text.window === self,
+              text.isEditable, !text.isHiddenOrHasHiddenAncestor else { return undoManager }
+        // Do not fall through merely because an active field's local manager
+        // is empty: Undo must not unexpectedly edit the map while typing.
+        return text.undoManager
     }
 
     // A separate panel has no document window controller to handle these

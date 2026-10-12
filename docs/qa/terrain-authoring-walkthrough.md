@@ -4,9 +4,13 @@
 the fixed task for [#36](https://github.com/johnymontana/better-cartography/issues/36),
 not a claim that a cartographer has completed it. Attempt 01 stopped at the Lake
 step with elapsed time unreported. Its original card and interrupted state are
-retained. A clarified revision 2 card is prepared for a new attempt after validation;
-the complete replay and new human result remain pending. Do not operate the app,
-change the package, build or render while the participant is working.
+retained. A clarified revision 2 card completed a separate untimed replay on the
+first corrected app. Additional checks found disabled Undo in the floating editor;
+the final focus/selection correction passed 114 app tests and targeted native
+checks. Exact-merge CI for [PR #484](https://github.com/johnymontana/better-cartography/pull/484)
+and the new human result remain pending.
+Do not operate the app, change the package, build or render while the participant
+is working.
 
 Use the portable [action card](terrain-authoring-starter/ACTION-CARD.txt) and
 [starter preparation recipe](terrain-authoring-starter/README.md). Replace
@@ -97,11 +101,10 @@ task familiarity were not reported. The original card, screenshot/report and
 interrupted package snapshot are retained; a disk snapshot may lag unsaved edits.
 This is not a successful timed result, and no user-error cause is inferred.
 
-A separate root-operated check on the current app successfully added Tone curve,
-set Point 2 Output to 0.6 with Return, and found row 7 in the subsequent Lake
-picker. That narrow reproduction does not explain the interrupted state or count
-as a complete replay/human pass. Complete replay of the clarified flow and a new
-human attempt remain pending.
+A separate root-operated replay on the pre-fix app completed the 12-node graph,
+Save As and reopen. It confirmed that successful Tone addition made row 7 available
+to Lake, but the next Compose retained the earlier shade selection by default.
+Neither observation explains why attempt 01 lacked row 7 or establishes user error.
 
 Revision 2 separates opening Compose, selecting inputs, clicking **Add adjustment**,
 waiting for the popover to close and confirming row 7 before editing its point.
@@ -114,6 +117,74 @@ product/replay receipt, elapsed time and disclosed familiarity/help.
 The original attempt-01 card SHA-256 remains
 `f7ef64d4ac451d899a82bd506c0c09e18d1d2476a9d7379734dfc2a6dd57225e`.
 Do not rewrite its card or result when preparing the next handoff.
+
+## Corrected replay and final focus checks
+
+The first correction clears the remembered Compose shade only after successful
+addition, so the next Compose defaults to the latest scalar shade. Native replay
+on `a4f83123f2ce117a1193e3ccfbcdb1f2b186e634` completed all six revision-2 steps:
+Tone addition created row 7, the next Compose selected 7, Lake created row 10,
+the next Compose selected 10, and tint created rows 11/12. **My Alps** was saved
+as a preset, saved through File → Save As, closed and reopened with Current
+**Final relief ready** and the preset present.
+
+An independent audit of the immutable pre-error-check snapshot passed 17 checks:
+Curve 7 midpoint (0.5, 0.6), fine Mark 35°, Flatten 10 with 60 m feather,
+continuous Tint 11 and Modulate 12 strength 1; exact active/preset graph equality;
+unchanged starting view, hidden mask descriptor, 368 × 528/30 m EPSG:2056 grid;
+and managed DEM/dependency-manifest hashes. Saved project SHA-256 was
+`92490ae1cfd2c61cce421e357a2f253b297fb79e06867cc6fc640eeaf4982973`.
+The database container bytes changed after Save As; that audit did not re-query
+its semantic contents. Original grayscale and Current tinted relief visibly
+differed in the exposed right strip of the canvas, both with Final-ready status.
+The editor still covered most of the map, so this is **not** a full unobscured
+Original inspection or a timed human result.
+
+The portable helper was also compiled and executed for this candidate. Its copied
+Swift source, package template, preparation script and input manifest match this
+recipe byte-for-byte; the successful setup retained exact input/starter hashes.
+Candidate bindings, project generation, app build and existing app tests passed
+after the missing-fixture repair. The source/product receipt identifies the
+first correction; it does not validate the later Undo correction.
+
+Additional native checks rejected sigma −1 without appending nodes or clearing
+the explicit shade 7. Cancel and reopen retained the selection and invalid draft.
+Correcting sigma to 60 added nodes 13–15, closed Compose and made 15 the next
+default. However, **Undo was disabled in the floating editor**, and Cmd-Z there
+did nothing. Main-window **Undo Edit terrain** succeeded; Save restored the exact
+12-node project hash above. An intermediate correction restored Undo after selecting
+an operation row but still left it disabled immediately after Cancel; it also
+exposed a retained shade ID after Undo removed that shade.
+
+The final correction returns document focus after explicit Compose dismissal and
+validates the retained shade against current choices. Its app build and **114
+tests in 16 suites passed**. Native checks then confirmed:
+
+- Successful addition created temporary Tone 13 with Undo immediately enabled.
+- With the Lake SQL field focused, Cancel enabled Undo immediately, without an
+  operation-row click. Undo removed 13; reopening Compose selected existing shade
+  10 rather than the removed ID.
+- Escape from Lake SQL focus closed the popover with Redo immediately available;
+  menu Redo restored 13 and Cmd-Z returned to 12, with Final ready.
+- Clicking away dismissed Compose, and the next click focused the map-scale field
+  normally. Done/Save/quit restored the exact saved project hash above.
+
+The full six-step replay belongs to the first candidate. The final candidate ran
+these changed focus/selection paths, **not another full six-step replay**. Its
+product receipt records the source diff and hashes on top of `a4f8312`, avoiding
+attribution of the final changes to that earlier commit alone. Human retry remains
+pending. [PR #484](https://github.com/johnymontana/better-cartography/pull/484) will
+record the exact-merge CI and final source outcome; that run has not passed yet.
+
+Local evidence is retained under `/tmp/m2-36-step4-repro/`:
+`candidate-product-receipt.json`, `validation-after-cache-repair/result.json`,
+`fixed-native-replay.json`, `fixed-replay-package-audit.json`,
+`compose-error-cancel-and-undo-regression.json`,
+`undo-candidate-native-regression.json`, `candidate-focus-product-receipt.json`,
+`validation-focus-fix/result.json`, `final-focus-native-checks.json`,
+`portable-helper-build.log` and `candidate-setup-command.json`; setup is
+`/tmp/m2-36-candidate-rehearsal/setup-result.json`. These identify a **Swift Debug /
+Rust Release** candidate and untimed native checks, not final CI or human acceptance.
 
 ## Reuse accepted checks; run only missing or changed paths
 
@@ -135,7 +206,8 @@ checks](https://github.com/johnymontana/better-cartography/issues/36#issuecommen
 the missing linked-source path/recovery gap now belongs to #476, superseding that
 historical comment's #318 ownership.
 
-Human timing/feedback and the visible Original comparison are pending. The older
+Human timing/feedback and full unobscured Original inspection remain pending.
+The right-strip comparison above is the narrower executed evidence. The older
 declared keyboard matrix also names arrow nudges, for which no executed receipt
 was located in the consolidation; locate that evidence or make one bounded probe
 after the human attempt, outside its clock. Later app changes may require a narrow
