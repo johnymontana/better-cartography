@@ -27,13 +27,16 @@ struct TerrainSettingsSheet: View {
                 Text("\(summary.sourceCount) elevation source(s) · \(summary.width ?? 0) × \(summary.height ?? 0) cells")
                 Text(summary.processingCrs ?? "Processing CRS unresolved").lineLimit(2).font(.caption).textSelection(.enabled)
                 if let resolution = summary.resolutionM { Text("Cell size: \(resolution.formatted()) m").font(.caption) }
-                ForEach(summary.diagnostics, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+                TerrainDiagnosticsView(messages: summary.diagnostics, maximumHeight: 180)
+                    .foregroundStyle(.secondary)
             }
             HStack {
                 Button("Verify Sources", action: verifySources).disabled(sourceRequest.isLoading)
                 if sourceRequest.isLoading { ProgressView().controlSize(.small) }
             }
-            if let sourceStatus { Text(sourceStatus).font(.caption).textSelection(.enabled) }
+            if let sourceStatus {
+                TerrainDiagnosticsView(messages: [sourceStatus], maximumHeight: 100)
+            }
             Form {
                 TextField("Map scale 1 :", text: Binding(get: { scaleText }, set: setScaleText))
                     .onSubmit { _ = commitText() }
@@ -56,7 +59,10 @@ struct TerrainSettingsSheet: View {
                         .disabled(presetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }.disabled(locked)
-            if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+            if let error {
+                TerrainDiagnosticsView(messages: [error], maximumHeight: 100)
+                    .foregroundStyle(.red)
+            }
             HStack {
                 Spacer()
                 Button("Cancel") { cancelDraft(); close() }.keyboardShortcut(.cancelAction)
@@ -64,6 +70,9 @@ struct TerrainSettingsSheet: View {
             }
         }
         .padding(24).frame(width: 510)
+        // preferredContentSize measures the vertical ideal. Use that same
+        // height after asynchronous verification inserts a status message.
+        .fixedSize(horizontal: false, vertical: true)
         .onChange(of: document.state.revision, initial: true) { load() }
         .onDisappear { cancelDraft() }
     }

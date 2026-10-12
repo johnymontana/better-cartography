@@ -3,8 +3,8 @@
 M2 is in progress. This record begins on 2026-10-11 from main
 `dd1fc4bc696118928e220c0ab2aed22f2e58a675`, the published M1 internal preview.
 The contract, fixture, DEM provider and tiled executor foundations are merged.
-Terrain authoring, shading primitives, tone/blends, contours and the mask
-foundation are merged. Integrated rendering and customer acceptance remain
+Terrain authoring, shading primitives, tone/blends, contours, generalization and
+the mask/tint foundations are merged. Integrated rendering and customer acceptance remain
 pending.
 [Issue #40](https://github.com/johnymontana/better-cartography/issues/40) is the
 authoritative execution and acceptance index. Read `AGENTS.md` and
@@ -24,12 +24,12 @@ Dependencies must merge before implementation of dependent features begins.
 | #30 | Bounded CPU/Metal executor | Merged in [#337](https://github.com/johnymontana/better-cartography/pull/337) |
 | #311 | Session commands, transactions and persistence | Merged in [#364](https://github.com/johnymontana/better-cartography/pull/364) |
 | #31 | Shading primitives and weighted shade combination | Merged in [#392](https://github.com/johnymontana/better-cartography/pull/392) |
-| #32 | Ground-unit generalization and map-scale blend | CPU/Metal implementation and pre-integration checks passed; CLI/native and exact merge gates pending |
-| #312 | Local light and horizon AO | Source-only implementation plan prepared; not implemented |
+| #32 | Ground-unit generalization and map-scale blend | Foundation merged in [#429](https://github.com/johnymontana/better-cartography/pull/429); integrated visual/DPI acceptance remains open |
+| #312 | Local light and horizon AO | CPU/Metal implementation in progress; bounded synthetic tests passed, broader integration and acceptance pending |
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
-| #313, #314 | Masks and tint | Mask foundation merged in [#419](https://github.com/johnymontana/better-cartography/pull/419); tint in progress; downstream acceptance remains open |
+| #313, #314 | Masks and tint | Mask foundation merged in [#419](https://github.com/johnymontana/better-cartography/pull/419); tint foundation merged in [#428](https://github.com/johnymontana/better-cartography/pull/428); downstream acceptance remains open |
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes in progress |
-| #35, #315 | Scene integration and georeferenced raster/SVG export | Waiting for their listed dependencies |
+| #35, #315 | Scene integration and georeferenced raster/SVG export | Scene integration in progress; export follows #35 |
 | #36, #317, #318 | Native authoring, retouch, source refresh and offline integrity | Waiting for their listed dependencies |
 | #320, #40 | Integrated qualification and human acceptance | Pending implementation |
 | #37, #319, #38, #39 | Optional dataset/neural research | Owner deferred to [separate follow-up](https://github.com/johnymontana/better-cartography/milestone/10); remains open |
@@ -218,6 +218,23 @@ shoreline alignment in #35/#315; this foundation does not establish appearance,
 export, whole-process memory, performance qualification or human quality.
 [Exact CI and native evidence](https://github.com/johnymontana/better-cartography/pull/419#issuecomment-6116566775).
 
+The tint foundation [#428](https://github.com/johnymontana/better-cartography/pull/428)
+merged as `292db943a7b51160d75f60fb99fd5c747c84486c` after full local CI passed
+merge `33a4307178bce9e2c278ff835bf5c00cd0c8745a`, base
+`d2c6d8d940684dbce03a9f7f5914c3c3ddf1536d`, head
+`419e9799c180f7502b2230d5c6e3a717ea486c88`. Current refs and both tested parents
+were rechecked; GitHub's synthetic merge had the identical parents and tree.
+All 1,022 engine tests (eight existing ignored), 67 app tests and 21 Python tests
+passed, with actual Metal/pinned fixtures, strict lint/schema, CLI smoke and all
+budget gates. Maximum interleaved scene regression was +0.5%. The exact linked app
+retained its 97,080-byte Release terrain Metal payload. Native continuous/stepped
+preset application, full-project Undo/Redo, preset creation, Save As and reopen
+preserved exact graph/settings, managed bytes and the selected lake fingerprint.
+Known-color and feathered-mask oracles retain the normalized 1e-4 gate. #314 stays
+open for visible tint/lake composition, general controls and fixed-scale DPI
+acceptance with #35/#315/#36; no canvas or human quality pass is implied.
+[CI and native evidence](https://github.com/johnymontana/better-cartography/pull/428#issuecomment-6116928362).
+
 ## Required native and human gates
 
 The complete #40 flow includes source/units/processing-CRS setup, Swiss relief,
@@ -273,22 +290,39 @@ Implementation, qualification and human results remain pending unless explicitly
 linked to actual issue/PR evidence above. The historical Save hang #293, broader performance
 #286, rotation #171 and other approved M1 deferrals are not resolved by M2 planning.
 
-### Generalization work in progress (#32)
+### Generalization foundation (#32)
 
-The #32 branch integrated with merged masks (#313) passes 1017 required-GPU/terrain-fixture
-engine tests (eight existing ignored), strict workspace lint, formatting and regenerated
-schemas. Selective cache regressions confirm scale edits reuse upstream filters while
-recomputing the resolved blend; hard masks retain canonical generalized elevation. Gaussian, bilateral and bounded Perona–Malik use ground-unit settings;
-six versioned Classic/Swiss-inspired presets select two shaded branches using
-stored log map scale. Pinned Mattertal filters and preset graphs passed actual
-Metal; coastal filter outputs passed Metal and coastal presets exercised explicit
-CPU fallback for tiny elevations outside the existing Horn shader's precision
-admission. All retain the declared 1e-4 shade gate and exact masks.
+PR [#429](https://github.com/johnymontana/better-cartography/pull/429) merged as
+`4761c31f517665e11c0952e01bf52833fc18dfb3` after full local CI passed merge
+`94ffddee704c9eeb43dfcacafcbb5f8854132a13`, base
+`a804f60b963c146379d29d7575198219f510d1a1`, head
+`dec5aa14bb5ac0e428beb43a18025c312b97f335`. GPU and pinned fixtures were required:
+1046 Rust tests passed (eight existing ignored), with no runtime skips, alongside
+67 app tests, 21 Python tests and all lint/schema/smoke/performance gates. Maximum
+interleaved scene regression was +0.4%. The authoritative main/head refs and local
+merge parents/tree were rechecked, and merged main exactly matches the tested tree.
+GitHub's cached synthetic merge still named the previous base; it was not used as
+current-base evidence.
 
-Repeatable inputs, equations, image-generation instructions and pending native
-steps are in `testdata/terrain/generalization/README.md`. The 150/300/600 dpi
-experiment resamples a fixed physical terrain result; scene/export integration
-remains #35/#315. The warm Debug CLI catalog, shared preset application/save/reopen and explicit-scale
-CPU/Metal smoke checks also passed, preserving original source metadata and managed
-file hashes. Exact-merge CI and native verification remain pending; this paragraph
-does not claim a merge, native acceptance or cartographer approval.
+Gaussian, bilateral and bounded Perona–Malik filters use physical settings; six
+versioned Classic/Swiss-inspired presets blend shaded branches in stored log map
+scale. Cache tests preserve upstream numeric reuse and canonical elevation for
+hard masks/tint. Pinned Mattertal actual-Metal maximum differences were 0.000244141 m
+in elevation and 0.000001550 in shade. Coastal filters run on Metal; coastal presets
+retain explicit strict-Horn precision refusal and reported Auto fallback without
+weakening the normalized 1e-4 shade gate.
+
+Native Swiss preset save/apply, 25k→500k scale, Undo/Redo, Save As and close/reopen
+preserved exact parsed graph/settings and managed hashes. Reapplying the preset
+created the intended fresh destination node IDs; one Undo restored the exact prior
+project. Classic500k Save As/reopen also passed. The native-tested app's source trees
+exactly match the final candidate; only the six planning Markdown files from #460
+differ. Its linked 105592-byte terrain Metal payload was verified. Full provenance,
+project captures and procedures are in `/tmp/m2-32-native`.
+
+Repeatable equations/settings and sampling experiments are in
+`testdata/terrain/generalization/README.md`. The independent 150/300/600-dpi sampling
+experiment does not establish application export acceptance. #32 stays open for
+integrated Alps visual comparison and fixed-scale output through #35/#315; no
+cartographer approval or final terrain appearance pass is implied.
+[Final CI and native-source evidence](https://github.com/johnymontana/better-cartography/pull/429#issuecomment-6117484244).
