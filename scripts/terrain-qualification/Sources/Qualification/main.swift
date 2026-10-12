@@ -15,6 +15,10 @@ func row(_ value: [String: Any], to file: FileHandle) throws {
 @main struct Qualification {
     static func main() throws {
         let a = CommandLine.arguments
+        if a.count == 4, a[1] == "preview" {
+            try Preview.run(specPath: a[2], directory: a[3])
+            return
+        }
         if a.count == 4, a[1] == "memory-export" {
             try MemoryExport.run(package: a[2], directory: a[3])
             return

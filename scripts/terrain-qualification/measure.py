@@ -39,7 +39,7 @@ def metadata(argv):
     return {'argv':argv,'exit':r.returncode,'stdout':r.stdout,'stderr':r.stderr}
 
 def measure(helper, package, out, memory_cap, *, mode='export', expected_dimensions=(1181,1181), attempt_count=11):
-    if mode not in ('export','memory-export') or attempt_count not in (1,11):
+    if mode not in ('export','memory-export','preview') or attempt_count not in (1,11):
         raise ValueError('unknown fixed measurement mode')
     out.mkdir()
     work=out/'job';work.mkdir()
@@ -83,6 +83,16 @@ def measure(helper, package, out, memory_cap, *, mode='export', expected_dimensi
     receipt=work/'attempts.jsonl'
     if receipt.exists() and receipt.stat().st_size>1024*1024:raise ValueError('export receipt exceeds 1MiB')
     records=[json.loads(line) for line in receipt.read_text().splitlines()] if receipt.exists() else []
+    if mode=='preview':
+        # `package` is the small frozen preview spec here. The same bounded
+        # process/RSS lifecycle is reused; preview.py validates canvas receipts,
+        # never treating them as export or native presentation events.
+        return {'argv':argv,'exit':proc.returncode,'timeout':timeout,'helper_pid':helper_pid,
+                'rss_samples':samples,'ps_sampled_peak_bytes':highest,
+                'baseline_sampled_peaks_bytes':baseline_peaks,
+                'time_maximum_rss_bytes':maximum_rss,'all_records':records,
+                'diagnostic_logs_exceeded':stdout.stat().st_size+stderr.stat().st_size>8*1024*1024,
+                'outputs':inventory(work)}
     attempts=[r for r in records if r.get('event')=='export']
     unmet=[]
     if proc.returncode or timeout:unmet.append('process_failure_or_timeout')
@@ -151,7 +161,7 @@ def main():
             save(a.out/'report.json',report)
         report['after']=[metadata(c) for c in commands[-3:]]
         report['status']='EXPORT_RECEIPTS_ONLY' if all(c['status']=='RECORDED' for c in report['cohorts']) else 'UNMET'
-        report['qualification']='PENDING: native 512/2048 presentation, increasing extents, cancellation, resilience/offline and remaining issue gates'
+        report['qualification']='PENDING: shared-canvas 512/2048 GPU-completion measurements, separate native presentation, increasing extents, cancellation, resilience/offline and remaining issue gates'
     except BaseException:
         report['status']='FAILED';save(a.out/'report.json',report);raise
     save(a.out/'report.json',report)

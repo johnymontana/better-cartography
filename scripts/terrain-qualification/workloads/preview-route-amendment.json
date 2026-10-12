@@ -1,0 +1,53 @@
+{
+  "status": "SOURCE_ONLY_UNRUN",
+  "date": "2026-10-12",
+  "source_checkpoint": "53e204b4084e37fb99a5233c2174d18f1a947fe8",
+  "decision": "Measure the actual shared asynchronous canvas at exact backing lattices through same-queue GPU completion, with a separate bounded native presentation/behavior check. Do not substitute export timing or claim physical presentation.",
+  "unchanged": {
+    "cohorts": 8,
+    "attempts_per_cohort": 11,
+    "lattices": [
+      [
+        512,
+        320
+      ],
+      [
+        2048,
+        1280
+      ]
+    ],
+    "warm_final_2048_p95_seconds": 2,
+    "altitudes": [
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55
+    ]
+  },
+  "history": {
+    "workloads/history/native-88-unrun-plan.md": "32a0826b978bfa96902792289bdb991bd211a6353ffcb39a765c90779c70c414",
+    "workloads/history/native-88-unrun-attempts.json": "dc323feb106cbeda9a1d1760d0a3abe0dbd71ac86ce79b723417065b2ffddf9d"
+  },
+  "unchanged_inputs": {
+    "workloads/manifest.json": "ae67587f117ab2ded3197b94bb0adaabbff99d276906c8a78befa754a9369df3",
+    "workloads/alps-mattertal-classic.json": "b733c7ad98a697bc41235630fa5fedf80f2e13148e01d4176ca6b09ab9c13c11",
+    "workloads/coast-somme-classic.json": "b733c7ad98a697bc41235630fa5fedf80f2e13148e01d4176ca6b09ab9c13c11",
+    "workloads/alps-mattertal-swiss-mask-tint.json": "71511977cf5b2a7cfb8f672116caed4f4a460861da9362a5db903d39f8e6ece6",
+    "workloads/coast-somme-swiss-mask-tint.json": "404d77e6e3ab9a8b526d400e3e2bb6c41261389d0a707a123f17a27c4e931a39",
+    "native-attempts.template.json": "dc323feb106cbeda9a1d1760d0a3abe0dbd71ac86ce79b723417065b2ffddf9d"
+  },
+  "reason": "The issue requires preview workloads and latency, not 88 physical-window cohorts. Exact small backing geometry and WindowServer occlusion are not prerequisites for shared-canvas execution. Native presentation remains separately verified on an actually visible window.",
+  "measurement_boundary": "Before the accepted warm edit (cold: before first settled draw) through same-queue Metal completion after an actual current Final image at the declared dimensions. Include waits and telemetry overhead; use max(full elapsed, conservative internal request-to-GPU upper bound).",
+  "limits": [
+    "No keystroke, drawable or WindowServer latency claim",
+    "Package opening reported separately; source/mask/worker/display warp and composition remain inside the timed canvas path",
+    "No measured outcome yet; missing/failed/invalid slots remain UNMET; performance miss requires explicit allowed disposition"
+  ]
+}
