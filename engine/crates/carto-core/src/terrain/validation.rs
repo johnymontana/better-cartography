@@ -292,6 +292,8 @@ impl TerrainOperation {
         use TerrainValueType::*;
         match self {
             Self::GaussianV1 { .. } => Elevation,
+            Self::SlopeDegreesV1 { .. } => SlopeDegrees,
+            Self::AspectDegreesV1 { .. } => AspectDegrees,
             Self::Classic { .. }
             | Self::Multidirectional { .. }
             | Self::CombineShadeV1 { .. }
@@ -310,6 +312,8 @@ impl TerrainOperation {
         use TerrainValueType::*;
         match self {
             Self::GaussianV1 { elevation, .. }
+            | Self::SlopeDegreesV1 { elevation }
+            | Self::AspectDegreesV1 { elevation }
             | Self::Classic { elevation, .. }
             | Self::Multidirectional { elevation, .. }
             | Self::ElevationMaskV1 { elevation, .. }
@@ -341,6 +345,8 @@ impl TerrainOperation {
     pub fn algorithm_id(&self) -> &'static str {
         match self {
             Self::GaussianV1 { .. } => "gaussian/1",
+            Self::SlopeDegreesV1 { .. } => "horn-slope-degrees/1",
+            Self::AspectDegreesV1 { .. } => "horn-aspect-degrees/1",
             Self::Classic {
                 algorithm: ClassicAlgorithm::HornLambertV1,
                 ..
@@ -420,7 +426,9 @@ impl TerrainOperation {
                         .windows(2)
                         .all(|w| w[0].elevation_m < w[1].elevation_m)
             }
-            Self::ShadeToColorV1 { .. } => true,
+            Self::ShadeToColorV1 { .. }
+            | Self::SlopeDegreesV1 { .. }
+            | Self::AspectDegreesV1 { .. } => true,
             Self::BlendV1 { opacity, .. } => normalized(*opacity),
             Self::LegacyUnresolvedPipeline { pipeline } => pipeline.finite(),
             Self::LegacyUnresolved { parameters, .. } => match parameters {
@@ -1118,6 +1126,20 @@ impl TerrainTile {
                 v.iter().enumerate().all(|(i, v)| {
                     !self.valid.get(i).copied().unwrap_or(false)
                         || (v.is_finite() && (0.0..=1.0).contains(v))
+                }),
+            ),
+            TerrainValues::SlopeDegrees(v) => (
+                v.len(),
+                v.iter().enumerate().all(|(i, v)| {
+                    !self.valid.get(i).copied().unwrap_or(false)
+                        || (v.is_finite() && (0.0..=90.0).contains(v))
+                }),
+            ),
+            TerrainValues::AspectDegrees(v) => (
+                v.len(),
+                v.iter().enumerate().all(|(i, v)| {
+                    !self.valid.get(i).copied().unwrap_or(false)
+                        || (v.is_finite() && (0.0..360.0).contains(v))
                 }),
             ),
             TerrainValues::Color(v) => (

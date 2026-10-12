@@ -114,6 +114,12 @@ pub enum TerrainOperationSpec {
         altitude_deg: f64,
         z_factor: f64,
     },
+    SlopeDegreesV1 {
+        elevation: TerrainInputSpec,
+    },
+    AspectDegreesV1 {
+        elevation: TerrainInputSpec,
+    },
     CombineShadeV1 {
         inputs: Vec<TerrainWeightedShadeSpec>,
     },
@@ -185,6 +191,12 @@ impl TryFrom<TerrainOperationSpec> for core::TerrainOperation {
                 algorithm: algorithm.into(),
                 altitude_deg,
                 z_factor,
+            },
+            TerrainOperationSpec::SlopeDegreesV1 { elevation } => Self::SlopeDegreesV1 {
+                elevation: elevation.try_into()?,
+            },
+            TerrainOperationSpec::AspectDegreesV1 { elevation } => Self::AspectDegreesV1 {
+                elevation: elevation.try_into()?,
             },
             TerrainOperationSpec::CombineShadeV1 { inputs } => Self::CombineShadeV1 {
                 inputs: inputs
@@ -290,6 +302,12 @@ impl TryFrom<core::TerrainOperation> for TerrainOperationSpec {
                 algorithm: algorithm.into(),
                 altitude_deg,
                 z_factor,
+            },
+            core::TerrainOperation::SlopeDegreesV1 { elevation } => Self::SlopeDegreesV1 {
+                elevation: elevation.into(),
+            },
+            core::TerrainOperation::AspectDegreesV1 { elevation } => Self::AspectDegreesV1 {
+                elevation: elevation.into(),
             },
             core::TerrainOperation::CombineShadeV1 { inputs } => Self::CombineShadeV1 {
                 inputs: inputs

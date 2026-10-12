@@ -1237,6 +1237,40 @@
           ]
         },
         {
+          "description": "Strict complete 3x3 support. Physical degrees, no z-factor.",
+          "type": "object",
+          "properties": {
+            "elevation": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "type": {
+              "type": "string",
+              "const": "slope_degrees_v1"
+            }
+          },
+          "required": [
+            "type",
+            "elevation"
+          ]
+        },
+        {
+          "description": "Strict support, with an undefined (invalid) bearing on exactly flat cells.",
+          "type": "object",
+          "properties": {
+            "elevation": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "type": {
+              "type": "string",
+              "const": "aspect_degrees_v1"
+            }
+          },
+          "required": [
+            "type",
+            "elevation"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "inputs": {

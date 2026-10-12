@@ -157,11 +157,13 @@ impl TerrainExecutor {
             self.clear_cache();
         }
         self.ledger = Some(control.clone());
-        let result = self.execute_once(plan, provider, window, control);
+        let result = self.execute_once(plan, provider, window, control, true);
         if matches!(result, Err(TerrainReadError::BudgetExceeded { .. })) && !self.cache.is_empty()
         {
             self.clear_cache();
-            self.execute_once(plan, provider, window, control)
+            // Retry without optional caching: intermediate branch entries must not
+            // recreate the memory pressure that caused this retry.
+            self.execute_once(plan, provider, window, control, false)
         } else {
             result
         }
@@ -172,6 +174,7 @@ impl TerrainExecutor {
         provider: &mut dyn ElevationProvider,
         window: GridWindow,
         control: &TerrainReadControl,
+        cache_results: bool,
     ) -> Result<TerrainExecution> {
         let metadata = control.reserve_bytes((plan.steps.len() as u64 + 1) * 4096)?;
         let needed = plan.required_windows(window)?;
@@ -234,9 +237,18 @@ impl TerrainExecutor {
                 timing.backend = ActualBackend::Cache;
                 tile
             } else {
-                let input = values[step.input]
-                    .as_ref()
-                    .ok_or_else(|| invalid("missing live dependency"))?;
+                let inputs = step
+                    .inputs
+                    .iter()
+                    .map(|index| {
+                        values[*index]
+                            .as_ref()
+                            .ok_or_else(|| invalid("missing live dependency"))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let input = inputs[0];
+                let tiles: Vec<&TerrainTile> =
+                    inputs.iter().map(|tile| &***tile as &TerrainTile).collect();
                 let tile = if !step.node.enabled {
                     timing.backend = ActualBackend::Bypass;
                     if input.window == w {
@@ -251,7 +263,7 @@ impl TerrainExecutor {
                         Some(if let Some(metal) = self.metal.as_mut() {
                             metal.execute(
                                 &step.node.operation,
-                                input,
+                                &tiles,
                                 w,
                                 &plan.grid,
                                 control,
@@ -261,13 +273,31 @@ impl TerrainExecutor {
                             Err(self
                                 .metal_error
                                 .clone()
-                                .unwrap_or_else(|| "Metal unavailable".into()))
+                                .unwrap_or_else(|| "Metal unavailable".into())
+                                .into())
                         })
                     };
                     match gpu {
                         Some(Ok(tile)) => Arc::new(tile),
-                        Some(Err(reason)) => {
+                        Some(Err(error)) => {
                             control.check_cancelled()?;
+                            let reason = match error {
+                                metal::ExecutionError::Terrain(error) => {
+                                    if self.backend == Backend::RequireMetal
+                                        || matches!(error, TerrainReadError::Cancelled)
+                                        || (matches!(
+                                            error,
+                                            TerrainReadError::BudgetExceeded { .. }
+                                        ) && !self.cache.is_empty())
+                                    {
+                                        return Err(error);
+                                    }
+                                    // With no optional cache left, Auto may still use the
+                                    // equivalent CPU kernel when native buffers cannot fit.
+                                    error.to_string()
+                                }
+                                metal::ExecutionError::Backend(reason) => reason,
+                            };
                             if self.backend == Backend::RequireMetal {
                                 return Err(invalid(format!(
                                     "required Metal execution failed: {reason}"
@@ -277,7 +307,7 @@ impl TerrainExecutor {
                             timing.backend = ActualBackend::Cpu;
                             Arc::new(cpu::execute(
                                 &step.node.operation,
-                                input,
+                                &tiles,
                                 w,
                                 &plan.grid,
                                 control,
@@ -286,7 +316,7 @@ impl TerrainExecutor {
                         }
                         None => Arc::new(cpu::execute(
                             &step.node.operation,
-                            input,
+                            &tiles,
                             w,
                             &plan.grid,
                             control,
@@ -299,7 +329,7 @@ impl TerrainExecutor {
                 // caching never changes admission of an otherwise valid result.
                 let entry_bytes = (2 * size_of::<Cached>()) as u64;
                 let cache_cost = tile.reserved_bytes() + entry_bytes;
-                if timing.fallback.is_none() && cache_cost <= self.cache_limit {
+                if cache_results && timing.fallback.is_none() && cache_cost <= self.cache_limit {
                     while self.cache_bytes + cache_cost > self.cache_limit {
                         if let Some(old) = self.cache.pop_back() {
                             self.cache_bytes -= old.tile.reserved_bytes() + old.metadata.bytes();

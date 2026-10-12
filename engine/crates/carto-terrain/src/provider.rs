@@ -269,6 +269,8 @@ impl BudgetedTerrainTile {
             .map_err(|e| TerrainReadError::InvalidSource(e.to_string()))?;
         let value_bytes = match &tile.values {
             TerrainValues::Elevation(v)
+            | TerrainValues::SlopeDegrees(v)
+            | TerrainValues::AspectDegrees(v)
             | TerrainValues::ScalarShade(v)
             | TerrainValues::Mask(v) => v.capacity().checked_mul(size_of::<f32>()),
             TerrainValues::Color(v) => v.capacity().checked_mul(size_of::<[f32; 4]>()),

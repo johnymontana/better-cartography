@@ -3,8 +3,8 @@
 M2 is in progress. This record begins on 2026-10-11 from main
 `dd1fc4bc696118928e220c0ab2aed22f2e58a675`, the published M1 internal preview.
 The contract, fixture, DEM provider and tiled executor foundations are merged.
-Terrain authoring and shading primitives are in progress; integrated rendering
-and customer acceptance remain pending.
+Terrain authoring is merged and shading primitives are in progress; integrated
+rendering and customer acceptance remain pending.
 [Issue #40](https://github.com/johnymontana/better-cartography/issues/40) is the
 authoritative execution and acceptance index. Read `AGENTS.md` and
 [the M1 handoff](m1-status.md) before changing code.
@@ -21,11 +21,11 @@ Dependencies must merge before implementation of dependent features begins.
 | #310 | Analytical fixtures and regression harness | Merged in [#332](https://github.com/johnymontana/better-cartography/pull/332) |
 | #29 | Bounded elevation sources, units, mosaics and terrain encodings | Merged in [#334](https://github.com/johnymontana/better-cartography/pull/334) |
 | #30 | Bounded CPU/Metal executor | Merged in [#337](https://github.com/johnymontana/better-cartography/pull/337) |
-| #311 | Session commands, transactions and persistence | Implemented; integrated validation and native verification in progress |
+| #311 | Session commands, transactions and persistence | Merged in [#364](https://github.com/johnymontana/better-cartography/pull/364) |
 | #31 | Shading primitives and weighted shade combination | In progress after #30 merge |
 | #32, #312 | Generalization, local light and horizon AO | Waiting for their listed dependencies |
 | #33, #313, #314 | Tone/blends, masks and tint | Waiting for their listed dependencies |
-| #34, #316 | Contours and slope/aspect class polygons | Waiting for source/command foundations |
+| #34, #316 | Contours and slope/aspect class polygons | Source/command foundations merged; implementation follows each listed dependency |
 | #35, #315 | Scene integration and georeferenced raster/SVG export | Waiting for their listed dependencies |
 | #36, #317, #318 | Native authoring, retouch, source refresh and offline integrity | Waiting for their listed dependencies |
 | #320, #40 | Integrated qualification and human acceptance | Pending implementation |
@@ -136,6 +136,17 @@ source generation and excludes initial plan/device construction; it is not
 native raster-I/O timing, process RSS, statistical #320 qualification, or a
 universal sub-second result. Exact stage data and limitations are committed in
 `engine/crates/carto-terrain/benches/README.md`.
+
+The terrain authoring foundation [#364](https://github.com/johnymontana/better-cartography/pull/364)
+merged as `717bda04da968f4eda3a586d8043c7e75a0bdee2`. Full local CI passed on
+merge `9e8187c827d855808bbc46fd769eb223c5107b12`, base
+`304bc13557fa348e550203463f1da5ddac64e73e`, head
+`1432d69cd23e7860e8a50bb8e7c700f174af2d6c`: 879 engine tests (eight existing
+ignored), 67 app tests and 21 Python tests, with strict lint/schema checks, CLI
+smoke and performance budgets. The largest scene comparison was +1.7%, within
+the +10% gate. Root completed native QA before merge. This establishes shared
+authoring/persistence, not yet integrated terrain rendering or human quality
+acceptance. [Exact CI evidence](https://github.com/johnymontana/better-cartography/pull/364#issuecomment-6115163020).
 
 Each issue's evidence must distinguish:
 

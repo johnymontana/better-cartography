@@ -5,6 +5,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 
 ## [Unreleased]
 
+- Add versioned physical Horn classic, Mark multidirectional, slope/aspect fields
+  and ordered scalar-shade combination on CPU and Metal. Preserve legacy
+  classic/equal-four results and explicit masks; typed CLI graphs use the shared
+  bounded executor (#31).
+
 ### Added
 - Bounded tiled terrain execution for legacy classic hillshade and grayscale color,
   with CPU/Metal parity, cumulative support planning, cancelable preview scheduling,
