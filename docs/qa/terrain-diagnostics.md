@@ -54,6 +54,12 @@ Work on new copies and record their before/after hashes, never modify the origin
    changes are expected.
 6. Open the valid control. Confirm that no empty diagnostic region consumes space in
    Settings or the sidebar, and ordinary scale/preset controls remain in their normal flow.
+7. Click **Verify Sources** in the valid control. After the asynchronous success message
+   appears, inspect the whole sheet: its title, padding, scale/preset controls and footer
+   must remain visible. Repeat with the missing-file fixture below to check the failure
+   status. Inspect again after the resize settles; an accessible control outside the
+   visible sheet does not pass. This catches the dynamic ideal-height mismatch found
+   during the first #426 native run.
 
 ## Long lists and long identifiers
 
