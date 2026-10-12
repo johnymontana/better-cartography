@@ -38,11 +38,24 @@ pub(crate) fn execute(
     operation: &TerrainOperation,
     inputs: &[&TerrainTile],
     window: GridWindow,
-    grid: &ProcessingGrid,
+    plan: &super::CompiledTerrainPlan,
     control: &TerrainReadControl,
     timing: &mut super::NodeTiming,
 ) -> Result<BudgetedTerrainTile> {
     let started = std::time::Instant::now();
+    let grid = &plan.grid;
+    if super::illumination_cpu::owns(operation) {
+        let result = super::illumination_cpu::execute(
+            operation,
+            inputs,
+            window,
+            grid,
+            plan.quality,
+            control,
+        )?;
+        timing.cpu_ns = super::ns(started);
+        return Ok(result);
+    }
     if matches!(
         operation,
         TerrainOperation::ElevationMaskV1 { .. }

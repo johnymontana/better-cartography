@@ -129,6 +129,28 @@ pub struct TerrainTintStopSpec {
     pub alpha: f64,
 }
 
+#[derive(Debug, Clone, Copy, uniffi::Record)]
+pub struct TerrainHorizonSamplingSpec {
+    pub directions: u16,
+    pub sample_spacing_m: f64,
+}
+impl From<TerrainHorizonSamplingSpec> for core::TerrainHorizonSamplingV1 {
+    fn from(v: TerrainHorizonSamplingSpec) -> Self {
+        Self {
+            directions: v.directions,
+            sample_spacing_m: v.sample_spacing_m,
+        }
+    }
+}
+impl From<core::TerrainHorizonSamplingV1> for TerrainHorizonSamplingSpec {
+    fn from(v: core::TerrainHorizonSamplingV1) -> Self {
+        Self {
+            directions: v.directions,
+            sample_spacing_m: v.sample_spacing_m,
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum TerrainOperationSpec {
     GaussianV1 {
@@ -154,6 +176,22 @@ pub enum TerrainOperationSpec {
     },
     AspectDegreesV1 {
         elevation: TerrainInputSpec,
+    },
+    LocalCurvatureLightV1 {
+        elevation: TerrainInputSpec,
+        radius_m: f64,
+        curvature_scale_per_m: f64,
+        azimuth_deg: f64,
+        altitude_deg: f64,
+        z_factor: f64,
+        max_turn_deg: f64,
+        strength: f64,
+    },
+    HorizonSkyViewV1 {
+        elevation: TerrainInputSpec,
+        radius_m: f64,
+        preview: TerrainHorizonSamplingSpec,
+        final_sampling: TerrainHorizonSamplingSpec,
     },
     CombineShadeV1 {
         inputs: Vec<TerrainWeightedShadeSpec>,
@@ -283,6 +321,36 @@ impl TryFrom<TerrainOperationSpec> for core::TerrainOperation {
             },
             TerrainOperationSpec::AspectDegreesV1 { elevation } => Self::AspectDegreesV1 {
                 elevation: elevation.try_into()?,
+            },
+            TerrainOperationSpec::LocalCurvatureLightV1 {
+                elevation,
+                radius_m,
+                curvature_scale_per_m,
+                azimuth_deg,
+                altitude_deg,
+                z_factor,
+                max_turn_deg,
+                strength,
+            } => Self::LocalCurvatureLightV1 {
+                elevation: elevation.try_into()?,
+                radius_m,
+                curvature_scale_per_m,
+                azimuth_deg,
+                altitude_deg,
+                z_factor,
+                max_turn_deg,
+                strength,
+            },
+            TerrainOperationSpec::HorizonSkyViewV1 {
+                elevation,
+                radius_m,
+                preview,
+                final_sampling,
+            } => Self::HorizonSkyViewV1 {
+                elevation: elevation.try_into()?,
+                radius_m,
+                preview: preview.into(),
+                final_sampling: final_sampling.into(),
             },
             TerrainOperationSpec::CombineShadeV1 { inputs } => Self::CombineShadeV1 {
                 inputs: inputs
@@ -464,6 +532,36 @@ impl TryFrom<core::TerrainOperation> for TerrainOperationSpec {
             },
             core::TerrainOperation::AspectDegreesV1 { elevation } => Self::AspectDegreesV1 {
                 elevation: elevation.into(),
+            },
+            core::TerrainOperation::LocalCurvatureLightV1 {
+                elevation,
+                radius_m,
+                curvature_scale_per_m,
+                azimuth_deg,
+                altitude_deg,
+                z_factor,
+                max_turn_deg,
+                strength,
+            } => Self::LocalCurvatureLightV1 {
+                elevation: elevation.into(),
+                radius_m,
+                curvature_scale_per_m,
+                azimuth_deg,
+                altitude_deg,
+                z_factor,
+                max_turn_deg,
+                strength,
+            },
+            core::TerrainOperation::HorizonSkyViewV1 {
+                elevation,
+                radius_m,
+                preview,
+                final_sampling,
+            } => Self::HorizonSkyViewV1 {
+                elevation: elevation.into(),
+                radius_m,
+                preview: preview.into(),
+                final_sampling: final_sampling.into(),
             },
             core::TerrainOperation::CombineShadeV1 { inputs } => Self::CombineShadeV1 {
                 inputs: inputs
@@ -890,5 +988,59 @@ mod mask_tests {
             })
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod illumination_tests {
+    use super::*;
+    #[test]
+    fn typed_local_and_horizon_preserve_signed_turn_edges_and_both_quality_schedules() {
+        let elevation = core::TerrainInput::Node {
+            id: core::TerrainNodeId::new(),
+        };
+        for operation in [
+            core::TerrainOperation::LocalCurvatureLightV1 {
+                elevation,
+                radius_m: 90.0,
+                curvature_scale_per_m: 0.001,
+                azimuth_deg: 315.0,
+                altitude_deg: 45.0,
+                z_factor: 1.0,
+                max_turn_deg: -30.0,
+                strength: 0.75,
+            },
+            core::TerrainOperation::HorizonSkyViewV1 {
+                elevation,
+                radius_m: 300.0,
+                preview: core::TerrainHorizonSamplingV1 {
+                    directions: 8,
+                    sample_spacing_m: 60.0,
+                },
+                final_sampling: core::TerrainHorizonSamplingV1 {
+                    directions: 32,
+                    sample_spacing_m: 30.0,
+                },
+            },
+        ] {
+            let ffi: TerrainOperationSpec = operation.clone().try_into().unwrap();
+            let restored: core::TerrainOperation = ffi.try_into().unwrap();
+            assert_eq!(operation, restored);
+        }
+        let malformed = TerrainOperationSpec::HorizonSkyViewV1 {
+            elevation: TerrainInputSpec::Node {
+                id: "not a node".into(),
+            },
+            radius_m: 1.0,
+            preview: TerrainHorizonSamplingSpec {
+                directions: 8,
+                sample_spacing_m: 1.0,
+            },
+            final_sampling: TerrainHorizonSamplingSpec {
+                directions: 8,
+                sample_spacing_m: 1.0,
+            },
+        };
+        assert!(core::TerrainOperation::try_from(malformed).is_err());
     }
 }

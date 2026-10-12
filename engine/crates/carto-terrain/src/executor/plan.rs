@@ -213,6 +213,37 @@ impl CompiledTerrainPlan {
                     | TerrainOperation::AspectDegreesV1 { elevation } => {
                         vec![(*elevation, CellInsets::radius(1))]
                     }
+                    TerrainOperation::LocalCurvatureLightV1 { elevation, .. } => {
+                        let support = crate::illumination::LocalLightSupportV1::resolve(
+                            super::illumination_cpu::local_parameters(&node.operation)?,
+                            grid.resolution_m,
+                        )?;
+                        vec![(*elevation, CellInsets::radius(support.radius_cells()))]
+                    }
+                    TerrainOperation::HorizonSkyViewV1 {
+                        elevation,
+                        radius_m,
+                        preview,
+                        final_sampling,
+                    } => {
+                        let support = crate::illumination::HorizonSupportV1::for_quality(
+                            *radius_m,
+                            *preview,
+                            *final_sampling,
+                            quality,
+                            grid.resolution_m,
+                        )?;
+                        let [left, right, top, bottom] = support.insets();
+                        vec![(
+                            *elevation,
+                            CellInsets {
+                                left,
+                                right,
+                                top,
+                                bottom,
+                            },
+                        )]
+                    }
                     TerrainOperation::VectorMaskV1 { .. } => vec![],
                     TerrainOperation::FeatherMaskV1 { mask, sigma_m } => vec![(
                         *mask,
@@ -301,7 +332,7 @@ impl CompiledTerrainPlan {
                 node: node.clone(),
                 inputs: dependencies.iter().map(|(input, _)| *input).collect(),
                 canonical_cpu: false,
-                semantic: semantic_operation(&node.operation)?,
+                semantic: semantic_operation(&node.operation, quality)?,
             });
             edges.push(dependencies);
             indices.insert(id, steps.len());
@@ -353,9 +384,8 @@ impl CompiledTerrainPlan {
         }
         let context_identity: [u8; 32] = Sha256::digest(
             serde_json::to_vec(&(
-                "terrain-node-context-v1",
+                "terrain-node-context-v2",
                 grid,
-                quality,
                 super::compiled_kernel_identity(),
             ))
             .map_err(|e| invalid(e.to_string()))?,
@@ -415,7 +445,45 @@ impl CompiledTerrainPlan {
         self.quality
     }
     pub fn required_windows(&self, window: GridWindow) -> Result<Vec<Option<GridWindow>>> {
-        required_windows(&self.edges, self.output, window, &self.grid)
+        let needed = required_windows(&self.edges, self.output, window, &self.grid)?;
+        // Validate wide work counts before any elevation provider I/O. Resource
+        // pressure never changes the requested radius or quality schedule.
+        for (step, window) in self.steps.iter().zip(needed.iter().skip(1)) {
+            let Some(window) = window else { continue };
+            if !step.node.enabled {
+                continue;
+            }
+            let contributors = match &step.node.operation {
+                TerrainOperation::LocalCurvatureLightV1 { .. } => {
+                    crate::illumination::LocalLightSupportV1::resolve(
+                        super::illumination_cpu::local_parameters(&step.node.operation)?,
+                        self.grid.resolution_m,
+                    )?
+                    .contributors_per_output()
+                }
+                TerrainOperation::HorizonSkyViewV1 {
+                    radius_m,
+                    preview,
+                    final_sampling,
+                    ..
+                } => crate::illumination::HorizonSupportV1::for_quality(
+                    *radius_m,
+                    *preview,
+                    *final_sampling,
+                    self.quality,
+                    self.grid.resolution_m,
+                )?
+                .contributors_per_output(),
+                _ => continue,
+            };
+            let cells = window
+                .checked_cells()
+                .ok_or_else(|| invalid("invalid illumination work window"))?;
+            contributors
+                .checked_mul(cells as u64)
+                .ok_or_else(|| invalid("illumination work count overflow"))?;
+        }
+        Ok(needed)
     }
     pub fn identity(&self) -> [u8; 32] {
         self.identity
@@ -433,7 +501,7 @@ fn index(input: TerrainInput, indices: &BTreeMap<TerrainNodeId, usize>) -> Resul
 
 // Remove only typed wiring identities; ordered dependency digests replace them.
 // String SQL predicates and all numeric/versioned operation parameters remain.
-fn semantic_operation(operation: &TerrainOperation) -> Result<Vec<u8>> {
+fn semantic_operation(operation: &TerrainOperation, quality: TerrainQuality) -> Result<Vec<u8>> {
     fn normalize(value: &mut serde_json::Value) {
         if value
             .get("input")
@@ -457,6 +525,28 @@ fn semantic_operation(operation: &TerrainOperation) -> Result<Vec<u8>> {
             _ => {}
         }
     }
+    let resolved;
+    let operation = if let TerrainOperation::HorizonSkyViewV1 {
+        elevation,
+        radius_m,
+        preview,
+        final_sampling,
+    } = operation
+    {
+        let sampling = match quality {
+            TerrainQuality::Preview => *preview,
+            TerrainQuality::Final => *final_sampling,
+        };
+        resolved = TerrainOperation::HorizonSkyViewV1 {
+            elevation: *elevation,
+            radius_m: *radius_m,
+            preview: sampling,
+            final_sampling: sampling,
+        };
+        &resolved
+    } else {
+        operation
+    };
     let mut value = serde_json::to_value(operation).map_err(|e| invalid(e.to_string()))?;
     normalize(&mut value);
     serde_json::to_vec(&value).map_err(|e| invalid(e.to_string()))
@@ -470,6 +560,12 @@ fn needs_canonical_inputs(operation: &TerrainOperation) -> bool {
         TerrainOperation::ElevationMaskV1 { .. }
         | TerrainOperation::SlopeMaskV1 { .. }
         | TerrainOperation::AspectMaskV1 { .. } => true,
+        TerrainOperation::HorizonSkyViewV1 { .. } => true,
+        TerrainOperation::LocalCurvatureLightV1 {
+            strength,
+            max_turn_deg,
+            ..
+        } => *strength != 0.0 && *max_turn_deg != 0.0,
         TerrainOperation::LevelsV1 {
             input_range,
             gamma,

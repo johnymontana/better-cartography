@@ -652,3 +652,74 @@ session retains its selected-content publication proof independently. A native
 consumer must validate both before presenting a result. Compiled shader sources
 are separately linked translation units; the content identity covers their
 sorted sources, headers, compiler version and resulting embedded metallib.
+
+### Finite local illumination and sky view (#312)
+
+Two additive, explicitly versioned Elevation → ScalarShade operations keep the
+physical elevation branch unchanged. `LocalCurvatureLightV1` is our signed,
+one-sided quadratic-structure light approximation, **not a reproduction of
+Brassel's method**. `HorizonSkyViewV1` is finite sampled visible-sky solid angle,
+where 1 is unobstructed. It is not cast shadows, surface-normal sky irradiance or
+a continuous ray/surface intersection solver. The solid-angle aggregation is
+`1 − mean(sin(max(0, horizon angle)))`, as derived in
+[Zakšek, Oštir and Kokalj (2011)](https://doi.org/10.3390/rs3020398). The following
+finite neighborhoods, sampling and validity rules are our versioned choices.
+
+Local light fits a physical quadratic over a complete square with
+`r = ceil(radius_m / resolution_m)`, bounded to 1–64 cells. The normalized integer
+basis is `n*i² − sum(i²)`, `n*j² − sum(j²)`, and `i*j`; inverse-position pairs
+accumulate `z(p) + z(-p) − 2*z(center)` with a bounded error-free expansion before
+multiplication. Fixed-order compensated sums, then normalized denominators and
+two cell-size divisions, yield the Hessian H in inverse metres. Grid north is
+negative row. All box cells, including zero-weight terms, are validity and filled
+provenance dependencies. The center's strict physical Horn stencil runs in parallel
+with this box, so support is `max(r,1)`, not `r+1`.
+
+Normalize H by its largest absolute entry before forming `K=HᵀH`. With
+`t=Kxx+Kyy`, `q=hypot(Kxx−Kyy,2*Kxy)`, and horizontal base light L, the alignment
+weight is `clamp((q−((Kxx−Kyy)*(Le²−Ln²)+4*Kxy*Le*Ln))/(2*t),0,1)`.
+Zero H gives exactly zero adjustment. Multiply the weight by stored strength,
+signed maximum turn (−45°…45°), and
+`||H||F / (||H||F + curvature_scale_per_m)`. The result adjusts the existing
+Horn/Lambert V1 azimuth. This continuous sign-independent structure measure avoids
+an unstable eigenvector at an isotropic bowl or equal-magnitude saddle; the stored
+turn sign chooses handedness explicitly. Lighting z-factor never affects the
+estimator. Strength zero or turn zero executes precisely Classic V1 with only
+one-cell support, while unused stored parameters still validate.
+
+Sky view stores both Preview and Final ray schedules with a common radius
+(0–10,000 m), 8–64 directions divisible by four, and at most 512 radial samples.
+The radius may span at most 512 processing cells. Final directions must be a
+multiple of Preview directions, and exact Final distances must contain every
+Preview distance. The last sample is the stored radius exactly; floating-point
+`count*spacing` cannot create a shorter endpoint or duplicate the final sample.
+Host generation fixes compass angles, exact cardinal directions, signed integer
+donor offsets and f32 bilinear fractions. Each interpolated height uses centered
+nested interpolation and one final f32 rounding. All four declared donors are
+required, including zero-weight donors. Holes or thin obstacles between scheduled
+samples are not examined; denser Final sampling reduces this limitation without
+claiming continuous visibility.
+
+Each ray takes its greatest positive height-difference/distance slope h. Its
+visible fraction is evaluated as `inverse²/(1+h/hypot(1,h))`, where
+`inverse=1/hypot(1,h)`, avoiding subtractive cancellation at steep horizons.
+Vertical sky elevation is integrated analytically; there is no dead or hidden
+elevation-angle sampling control. Average rays in fixed order. Nonfinite or
+unrepresentable positive results fail explicitly, rather than producing a
+fabricated zero/flat classification. No lighting z-factor applies to sky view.
+
+Coefficient and ray tables retain charged, fallibly allocated job leases. CPU
+polls at most every 1,024 contributors and at each row. Planner support and checked
+wide work counts precede provider reads. Quality selects stored settings before
+support and numeric identity; public identity still contains the whole durable
+pipeline, while unchanged numeric sibling branches can reuse caches across
+qualities. Computed elevation ancestors of active adjusted local/sky nodes require
+canonical CPU preparation, retaining strict RequireMetal refusal for mixed graphs.
+Actual producer identity remains transitive. A future Metal implementation must
+pass the 1e-4 normalized-shade gate under explicit numerical admission; this source
+contract does not itself establish GPU or performance acceptance.
+
+The 90 m local / 300 m sky-view starter settings are candidates for measurement,
+not aesthetic or interactive-performance claims. Quality/DPI never changes the
+physical processing grid or stored radius. #35/#315 must explicitly request Final
+for export; kernel/helper checks alone do not close that native integration gate.

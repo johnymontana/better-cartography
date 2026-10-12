@@ -1,6 +1,7 @@
 //! Tiled typed execution. Results retain their memory lease; no document is mutated.
 pub mod benchmark;
 mod cpu;
+mod illumination_cpu;
 mod metal;
 mod plan;
 pub mod scheduler;
@@ -322,7 +323,7 @@ impl TerrainExecutor {
                                 &step.node.operation,
                                 &tiles,
                                 w,
-                                &plan.grid,
+                                plan,
                                 control,
                                 &mut timing,
                             )
@@ -366,7 +367,7 @@ impl TerrainExecutor {
                                 &step.node.operation,
                                 &tiles,
                                 w,
-                                &plan.grid,
+                                plan,
                                 control,
                                 &mut timing,
                             )?)
@@ -375,7 +376,7 @@ impl TerrainExecutor {
                             &step.node.operation,
                             &tiles,
                             w,
-                            &plan.grid,
+                            plan,
                             control,
                             &mut timing,
                         )?),

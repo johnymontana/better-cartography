@@ -296,6 +296,8 @@ impl TerrainOperation {
             Self::AspectDegreesV1 { .. } => AspectDegrees,
             Self::Classic { .. }
             | Self::Multidirectional { .. }
+            | Self::LocalCurvatureLightV1 { .. }
+            | Self::HorizonSkyViewV1 { .. }
             | Self::CombineShadeV1 { .. }
             | Self::AerialPerspectiveV1 { .. }
             | Self::CurveV1 { .. }
@@ -327,6 +329,8 @@ impl TerrainOperation {
             | Self::AspectDegreesV1 { elevation }
             | Self::Classic { elevation, .. }
             | Self::Multidirectional { elevation, .. }
+            | Self::LocalCurvatureLightV1 { elevation, .. }
+            | Self::HorizonSkyViewV1 { elevation, .. }
             | Self::ElevationMaskV1 { elevation, .. }
             | Self::TintV1 { elevation, .. } => vec![(*elevation, Elevation)],
             Self::SlopeMaskV1 { slope, .. } => vec![(*slope, SlopeDegrees)],
@@ -369,6 +373,8 @@ impl TerrainOperation {
     pub fn algorithm_id(&self) -> &'static str {
         match self {
             Self::GaussianV1 { .. } => "gaussian/1",
+            Self::LocalCurvatureLightV1 { .. } => "local-quadratic-curvature-light/1",
+            Self::HorizonSkyViewV1 { .. } => "finite-horizon-solid-angle-sky-view/1",
             Self::SlopeDegreesV1 { .. } => "horn-slope-degrees/1",
             Self::AspectDegreesV1 { .. } => "horn-aspect-degrees/1",
             Self::Classic {
@@ -434,6 +440,29 @@ impl TerrainOperation {
                 z_factor,
                 ..
             } => light(*altitude_deg, *z_factor),
+            Self::LocalCurvatureLightV1 {
+                radius_m,
+                curvature_scale_per_m,
+                azimuth_deg,
+                altitude_deg,
+                z_factor,
+                max_turn_deg,
+                strength,
+                ..
+            } => {
+                positive(*radius_m)
+                    && positive(*curvature_scale_per_m)
+                    && finite(*azimuth_deg)
+                    && light(*altitude_deg, *z_factor)
+                    && (-45.0..=45.0).contains(max_turn_deg)
+                    && normalized(*strength)
+            }
+            Self::HorizonSkyViewV1 {
+                radius_m,
+                preview,
+                final_sampling,
+                ..
+            } => preview.validate_nested(*final_sampling, *radius_m).is_ok(),
             Self::CombineShadeV1 { inputs } => {
                 !inputs.is_empty()
                     && inputs.len() <= 256
@@ -1306,5 +1335,93 @@ impl TerrainDocument {
                 message: e.to_string(),
             }]
         })
+    }
+}
+
+impl TerrainHorizonSamplingV1 {
+    /// Bounded radial count; the final distance is exactly radius_m. No radius
+    /// shortening or quality substitution is permitted by resource pressure.
+    pub fn sample_count(self, radius_m: f64) -> Result<u16, TerrainDiagnostic> {
+        let failure = || {
+            TerrainDiagnostic {
+            code: TerrainErrorCode::InvalidParameter,
+            path: "horizon_sampling".into(),
+            message: "sky-view sampling requires radius in (0,10000] m, 8–64 directions divisible by four, and positive spacing with at most 512 radial samples".into(),
+        }
+        };
+        if !positive(radius_m)
+            || radius_m > 10_000.0
+            || !(8..=64).contains(&self.directions)
+            || !self.directions.is_multiple_of(4)
+            || !positive(self.sample_spacing_m)
+        {
+            return Err(failure());
+        }
+        let n = if self.sample_spacing_m >= radius_m {
+            1.0
+        } else {
+            (radius_m / self.sample_spacing_m).ceil()
+        };
+        if !n.is_finite() || !(1.0..=513.0).contains(&n) {
+            return Err(failure());
+        }
+        let mut count = n as u16;
+        // Division may round just above an integer although the preceding
+        // product already reaches radius. Do not duplicate the final endpoint.
+        while count > 1 && f64::from(count - 1) * self.sample_spacing_m >= radius_m {
+            count -= 1;
+        }
+        if count > 512 {
+            return Err(failure());
+        }
+        Ok(count)
+    }
+    /// The endpoint is the stored radius exactly, including decimal schedules
+    /// where count*spacing rounds one ULP below it.
+    pub fn distance_m(self, index: u16, radius_m: f64) -> Result<f64, TerrainDiagnostic> {
+        let count = self.sample_count(radius_m)?;
+        if index == 0 || index > count {
+            return Err(TerrainDiagnostic {
+                code: TerrainErrorCode::InvalidParameter,
+                path: "horizon_sampling.index".into(),
+                message: "radial index is outside the stored schedule".into(),
+            });
+        }
+        Ok(if index == count {
+            radius_m
+        } else {
+            (f64::from(index) * self.sample_spacing_m).min(radius_m)
+        })
+    }
+    pub fn validate_nested(
+        self,
+        final_sampling: Self,
+        radius_m: f64,
+    ) -> Result<(), TerrainDiagnostic> {
+        let preview_count = self.sample_count(radius_m)?;
+        let final_count = final_sampling.sample_count(radius_m)?;
+        let failure = || {
+            TerrainDiagnostic {
+            code: TerrainErrorCode::InvalidParameter,
+            path: "horizon_sampling".into(),
+            message: "Final directions must be a multiple of Preview directions and its exact radial distances must contain every Preview distance".into(),
+        }
+        };
+        if !final_sampling.directions.is_multiple_of(self.directions)
+            || self.sample_spacing_m < final_sampling.sample_spacing_m
+        {
+            return Err(failure());
+        }
+        let mut j = 1;
+        for i in 1..=preview_count {
+            let p = self.distance_m(i, radius_m)?;
+            while j <= final_count && final_sampling.distance_m(j, radius_m)? < p {
+                j += 1;
+            }
+            if j > final_count || final_sampling.distance_m(j, radius_m)? != p {
+                return Err(failure());
+            }
+        }
+        Ok(())
     }
 }

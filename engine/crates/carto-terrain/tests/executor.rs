@@ -380,7 +380,7 @@ fn invalid_graph_and_future_algorithm_fail_before_read() {
 }
 
 #[test]
-fn cache_cannot_alias_changed_content_quality_or_parameters() {
+fn cache_reuses_quality_independent_classic_but_not_changed_content_or_parameters() {
     let mut source = Fixture::new(17, 19);
     let window = whole(&source.grid);
     let control = TerrainReadControl::new(2 * 1024 * 1024).unwrap();
@@ -422,13 +422,17 @@ fn cache_cannot_alias_changed_content_quality_or_parameters() {
         "content-r2",
     )
     .unwrap();
+    // Classic V1 has the same numeric contract at both qualities. The public
+    // identity still distinguishes quality; only resolved quality-dependent
+    // nodes (and descendants) must lose their numeric cache entry.
+    assert_ne!(changed.identity(), preview.identity());
     assert_eq!(
         cached
             .execute_window(&preview, &mut source, window, &control)
             .unwrap()
             .stats
             .cache_hits,
-        0
+        1
     );
     if let TerrainOperation::Classic { azimuth_deg, .. } = &mut pipeline.nodes[0].operation {
         *azimuth_deg = 120.0;
