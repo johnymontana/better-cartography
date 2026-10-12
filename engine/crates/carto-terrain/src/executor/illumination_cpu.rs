@@ -2,6 +2,34 @@
 use super::{Result, cpu, invalid};
 use crate::{BudgetedTerrainTile, TerrainReadControl, illumination::*};
 use carto_core::terrain::*;
+/// Resolve only the stored quality schedule, never a viewport/DPI heuristic.
+/// This is deliberately independent of an executor-options record; after the
+/// generalization integration its caller supplies the resolved Step.operation.
+pub(crate) fn resolved_operation(
+    operation: &TerrainOperation,
+    quality: TerrainQuality,
+) -> std::borrow::Cow<'_, TerrainOperation> {
+    if let TerrainOperation::HorizonSkyViewV1 {
+        elevation,
+        radius_m,
+        preview,
+        final_sampling,
+    } = operation
+    {
+        let sampling = match quality {
+            TerrainQuality::Preview => *preview,
+            TerrainQuality::Final => *final_sampling,
+        };
+        std::borrow::Cow::Owned(TerrainOperation::HorizonSkyViewV1 {
+            elevation: *elevation,
+            radius_m: *radius_m,
+            preview: sampling,
+            final_sampling: sampling,
+        })
+    } else {
+        std::borrow::Cow::Borrowed(operation)
+    }
+}
 pub(crate) fn owns(op: &TerrainOperation) -> bool {
     matches!(
         op,

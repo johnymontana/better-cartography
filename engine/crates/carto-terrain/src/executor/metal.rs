@@ -37,6 +37,7 @@ impl From<&str> for ExecutionError {
 }
 #[cfg(target_os = "macos")]
 mod native {
+    mod illumination;
     mod tint;
     mod tone;
     use super::super::{ActualBackend, NodeTiming, cpu, ns};
@@ -85,6 +86,7 @@ mod native {
         tone_scalar: Pipeline,
         tone_blend: Pipeline,
         tint: Pipeline,
+        illumination: Pipeline,
         modulate: Pipeline,
         pub(super) allocation_failure: bool,
         pub(super) command_failure: bool,
@@ -119,6 +121,7 @@ mod native {
             let tone_scalar = make("tone_scalar")?;
             let tone_blend = make("tone_blend")?;
             let tint = make("terrain_tint")?;
+            let illumination = make("terrain_illumination")?;
             let modulate = make("terrain_modulate_color")?;
             let queue = device
                 .newCommandQueueWithMaxCommandBufferCount(1)
@@ -137,6 +140,7 @@ mod native {
                 tone_scalar,
                 tone_blend,
                 tint,
+                illumination,
                 modulate,
                 allocation_failure: false,
                 command_failure: false,
@@ -161,6 +165,9 @@ mod native {
             control: &TerrainReadControl,
             timing: &mut NodeTiming,
         ) -> Result<BudgetedTerrainTile, ExecutionError> {
+            if super::super::illumination_cpu::owns(op) {
+                return self.execute_illumination(op, inputs, window, grid, control, timing);
+            }
             if matches!(op, TerrainOperation::ModulateColorV1 { .. }) {
                 return self.execute_modulate(op, inputs, window, control, timing);
             }

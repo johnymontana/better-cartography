@@ -766,3 +766,39 @@ The 90 m local / 300 m sky-view starter settings are candidates for measurement,
 not aesthetic or interactive-performance claims. Quality/DPI never changes the
 physical processing grid or stored radius. #35/#315 must explicitly request Final
 for export; kernel/helper checks alone do not close that native integration gate.
+
+#### Local-light and sky-view native admission
+
+The local-light native kernel accumulates the shared integer quadratic basis in
+signed 64-bit integers. Every valid normal f32 height is represented exactly in
+one tile-wide power-of-two quantum; inverse pairs subtract the centre before
+multiplication. Admission bounds the absolute conversion and the sum of absolute
+weighted pair differences below 2^60, so **every partial sum** is representable.
+A large common elevation offset does not itself enter the curvature error bound.
+The final exact numerator is converted to a high/low f32 pair and multiplied by a
+split physical normalization. Tensor normalization, the positive curvature
+regularizer, parameter quantization and Horn/Lambert arithmetic have separate
+conservative error allowances. The admission helper retains a factor-of-two
+margin inside the 1e-4 normalized output gate; it does not run a per-pixel CPU
+oracle. Extremely wide height exponents, excessive coefficient/range products,
+or poorly conditioned physical normalization require CPU execution explicitly.
+
+Sky view uses the same host-generated donor offsets, f32 fractions and exact
+last radial endpoint as CPU. Its native nested bilinear interpolation uses
+high/low arithmetic and one final f32 height, then a split inverse distance.
+Admission propagates one height ULP plus the interpolation residual through the
+minimum radial distance and the nonexpansive horizon/sky transfer. Consequently,
+large absolute elevation offsets with very short sampling distances can require
+CPU even if local relief is small. The maximum possible positive horizon is
+bounded at 1e10 before dispatch; the reciprocal-form visibility remains positive
+and normal instead of flushing to a fabricated zero. No epsilon reclassifies a
+flat sample, changes a donor mask or reduces the stored sampling schedule.
+
+Both kernels have at most 1,048,576 declared contributors and 65,536 output cells
+per submitted command. Tables and native aligned allocations retain their leases
+through completion, readback and autorelease-pool drain. Cancellation is checked
+between commands; a submitted command itself remains nonpreemptible. Numerical
+refusal is an explicit Auto fallback or RequireMetal error, and actual producer
+identity continues through downstream cache keys. These bounds are admission
+policy, not a measured performance claim; actual-device parity/resource tests and
+pinned terrain evidence remain required before feature acceptance.

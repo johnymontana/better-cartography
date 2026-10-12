@@ -5,6 +5,8 @@
 //! declared support invalidates the output; numeric/resource errors remain errors.
 mod horizon;
 mod local;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod metal_admission;
 use crate::{TerrainReadControl, TerrainReadError};
 pub use horizon::{HorizonSampleV1, HorizonSkyViewKernelV1, HorizonSupportV1};
 pub use local::{LocalLightKernelV1, LocalLightParametersV1, LocalLightSupportV1};

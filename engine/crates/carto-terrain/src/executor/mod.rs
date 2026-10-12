@@ -320,8 +320,12 @@ impl TerrainExecutor {
                         None
                     } else {
                         Some(if let Some(metal) = self.metal.as_mut() {
-                            metal.execute(
+                            let resolved = illumination_cpu::resolved_operation(
                                 &step.node.operation,
+                                plan.quality,
+                            );
+                            metal.execute(
+                                resolved.as_ref(),
                                 &tiles,
                                 w,
                                 &plan.grid,

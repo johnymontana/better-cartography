@@ -533,28 +533,8 @@ fn semantic_operation(operation: &TerrainOperation, quality: TerrainQuality) -> 
             _ => {}
         }
     }
-    let resolved;
-    let operation = if let TerrainOperation::HorizonSkyViewV1 {
-        elevation,
-        radius_m,
-        preview,
-        final_sampling,
-    } = operation
-    {
-        let sampling = match quality {
-            TerrainQuality::Preview => *preview,
-            TerrainQuality::Final => *final_sampling,
-        };
-        resolved = TerrainOperation::HorizonSkyViewV1 {
-            elevation: *elevation,
-            radius_m: *radius_m,
-            preview: sampling,
-            final_sampling: sampling,
-        };
-        &resolved
-    } else {
-        operation
-    };
+    let resolved = super::illumination_cpu::resolved_operation(operation, quality);
+    let operation = resolved.as_ref();
     let mut value = serde_json::to_value(operation).map_err(|e| invalid(e.to_string()))?;
     normalize(&mut value);
     serde_json::to_vec(&value).map_err(|e| invalid(e.to_string()))

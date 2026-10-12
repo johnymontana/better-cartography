@@ -171,6 +171,16 @@ impl LocalLightKernelV1 {
     pub fn reserved_bytes(&self) -> u64 {
         self.memory.bytes()
     }
+    /// The exact integer basis shared with the native implementation. The
+    /// denominator is kept separate so no f32 coefficients destroy cancellation.
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn coefficients(&self) -> impl ExactSizeIterator<Item = (i32, i32, [f64; 3])> + '_ {
+        self.pairs.iter().map(|p| (p.dx, p.dy, p.weights))
+    }
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn denominators(&self) -> [f64; 3] {
+        self.denominators
+    }
     /// Returns Hessian [east-east, north-north, east-north] in inverse metres.
     /// Every box sample is a validity/provenance dependency, including zero weights.
     pub fn hessian_at(
