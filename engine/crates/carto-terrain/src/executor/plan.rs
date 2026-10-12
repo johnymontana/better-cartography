@@ -147,7 +147,27 @@ impl CompiledTerrainPlan {
             &document.preprocessing,
         ))
         .map_err(|e| invalid(e.to_string()))?;
-        Self::from_pipeline(&document.pipeline, grid, quality, &identity)
+        let mut plan = Self::from_pipeline(&document.pipeline, grid, quality, &identity)?;
+        // The public plan identity describes the entire prepared document,
+        // including authoring intent such as map scale. It is deliberately
+        // separate from the selective numeric identities used by the node LRU.
+        let full_identity = document
+            .cache_key_material(
+                GridWindow {
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                },
+                quality,
+                "executor-shading-v1-r2",
+            )
+            .map_err(|e| invalid(format!("{e:?}")))?;
+        let mut hash = Sha256::new();
+        hash.update(full_identity.as_bytes());
+        hash.update(super::compiled_kernel_identity());
+        plan.identity = hash.finalize().into();
+        Ok(plan)
     }
     /// Runtime-only procedural/test providers have no durable source document.
     /// Their caller supplies an immutable content revision, never a view generation.
