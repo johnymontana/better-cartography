@@ -3,6 +3,26 @@
 Status: accepted
 Date: 2026-10-08
 
+## Current release amendment — 2026-10-12
+
+The owner-approved M2 disposition ([#40](https://github.com/johnymontana/better-cartography/issues/40))
+and [ADR 0011](0011-approved-release-baseline.md) amend the original schedule below:
+
+- Algorithmic editable terrain is the required shipping baseline. Neural dataset,
+  curation, training and neural acceptance work are deferred to optional
+  [milestone 10](https://github.com/johnymontana/better-cartography/milestone/10);
+  they are not M2 or 1.0 prerequisites.
+- Resumption requires an explicit owner go decision, licensed/provenance-checked
+  inputs and a bounded research budget. The initial shared cap recorded in [#40](https://github.com/johnymontana/better-cartography/issues/40) is
+  ten founder workdays unless expanded. No training purchase or cloud spend is
+  authorized by this plan.
+- Any future candidate needs held-out evaluation and blind comparison with the
+  best algorithmic baseline. Customer edits are not implicitly training consent.
+  A research result does not waive required terrain or release qualification.
+
+The original research rationale below is retained; its M2 curation requirement and
+end-of-M2 neural shipping decision are superseded.
+
 ## Context
 
 Eduard's distinctive shading comes from a U-Net trained on swisstopo's
