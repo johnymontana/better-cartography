@@ -34,7 +34,10 @@ struct TerrainSettingsSheet: View {
                             scale.id("map-scale")
                             presets
                             Divider()
-                            nodeDetails
+                            // A different operation owns a different native
+                            // accessibility subtree, including selectable text
+                            // and controls whose parameter keys can overlap.
+                            nodeDetails.id(model.selectedNode)
                         }.padding(.trailing, 6)
                     }.scrollBounceBehavior(.basedOnSize)
                         .onChange(of: model.draft.focusSerial) { _, _ in
@@ -176,7 +179,7 @@ struct TerrainSettingsSheet: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(row.title)
                         HStack {
-                            Text(String(describing: row.type)).font(.caption)
+                            Text(row.type.editorTitle).font(.caption)
                             if !row.enabled { Text("Bypassed").font(.caption).foregroundStyle(.secondary) }
                             if TerrainEditorController.inputID(model.pipeline?.output) == row.id {
                                 Text("Output").font(.caption.bold()).foregroundStyle(Color.accentColor)
@@ -304,7 +307,7 @@ private struct TerrainAddNodeView: View {
                 ForEach(model.catalog, id: \.key) { Text($0.title).tag($0.key) }
             }.onChange(of: key) { _, _ in bindings = [:] }
             if let entry {
-                Text("\(entry.algorithmId) · \(String(describing: entry.outputType))").font(.caption)
+                Text("\(entry.algorithmId) · \(entry.outputType.editorTitle)").font(.caption)
                 ForEach(entry.ports, id: \.key) { port in
                     Picker(port.title.capitalized, selection: Binding(get: { bindings[port.key] ?? (port.valueType == .elevation ? "elevation" : "") }, set: { bindings[port.key] = $0 })) {
                         Text(port.optional ? "None" : "Choose an input").tag("")
@@ -333,5 +336,18 @@ private struct TerrainAddNodeView: View {
                 }.disabled(entry == nil)
             }
         }.padding(22).frame(width: 480)
+    }
+}
+
+private extension TerrainValueTypeSpec {
+    var editorTitle: String {
+        switch self {
+        case .elevation: "Elevation"
+        case .scalarShade: "Shade"
+        case .slopeDegrees: "Slope (degrees)"
+        case .aspectDegrees: "Aspect (degrees)"
+        case .mask: "Mask"
+        case .color: "Color"
+        }
     }
 }
