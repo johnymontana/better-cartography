@@ -1343,3 +1343,109 @@ fn acquisition_and_document_share_location_and_prepared_source_guards() {
     );
     assert!(doc.validate_storage().is_err());
 }
+
+#[test]
+fn illumination_parameters_and_nested_quality_are_durable_and_strict() {
+    let original = TerrainInput::OriginalElevation;
+    let local = TerrainOperation::LocalCurvatureLightV1 {
+        elevation: original,
+        radius_m: 90.0,
+        curvature_scale_per_m: 0.001,
+        azimuth_deg: -45.0,
+        altitude_deg: 45.0,
+        z_factor: 1.0,
+        max_turn_deg: -30.0,
+        strength: 0.75,
+    };
+    let sky = TerrainOperation::HorizonSkyViewV1 {
+        elevation: original,
+        radius_m: 300.0,
+        preview: TerrainHorizonSamplingV1 {
+            directions: 8,
+            sample_spacing_m: 60.0,
+        },
+        final_sampling: TerrainHorizonSamplingV1 {
+            directions: 32,
+            sample_spacing_m: 30.0,
+        },
+    };
+    let pipeline = TerrainPipeline {
+        version: PIPELINE_VERSION,
+        nodes: vec![
+            node(1, local),
+            node(2, sky),
+            node(
+                3,
+                TerrainOperation::CombineShadeV1 {
+                    inputs: vec![
+                        WeightedShade {
+                            input: input(1),
+                            weight: 1.0,
+                        },
+                        WeightedShade {
+                            input: input(2),
+                            weight: 1.0,
+                        },
+                    ],
+                },
+            ),
+            node(4, TerrainOperation::ShadeToColorV1 { shade: input(3) }),
+        ],
+        output: input(4),
+    };
+    pipeline.validate().unwrap();
+    let encoded = serde_json::to_string(&pipeline).unwrap();
+    let restored: TerrainPipeline = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(pipeline, restored);
+    for bad in [f64::NAN, f64::INFINITY, 0.0, -1.0] {
+        let mut invalid = pipeline.clone();
+        let TerrainOperation::LocalCurvatureLightV1 {
+            curvature_scale_per_m,
+            ..
+        } = &mut invalid.nodes[0].operation
+        else {
+            panic!()
+        };
+        *curvature_scale_per_m = bad;
+        assert!(invalid.validate().is_err());
+    }
+    for (directions, spacing) in [
+        (12, 30.0),
+        (32, 40.0),
+        (4, 30.0),
+        (68, 30.0),
+        (32, 0.0),
+        (32, f64::NAN),
+    ] {
+        let mut invalid = pipeline.clone();
+        let TerrainOperation::HorizonSkyViewV1 { final_sampling, .. } =
+            &mut invalid.nodes[1].operation
+        else {
+            panic!()
+        };
+        *final_sampling = TerrainHorizonSamplingV1 {
+            directions,
+            sample_spacing_m: spacing,
+        };
+        assert!(invalid.validate().is_err());
+    }
+    let mut wrong_type = pipeline;
+    let TerrainOperation::HorizonSkyViewV1 { elevation, .. } = &mut wrong_type.nodes[1].operation
+    else {
+        panic!()
+    };
+    *elevation = input(1);
+    assert!(
+        wrong_type
+            .validate()
+            .unwrap_err()
+            .iter()
+            .any(|e| e.code == TerrainErrorCode::WrongInputType)
+    );
+    assert!(
+        serde_json::from_str::<TerrainPipeline>(
+            &encoded.replace("horizon_sky_view_v1", "horizon_sky_view_v999")
+        )
+        .is_err()
+    );
+}

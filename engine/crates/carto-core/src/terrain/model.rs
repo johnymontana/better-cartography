@@ -363,6 +363,14 @@ pub enum TerrainFlatAspect {
     Include,
 }
 
+/// Stored ground-unit ray schedule. Preview samples must be an exact subset of
+/// Final samples; both qualities use the same finite physical radius.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TerrainHorizonSamplingV1 {
+    pub directions: u16,
+    pub sample_spacing_m: f64,
+}
+
 /// Variant/version names identify exact math, not a runtime function registry.
 /// New algorithms extend this enum and its validation/typed-input declarations.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -413,6 +421,25 @@ pub enum TerrainOperation {
     /// Strict support, with an undefined (invalid) bearing on exactly flat cells.
     AspectDegreesV1 {
         elevation: TerrainInput,
+    },
+    /// Bounded, signed one-sided quadratic-structure light adjustment.
+    /// An application-specific approximation, not Brassel algorithm parity.
+    LocalCurvatureLightV1 {
+        elevation: TerrainInput,
+        radius_m: f64,
+        curvature_scale_per_m: f64,
+        azimuth_deg: f64,
+        altitude_deg: f64,
+        z_factor: f64,
+        max_turn_deg: f64,
+        strength: f64,
+    },
+    /// Finite sampled solid-angle visible sky, analytically integrated vertically.
+    HorizonSkyViewV1 {
+        elevation: TerrainInput,
+        radius_m: f64,
+        preview: TerrainHorizonSamplingV1,
+        final_sampling: TerrainHorizonSamplingV1,
     },
     CombineShadeV1 {
         inputs: Vec<WeightedShade>,

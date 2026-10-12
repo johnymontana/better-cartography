@@ -19,9 +19,13 @@ struct TerrainSummaryView: View {
                     if let resolution = summary.resolutionM { Text("\(resolution.formatted()) m cells") }
                     if let scale = summary.mapScaleDenominator { Text("Map scale 1 : \(scale.formatted())") }
                     Text("Relief preview unavailable").font(.caption).foregroundStyle(.secondary)
-                    ForEach(summary.diagnostics, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+                    TerrainDiagnosticsView(messages: summary.diagnostics)
+                        .foregroundStyle(.secondary)
                 }
-                if let error { Text(error).font(.caption).foregroundStyle(.red) }
+                if let error {
+                    TerrainDiagnosticsView(messages: [error])
+                        .foregroundStyle(.red)
+                }
                 Button("Terrain Settings…") { document.showTerrainSettings(layerID: id) }
                 Button("Generate Contours…") { document.showContourGeneration(layerID: id) }
                 Button("Generate Class Polygons…") { document.showTerrainClassGeneration(layerID: id) }

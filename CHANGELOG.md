@@ -21,6 +21,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   bounded executor (#31).
 
 ### Added
+- Versioned local-curvature light adjustment and finite-radius sky view on CPU and
+  Metal, with stored Preview/Final ray schedules, strict terrain support and explicit
+  numerical fallback. Parameters and physical elevation remain editable and unchanged
+  across tile boundaries; canvas/export integration remains separate (#312).
 - Add ground-unit Gaussian, bilateral and Perona–Malik terrain generalization
   on CPU and Metal, explicit log-scale shade blending, and six versioned
   Classic/Swiss-inspired starter presets shared by CLI and native adapters.
@@ -50,6 +54,8 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   local CI. Missing caches and failed clones fall back cleanly to a cold build; concurrent
   local CI runs serialize so they cannot copy or reset a running build (#244).
 ### Fixed
+- Terrain diagnostics wrap their complete messages and repair guidance in Settings
+  and the inspector; long lists scroll without hiding the sheet controls (#426).
 - PNG and GeoTIFF exports embed the selected print resolution, preserving physical page
   size in other applications for both 8-bit and 16-bit TIFF output (#304).
 - Panning or zooming keeps a compatible previous raster image in map coordinates while

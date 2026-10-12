@@ -1,6 +1,7 @@
 //! Tiled typed execution. Results retain their memory lease; no document is mutated.
 pub mod benchmark;
 mod cpu;
+mod illumination_cpu;
 mod metal;
 mod plan;
 pub mod scheduler;
@@ -319,8 +320,10 @@ impl TerrainExecutor {
                         None
                     } else {
                         Some(if let Some(metal) = self.metal.as_mut() {
+                            let resolved =
+                                illumination_cpu::resolved_operation(&step.operation, plan.quality);
                             metal.execute(
-                                &step.operation,
+                                resolved.as_ref(),
                                 &tiles,
                                 w,
                                 &plan.grid,
@@ -367,7 +370,7 @@ impl TerrainExecutor {
                                 &step.operation,
                                 &tiles,
                                 w,
-                                &plan.grid,
+                                plan,
                                 control,
                                 &mut timing,
                             )?)
@@ -376,7 +379,7 @@ impl TerrainExecutor {
                             &step.operation,
                             &tiles,
                             w,
-                            &plan.grid,
+                            plan,
                             control,
                             &mut timing,
                         )?),
