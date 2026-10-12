@@ -113,6 +113,14 @@ struct DocumentPackageIOTests {
         // A transient gesture/text field has not registered an Undo entry yet.
         // NSDocument's default autosave checks this before calling save(to:).
         #expect(!document.hasUnautosavedChanges)
+        let terrain = PendingTerrainEdit()
+        var terrainCommits = 0
+        terrain.set(in: document.terrainEdits, validate: {}, commit: {
+            terrainCommits += 1
+            document.engine.newProject(name: "Pending autosave draft and terrain")
+            document.updateChangeCount(.changeDone)
+        }, discard: {})
+        #expect(document.hasUnautosavedChanges)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             document.autosave(withImplicitCancellability: false) { error in
                 if let error { continuation.resume(throwing: error) }
@@ -120,11 +128,13 @@ struct DocumentPackageIOTests {
             }
         }
         #expect(commits == 1)
+        #expect(terrainCommits == 1)
         #expect(!document.hasUnautosavedChanges)
         #expect(try String(contentsOf: package.appendingPathComponent("project.json"), encoding: .utf8)
             .contains("Pending autosave draft"))
-        document.pendingEdits.flush()
+        try document.flushPendingDocumentEdits()
         #expect(commits == 1)
+        #expect(terrainCommits == 1)
     }
 
     @Test func closeApprovalFlushesACleanDraftBeforeAppKitDecidesWhetherToAutosave() async throws {
@@ -145,6 +155,13 @@ struct DocumentPackageIOTests {
             document.updateChangeCount(.changeDone)
         }
         #expect(!document.hasUnautosavedChanges)
+        let terrain = PendingTerrainEdit()
+        var terrainCommits = 0
+        terrain.set(in: document.terrainEdits, validate: {}, commit: {
+            terrainCommits += 1
+            document.engine.newProject(name: "Draft saved before close approval including terrain")
+            document.updateChangeCount(.changeDone)
+        }, discard: {})
         let delegate = CloseApprovalProbe()
         let shouldClose = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             delegate.completion = { continuation.resume(returning: $0) }
@@ -155,11 +172,12 @@ struct DocumentPackageIOTests {
         #expect(shouldClose)
         #expect(delegate.callbacks == 1)
         #expect(commits == 1)
+        #expect(terrainCommits == 1)
         #expect(document.probe.writeCount == 2)
         #expect(!document.hasUnautosavedChanges)
         #expect(try String(contentsOf: package.appendingPathComponent("project.json"), encoding: .utf8)
             .contains("Draft saved before close approval"))
-        document.pendingEdits.flush()
+        try document.flushPendingDocumentEdits()
         #expect(commits == 1)
 
         // An explicit close after a discard decision must still cancel drafts;
@@ -181,6 +199,13 @@ struct DocumentPackageIOTests {
             document.engine.newProject(name: "Pending duplicate draft")
             document.updateChangeCount(.changeDone)
         }
+        let terrain = PendingTerrainEdit()
+        var terrainCommits = 0
+        terrain.set(in: document.terrainEdits, validate: {}, commit: {
+            terrainCommits += 1
+            document.engine.newProject(name: "Pending duplicate draft and terrain")
+            document.updateChangeCount(.changeDone)
+        }, discard: {})
         document.probe.failAfterWriting = true
         do {
             _ = try document.duplicate()
@@ -191,6 +216,7 @@ struct DocumentPackageIOTests {
             document.willNotPresentError(error)
         }
         #expect(commits == 1)
+        #expect(terrainCommits == 1)
         #expect(document.probe.writeCount == 1)
         #expect(document.probe.lastProject?.contains("Pending duplicate draft") == true)
         #expect(document.saveCallbacks == 0, "Duplicate bypasses save(to:); it needs its own flush")
@@ -226,6 +252,140 @@ struct DocumentPackageIOTests {
         #expect(try String(contentsOf: package.appendingPathComponent("project.json"), encoding: .utf8) == original)
     }
 
+    @Test(arguments: ["Save", "Save As", "save callback", "Save As callback", "autosave", "Duplicate", "close", "Quit review"])
+    func invalidTerrainDraftVetoesDocumentOperationsAndCanBeCorrected(route: String) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("draft.bcarto")
+        let copy = directory.appendingPathComponent("copy.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        document.updateChangeCount(.changeDone)
+        try await save(document, to: package, operation: .saveOperation)
+        let original = try document.engine.projectJson()
+        let originalFile = try Data(contentsOf: package.appendingPathComponent("project.json"))
+        let draft = PendingTerrainEdit()
+        let text = PendingDocumentEdit()
+        let style = PendingDocumentEdit()
+        let validation = TerrainDraftValidationProbe()
+        var events: [String] = []
+        draft.set(in: document.terrainEdits, validate: {
+            if !validation.valid { throw CocoaError(.validationMissingMandatoryProperty) }
+        }, commit: {
+            events.append("terrain")
+            document.engine.newProject(name: "Corrected terrain draft")
+            document.updateChangeCount(.changeDone)
+        }, discard: { events.append("discard") })
+        text.set(in: document.pendingEdits, phase: .text) {
+            events.append("text")
+            style.set(in: document.pendingEdits, phase: .style) { events.append("style") }
+        }
+        var completionCount = 0
+        switch route {
+        case "Save": document.save(nil)
+        case "Save As": document.saveAs(nil)
+        case "Duplicate":
+            #expect(throws: CocoaError.self) { _ = try document.duplicate() }
+        case "Quit review":
+            let controller = NSDocumentController.shared
+            controller.addDocument(document)
+            #expect(controller.hasEditedDocuments, "Quit must discover otherwise-clean terrain drafts")
+            let delegate = ControllerCloseApprovalProbe()
+            let shouldClose = await withCheckedContinuation { continuation in
+                delegate.completion = { continuation.resume(returning: $0) }
+                controller.closeAllDocuments(withDelegate: delegate,
+                                             didCloseAllSelector: #selector(ControllerCloseApprovalProbe.controller(_:didCloseAll:contextInfo:)),
+                                             contextInfo: nil)
+            }
+            #expect(!shouldClose)
+            #expect(delegate.callbacks == 1)
+            #expect(controller.documents.contains { $0 === document })
+        case "close":
+            let delegate = CloseApprovalProbe()
+            let context = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
+            defer { context.deallocate() }
+            let shouldClose = await withCheckedContinuation { continuation in
+                delegate.completion = { continuation.resume(returning: $0) }
+                document.canClose(withDelegate: delegate,
+                                  shouldClose: #selector(CloseApprovalProbe.document(_:shouldClose:contextInfo:)),
+                                  contextInfo: context)
+            }
+            #expect(!shouldClose)
+            #expect(delegate.callbacks == 1)
+            #expect(delegate.lastDocument === document)
+            #expect(delegate.lastContext == context)
+        default:
+            let error = await withCheckedContinuation { (continuation: CheckedContinuation<Error?, Never>) in
+                let complete: (Error?) -> Void = { error in
+                    completionCount += 1
+                    continuation.resume(returning: error)
+                }
+                if route == "autosave" {
+                    document.autosave(withImplicitCancellability: true, completionHandler: complete)
+                } else {
+                    document.save(to: route == "Save As callback" ? copy : package, ofType: type,
+                                  for: route == "Save As callback" ? .saveAsOperation : .saveOperation,
+                                  completionHandler: complete)
+                }
+            }
+            #expect(error != nil)
+            #expect(completionCount == 1)
+        }
+        #expect(events.isEmpty)
+        #expect(document.probe.writeCount == 1, "Invalid draft never reaches the writer")
+        #expect(document.isDocumentEdited, "Quit must review the draft even though durable history is unchanged")
+        #expect(draft.isPending)
+        #expect(try document.engine.projectJson() == original)
+        #expect(try Data(contentsOf: package.appendingPathComponent("project.json")) == originalFile)
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+        #expect(document.presentedErrors == (["Save", "Save As", "close", "Quit review"].contains(route) ? 1 : 0))
+
+        validation.valid = true
+        try await save(document, to: copy, operation: .saveAsOperation)
+        #expect(events == ["text", "style", "terrain"])
+        #expect(document.probe.writeCount == 2)
+        #expect(!draft.isPending)
+        #expect(try String(contentsOf: copy.appendingPathComponent("project.json"), encoding: .utf8)
+            .contains("Corrected terrain draft"))
+        #expect(try Data(contentsOf: package.appendingPathComponent("project.json")) == originalFile)
+        try document.flushPendingDocumentEdits()
+        #expect(events == ["text", "style", "terrain"], "Accepted gesture cannot commit a second time")
+    }
+
+    @Test func explicitDiscardAndRevertCancelTerrainWithoutAcceptingIt() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("discard.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        document.updateChangeCount(.changeDone)
+        try await save(document, to: package, operation: .saveOperation)
+        let original = try document.engine.projectJson()
+        let draft = PendingTerrainEdit()
+        var discarded = 0
+        var committed = 0
+        let register = {
+            draft.set(in: document.terrainEdits, validate: { throw CocoaError(.validationMissingMandatoryProperty) },
+                      commit: { committed += 1 }, discard: { discarded += 1 })
+        }
+        register()
+        try document.revert(toContentsOf: package, ofType: type)
+        try document.flushPendingDocumentEdits()
+        #expect(discarded == 1)
+        #expect(committed == 0)
+        #expect(try document.engine.projectJson() == original)
+        register()
+        document.close()
+        try document.flushPendingDocumentEdits()
+        #expect(discarded == 2)
+        #expect(committed == 0)
+        #expect(document.probe.writeCount == 1)
+    }
+
     private func save(_ document: NSDocument, to url: URL,
                       operation: NSDocument.SaveOperationType) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -238,13 +398,34 @@ struct DocumentPackageIOTests {
 }
 
 @MainActor
+private final class TerrainDraftValidationProbe { var valid = false }
+
+@MainActor
+private final class ControllerCloseApprovalProbe: NSObject {
+    var completion: ((Bool) -> Void)?
+    private(set) var callbacks = 0
+
+    @objc func controller(_ controller: NSDocumentController, didCloseAll: Bool,
+                          contextInfo: UnsafeMutableRawPointer?) {
+        callbacks += 1
+        let completion = completion
+        self.completion = nil
+        completion?(didCloseAll)
+    }
+}
+
+@MainActor
 private final class CloseApprovalProbe: NSObject {
     var completion: ((Bool) -> Void)?
     private(set) var callbacks = 0
+    private(set) weak var lastDocument: NSDocument?
+    private(set) var lastContext: UnsafeMutableRawPointer?
 
     @objc func document(_ document: NSDocument, shouldClose: Bool,
                         contextInfo: UnsafeMutableRawPointer?) {
         callbacks += 1
+        lastDocument = document
+        lastContext = contextInfo
         let completion = completion
         self.completion = nil
         completion?(shouldClose)
@@ -277,38 +458,23 @@ private final class PackageWriteProbe: @unchecked Sendable {
     }
 }
 
-private final class PackageProbeDocument: NSDocument {
+private final class PackageProbeDocument: DraftAwareDocument {
     let engine = Engine()
     let probe = PackageWriteProbe()
-    @MainActor lazy var pendingEdits = PendingDocumentEdits()
     private(set) var saveCallbacks = 0
+    private(set) var presentedErrors = 0
     override class var autosavesInPlace: Bool { true }
     override func save(to url: URL, ofType typeName: String,
                        for saveOperation: NSDocument.SaveOperationType,
                        completionHandler: @escaping (Error?) -> Void) {
         saveCallbacks += 1
-        pendingEdits.flush()
         super.save(to: url, ofType: typeName, for: saveOperation, completionHandler: completionHandler)
     }
-    override func autosave(withImplicitCancellability cancellable: Bool,
-                           completionHandler: @escaping (Error?) -> Void) {
-        pendingEdits.flush()
-        super.autosave(withImplicitCancellability: cancellable, completionHandler: completionHandler)
+    override func presentError(_ error: Error) -> Bool {
+        presentedErrors += 1
+        willNotPresentError(error)
+        return false
     }
-    override func duplicate() throws -> NSDocument {
-        pendingEdits.flush()
-        return try super.duplicate()
-    }
-    override func revert(toContentsOf url: URL, ofType typeName: String) throws {
-        pendingEdits.cancelAll()
-        try super.revert(toContentsOf: url, ofType: typeName)
-    }
-    override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
-                           contextInfo: UnsafeMutableRawPointer?) {
-        pendingEdits.flush()
-        super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
-    }
-    override func close() { pendingEdits.cancelAll(); super.close() }
     nonisolated override init() { super.init(); engine.newProject(name: "Package probe") }
     nonisolated override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool {
         typeName == "com.bettercartography.bcarto.project"
