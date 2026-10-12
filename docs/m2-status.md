@@ -245,9 +245,16 @@ attributes and WKB exactly (408/473/97/148 polygons). Styling, actual manual lab
 movement, Undo/Redo, Save As/reopen and regeneration from retained inputs after
 deleting the terrain layer passed. Changed bins with manual labels refused
 without changing the project or history; active-job Cancel also preserved both.
-Native testing found truncated/wrapped diagnostics and an AppKit sheet policy
-that blocked Quit during generation. The corrected head still needs fresh exact
-CI and native dialog/lifecycle checks; this record does not close #316.
+Native testing found truncated/wrapped diagnostics and blocked Quit while a
+class-generation sheet was open. The error correction passed a second full local
+CI run (1,089 Rust, 68 app, 21 Python; maximum scene regression +0.3%) and native
+layout checks, but native Quit still failed. The final candidate uses a private,
+cancellable tool window associated with its document. Busy Quit, native tool
+close, parent-document close, duplicate invocation, readable errors and successful
+regeneration now pass. Quit also preserves a prior parent opacity edit without
+publishing the in-flight class layer. The saved project, styles, manual labels and
+managed sources remain intact. Final exact-current-base CI remains the merge gate;
+this record does not yet close #316.
 [Native progress and remaining gates](https://github.com/johnymontana/better-cartography/issues/316#issuecomment-6118414605).
 
 The tint foundation [#428](https://github.com/johnymontana/better-cartography/pull/428)
