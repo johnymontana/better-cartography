@@ -1,0 +1,264 @@
+{
+  "status": "PASS",
+  "failed_samples": 0,
+  "pointwise_fixed_grid_oracle": {
+    "150": {
+      "all": {
+        "samples": 31329,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.006993281464991452,
+        "rmse_residual": 0.002263692526997984,
+        "maximum_bound": 0.03115154403041328,
+        "maximum_bound_utilization": 0.24043926435513124,
+        "worst": {
+          "pixel": [
+            35,
+            10
+          ],
+          "residual": 0.006135546046888374,
+          "bound": 0.025518070284170018
+        }
+      },
+      "interior": {
+        "samples": 30625,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.006993281464991452,
+        "rmse_residual": 0.0022645700020792097,
+        "maximum_bound": 0.03115154403041328,
+        "maximum_bound_utilization": 0.24043926435513124,
+        "worst": {
+          "pixel": [
+            35,
+            10
+          ],
+          "residual": 0.006135546046888374,
+          "bound": 0.025518070284170018
+        }
+      },
+      "rim": {
+        "samples": 704,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.00620296771595108,
+        "rmse_residual": 0.00222518621245988,
+        "maximum_bound": 0.030633378742734738,
+        "maximum_bound_utilization": 0.20668623576323308,
+        "worst": {
+          "pixel": [
+            0,
+            111
+          ],
+          "residual": -0.005728736234950738,
+          "bound": 0.027717066953182223
+        }
+      },
+      "tile_seams": {
+        "samples": 0,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.0,
+        "rmse_residual": null,
+        "maximum_bound": 0.0,
+        "maximum_bound_utilization": 0.0,
+        "worst": null
+      }
+    },
+    "300": {
+      "all": {
+        "samples": 125316,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.00754105291618512,
+        "rmse_residual": 0.002266282006266204,
+        "maximum_bound": 0.031151544030413283,
+        "maximum_bound_utilization": 0.24278237908612263,
+        "worst": {
+          "pixel": [
+            180,
+            304
+          ],
+          "residual": -0.00754105291618512,
+          "bound": 0.03106095650174871
+        }
+      },
+      "interior": {
+        "samples": 123904,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.00754105291618512,
+        "rmse_residual": 0.0022666181942782005,
+        "maximum_bound": 0.031151544030413283,
+        "maximum_bound_utilization": 0.24278237908612263,
+        "worst": {
+          "pixel": [
+            180,
+            304
+          ],
+          "residual": -0.00754105291618512,
+          "bound": 0.03106095650174871
+        }
+      },
+      "rim": {
+        "samples": 1412,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.005832547032236568,
+        "rmse_residual": 0.0022365845030158167,
+        "maximum_bound": 0.030734744907101447,
+        "maximum_bound_utilization": 0.21558539845338837,
+        "worst": {
+          "pixel": [
+            353,
+            171
+          ],
+          "residual": 0.005832547032236568,
+          "bound": 0.02705446228770276
+        }
+      },
+      "tile_seams": {
+        "samples": 1412,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.006393016474087743,
+        "rmse_residual": 0.0023788084791611878,
+        "maximum_bound": 0.030973388557373048,
+        "maximum_bound_utilization": 0.2105375960422655,
+        "worst": {
+          "pixel": [
+            255,
+            222
+          ],
+          "residual": 0.006393016474087743,
+          "bound": 0.03036520124797256
+        }
+      }
+    },
+    "600": {
+      "all": {
+        "samples": 502681,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.007314118661794655,
+        "rmse_residual": 0.002268624223532863,
+        "maximum_bound": 0.031151544030413283,
+        "maximum_bound_utilization": 0.24294926376359222,
+        "worst": {
+          "pixel": [
+            524,
+            191
+          ],
+          "residual": 0.00716028494669485,
+          "bound": 0.029472346759866465
+        }
+      },
+      "interior": {
+        "samples": 499849,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.007314118661794655,
+        "rmse_residual": 0.0022683380788978916,
+        "maximum_bound": 0.031151544030413283,
+        "maximum_bound_utilization": 0.24294926376359222,
+        "worst": {
+          "pixel": [
+            524,
+            191
+          ],
+          "residual": 0.00716028494669485,
+          "bound": 0.029472346759866465
+        }
+      },
+      "rim": {
+        "samples": 2832,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.006485104817954057,
+        "rmse_residual": 0.002318575740833588,
+        "maximum_bound": 0.030807974351927656,
+        "maximum_bound_utilization": 0.22934793660097452,
+        "worst": {
+          "pixel": [
+            354,
+            708
+          ],
+          "residual": -0.006477700320840829,
+          "bound": 0.028243987789220444
+        }
+      },
+      "tile_seams": {
+        "samples": 5656,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.006523033119648858,
+        "rmse_residual": 0.002347810365267387,
+        "maximum_bound": 0.03114806584039532,
+        "maximum_bound_utilization": 0.22954246589626826,
+        "worst": {
+          "pixel": [
+            581,
+            255
+          ],
+          "residual": -0.006523033119648858,
+          "bound": 0.028417543978971886
+        }
+      }
+    }
+  },
+  "physical_150dpi_footprints": {
+    "300": {
+      "residual_after_independent_sampling_bias": {
+        "samples": 31329,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.006857422629620736,
+        "rmse_residual": 0.002054731818900036,
+        "maximum_bound": 0.03883454989829872,
+        "maximum_bound_utilization": 0.22128537429413583,
+        "worst": {
+          "pixel": [
+            13,
+            58
+          ],
+          "residual": -0.006857422629620736,
+          "bound": 0.030989045938959108
+        }
+      },
+      "raw_fine_area_minus_coarse_centre_max": 0.014307526595489173,
+      "raw_fine_area_minus_coarse_centre_rmse": 0.0021952155692208535,
+      "predicted_sampling_bias_max": 0.012296218368960676,
+      "predicted_sampling_bias_rmse": 0.0007777524361261712,
+      "predicted_centre_vs_exact_bilinear_footprint_max": {
+        "coarse": 0.012320852346067723,
+        "fine": 0.0027579442967451406
+      },
+      "alpha": "all coarse/fine pixels and all referenced donors exactly opaque"
+    },
+    "600": {
+      "residual_after_independent_sampling_bias": {
+        "samples": 31329,
+        "failed_samples": 0,
+        "max_absolute_residual": 0.005387446065019421,
+        "rmse_residual": 0.001835830318493808,
+        "maximum_bound": 0.038838669430375575,
+        "maximum_bound_utilization": 0.19470364631447132,
+        "worst": {
+          "pixel": [
+            144,
+            124
+          ],
+          "residual": -0.00448704882712597,
+          "bound": 0.02304553053864647
+        }
+      },
+      "raw_fine_area_minus_coarse_centre_max": 0.015349482404514614,
+      "raw_fine_area_minus_coarse_centre_rmse": 0.0020377503184155067,
+      "predicted_sampling_bias_max": 0.012795816144739307,
+      "predicted_sampling_bias_rmse": 0.0008984093495347799,
+      "predicted_centre_vs_exact_bilinear_footprint_max": {
+        "coarse": 0.012320852346067723,
+        "fine": 0.0007717732930458965
+      },
+      "alpha": "all coarse/fine pixels and all referenced donors exactly opaque"
+    }
+  },
+  "limits": [
+    "No native or #40 human review inferred",
+    "No named feature selected yet; review controls must be fixed from independent topography before scale-pair assessment",
+    "No GPU/performance claim from Auto CLI",
+    "Quantization bounds apply only to mandatory opaque AOI and donors; partial/missing support refuses rather than excluding pixels"
+  ],
+  "image_hashes": {
+    "150": "caa36f4cd63972f9a89d0bd4e7660ee9135be4aed23e4a8097b3dc33cb8698f2",
+    "300": "6e084759be46bb0954a6b56dfc85a13f0c61d230abbacf00b6108853a6efe2e6",
+    "600": "07769e4f759ce20fe6b757efe564eaf99789f26c34b04623037118316c897bdc"
+  }
+}

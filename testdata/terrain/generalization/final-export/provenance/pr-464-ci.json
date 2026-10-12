@@ -1,0 +1,51 @@
+{
+  "pr": 464,
+  "result": "passed",
+  "merge": "71b7d016d55b17701f558224fcedee4b39b7e6d4",
+  "base": "0a5162de10f5f40185b874b14a890af39a9d6949",
+  "head": "cd6496ac254fdb0a2ed7108165407174ee045351",
+  "tree": "5132ec36dfebeef5c6e927288ab8a6d4a870b44c",
+  "engine": {
+    "passed": 1267,
+    "failed": 0,
+    "ignored": 8
+  },
+  "app": {
+    "passed": 106,
+    "suites": 16
+  },
+  "python_cache_fixture_tests": 21,
+  "scene_regression_max_percent": 1.6,
+  "scene_regression": [
+    "build_scene natural earth 110m: median 16.752 ms against 16.831 ms, 100 rounds interleaved in 4 s: -0.1 % (median of the rounds; middle half -7.1 to +4.9 %; tolerance +10 %) ok",
+    "render_rgba natural earth 110m: median 3.098 ms against 3.105 ms, 100 rounds interleaved in 3 s: -0.7 % (median of the rounds; middle half -3.9 to +3.3 %; tolerance +10 %) ok",
+    "build_scene 1M lines 1:25k: median 13.642 ms against 13.527 ms, 100 rounds interleaved in 3 s: +1.1 % (median of the rounds; middle half -3.2 to +5.6 %; tolerance +10 %) ok",
+    "first frame 1M points: median 1095.118 ms against 1084.274 ms, 12 rounds interleaved in 29 s: +1.6 % (median of the rounds; middle half -0.3 to +2.2 %; tolerance +10 %) ok"
+  ],
+  "steps": [
+    "::endgroup:: engine: Deployment targets ok (0s)",
+    "::endgroup:: engine: Build cache helper ok (1s)",
+    "::endgroup:: engine: Cargo profile key ok (0s)",
+    "::endgroup:: engine: Format ok (1s)",
+    "::endgroup:: engine: Clippy ok (31s)",
+    "::endgroup:: engine: JSON schemas up to date ok (4s)",
+    "::endgroup:: engine: Fetch Natural Earth fixtures ok (0s)",
+    "::endgroup:: engine: Test ok (348s)",
+    "::endgroup:: engine: Label placement budget ok (11s)",
+    "::endgroup:: engine: Scene budget ok (17s)",
+    "::endgroup:: engine: Scene regression gate ok (79s)",
+    "::endgroup:: engine: CLI smoke render ok (46s)",
+    "::endgroup:: engine: CLI smoke render, SQL style ok (1s)",
+    "::endgroup:: engine: CLI smoke export ok (4s)",
+    "::endgroup:: app: Metal toolchain ok (0s)",
+    "::endgroup:: app: Cargo profile key ok (1s)",
+    "::endgroup:: app: Build engine XCFramework and Swift bindings ok (77s)",
+    "::endgroup:: app: Generate and build the app ok (17s)",
+    "::endgroup:: app: App unit tests ok (13s)"
+  ],
+  "immutable_cache": "published engine/target and app/build",
+  "log": "/tmp/m2-315-exact-local-ci.log",
+  "log_sha256": "3a51e8c725cec54faa182454faff38c5d403848262dcb3f773dab27f31e5ac56",
+  "remote_guard": "Remote main/base and PR/head still match exact tuple; root retains final merge authority",
+  "skips": []
+}

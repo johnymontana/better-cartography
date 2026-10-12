@@ -3,16 +3,20 @@
 **Scope reconciled 2026-10-12; acceptance remains open.** The owner-approved
 [revised #40](https://github.com/johnymontana/better-cartography/issues/40) is the
 Terrain v1 execution/acceptance index. Required order is **M2 v1 → M3 v1 → M3.5 v2
-→ M4**, then the existing later milestones. This handoff implements documentation
-issue [#480](https://github.com/johnymontana/better-cartography/issues/480).
+→ M4**, then the existing later milestones. Documentation issue
+[#480](https://github.com/johnymontana/better-cartography/issues/480) closed with
+[#481](https://github.com/johnymontana/better-cartography/pull/481), merged as
+`f5ceee293ba19f190944776ffe0d209301002516`.
 Later on October 12, the owner explicitly resumed revised M2 and requested a new
-active goal. Authorized work now follows the queue below, beginning with this
-handoff; the scope amendment alone authorized no restart or release. This PR changes
-only documentation. Read [AGENTS.md](../AGENTS.md) and
+active goal. Authorized work follows the queue below; the scope amendment alone
+authorized no restart or release. This record changes only documentation.
+Read [AGENTS.md](../AGENTS.md) and
 [the accepted M1 handoff](m1-status.md) first.
 
 The record began on 2026-10-11 at main `dd1fc4bc696118928e220c0ab2aed22f2e58a675`.
-The current reconciliation baseline is main `35df1df90edf860ef00613f994caa3cb8f78110d`.
+The scope reconciliation recorded main `35df1df90edf860ef00613f994caa3cb8f78110d`.
+The current integration baseline, after #480 and #471 closed, is main
+`7729226a278418b9178c4c6e4bc293488a7776b5`.
 Scene integration, native editor implementation and Final export are merged; open
 algorithm acceptance, editor correctness/walkthrough, local-input integrity and v1
 qualification are distinguished below. Historical test tuples remain evidence for
@@ -38,7 +42,7 @@ Dependencies must merge before implementation of dependent features begins.
 | #30 | Bounded CPU/Metal executor | Merged in [#337](https://github.com/johnymontana/better-cartography/pull/337) |
 | #311 | Session commands, transactions and persistence | Merged in [#364](https://github.com/johnymontana/better-cartography/pull/364) |
 | #31 | Shading primitives and weighted shade combination | Merged in [#392](https://github.com/johnymontana/better-cartography/pull/392) |
-| #32 | Ground-unit generalization and map-scale blend | Foundation #429 merged; closeout [PR #470](https://github.com/johnymontana/better-cartography/pull/470) is draft/open at `4444e113`; its own visual/DPI criteria and current-base CI remain acceptance gates |
+| #32 | Ground-unit generalization and map-scale blend | Foundation #429 merged; [executed engineering/DPI evidence](../testdata/terrain/generalization/final-export/README.md) reviewed in draft [PR #470](https://github.com/johnymontana/better-cartography/pull/470); exact-current-base CI and merge remain pending |
 | #312 | Local light and horizon AO | Foundation #461 merged; evidence [PR #474](https://github.com/johnymontana/better-cartography/pull/474) is draft/open at `884189f3`; reconcile actual Preview/Final/appearance results and execute any relied-on helper before acceptance |
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
 | #313 | Masks | Foundation #419 merged; exported shoreline [PR #473](https://github.com/johnymontana/better-cartography/pull/473) is draft/open at `dcc3193d`; focused evidence is not its current-base full-CI/merge acceptance |
@@ -46,7 +50,7 @@ Dependencies must merge before implementation of dependent features begins.
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes merged in [#459](https://github.com/johnymontana/better-cartography/pull/459) after exact CI and final-product native checks |
 | #35, #315 | Scene integration and georeferenced raster/SVG export | Scene #462 accepted; export [#464](https://github.com/johnymontana/better-cartography/pull/464) merged as `a98be4e6` after exact CI/native/QGIS and CLI equivalence; #315 closed |
 | #36 | Native authoring | Implementation [#463](https://github.com/johnymontana/better-cartography/pull/463) merged as `0a5162de`; integrated verification and actual <300-second cartographer walkthrough remain open |
-| #471 | Focused numeric autosave correctness | [PR #475](https://github.com/johnymontana/better-cartography/pull/475) is draft/open at `60692c9f`; exact CI and six native checks pass, ordinary valid Tab/Shift-Tab and merge review remain pending |
+| #471 | Focused numeric autosave correctness | Closed by [PR #475](https://github.com/johnymontana/better-cartography/pull/475), merged as `7729226a`; exact-current-base CI, six native checks and ordinary valid Tab/Shift-Tab passed |
 | #476 | Local-input integrity | Open; closed prerequisites permit independent start when authorized; managed/linked network-denied cold recomputation and source-specific diagnostics still need qualification |
 | #320, #40 | V1 qualification and owner acceptance | Open; retained memory/cancel/integrity, measured latency, basic human workflow and visual sanity gates |
 | #317, #318, #477, #478, #479 | Required Terrain v2 | Open in milestone 12; execute after accepted M3, before M4; frozen development branches are not shipped v1 capabilities |
@@ -69,17 +73,17 @@ October 12 audit found ten open M2 issues and no explicit dependency on
 #317/#318/#477/#478/#479; references to them are dispositions. Milestone counters
 can include pull requests and are not the issue inventory.
 
-1. Finish this #480 documentation review; resume #471/#475's ordinary valid
-   Tab/Shift-Tab native check and guarded merge. Its successful CI is already recorded
-   below; rerun if the tested base or head moves.
-2. Finish the existing #32/#470, #312/#474 and #313/#473 acceptance PRs, preserving
+The #480 scope handoff and #471 focused-text correction are closed after their
+exact-current-base gates; the final native Tab/Shift-Tab check also passed.
+
+1. Finish the existing #32/#470, #312/#474 and #313/#473 acceptance PRs, preserving
    their own criteria and avoiding duplicate algorithm implementation or unneeded runs.
-3. Finish #314 composition/DPI and #36 editor/walkthrough acceptance against accepted
+2. Finish #314 composition/DPI and #36 editor/walkthrough acceptance against accepted
    #35/#315 and the final editor fixes. #476 can proceed independently from its closed
    #29/#311/#35/#315 prerequisites; it need not wait for retouch or the human walkthrough.
-4. Qualify #320 on the accepted v1 artifact; complete #40's native, visual sanity and
+3. Qualify #320 on the accepted v1 artifact; complete #40's native, visual sanity and
    one-cartographer <300-second workflow, then obtain owner acceptance.
-5. Begin M3 #321/#41 under #50. Milestone 12 and optional milestone 10 do not block
+4. Begin M3 #321/#41 under #50. Milestone 12 and optional milestone 10 do not block
    this transition. After M3 acceptance, complete #317 → #318 → #477 → #478 → #479
    before M4. #317 supplies compatibility tests; #318 owns integrated replacement,
    so neither feature depends on the other's acceptance in a cycle.
@@ -169,32 +173,60 @@ has not edited #328, #50, #321, #41 or any other-milestone issue.**
   The issue remains open; this is not the timed cartographer walkthrough.
 - **#315 export:** [#464](https://github.com/johnymontana/better-cartography/pull/464)
   merged as `a98be4e6d5aef806aeba04ad9a9265a6b1023048`, exact tested tree
-  `5132ec36dfebeef5c6e927288ab8a6d4a870b44c`. Final CI passed 1,267 Rust tests
+  `5132ec36dfebeef5c6e927288ab8a6d4a870b44c`: merge
+  `71b7d016d55b17701f558224fcedee4b39b7e6d4`, base
+  `0a5162de10f5f40185b874b14a890af39a9d6949`, head
+  `cd6496ac254fdb0a2ed7108165407174ee045351`. Final CI passed 1,267 Rust tests
   (eight existing ignored), 106 app tests, 21 Python checks and maximum A/B +1.6%.
   Native PNG/Byte and nonempty UInt16 color-relief TIFF/SVG, independent QGIS alignment,
   cancellation/retry and native/CLI pixel/georeferencing equivalence passed. The
-  historical candidate narrative below predates this closure. It is not evidence of
-  #476's OS-network-denied, cache-cleared managed-and-linked cold workflow.
+  historical candidate narrative below predates this closure. The full log SHA-256 is
+  `3a51e8c725cec54faa182454faff38c5d403848262dcb3f773dab27f31e5ac56`;
+  [accepted receipt](https://github.com/johnymontana/better-cartography/pull/464#issuecomment-6126190964).
+  It is not evidence of #476's OS-network-denied, cache-cleared managed-and-linked
+  cold workflow.
 - **Merged corrections:** render-preview redraw [#467](https://github.com/johnymontana/better-cartography/pull/467)
   (`990006e3`), fragmented-header HTTP fixture [#469](https://github.com/johnymontana/better-cartography/pull/469)
   (`ed4bf3e4`) and draft cancellation [#472](https://github.com/johnymontana/better-cartography/pull/472)
-  (`35df1df9`) are on main. They do not resolve #471 or the separate historical #293.
-- **#471 remains unmerged:** draft [#475](https://github.com/johnymontana/better-cartography/pull/475)
-  at `60692c9fda0a9c0b156c1a1554282d23cdde1d07` passed exact CI merge
+  (`35df1df9`) are on main. #471's separate correction is recorded below;
+  the historical #293 remains open.
+- **#471 closed:** [#475](https://github.com/johnymontana/better-cartography/pull/475)
+  merged as `7729226a278418b9178c4c6e4bc293488a7776b5`, matching exact tested tree
+  `2d93c927a16dc61fed30b6ac742f4d98463e9623`. Final CI passed merge
+  `378db04590493b0264f56cafd5ab2a7e0059403e`, base
+  `f5ceee293ba19f190944776ffe0d209301002516`, head
+  `4770513cf57c2f6be2f78b58a7ae60ad162b1e68`: **1,268 Rust / eight existing
+  ignored, 113 app, 21 Python**, with every required workflow stage passing.
+  Full log SHA-256: `d43a4d15cb568c3af1485e012e1d1bee7c4fb0e65e9a5ee0946a74289b39c9f2`.
+  The prior source-identical candidate
+  `60692c9fda0a9c0b156c1a1554282d23cdde1d07` also passed exact CI merge
   `7f91d7f270b7fee5048fbecfa398598c72ded622`, base
   `35df1df90edf860ef00613f994caa3cb8f78110d`, head
   `60692c9fda0a9c0b156c1a1554282d23cdde1d07`: **1,268 Rust / eight existing
   ignored, 113 app, 21 Python**; required GPU/fixtures, schemas/lint, budget gates,
   CLI smoke, bindings/app and immutable cache publication passed. Engine source was
   unchanged, so A/B performed no comparison and has no regression percentage.
-  [Exact receipt](https://github.com/johnymontana/better-cartography/pull/475#issuecomment-6128794903).
+  [Prior exact receipt](https://github.com/johnymontana/better-cartography/pull/475#issuecomment-6128794903).
   Six native checks passed on the source-identical candidate: focused `3` through
   real autosave and continued `380`; invalid Tab refusal/Escape; one Undo restoring
   the complete saved project; equivalent map-scale continuation; Save/close/reopen;
-  and operation selection retiring lexical spelling. **Ordinary valid Tab/Shift-Tab
-  on this exact build is still pending**, as is guarded merge review. Three old-control
-  hidden-host runs passed and did not reproduce the native failure; they are not red
-  proof. Actual native before/after is the regression evidence, not a human quality gate.
+  and operation selection retiring lexical spelling. The final native check also
+  passed ordinary valid Tab from radius 390 to Preview Directions, Shift-Tab from
+  valid 16 back to Radius, and restoration to radius 380/directions 8 with the entire
+  saved project and managed assets unchanged. Candidate binaries were reverified;
+  the native app sources match the final rebased head. Three old-control hidden-host
+  runs passed and did not reproduce the native failure; they are not red proof.
+  Actual native before/after is the regression evidence, not a human quality gate.
+- **#32 downstream evidence:** the [committed bundle](../testdata/terrain/generalization/final-export/README.md)
+  records 659,326 point samples and 62,658 common physical footprints with zero
+  failures across actual fixed-scale 150/300/600-DPI exports. The same-frame stored
+  25k/500k comparison includes an executed independent DEM-backed R1/R2/V1
+  engineering assessment. Accepted #35 pan/zoom/reprojection checks preserve stored
+  source/grid/settings. Those CLI exports used CPU fallback; required-Metal/full-tiled
+  algorithm gates are separately recorded in accepted #464 CI. These are results
+  for their exact builds, not new execution on PR #470's current head. Current-base
+  CI and merge remain pending. #479's full two-cartographer/Eduard review, #40's v1
+  workflow/visual-sanity gates and #320 qualification remain separate.
 - **Open verification work:** #470/#473/#474 remain draft PRs, not accepted outputs
   merely because foundation code merged. #314's varying-ramp DPI extension is
   source-reviewed but unexecuted; that review is not a pass. Reuse valid #315 and
@@ -202,7 +234,9 @@ has not edited #328, #50, #321, #41 or any other-milestone issue.**
 
 Local receipts retain detailed source/product hashes and logs:
 `/tmp/m2-471-focused-text-source/exact-ci-result.json`, `/tmp/m2-471-local-ci.log`,
-`/tmp/m2-471-native/native-result.json` and `/tmp/m2-315-native`. Durable PR/issue
+`/tmp/m2-471-native/native-result.json`, `/tmp/m2-471-native/tab-native-result.json`,
+`/tmp/m2-v1-resume-20261012/475-exact-ci-result.json`,
+`/tmp/m2-v1-resume-20261012/475-merge-result.json` and `/tmp/m2-315-native`. Durable PR/issue
 links above are the handoff index; a `/tmp` path alone is not a portable acceptance artifact.
 
 ## Engineering contracts to preserve

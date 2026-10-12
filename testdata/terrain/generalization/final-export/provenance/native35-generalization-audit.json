@@ -1,0 +1,82 @@
+{
+  "audited_utc": "2026-10-12T08:06:39.149340+00:00",
+  "source": "/tmp/m2-35-native/picture-fix/generalization.bcarto",
+  "snapshot": "/tmp/m2-35-native/picture-fix/generalization-closed-snapshot/saved-copy.bcarto",
+  "snapshot_file_sha256": {
+    "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+    "assets/terrain/fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489.bin": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489",
+    "manifest.json": "20a1a86dd90de6085c5022d5dec6271fac2cb59283513accb7b5e5a1094375bc",
+    "project.json": "7052cae7a9965e1db47a2f76518a4cefa1d47b4b64287ee71144a2051ef46fc8"
+  },
+  "baseline_source": "/tmp/m2-35-native/generalization.bcarto",
+  "baseline_project_hash_verified": true,
+  "only_parsed_changes": [
+    "schema_version 3→4",
+    "view extent from Zoom to Fit",
+    "terrain map_scale_denominator 500000→158878.04878048782"
+  ],
+  "committed_scale": 158878.04878048782,
+  "unsubmitted_50000_draft_not_saved": true,
+  "view": {
+    "extent": {
+      "min_x": 2608100.1749807,
+      "min_y": 1110460.89397941,
+      "max_x": 2612363.1749807,
+      "max_y": 1114783.89397941
+    },
+    "rotation_deg": 0.0
+  },
+  "crs": {
+    "kind": "epsg",
+    "code": 2056
+  },
+  "terrain_invariants": {
+    "sources": {
+      "unchanged": true,
+      "semantic_sha256": "955a4328acba0c4be322b9f5ccdfdf0de218b743871a2f21ba46c808c24f592d"
+    },
+    "processing": {
+      "unchanged": true,
+      "semantic_sha256": "4aa1d04b5b7e3ec5c39a099a169bf6d1ceb3255bdc6ef9ce47bf74e7d6a6f57a"
+    },
+    "preprocessing": {
+      "unchanged": true,
+      "semantic_sha256": "c697caf7e6f9758d204618968d7f527a58b9702d115bae64ca216dd85fa87418"
+    },
+    "managed_files": {
+      "unchanged": true,
+      "semantic_sha256": "e2296e1cd3023b4c52044d7e8fbfb669ba599ac6992c9f68cf7b1c2e382204c5"
+    },
+    "pipeline": {
+      "unchanged": true,
+      "semantic_sha256": "7507847fff620230cb85f4e0b06556618da381a431c490dadf8b64b90e384552"
+    },
+    "legacy_notes": {
+      "unchanged": true,
+      "semantic_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "legacy": {
+      "unchanged": true,
+      "semantic_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+    }
+  },
+  "managed_assets": {
+    "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+      "baseline_sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+      "saved_sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+      "unchanged": true
+    },
+    "assets/terrain/fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489.bin": {
+      "baseline_sha256": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489",
+      "saved_sha256": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489",
+      "unchanged": true
+    }
+  },
+  "presets_unchanged": true,
+  "layer_order_unchanged": true,
+  "native_observations_source": "Parent-reported CUA; this is independent file verification, not a replay",
+  "limits": [
+    "Active-drag Preview transient was not captured; deterministic gesture/submitted-quality tests cover that distinction.",
+    "Final was observed queued immediately before Save/Close; this audit verifies saved state, not worker execution timing."
+  ]
+}

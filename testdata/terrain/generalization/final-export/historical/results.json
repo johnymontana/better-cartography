@@ -1,0 +1,48 @@
+{
+  "status": "PASS frozen physical-DPI protocol and selected-landform engineering assessment",
+  "invocation": "python3 /tmp/m2-32-final-export/verify.py --execute /tmp/m2-32-final-export/run-01 --assessment-pair",
+  "exit": 0,
+  "commands": 12,
+  "exports": 6,
+  "predeclaration_hashes_unchanged": true,
+  "source_inventory_unchanged": true,
+  "package_before_after_exports_equal": true,
+  "point_samples": 659326,
+  "physical_footprints": 62658,
+  "failed_samples": 0,
+  "backend": "Every export stderr reports warning: no Metal device; Auto CPU fallback. No actual GPU claim.",
+  "assessment_pair_descriptive_only": {
+    "physical_layout_scale": 100000,
+    "stored_generalization_scales": [
+      25000,
+      500000
+    ],
+    "dimensions": [
+      709,
+      709
+    ],
+    "changed_pixels": 406790,
+    "total_pixels": 502681,
+    "maximum_grayscale_code_difference": 31,
+    "all_alpha_255": true,
+    "scope": "Post-run descriptive measurement only; not an acceptance threshold and not matched-scale printed products."
+  },
+  "limits": [
+    "The donor reference uses the actual generalization graph, so this is independent sampling/layout verification, not a second independent generalization implementation.",
+    "The frozen bound includes both RGBA8 encoding intervals and independent centre/area sampling bias; this result is not the 1e-4 CPU/Metal algorithm gate.",
+    "No native interaction, performance result or #40 human review is inferred.",
+    "Descriptive DEM-backed R1/R2/V1 visual engineering assessment covers this window only; no official toponyms or quantitative universal morphology preservation asserted."
+  ],
+  "engineering_assessment": {
+    "status": "PASS selected descriptive DEM-backed controls",
+    "controls": [
+      "R1 eastern crest",
+      "R2 western spur",
+      "V1 central valley"
+    ],
+    "report": "engineering-assessment.md",
+    "figure": "paired-engineering-controls.png",
+    "independent_dem_profiles": "independent-dem-profiles.png",
+    "human_review_40": "separate; not completed by this check"
+  }
+}

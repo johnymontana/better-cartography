@@ -1,0 +1,30 @@
+{
+  "status": "source preparation only; no map exports executed",
+  "checks": [
+    "original four-file fixture inventory exact",
+    "independent affine/bilinear integral and rounded-overlap self-tests passed"
+  ],
+  "files": {
+    "plan.json": {
+      "bytes": 4184,
+      "sha256": "bd69940c33333bd78cf2123ba2fe49726718ee1f65b5aa4ed101c675de6c778d"
+    },
+    "source-document.json": {
+      "bytes": 8801,
+      "sha256": "e1dd95cc902defa4c4a4d265e4def6b1b16464aef0184cbf470b386b50a1839a"
+    },
+    "verify.py": {
+      "bytes": 19126,
+      "sha256": "99cefbc5db37788a857b5a1592fc7cbd3e80cf5e09ad592140d72e0cb8df41b4"
+    },
+    "README.md": {
+      "bytes": 9332,
+      "sha256": "c34c7f119a1a472d2d55e8f0813cb9862af0adedb3755053cf6c169a03e7e424"
+    },
+    "landform-controls.json": {
+      "bytes": 1033,
+      "sha256": "1158f4523fba04cb318cfe8b44f1f8b59fa3762bb6527306148866f65eb961d0"
+    }
+  },
+  "pre_execution_refinement": "Common-footprint backend proof separately includes donor coefficient L1 times the unchanged1e-4 field gate; no export has run and no measured threshold was fitted."
+}

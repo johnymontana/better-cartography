@@ -1,0 +1,28 @@
+{
+  "status": "Historical prepared-bundle checks passed; at this preparation snapshot, repository review and current-base CI were pending",
+  "historical_run": {
+    "commands": 12,
+    "exports": 6,
+    "point_samples": 659326,
+    "physical_footprints": 62658,
+    "failures": 0,
+    "backend": "CPU fallback; no Metal device in CLI diagnostics"
+  },
+  "portable_checks": [
+    "all Python files parse",
+    "frozen numerical code and plan bytes exact",
+    "literal bilinear/integral/rounded-overlap self-tests passed",
+    "historical genuine package semantic/hash admission passed",
+    "fresh typed-CLI new/add/preset-builtin/validate all exit0",
+    "fresh package semantic/hash admission passed",
+    "Retained historical artifacts byte-identical; generated DEM lattice omitted with original hash in publication-transform.json"
+  ],
+  "new_render_or_build": false,
+  "new_fixture_recipe": "provenance/recreation/fixture-receipt.json",
+  "snapshot_date": "2026-10-12",
+  "remaining_at_preparation": [
+    "coordinator review and evidence/docs publication",
+    "HTTP fixture issue #468 (PR #469), preview redraw PR #467 and this evidence branch require separate exact-CI/source-equivalence disposition before any newer-head claim",
+    "#40 human review and #320 performance remain separate"
+  ]
+}

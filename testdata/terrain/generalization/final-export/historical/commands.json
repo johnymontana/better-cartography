@@ -1,0 +1,217 @@
+[
+  {
+    "label": "scale100k-scale",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-32-final-export/run-01/scale100k.bcarto",
+      "scale",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "100000"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-32-final-export/run-01/scale100k.bcarto scale c90d7e7e-d31e-4f25-8cab-db4eda18f056 100000",
+    "exit": 0
+  },
+  {
+    "label": "scale100k-validate",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-32-final-export/run-01/scale100k.bcarto",
+      "validate",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-32-final-export/run-01/scale100k.bcarto validate c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+    "exit": 0
+  },
+  {
+    "label": "donor-grid-export",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "export",
+      "/tmp/m2-32-final-export/run-01/scale100k.bcarto",
+      "--out",
+      "/tmp/m2-32-final-export/run-01/donor-grid.png",
+      "--extent",
+      "2608296.6749807,1110657.39397941,2612166.6749807,1114587.39397941",
+      "--width",
+      "129",
+      "--height",
+      "131",
+      "--dpi",
+      "84.66666666666666",
+      "--terrain-layer",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a export /tmp/m2-32-final-export/run-01/scale100k.bcarto --out /tmp/m2-32-final-export/run-01/donor-grid.png --extent 2608296.6749807,1110657.39397941,2612166.6749807,1114587.39397941 --width 129 --height 131 --dpi 84.66666666666666 --terrain-layer c90d7e7e-d31e-4f25-8cab-db4eda18f056 --transparent --world-file",
+    "exit": 0
+  },
+  {
+    "label": "scale100k-150-export",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "export",
+      "/tmp/m2-32-final-export/run-01/scale100k.bcarto",
+      "--out",
+      "/tmp/m2-32-final-export/run-01/scale100k-150.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "30x30",
+      "--dpi",
+      "150",
+      "--terrain-layer",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a export /tmp/m2-32-final-export/run-01/scale100k.bcarto --out /tmp/m2-32-final-export/run-01/scale100k-150.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 30x30 --dpi 150 --terrain-layer c90d7e7e-d31e-4f25-8cab-db4eda18f056 --transparent --world-file",
+    "exit": 0
+  },
+  {
+    "label": "scale100k-300-export",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "export",
+      "/tmp/m2-32-final-export/run-01/scale100k.bcarto",
+      "--out",
+      "/tmp/m2-32-final-export/run-01/scale100k-300.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "30x30",
+      "--dpi",
+      "300",
+      "--terrain-layer",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a export /tmp/m2-32-final-export/run-01/scale100k.bcarto --out /tmp/m2-32-final-export/run-01/scale100k-300.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 30x30 --dpi 300 --terrain-layer c90d7e7e-d31e-4f25-8cab-db4eda18f056 --transparent --world-file",
+    "exit": 0
+  },
+  {
+    "label": "scale100k-600-export",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "export",
+      "/tmp/m2-32-final-export/run-01/scale100k.bcarto",
+      "--out",
+      "/tmp/m2-32-final-export/run-01/scale100k-600.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "30x30",
+      "--dpi",
+      "600",
+      "--terrain-layer",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a export /tmp/m2-32-final-export/run-01/scale100k.bcarto --out /tmp/m2-32-final-export/run-01/scale100k-600.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 30x30 --dpi 600 --terrain-layer c90d7e7e-d31e-4f25-8cab-db4eda18f056 --transparent --world-file",
+    "exit": 0
+  },
+  {
+    "label": "assessment-25000-scale",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-32-final-export/run-01/assessment-25000.bcarto",
+      "scale",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "25000"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-32-final-export/run-01/assessment-25000.bcarto scale c90d7e7e-d31e-4f25-8cab-db4eda18f056 25000",
+    "exit": 0
+  },
+  {
+    "label": "assessment-25000-validate",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-32-final-export/run-01/assessment-25000.bcarto",
+      "validate",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-32-final-export/run-01/assessment-25000.bcarto validate c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+    "exit": 0
+  },
+  {
+    "label": "assessment-25000-export",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "export",
+      "/tmp/m2-32-final-export/run-01/assessment-25000.bcarto",
+      "--out",
+      "/tmp/m2-32-final-export/run-01/assessment-25000.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "30x30",
+      "--dpi",
+      "600",
+      "--terrain-layer",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a export /tmp/m2-32-final-export/run-01/assessment-25000.bcarto --out /tmp/m2-32-final-export/run-01/assessment-25000.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 30x30 --dpi 600 --terrain-layer c90d7e7e-d31e-4f25-8cab-db4eda18f056 --transparent --world-file",
+    "exit": 0
+  },
+  {
+    "label": "assessment-500000-scale",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-32-final-export/run-01/assessment-500000.bcarto",
+      "scale",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "500000"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-32-final-export/run-01/assessment-500000.bcarto scale c90d7e7e-d31e-4f25-8cab-db4eda18f056 500000",
+    "exit": 0
+  },
+  {
+    "label": "assessment-500000-validate",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-32-final-export/run-01/assessment-500000.bcarto",
+      "validate",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-32-final-export/run-01/assessment-500000.bcarto validate c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+    "exit": 0
+  },
+  {
+    "label": "assessment-500000-export",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "export",
+      "/tmp/m2-32-final-export/run-01/assessment-500000.bcarto",
+      "--out",
+      "/tmp/m2-32-final-export/run-01/assessment-500000.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "30x30",
+      "--dpi",
+      "600",
+      "--terrain-layer",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a export /tmp/m2-32-final-export/run-01/assessment-500000.bcarto --out /tmp/m2-32-final-export/run-01/assessment-500000.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 30x30 --dpi 600 --terrain-layer c90d7e7e-d31e-4f25-8cab-db4eda18f056 --transparent --world-file",
+    "exit": 0
+  }
+]

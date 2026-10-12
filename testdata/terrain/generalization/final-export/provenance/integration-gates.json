@@ -1,0 +1,39 @@
+{
+  "recorded_export": {
+    "pr": 464,
+    "issue": 315,
+    "accepted_main": "a98be4e6d5aef806aeba04ad9a9265a6b1023048",
+    "exact_ci": "pr-464-ci.json",
+    "published_evidence": "https://github.com/johnymontana/better-cartography/pull/464#issuecomment-6126190964"
+  },
+  "recorded_canvas": {
+    "pr": 462,
+    "issue": 35,
+    "accepted_main": "2ceaf6cb2745b9fd96050111e068d0eb3353fca0",
+    "head": "461bfcea1b7555e084443165dc0ef0b545a66716",
+    "base": "cebb148820ee31cb30167f89821c82a26c9b4de2",
+    "exact_ci_merge": "d60517f5c1400491255f16b99682133c1fe3e86b",
+    "published_evidence": "https://github.com/johnymontana/better-cartography/issues/35#issuecomment-6120386913"
+  },
+  "scope": "Historical preparation snapshot. No prior pass is relabelled as later-head CI; evidence-branch merge gates are recorded separately in its pull request.",
+  "evidence_branch": {
+    "name": "codex/m2-generalization-acceptance",
+    "base": "a98be4e6d5aef806aeba04ad9a9265a6b1023048",
+    "ci_at_preparation": "pending; historical passes are not new-branch validation"
+  },
+  "snapshot_date": "2026-10-12",
+  "followups_at_preparation": [
+    {
+      "pr": 469,
+      "status": "not evaluated by this bundle; require coordinator exact-current-base CI/ref verification before relying on newer integrated head",
+      "issue": 468,
+      "description": "HTTP fixture isolation"
+    },
+    {
+      "pr": 467,
+      "status": "not evaluated by this bundle; require coordinator exact-current-base CI/ref verification before relying on newer integrated head",
+      "issue": 465,
+      "description": "Preview redraw"
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "prepared_bundle_manifest": {
+    "bytes": 13851,
+    "sha256": "fa64cfcc895a8745831d794c7943c42e8dcc14b00cef57cf5b47bf8c72b21af7"
+  },
+  "changes": {
+    "README.md": {
+      "prepared": {
+        "bytes": 7335,
+        "sha256": "43c943a50d405ade5f248437ce12fe115ab364634da4255452ec2384a1144b20"
+      },
+      "published": {
+        "bytes": 7927,
+        "sha256": "74ca2f2d49dbaef244ffaeac7d9eee3616d254ee6a5211fe27de142957a980c8"
+      }
+    },
+    "REPRODUCING.md": {
+      "prepared": {
+        "bytes": 5862,
+        "sha256": "38aa160f8d43590af7d4d79b0e7d1c5759850770e4df41dd046fdd47ed439bee"
+      },
+      "published": {
+        "bytes": 5841,
+        "sha256": "ff1da80898345d4c041c3cb167f4d4ce872711c3f4b80c1fc47854aa8b85b21a"
+      }
+    },
+    "validation.json": {
+      "prepared": {
+        "bytes": 1051,
+        "sha256": "cfc957e86b1344a83dc27e4c84d17be8daf90942582e9a3fbb804088f1bd2d41"
+      },
+      "published": {
+        "bytes": 1305,
+        "sha256": "3dc750aacf5e44a8a2e06617bcc2fce214b31f6201dbc621d0340e6a62d67258"
+      }
+    },
+    "provenance/cli-cd6496a.json": {
+      "prepared": {
+        "bytes": 562,
+        "sha256": "dfdfff8939015abbfbd45b4112ecaa240c8422909efb2bd5bc6cc0fb67d7cecf"
+      },
+      "published": {
+        "bytes": 522,
+        "sha256": "a1f164fb6a448599eb42e96419ca0397f8e9cd1db9a4fee13cdbc014d9ef9797"
+      }
+    },
+    "provenance/integration-gates.json": {
+      "prepared": {
+        "bytes": 1187,
+        "sha256": "57a1b1616274b189cdd4ca1db779e35b2377847f28ce68951a3455458220a3d9"
+      },
+      "published": {
+        "bytes": 1624,
+        "sha256": "df4fa97c68e4cd12277e6980408314df67eb2b4bd2ea2e9d516de85cc1ac4d6f"
+      }
+    },
+    "provenance/native35-zoom-source-audit.json": {
+      "prepared": {
+        "bytes": 7759,
+        "sha256": "655513e8aa64b82b3e8f7370c84e6a7b38c832c1e22b3424935de70593ce481c"
+      },
+      "published": {
+        "bytes": 7719,
+        "sha256": "1a4963990771cd0e93caca96fe36110e2ca0cf3f94f37e3fd4c90f12d3334481"
+      }
+    }
+  },
+  "omitted": {
+    "INTEGRATION.md": {
+      "bytes": 1814,
+      "sha256": "40527c494abef21d57678249cdabe06e735fbc15de8eeb86146d8dcb0221cf66",
+      "reason": "Coordinator-only placement instructions superseded by repository integration."
+    },
+    "historical/independent-dem.json": {
+      "bytes": 253320,
+      "sha256": "967d5815f7466cbf1419319ff521f7b28d6d4a7846f9bafa56dba12d6e44ed81",
+      "reason": "Generated 101\u00d7101 raw-height lattice omitted; regenerate from the pinned fetched source. Exact selected control profiles and small QA figures remain."
+    }
+  },
+  "privacy": "Only two machine-home prefixes in provenance were replaced with <repository>/. Historical /tmp receipts remain unchanged. No source package, DEM, generated height lattice, build output or credential is included.",
+  "scope": "Documentation packaging only; frozen numerical oracle, predeclared plan and retained historical result files are unchanged."
+}
