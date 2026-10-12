@@ -283,3 +283,112 @@ fn native_gesture_presets_and_invalid_pipeline_use_one_shared_history() {
     assert!(engine.set_terrain_pipeline(id, bad).is_err());
     assert_eq!(engine.project_json().unwrap(), good);
 }
+
+#[test]
+fn typed_shading_fields_roundtrip_and_invalid_combine_preserves_undo_redo() {
+    use super::core::{TerrainInput as I, TerrainOperation as O};
+    let (_dir, path) = fixture();
+    let engine = Engine::new();
+    let id = import(&engine, options(&path));
+    let original = engine.project_json().unwrap();
+    let mut pipeline: core::TerrainPipeline = engine
+        .terrain_pipeline(id.clone())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let classic = pipeline.nodes[0].id;
+    pipeline.nodes[0].operation = O::Classic {
+        elevation: I::OriginalElevation,
+        algorithm: core::ClassicAlgorithm::HornLambertV1,
+        azimuth_deg: -45.0,
+        altitude_deg: 37.0,
+        z_factor: 1.75,
+    };
+    let mark = core::TerrainNodeId::new();
+    let slope = core::TerrainNodeId::new();
+    let aspect = core::TerrainNodeId::new();
+    let combine = core::TerrainNodeId::new();
+    for (node, operation) in [
+        (
+            mark,
+            O::Multidirectional {
+                elevation: I::OriginalElevation,
+                algorithm: core::MultidirectionalAlgorithm::MarkV1,
+                altitude_deg: 30.0,
+                z_factor: 2.0,
+            },
+        ),
+        (
+            slope,
+            O::SlopeDegreesV1 {
+                elevation: I::OriginalElevation,
+            },
+        ),
+        (
+            aspect,
+            O::AspectDegreesV1 {
+                elevation: I::OriginalElevation,
+            },
+        ),
+        (
+            combine,
+            O::CombineShadeV1 {
+                inputs: vec![
+                    core::WeightedShade {
+                        input: I::Node { id: classic },
+                        weight: 2.0,
+                    },
+                    core::WeightedShade {
+                        input: I::Node { id: mark },
+                        weight: 1.0,
+                    },
+                ],
+            },
+        ),
+    ] {
+        pipeline.nodes.push(core::TerrainNode {
+            id: node,
+            enabled: true,
+            bypass: None,
+            operation,
+        });
+    }
+    pipeline.nodes[1].operation = O::ShadeToColorV1 {
+        shade: I::Node { id: combine },
+    };
+    let typed: TerrainPipelineSpec = pipeline.clone().try_into().unwrap();
+    assert!(
+        engine
+            .validate_terrain_pipeline(typed.clone())
+            .unwrap()
+            .is_empty()
+    );
+    assert!(engine.set_terrain_pipeline(id.clone(), typed).unwrap());
+    let roundtrip: core::TerrainPipeline = engine
+        .terrain_pipeline(id.clone())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(roundtrip, pipeline);
+    let changed = engine.project_json().unwrap();
+    engine.undo().unwrap();
+    assert_eq!(engine.project_json().unwrap(), original);
+    assert!(engine.can_redo());
+    let mut invalid = pipeline;
+    let O::CombineShadeV1 { inputs } = &mut invalid.nodes.last_mut().unwrap().operation else {
+        panic!()
+    };
+    inputs[0].input = I::Node { id: slope };
+    let invalid: TerrainPipelineSpec = invalid.try_into().unwrap();
+    assert!(
+        !engine
+            .validate_terrain_pipeline(invalid.clone())
+            .unwrap()
+            .is_empty()
+    );
+    assert!(engine.set_terrain_pipeline(id, invalid).is_err());
+    assert_eq!(engine.project_json().unwrap(), original);
+    assert!(engine.can_redo());
+    engine.redo().unwrap();
+    assert_eq!(engine.project_json().unwrap(), changed);
+}

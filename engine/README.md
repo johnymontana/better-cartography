@@ -1245,9 +1245,10 @@ source, execution and editor issues. This foundation does not yet render terrain
 
 ## Tiled terrain execution
 
-The shared executor runs the legacy classic hillshade followed by linear grayscale
-color conversion from prepared physical elevations. It does not yet add terrain
-to the canvas or implement the later M2 algorithms. `auto` uses Metal where admitted
+The shared executor supports physical Horn classic, Mark multidirectional,
+physical slope/aspect fields, weighted scalar-shade combination, and the preserved
+legacy classic/equal-four algorithms. Color output uses linear grayscale conversion.
+It does not yet add terrain to the canvas or implement later M2 composition. `auto` uses Metal where admitted
 and records equivalent CPU fallback reasons; `metal` requires actual GPU execution.
 
 ```sh
@@ -1256,6 +1257,12 @@ carto terrain run /path/to/dem.tif --vertical-unit metres \
   --resolution 30 --width 2048 --height 2048 --tile-size 512 --backend auto
 carto terrain benchmark --width 10000 --height 10000 --backend metal --budget-mib 256
 carto terrain kernel-info
+# Explicit typed graph; omission preserves the legacy classic default.
+carto terrain run /path/to/dem.tif \
+  --pipeline ../testdata/terrain/shading-reference/mark-pipeline.json \
+  --vertical-unit metres --processing-crs EPSG:2056 \
+  --origin-x 2600000 --origin-y 1200000 --resolution 30 \
+  --width 2048 --height 2048 --backend metal
 ```
 
 `run` prepares the source and streams tiles to a checksum and timing report; it
@@ -1266,6 +1273,19 @@ terrain bytes. Source generation is not a native read/warp measurement, and leas
 bytes are not whole-process RSS. The budget is capped at 2 GiB and one quarter of
 physical RAM. Later integrated qualification measures process footprint and
 interactive performance separately.
+
+A supplied pipeline is the shared `TerrainPipeline` JSON (version 1), with typed
+input IDs and a final Color output. Small [classic, Mark and combined example
+graphs](../testdata/terrain/shading-reference/) are committed beside the pinned
+reference recipe. `classic`/`multidirectional` choose explicit
+algorithm versions; `combine_shade_v1` preserves ordered weights. Physical V1
+requires complete 3×3 valid support; its one-cell outer rim is invalid. Legacy
+algorithms retain their earlier edge/nodata behavior. The public runtime
+`slope_degrees_v1` and `aspect_degrees_v1` fields use grid north, with flat aspect
+undefined; degrees cannot enter shade Combine. These physical fields ignore
+lighting exaggeration. The CPU/Metal numeric range, masks and equations are
+specified in ADR 0009; see also
+[shading reference methods](crates/carto-terrain/tests/shading-reference.md).
 
 The same implementation is exposed by `carto_session::terrain_execution`.
 `TerrainScheduler` supplies bounded preview coalescing, independent export

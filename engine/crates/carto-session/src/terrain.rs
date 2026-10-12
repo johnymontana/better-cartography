@@ -840,6 +840,8 @@ fn remap_operation(operation: &mut TerrainOperation, ids: &BTreeMap<TerrainNodeI
         GaussianV1 { elevation, .. }
         | Classic { elevation, .. }
         | Multidirectional { elevation, .. }
+        | SlopeDegreesV1 { elevation }
+        | AspectDegreesV1 { elevation }
         | ElevationMaskV1 { elevation, .. }
         | TintV1 { elevation, .. } => remap_input(elevation, ids),
         CombineShadeV1 { inputs } => {

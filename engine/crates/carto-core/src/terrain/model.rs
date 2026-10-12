@@ -286,6 +286,10 @@ pub struct TerrainProcessing {
 pub enum TerrainValueType {
     Elevation,
     ScalarShade,
+    /// Physical slope in degrees, independent of shading exaggeration.
+    SlopeDegrees,
+    /// Downhill bearing clockwise from grid north; flat aspect is invalid.
+    AspectDegrees,
     Mask,
     Color,
 }
@@ -357,6 +361,14 @@ pub enum TerrainOperation {
         algorithm: MultidirectionalAlgorithm,
         altitude_deg: f64,
         z_factor: f64,
+    },
+    /// Strict complete 3x3 support. Physical degrees, no z-factor.
+    SlopeDegreesV1 {
+        elevation: TerrainInput,
+    },
+    /// Strict support, with an undefined (invalid) bearing on exactly flat cells.
+    AspectDegreesV1 {
+        elevation: TerrainInput,
     },
     CombineShadeV1 {
         inputs: Vec<WeightedShade>,
@@ -529,6 +541,8 @@ pub struct TerrainTile {
 pub enum TerrainValues {
     Elevation(Vec<f32>),
     ScalarShade(Vec<f32>),
+    SlopeDegrees(Vec<f32>),
+    AspectDegrees(Vec<f32>),
     Mask(Vec<f32>),
     /// Linear-sRGB premultiplied RGBA; all components lie in [0,1], RGB <= A.
     Color(Vec<[f32; 4]>),

@@ -16,7 +16,7 @@ pub enum TerrainAction {
     Info(InfoArgs),
     /// Generate ordinary contour vectors from a prepared terrain layer.
     Contours(contours::ContourArgs),
-    /// Stream the classic pipeline from a native prepared DEM, without document edits.
+    /// Stream a typed terrain graph from a prepared DEM, without document edits.
     Run(RunArgs),
     /// Stream a procedural 100M-cell classic workload and report stage timings.
     Benchmark(BenchmarkArgs),
@@ -395,6 +395,9 @@ fn run_benchmark(a: BenchmarkArgs) -> Result<()> {
 }
 #[derive(Args)]
 pub struct RunArgs {
+    /// Typed TerrainPipeline JSON with a Color output. Omit to retain legacy classic.
+    #[arg(long)]
+    pipeline: Option<std::path::PathBuf>,
     source: String,
     #[arg(long, value_enum)]
     vertical_unit: UnitArg,
@@ -417,11 +420,33 @@ pub struct RunArgs {
     #[arg(long, default_value_t = 256)]
     budget_mib: u64,
 }
+fn read_pipeline(path: &std::path::Path) -> Result<carto_core::terrain::TerrainPipeline> {
+    use std::io::Read;
+    const MAX_BYTES: u64 = 16 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .context("open terrain pipeline")?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .context("read terrain pipeline")?;
+    if bytes.len() as u64 > MAX_BYTES {
+        bail!("terrain pipeline JSON exceeds 16 MiB");
+    }
+    let pipeline: carto_core::terrain::TerrainPipeline =
+        serde_json::from_slice(&bytes).context("decode typed terrain pipeline")?;
+    pipeline
+        .validate()
+        .map_err(|errors| anyhow::anyhow!("invalid terrain pipeline: {errors:?}"))?;
+    Ok(pipeline)
+}
+
 fn run_classic(a: RunArgs) -> Result<()> {
     use carto_core::terrain::{
         FootprintCubicV1, ProcessingGrid, TerrainPreprocessing, TerrainResampling, TerrainValues,
     };
     use carto_session::terrain::{TerrainPrepareRequest, prepare_elevation_sources};
+    // Fail malformed graphs/parameters before source inspection or network I/O.
+    let pipeline = a.pipeline.as_deref().map(read_pipeline).transpose()?;
     let mut source = TerrainSourceRequest::linked(a.source.clone());
     if a.source.starts_with("https://") {
         source.location = TerrainLocation::Https { url: a.source };
@@ -465,33 +490,45 @@ fn run_classic(a: RunArgs) -> Result<()> {
     let mut source_ns = 0u64;
     let mut gpu_ns = 0u64;
     let mut fallbacks = Vec::new();
-    carto_session::terrain_execution::execute_prepared_classic(
-        &prepared,
-        a.tile_size,
-        a.backend.backend(),
-        &control,
-        |result| {
-            tiles += 1;
-            source_ns += result.stats.source_ns;
-            for node in result.stats.nodes {
-                gpu_ns += node.gpu_ns;
-                if let Some(reason) = node.fallback
-                    && !fallbacks.contains(&reason)
-                {
-                    fallbacks.push(reason);
+    let sink = |result: carto_session::terrain_execution::TerrainExecution| {
+        tiles += 1;
+        source_ns += result.stats.source_ns;
+        for node in result.stats.nodes {
+            gpu_ns += node.gpu_ns;
+            if let Some(reason) = node.fallback
+                && !fallbacks.contains(&reason)
+            {
+                fallbacks.push(reason);
+            }
+        }
+        if let TerrainValues::Color(values) = &result.tile.values {
+            for (value, valid) in values.iter().zip(&result.tile.valid) {
+                if *valid {
+                    cells += 1;
+                    checksum += value[0] as f64;
                 }
             }
-            if let TerrainValues::Color(values) = &result.tile.values {
-                for (value, valid) in values.iter().zip(&result.tile.valid) {
-                    if *valid {
-                        cells += 1;
-                        checksum += value[0] as f64;
-                    }
-                }
-            }
-            Ok(())
-        },
-    )?;
+        }
+        Ok(())
+    };
+    if let Some(pipeline) = pipeline {
+        carto_session::terrain_execution::execute_prepared_pipeline(
+            &prepared,
+            pipeline,
+            a.tile_size,
+            a.backend.backend(),
+            &control,
+            sink,
+        )?;
+    } else {
+        carto_session::terrain_execution::execute_prepared_classic(
+            &prepared,
+            a.tile_size,
+            a.backend.backend(),
+            &control,
+            sink,
+        )?;
+    }
     println!(
         "{}",
         serde_json::to_string_pretty(
@@ -499,4 +536,50 @@ fn run_classic(a: RunArgs) -> Result<()> {
         )?
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod pipeline_run_tests {
+    use super::*;
+    use crate::{Cli, Command};
+    use clap::Parser;
+    #[test]
+    fn run_accepts_an_explicit_typed_graph_without_changing_legacy_default() {
+        let args = [
+            "carto",
+            "terrain",
+            "run",
+            "dem.tif",
+            "--vertical-unit",
+            "metres",
+            "--processing-crs",
+            "EPSG:2056",
+            "--origin-x",
+            "0",
+            "--origin-y",
+            "0",
+            "--resolution",
+            "30",
+            "--width",
+            "10",
+            "--height",
+            "10",
+        ];
+        let c = Cli::try_parse_from(args).unwrap();
+        let Command::Terrain {
+            action: TerrainAction::Run(a),
+        } = c.command
+        else {
+            panic!()
+        };
+        assert!(a.pipeline.is_none());
+        let c = Cli::try_parse_from(args.into_iter().chain(["--pipeline", "mark.json"])).unwrap();
+        let Command::Terrain {
+            action: TerrainAction::Run(a),
+        } = c.command
+        else {
+            panic!()
+        };
+        assert_eq!(a.pipeline.unwrap(), std::path::PathBuf::from("mark.json"));
+    }
 }

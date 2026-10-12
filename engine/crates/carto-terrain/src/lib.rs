@@ -11,6 +11,7 @@ pub mod hillshade;
 pub mod mosaic;
 pub mod provider;
 pub mod sampling;
+pub mod shading;
 
 pub use provider::{
     BudgetedTerrainTile, ElevationProvider, TerrainMemoryBudget, TerrainMemoryReservation,
