@@ -4,6 +4,7 @@
 //! in M2 must match these within a documented tolerance; the CPU path is also
 //! what exports use when GPU memory is tight.
 
+pub mod contours;
 pub mod executor;
 pub mod fill;
 pub mod hillshade;

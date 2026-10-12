@@ -35,6 +35,7 @@ fn check(crs: &str, extent: Bbox, name: &str) {
     ));
     project.layers.push(Layer::vector("Tile boundary", VectorSource::Table {
         table: "outline".into(), geometry_column: "geom".into(), crs: Crs::parse_auth_string("EPSG:3857"),
+        derived: None,
     }, VectorStyle::from_json(r##"{"rules":[{"name":"outline","symbol":{"layers":[{"type":"stroke","color":"#ffffff","width":2}]}}]}"##).unwrap()));
     let viewport = Viewport::fit(extent, 320, 200);
     let cache = tempfile::tempdir().unwrap();

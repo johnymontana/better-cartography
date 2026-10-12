@@ -1652,6 +1652,7 @@ mod tests {
                     table: name.into(),
                     geometry_column: "geom".into(),
                     crs: carto_core::Crs::WGS84,
+                    derived: None,
                 },
                 style,
             ));
@@ -1751,6 +1752,7 @@ mod tests {
                 table: "no_such_table".into(),
                 geometry_column: "geom".into(),
                 crs: carto_core::Crs::WGS84,
+                derived: None,
             },
             VectorStyle::default_polygon(),
         ));
@@ -1782,6 +1784,7 @@ mod tests {
                 table: "no_such_table".into(),
                 geometry_column: "geom".into(),
                 crs: carto_core::Crs::WGS84,
+                derived: None,
             },
             VectorStyle::default_polygon(),
         ));

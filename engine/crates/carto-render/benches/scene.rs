@@ -260,6 +260,7 @@ fn table_layer(table: &str, crs: Crs, style: VectorStyle) -> Layer {
             table: table.into(),
             geometry_column: "geom".into(),
             crs,
+            derived: None,
         },
         style,
     )
