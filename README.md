@@ -154,6 +154,28 @@ For a remote source, use `"location": {"type": "https", "url": "https://…/dem.
 `show`, `validate` and `presets` do not save the package. `validate` checks document
 structure, not current source availability. Successful mutations save the package once.
 
+### Scale-aware relief settings
+
+Terrain graphs support Gaussian, bilateral and Perona–Malik elevation filtering,
+then shading and a two-level blend controlled by the stored map scale. Filter
+lengths are ground metres; viewport zoom and export DPI do not change them.
+Six versioned Classic/Swiss-inspired starting presets cover 1:25k, 1:100k and
+1:500k. Applying one uses the same undoable engine command as a project preset:
+
+```sh
+carto terrain presets
+carto terrain project /tmp/terrain.bcarto preset-builtin "$layer" swiss-generalization-v1-25000
+carto terrain project /tmp/terrain.bcarto scale "$layer" 500000
+```
+
+The existing native Terrain Settings sheet preserves these typed graphs, can
+save them as editable project presets, and edits their explicit scale. Dedicated
+filter controls and rendered terrain previews follow in the terrain-editor and
+scene-integration work. The presets are editable starting points, not an official
+Swiss style. [Definitions, finite support, limits and comparison recipes](testdata/terrain/generalization/README.md)
+record the exact settings. Legacy pixel-radius terrain remains unresolved until
+its processing resolution and replacement settings are explicitly supplied.
+
 ### Contours
 
 Select a prepared terrain layer and choose **Generate Contours…** in its inspector

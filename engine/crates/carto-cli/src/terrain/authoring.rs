@@ -83,6 +83,11 @@ enum ProjectAction {
     PresetRemove {
         name: String,
     },
+    /// Apply versioned built-in starter settings through the shared undoable command.
+    PresetBuiltin {
+        layer: String,
+        name: String,
+    },
     PresetApply {
         layer: String,
         name: String,
@@ -206,6 +211,9 @@ pub fn run(args: ProjectArgs) -> Result<()> {
             session.put_terrain_preset(serde_json::from_value(json(&file)?)?)?
         }
         ProjectAction::PresetRemove { name } => session.remove_terrain_preset(&name)?,
+        ProjectAction::PresetBuiltin { layer, name } => {
+            session.apply_builtin_terrain_preset(&layer, &name)?
+        }
         ProjectAction::PresetApply { layer, name } => {
             session.apply_named_terrain_preset(&layer, &name)?
         }

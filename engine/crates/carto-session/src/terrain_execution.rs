@@ -108,18 +108,56 @@ pub fn execute_prepared_pipeline(
     control: &TerrainReadControl,
     sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
 ) -> Result<(), TerrainReadError> {
-    execute_prepared_pipeline_with_masks(
+    execute_prepared_pipeline_with_options(
+        prepared,
+        pipeline,
+        tile_size,
+        backend,
+        TerrainExecutionOptions::default(),
+        control,
+        sink,
+    )
+}
+
+/// Cartographic semantics shared by CLI and future canvas/export adapters.
+/// DPI and viewport zoom are intentionally absent.
+#[derive(Debug, Clone, Copy)]
+pub struct TerrainExecutionOptions {
+    pub map_scale_denominator: f64,
+    pub quality: TerrainQuality,
+}
+impl Default for TerrainExecutionOptions {
+    fn default() -> Self {
+        Self {
+            map_scale_denominator: 25000.0,
+            quality: TerrainQuality::Final,
+        }
+    }
+}
+pub fn execute_prepared_pipeline_with_options(
+    prepared: &PreparedElevationSources,
+    pipeline: TerrainPipeline,
+    tile_size: u32,
+    backend: Backend,
+    options: TerrainExecutionOptions,
+    control: &TerrainReadControl,
+    sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
+) -> Result<(), TerrainReadError> {
+    execute_prepared_pipeline_with_masks_and_options(
         prepared,
         pipeline,
         &mut carto_terrain::masks::NoVectorMasks,
         tile_size,
         backend,
+        options,
         control,
         sink,
     )
 }
-/// Read-only mask-aware adapter. Callers capture/validate Session mask dependency
-/// proofs separately; the inputs retain their pinned transform and geometry.
+
+/// Compatibility wrapper with the original explicit default scale and quality.
+/// Document adapters use `execute_prepared_pipeline_with_masks_and_options` to
+/// supply their persisted cartographic settings and prepared mask dependencies.
 pub fn execute_prepared_pipeline_with_masks(
     prepared: &PreparedElevationSources,
     pipeline: TerrainPipeline,
@@ -127,14 +165,51 @@ pub fn execute_prepared_pipeline_with_masks(
     tile_size: u32,
     backend: Backend,
     control: &TerrainReadControl,
+    sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
+) -> Result<(), TerrainReadError> {
+    execute_prepared_pipeline_with_masks_and_options(
+        prepared,
+        pipeline,
+        masks,
+        tile_size,
+        backend,
+        TerrainExecutionOptions::default(),
+        control,
+        sink,
+    )
+}
+
+/// Read-only mask-aware adapter with persisted scale and selected quality.
+/// Callers capture/validate Session mask dependency proofs separately; inputs
+/// retain their pinned transform and geometry. The two public compatibility
+/// wrappers delegate here so masks cannot silently drop scale or quality.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_prepared_pipeline_with_masks_and_options(
+    prepared: &PreparedElevationSources,
+    pipeline: TerrainPipeline,
+    masks: &mut dyn carto_terrain::masks::VectorMaskProvider,
+    tile_size: u32,
+    backend: Backend,
+    options: TerrainExecutionOptions,
+    control: &TerrainReadControl,
     mut sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
 ) -> Result<(), TerrainReadError> {
+    if !options.map_scale_denominator.is_finite() || options.map_scale_denominator <= 0.0 {
+        return Err(TerrainReadError::InvalidConfiguration(
+            "map scale must be positive and finite".into(),
+        ));
+    }
     if tile_size == 0 || tile_size > 1024 {
         return Err(TerrainReadError::InvalidConfiguration(
             "tile size must be 1..1024".into(),
         ));
     }
-    let plan = compile_prepared(prepared, pipeline, 25000.0, TerrainQuality::Final)?;
+    let plan = compile_prepared(
+        prepared,
+        pipeline,
+        options.map_scale_denominator,
+        options.quality,
+    )?;
     let mut provider = NativeElevationProvider::open(prepared, control)?;
     let mut executor = TerrainExecutor::new(backend, 0);
     for y in (0..prepared.grid().height).step_by(tile_size as usize) {

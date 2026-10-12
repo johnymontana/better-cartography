@@ -497,6 +497,19 @@ fn typed_tone_nodes_preserve_parameters_and_invalid_edit_keeps_redo() {
 }
 
 #[test]
+fn builtin_generalization_presets_have_lossless_typed_ffi_parameters() {
+    let engine = Engine::new();
+    let expected = core::builtin_generalization_presets().unwrap();
+    let specs = engine.builtin_terrain_presets().unwrap();
+    assert_eq!(specs.len(), 6);
+    for (spec, preset) in specs.into_iter().zip(expected) {
+        let roundtrip: core::TerrainPreset = spec.try_into().unwrap();
+        assert_eq!(roundtrip, preset);
+    }
+    assert!(engine.list_terrain_presets().unwrap().is_empty());
+}
+
+#[test]
 fn typed_tint_stops_roundtrip_and_invalid_edit_preserves_redo() {
     let (_dir, path) = fixture();
     let engine = Engine::new();

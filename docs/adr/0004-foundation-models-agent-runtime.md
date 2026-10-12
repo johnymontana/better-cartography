@@ -3,6 +3,30 @@
 Status: accepted
 Date: 2026-10-08
 
+## Current release amendment — 2026-10-12
+
+The owner-approved M3 contract ([#50](https://github.com/johnymontana/better-cartography/issues/50))
+and [ADR 0011](0011-approved-release-baseline.md) amend the original scope below:
+
+- Agent v1 and 1.0 use local models only. Cloud providers and remote inference
+  fallback are excluded. The Foundation Models/MLX adapter direction remains;
+  actual runtime, device and text/vision profiles require qualification.
+- Every implemented app capability and parameter family must have typed,
+  inspectable access and deterministic coverage. Model context may select a
+  bounded subset without restricting overall app coverage.
+- Prepare/preview and short revision-checked commits replace the original
+  whole-turn undo transaction. Inference and approval waits never hold a document
+  transaction; selective revert must preserve subsequent manual edits.
+- Native UI, agent and automation share commands. App Intents expose appropriate
+  safe workflows; the capability registry, not one App Intent per internal command,
+  establishes complete agent access.
+- Qualify at least 100 representative tasks with at least 95% correctness on each
+  of three actual-model runs, plus separate critical safety/integrity suites and
+  production Swift execution. The historical single-tool spike is not this gate.
+
+The original decision and measured spike below remain historical evidence; their
+cloud and transaction wording does not define the current release contract.
+
 ## Context
 
 The agent must run on-device by default, call typed tools, produce structured
