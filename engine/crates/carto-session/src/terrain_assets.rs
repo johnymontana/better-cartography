@@ -283,9 +283,9 @@ impl TerrainAssetStore {
         for lease in leases {
             result
                 .import_file(lease.path(), Some(lease.descriptor()), control)
-                .map_err(|error| {
+                .inspect_err(|error| {
                     if matches!(
-                        &error,
+                        error,
                         SessionError::Terrain(
                             TerrainReadError::InvalidSource(_) | TerrainReadError::SourceChanged(_)
                         )
@@ -294,7 +294,6 @@ impl TerrainAssetStore {
                             lease.descriptor().clone(),
                         ));
                     }
-                    error
                 })?;
         }
         Ok(result)

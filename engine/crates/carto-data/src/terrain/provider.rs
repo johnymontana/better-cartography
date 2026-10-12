@@ -250,7 +250,7 @@ pub fn reopen_elevation_sources_detailed(
     preprocessing: &TerrainPreprocessing,
     resolver: &TerrainResolver,
     control: &TerrainReadControl,
-) -> std::result::Result<PreparedElevationSources, super::TerrainRestoreFailure> {
+) -> std::result::Result<PreparedElevationSources, Box<super::TerrainRestoreFailure>> {
     let mut dependency = None;
     let result = reopen_elevation_sources_observed(
         sources,
@@ -260,7 +260,7 @@ pub fn reopen_elevation_sources_detailed(
         control,
         &mut dependency,
     );
-    result.map_err(|error| super::TerrainRestoreFailure { error, dependency })
+    result.map_err(|error| Box::new(super::TerrainRestoreFailure { error, dependency }))
 }
 fn reopen_elevation_sources_observed(
     sources: &[TerrainSource],
@@ -323,7 +323,7 @@ fn reopen_elevation_sources_observed(
                 },
                 resolver,
             )
-            .map_err(|error| {
+            .inspect_err(|error| {
                 *failure = super::TerrainRestoreFailure::at(
                     error.clone(),
                     super::TerrainInputIdentity::ManagedFile(
@@ -331,7 +331,6 @@ fn reopen_elevation_sources_observed(
                     ),
                 )
                 .dependency;
-                error
             })?;
             if preparation.dependency_manifest.bytes > 16 * 1024 * 1024 {
                 return Err(invalid("terrain manifest exceeds 16 MiB"));
@@ -341,7 +340,7 @@ fn reopen_elevation_sources_observed(
                 preparation.dependency_manifest.bytes.saturating_mul(8) + source_bytes * 4,
             )?);
             let bytes = acquire::read_pinned_file(&path, &preparation.dependency_manifest, control)
-                .map_err(|error| {
+                .inspect_err(|error| {
                     *failure = super::TerrainRestoreFailure::at(
                         error.clone(),
                         super::TerrainInputIdentity::ManagedFile(
@@ -349,7 +348,6 @@ fn reopen_elevation_sources_observed(
                         ),
                     )
                     .dependency;
-                    error
                 })?;
             let manifest: TerrainDependencyManifest = serde_json::from_slice(&bytes)
                 .map_err(|_| invalid("invalid terrain dependency manifest"))?;

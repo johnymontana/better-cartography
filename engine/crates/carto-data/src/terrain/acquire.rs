@@ -250,7 +250,7 @@ pub(crate) fn acquire_detailed(
     staging: &Path,
     prepare: bool,
     control: &TerrainReadControl,
-) -> std::result::Result<AcquiredSource, AcquisitionFailure> {
+) -> std::result::Result<AcquiredSource, Box<AcquisitionFailure>> {
     let failure = RefCell::new(None);
     let result = (|| {
         if let TerrainLocation::TerrainTiles { .. } = request.location {
@@ -271,9 +271,11 @@ pub(crate) fn acquire_detailed(
         };
         acquire_one(request, &context, "root", None, &mut stack, &mut members)
     })();
-    result.map_err(|error| AcquisitionFailure {
-        error,
-        member: failure.into_inner(),
+    result.map_err(|error| {
+        Box::new(AcquisitionFailure {
+            error,
+            member: failure.into_inner(),
+        })
     })
 }
 

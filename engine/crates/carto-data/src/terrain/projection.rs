@@ -824,7 +824,7 @@ impl Projection {
         resolved: &ResolvedHorizontalOperation,
         affine: [f64; 6],
         control: &TerrainReadControl,
-    ) -> std::result::Result<Self, TerrainRestoreFailure> {
+    ) -> std::result::Result<Self, Box<TerrainRestoreFailure>> {
         let mut failure = None;
         let result = (|| -> Result<Self> {
             let metadata = PinnedResources::admit_metadata(resolved, control)?;
@@ -875,9 +875,11 @@ impl Projection {
                 origin: [affine[0], affine[3]],
             })
         })();
-        result.map_err(|error| TerrainRestoreFailure {
-            error,
-            dependency: failure,
+        result.map_err(|error| {
+            Box::new(TerrainRestoreFailure {
+                error,
+                dependency: failure,
+            })
         })
     }
     fn map(&self, point: [f64; 2]) -> Result<[f64; 2]> {
@@ -1177,8 +1179,7 @@ mod tests {
             &resolver,
             &control,
         )
-        .err()
-        .expect("missing database must refuse reopening");
+        .expect_err("missing database must refuse reopening");
         assert!(
             failure.error.to_string().contains("proj.db"),
             "{}",
