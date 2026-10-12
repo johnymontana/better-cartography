@@ -45,6 +45,14 @@ pub(crate) fn execute(
     let started = std::time::Instant::now();
     if matches!(
         operation,
+        TerrainOperation::TintV1 { .. } | TerrainOperation::ModulateColorV1 { .. }
+    ) {
+        let result = super::tint_cpu::execute(operation, inputs, window, control)?;
+        timing.cpu_ns = super::ns(started);
+        return Ok(result);
+    }
+    if matches!(
+        operation,
         TerrainOperation::ElevationMaskV1 { .. }
             | TerrainOperation::SlopeMaskV1 { .. }
             | TerrainOperation::AspectMaskV1 { .. }

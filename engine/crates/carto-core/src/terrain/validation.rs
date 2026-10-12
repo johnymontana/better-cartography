@@ -311,7 +311,10 @@ impl TerrainOperation {
             | Self::InvertMaskV1 { .. }
             | Self::CombineMaskV1 { .. }
             | Self::FeatherMaskV1 { .. } => Mask,
-            Self::TintV1 { .. } | Self::ShadeToColorV1 { .. } | Self::BlendV1 { .. } => Color,
+            Self::TintV1 { .. }
+            | Self::ModulateColorV1 { .. }
+            | Self::ShadeToColorV1 { .. }
+            | Self::BlendV1 { .. } => Color,
             Self::LegacyUnresolvedPipeline { .. } => Color,
             Self::LegacyUnresolved { parameters, .. } => match parameters {
                 LegacyTerrainNode::Generalize { .. } => Elevation,
@@ -350,6 +353,9 @@ impl TerrainOperation {
             | Self::UnsharpShadeV1 { shade, .. }
             | Self::ShadeToColorV1 { shade } => {
                 vec![(*shade, ScalarShade)]
+            }
+            Self::ModulateColorV1 { color, shade, .. } => {
+                vec![(*color, Color), (*shade, ScalarShade)]
             }
             Self::BlendV1 {
                 bottom, top, mask, ..
@@ -403,6 +409,7 @@ impl TerrainOperation {
             Self::FeatherMaskV1 { .. } => "gaussian-mask-3sigma/1",
             Self::FlattenShadeV1 { .. } => "flatten-shade/1",
             Self::TintV1 { .. } => "linear-srgb-tint/1",
+            Self::ModulateColorV1 { .. } => "premultiplied-color-shade-modulation/1",
             Self::ShadeToColorV1 { .. } => "linear-grey/1",
             Self::BlendV1 { .. } => "premultiplied-linear-blend/1",
             Self::LegacyUnresolved { .. } => "unresolved-legacy/0",
@@ -519,6 +526,7 @@ impl TerrainOperation {
             | Self::SlopeDegreesV1 { .. }
             | Self::AspectDegreesV1 { .. } => true,
             Self::BlendV1 { opacity, .. } => normalized(*opacity),
+            Self::ModulateColorV1 { strength, .. } => normalized(*strength),
             Self::LegacyUnresolvedPipeline { pipeline } => pipeline.finite(),
             Self::LegacyUnresolved { parameters, .. } => match parameters {
                 LegacyTerrainNode::Generalize { radius_px } => {
@@ -567,7 +575,11 @@ impl TerrainPipeline {
                     &mut errors,
                     TerrainErrorCode::InvalidParameter,
                     &path,
-                    "invalid/nonfinite parameters; check units, ordered stops, light ranges and nonzero weights",
+                    if matches!(n.operation, TerrainOperation::TintV1 { .. }) {
+                        "tint needs 2–4096 strictly increasing finite metre stops (no duplicates), finite reference_m, and sRGB/alpha channels in [0,1]"
+                    } else {
+                        "invalid/nonfinite parameters; check units, ordered stops, light ranges and nonzero weights"
+                    },
                 );
             }
             if !n.enabled && n.bypass.is_none() {

@@ -3,9 +3,9 @@
 M2 is in progress. This record begins on 2026-10-11 from main
 `dd1fc4bc696118928e220c0ab2aed22f2e58a675`, the published M1 internal preview.
 The contract, fixture, DEM provider and tiled executor foundations are merged.
-Terrain authoring, shading primitives, tone/blends, contours and masks are merged.
-Tint and class polygons are in progress. Integrated rendering and customer acceptance
-remain pending.
+Terrain authoring, shading primitives, tone/blends and contours are merged; the
+mask and tint foundations are merged. Class polygons, integrated rendering and
+customer acceptance remain pending.
 [Issue #40](https://github.com/johnymontana/better-cartography/issues/40) is the
 authoritative execution and acceptance index. Read `AGENTS.md` and
 [the M1 handoff](m1-status.md) before changing code.
@@ -26,8 +26,8 @@ Dependencies must merge before implementation of dependent features begins.
 | #31 | Shading primitives and weighted shade combination | Merged in [#392](https://github.com/johnymontana/better-cartography/pull/392) |
 | #32, #312 | Generalization, local light and horizon AO | Foundations merged; implementation follows each listed dependency |
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
-| #313 | Physical/vector masks | Merged in [#419](https://github.com/johnymontana/better-cartography/pull/419) |
-| #314 | Tint | Implementation and acceptance in progress |
+| #313 | Physical/vector masks | Foundation merged in [#419](https://github.com/johnymontana/better-cartography/pull/419); downstream acceptance remains open |
+| #314 | Tint | Foundation merged in [#428](https://github.com/johnymontana/better-cartography/pull/428); integrated appearance/export acceptance remains separate |
 | #34 | Reproducible contours | Merged in [#418](https://github.com/johnymontana/better-cartography/pull/418) |
 | #316 | Slope/aspect class polygons | In progress on the accepted contour lineage/publication foundation |
 | #35, #315 | Scene integration and georeferenced raster/SVG export | Waiting for their listed dependencies |
@@ -210,6 +210,27 @@ bytes and durable lineage remained intact. This accepts physical contours and th
 shared derived-vector publication contract; class polygons and the broader M2
 qualification remain separate work.
 [Native acceptance](https://github.com/johnymontana/better-cartography/pull/418#issuecomment-6116159085).
+
+The mask foundation [#419](https://github.com/johnymontana/better-cartography/pull/419)
+merged as `d2c6d8d940684dbce03a9f7f5914c3c3ddf1536d`. Full local CI passed merge
+`9ba0dc0e834ee280b723fc124a2ea7bba04910dc`, base
+`5e635e950b2df49245844cd66b5136169ba35b3a`, head
+`ca753a5a8ee9228c44a45e3e2de59f3c6733443b`; current refs and both parents were
+rechecked immediately before merging. All 994 engine tests passed (8 existing
+ignored), with actual GPU and pinned fixture paths; 67 app and 21 Python tests
+and every lint/schema/smoke/performance gate passed. Maximum scene regression
+was +0.7%. Native preset Apply/Undo/Redo, exact graph/scale restoration, preset
+library edits, locks, Save As and reopen preserved typed state and managed assets.
+Hiding the polygon display layer retained the explicit mask dependency and its
+selected-content fingerprint. Broken references stayed editable/saveable; applying
+a valid preset cleared the diagnostic, Undo restored it, and Redo/reopen verified
+the repair. A test-fixture pipeline alias was corrected before the repair test;
+it was not an application defect. The linked app contains the verified 81,984-byte
+terrain Metal payload. Visible warning truncation is tracked by M2 #426 under
+the #36 handoff. #313 remains open for tint modulation and measured canvas/export
+shoreline alignment in #35/#315; this foundation does not establish appearance,
+export, whole-process memory, performance qualification or human quality.
+[Exact CI and native evidence](https://github.com/johnymontana/better-cartography/pull/419#issuecomment-6116566775).
 
 The class-polygon implementation (#316) has passed its engine preparation gates
 on the #419 main foundation; it is not yet accepted or merged. The required fixture
