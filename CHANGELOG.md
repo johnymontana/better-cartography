@@ -5,6 +5,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 
 ## [Unreleased]
 
+- Generate physical slope/aspect class polygons from the native app or CLI, with
+  exact cell boundaries, dissolved four-connected regions, nodata holes and a
+  separate flat-aspect class. Shared immutable generations preserve lineage,
+  style, labels, Undo and managed inputs through Save As (#316).
+
 - Generate terrain contours from the native app or CLI with physical units, index
   styling, global seam stitching and bounded simplification. Prepared immutable
   vector generations retain lineage and managed elevation through Undo, regeneration

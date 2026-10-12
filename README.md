@@ -202,6 +202,25 @@ through Save As. Generated data columns are immutable; styles, filters and label
 remain editable. [The derived-vector contract](docs/adr/0010-derived-terrain-vectors.md)
 documents topology, displacement bounds, quotas and history ownership.
 
+### Slope and aspect classes
+
+Choose **Generate Class Polygons…** from the terrain inspector or File menu.
+Slope boundaries cover 0–90 degrees; aspect range starts use downhill bearings
+clockwise from grid north, and the final range wraps to the first. Flat ground is
+a separate aspect class. Both measurements use physical elevation, independent
+of shading exaggeration. Missing 3×3 neighborhoods remain holes.
+
+```sh
+carto terrain classes /tmp/terrain.bcarto "$layer" --kind slope --boundaries 0,5,15,30,45,90
+carto terrain classes /tmp/terrain.bcarto "$layer" --kind aspect --boundaries 22.5,67.5,112.5,157.5,202.5,247.5,292.5,337.5
+```
+
+Polygons dissolve four-connected cells and preserve their exact shared edges;
+v1 offers no smoothing. Use ordinary fill/label controls with `class_label` or the
+numeric `class_id`, `lower_deg`, `upper_deg` and `area_m2` attributes. Full-grid or
+explicit `--aoi column,row,width,height` generation, `--replace`, cancellation,
+Undo, retained source inputs and Save As follow the contour publication contract.
+
 ## Tile layers
 
 File › Add Tile Layer… adds an XYZ or TMS raster basemap below the data, without moving

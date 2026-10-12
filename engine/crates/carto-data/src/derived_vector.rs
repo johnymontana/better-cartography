@@ -1,4 +1,4 @@
-//! Worker-owned contour generation and invisible DuckDB publication staging.
+//! Worker-owned terrain vector generation and invisible DuckDB publication staging.
 //! Indexed generation tables keep their names: DuckDB refuses indexed-table
 //! rename. A session Command switches ordinary vector source pointers instead.
 use std::io::Write;
@@ -14,6 +14,9 @@ use sha2::{Digest, Sha256};
 
 use crate::contour_spool::ContourSpool;
 use crate::{Database, quote_ident, quote_literal};
+
+mod classes;
+pub use classes::{ClassLimits, class_fingerprint, prepare_classes};
 
 type Result<T> = std::result::Result<T, TerrainReadError>;
 pub const GENERATION_TABLE_PREFIX: &str = "__carto_derived_";
@@ -59,15 +62,23 @@ pub fn contour_fingerprint(
     aoi: GridWindow,
     settings: &ContourSettings,
 ) -> Result<String> {
+    generation_fingerprint(input, aoi, "marching_squares_v1", settings)
+}
+fn generation_fingerprint<S: Serialize>(
+    input: &DerivedTerrainInput,
+    aoi: GridWindow,
+    algorithm: &'static str,
+    settings: &S,
+) -> Result<String> {
     #[derive(Serialize)]
-    struct Identity<'a> {
+    struct Identity<'a, S> {
         algorithm: &'static str,
         sources: &'a [carto_core::terrain::TerrainSource],
         grid: &'a carto_core::terrain::ProcessingGrid,
         preprocessing: &'a carto_core::terrain::TerrainPreprocessing,
         managed_files: &'a [carto_core::terrain::ManagedTerrainFile],
         aoi: GridWindow,
-        settings: &'a ContourSettings,
+        settings: &'a S,
     }
     struct HashWriter(Sha256);
     impl Write for HashWriter {
@@ -83,7 +94,7 @@ pub fn contour_fingerprint(
     serde_json::to_writer(
         &mut hash,
         &Identity {
-            algorithm: "marching_squares_v1",
+            algorithm,
             sources: &input.sources,
             grid: &input.grid,
             preprocessing: &input.preprocessing,
@@ -94,6 +105,18 @@ pub fn contour_fingerprint(
     )
     .map_err(sql)?;
     Ok(format!("{:x}", hash.0.finalize()))
+}
+
+fn validate_generation_table(table: &str) -> Result<()> {
+    if !table.starts_with(GENERATION_TABLE_PREFIX)
+        || !table
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        || table.len() > 128
+    {
+        return Err(fail("invalid internal generation table name"));
+    }
+    Ok(())
 }
 
 /// Owns an uncommitted connection. Drop before publication rolls back all data
@@ -156,7 +179,7 @@ impl QueryCancellation {
         let handle = db.conn().interrupt_handle();
         let (stop, receiver) = mpsc::channel();
         let worker = std::thread::Builder::new()
-            .name("contour-query-cancellation".into())
+            .name("derived-query-cancellation".into())
             .spawn(move || {
                 loop {
                     if token.load(Ordering::Acquire) {
@@ -209,14 +232,7 @@ pub fn prepare_contours(
     if provider.grid() != &input.grid {
         return Err(fail("contour provider grid differs from frozen input"));
     }
-    if !table.starts_with(GENERATION_TABLE_PREFIX)
-        || !table
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        || table.len() > 128
-    {
-        return Err(fail("invalid internal generation table name"));
-    }
+    validate_generation_table(&table)?;
     if limits.tile_size == 0 || limits.tile_size > 1024 || limits.max_output_bytes == 0 {
         return Err(fail("invalid contour work limits"));
     }

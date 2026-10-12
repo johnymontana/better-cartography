@@ -75,6 +75,174 @@ fn source(s: &Session, id: &str) -> VectorSource {
         _ => panic!("vector"),
     }
 }
+fn class_spec(id: LayerId) -> ClassSpec {
+    ClassSpec {
+        source: id,
+        aoi: None,
+        settings: ClassSettings::slope(),
+        parent: None,
+        replace: None,
+    }
+}
+
+#[test]
+fn classes_share_one_step_publication_and_keep_style_labels_and_retained_assets() {
+    let (directory, mut session, id) = session();
+    let before = session.project_json().unwrap();
+    let pending = session
+        .snapshot_classes(class_spec(id), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert!(tables(&session).is_empty());
+    assert_eq!(session.project_json().unwrap(), before);
+    assert_eq!(pending.descriptor().feature_count, 1);
+    let layer = session.commit_classes(pending, "Slope classes").unwrap();
+    let first = source(&session, &layer.id);
+    assert_eq!(
+        session.undo().unwrap().as_deref(),
+        Some("Generate class polygons")
+    );
+    assert_eq!(session.project_json().unwrap(), before);
+    session.redo().unwrap();
+    assert_eq!(source(&session, &layer.id), first);
+    session
+        .set_label_override(
+            &layer.id,
+            0,
+            LabelOverride {
+                rotation_deg: Some(12.),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let labels = session.label_overrides(&layer.id).unwrap();
+    let mut refresh = class_spec(id);
+    refresh.replace = Some(layer.id.parse().unwrap());
+    let pending = session
+        .snapshot_classes(refresh.clone(), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    session.set_layer_opacity(&layer.id, 0.35).unwrap();
+    session
+        .commit_classes(pending, "ignored replacement name")
+        .unwrap();
+    assert_eq!(session.label_overrides(&layer.id).unwrap(), labels);
+    assert_eq!(
+        session
+            .project
+            .layer(layer.id.parse().unwrap())
+            .unwrap()
+            .opacity,
+        0.35
+    );
+    let second = source(&session, &layer.id);
+    session.undo().unwrap();
+    assert_eq!(source(&session, &layer.id), first);
+    session.redo().unwrap();
+    assert_eq!(source(&session, &layer.id), second);
+    refresh.settings.boundaries_deg = vec![0., 10., 45., 90.];
+    let pending = session
+        .snapshot_classes(refresh, control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let before = session.project_json().unwrap();
+    let retained = tables(&session);
+    assert!(
+        session
+            .commit_classes(pending, "refused")
+            .unwrap_err()
+            .to_string()
+            .contains("manual")
+    );
+    assert_eq!(session.project_json().unwrap(), before);
+    assert_eq!(tables(&session), retained);
+    assert!(session.set_column(&layer.id, "class_id", "0").is_err());
+    session.remove_layer(&id.to_string()).unwrap();
+    let first_package = directory.path().join("classes.bcarto");
+    session.save_package(&first_package).unwrap();
+    assert_eq!(
+        tables(&session).len(),
+        2,
+        "only exported package copies prune history"
+    );
+    let mut reopened = Session::open_package(&first_package).unwrap();
+    assert_eq!(source(&reopened, &layer.id), second);
+    assert_eq!(tables(&reopened).len(), 1);
+    let second_package = directory.path().join("classes-copy.bcarto");
+    reopened.save_package(&second_package).unwrap();
+    std::fs::remove_dir_all(first_package).unwrap();
+    let mut reopened = Session::open_package(&second_package).unwrap();
+    let generated_id = layer.id.parse().unwrap();
+    let mut retained_request = class_spec(generated_id);
+    retained_request.replace = Some(generated_id);
+    let pending = reopened
+        .snapshot_classes(retained_request, control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    reopened.commit_classes(pending, "ignored").unwrap();
+    let info = reopened.class_source_info(&layer.id).unwrap();
+    assert!(info.generated);
+    assert_eq!(info.settings, ClassSettings::slope());
+    let encoded = reopened.project_json().unwrap();
+    assert_eq!(Project::from_json(&encoded).unwrap(), reopened.project);
+}
+
+#[test]
+fn classes_reject_closed_canceled_locked_stale_and_cross_product_publication() {
+    for mode in 0..6 {
+        let (_directory, mut session, id) = session();
+        let c = control();
+        let pending = session
+            .snapshot_classes(class_spec(id), c.clone())
+            .unwrap()
+            .prepare()
+            .unwrap();
+        match mode {
+            0 => c.cancel(),
+            1 => session.close_terrain_authoring(),
+            2 => {
+                session.set_layer_locked(&id.to_string(), true).unwrap();
+            }
+            3 => {
+                session.db = Some(Database::open_in_memory().unwrap());
+                session.invalidate_data();
+            }
+            4 => session = Session::new("another map"),
+            _ => {
+                session.remove_layer(&id.to_string()).unwrap();
+            }
+        }
+        let before = session.project_json().unwrap();
+        let label = session.undo_label().map(str::to_owned);
+        assert!(session.commit_classes(pending, "No late vector").is_err());
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.undo_label().map(str::to_owned), label);
+        assert!(tables(&session).is_empty());
+    }
+    let (_directory, mut session, id) = session();
+    let pending = session
+        .snapshot_contours(spec(id), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let contours = session.commit_contours(pending, "Contours").unwrap();
+    let mut request = class_spec(id);
+    request.replace = Some(contours.id.parse().unwrap());
+    assert!(session.snapshot_classes(request, control()).is_err());
+    let pending = session
+        .snapshot_classes(class_spec(id), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let classes = session.commit_classes(pending, "Classes").unwrap();
+    let mut request = spec(id);
+    request.replace = Some(classes.id.parse().unwrap());
+    assert!(session.snapshot_contours(request, control()).is_err());
+}
 fn tables(s: &Session) -> Vec<String> {
     s.db.as_ref()
         .map(|db| {

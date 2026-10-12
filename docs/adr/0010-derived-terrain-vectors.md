@@ -8,8 +8,9 @@ Date: 2026-10-11
 Contours (#34) extend PLAN §4.2 with durable lineage on ordinary vector layers.
 Generation can read a large DEM, and assigning feature IDs before global stitching
 would make labels depend on tile traversal. Undo, Save As and prepared exports also
-need the old geometry to remain usable while a replacement is prepared. #316 will
-reuse the lineage and publication boundary; #318 owns changed-source matching.
+need the old geometry to remain usable while a replacement is prepared. Physical
+class polygons (#316) reuse this lineage and publication boundary; #318 owns
+changed-source matching.
 
 ## Decision
 
@@ -60,6 +61,57 @@ may traverse only cells that supported the original line; an invalid/non-simple
 candidate or one that fails support checks retains the raw geometry. No independent
 per-tile smoothing or nodata bridging occurs.
 
+### Physical class polygons v1
+
+`class_polygons` in a version-1 derived descriptor means `horn_class_polygons_v1`:
+the shared physical Horn V1 derivatives of original metre elevations on the metric
+processing grid, with all nine original finite samples required. Neither filled
+support, shading exaggeration nor artistic processing enters classification.
+Grid-edge cells without the complete neighborhood remain missing. A requested AOI
+selects sample centres and covers their **whole pixel-corner cell footprints**;
+the one-cell source halo is outside the AOI when available, so cropping does not
+invent a new nodata border.
+
+Classification uses the f64 physical angle before public f32 degree-field rounding.
+Slope boundaries start at 0 and end at 90 degrees. Intervals include their lower
+boundary and exclude the upper, except the final inclusive 90-degree endpoint.
+Aspect is downhill, clockwise from grid north. Ordered starts in [0,360) define
+circular ranges; the final one wraps to the first. Exactly flat terrain has its
+own valid class with null angle bounds, distinct from missing elevation. There is
+no epsilon-based class reassignment. At most 256 numeric ranges are accepted.
+
+The worker writes one fixed-address class value for every AOI cell. Bounded page
+caches cover disk-backed class, union/find and visited-edge files. It joins only
+four-connected equal classes before assigning feature IDs. Directed cell-side
+edges keep the owned class to the left in world coordinates. At a degree-four
+vertex belonging to the same component, the right turn follows the excluded
+quadrant: a hole touching the exterior at one vertex becomes separate simple
+shell and hole cycles, not a self-touching figure-eight. Distinct diagonal
+foreground components cannot join because component identity is part of pairing.
+
+Cycle tracing removes exact lattice-collinear points, canonicalizes starts, keeps
+world-CCW exteriors/world-CW holes and sorts holes. Integer signed areas must sum
+to the exact component cell count before coordinates are converted using absolute
+grid-corner addresses. Native validity then gates publication. The stable feature
+key hashes class code and canonical WKB; row IDs follow feature-key order. No
+tile-boundary snapping or floating endpoint tolerance is involved. The native
+`area_m2` attribute is physical cell count times squared grid resolution.
+
+V1 supports raw shared cell boundaries (`simplification: none`) only. It does not
+offer independent ring simplification, which could introduce overlaps or gaps.
+Memory/disk/cell/edge/ring/point/output quotas fail explicitly without publishing a
+partial result. Defaults admit 64 million cells, 8 million exposed edges, 1 million
+points and 100,000 rings per component, 4 GiB spool and 1 GiB output. The charged
+terrain ledger covers worker buffers; native SQL/index allocations retain the
+same database-runtime qualification as contours, not a total-process RSS claim.
+
+Ordinary attributes include `class_id`, `class_kind` (`range`/`flat`),
+`class_label`, nullable `lower_deg`/`upper_deg`, `wraps`, `cell_count`, `area_m2`,
+`feature_key` and `geometry_signature`. Measurement type, source units, raw nodata
+metadata and the versioned original-neighborhood policy remain in the durable
+descriptor. The default style supplies class fills; normal polygon labels and
+styles use these attributes.
+
 ### Publication, IDs and Undo
 
 Preparation owns a separate connection transaction. It reads the complete AOI,
@@ -97,7 +149,9 @@ attribute identities needed by history and future source-refresh review.
 
 ### Adapter boundary
 
-CLI and native UI share `snapshot_contours → prepare → commit_contours`.
+CLI and native UI share `snapshot_contours → prepare → commit_contours` and
+`snapshot_classes → prepare → commit_classes`, backed by one capture/publication
+implementation. Regeneration cannot replace a contour with a different product.
 Preparation runs off the engine mutex. The native dialog uses the existing request
 registry and cancellation lifecycle; close/cancel discards late results, and native
 Undo registration occurs alongside the successful engine commit. AOI controls use
@@ -114,3 +168,9 @@ during work, canceled/stale/foreign preparations, conservative manual-label refu
 and derived-only managed inputs after source deletion and Save As. Native Alps
 index/along-line-label evidence and final exact-base CI are recorded separately;
 this ADR does not assert those checks before they run.
+
+Class checks include literal bins/wrap/flatness, the f64-versus-f32 boundary
+sentinel, strict original neighborhoods, literal cell-square unions, diagonal
+components and corner-touching holes, plus full/tiled native rows, physical units,
+pinned Alps partitions and the shared lifecycle. The #316 check and native results
+are recorded when run; this contract does not substitute for those gates.

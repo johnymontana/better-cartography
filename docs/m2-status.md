@@ -25,7 +25,7 @@ Dependencies must merge before implementation of dependent features begins.
 | #311 | Session commands, transactions and persistence | Merged in [#364](https://github.com/johnymontana/better-cartography/pull/364) |
 | #31 | Shading primitives and weighted shade combination | Merged in [#392](https://github.com/johnymontana/better-cartography/pull/392) |
 | #32 | Ground-unit generalization and map-scale blend | Foundation merged in [#429](https://github.com/johnymontana/better-cartography/pull/429); integrated visual/DPI acceptance remains open |
-| #312 | Local light and horizon AO | Implemented in [#461](https://github.com/johnymontana/better-cartography/pull/461); strict lint/schema checks and 1,071 required-GPU/fixture workspace tests passed (eight intentional ignores), including pinned CPU/Metal comparisons; exact current-base CI, native, runtime and downstream acceptance pending |
+| #312 | Local light and horizon AO | Foundation merged in [#461](https://github.com/johnymontana/better-cartography/pull/461); exact local CI, native authoring and small-fixture Release cost measurements passed; integrated appearance/Final export acceptance remains open |
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
 | #313, #314 | Masks and tint | Mask foundation merged in [#419](https://github.com/johnymontana/better-cartography/pull/419); tint foundation merged in [#428](https://github.com/johnymontana/better-cartography/pull/428); downstream acceptance remains open |
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes under validation in [#459](https://github.com/johnymontana/better-cartography/pull/459), not yet merged or accepted |
@@ -197,6 +197,19 @@ checks establish computation and native persistence; integrated canvas appearanc
 export, performance qualification and human quality remain with their later issues.
 [Exact CI and native evidence](https://github.com/johnymontana/better-cartography/pull/406#issuecomment-6115933511).
 
+The contour implementation [#418](https://github.com/johnymontana/better-cartography/pull/418)
+merged as `5e635e950b2df49245844cd66b5136169ba35b3a`. Full local CI passed the
+current-base merge `fd7bbd61` with base `dfb14bb61a7b667205a91ccee4877135e958ddf0`
+and head `d3215451e34dc749e315b4117b5ea9c61cd2b12c`: 960 engine tests (eight
+existing ignored), 67 app tests and all local gates; maximum scene regression was
++1.3%. Native generation produced the same 26 stable feature IDs, attributes and
+WKB as the CLI. Index styling, ordinary label edits, Undo/Redo, regeneration,
+Save As/reopen, canceled work and document-close handling passed. Managed source
+bytes and durable lineage remained intact. This accepts physical contours and the
+shared derived-vector publication contract; class polygons and the broader M2
+qualification remain separate work.
+[Native acceptance](https://github.com/johnymontana/better-cartography/pull/418#issuecomment-6116159085).
+
 The mask foundation [#419](https://github.com/johnymontana/better-cartography/pull/419)
 merged as `d2c6d8d940684dbce03a9f7f5914c3c3ddf1536d`. Full local CI passed merge
 `9ba0dc0e834ee280b723fc124a2ea7bba04910dc`, base
@@ -217,6 +230,32 @@ the #36 handoff. #313 remains open for tint modulation and measured canvas/expor
 shoreline alignment in #35/#315; this foundation does not establish appearance,
 export, whole-process memory, performance qualification or human quality.
 [Exact CI and native evidence](https://github.com/johnymontana/better-cartography/pull/419#issuecomment-6116566775).
+
+The class-polygon implementation (#316) is under validation in PR #459. Its
+`e5d3f65` candidate passed full local CI on merge `9bcfad0`, base `d46ed55`, with
+1,089 required-GPU/fixture Rust tests (eight existing ignores), 67 app tests,
+21 Python tests and all lint/schema/smoke/budget checks. Maximum interleaved
+scene regression was +2.5%. Analytical and topology tests cover every binary
+3×3 neighborhood, physical f64 boundaries, flat/wrapped aspect, exact cell
+coverage, valid stitched geometry, unit conversion and prepared publication.
+V1 retains exact cell boundaries and offers no simplification.
+
+Native full slope/aspect and 64×64 cell crops matched CLI descriptors, IDs,
+attributes and WKB exactly (408/473/97/148 polygons). Styling, actual manual label
+movement, Undo/Redo, Save As/reopen and regeneration from retained inputs after
+deleting the terrain layer passed. Changed bins with manual labels refused
+without changing the project or history; active-job Cancel also preserved both.
+Native testing found truncated/wrapped diagnostics and blocked Quit while a
+class-generation sheet was open. The error correction passed a second full local
+CI run (1,089 Rust, 68 app, 21 Python; maximum scene regression +0.3%) and native
+layout checks, but native Quit still failed. The final candidate uses a private,
+cancellable tool window associated with its document. Busy Quit, native tool
+close, parent-document close, duplicate invocation, readable errors and successful
+regeneration now pass. Quit also preserves a prior parent opacity edit without
+publishing the in-flight class layer. The saved project, styles, manual labels and
+managed sources remain intact. Final exact-current-base CI remains the merge gate;
+this record does not yet close #316.
+[Native progress and remaining gates](https://github.com/johnymontana/better-cartography/issues/316#issuecomment-6118414605).
 
 The tint foundation [#428](https://github.com/johnymontana/better-cartography/pull/428)
 merged as `292db943a7b51160d75f60fb99fd5c747c84486c` after full local CI passed

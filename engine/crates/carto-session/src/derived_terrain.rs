@@ -1,19 +1,19 @@
-//! Shared contour authoring: immutable input capture, worker preparation, then
+//! Shared derived-terrain authoring: immutable input capture, worker preparation, then
 //! one short publication Command. Style/view edits remain current throughout.
 use std::collections::BTreeSet;
 use std::fmt;
 
 use carto_core::command::{Command, CommandError};
 pub use carto_core::derived_terrain::{
-    ContourSettings, ContourSimplification, ContourUnit, DerivedTerrainInput,
-    DerivedTerrainProduct, DerivedTerrainVector,
+    ClassKind, ClassSettings, ClassSimplification, ContourSettings, ContourSimplification,
+    ContourUnit, DerivedTerrainInput, DerivedTerrainProduct, DerivedTerrainVector,
 };
 pub use carto_core::terrain::GridWindow;
 use carto_core::{Layer, LayerId, LayerKind, Project, VectorSource, VectorStyle};
 use carto_data::terrain::{NativeElevationProvider, TerrainResolver, reopen_elevation_sources};
 use carto_data::{
     Database,
-    derived_vector::{self, ContourLimits, PreparedDerivedVector},
+    derived_vector::{self, ClassLimits, ContourLimits, PreparedDerivedVector},
 };
 use carto_terrain::TerrainReadControl;
 use serde::{Deserialize, Serialize};
@@ -36,9 +36,30 @@ pub struct ContourSpec {
     pub replace: Option<LayerId>,
 }
 
-pub struct ContourSnapshot {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClassSpec {
+    pub source: LayerId,
+    /// None means all processing-grid samples, including their complete cell footprints.
+    pub aoi: Option<GridWindow>,
+    pub settings: ClassSettings,
+    pub parent: Option<LayerId>,
+    pub replace: Option<LayerId>,
+}
+struct GenerationSpec {
+    source: LayerId,
+    aoi: Option<GridWindow>,
+    product: DerivedTerrainProduct,
+    parent: Option<LayerId>,
+    replace: Option<LayerId>,
+}
+pub struct ContourSnapshot(DerivedSnapshot);
+pub struct ClassSnapshot(DerivedSnapshot);
+pub struct PreparedContours(PreparedVectors);
+pub struct PreparedClasses(PreparedVectors);
+struct DerivedSnapshot {
     job: TerrainJobLease,
-    spec: ContourSpec,
+    spec: GenerationSpec,
     input: DerivedTerrainInput,
     aoi: GridWindow,
     destination: Vec<LayerId>,
@@ -47,14 +68,19 @@ pub struct ContourSnapshot {
     version: Option<DataVersion>,
     assets: TerrainAssetStore,
 }
-pub struct PreparedContours {
-    snapshot: ContourSnapshot,
+struct PreparedVectors {
+    snapshot: DerivedSnapshot,
     generation: PreparedDerivedVector,
     database_for_session: Option<Database>,
 }
 impl PreparedContours {
     pub fn descriptor(&self) -> &DerivedTerrainVector {
-        self.generation.descriptor()
+        self.0.generation.descriptor()
+    }
+}
+impl PreparedClasses {
+    pub fn descriptor(&self) -> &DerivedTerrainVector {
+        self.0.generation.descriptor()
     }
 }
 impl ContourSnapshot {
@@ -62,9 +88,30 @@ impl ContourSnapshot {
         self.prepare_with_limits(ContourLimits::default())
     }
     pub fn prepare_with_limits(
-        mut self,
+        self,
         limits: ContourLimits,
     ) -> Result<PreparedContours, SessionError> {
+        self.0
+            .prepare(WorkLimits::Contours(limits))
+            .map(PreparedContours)
+    }
+}
+impl ClassSnapshot {
+    pub fn prepare(self) -> Result<PreparedClasses, SessionError> {
+        self.prepare_with_limits(ClassLimits::default())
+    }
+    pub fn prepare_with_limits(self, limits: ClassLimits) -> Result<PreparedClasses, SessionError> {
+        self.0
+            .prepare(WorkLimits::Classes(limits))
+            .map(PreparedClasses)
+    }
+}
+enum WorkLimits {
+    Contours(ContourLimits),
+    Classes(ClassLimits),
+}
+impl DerivedSnapshot {
+    fn prepare(mut self, limits: WorkLimits) -> Result<PreparedVectors, SessionError> {
         self.job.check()?;
         let materialized = self
             .assets
@@ -92,23 +139,40 @@ impl ContourSnapshot {
             derived_vector::GENERATION_TABLE_PREFIX,
             LayerId::new().to_string().replace('-', "")
         );
-        let generation = derived_vector::prepare_contours(
-            database,
-            table,
-            self.input.clone(),
-            self.aoi,
-            self.spec.settings.clone(),
-            &mut provider,
-            &self.job.control,
-            limits,
-        )?;
+        let generation = match (&self.spec.product, limits) {
+            (DerivedTerrainProduct::Contours(settings), WorkLimits::Contours(limits)) => {
+                derived_vector::prepare_contours(
+                    database,
+                    table,
+                    self.input.clone(),
+                    self.aoi,
+                    settings.clone(),
+                    &mut provider,
+                    &self.job.control,
+                    limits,
+                )?
+            }
+            (DerivedTerrainProduct::ClassPolygons(settings), WorkLimits::Classes(limits)) => {
+                derived_vector::prepare_classes(
+                    database,
+                    table,
+                    self.input.clone(),
+                    self.aoi,
+                    settings.clone(),
+                    &mut provider,
+                    &self.job.control,
+                    limits,
+                )?
+            }
+            _ => return Err(error("derived generation limits do not match the product")),
+        };
         let database_for_session = if self.version.is_none() {
             Some(generation.database_clone()?)
         } else {
             None
         };
         self.job.check()?;
-        Ok(PreparedContours {
+        Ok(PreparedVectors {
             snapshot: self,
             generation,
             database_for_session,
@@ -150,7 +214,7 @@ fn physical_input(project: &Project, id: LayerId) -> Result<DerivedTerrainInput,
             ..
         } => Ok(derived.input.clone()),
         _ => Err(error(
-            "select a prepared terrain or generated contour layer",
+            "select a prepared terrain or generated terrain-vector layer",
         )),
     }
 }
@@ -175,7 +239,7 @@ impl Session {
             } if derived.is_some() || derived_vector::is_generation_table(table)
         ) {
             return Err(error(
-                "generated contour data is immutable; regenerate it to change its attributes or geometry",
+                "generated terrain data is immutable; regenerate it to change its attributes or geometry",
             ));
         }
         Ok(())
@@ -185,30 +249,76 @@ impl Session {
         spec: ContourSpec,
         control: TerrainReadControl,
     ) -> Result<ContourSnapshot, SessionError> {
+        self.snapshot_derived(
+            GenerationSpec {
+                source: spec.source,
+                aoi: spec.aoi,
+                product: DerivedTerrainProduct::Contours(spec.settings),
+                parent: spec.parent,
+                replace: spec.replace,
+            },
+            control,
+        )
+        .map(ContourSnapshot)
+    }
+    pub fn snapshot_classes(
+        &self,
+        spec: ClassSpec,
+        control: TerrainReadControl,
+    ) -> Result<ClassSnapshot, SessionError> {
+        self.snapshot_derived(
+            GenerationSpec {
+                source: spec.source,
+                aoi: spec.aoi,
+                product: DerivedTerrainProduct::ClassPolygons(spec.settings),
+                parent: spec.parent,
+                replace: spec.replace,
+            },
+            control,
+        )
+        .map(ClassSnapshot)
+    }
+    fn snapshot_derived(
+        &self,
+        spec: GenerationSpec,
+        control: TerrainReadControl,
+    ) -> Result<DerivedSnapshot, SessionError> {
         let job = self.terrain_job(control)?;
         self.check_unlocked(spec.source)?;
         let input = physical_input(&self.project, spec.source)?;
         input.validate().map_err(error)?;
-        spec.settings.validate().map_err(error)?;
+        match &spec.product {
+            DerivedTerrainProduct::Contours(settings) => settings.validate(),
+            DerivedTerrainProduct::ClassPolygons(settings) => settings.validate(),
+        }
+        .map_err(error)?;
         let aoi = match spec.aoi {
             Some(aoi) => aoi,
             None => GridWindow {
                 x: 0,
                 y: 0,
                 width: u32::try_from(input.grid.width)
-                    .map_err(|_| error("choose a contour AOI narrower than 2³² samples"))?,
+                    .map_err(|_| error("choose a derived-vector AOI narrower than 2³² samples"))?,
                 height: u32::try_from(input.grid.height)
-                    .map_err(|_| error("choose a contour AOI shorter than 2³² samples"))?,
+                    .map_err(|_| error("choose a derived-vector AOI shorter than 2³² samples"))?,
             },
         };
-        carto_core::derived_terrain::validate_aoi(&input.grid, aoi).map_err(error)?;
+        match &spec.product {
+            DerivedTerrainProduct::Contours(_) => {
+                carto_core::derived_terrain::validate_aoi(&input.grid, aoi)
+            }
+            DerivedTerrainProduct::ClassPolygons(_) => {
+                carto_core::derived_terrain::validate_class_aoi(&input.grid, aoi)
+            }
+        }
+        .map_err(error)?;
         let destination = self.terrain_destination(spec.parent)?;
         let old_source = if let Some(target) = spec.replace {
             self.check_unlocked(target)?;
             let layer = self
                 .project
                 .layer(target)
-                .ok_or_else(|| error("contour replacement layer does not exist"))?;
+                .ok_or_else(|| error("generated replacement layer does not exist"))?;
             let LayerKind::Vector {
                 source:
                     source @ VectorSource::Table {
@@ -219,6 +329,18 @@ impl Session {
             else {
                 return Err(error("only generated vectors can be regenerated"));
             };
+            let VectorSource::Table {
+                derived: Some(previous),
+                ..
+            } = source
+            else {
+                unreachable!()
+            };
+            if std::mem::discriminant(&previous.product) != std::mem::discriminant(&spec.product) {
+                return Err(error(
+                    "regeneration must preserve the generated product kind",
+                ));
+            }
             Some(source.clone())
         } else {
             None
@@ -229,7 +351,7 @@ impl Session {
             database_id: db.id(),
             revision: self.data_revision,
         });
-        Ok(ContourSnapshot {
+        Ok(DerivedSnapshot {
             job,
             spec,
             input,
@@ -243,7 +365,21 @@ impl Session {
     }
     pub fn commit_contours(
         &mut self,
-        mut prepared: PreparedContours,
+        prepared: PreparedContours,
+        name: &str,
+    ) -> Result<LayerSummary, SessionError> {
+        self.commit_derived(prepared.0, name)
+    }
+    pub fn commit_classes(
+        &mut self,
+        prepared: PreparedClasses,
+        name: &str,
+    ) -> Result<LayerSummary, SessionError> {
+        self.commit_derived(prepared.0, name)
+    }
+    fn commit_derived(
+        &mut self,
+        mut prepared: PreparedVectors,
         name: &str,
     ) -> Result<LayerSummary, SessionError> {
         let capture = &prepared.snapshot;
@@ -254,17 +390,17 @@ impl Session {
         });
         if current != capture.version {
             return Err(error(
-                "Map data changed during contour generation; try again",
+                "Map data changed during terrain-vector generation; try again",
             ));
         }
         self.check_unlocked(capture.spec.source)?;
         if physical_input(&self.project, capture.spec.source)? != capture.input {
             return Err(error(
-                "Terrain source changed during contour generation; try again",
+                "Terrain source changed during terrain-vector generation; try again",
             ));
         }
         if self.terrain_destination(capture.spec.parent)? != capture.destination {
-            return Err(error("Contour destination changed during generation"));
+            return Err(error("Derived destination changed during generation"));
         }
         self.terrain_assets.require(&capture.input.managed_files)?;
         prepared.generation.descriptor().validate().map_err(error)?;
@@ -281,18 +417,18 @@ impl Session {
             let layer = self
                 .project
                 .layer(target)
-                .ok_or_else(|| error("Contour replacement layer disappeared"))?;
+                .ok_or_else(|| error("Derived replacement layer disappeared"))?;
             let LayerKind::Vector {
                 source,
                 label_overrides,
                 ..
             } = &layer.kind
             else {
-                return Err(error("Contour replacement is no longer a vector"));
+                return Err(error("Derived replacement is no longer a vector"));
             };
             if Some(source) != capture.old_source.as_ref() {
                 return Err(error(
-                    "Contour generation changed while preparing its replacement",
+                    "Derived generation changed while preparing its replacement",
                 ));
             }
             let VectorSource::Table {
@@ -300,35 +436,46 @@ impl Session {
                 ..
             } = source
             else {
-                return Err(error("Contour replacement lost its lineage"));
+                return Err(error("Derived replacement lost its lineage"));
             };
             let next = prepared.generation.descriptor();
             if previous.fingerprint == next.fingerprint
                 && previous.content_revision != next.content_revision
             {
                 return Err(error(
-                    "Identical contour input produced different output; regeneration was not applied",
+                    "Identical derived input produced different output; regeneration was not applied",
                 ));
             }
             if !label_overrides.is_empty() && previous.fingerprint != next.fingerprint {
                 return Err(error(
-                    "Contour geometry/settings changed with manual label overrides; review the existing feature keys and geometry signatures before regenerating",
+                    "Derived geometry/settings changed with manual label overrides; review the existing feature keys and geometry signatures before regenerating",
                 ));
             }
             id = target;
             new_layer = None;
         } else {
             if name.trim().is_empty() || name.chars().any(char::is_control) {
-                return Err(error("contour layer needs a name"));
+                return Err(error("generated layer needs a name"));
             }
-            let layer = Layer::vector(name, new_source.clone(), contour_style()?);
+            let style = match &capture.spec.product {
+                DerivedTerrainProduct::Contours(_) => contour_style()?,
+                DerivedTerrainProduct::ClassPolygons(settings) => class_style(settings)?,
+            };
+            let layer = Layer::vector(name, new_source.clone(), style);
             id = layer.id;
             new_layer = Some(layer);
         }
         // Everything after this preflight is the single Command's model/COMMIT
         // transition. New empty sessions adopt their already-cloned DB only
         // after success; failure leaves the original model/DB/history unchanged.
-        let command = PublishContours {
+        let label = match (&capture.spec.product, capture.spec.replace.is_some()) {
+            (DerivedTerrainProduct::Contours(_), false) => "Generate contours",
+            (DerivedTerrainProduct::Contours(_), true) => "Regenerate contours",
+            (DerivedTerrainProduct::ClassPolygons(_), false) => "Generate class polygons",
+            (DerivedTerrainProduct::ClassPolygons(_), true) => "Regenerate class polygons",
+        };
+        let command = PublishDerived {
+            label,
             generation: Some(prepared.generation),
             id,
             parent: capture.spec.parent,
@@ -349,7 +496,35 @@ impl Session {
 fn contour_style() -> Result<VectorStyle, SessionError> {
     VectorStyle::from_json(r##"{"rules":[{"name":"Index contours","filter":"is_index","symbol":{"layers":[{"type":"stroke","color":"#795d45","width":0.8}]}},{"name":"Intermediate contours","filter":"NOT is_index","symbol":{"layers":[{"type":"stroke","color":"#94765c","width":0.35}]}}]}"##).map_err(|e|error(e.to_string()))
 }
-struct PublishContours {
+fn class_style(settings: &ClassSettings) -> Result<VectorStyle, SessionError> {
+    const SLOPE: [&str; 5] = ["#e5f5b1", "#a1d76a", "#fdd977", "#ef8a62", "#b3584f"];
+    const ASPECT: [&str; 8] = [
+        "#e8b6b2", "#ead29d", "#cbd6a0", "#a6cfbc", "#a9cbdc", "#b5bae0", "#ceb4da", "#dfb0c4",
+    ];
+    let palette: &[&str] = if settings.kind == ClassKind::Slope {
+        &SLOPE
+    } else {
+        &ASPECT
+    };
+    let count = settings.range_count() + usize::from(settings.flat_code().is_some());
+    let mut rules = Vec::with_capacity(count);
+    for i in 0..count {
+        let definition = settings.definition(i as u16).map_err(error)?;
+        let color = if Some(i as u16) == settings.flat_code() {
+            "#d4d4d4"
+        } else {
+            palette[i % palette.len()]
+        };
+        rules.push(
+            serde_json::json!({"name":definition.label,"filter":format!("class_id = {i}"),
+            "symbol":{"layers":[{"type":"fill","color":color}]}}),
+        );
+    }
+    VectorStyle::from_json(&serde_json::json!({"rules":rules}).to_string())
+        .map_err(|e| error(e.to_string()))
+}
+struct PublishDerived {
+    label: &'static str,
     generation: Option<PreparedDerivedVector>,
     id: LayerId,
     parent: Option<LayerId>,
@@ -358,21 +533,16 @@ struct PublishContours {
     new_source: VectorSource,
     _assets: TerrainAssetStore,
 }
-impl fmt::Debug for PublishContours {
+impl fmt::Debug for PublishDerived {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PublishContours")
+        f.debug_struct("PublishDerived")
             .field("id", &self.id)
             .finish()
     }
 }
-impl Command for PublishContours {
+impl Command for PublishDerived {
     fn label(&self) -> String {
-        if self.old_source.is_some() {
-            "Regenerate contours"
-        } else {
-            "Generate contours"
-        }
-        .into()
+        self.label.into()
     }
     fn touches_data(&self) -> bool {
         true
@@ -384,12 +554,12 @@ impl Command for PublishContours {
                 .ok_or(CommandError::LayerNotFound(self.id))?;
             if !matches!(&layer.kind,LayerKind::Vector{source,..} if source==expected) {
                 return Err(CommandError::Other(
-                    "contour source changed before publication".into(),
+                    "derived source changed before publication".into(),
                 ));
             }
         } else if project.layer(self.id).is_some() || project.children_of(self.parent).is_none() {
             return Err(CommandError::Other(
-                "contour destination changed before publication".into(),
+                "derived destination changed before publication".into(),
             ));
         }
         if let Some(prepared) = &mut self.generation {
@@ -413,7 +583,7 @@ impl Command for PublishContours {
                     usize::MAX,
                     self.layer.as_ref().expect("new layer").clone(),
                 )
-                .map_err(|_| CommandError::Other("contour destination disappeared".into()))?;
+                .map_err(|_| CommandError::Other("derived destination disappeared".into()))?;
         }
         if let Some(mut prepared) = self.generation.take() {
             prepared.accept_publication();
@@ -431,7 +601,7 @@ impl Command for PublishContours {
             };
             if *source != self.new_source {
                 return Err(CommandError::Other(
-                    "contour source changed before Undo".into(),
+                    "derived source changed before Undo".into(),
                 ));
             }
             *source = previous.clone();
@@ -474,7 +644,43 @@ pub struct ContourSourceInfo {
     pub settings: ContourSettings,
     pub aoi: Option<GridWindow>,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClassSourceInfo {
+    pub width: u64,
+    pub height: u64,
+    pub generated: bool,
+    pub settings: ClassSettings,
+    pub aoi: Option<GridWindow>,
+}
 impl Session {
+    pub fn class_source_info(&self, id: &str) -> Result<ClassSourceInfo, SessionError> {
+        let id: LayerId = id.parse().map_err(|_| error("invalid terrain layer ID"))?;
+        let input = physical_input(&self.project, id)?;
+        let prior = self.project.layer(id).and_then(|layer| match &layer.kind {
+            LayerKind::Vector {
+                source:
+                    VectorSource::Table {
+                        derived: Some(derived),
+                        ..
+                    },
+                ..
+            } if matches!(derived.product, DerivedTerrainProduct::ClassPolygons(_)) => {
+                Some(derived)
+            }
+            _ => None,
+        });
+        let settings = match prior.map(|d| &d.product) {
+            Some(DerivedTerrainProduct::ClassPolygons(settings)) => settings.clone(),
+            _ => ClassSettings::default(),
+        };
+        Ok(ClassSourceInfo {
+            width: input.grid.width,
+            height: input.grid.height,
+            generated: prior.is_some(),
+            settings,
+            aoi: prior.map(|d| d.aoi),
+        })
+    }
     pub fn contour_source_info(&self, id: &str) -> Result<ContourSourceInfo, SessionError> {
         let id: LayerId = id.parse().map_err(|_| error("invalid terrain layer ID"))?;
         let input = physical_input(&self.project, id)?;
@@ -489,11 +695,15 @@ impl Session {
             } => Some(derived),
             _ => None,
         });
-        let settings = prior
-            .map(|d| match &d.product {
-                DerivedTerrainProduct::Contours(s) => s.clone(),
-            })
-            .unwrap_or_default();
+        let settings = match prior.map(|d| &d.product) {
+            Some(DerivedTerrainProduct::Contours(settings)) => settings.clone(),
+            Some(DerivedTerrainProduct::ClassPolygons(_)) => {
+                return Err(error(
+                    "select terrain or a generated contour layer for contour settings",
+                ));
+            }
+            None => ContourSettings::default(),
+        };
         Ok(ContourSourceInfo {
             width: input.grid.width,
             height: input.grid.height,
