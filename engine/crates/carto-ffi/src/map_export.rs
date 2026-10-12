@@ -563,6 +563,119 @@ mod tests {
         );
         assert!(job.run(path.to_string_lossy().into_owned(), None).is_err());
     }
+    #[test]
+    fn accepted_editor_current_is_exported_after_original_comparison_without_extra_history() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = directory.path().join("editor.bcarto");
+        let (_, id) = fixture::create(&package, &directory.path().join("dem.tif"));
+        let engine = Engine::new();
+        engine
+            .open_package(package.to_string_lossy().into_owned())
+            .unwrap();
+        let original = engine.project_json().unwrap();
+        let baseline = engine.capture_terrain_editor_baseline(id.clone()).unwrap();
+        let pipeline = engine.terrain_pipeline(id.clone()).unwrap();
+        let edit = engine
+            .begin_terrain_editor_edit(baseline.clone(), pipeline.clone(), 25_000.)
+            .unwrap();
+        let mut current = pipeline;
+        let crate::TerrainOperationSpec::TintV1 { stops, .. } = &mut current.nodes[0].operation
+        else {
+            panic!("fixture has a tint output");
+        };
+        for stop in stops {
+            stop.red = 0.;
+            stop.green = 1.;
+            stop.blue = 0.;
+            stop.alpha = 0.5;
+        }
+        engine
+            .preview_terrain_candidate(edit.clone(), current, 100_000.)
+            .unwrap();
+        engine.set_terrain_compare_original(baseline, true).unwrap();
+        assert!(engine.terrain_comparing_original(id.clone()).unwrap());
+        assert_eq!(engine.project_json().unwrap(), original);
+        // The native document preflight accepts Current, then exits Original.
+        // These are the actual merged editor/capture adapters, with no await.
+        assert!(engine.commit_terrain_edit(edit).unwrap());
+        engine.end_terrain_comparisons().unwrap();
+        assert!(!engine.terrain_comparing_original(id).unwrap());
+        let accepted = engine.project_json().unwrap();
+        let history = engine
+            .with(|s| {
+                Ok((
+                    s.undo_label().map(str::to_owned),
+                    s.redo_label().map(str::to_owned),
+                ))
+            })
+            .unwrap();
+        let context = engine.map_export_coordinate_context().unwrap();
+        let options = RasterExportOptions {
+            format: RasterFormat::Png,
+            size: ExportSize::Pixels {
+                width: 65,
+                height: 67,
+                dpi: 150.,
+            },
+            bits: 8,
+            background: None,
+            world_file: false,
+            extent: Some(context.view_extent()),
+        };
+        let capture = engine
+            .capture_map_raster_export_with_context(
+                options,
+                None,
+                MapExportControl::new().unwrap(),
+                context,
+                MapExportExtentMode::CurrentView,
+            )
+            .unwrap();
+        let job = engine.prepare_captured_map_export(capture).unwrap();
+        let output = directory.path().join("current.png");
+        let result = job
+            .run(output.to_string_lossy().into_owned(), None)
+            .unwrap();
+        assert_eq!(
+            result.state,
+            MapExportCommitState::Committed,
+            "{:?}",
+            result.diagnostic
+        );
+        let pixels = carto_testkit::golden::read_png(&output).unwrap();
+        let mut visible = 0;
+        for rgba in pixels.rgba.chunks_exact(4).filter(|p| p[3] > 0) {
+            assert_eq!(
+                &rgba[..3],
+                &[0, 255, 0],
+                "Original red/blue must never replace accepted Current"
+            );
+            visible += 1;
+        }
+        assert!(visible > 100);
+        assert_eq!(engine.project_json().unwrap(), accepted);
+        assert_eq!(
+            engine
+                .with(|s| Ok((
+                    s.undo_label().map(str::to_owned),
+                    s.redo_label().map(str::to_owned)
+                )))
+                .unwrap(),
+            history
+        );
+        engine
+            .with(|s| {
+                s.undo()?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            engine.project_json().unwrap(),
+            original,
+            "One Undo restores the complete accepted gesture"
+        );
+    }
+
     fn options() -> RasterExportOptions {
         RasterExportOptions {
             format: RasterFormat::Png,

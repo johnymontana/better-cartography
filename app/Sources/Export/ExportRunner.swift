@@ -303,7 +303,6 @@ final class ExportRunner {
     private func runMap(to url: URL, context: MapExportCoordinateContext, mode: MapExportExtentMode, extent: ViewExtent) throws {
         options.remember()
         let control = try MapExportControl()
-        let id = UUID()
         let selected = terrainLayerID.isEmpty ? nil : terrainLayerID
         let capture: MapExportCapture
         if options.format.isRaster {
@@ -315,12 +314,9 @@ final class ExportRunner {
                 size: options.engineSize, options: options.svgExportOptions(extent: extent),
                 terrainLayer: selected, control: control, context: context, mode: mode)
         }
-        self.control = control
-        operationID = id
-        let relay = makeRelay(id: id) { done, total in
+        guard let (id, relay) = beginOperation(status: "Preparing Final relief and map…", control: control, describe: { done, total in
             done >= total ? "Finishing publication…" : "Exporting \(done) of \(total)"
-        }
-        phase = .running(status: "Preparing Final relief and map…", fraction: nil, cancellable: true)
+        }) else { return }
         let engine = self.engine
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
@@ -336,12 +332,12 @@ final class ExportRunner {
         }
     }
 
-    private func prepared(id: UUID) {
+    func prepared(id: UUID) {
         guard operationID == id else { return }
         phase = .running(status: "Writing the export…", fraction: nil, cancellable: true)
     }
 
-    private func finishMap(_ outcome: ExportOutcome, id: UUID) {
+    func finishMap(_ outcome: ExportOutcome, id: UUID) {
         guard operationID == id else { return }
         operationID = nil
         relay = nil
@@ -355,13 +351,10 @@ final class ExportRunner {
     }
 
     private func runRaster(_ rasterOptions: RasterExportOptions, to url: URL, context: MapExportCoordinateContext, mode: MapExportExtentMode) {
-        let id = UUID()
-        operationID = id
-        let relay = makeRelay(id: id) { done, total in
+        guard let (id, relay) = beginOperation(status: "Rendering…", describe: { done, total in
             let strip = min(done + 1, total)
             return done >= total ? "Finishing…" : "Writing strip \(strip) of \(total)"
-        }
-        phase = .running(status: "Rendering…", fraction: nil, cancellable: true)
+        }) else { return }
         let engine = self.engine
         Task.detached(priority: .userInitiated) { [weak self] in
             let outcome: Result<([URL], [String]), Error>
@@ -380,14 +373,11 @@ final class ExportRunner {
     }
 
     private func runSvg(_ svgOptions: SvgExportOptions, to url: URL, context: MapExportCoordinateContext, mode: MapExportExtentMode) {
-        let id = UUID()
-        operationID = id
-        let relay = makeRelay(id: id) { done, total in
+        guard let (id, relay) = beginOperation(status: "Building the map…", describe: { done, total in
             // Steps: the document, each linked image, the file.
             if done >= total { return "Finishing…" }
             return done + 1 < total ? "Writing image \(done) of \(total - 2)" : "Writing the SVG…"
-        }
-        phase = .running(status: "Building the map…", fraction: nil, cancellable: true)
+        }) else { return }
         let engine = self.engine
         let width = UInt32(max(1, canvasSize.width.rounded()))
         let height = UInt32(max(1, canvasSize.height.rounded()))
@@ -408,27 +398,35 @@ final class ExportRunner {
         }
     }
 
-    /// A listener for the job about to run, which shows its progress with
-    /// the status `describe` gives for `done` of `total` steps.
-    private func makeRelay(
-        id: UUID,
-        _ describe: @escaping @Sendable (UInt32, UInt32) -> String
-    ) -> ExportProgressRelay {
+    /// One actor-owned delivery generation for every export route. Worker
+    /// messages retain this ID so an old callback cannot mutate a later run.
+    func beginOperation(
+        status: String,
+        control: MapExportControl? = nil,
+        describe: @escaping @Sendable (UInt32, UInt32) -> String
+    ) -> (UUID, ExportProgressRelay)? {
+        guard !isDismissed, !isRunning else { return nil }
+        let id = UUID()
+        operationID = id
+        self.control = control
         let relay = ExportProgressRelay { [weak self] done, total in
             let status = describe(done, total)
             Task { @MainActor in self?.showProgress(done: done, total: total, status: status, id: id) }
         }
         self.relay = relay
-        return relay
+        phase = .running(status: status, fraction: nil, cancellable: true)
+        return (id, relay)
     }
 
-    private func showProgress(done: UInt32, total: UInt32, status: String, id: UUID) {
+    // Actor-side worker delivery. Kept separate from task scheduling so
+    // delayed message order can be verified without timing or native I/O.
+    func showProgress(done: UInt32, total: UInt32, status: String, id: UUID) {
         guard operationID == id else { return }
         guard case let .running(_, _, cancellable) = phase, total > 0 else { return }
         phase = .running(status: status, fraction: Double(done) / Double(total), cancellable: cancellable)
     }
 
-    private func finish(_ outcome: Result<([URL], [String]), Error>, id: UUID) {
+    func finish(_ outcome: Result<([URL], [String]), Error>, id: UUID) {
         guard operationID == id else { return }
         operationID = nil
         relay = nil

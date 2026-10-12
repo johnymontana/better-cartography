@@ -151,4 +151,59 @@ struct MapExportAdapterTests {
         } catch { #expect(ExportRunner.message(of: error).contains("reopen Export")) }
     }
 
+    @MainActor
+    @Test func delayedWorkerMessagesCannotReplaceANewerExportOrADismissedSheet() throws {
+        let runner = ExportRunner(engine: Engine(), documentName: "Map", directory: nil,
+                                  canvasSize: CGSize(width: 20, height: 10), preflight: {})
+        let (oldID, oldRelay) = try #require(runner.beginOperation(status: "First") { _, _ in "old progress" })
+        // Capture messages now, deliver them only after another operation has
+        // started. This exercises actor delivery order without a sleep/race.
+        let delayedProgress = { runner.showProgress(done: 9, total: 10, status: "old progress", id: oldID) }
+        let delayedPrepared = { runner.prepared(id: oldID) }
+        let delayedFailure = { runner.finish(.failure(EngineError.Failed(message: "old failure")), id: oldID) }
+        let delayedResult = { runner.finishMap(.recovery(message: "old recovery", files: [], directory: nil), id: oldID) }
+        runner.cancel()
+        #expect(oldRelay.isCancelled)
+        runner.finishMap(.uncommitted(message: "Cancelled"), id: oldID)
+        let (newID, newRelay) = try #require(runner.beginOperation(status: "Second") { _, _ in "new progress" })
+        #expect(newID != oldID)
+        runner.prepared(id: newID)
+        runner.showProgress(done: 1, total: 4, status: "new progress", id: newID)
+        delayedProgress()
+        delayedPrepared()
+        delayedFailure()
+        delayedResult()
+        guard case let .running(status, fraction, cancellable) = runner.phase else {
+            Issue.record("An old callback replaced the new export")
+            return
+        }
+        #expect(status == "new progress" && fraction == 0.25 && cancellable)
+        #expect(!newRelay.isCancelled)
+        // Old completion must not clear the new run's cancellation owner.
+        runner.cancel()
+        #expect(newRelay.isCancelled)
+        let output = URL(fileURLWithPath: "/tmp/new-export.png")
+        runner.finishMap(.committed(files: [output], warnings: []), id: newID)
+        delayedFailure()
+        guard case let .finished(files, _) = runner.phase else {
+            Issue.record("Late cancellation or stale error replaced a committed result")
+            return
+        }
+        #expect(files == [output])
+        runner.exportAgain()
+        let (lastID, lastRelay) = try #require(runner.beginOperation(status: "Last") { _, _ in "last progress" })
+        runner.dismissed()
+        #expect(lastRelay.isCancelled)
+        runner.showProgress(done: 1, total: 2, status: "late", id: lastID)
+        runner.prepared(id: lastID)
+        runner.finishMap(.committed(files: [output], warnings: []), id: lastID)
+        runner.finish(.failure(EngineError.Failed(message: "late")), id: lastID)
+        guard case let .running(dismissedStatus, dismissedFraction, _) = runner.phase else {
+            Issue.record("Dismissed sheet accepted a worker result")
+            return
+        }
+        #expect(dismissedStatus == "Last" && dismissedFraction == nil)
+        #expect(runner.beginOperation(status: "Must not restart") { _, _ in "" }?.0 == nil)
+    }
+
 }
