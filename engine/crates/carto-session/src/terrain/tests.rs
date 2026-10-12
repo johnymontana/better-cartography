@@ -607,6 +607,61 @@ fn tone_preset_remaps_all_edges_and_bypass_without_changing_source() {
 }
 
 #[test]
+fn builtin_generalization_presets_remap_once_undo_and_preserve_source_assets() {
+    let (_dir, mut session, layer) = session();
+    let before = session.terrain_document(&layer).unwrap();
+    let library = session.list_terrain_presets();
+    for preset in builtin_generalization_presets().unwrap() {
+        assert!(
+            session
+                .apply_builtin_terrain_preset(&layer, &preset.id)
+                .unwrap()
+        );
+        let applied = session.terrain_document(&layer).unwrap();
+        applied.validate_storage().unwrap();
+        assert_eq!(applied.sources, before.sources);
+        assert_eq!(applied.processing, before.processing);
+        assert_eq!(applied.preprocessing, before.preprocessing);
+        assert_eq!(applied.managed_files, before.managed_files);
+        assert_eq!(session.list_terrain_presets(), library);
+        assert_eq!(
+            applied.map_scale_denominator,
+            Some(preset.map_scale_denominator)
+        );
+        assert_eq!(applied.pipeline.nodes[0].id, before.pipeline.nodes[0].id);
+        let ids: Vec<_> = applied.pipeline.nodes.iter().map(|n| n.id).collect();
+        assert_eq!(
+            applied.pipeline.nodes[4].operation,
+            TerrainOperation::ScaleBlendShadeV1 {
+                fine: TerrainInput::Node { id: ids[2] },
+                coarse: TerrainInput::Node { id: ids[3] },
+                scale_anchors: [25_000.0, 500_000.0],
+            }
+        );
+        assert!(
+            !session
+                .apply_builtin_terrain_preset(&layer, &preset.id)
+                .unwrap()
+        );
+        session.undo().unwrap();
+        assert_eq!(session.terrain_document(&layer).unwrap(), before);
+        session.redo().unwrap();
+        assert_eq!(session.terrain_document(&layer).unwrap(), applied);
+        let serialized = session.project_json().unwrap();
+        let decoded = carto_core::Project::from_json(&serialized).unwrap();
+        assert_eq!(decoded, session.project);
+        session.undo().unwrap();
+    }
+    let snapshot = session.project_json().unwrap();
+    assert!(
+        session
+            .apply_builtin_terrain_preset(&layer, "missing-preset")
+            .is_err()
+    );
+    assert_eq!(session.project_json().unwrap(), snapshot);
+}
+
+#[test]
 fn tint_preset_node_edits_undo_and_save_as_preserve_exact_metres_and_assets() {
     let (dir, mut session, layer) = session();
     let before = session.terrain_document(&layer).unwrap();

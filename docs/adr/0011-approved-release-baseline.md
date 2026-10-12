@@ -1,0 +1,111 @@
+# 0011. Approved business plan and release baseline
+
+Status: accepted (records owner-approved business and milestone scope)
+Date: 2026-10-12
+
+## Context
+
+PLAN.md v0.4 predates the revised business plan and detailed M2–M7, M5.5 and
+Post-1.0 specifications. It retains a 2–3-developer schedule, opt-in cloud
+inference, print features deferred past launch and a smaller agent acceptance
+suite. Those assumptions conflict with approved implementation contracts.
+
+The business plan also includes a high-level architecture sketch. It is not an
+instruction to replace the established Rust/Swift, DuckDB and shared rendering
+architecture or accepted persistence/terrain decisions. This record reconciles
+product scope and release qualification while preserving those foundations.
+
+## Decision
+
+1. **Product and operating model.** A single founder/developer supported by coding
+   agents builds a complete Mac-native vector editor and cartography application.
+   Supported launch workflows must finish without Illustrator or an unplanned
+   QGIS preparation step. This does not promise universal QGIS algorithm parity
+   or lossless import of every historical Illustrator document. The 18–24-month
+   business planning range is unvalidated; no milestone due date is changed.
+2. **Local collaborative agent.** Amend ADR 0004: v1/1.0 has no cloud inference
+   or remote fallback. Qualify actual local text/tool and visual profiles. Every
+   implemented capability/parameter family receives typed access and deterministic
+   tests; context profiles may expose bounded subsets. Short revision-checked
+   commits replace transactions spanning inference or approval waits. M3 [#50](https://github.com/johnymontana/better-cartography/issues/50) owns
+   at least 100 tasks, at least 95% correctness on each of three real-model runs,
+   production execution and separate critical integrity/privacy suites. Later
+   milestones extend this same registry and evidence.
+3. **Required terrain, optional neural research.** Amend ADR 0005: algorithmic
+   terrain is required; neural issues are deferred to milestone 10 by the M2 [#40](https://github.com/johnymontana/better-cartography/issues/40)
+   owner disposition. Resumption needs owner election, licensed data and bounded
+   budget; no automatic training, customer-data reuse or paid compute follows.
+4. **Complete authoring and professional output.** M5 owns native vector/type/
+   layout, appearances, source-linked overrides, production color including
+   CMYK/spot/ICC/overprint/proof, and PDF/X qualification. [#365](https://github.com/johnymontana/better-cartography/issues/365) resolves the editor
+   coverage matrix; [#390](https://github.com/johnymontana/better-cartography/issues/390)/[#391](https://github.com/johnymontana/better-cartography/issues/391) require technical, customer and print-shop evidence.
+   Both tiers include complete core authoring/output. Studio adds atlas/batch and
+   reusable production workflows. Advanced feature names are not claims of
+   implementation or qualification.
+5. **M5.5 is required launch scope.** [#430](https://github.com/johnymontana/better-cartography/issues/430)–[#458](https://github.com/johnymontana/better-cartography/issues/458) specify qualified local formats,
+   thematic design, geographic editing, bounded geoprocessing and measurements,
+   coverage-safe generalization, derived lineage, cartographic geometry handling,
+   profiles, indexes and bounded geographic PDF. [#458](https://github.com/johnymontana/better-cartography/issues/458) is the acceptance index.
+   The launch geographic-PDF subset is owned by [#455](https://github.com/johnymontana/better-cartography/issues/455); [#85](https://github.com/johnymontana/better-cartography/issues/85) remains broader
+   Post-1.0 context. Advanced GIS analysis, cloud services and enterprise editing
+   are not implied by the new milestone.
+6. **Sequence and evidence.** Preserve M0 → M1 → M2 → M3 → M4 → M5 → M5.5 → M6 → M7.
+   Technical feature completion precedes broad beta. M6 [#78](https://github.com/johnymontana/better-cartography/issues/78) permits controlled
+   candidates to gather M5 [#391](https://github.com/johnymontana/better-cartography/issues/391) human/print evidence, also consumed by M5.5 [#457](https://github.com/johnymontana/better-cartography/issues/457).
+   Keep those acceptance gates open until evidence exists; all required gates
+   precede commercial promotion. This is not permission to skip implementation
+   dependencies. Existing performance obligations remain; additional business
+   targets supplement rather than silently weaken them.
+7. **Commercial contract.** Amend ADR 0008 with M7 [#407](https://github.com/johnymontana/better-cartography/issues/407): standard Stripe Payments/
+   Billing, hosted Checkout/Customer Portal, own business merchant-of-record
+   responsibility, no Connect or Managed Payments. Pro USD 149 and Studio USD 299
+   annually per named seat; 1–10 same-tier seats and two Macs per named user.
+   M6 [#395](https://github.com/johnymontana/better-cartography/issues/395) owns signed offline verification and the no-card local trial; M7 owns
+   paid fulfillment/lifecycle. Thirty-day paid renewal grace, no mandatory
+   heartbeat, and free expired existing-document read/individual export preserve
+   customer access. Confirmed payment, not a redirect or bank payout, gates
+   fulfillment. [#407](https://github.com/johnymontana/better-cartography/issues/407) remains the detailed authority for changes/refunds/markets.
+8. **Post-1.0 is discovery, not a delivery promise.** [#420](https://github.com/johnymontana/better-cartography/issues/420) owns candidate selection,
+   timeboxes, capacity and evidence. App Store, extensions, iPad and advanced
+   workflows are conditional candidates. Scope promoted into M5/M5.5 cannot be
+   deferred by older backlog descriptions.
+
+PLAN.md sections 1–10 and existing subsection numbers remain stable for issue
+references; section 3.10 adds M5.5. The plan states required behavior, while status
+documents, exact artifacts and accepted evidence establish implementation status.
+New owner decisions should update the relevant specification, this plan and ADRs
+as needed; a rewritten summary must not silently change an issue contract.
+
+## Alternatives considered
+
+- Only add a milestone row: leaves contradictory agent, pricing, staffing and
+  print requirements elsewhere in the plan.
+- Keep the original plan normative until launch: makes coding-agent handoff
+  depend on discovering and resolving contradictory instructions.
+- Redesign architecture to match a business-plan sketch: introduces an unapproved
+  migration unrelated to the approved product scope.
+- Rewrite historical ADRs without amendments: loses the rationale and measured
+  spike evidence behind earlier decisions.
+
+## Consequences
+
+- Coding agents have one reconciled product baseline with links to detailed
+  milestone acceptance contracts. Current engineering instructions remain in
+  AGENTS.md and the execution/status documents.
+- ADRs 0004, 0005 and 0008 retain history with explicit current amendments. ADRs
+  0001–0003, 0006–0007 and terrain ADRs 0009–0010 remain architecturally applicable.
+- Full 1.0 claims require actual one-tool, local-agent, format, print, hardware,
+  trust and commercial evidence. Detailed issues and closed implementation tasks
+  alone cannot establish that result.
+- This is a documentation reconciliation. It does not change issues, milestones,
+  due dates, production code, provider accounts or release state. It contributes
+  to [#408](https://github.com/johnymontana/better-cartography/issues/408)'s plan/ADR reconciliation but does not complete its broader claims,
+  website/help and artifact audit obligations.
+
+## Sources
+
+- Cartography-Business-Plan.docx, revised business plan dated October 10, 2026.
+- M2 [#40](https://github.com/johnymontana/better-cartography/issues/40); M3 [#50](https://github.com/johnymontana/better-cartography/issues/50); M4 [#58](https://github.com/johnymontana/better-cartography/issues/58); M5 [#68](https://github.com/johnymontana/better-cartography/issues/68)/[#365](https://github.com/johnymontana/better-cartography/issues/365)/[#390](https://github.com/johnymontana/better-cartography/issues/390)/[#391](https://github.com/johnymontana/better-cartography/issues/391); M5.5 [#430](https://github.com/johnymontana/better-cartography/issues/430)/[#458](https://github.com/johnymontana/better-cartography/issues/458);
+  M6 [#78](https://github.com/johnymontana/better-cartography/issues/78)/[#393](https://github.com/johnymontana/better-cartography/issues/393)/[#395](https://github.com/johnymontana/better-cartography/issues/395)/[#405](https://github.com/johnymontana/better-cartography/issues/405); M7 [#82](https://github.com/johnymontana/better-cartography/issues/82)/[#407](https://github.com/johnymontana/better-cartography/issues/407)/[#408](https://github.com/johnymontana/better-cartography/issues/408); Post-1.0 [#420](https://github.com/johnymontana/better-cartography/issues/420).
+- [PLAN.md](../../PLAN.md), [AGENTS.md](../../AGENTS.md), and accepted terrain
+  [ADR 0010](0010-derived-terrain-vectors.md).

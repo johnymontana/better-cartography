@@ -9,6 +9,7 @@ pub mod contours;
 pub mod executor;
 pub mod fill;
 pub mod gaussian;
+pub mod generalization;
 pub mod hillshade;
 pub mod mosaic;
 pub mod provider;

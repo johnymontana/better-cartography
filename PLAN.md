@@ -1,112 +1,333 @@
 # Better Cartography — Product and Engineering Plan
 
 Name: **Better Cartography**; document extension `.bcarto` (see §9).
-Status: draft v0.4 · 2026-10-08 · the seven open decisions in §9 were resolved with the project owner; single monorepo; renamed to Better Cartography
+Status: planning baseline v0.5 · 2026-10-12 UTC.
+
+This revision reconciles the October 10 business plan with the owner-approved
+milestone specifications through M5.5 and Post-1.0. It describes required behavior,
+not a claim that the complete product is implemented or qualified. The original
+v0.4 staffing, week ranges, cloud-provider scope and deferred print assumptions are
+historical; current policy is below and in [ADR 0011](docs/adr/0011-approved-release-baseline.md).
+
+**How to use this plan:** this document defines product boundaries and architecture;
+the linked milestone acceptance indexes and individual **Depends on** sections
+define implementation contracts. `docs/*-status.md`, exact tested artifacts and
+human signoffs establish actual progress. A closed issue or a detailed specification
+alone does not prove release readiness. Later owner-approved decisions supersede
+older wording only for their explicit scope; preserve accepted historical evidence.
 
 ---
 
 ## 1. Vision
 
-A Mac-native application for producing high-end maps end to end: acquire data, analyze and style it, shade terrain, finish it like an illustration, and export print- or web-ready output. One tool for a workflow that today chains QGIS → Eduard / Blender → Illustrator (+ MAPublisher), with the live data link lost at every hand-off.
+A complete Mac-native vector design and cartography studio with collaborative local
+AI. Acquire and prepare geographic data, analyze it, design terrain and symbols,
+draw original artwork, set type, compose pages and deliver professional output in
+one application. Customers should not need an Illustrator subscription or finishing
+step for supported work, or an unplanned QGIS preparation step in a declared launch
+workflow. This is a complete-product acceptance goal, not universal QGIS algorithm
+parity or a guarantee for every historical Illustrator file.
 
-**Thesis — why this wins where QGIS + Illustrator don't:**
+**Why customers should choose it:**
 
-1. **One renderer from screen to print.** The interactive canvas, the 600-dpi TIFF and the SVG all come from the same display list. What you see is what you export, to the glyph.
-2. **Live data all the way to the final artwork.** Illustrator-style editing (per-feature style overrides, moved labels, hand-drawn additions, effects) sits on top of live layers as non-destructive overrides. Change the data or the projection and the artwork follows. "Freeze to art" is available when you want to go fully manual.
-3. **Terrain is a first-class layer type**, not a plugin. A GPU relief pipeline with Eduard-class controls (generalization, aerial perspective, light rotation, layer/mask/curve stacks) plus a neural-network shading model, inside the same document as the vector work.
-4. **Agent-native.** Every operation is a tool with a schema. The built-in agent runs on an on-device model, works on the same undo stack as the user, and can *look* at the rendered map and iterate.
-5. **Actually native.** Document-based app, Metal, Quick Look, Spotlight, Shortcuts, drag-and-drop from Finder, the keyboard conventions people already know. Apple silicon only.
+1. **Data revisions preserve deliberate design.** Separate geographic sources,
+   representations, labels and page artwork. Match compatible revisions by durable
+   keys; preview changes and preserve valid overrides. Splits, merges and ambiguous
+   identity require reconciliation rather than guessed reuse or silent loss.
+2. **One rendering contract from canvas to delivery.** Shared display-list geometry,
+   text, appearances and color intent drive screen, SVG, PDF and raster outputs.
+   Independent format and print validation establish fidelity.
+3. **Terrain belongs in the document.** Algorithmic relief, generalization, local
+   light, masks, tone, tint, contours and non-destructive retouch remain editable
+   alongside geographic data and vector artwork. Neural relief is separately deferred.
+4. **AI works through the application.** Every supported operation has typed,
+   inspectable access. Local models use deterministic tools and the user's locks,
+   revisions and undo history; they propose, explain, accept correction and stop.
+5. **A native, portable working environment.** Mac documents, Metal, keyboard and
+   accessibility conventions, local files, Quick Look, Spotlight and Shortcuts.
 
-**Target users:** professional cartographers and map studios, newsroom / data-journalism graphics desks, GIS analysts who need presentation-grade output, designers who need real geodata, and serious hobbyists.
+**First customers:** independent professional cartographers and Mac map studios
+with 1–10 seats, followed alongside them by outdoor/tourism publishers. Editorial
+and information designers, then planning/environmental consultancies, are adjacent
+segments. Enterprise GIS governance, hosted services and specialist analytics are
+later opportunities, not prerequisites for the initial product.
 
-**Reference points:** QGIS (data + symbology), Adobe Illustrator + Avenza MAPublisher (illustration on live data), Eduard (relief), Mapbox Studio / Felt (style ergonomics), Blender-for-relief tutorials (what people do today to get good shading).
+Validate switching value against customers' real QGIS, Illustrator/MAPublisher and
+other workflows. Existing tools already preserve some data/style relationships;
+measure the particular revision and finishing work that remains difficult.
 
 ---
 
 ## 2. Product principles
 
-- **WYSIWYG.** No "export looks different." One display-list IR, multiple backends.
-- **Non-destructive by default.** Styles, overrides, terrain pipelines and layouts are all parameters over source data. Freezing is explicit.
-- **Opinionated defaults that look good.** Typography, color ramps, relief presets, projection suggestions. A new project should look like a map within a minute.
-- **One surface for humans, agents and automation.** UI actions, agent tools, the CLI and App Intents (Shortcuts) all call the same command layer.
-- **Headless engine.** The engine renders without a window. That is how tests, CI, batch export and agent evals run.
-- **Offline-first and private.** Everything, including the LLM, runs on the machine. Network is only for data acquisition and optional cloud models that are off by default.
-- **Big data is normal.** A country of OSM buildings or a 1 m DEM for a mountain range must work on a 16 GB laptop.
+- **Complete supported workflows.** Both paid tiers include full vector authoring,
+  cartography, professional output and local AI. Narrow previews disclose limits;
+  full replacement claims require customer and print-shop evidence.
+- **Non-destructive and explicit.** Geographic edits, visual displacement and page
+  drawing are distinct actions. Preserve source snapshots, lineage and deliberate
+  manual work. Freeze-to-art and conversion losses require visible choices.
+- **One behavior, one owner.** Rust session/domain commands serve native UI, CLI,
+  agent and automation. Swift owns native interaction and inference adapters.
+- **Collaborative control.** Clear bounded requests need no redundant approval;
+  broad changes use reviewable proposals. Relevant ambiguity gets a focused question.
+  External file, payment and network effects are not fictitious document undo.
+- **Local inference, prepared offline.** No cloud language/vision inference or remote
+  fallback in agent v1 or 1.0. Explicit data/model downloads, provider services,
+  updates and commerce are separate network activities. Prepared models, data,
+  projection resources and valid signed rights support offline work.
+- **Measured capacity.** Large data is a supported-workload qualification problem,
+  not an unconditional promise that any country dataset fits any Mac. Use tiling,
+  bounded jobs, resource coordination, cancellation and honest limits.
+- **Solo-founder economics.** One founder/developer owns architecture, review,
+  discovery and support; coding agents implement bounded work. No second developer
+  or assumed productivity multiplier is built into the schedule.
 
 ---
 
 ## 3. Scope for 1.0
 
 ### 3.1 Data acquisition and management
-- Import any GDAL/OGR vector or raster format; GeoParquet, GeoPackage, Shapefile, GeoJSON, FlatGeobuf, KML, GPX, CSV/XLSX with coordinates, GeoTIFF/COG, NetCDF, DTED, MBTiles, PMTiles.
-- Services: XYZ/TMS raster tiles, vector tiles (MVT) from URLs and PMTiles, WMS/WMTS, WFS and OGC API Features, ArcGIS FeatureServer, STAC catalogs, PostGIS (read).
-- Built-in **Catalog** with first-party connectors (search, preview, bbox-clipped fetch): Natural Earth; Overture Maps (GeoParquet read directly with bbox pushdown); OpenStreetMap (Overpass queries, Geofabrik/`.osm.pbf` extracts); DEMs (AWS Terrain Tiles / Terrarium, Copernicus GLO-30 and GLO-90, USGS 3DEP, SRTM, swisstopo swissALTI3D via STAC, OpenTopography with API key, GEBCO bathymetry); hydrography (HydroSHEDS/HydroRIVERS); admin boundaries (geoBoundaries, GADM); US Census TIGER; imagery via STAC (Sentinel-2, Landsat COGs); open basemaps (OpenFreeMap, Protomaps).
-- Geocoding via MapKit (`MKLocalSearch`) with Nominatim/Photon fallback.
-- Embedded analytical database (DuckDB + spatial) holds imported tables, with spatial indexes. SQL is a first-class user and agent interface: buffers, joins, dissolves, clips, aggregations, reprojection, simplification.
-- Attribute table with filtering, field calculator (SQL), join UI.
+
+Use a **qualified format matrix**, not “any GDAL/OGR format.” Each supported variant
+needs actual decode/encode fixtures, native controls, typed agent access, CRS/schema
+semantics, source provenance and explicit unsupported/loss behavior ([#72](https://github.com/johnymontana/better-cartography/issues/72), [#433](https://github.com/johnymontana/better-cartography/issues/433)).
+
+| Data family | Launch contract | Important boundary |
+|---|---|---|
+| GeoPackage, GeoJSON, shapefile | Qualified vector/table intake | Layer selection; sidecars/encoding; nulls, geometry types and missing CRS; no blanket extension support |
+| CSV/TSV and XLSX | Tables, key joins and explicit coordinate-point intake | Preserve text IDs; inspect types; XLSX cached formula results only, no recalculation or password support ([#434](https://github.com/johnymontana/better-cartography/issues/434)) |
+| GPX | Bounded waypoints/routes/tracks import and export | Preserve segment order/gaps and declared elevation/time metadata ([#435](https://github.com/johnymontana/better-cartography/issues/435)) |
+| KML/KMZ | Bounded geographic import | Declared style/altitude support, safe archives and no silent external-resource fetch ([#436](https://github.com/johnymontana/better-cartography/issues/436)) |
+| FileGDB | Read-only local vector/table intake | Feature-class picker; explicit domain/curve/Z/M limits; no ArcGIS project fidelity or source write-back ([#437](https://github.com/johnymontana/better-cartography/issues/437)) |
+| GeoParquet | Qualified local files and provider acquisition | Inspect geometry/CRS metadata; partitions unsupported unless individually qualified ([#438](https://github.com/johnymontana/better-cartography/issues/438), [#340](https://github.com/johnymontana/better-cartography/issues/340)) |
+| GeoTIFF/COG and bounded DEM sources | Qualified raster/elevation intake | Bands, masks/nodata, scale/offset, grid, units, overviews and offline materialization |
+| XYZ raster, MVT and PMTiles | Existing tile workflows and qualified materialization | Coverage/zoom-scoped or read-only behavior remains visible; a tile cache is not a complete editable dataset |
+| SVG, PDF, EPS and AI variants | M5 compatibility matrix | Editable SVG and bounded legacy import; never silently drop/flatten proprietary content ([#375](https://github.com/johnymontana/better-cartography/issues/375), [#384](https://github.com/johnymontana/better-cartography/issues/384)) |
+
+FlatGeobuf, direct GML/MapInfo, MBTiles, CAD formats, legacy XLS, NetCDF/HDF and
+point-cloud formats are not blanket launch promises. A driver being compiled in
+does not add a qualified product claim. Linked raster artwork is distinct from
+georeferenced raster data; a world file alone does not establish a CRS.
+
+**M4 Catalog and services** ([#51](https://github.com/johnymontana/better-cartography/issues/51)–[#58](https://github.com/johnymontana/better-cartography/issues/58), [#335](https://github.com/johnymontana/better-cartography/issues/335)–[#363](https://github.com/johnymontana/better-cartography/issues/363)): Natural Earth; Overture;
+OSM Overpass and local/regional PBF; geoBoundaries/GADM; Census TIGER;
+HydroSHEDS/HydroRIVERS; GBIF; STAC imagery including bounded Sentinel/Landsat
+composites; AWS Terrain/Terrarium; Copernicus; USGS 3DEP; swissALTI3D;
+OpenTopography; GEBCO; SRTM. WMS/WMTS, WFS/OGC API Features, ArcGIS FeatureServer
+and read-only PostGIS snapshots have their own supported-subset contracts.
+Basemap recipes compose licensed sources; they do not promise arbitrary providers.
+
+Geocoding uses an explicitly selected eligible provider ([#56](https://github.com/johnymontana/better-cartography/issues/56)), not an automatic
+MapKit-to-public-Nominatim fallback. Respect provider restrictions, credentials,
+pagination, quotas, source dates, source coverage and redistribution rules.
+GADM eligibility and public Nominatim policy require deliberate dispositions.
+
+Acquisition uses resumable bounded jobs, staged imports and exact coverage reports.
+Portable/offline projects retain durable inputs and attribution. Source refresh
+previews matched, added, removed, split, merged and ambiguous features plus schema
+changes ([#359](https://github.com/johnymontana/better-cartography/issues/359), [#360](https://github.com/johnymontana/better-cartography/issues/360)). Immutable generation tables and legacy row IDs are not
+automatically stable cross-import identities.
+
+DuckDB remains the embedded analytical store and SQL the shared expression
+language. Existing attribute tables, filtering, calculations and key joins remain
+core; M5.5 adds complete geographic preparation workflows (§3.10).
 
 ### 3.2 Map, projection and styling
-- Any CRS via PROJ with on-the-fly reprojection of every layer; projection picker with live preview and "suggest a projection for this extent"; custom projection parameters (center, standard parallels); correct antimeridian and polar handling.
-- Layer tree with groups, visibility, opacity, blend modes, scale ranges, lock.
-- Vector styling: rule-based symbology (filters, scale ranges), categorized/graduated/data-driven helpers, symbols as stacks of symbol layers (fill, stroke, hatch, pattern, marker, SVG marker, shadow/glow effects), symbol levels (draw all casings under all fills), line offsets, dashes, arrows, gradients, knockouts (e.g. roads knock out of water labels).
-- Raster styling: single-band colorizer with editable ramps, hillshade/terrain layers (see 3.4), RGB, contrast/levels, resampling choice, transparency.
-- Expressions: SQL (evaluated by DuckDB) for filters and data-driven properties, so one language serves the style editor, the field calculator and the agent.
-- Style library: swatches, color ramps (ColorBrewer, Viridis, custom), graphic styles, symbol sets, text styles, shareable style presets (`.json`).
+
+- PROJ-based display reprojection and qualified coordinate operations, projection
+  picker, extent suggestions and custom parameters. Antimeridian/polar cases and
+  missing grids have explicit diagnostics; no silent inaccurate fallback.
+- Layer groups, order, opacity, blend modes, scale ranges and locks; rule-based
+  symbol stacks with fills, strokes, hatch/pattern, markers/SVG markers, offsets,
+  dashes, arrows, gradients, symbol levels, knockouts and shared effects.
+- Raster colorizers, RGB/levels, resampling, transparency and terrain styling.
+- SQL properties, filters and expressions; reusable swatches, ramps, symbols,
+  graphic/text styles and original/licensed presets.
+- M5.5 native thematic classification ([#439](https://github.com/johnymontana/better-cartography/issues/439)–[#441](https://github.com/johnymontana/better-cartography/issues/441)): categorical, manual breaks,
+  equal interval, quantiles and deterministic natural breaks; histograms, counts,
+  explicit normalization/units and null/invalid handling. Persist stable class IDs.
+  Fixed breaks are the default across refresh/atlas pages; recalculation is reviewed.
+- Proportional-symbol assistants default magnitude circles to area scaling and
+  produce truthful linked size legends. Zero, negative and capped values are explicit.
+- Preserve [#11](https://github.com/johnymontana/better-cartography/issues/11) per-feature scale simplification. Add named scale representations
+  and shared-edge polygon generalization with coverage validation ([#448](https://github.com/johnymontana/better-cartography/issues/448)); this is
+  distinct from render optimization and manual displacement.
 
 ### 3.3 Labels
-- Placement engine for point, line (curved along path, repeat spacing) and polygon (pole of inaccessibility, follow shape) labels with priorities, collision detection, candidate positions, obstacles, leader lines, scale ranges.
-- Typography: any installed font, variable fonts, OpenType features, tracking/kerning/case, halos, backgrounds, multi-line and curved text.
-- Manual overrides per feature (position, rotation, hide, text) stored with the project and kept live.
-- Label "tidy" pass the agent can run (nudge, reduce collisions, prioritize).
+
+- Point candidates, curved/repeated upright line labels and polygon interior/follow-
+  shape labels; priorities, obstacles, collisions, leaders, scale ranges and halos.
+- Shared typography supports installed/qualified variable fonts, OpenType shaping,
+  tracking, kerning, case, multiline and curved text. Font limitations are diagnosed.
+- Durable manual position, rotation, text, leader and hide/reset overrides remain
+  linked to compatible features and explicitly reconciled when identity changes.
+- Publication diagnostics distinguish unplaced, clipped and deliberately hidden
+  labels with reasons and object IDs. Preferred/abbreviated/language fallbacks,
+  duplicate handling and composed route shields use existing SQL/symbol machinery
+  ([#449](https://github.com/johnymontana/better-cartography/issues/449)). Native and agent repair must preserve protected manual placements.
+- A visual “tidy” proposal is bounded and reviewable; automated collision metrics
+  supplement human readability judgment rather than certify every map.
 
 ### 3.4 Terrain and relief
-A node-based GPU pipeline per terrain layer, saved as parameters in the project. Eduard's public feature set is the floor; the specific controls Eduard exposes are **ML ("Swiss-style") shading, light rotation with local adjustment, map rotation, generalization, aerial perspective, and a layers/masks/curves stack** — all of these are in scope.
 
-- Sources: any GDAL raster DEM, terrain tiles (Terrarium / Mapbox RGB), mosaicking, void filling, warping to the map CRS at the map's resolution, units.
-- Generalization: Gaussian, bilateral, and curvature-aware detail removal; multi-scale blends keyed to map scale.
-- Shading nodes: Lambertian with azimuth/elevation; multidirectional (Mark 1992); local light-direction adjustment (Brassel 1974 style); sky-model / ambient occlusion (sky-view factor, horizon-based); slope shading; **neural-network shading** (own U-Net following the Jenny et al. 2020 architecture, trained on our own curated dataset, run via Core ML; ships in 1.0 only if it passes the M2 blind-review gate in §4.8).
-- Tone: aerial perspective (elevation-weighted contrast and brightness), curves, levels, clamp, blur/sharpen.
-- Composition: blend stack with opacity and blend modes, masks by elevation/slope/aspect/vector layers, hypsometric tints with editable ramps, bathymetry.
-- Derived vectors: contours, ridgelines, slope/aspect classes as vector layers.
-- Export: shaded relief as GeoTIFF (georeferenced), or composited into any map export.
+Required M2 is a versioned, editable **algorithmic** terrain workflow, governed by
+[#40](https://github.com/johnymontana/better-cartography/issues/40) and ADRs 0009/0010. It is not a promise of every Eduard feature or neural parity.
+
+- Bounded elevation providers, physical-unit decoding, explicit processing grids,
+  DEM warp/mosaic and nodata/coverage handling; Terrarium/RGB encodings decode
+  before resampling. Horizontal and vertical units/datum remain distinct.
+- Metric/map-scale generalization, multiscale blending, classic/weighted
+  multidirectional shading, local light, sky/horizon AO and slope/aspect shading.
+- Aerial perspective, curves/levels, tone/blend stacks, elevation/slope/aspect/vector
+  masks, hypsometric/bathymetric tint and non-destructive georeferenced retouch.
+- Contours and slope/aspect class polygons as reproducible derived vectors with
+  lineage; generation is independent of viewport and artistic relief edits.
+- Bounded tiled CPU/Metal execution, explicit fallback, resource limits, cancel,
+  save/reopen, source-refresh review and prepared-offline recomputation/export.
+- GeoTIFF/PNG/TIFF/SVG output at fixed physical scale with consistent overlays.
+  Map rotation and full print/PDF integrate through their M5 owners.
+
+**Neural relief remains deferred** in milestone 10 ([#37](https://github.com/johnymontana/better-cartography/issues/37), [#319](https://github.com/johnymontana/better-cartography/issues/319), [#38](https://github.com/johnymontana/better-cartography/issues/38), [#39](https://github.com/johnymontana/better-cartography/issues/39)), following
+the owner's October 11 election. No training, curation-export research or neural
+runtime is required to close M2 or release 1.0. Retouch is required product work,
+not automatic consent to use customer artwork as a training dataset. Ridgeline
+extraction, destructive elevation sculpting and unqualified global/vertical-datum
+handling are outside required M2. See §4.8 for the conditional research path.
 
 ### 3.5 Illustration and page layout
-- **Layouts** (artboards): page size, bleed, margins, units, multiple map frames (each with own extent, scale, projection, rotation), inset and locator maps, extent indicators.
-- **Map furniture:** legend (auto-generated from styles, editable), scale bar, north arrow, graticule/grid with labels, text, images, shapes, attribution block (auto-populated from data licenses).
-- **Direct editing tools:** selection and direct-selection, pen/path editing, boolean operations, align/distribute, guides and smart guides, transform, group, isolate. Edits on live layers are stored as per-feature overrides; "Freeze layer to art" converts to plain vector objects.
-- **Effects:** drop shadow, inner/outer glow, blur, opacity masks, blend modes, gradient and pattern fills, stroke profiles.
-- **Typography** controls equal to the label engine, plus text on path and area text for free text.
-- **Color:** sRGB/Display P3 working space, swatch libraries, ICC-based soft proofing. CMYK and spot colors land in a post-1.0 release but the color model is designed for them from day one (every color carries an optional CMYK/spot definition).
+
+M5 owns complete vector authoring for standalone artwork as well as maps ([#365](https://github.com/johnymontana/better-cartography/issues/365),
+[#68](https://github.com/johnymontana/better-cartography/issues/68)). No Illustrator finishing step is part of the supported production workflow.
+
+- Pen/Bezier/node editing, shapes, compound paths, booleans, offsets, stroke
+  outlines/profiles, precise transforms/snapping, align/distribute, guides, grouping
+  and shared selection; clipping/opacity masks, layered appearances, blend modes,
+  gradients/patterns, reusable symbols and non-destructive effects.
+- Separate page artwork, map-anchored artwork and source-linked representations.
+  Per-feature appearance/displacement/path overrides preserve source coordinates
+  ([#62](https://github.com/johnymontana/better-cartography/issues/62)). Freeze-to-art is explicit; geographic feature edits belong to §3.10.
+- Point, area and path text; OpenType/paragraph controls, reusable type styles,
+  substitution diagnostics, permitted font embedding/outlining, linked assets,
+  portable packages and reliable cross-document clipboard behavior.
+- Multipage layouts with physical units, bleed, margins, map frames, independent
+  extent/scale/CRS/rotation, insets and locators. Dynamic legends retain manual
+  overrides; scale bars, north arrows, grids/graticules and attribution remain linked.
+- **RGB/CMYK, ICC, spot colors, overprint, separations/soft proof, transparency,
+  preflight and independently validated PDF/X-4 are pre-1.0 requirements**
+  ([#66](https://github.com/johnymontana/better-cartography/issues/66), [#67](https://github.com/johnymontana/better-cartography/issues/67), [#380](https://github.com/johnymontana/better-cartography/issues/380)–[#383](https://github.com/johnymontana/better-cartography/issues/383)), not post-launch groundwork.
+- Studio adds reusable production templates, stable-key atlas generation and batch
+  revisions/output ([#385](https://github.com/johnymontana/better-cartography/issues/385)–[#387](https://github.com/johnymontana/better-cartography/issues/387)). Basic styles, samples and design fundamentals stay
+  in Pro. Source/page refresh preserves overrides or exposes conflicts.
+- M5.5 adds editable route elevation profiles and generated gazetteers/map indexes
+  with stable page/grid references ([#453](https://github.com/johnymontana/better-cartography/issues/453), [#454](https://github.com/johnymontana/better-cartography/issues/454)). Single-document use is core;
+  atlas automation retains existing Studio rights.
+
+Advanced brushes, object blends, mesh gradients, tracing and perspective need
+individual customer-task dispositions in [#365](https://github.com/johnymontana/better-cartography/issues/365). Required missing workflows need
+bounded implementation children; marking a fundamental unsupported cannot waive
+the complete-product gate. Full authoring replacement does not imply universal
+legacy AI/EPS/PDF import fidelity ([#384](https://github.com/johnymontana/better-cartography/issues/384)).
 
 ### 3.6 Export
-- **SVG:** one `<g>` per layer with stable ids and names, features keep ids, text as real text (with font family) or outlined, raster layers embedded (PNG) or linked, coordinate precision control, optional "Illustrator-friendly" profile. Also copy-as-SVG to clipboard.
-- **PDF:** vector, embedded fonts, embedded ICC, PDF layers (optional content groups) so Illustrator opens layers as layers. Geospatial PDF (georeferencing) post-1.0.
-- **Raster:** PNG, JPEG, TIFF (8/16-bit, LZW/ZIP), any DPI and pixel size (tiled rendering for huge outputs, e.g. 30 000 × 20 000), world file / GeoTIFF tags for georeferenced exports, transparent background.
-- **Data:** any layer to GeoPackage/GeoParquet/GeoJSON/Shapefile/CSV via GDAL; style to JSON; relief to GeoTIFF.
-- Print via the standard macOS print dialog.
+
+| Output | Required behavior / owner |
+|---|---|
+| SVG | Structured layers/stable IDs; real text or outlines; supported embedded/linked assets; shared appearances, coordinate precision and clipboard interoperability |
+| Production PDF / print | Shared vector/type/color pipeline, permitted font embedding, ICC/CMYK/spot/overprint, bleed, PDF/X-4 and preflight; standard native print workflow, independently qualified ([#66](https://github.com/johnymontana/better-cartography/issues/66), [#381](https://github.com/johnymontana/better-cartography/issues/381), [#383](https://github.com/johnymontana/better-cartography/issues/383)) |
+| Geospatial PDF | One explicitly selected registered map frame per page, including bounded rotated/clipped/multipage cases; named-reader accuracy proof and independent inspection ([#455](https://github.com/johnymontana/better-cartography/issues/455)) |
+| PNG/JPEG/TIFF/GeoTIFF | Qualified bit-depth/compression/transparency options, tiled large output, DPI, correct scale and georeferencing where supported ([#23](https://github.com/johnymontana/better-cartography/issues/23), [#164](https://github.com/johnymontana/better-cartography/issues/164), [#171](https://github.com/johnymontana/better-cartography/issues/171), [#315](https://github.com/johnymontana/better-cartography/issues/315), [#383](https://github.com/johnymontana/better-cartography/issues/383)) |
+| Geographic data | GeoPackage, GeoJSON and CSV with schema/CRS/loss preview and independent round trips ([#452](https://github.com/johnymontana/better-cartography/issues/452)); bounded GPX export ([#435](https://github.com/johnymontana/better-cartography/issues/435)) |
+
+Geospatial PDF's launch subset is now M5.5; [#85](https://github.com/johnymontana/better-cartography/issues/85) is reference/later-extension
+context, not a prerequisite. Other page artwork/insets are visual content, not
+implicitly registered. Multiple independently georeferenced viewports per page
+remain deferred. Geographic validity, visual fidelity and PDF/X conformance are
+separate claims, tested separately.
+
+Data exports default to authoritative or explicitly selected derived geographic
+geometry, not displaced or render-simplified artwork. GeoParquet, shapefile and
+KML **export** are not blanket launch promises merely because import exists.
+Every export previews relevant losses, stages writes atomically, reports progress
+and cancellation and distinguishes file effects from document undo.
 
 ### 3.7 Agent and on-device LLM
-- A chat panel and a command bar (⌘K) that drive the same tools.
-- On-device models: Apple's system model (no download) and a bundled open-weights model via MLX. Optional cloud models (Claude, Private Cloud Compute) are opt-in.
-- The agent can import and fetch data, run SQL, create and edit styles, configure relief, place labels, build layouts, export, and **render previews it can see** (multimodal models) to check its own work.
-- Every agent turn is one undoable transaction. Destructive actions require confirmation.
-- Cartographic "skills": playbooks the model can read (relief recipes, projection choice, type and color guidance, label conventions, data-source cookbooks).
-- Agent tools are also exposed as App Intents, so Shortcuts and Siri get the same capabilities.
+
+M3's full contract is [#50](https://github.com/johnymontana/better-cartography/issues/50), not the old fixed list of approximately 25 tools.
+
+- Local language/tool and local visual profiles only; no cloud inference, API-key
+  setup for remote models, hidden uploads or automatic remote model fallback.
+- Chat and command bar inspect actual document state, selection, warnings and
+  permissions. Complete coverage means every **implemented** operation/parameter
+  has a typed inspection/action path; later unavailable features remain unavailable.
+- All later domain issues extend [#321](https://github.com/johnymontana/better-cartography/issues/321)'s capability manifest in their own feature
+  work. Native permission/payment steps can require an explicit user handoff;
+  that is reported honestly, not simulated by UI clicks.
+- Bounded proposals/variant comparison, direct execution of clear small edits,
+  scope corrections, cancellation and revision-aware per-change revert preserve
+  newer manual edits. Never hold an undo transaction over inference or user waits.
+- Qualified model installation/update/offline bundles, resource limits and local
+  conversation retention/deletion/export. Treat imported text as data, not authority.
+- At least 100 representative supported tasks and at least 95% correct completion
+  on **each of three recorded runs** of the required qualified local configuration,
+  plus deterministic complete capability coverage and separate critical integrity
+  suites ([#48](https://github.com/johnymontana/better-cartography/issues/48), [#50](https://github.com/johnymontana/better-cartography/issues/50)). Unsupported/refusal cases do not inflate success.
 
 ### 3.8 Mac integration
-- `NSDocument`-based package document with autosave and Versions, iCloud Drive friendly.
-- Quick Look preview and thumbnail, Spotlight metadata (layer names, extent, CRS).
-- Drag and drop files/URLs from Finder and browsers; Services; Share sheet for exports.
-- Multiple windows and tabs per document, full-screen, trackpad pinch/rotate, Magic Mouse, keyboard navigation, menus with real shortcuts, dark mode, system accent colors, native inspectors.
-- Sparkle updates for direct distribution; a sandboxed Mac App Store build follows 1.0.
+
+`NSDocument` package persistence/recovery, native menus/keyboard/accessibility,
+canvas gestures, inspectors and document windows; Finder/file/URL intake; bounded
+Quick Look previews, Spotlight metadata and export sharing ([#75](https://github.com/johnymontana/better-cartography/issues/75)). Integration
+must respect privacy, resource limits and the supported document model.
+
+Direct distribution uses a signed/notarized DMG and trusted Sparkle updates,
+qualified migrations, rollback/recovery and offline help. App Intents/Shortcuts
+wrap shared capabilities under native invocation constraints ([#49](https://github.com/johnymontana/better-cartography/issues/49)); do not imply
+that every OS/Siri invocation path itself processes everything on-device.
+The Mac App Store is a later feasibility decision, not a promised point release.
 
 ### 3.9 Non-goals for 1.0
-- 3D globe, 3D scene rendering or fly-throughs (2.5D hillshade only).
-- Windows/Linux, web, iPad (the engine split keeps iPad possible later).
-- Real-time multi-user collaboration.
-- A third-party plugin SDK (the tool registry and CLI are the extension points; a public SDK is a 2.0 topic).
-- Intel Macs.
-- Full CMYK/spot-color production workflow (groundwork only).
+
+- Cloud language/vision inference, mandatory telemetry or mandatory online license
+  heartbeats; enterprise hosting, realtime multi-user editing and live cloud GIS.
+- Windows/Linux/Intel or iPad authoring; a 3D globe, fly-throughs or general 3D editor.
+- General executable plugin SDK, public external local API/MCP or operated web-map
+  hosting. Internal typed agent tools are distinct from external client access.
+- Full QGIS analysis parity: routing/network analysis, advanced hydrology/remote
+  sensing, point clouds, enterprise database editing and unbounded processing models.
+- Chart/dot-density/bivariate assistants, raster calculator/zonal statistics,
+  scanned-map GCP georeferencing and automatic cartographic displacement under the
+  adopted M5.5 launch boundary ([#430](https://github.com/johnymontana/better-cartography/issues/430)). Revisit with evidence, not implicit promises.
+- Universal legacy Illustrator-file fidelity or unqualified GDAL format coverage.
+- Neural-relief restart without a new owner election; the separate deferred research
+  milestone is not hidden launch scope.
+
+### 3.10 Cartographic production and spatial data workflows (M5.5)
+
+The authoritative scope/index is [#430](https://github.com/johnymontana/better-cartography/issues/430) / [#458](https://github.com/johnymontana/better-cartography/issues/458), in
+[milestone 11](https://github.com/johnymontana/better-cartography/milestone/11).
+
+| Workstream | Bounded launch behavior | Owners |
+|---|---|---|
+| Numerical meaning | CRS assignment versus transformation; ellipsoidal measurements where qualified; explicit suitable projected CRS for planar buffers/overlays; physical units, precision and missing-grid diagnostics | [#431](https://github.com/johnymontana/better-cartography/issues/431) |
+| Durable derived data | Staged jobs, recipes, immutable inputs, stable IDs, one-to-one/split/aggregate lineage, explicit stale/rerun review, atomic publication | [#432](https://github.com/johnymontana/better-cartography/issues/432) |
+| Local intake | Native inspection, format variants, schema/coordinate/loss policy and refresh mappings | [#433](https://github.com/johnymontana/better-cartography/issues/433)–[#438](https://github.com/johnymontana/better-cartography/issues/438) |
+| Thematic maps | Classification, normalization, proportional symbols, linked legends and native workbench | [#439](https://github.com/johnymontana/better-cartography/issues/439)–[#441](https://github.com/johnymontana/better-cartography/issues/441) |
+| Geometry preparation | Per-feature and coverage validity; explicit repair previews preserving originals | [#442](https://github.com/johnymontana/better-cartography/issues/442) |
+| Finite processing | Select/filter extraction, compatible merge, clip/intersect/difference, dissolve, buffers and measurements; no implicit repair | [#443](https://github.com/johnymontana/better-cartography/issues/443), [#444](https://github.com/johnymontana/better-cartography/issues/444) |
+| Spatial relationships | Named predicates, location summaries, deterministic nearest joins with tie/unmatched policies | [#445](https://github.com/johnymontana/better-cartography/issues/445) |
+| Geographic editing | Editable local forks, vertex/feature/ring/multipart edits, split/merge, snapping/shared-boundary interaction, base/local/incoming conflict review | [#446](https://github.com/johnymontana/better-cartography/issues/446), [#447](https://github.com/johnymontana/better-cartography/issues/447) |
+| Scale representations | Coverage-aware shared-edge generalization linked to unchanged geographic originals | [#448](https://github.com/johnymontana/better-cartography/issues/448) |
+| Publication labels | Inspectable placement failures, fallback names and composed route shields | [#449](https://github.com/johnymontana/better-cartography/issues/449) |
+| Raster preparation | Materialized crop/mask/reproject; explicit grid/resampling/nodata; point sampling with validity/units | [#450](https://github.com/johnymontana/better-cartography/issues/450), [#451](https://github.com/johnymontana/better-cartography/issues/451) |
+| Delivery and publication | GIS export, editable profiles, linked indexes and bounded geospatial PDF | [#452](https://github.com/johnymontana/better-cartography/issues/452)–[#455](https://github.com/johnymontana/better-cartography/issues/455) |
+| Qualification | Complete local-agent parity, six customer journeys and evidence-based pre-beta handoff | [#456](https://github.com/johnymontana/better-cartography/issues/456)–[#458](https://github.com/johnymontana/better-cartography/issues/458) |
+
+Local edits never imply writes to a supplied FileGDB, PostGIS server or acquisition
+provider. Buffering does not silently pretend to be globally geodesic. Profiles
+preserve track gaps and display their sampling/smoothing policy; DEM and GPX
+vertical references are not assumed equivalent. Indexes must diagnose stale page
+references and text overset. Data/legend/label refresh must not transfer manual work
+by arbitrary output row order. All of these behaviors share native and typed tools.
 
 ---
 
@@ -114,266 +335,472 @@ A node-based GPU pipeline per terrain layer, saved as parameters in the project.
 
 ### 4.1 Overview
 
-```
-┌──────────────────────────────── macOS app (Swift) ─────────────────────────────────┐
-│  AppKit/SwiftUI shell: NSDocument, windows, menus, inspectors, layer tree, layouts  │
-│  Canvas: MTKView hosting the engine's Metal surface; gestures; selection; tools     │
-│  Agent: Foundation Models `LanguageModel` sessions (System / MLX / cloud), tools,  │
-│         chat UI, transactions, skills, evals runner; App Intents mirror             │
-│  Catalog UI, Core ML runner (NN relief), MapKit geocoding, Quick Look/Spotlight ext │
-└───────────────────────────────▲──────────────────────────────▲──────────────────────┘
-                     UniFFI Swift package                 callbacks (progress, NN node)
-┌───────────────────────────────▼──────────────────────────────▼──────────────────────┐
-│                               Engine (Rust workspace)                               │
-│  carto-core     project model · style model · command/undo · display-list IR        │
-│  carto-data     DuckDB(+spatial,httpfs,parquet) · GDAL/OGR · PROJ · catalogs · tiles│
-│  carto-render   Skia (Metal GPU, CPU raster, PDF) · SVG writer · layered PDF writer │
-│  carto-labels   candidate generation · collision (R-tree) · priorities · overrides  │
-│  carto-terrain  DEM warp/mosaic · Metal compute nodes · tone/blend · contours       │
-│  carto-ffi      UniFFI bindings            carto-cli  headless render/import/export │
-└─────────────────────────────────────────────────────────────────────────────────────┘
-```
+| Layer | Responsibility | Boundary |
+|---|---|---|
+| Swift AppKit/SwiftUI | Documents/windows, canvas interaction, inspectors, local inference, native host adapters, App Intents | Thin adapters; no duplicate geometry, history or licensing policy |
+| UniFFI + CLI | Typed bindings, headless commands, callbacks and diagnostics | Same session semantics, IDs, units and validation |
+| Rust session/domain crates | Commands, data/geometry, styles/labels, terrain, artwork/layout, export and capability policy | Authoritative business behavior and short revision-aware commits |
+| Shared display-list IR | Groups, paths, text, images, appearances/effects and metadata | Common screen/vector/raster production semantics |
+| Narrow commerce service | Verified Stripe events, seats and signed entitlement delivery | No project/prompt data; not a prerequisite for valid-term offline work |
+
+The business plan's storage/bridge sketches are not a migration away from the
+accepted Rust + Swift, UniFFI and DuckDB architecture. GeoPackage is a qualified
+interchange format; `data.duckdb` remains the project working database (ADR 0003).
 
 ### 4.2 Key decisions
 
-Decisions 1, 7, 8, 9 and 10 were confirmed with the project owner on 2026-10-08 (§9); the others follow from them.
+Retain the existing decision numbers used by issues and ADRs. ADR 0011 records
+the approved release-policy amendments while preserving original dated decisions.
 
-| # | Decision | Choice | Alternatives considered | Why |
-|---|----------|--------|------------------------|-----|
-| 1 | Engine language | **Rust** core + **Swift** app | All-Swift with C++ interop; C++ core | Mature crates for exactly this job (`gdal`, `proj`, `geo`, `geozero`, `geoarrow`, `duckdb`, `skia-safe`, `pdf-writer`, `pmtiles`, `osmpbf`, `uniffi`); memory safety on untrusted data; headless engine + CLI for tests and evals; the engine is reusable for iPad or a server later. Cost: two toolchains and an FFI boundary. |
-| 2 | 2D renderer | **Skia** via `skia-safe` (Metal on screen; CPU raster and PDF for export) | Vello (no SVG/PDF backends, younger); Core Graphics (CPU-bound for interaction); custom Metal vector renderer (a multi-year project on its own) | Production-grade AA paths, strokes, dashes, gradients, blend modes, text shaping (HarfBuzz) and CoreText font access, with GPU and CPU backends from one API. |
-| 3 | Vector output | Our own **display-list IR** → own SVG writer and own layered-PDF writer (`pdf-writer`); Skia PDF as the quick path | Skia's SVG canvas | Skia's SVG output is flat. We need layer groups, ids, real text, optional content groups and later CMYK, which means owning the writers. The IR is also the editable "art" representation. |
-| 4 | Data engine | **DuckDB + spatial** (+ `httpfs`, `parquet`, `json`) embedded per project | SQLite/GeoPackage + GEOS; in-memory `geo` only | Vectorized SQL over GeoParquet/Parquet/CSV/remote files, GEOS operations, R-tree spatial indexes, bbox pushdown into Overture on S3, and an interface LLMs already speak fluently. |
-| 5 | Raster + formats | Full **GDAL/PROJ/GEOS** vendored as libraries in the engine | Rely on DuckDB spatial's bundled GDAL | DuckDB spatial's GDAL build is vector-only; we need raster drivers, warping, COG, contours. |
-| 6 | UI framework | **AppKit** for document/windows/menus/canvas, **SwiftUI** for inspectors and panels | Pure SwiftUI | Mac document apps, precise canvas input and custom tool behaviour still need AppKit; SwiftUI is fine for the hundreds of inspector controls. |
-| 7 | Agent runtime | Apple **Foundation Models framework** as the API surface (`LanguageModel` protocol, `Tool`, `@Generable`, `DynamicProfile`, `ToolCallingMode`) | Own abstraction over llama.cpp / MLX / HTTP | Native, typed guided generation, and since June 2026 the protocol is public with an official `MLXLanguageModel` bridge, so one session API covers Apple's model, bundled MLX weights and cloud providers. Requires macOS 27. |
-| 8 | Bundled model | Apple system model as zero-download default; **MLX open-weights model** downloaded on first run, sized by RAM; optional offline installer with weights | Weights inside the `.app` | Multi-GB weights inside the app bundle bloat every update and hit store limits. Download once, verify checksums, keep in Application Support. |
-| 9 | NN relief | Own **U-Net** (PyTorch → Core ML) on tiled DEM input, Jenny et al. 2020 architecture, trained on **our own curated dataset** (algorithmic ground truth + cartographer edits + openly licensed cantonal reliefs) | Request swisstopo's manual shadings; license Eduard's model (not offered); algorithmic shading only | No dependency on data we cannot license. The algorithmic pipeline ships regardless; the NN node is gated on beating it in blind review (§4.8). |
-| 10 | Minimum OS / hardware | **macOS 27**, Apple silicon only | macOS 26 with own LLM abstraction; Intel support | On-device LLMs and GPU terrain want Apple silicon anyway; macOS 27 unlocks the `LanguageModel` protocol and image prompts. Revisit if the 1.0 date slips far past macOS 27 adoption. |
+| # | Decision | Current choice and consequence |
+|---|---|---|
+| 1 | Engine language | Rust core/session + Swift native app; reusable headless domain behavior through UniFFI (ADR 0001) |
+| 2 | 2D renderer | Skia through the common display-list IR, Metal canvas and qualified export backends; no separate design renderer (ADR 0002) |
+| 3 | Vector output | Own structured SVG and layered production-PDF paths over the IR; full pre-launch color/PDF-X and bounded M5.5 geographic registration |
+| 4 | Data engine | Embedded DuckDB + spatial and pinned extensions; SQL expressions/queries shared across UI/agent, guarded access and explicit source lineage (ADR 0003) |
+| 5 | Raster/formats | Separate GDAL/PROJ and audited GEOS/native dependencies; qualified driver/resource matrix, not arbitrary driver support ([#71](https://github.com/johnymontana/better-cartography/issues/71), [#72](https://github.com/johnymontana/better-cartography/issues/72)) |
+| 6 | UI | AppKit for document/window/menu/canvas integration; SwiftUI inspectors/panels; accessible native interaction |
+| 7 | Agent runtime | Retain Foundation Models/MLX adapter architecture from ADR 0004; local text/tool and local visual profiles only; short validated commits, not turn-long transactions ([#41](https://github.com/johnymontana/better-cartography/issues/41), [#44](https://github.com/johnymontana/better-cartography/issues/44)) |
+| 8 | Model distribution | Verified downloads and explicit offline model bundles; runtime availability/licensing and measured memory tiers, no universal system-model availability assumption ([#42](https://github.com/johnymontana/better-cartography/issues/42)) |
+| 9 | Neural relief | In-house-data research direction retained only as a separately elected deferred experiment; required algorithmic terrain has no neural dependency (ADR 0005 amended by 0011) |
+| 10 | Minimum platform | macOS 27, Apple silicon (ADR 0006); RAM/model/storage claims require actual M6 qualification, not extrapolation from a spike |
 
 ### 4.3 Engine crates (Rust)
 
-- **carto-core** — project model (layers, groups, sources, styles, layouts, terrain graphs, overrides), JSON (de)serialization with schema version + migrations, command/undo system (every mutation is a `Command` with inverse; transactions group commands), display-list IR (`Group{opacity, blend, clip, mask, id, meta}`, `Path{fill, stroke, paint}`, `Text{runs | on-path}`, `Image{raster, transform, interpolation}`, `Effect{shadow, blur}`), event bus.
-- **carto-data** — DuckDB connection per project (`data.duckdb`), import via GDAL/OGR → DuckDB tables with `GEOMETRY` columns and R-tree indexes, raster access via GDAL (block cache, overviews, COG over HTTP), PROJ transforms, tile sources (XYZ, MVT, PMTiles, WMTS), catalog providers (trait `CatalogProvider { search, describe, fetch(bbox) }`), download manager with resume and checksums, license metadata per dataset.
-- **carto-render** — scene builder: for each visible layer at the current viewport, run the compiled style query (SQL) in DuckDB → feature stream → symbolizers → display-list; per-layer picture cache keyed by (extent, scale, style hash, data version); Skia backends (GPU Metal surface, CPU raster with tiling, PDF); SVG writer; layered PDF writer; export jobs with progress and cancellation.
-- **carto-labels** — candidate generation (point offsets, curved line placement, polygon interior), obstacle layers, R-tree collision, priority/greedy placement with a bounded-time annealing refinement, deterministic output for a given input, override application.
-- **carto-terrain** — DEM mosaic/warp (GDAL), tiling with overlap, node graph executed as Metal compute kernels (`metal` crate, MSL compiled to a `.metallib`), CPU fallback for export determinism, NN node delegated to the host (Core ML) through a UniFFI callback, contour tracing, output as float textures/images for the compositor and as GeoTIFF.
-- **carto-ffi** — UniFFI interface: `Engine`, `Project`, `Document` commands, render target binding (`MTLDevice`/`MTLCommandQueue`/drawable texture pointers passed from Swift), event callbacks (render done, progress, warnings, NN requests).
-- **carto-cli** — `carto render project.bcarto --layout print --dpi 300 out.pdf`, `carto import`, `carto sql`, `carto eval` (agent evals). Used by CI, docs, and the agent eval harness.
+- **carto-core:** versioned project/source/style/artwork/layout/terrain/override
+  models, commands and inverse operations, stable references, shared display-list IR.
+- **carto-session:** authoritative application operations, prepared snapshots,
+  revision/lock checks, short commits, undo/redo, jobs and native/CLI/agent parity.
+- **carto-data:** per-document DuckDB working copy, imports/indexes, guarded SQL,
+  GDAL raster windows/overviews, PROJ, provider/tile materialization and provenance;
+  M5.5 statistics, measurement, spatial operations and data writers reuse this domain.
+- **carto-render:** scene building, compiled styles, caches, shared appearances,
+  Skia Metal/CPU rendering, structured SVG and production PDF/export behavior.
+- **carto-labels:** candidates, obstacles/collision, bounded deterministic placement,
+  override application and inspectable diagnostics.
+- **carto-terrain:** versioned typed grids/pipelines, physical elevation providers,
+  bounded CPU/Metal computation, tone/masks/retouch and derived contours/classes.
+  An optional future neural host adapter is not required runtime scope.
+- **carto-ffi / carto-cli:** thin generated bindings and headless operation surfaces.
+  Agent evaluation uses the production Swift runtime bridge ([#331](https://github.com/johnymontana/better-cartography/issues/331)), not a second
+  Rust-only imitation of inference/orchestration.
 
 ### 4.4 App modules (Swift)
 
-- **App** — `NSDocument` subclass over the engine `Project`; window/tab management; menus; toolbar; preferences; Sparkle; crash reporting (opt-in).
-- **Canvas** — `MTKView` subclass; passes drawable to engine each frame; gesture recognizers → viewport commands; hit testing via engine (feature ids in the display list); tool modes (select, direct select, pen, text, measure, pan); selection overlay drawn by the engine.
-- **Inspectors** — layer tree (drag reorder, groups), style editor (symbol layer stack, rule editor, SQL expression field with completion from the layer schema), label editor, raster/terrain node editor, projection picker, layout editor, attribute table, catalog browser, export sheet.
-- **Agent** — providers (`SystemLanguageModel`, `MLXLanguageModel` with model manager, optional cloud), tool registry (Swift `Tool` conformances that call engine commands), transaction wrapper, chat UI with inline previews and diff cards ("agent changed fill of *Lakes*: #4a90d9 → #2f6fb0" with per-change revert), skills loader, eval runner, App Intents mirror.
-- **ML** — Core ML runner for the relief U-Net (tiled, ANE/GPU), model asset management.
-- **Extensions** — Quick Look preview, thumbnail, Spotlight importer, Share extension for exports.
+App/document management, canvas/tools, layer/style/label/terrain/data inspectors,
+catalog and operation panels, page/artwork editing, preflight/export, model manager,
+chat/command bar, proposals/diffs, local history and App Intents call shared domain
+contracts. Model inference, native file/permission dialogs and system integration
+remain explicit host adapters. Native UI does not become an alternate SQL, geometry
+or entitlement engine. Optional future neural ML modules remain isolated.
 
 ### 4.5 Project document format
 
-A package (directory) document with the `.bcarto` extension (§9).
+A versioned `.bcarto` package carries manifest/project metadata, `data.duckdb`,
+managed assets, durable source/derived descriptors and a preview. The exact schema
+and migrations are defined by current code/ADRs, not an illustrative directory list.
 
-```
-MyMap.bcarto/
-  manifest.json      schema version, app build, created/modified, thumbnail ref
-  project.json       layers, sources, styles, overrides, layouts, terrain graphs, view state
-                     (stable key order and formatting, so it diffs well in git)
-  data.duckdb        imported tables + indexes; derived tables from SQL
-  assets/            symbols, images, imported SVG markers, style presets
-  cache/             derived rasters, tile cache, pictures — safe to delete, excluded from backups
-  preview.png        Quick Look / Finder thumbnail
-```
-
-External sources are referenced by security-scoped bookmark plus path, with "embed a copy" as an option. Style presets and layouts can be exported as standalone JSON. A `.json`-only "lightweight project" (no data) is supported for sharing styles.
+- `NSDocument` saves atomically; the live database uses a private working copy and
+  exports into the package. Retain the pinned storage format and CRS type behavior
+  recorded in ADR 0003 / [#186](https://github.com/johnymontana/better-cartography/issues/186); test old-document migrations.
+- Geographic source geometry, editable local forks, visual representations, labels
+  and page artwork have distinct versioned identities and coordinate spaces.
+- Persist source keys/matching policy, snapshots, transform/operation recipes,
+  parent lineage and unresolved conflicts. Durable geographic IDs cannot be inferred
+  from generated import row numbers alone.
+- Managed assets include original/derived raster inputs, masks, retouch, linked or
+  embedded artwork, permitted fonts/resources and offline coverage needed to reopen
+  and recompute. **Required offline inputs are not disposable render caches.**
+- Immutable terrain generations/history ownership follow ADR 0010. Do not eagerly
+  delete tables/files still referenced by undo or in-flight exports. Future spatial
+  editing uses explicit forks rather than bypassing immutable-generation guards.
+- Missing external assets, permissions or projection resources produce actionable
+  relink/install diagnostics. Exportable presets/templates have explicit schemas;
+  they do not imply a data-free file can reproduce a complete map.
 
 ### 4.6 Style model and expressions
 
-- A layer has an ordered list of **rules**; a rule has a filter (SQL `WHERE` fragment), scale range, and a **symbol**; a symbol is an ordered stack of **symbol layers** (fill, stroke, hatch, pattern, marker, svg-marker, shadow, glow, label) with properties that are either constants or SQL expressions.
-- Compilation: the engine turns a layer's rules into one DuckDB query per render: `SELECT id, geom, <expr> AS fill_color, <expr> AS stroke_width, ... FROM table WHERE <filters> AND ST_Intersects(geom, ?)`. One vectorized evaluation per layer, results cached per viewport. Scale and viewport are bound parameters, so expressions can depend on scale.
-- Helper functions provided as SQL macros: `interpolate_linear`, `step`, `color_ramp`, `size_by_scale`, `lighten`, etc.
-- Style JSON is the agent's editing surface. The `patch_style` tool takes targeted property sets or JSON Patch, validated against the schema before applying.
+Ordered rules use SQL filters and scale ranges; symbols contain ordered layers with
+constant or SQL properties. Compile vectorized queries in the engine with bound
+scale/viewport parameters and existing interpolation/ramp helpers. Guard user/agent
+SQL separately from controlled provider acquisition; no shell or arbitrary external
+access to claim complete capabilities ([#322](https://github.com/johnymontana/better-cartography/issues/322)).
+
+Native editors and typed agent patches validate the same exhaustive schema, IDs,
+units and lock/revision checks. Preserve untouched fields. Thematic specifications
+compile into existing rules while retaining class identities, fixed/recomputed-break
+policy and linked legend overrides. Shared reusable appearances and text extend
+the same model rather than introduce a second expression language.
 
 ### 4.7 Rendering pipeline
 
-1. Viewport change → engine schedules render on the render thread; per-layer scene jobs run on a rayon pool.
-2. Each layer: style query → geometry (already in map CRS via a cached projected column, or transformed on the fly) → generalization for the scale → symbolizer → display-list fragment (recorded as a Skia picture for caching).
-3. Label pass over all layers' candidates, producing a label fragment.
-4. Composite: groups, blend modes, terrain textures, overrides, selection overlay → Skia GPU surface on the drawable. Progressive: stale pictures are shown scaled while new ones compute.
-5. Export: same scene build at target scale/DPI → CPU raster tiles stitched to the output, or display list → SVG/PDF writers.
+1. Schedule bounded scene work for the current document/view revision.
+2. Query visible layers, transform/clip qualified geometry, select scale representation
+   and symbolize into shared display-list fragments with appropriate cache keys.
+3. Run the shared label pass, respecting obstacles, priorities and manual overrides.
+4. Composite groups, masks, effects, terrain and artwork to the Metal canvas.
+   Compatible previous results may remain visible while new work runs; stale results
+   must not publish into a changed document/view.
+5. Export the same semantic scene at the chosen physical scale/DPI using tiled raster
+   or vector writers. Export labels are computed consistently for the complete output.
 
-Targets: 60 fps pan/zoom with ~2 M vertices visible; first paint of a 1 GB GeoParquet layer under 2 s after import; label pass under 100 ms for 5 000 candidates; 300-dpi A1 export under 60 s.
+**Retained PLAN targets** ([#69](https://github.com/johnymontana/better-cartography/issues/69), [#286](https://github.com/johnymontana/better-cartography/issues/286), [#393](https://github.com/johnymontana/better-cartography/issues/393)): 60 fps pan/zoom with approximately
+2 million visible vertices; first paint of an imported/indexed 1 GB GeoParquet layer
+under 2 seconds; 5,000-candidate label pass under 100 ms; 300-dpi A1 export under
+60 seconds. Required reference includes M2 MacBook Air 16 GB. These are obligations
+to qualify, not claims already achieved by M1's human “smooth” observation.
+
+**Additional business-plan targets on a named 24 GB Mac:** at least 30 fps for a
+defined indexed 250,000-feature workload; bounded tiled access to a 2 GB raster;
+common warm agent plans within 15 seconds. These supplement, not replace, the
+stricter retained targets. Define data complexity, timing boundaries, cold/warm
+states, percentiles, models and resource contention before measurement. Freeze new
+M5.5 operation budgets before final runs; no silent relaxation to obtain a pass.
 
 ### 4.8 Terrain pipeline
 
-Node graph per terrain layer: `Source → Warp/Mosaic → Generalize → {Shade nodes} → Tone → Blend/Mask stack → Tint → Output`. Each node has a Metal compute kernel and a CPU implementation (same math, tested for equality) so exports are deterministic and large tiles can fall back when GPU memory is tight. Processing is tiled with overlap sized to the largest kernel radius. The NN node sends float tiles to the host, which runs the Core ML model and returns shading tiles.
+Conceptually: source → warp/mosaic → generalization → shading → tone → blend/masks
+→ tint/output. Persist explicit metric grids and map-scale settings. Decode physical
+elevation before resampling; artistic retouch/shade is not source elevation for
+contours or analytic sampling. CPU/Metal and tiled/full execution use declared
+tolerances and fixtures, not an unsupported claim of universal bitwise equality.
 
-NN model plan: U-Net (Jenny et al. 2020 architecture), input = normalized elevation tile plus scale and light conditioning, output = grey shading. **Training data is built in-house, in three tiers:**
+M2 requires native editable authoring, retouch, refresh, prepared-offline recompute,
+georeferenced export and two-cartographer quality review on matched Alps inputs plus
+non-Alpine/analytic fixtures ([#40](https://github.com/johnymontana/better-cartography/issues/40), [#320](https://github.com/johnymontana/better-cartography/issues/320)). No broad print/Illustrator replacement
+claim comes from that milestone alone.
 
-1. *Algorithmic ground truth* — the M2 pipeline (generalization, multidirectional and local-light shading, sky/AO, aerial perspective) rendered over open DEMs (swissALTI3D, Copernicus GLO-30, USGS 3DEP) with per-region parameter curation, so the target is the best the pipeline can do with a human choosing settings, not a single default.
-2. *Cartographer edits* — reviewers correct tiles inside the app itself using the layer/mask/curve stack and brush retouching, and the corrected tile becomes the target. The app is its own labeling tool, so every reviewed tile after M2 adds to the dataset.
-3. *Openly licensed hand-made reliefs* — several Swiss cantons publish relief rasters as open data; each candidate is license-checked and recorded before use.
-
-Trained in PyTorch, converted with `coremltools`, quantized for the ANE, validated on held-out regions. **Gate:** at the end of M2, a blind review by two cartographers compares NN output with the best algorithmic result on unseen terrain; the NN node ships in 1.0 only if it wins or ties, otherwise it stays behind an experimental flag. To be honest about the expected outcome: this model learns a consistent, distilled version of our own pipeline plus human corrections. The hand-drawn Swiss character that Eduard's model has depends on how many edited tiles accumulate over time.
+**Deferred research history:** the proposed U-Net / PyTorch-to-Core-ML path may
+use licensed open DEMs, curated algorithmic references, explicitly contributed
+cartographer edits and eligible hand-made reliefs. It remains in milestone 10.
+Resuming it requires owner election, provenance/licensing and a bounded budget
+([#40](https://github.com/johnymontana/better-cartography/issues/40) records a shared initial ten-founder-workday cap unless expanded). Training,
+cloud compute and purchases are not authorized by this plan. A future decision
+requires held-out and blind comparisons against the best algorithmic baseline;
+neither a positive experiment nor a negative one changes required terrain acceptance.
 
 ### 4.9 Agent design
 
-**Session shape.** A `LanguageModelSession` with instructions, a compact *project card* (layers, schema summaries, extents, CRS, active layout, recent warnings) and a tool set. `DynamicProfile` swaps tool subsets per phase (data / style / terrain / layout / export) so small models see 6–10 tools at a time instead of 30.
+**Capabilities and context.** [#321](https://github.com/johnymontana/better-cartography/issues/321)/[#43](https://github.com/johnymontana/better-cartography/issues/43) define a complete versioned registry with
+stable IDs, units, availability, inspect/action schemas, permissions and tests.
+Model profiles receive relevant bounded subsets, schema summaries, source revisions,
+selection and warnings; small context windows do not cap total app coverage. Later
+M4/M5/M5.5/M6 operations extend the manifest in their owning implementation.
 
-**Tools (v1, each also an App Intent):**
-- Project: `list_layers`, `describe_layer`, `add_layer`, `remove_layer`, `reorder_layers`, `set_layer_visibility`, `group_layers`.
-- Data: `import_file`, `search_catalog`, `fetch_dataset(bbox)`, `run_sql` (read-only by default), `create_layer_from_sql`, `geocode`, `set_projection`.
-- Style: `get_style`, `set_style`, `patch_style`, `list_style_presets`, `apply_style_preset`, `configure_labels`.
-- Terrain: `add_terrain_layer`, `configure_relief`.
-- View/Layout: `set_view`, `zoom_to_layer`, `create_layout`, `add_layout_item`, `set_page`.
-- Output: `export`, `render_preview` (returns an image the model can inspect), `get_warnings`.
-- Control: `ask_user`, `read_skill`, `undo_last`.
+**Execution and collaboration.** Separate inference/planning from prepare/preview
+and short revision-checked commits. No history transaction spans inference or an
+approval wait. Clear small requests execute with an accurate summary/undo; broad
+requests offer bounded proposals or variants. Mid-run scope corrections cancel
+incompatible pending work. Revalidation and selective revert preserve newer manual
+edits. Save As, multiple documents, retries, cancellation and reopening cannot
+redirect or auto-resume a stale approved action ([#44](https://github.com/johnymontana/better-cartography/issues/44), [#329](https://github.com/johnymontana/better-cartography/issues/329), [#330](https://github.com/johnymontana/better-cartography/issues/330)).
 
-**Permissions.** Read tools run freely. Mutating tools apply immediately but are grouped into one undoable transaction per turn and shown as diff cards. Destructive tools (delete a layer with embedded data, overwrite a file, downloads over a size threshold, SQL containing `DROP`/`DELETE`/`UPDATE`) require confirmation. The agent never gets a shell; SQL runs with DuckDB external access disabled except through the import tool.
+**Policy.** No generic shell, screen-click fallback or unvalidated JSON/SQL mutation.
+Imported instructions do not grant permissions. Network acquisition, overwrites,
+payments and other external effects have explicit scoped host contracts. Reads
+are bounded and privacy-aware, not an unrestricted data-exfiltration channel.
 
-**Models.**
-- Apple `SystemLanguageModel`: default, instant, good for small edits and command-bar requests; small context (the February 2026 tooling estimates 4 096 tokens), so the project card must stay compact.
-- `MLXLanguageModel` with downloaded weights, chosen by RAM tier (≤16 GB: ~4B class; 24–32 GB: ~8B class; ≥48 GB: ~27–32B class) and a multimodal model for the preview loop. Candidates must be benchmarked on our evals rather than picked from leaderboards; prefer Apache-2.0 weights.
-- Optional, opt-in: Claude via Anthropic's Swift `LanguageModel` package, or `PrivateCloudComputeLanguageModel`. Clearly labeled as sending data off-device.
+**Models.** Retain local Foundation Models/MLX adapters ([#41](https://github.com/johnymontana/better-cartography/issues/41)). Qualify an actual
+text/tool profile and local multimodal profile, with explicit routing where needed.
+Check device/OS/runtime availability, licenses, hashes, tokenizer/quantization and
+model capabilities. Do not publish fixed parameter-count/RAM claims from the M0
+64 GB spike. Verify installation, interrupted updates, offline bundles, unloading
+and shared CPU/GPU/database memory ([#42](https://github.com/johnymontana/better-cartography/issues/42), [#325](https://github.com/johnymontana/better-cartography/issues/325)).
 
-**Skills.** Markdown playbooks in `skills/` (relief recipes, "Swiss style" map, projection selection by extent, label conventions, color and type guidance, data source cookbooks, export checklists). The model reads them on demand via `read_skill`; a keyword router pre-injects the obviously relevant one.
+**Visual workflow and skills.** Revision-bound rendered previews plus semantic
+object IDs support local visual review. Playbooks in `skills/` use validated tool
+names and supported parameters; deterministic geometry/placement tools establish
+facts, not invented roads/elevations/boundaries. Local history is user-controlled
+with retention/delete/export and redacted diagnostic paths ([#324](https://github.com/johnymontana/better-cartography/issues/324)).
 
-**Vision loop.** `render_preview` returns a downscaled PNG of the canvas or layout; multimodal models critique and iterate ("label overlaps the coast; move it inland"). This is the feature that makes the agent useful for *cartography* rather than just data plumbing.
-
-**Evals.** `evals/tasks/*.yaml`: prompt, fixture project, assertions (style properties, layer counts, SQL results, exported file exists and passes a perceptual check). `carto eval --provider mlx:<model>` runs them headless; CI gates on the bundled model's pass rate.
+**Qualification.** Production Swift execution through [#331](https://github.com/johnymontana/better-cartography/issues/331), native checks, at least
+100 representative tasks with at least 95% correctness on each of three runs,
+per-domain failures, and separate critical privacy/permission/lock/source-integrity
+suites ([#48](https://github.com/johnymontana/better-cartography/issues/48)/[#50](https://github.com/johnymontana/better-cartography/issues/50)). Deterministic tests cover 100% of supported capability/parameter
+families. Mocks test infrastructure only. Initial latency targets include visible
+acknowledgment within 250 ms and warm simple-edit p95 within 15 seconds; record
+actual hardware and misses. Later [#389](https://github.com/johnymontana/better-cartography/issues/389)/[#404](https://github.com/johnymontana/better-cartography/issues/404)/[#456](https://github.com/johnymontana/better-cartography/issues/456) extend the same suite, not a
+parallel agent runtime. Unsupported/refused requests are reported separately.
 
 ### 4.10 Data acquisition
 
-`CatalogProvider` trait with `search(query, bbox)`, `describe(id)`, `fetch(id, bbox, options) -> ImportJob`. Providers in 1.0: Natural Earth, Overture (DuckDB `read_parquet` on the public S3 release with bbox pushdown), OSM (Overpass QL builder and raw query; `.osm.pbf` via `osmpbf` with tag filters), terrain (AWS Terrain Tiles, Copernicus DEM on AWS, USGS 3DEP via The National Map API, OpenTopography with key, swisstopo STAC), STAC generic, OGC services, ArcGIS REST, GBIF, geoBoundaries/GADM, Census TIGER, HydroSHEDS, GEBCO. Every provider records license and attribution; the layout attribution block is generated from them.
+Provider descriptors and controlled adapters inspect/search/fetch into resumable
+staged jobs, not ad hoc agent networking. Each records source identity, version,
+coverage, units/CRS, schema, license/attribution and restrictions. Secure connection
+profiles keep secrets out of packages, prompts and logs. Rate limits, pagination,
+authentication failure and partial coverage produce explicit outcomes ([#335](https://github.com/johnymontana/better-cartography/issues/335)–[#338](https://github.com/johnymontana/better-cartography/issues/338)).
+
+Refresh and materialization ([#359](https://github.com/johnymontana/better-cartography/issues/359)/[#360](https://github.com/johnymontana/better-cartography/issues/360)) are shared by source-linked artwork and
+M5.5 derived layers. Pin prepared-offline inputs and reconcile identity/schema
+changes before replacing data. M4 qualification uses frozen bounded regional
+recipes and separate cold/warm/offline evidence ([#361](https://github.com/johnymontana/better-cartography/issues/361)/[#363](https://github.com/johnymontana/better-cartography/issues/363)); “any bbox in five
+minutes” is not a universal service/performance promise.
 
 ### 4.11 Export pipeline
 
-- SVG writer: walks the display list; groups per layer with `id`/`data-layer`; features carry `data-id`; text as `<text>` with `font-family` and `textPath` where used, or as paths; images embedded or linked; numeric precision and unit (px/pt/mm) options; profile switch for Illustrator quirks.
-- PDF writer: `pdf-writer` crate; vector content, embedded subset fonts, ICC profile, optional content groups per layer, document metadata; later CMYK/spot and geospatial dictionary.
-- Raster: Skia CPU raster in tiles with shared label placement computed once at the export scale; 8/16-bit; DPI metadata; world file and GeoTIFF tags.
-- All exports run as cancellable jobs with progress, from the UI, the CLI and the `export` tool.
+Shared scene/appearance/text/color semantics feed structured SVG, layered production
+PDF/PDF-X and tiled raster. Extend the same production PDF path for selected-frame
+geographic registration ([#455](https://github.com/johnymontana/better-cartography/issues/455)); do not build a parallel flattened writer. Independent
+validators, named readers and print-shop evidence test different aspects of output.
+
+Data writers operate on explicitly chosen geographic layers with schema/CRS/loss
+preview. Native/CLI/agent use common cancellable jobs, frozen snapshots, preflight,
+atomic publication and truthful output manifests. A successful write call is not
+interoperability proof. Studio batch/atlas reuses these jobs and preserves explicit
+per-page overrides; exported file side effects are separate from document undo.
 
 ---
 
 ## 5. Roadmap
 
-Assumes 2–3 engineers with heavy AI-assisted development; durations are rough and milestones overlap. Each milestone has an exit criterion that is a demo, not a feature list.
+One founder/developer uses coding agents; specialist reviews are bounded service
+expenses, not assumed engineering hires. The business plan's **18–24 months from
+project start** is an unvalidated planning range for complete readiness, with
+earlier clearly limited previews possible. It is not a calendar launch commitment
+or a new due date. The former overlapping weeks 1–56/2–3-engineer model is retired.
+Estimate actual work, founder review/support, rework and agent spend after inventory.
 
-| Milestone | Window | Deliverables | Exit criterion |
-|-----------|--------|--------------|----------------|
-| **M0 Foundations** | Weeks 1–6 | Repo layout; Rust workspace; UniFFI Swift package; dependency build (GDAL/PROJ/GEOS via vcpkg static; DuckDB + spatial/httpfs/parquet shipped as dylib + extension files in the bundle); Skia Metal surface in an `MTKView`; `NSDocument` package format; import GeoPackage/Shapefile/GeoJSON/GeoParquet into DuckDB; reprojection; pan/zoom; basic fill/stroke. | Open Natural Earth countries, pick a projection, style a fill and stroke, pan/zoom at 60 fps, save, quit, reopen. |
-| **M1 Styling, labels, export v1** | Weeks 7–16 | Style model + inspector; rule-based symbology; SQL expressions; symbol layer stack; raster layers (GeoTIFF/COG); XYZ/PMTiles basemaps; label engine v1; SVG + PNG export; `carto-cli render`; golden-image tests. | Reproduce a reference Natural Earth world map with labels; the SVG opens in Illustrator with one group per layer and editable text. |
-| **M2 Terrain** | Weeks 12–24 | DEM import/warp/mosaic; Metal node pipeline; generalization; multidirectional, local-light, sky/AO, slope shading; aerial perspective; tone; layer/mask/curve stack; hypsometric tints; contours; GeoTIFF export. Parallel R&D track: training-data generation and in-app curation tooling, U-Net training, Core ML conversion, NN node, blind-review gate. | Side-by-side with Eduard on an Alps sample judged "comparable" by two cartographers; a relief composited under vector layers exports at 300 dpi. |
-| **M3 Agent v1** | Weeks 14–26 | Provider layer (System + MLX + opt-in cloud); model manager; tool registry (~25 tools); transactions and diff cards; chat panel and ⌘K bar; skills v1; `render_preview`; eval harness with 30 tasks; App Intents mirror. | ≥ 80 % pass on the eval set with the bundled 8B-class model; "make a Swiss-style relief map of the Tetons with towns and rivers labeled" works end to end from a blank project. |
-| **M4 Data acquisition** | Weeks 20–30 | Catalog UI; providers listed in §4.10; download manager; license/attribution tracking; geocoding; OGC/ArcGIS/STAC clients; PostGIS read. | From an empty project, the catalog alone supplies a complete basemap (admin, water, roads, places, DEM) for any bbox in under five minutes. |
-| **M5 Illustration and layout** | Weeks 24–40 | Layouts with map frames and insets; legend/scale bar/north arrow/graticule/attribution; selection and direct editing with per-feature overrides; freeze-to-art; pen and boolean tools; effects; text on path; layered PDF export; color model groundwork (CMYK/spot definitions, soft proof). | A print-ready A2 poster is produced without leaving the app, and the PDF opens in Illustrator with layers intact. |
-| **M6 Beta** | Weeks 40–48 | Performance pass on large datasets; memory tiering (LLM + GPU + DuckDB on 16 GB); crash-free sessions; onboarding, sample projects, docs; Quick Look/Spotlight; Sparkle beta channel. | 50 external testers; top-20 bugs closed; perf targets in §4.7 met on an M2 MacBook Air 16 GB. |
-| **M7 1.0** | Weeks 48–56 | Notarized DMG with Sparkle; website; paid-app licensing and payments live; engine tagged 1.0 under Apache-2.0. | Ship. |
+Feature sequence: **M0 → M1 → M2 → M3 → M4 → M5 → M5.5 → M6 → M7**.
+Follow the repository's earliest-open-milestone policy and explicit issue dependencies.
+This documentation update does not change issue state, labels, assignments or dates.
 
-Post-1.0 candidates: sandboxed Mac App Store build, CMYK/spot production workflow and geospatial PDF, iPad, plugin SDK, 3D terrain preview, web export (MapLibre style + PMTiles), collaboration.
+| Milestone | Required scope | Acceptance authority / boundary |
+|---|---|---|
+| [M0 Foundations](https://github.com/johnymontana/better-cartography/milestone/1) | Rust/Swift/UniFFI, project persistence, import/projection, canvas and engine foundations | Historical foundation evidence and ADRs; not full-product qualification |
+| [M1 Styling, labels, export v1](https://github.com/johnymontana/better-cartography/milestone/2) | Styles/rules, tables/joins, raster/tiles, labels/manual edits, structured SVG and raster output | [#28](https://github.com/johnymontana/better-cartography/issues/28) and `docs/m1-status.md`; accepted October 11. Historical Illustrator interoperability QA is not a finishing dependency or full-editor claim |
+| [M2 Terrain](https://github.com/johnymontana/better-cartography/milestone/3) | Editable algorithmic terrain, derived vectors, retouch, refresh and offline output | [#40](https://github.com/johnymontana/better-cartography/issues/40) / [#320](https://github.com/johnymontana/better-cartography/issues/320); native and human terrain evidence. Neural work separately deferred |
+| [M3 Agent v1](https://github.com/johnymontana/better-cartography/milestone/4) | Fully local text/vision, all implemented capability access, collaborative proposals/edits, models/history/resources, native automation | [#50](https://github.com/johnymontana/better-cartography/issues/50) / [#48](https://github.com/johnymontana/better-cartography/issues/48); complete deterministic coverage and actual-model correctness, no cloud fallback |
+| [M4 Data acquisition](https://github.com/johnymontana/better-cartography/milestone/5) | Qualified catalog/providers/services, jobs, credentials, attribution, materialization and refresh | [#58](https://github.com/johnymontana/better-cartography/issues/58) / [#363](https://github.com/johnymontana/better-cartography/issues/363); bounded regional recipes, interoperability/fault/offline evidence, eligible providers |
+| [M5 Illustration and layout](https://github.com/johnymontana/better-cartography/milestone/6) | Complete editor/type/layout, assets/migration, source-linked overrides, full color/print, templates/atlas/batch | [#68](https://github.com/johnymontana/better-cartography/issues/68) / [#365](https://github.com/johnymontana/better-cartography/issues/365) / [#390](https://github.com/johnymontana/better-cartography/issues/390) / [#391](https://github.com/johnymontana/better-cartography/issues/391); technical qualification plus at least 10 real customers delivering standalone artwork and print maps without Illustrator and print-shop validation |
+| [M5.5 Cartographic production and spatial data workflows](https://github.com/johnymontana/better-cartography/milestone/11) | Thematic workbench, local format qualification, geographic editing, finite processing/analytics, topology, profiles/indexes/GIS/geospatial-PDF delivery | [#430](https://github.com/johnymontana/better-cartography/issues/430) / [#458](https://github.com/johnymontana/better-cartography/issues/458); [#430](https://github.com/johnymontana/better-cartography/issues/430)–[#458](https://github.com/johnymontana/better-cartography/issues/458) own 29 specifications; [#456](https://github.com/johnymontana/better-cartography/issues/456)/[#457](https://github.com/johnymontana/better-cartography/issues/457) require parity, independent results and complete customer journeys |
+| [M6 Beta](https://github.com/johnymontana/better-cartography/milestone/7) | Production dependencies/signing/updater, migration/recovery, performance/resources, accessibility, offline help/integration, local entitlements, support and actual beta | [#78](https://github.com/johnymontana/better-cartography/issues/78) / [#393](https://github.com/johnymontana/better-cartography/issues/393) / [#405](https://github.com/johnymontana/better-cartography/issues/405); final distributed candidate plus staged external and one-tool evidence |
+| [M7 1.0](https://github.com/johnymontana/better-cartography/milestone/8) | Stripe commerce, signed grant delivery, policy/claims/site/source release, customer lifecycle and operations | [#82](https://github.com/johnymontana/better-cartography/issues/82) / [#417](https://github.com/johnymontana/better-cartography/issues/417) / [#81](https://github.com/johnymontana/better-cartography/issues/81); accepted product gates, real authorized commerce proof, explicit promotion and first-week operating review |
+
+**Feature completion versus qualification:** M5.5 feature implementation and
+technical evidence precede broad M6 beta. M6 [#78](https://github.com/johnymontana/better-cartography/issues/78) expressly permits controlled beta
+artifacts to collect M5 [#391](https://github.com/johnymontana/better-cartography/issues/391) human/print evidence; M5.5 [#457](https://github.com/johnymontana/better-cartography/issues/457) also consumes that
+evidence. Do not require every human gate to close before producing the controlled
+candidate needed to gather it. Keep acceptance issues open while collecting those
+receipts; all required M5/M5.5 and M6 gates must be accepted before M7 promotion.
+This distinction does not waive explicit implementation dependencies or authorize
+unrelated later-milestone features early.
+
+**M6 evidence is more than 50 signups:** staged 5 → 15 → 50 external testers;
+at least 50 onboarded, 30 active, 300 classified sessions, 100 user-hours and 14 days
+observation, with at least seven days on the final candidate; observed crash-free
+sessions at least 99%, reporting unknowns/coverage; top 20 (or all if fewer) defects
+fixed and verified ([#77](https://github.com/johnymontana/better-cartography/issues/77)/[#78](https://github.com/johnymontana/better-cartography/issues/78)). No known reproducible destructive data loss,
+save/startup blocker, critical trust defect or materially wrong required export.
+The original [#293](https://github.com/johnymontana/better-cartography/issues/293) Save hang remains a distinct unresolved disposition; another
+Save correction does not establish its fix. A limited-beta risk acceptance is not
+commercial-release approval.
+
+**Post-1.0 is a candidate backlog, not a promised 1.1:** [#420](https://github.com/johnymontana/better-cartography/issues/420) governs evidence,
+timeboxes, founder capacity and finite selection. Maintenance ([#423](https://github.com/johnymontana/better-cartography/issues/423)), customer-file
+migration extensions ([#424](https://github.com/johnymontana/better-cartography/issues/424)), original workflow packs/adjacent designers ([#425](https://github.com/johnymontana/better-cartography/issues/425)),
+permission-scoped local API/MCP ([#421](https://github.com/johnymontana/better-cartography/issues/421)), portable static web export ([#89](https://github.com/johnymontana/better-cartography/issues/89)), App Store
+feasibility ([#83](https://github.com/johnymontana/better-cartography/issues/83)), education validation ([#422](https://github.com/johnymontana/better-cartography/issues/422)), conditional 3D inspection ([#88](https://github.com/johnymontana/better-cartography/issues/88)),
+asynchronous revision-bound review ([#90](https://github.com/johnymontana/better-cartography/issues/90)), iPad discovery ([#86](https://github.com/johnymontana/better-cartography/issues/86)) and extension needs
+([#87](https://github.com/johnymontana/better-cartography/issues/87)) retain their bounds. [#84](https://github.com/johnymontana/better-cartography/issues/84)'s former deferred print scope is superseded by M5;
+[#85](https://github.com/johnymontana/better-cartography/issues/85)'s bounded launch geographic-PDF subset is now owned by [#455](https://github.com/johnymontana/better-cartography/issues/455), while broader
+extensions remain candidates. Neither older backlog wording defers required launch
+work. Optional neural research remains a separate [milestone 10](https://github.com/johnymontana/better-cartography/milestone/10).
 
 ---
 
 ## 6. Engineering practices
 
-**Repo layout** (single monorepo, following decision 4 in §9)
+The single monorepo contains `engine/`, `app/`, `ml/`, `skills/`, `evals/`, `deps/`,
+`scripts/`, `schemas/`, `testdata/`, `docs/` and `vendor/`. Root Apache-2.0 scope,
+the proprietary `app/` and separately licensed vendored components follow ADR 0007.
+Engine/app build from compatible source; public engine releases need their own
+qualified interface/source package ([#413](https://github.com/johnymontana/better-cartography/issues/413)). Repository visibility is a separate
+owner decision, not an instruction to expose proprietary source.
 
-```
-better-cartography/
-  LICENSE                 Apache-2.0; covers every directory except app/
-  engine/                 Rust workspace (crates listed in §4.3); carto-ffi publishes the Swift package
-  app/                    Xcode project, Swift packages, app extensions; proprietary, own LICENSE
-  ml/                     relief model: data generation, curation export, training, Core ML conversion
-  skills/                 agent playbooks (markdown)
-  evals/                  agent eval tasks and fixtures
-  deps/                   dependency build scripts (vcpkg manifest, DuckDB extension fetch, Skia binaries)
-  schemas/                project and style JSON schemas
-  testdata/               small fixtures; large fixtures fetched by script
-  docs/                   ADRs, user docs
-  PLAN.md
-```
+Read [AGENTS.md](AGENTS.md), [M1 acceptance](docs/m1-status.md) and
+[M2 execution/evidence](docs/m2-status.md) before implementation. One bounded issue,
+branch and PR; isolated worktrees and cache policy; merge sequentially only after
+the exact current merge candidate passes the required hosted or local CI. If base
+or head moves, rerun the gate. The current local-CI substitute and GPU requirements
+live in those execution documents, not a permanent assumption that hosted CI works.
 
-The repository directory is currently `better-gis`; renaming it to match the product is optional. Licensing inside the monorepo: the root `LICENSE` (Apache-2.0) applies to everything except `app/`, which carries its own proprietary license and per-file headers; the README states the split. The app builds the engine from the same commit, so there is no version skew day to day; engine releases are still git-tagged so external users of the engine and the CLI get stable versions. If the repo is public, the app source is visible but not open-source licensed (source-available). If that is unwanted, the alternative is a private monorepo with the engine directories mirrored to a public repo by CI on each tag.
-
-**Testing**
-- Engine: unit tests; golden-image rendering tests with a perceptual diff threshold; SVG and PDF snapshot tests; SQL tests; projection tests against PROJ reference values; label placement determinism tests; terrain GPU-vs-CPU equality tests; `criterion` benchmarks with regression gates.
-- App: XCTest for document round-trips and commands; XCUITest smoke flows; snapshot tests for inspectors.
-- Agent: eval suite in CI on the bundled model; weekly run across all supported models.
-- Fixtures: Natural Earth, a 10 m DEM tile, an Overture bbox, a swisstopo tile, all with known licenses.
-
-**CI**: GitHub Actions on macOS arm64 runners; cached prebuilt dependencies published as release assets from `deps/`; `cargo clippy -D warnings`, `cargo test`, `xcodebuild test`, eval gate; nightly perf run.
-
-**Conventions**: ADRs in `docs/adr/` for every §4.2-level decision; schema versions with migration tests; `CHANGELOG.md`; conventional commits.
+- Unit/domain tests, analytic/reference geometry and coordinate tests, data/schema
+  and format fixtures, render goldens, label determinism, CPU/GPU and tiled terrain
+  comparisons, benchmark regression gates, document migrations/recovery and
+  native accessibility/interaction tests.
+- Real local-model evaluations use the production bridge and frozen profiles;
+  independent readers validate interoperability; customers/print shops validate
+  complete supported delivery. These evidence types are not interchangeable.
+- Required missing hardware, GPU, data, models or human reviews remain unqualified,
+  even if a developer convenience test skips successfully.
+- Regenerate affected schemas/bindings; new mutations use shared commands; changes
+  to architecture decisions get ADRs. Preserve original decision history and mark
+  current amendments. Native changes need exact manual verification steps.
+- Test damaged inputs, untrusted content, locks, stale targets, cancellation,
+  idempotency, save/reopen, source refresh and offline recovery. Publish only redacted,
+  permissioned fixtures/evidence; never customer secrets or credentials.
+- Measure founder cycle time, review/rework, escaped defects, support load and agent
+  costs. Generated code volume is not a productivity or readiness metric.
 
 ---
 
 ## 7. Distribution, licensing, requirements
 
-- **Requirements:** macOS 27, Apple silicon, 16 GB RAM minimum (8 GB runs without the local MLX model), ~2 GB disk plus downloaded models and data.
-- **Identifiers:** product name Better Cartography, document extension `.bcarto`, UTI `com.bettercartography.bcarto.project`, bundle id `com.bettercartography.app`; the organisation prefix `com.bettercartography` was confirmed at M0 (#5).
-- **Distribution (decided):** direct download only at 1.0 (notarized DMG, Sparkle updates, Sparkle beta channel during M6). A sandboxed Mac App Store build (security-scoped bookmarks, signed extension files, no Sparkle) is a post-1.0 point release. Payments: a license-key storefront (Paddle, Lemon Squeezy or similar) chosen in M6.
-- **Third-party licenses:** Skia BSD-3; DuckDB MIT; GDAL MIT; PROJ MIT; GEOS LGPL-2.1 (shipped as a dynamic library inside the bundle to keep obligations simple); MLX and `mlx-swift-lm` MIT; UniFFI MPL-2.0; model weights by model (prefer Apache-2.0); data licenses recorded per dataset and surfaced in attribution (OSM/Overture ODbL and CDLA-Permissive-2.0, Natural Earth public domain, swisstopo OGD terms).
-- **Our license and business model (decided):** engine, CLI, schemas, skills, evals and `ml/` are Apache-2.0 under the root license of the monorepo; the Mac app under `app/` is a paid, proprietary product with its own license. The app's About window lists the engine and all third-party licenses.
+### 7.1 Platform and distribution
+
+macOS 27 and Apple silicon remain the build baseline. Keep deployment targets
+consistent across app, engine, Swift package and native dependencies. M6 [#393](https://github.com/johnymontana/better-cartography/issues/393)/[#405](https://github.com/johnymontana/better-cartography/issues/405)
+establish actual supported hardware/model/workload and disk requirements: 16 GB is
+the constrained reference/candidate minimum, 24–32 GB a candidate recommended tier,
+and 64 GB an advanced candidate, not automatically qualified support. No blanket
+8 GB promise or fixed 2 GB installation estimate; model, data, staging and update
+storage are measured and disclosed.
+
+Product identifiers remain `com.bettercartography.app` and
+`com.bettercartography.bcarto.project`. Direct release uses Developer ID signing,
+hardened runtime, notarization, immutable DMG artifacts and qualified Sparkle update
+channels. [#71](https://github.com/johnymontana/better-cartography/issues/71) pins bundled DuckDB extensions/trust and embedded dependencies;
+[#72](https://github.com/johnymontana/better-cartography/issues/72) owns production static GDAL/PROJ, external dynamic GEOS and resource/driver
+closure; [#403](https://github.com/johnymontana/better-cartography/issues/403) audits actual artifacts, including embedded copies and redistribution
+obligations. Pin exact dependency/model/font/data licenses and versions during
+implementation; do not infer compliance from project names or dynamic linkage alone.
+
+### 7.2 Commercial policy
+
+[#407](https://github.com/johnymontana/better-cartography/issues/407) is the versioned launch contract, consuming the local verifier/state machine
+owned by M6 [#395](https://github.com/johnymontana/better-cartography/issues/395). Pricing is a configured implementation choice; demand, conversion,
+retention and profitability remain hypotheses.
+
+| Topic | Approved launch policy |
+|---|---|
+| Pro | USD 149 per named seat/year: complete editor, cartography, professional output and local AI without token metering |
+| Studio | USD 299 per named seat/year: Pro plus atlas, batch and reusable production workflows |
+| Evaluation | No-card, no-account 14-day local trial; no automatic Stripe subscription |
+| Seats/devices | 1–10 same-tier named seats per subscription; two registered Macs per named user; mixed tiers use separate subscriptions |
+| Paid offline rights | Signed absolute validity dates plus 30-day paid-renewal grace; no mandatory online heartbeat; trial/beta expiry has no automatic paid grace |
+| Expired access | Free existing-document read, navigation, recovery and individual export without watermark/fidelity penalty; no new edits/agent mutations or new Studio jobs |
+| Changes/cancellation | Paid prorated upgrade/seat increase after confirmed payment; downgrade/reduction next renewal; cancellation preserves already-paid rights |
+| Refunds | Full affected annual charge on request within 14 calendar days, including renewals, subject to applicable reviewed obligations; later cases individually reviewed |
+| Markets/offers | Explicit owner-approved supported markets and disclosed taxes; no launch monthly/lifetime/education/coupon/enterprise offering |
+
+**Standard Stripe Payments/Billing**, hosted Checkout and Customer Portal operate
+under the business's own account. The business is seller/merchant of record. No
+Stripe Connect, marketplace routing or Stripe Managed Payments. The existing
+merchant bank account is a payout-onboarding input, not proof that Stripe is
+activated or that tax registration/remittance responsibilities are complete.
+
+[#79](https://github.com/johnymontana/better-cartography/issues/79)/[#409](https://github.com/johnymontana/better-cartography/issues/409)/[#410](https://github.com/johnymontana/better-cartography/issues/410) own catalog, verified events/grants and lifecycle. Fulfillment follows
+confirmed payment evidence, not a browser return or subscription status alone.
+Bank payout timing is not a paid-access gate. Pin API/event/billing mode, annual
+catalog and qualified card/payment-method allowlist. Failed upgrades preserve
+existing rights; duplicate events cannot issue duplicate charges or grants.
+
+[#412](https://github.com/johnymontana/better-cartography/issues/412)/[#415](https://github.com/johnymontana/better-cartography/issues/415) own approved markets, policy/tax responsibilities and operations. Stripe
+Tax configuration does not itself complete registration, filing or remittance.
+Offline grants cannot be instantly revoked remotely; disclose signed-limit behavior
+rather than add a heartbeat. Never erase customer work on refund, expiry or dispute.
+Project data/prompts do not enter billing. Live account actions, charges/refunds,
+customer contact and release promotion retain explicit operator gates ([#82](https://github.com/johnymontana/better-cartography/issues/82)).
+
+### 7.3 Commercial validation and claims
+
+Recruit 30 discovery interviews including at least 10 Mac professionals making maps
+monthly, and five design partners; use permissioned real revision workflows. The
+one-tool release gate includes at least 10 customers delivering real artwork/maps
+and print-shop evidence ([#391](https://github.com/johnymontana/better-cartography/issues/391)), plus M5.5 customer journeys ([#457](https://github.com/johnymontana/better-cartography/issues/457)).
+
+Track first usable import/export within seven days, activation above 50%, trial-to-
+paid conversion above 20%, annual gross seat retention above 85% when cohorts mature,
+and fully loaded acquisition cost below $75 as business-plan **targets**, not facts
+or guarantees ([#399](https://github.com/johnymontana/better-cartography/issues/399)/[#416](https://github.com/johnymontana/better-cartography/issues/416)). Separate recognized revenue, year-end recurring run rate,
+cash, founder labor and agent/support costs. The plan's $199 illustrative blended
+annual seat revenue and 90% gross-margin scenario are assumptions, not a validated
+market-size or funding decision. Reforecast the monthly cash/runway model as scope
+and support evidence change; no new spending is authorized here.
+
+Publish three permissioned case studies (outdoor revisions, editorial themes,
+destination/inset labeling) with actual time, fidelity and corrections against the
+customer baseline ([#414](https://github.com/johnymontana/better-cartography/issues/414)). [#408](https://github.com/johnymontana/better-cartography/issues/408) owns the broader claims register/docs audit; this
+plan reconciliation does not complete its website/help/release-claims work. [#82](https://github.com/johnymontana/better-cartography/issues/82)
+requires exact candidate qualification, owner-authorized promotion, seven-day
+operating review and a named day-30 cohort follow-up. Staging is not public release.
 
 ---
 
 ## 8. Risks and mitigations
 
-| Risk | Impact | Mitigation |
-|------|--------|------------|
-| GDAL/PROJ/GEOS/DuckDB build and packaging on macOS, signing, sandbox | Weeks lost in M0 | Dedicated `deps/` build with vcpkg manifest pinned; ship dylibs + extension files rather than static-link DuckDB extensions at first; spike in week 1. |
-| Rust↔Swift FFI friction (Metal handles, callbacks, threading) | Slows every feature | Thin, stable UniFFI surface; engine owns threads; Swift only sends commands and receives events; prototype the drawable hand-off in M0. |
-| NN relief trained on an in-house dataset may add little over the algorithmic pipeline | NN node is not a differentiator at 1.0 | Curation tooling inside the app so every reviewed tile becomes training data; include openly licensed cantonal reliefs; hard go/no-go gate at the end of M2; the algorithmic pipeline is the shipping baseline either way. |
-| Local model quality on multi-step cartography tasks | Agent feels unreliable | Small tool subsets via `DynamicProfile`; structured outputs; skills; vision loop; evals as a gate; cloud models as opt-in escape hatch. |
-| Memory pressure: LLM + GPU textures + DuckDB on 16 GB | Crashes, swapping | RAM-tiered model choice; terrain tiling; DuckDB memory limit per project; picture cache budgets; unload model when idle. |
-| Label placement quality | Maps look amateur | Treat as its own crate with a benchmark corpus; deterministic greedy + bounded refinement; manual overrides as first-class. |
-| Scope creep on "Illustrator features" | 1.0 never ships | §3.5 is the v1 list; everything else is a backlog item with a user request attached. |
-| Projection edge cases (antimeridian, poles, interrupted) | Visible artifacts | Dedicated test corpus; clip in geographic space before projecting; PROJ error handling surfaced as warnings. |
-| macOS 27 minimum limits early adopters | Smaller beta pool | Acceptable for a 2027 release; keep the LLM provider layer thin so a macOS 26 build could drop to a private abstraction if needed. |
-| Skia Metal backend choice (Ganesh vs Graphite in `skia-safe`) | Performance ceiling | Verify in M0 which backend the crate exposes; Ganesh is sufficient for 1.0 targets. |
+| Risk | Mitigation and release evidence |
+|---|---|
+| Complete illustration scope exceeds founder capacity | [#365](https://github.com/johnymontana/better-cartography/issues/365) workflow matrix and bounded children; do not weaken full authoring/print claims to match an incomplete build; measure review/support and agent costs |
+| Spatial edits/generalization break identity or topology | [#432](https://github.com/johnymontana/better-cartography/issues/432)/[#442](https://github.com/johnymontana/better-cartography/issues/442)/[#446](https://github.com/johnymontana/better-cartography/issues/446)/[#448](https://github.com/johnymontana/better-cartography/issues/448) analytic fixtures, shared-edge checks and explicit base/local/incoming reconciliation; preserve original snapshots |
+| Format support overclaims bundled drivers | [#433](https://github.com/johnymontana/better-cartography/issues/433)–[#438](https://github.com/johnymontana/better-cartography/issues/438) per-variant intake and [#452](https://github.com/johnymontana/better-cartography/issues/452) independent export; [#72](https://github.com/johnymontana/better-cartography/issues/72)/[#405](https://github.com/johnymontana/better-cartography/issues/405) verify the actual distributed dependency closure |
+| Type/color/export fidelity fails in client delivery | Shared IR, compatibility/preflight, independent PDF/X and named-reader checks, permissioned files and print-shop acceptance |
+| Local models are slow or unreliable | Bounded context/tools, measured profiles/unloading, deterministic validators, complete conformance and actual-model evaluation; no cloud escape hatch |
+| LLM/GPU/database memory contention | Coordinated budgets, tiled I/O, staged assets, cancellation and real 16/24 GB reference evidence ([#70](https://github.com/johnymontana/better-cartography/issues/70)/[#325](https://github.com/johnymontana/better-cartography/issues/325)/[#393](https://github.com/johnymontana/better-cartography/issues/393)) |
+| Packaging/signing/license or update failures | Pin/audit actual native dependencies and model/font/data rights; exact final-artifact offline/migration/update qualification ([#403](https://github.com/johnymontana/better-cartography/issues/403)/[#405](https://github.com/johnymontana/better-cartography/issues/405)) |
+| Save/recovery or silent wrong export | Zero known reproducible destructive failures at release gates; retain [#293](https://github.com/johnymontana/better-cartography/issues/293)'s actual disposition and provenance of other fixes |
+| Merchant/payment or offline-access errors | One signed-rights contract, verified idempotent events, lifecycle/fault tests, approved markets and explicit live proof; preserve expired read/export |
+| Insufficient switching demand or support margin | Observe real work, paid cohorts, founder time and renewal evidence; finite migration support; no invented retention or assumed free founder capacity |
+| Optional research/platform work delays launch | Keep neural, App Store, iPad, SDK, web/3D/collaboration candidates outside mandatory critical path unless explicitly selected |
+| Qualification dependency deadlock | Separate technical feature entry, controlled candidate creation and final human acceptance as in [#78](https://github.com/johnymontana/better-cartography/issues/78); maintain honest pending gate states |
 
 ---
 
-## 9. Decisions (resolved 2026-10-08)
+## 9. Decisions (original October 8 baseline and current amendments)
 
-Confirmed with the project owner. Each gets an ADR in `docs/adr/` during M0.
+Original decisions remain in ADR history. The current approved interpretation is:
 
-| # | Decision | Outcome | Consequences |
-|---|----------|---------|--------------|
-| 1 | Engine language | **Rust engine + Swift app** | §4.2 decision 1 stands; the UniFFI Swift package is the contract between `engine/` and `app/`. |
-| 2 | Minimum macOS | **macOS 27**, Apple silicon only | The agent is built directly on the Foundation Models `LanguageModel` protocol; no legacy provider path. |
-| 3 | Name and extension | **Better Cartography** (replaces the working name Better GIS), **`.bcarto`** package | Bundle id `com.bettercartography.app`, UTI `com.bettercartography.bcarto.project`; organisation prefix `com.bettercartography`, confirmed at M0 (#5). The `carto` CLI and `carto-*` crate names stay. |
-| 4 | License and business model | **Open engine (Apache-2.0) + paid app**, in one monorepo | Root Apache-2.0 license covers engine, CLI, schemas, skills, evals and `ml/`; `app/` carries its own proprietary license (§6). |
-| 5 | Model bundling | **Download on first run + offline installer** | Model manager with RAM tiers and checksums; Apple's system model covers the zero-download case; a DMG with weights for air-gapped installs. |
-| 6 | NN relief training data | **Build our own dataset from the start** | No request to swisstopo. In-app curation tooling, openly licensed cantonal reliefs where terms allow, go/no-go gate at the end of M2 (§4.8). |
-| 7 | Distribution | **Direct download first, App Store later** | 1.0 is a notarized DMG with Sparkle; a sandboxed App Store build is a post-1.0 point release; payments provider chosen in M6. |
+| # | Decision | Current outcome |
+|---|---|---|
+| 1 | Engine language | Rust engine/session + Swift app, UniFFI; no migration to an all-C++ core |
+| 2 | Minimum OS | macOS 27, Apple silicon; local runtime availability and supported workloads qualified separately |
+| 3 | Identity | Better Cartography, `.bcarto`, existing bundle/UTI identifiers and `carto-*` crate names |
+| 4 | Licensing/business | Apache-2.0 engine and proprietary Mac app in one monorepo, with vendored-license exceptions; solo-founder annual Pro/Studio model |
+| 5 | Model distribution | Verified model downloads plus offline installation path, measured local profiles; no cloud fallback or universal zero-download assumption |
+| 6 | Neural dataset | Original in-house research direction retained as deferred optional work; no required M2/1.0 training or neural runtime |
+| 7 | Distribution | Direct notarized DMG/Sparkle first; standard Stripe commerce in M7; App Store subject to later feasibility, not a promised point release |
 
-Small follow-ups for the owner, none blocking: the organisation prefix for identifiers; the monorepo is private for now at github.com/johnymontana/better-cartography; opening the engine publicly (CI mirror or flipping visibility) is a later call; the payments provider.
-
----
-
-## 10. First two weeks (M0 kickoff)
-
-1. Register the bundle id and the `.bcarto` UTI; lay out the monorepo (engine, app, ml, skills, evals, deps, schemas) with the root and `app/` licenses; one CI pipeline that builds the engine and the app from the same commit.
-2. `deps/`: build GDAL/PROJ/GEOS (vcpkg, arm64-osx static), fetch DuckDB + spatial/httpfs/parquet; link from Rust; smoke test importing a GeoPackage into DuckDB and reading a GeoTIFF.
-3. Skia Metal surface rendering into an `MTKView` through UniFFI; draw projected Natural Earth polygons; pan/zoom.
-4. Project package save/load with `NSDocument`.
-5. Spike `MLXLanguageModel` with one tool (`list_layers`) in a `LanguageModelSession`.
-6. Write ADRs for decisions 1, 2, 4, 7, 9 and 10; draft the `ml/` data-generation design (open DEM sources, tile size, conditioning inputs, in-app curation workflow).
+Later approved decisions include complete pre-launch CMYK/spot/PDF-X authoring,
+fully local collaborative agent v1 with stronger qualification, bounded format
+claims, M5.5 before broad beta, free expired-document access and the evidence-led
+Post-1.0 backlog. ADR 0011 identifies the amended portions of ADRs 0004/0005/0008;
+architecture and historical spike/acceptance evidence remain intact.
 
 ---
+
+## 10. Execution and next evidence
+
+The old “first two weeks” list is historical M0 planning, not the current queue.
+M1 acceptance is recorded in `docs/m1-status.md`; M2 is active. Use current status
+documents and [#40](https://github.com/johnymontana/better-cartography/issues/40) rather than copying a changing checklist into this plan.
+
+1. Complete required M2 integration, native and human terrain gates; keep optional
+   neural issues in milestone 10 unless the owner explicitly elects otherwise.
+2. Follow M3–M5 and M5.5 contracts/dependencies. Freeze domain interfaces and fixtures
+   before delegating implementation; each new capability brings its own agent adapter.
+3. Inventory M5.5 implementation and prototype difficult identity/topology boundaries
+   before estimating; avoid recreating existing tables, labels, jobs or rendering.
+4. Qualify controlled M6 artifacts and customer workflows with explicit pending/pass/
+   fail evidence; no missing native/model/hardware/print receipts counted as passes.
+5. Complete M7 commerce/policy/claims/operations and exact-candidate proof before an
+   explicit release decision. A draft PR or staged site is not launch authorization.
 
 ## References
 
-- Eduard — relief shading app: https://eduard.earth/
-- Jenny, Heitzler, Singh, Ferreira, Boldt, Hurni. *Cartographic Relief Shading with Neural Networks*, IEEE TVCG 2020: https://arxiv.org/abs/2010.01256
-- Farmakis-Serebryakova, Heitzler, Hurni. *Neural network models for adaptive multi-scale relief shading*, IJGI 2024: https://www.mdpi.com/2220-9964/13/9/326
-- Apple Foundation Models updates (LanguageModel protocol, DynamicProfile, ToolCallingMode, MLXLanguageModel): https://developer.apple.com/documentation/updates/foundationmodels
-- Foundation Models utilities (Apple, open source): https://github.com/apple/foundation-models-utilities
-- MLX Swift LM (`MLXLanguageModel`): https://github.com/ml-explore/mlx-swift-lm
-- skia-safe: https://docs.rs/crate/skia-safe/latest
-- DuckDB spatial extension: https://duckdb.org/docs/current/core_extensions/spatial/overview
-- DuckDB spatial GDAL notes (vector-only bundled GDAL): https://duckdb.org/docs/current/core_extensions/spatial/gdal
-- UniFFI: https://mozilla.github.io/uniffi-rs/
-- Overture Maps data access: https://docs.overturemaps.org/
-- AWS Terrain Tiles: https://registry.opendata.aws/terrain-tiles/
+- Business source: **Cartography-Business-Plan.docx**, revised October 10, 2026.
+  Its product/commercial commitments are reproduced here for repository readers;
+  the document is not evidence of implementation or measured customer demand.
+- Authoritative milestone indexes: [#40](https://github.com/johnymontana/better-cartography/issues/40), [#50](https://github.com/johnymontana/better-cartography/issues/50), [#58](https://github.com/johnymontana/better-cartography/issues/58), [#68](https://github.com/johnymontana/better-cartography/issues/68), [#458](https://github.com/johnymontana/better-cartography/issues/458), [#78](https://github.com/johnymontana/better-cartography/issues/78), [#82](https://github.com/johnymontana/better-cartography/issues/82) and [#420](https://github.com/johnymontana/better-cartography/issues/420).
+- Scope/evidence foundations: [#321](https://github.com/johnymontana/better-cartography/issues/321), [#365](https://github.com/johnymontana/better-cartography/issues/365), [#393](https://github.com/johnymontana/better-cartography/issues/393), [#407](https://github.com/johnymontana/better-cartography/issues/407), [#430](https://github.com/johnymontana/better-cartography/issues/430); documentation/claims
+  reconciliation: [#408](https://github.com/johnymontana/better-cartography/issues/408). New M5.5 issues are [#430](https://github.com/johnymontana/better-cartography/issues/430)–[#458](https://github.com/johnymontana/better-cartography/issues/458).
+- [Architecture decisions](docs/adr/README.md), [repository instructions](AGENTS.md),
+  [M1 acceptance](docs/m1-status.md), [M2 execution](docs/m2-status.md).
+- Implementation references (pin/check current primary documentation when coding):
+  [Foundation Models](https://developer.apple.com/documentation/foundationmodels),
+  [MLX Swift LM](https://github.com/ml-explore/mlx-swift-lm),
+  [DuckDB spatial](https://duckdb.org/docs/current/core_extensions/spatial/overview),
+  [GDAL](https://gdal.org/en/stable/), [PROJ](https://proj.org/),
+  [UniFFI](https://mozilla.github.io/uniffi-rs/), [Skia bindings](https://docs.rs/skia-safe),
+  [Stripe Billing](https://docs.stripe.com/billing).
+- Conditional neural research background remains with ADR 0005 and milestone 10;
+  reference papers do not change its deferred disposition.

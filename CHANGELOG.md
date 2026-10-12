@@ -21,6 +21,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   bounded executor (#31).
 
 ### Added
+- Add ground-unit Gaussian, bilateral and Perona–Malik terrain generalization
+  on CPU and Metal, explicit log-scale shade blending, and six versioned
+  Classic/Swiss-inspired starter presets shared by CLI and native adapters.
+  These edit derived relief; original elevation and contour inputs remain intact (#32).
 - Editable metre-based hypsometric/bathymetric tint ramps with continuous or stepped
   linear-light interpolation and explicit reference elevation. CPU/Metal color
   modulation preserves tint coverage when combining relief, while presets and

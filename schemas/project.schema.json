@@ -2933,6 +2933,96 @@
       "description": "Variant/version names identify exact math, not a runtime function registry.\nNew algorithms extend this enum and its validation/typed-input declarations.",
       "oneOf": [
         {
+          "description": "Finite square bilateral support; spatial and elevation sigmas in metres.",
+          "type": "object",
+          "properties": {
+            "elevation": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "spatial_sigma_m": {
+              "type": "number",
+              "format": "double"
+            },
+            "range_sigma_m": {
+              "type": "number",
+              "format": "double"
+            },
+            "truncate_sigma": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "bilateral_v1"
+            }
+          },
+          "required": [
+            "type",
+            "elevation",
+            "spatial_sigma_m",
+            "range_sigma_m",
+            "truncate_sigma"
+          ]
+        },
+        {
+          "description": "Four-neighbor reciprocal-conductivity diffusion, with physical diffusion\nlength and a dimensionless (metres/metre) gradient threshold.",
+          "type": "object",
+          "properties": {
+            "elevation": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "diffusion_sigma_m": {
+              "type": "number",
+              "format": "double"
+            },
+            "gradient_threshold": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "perona_malik_v1"
+            }
+          },
+          "required": [
+            "type",
+            "elevation",
+            "diffusion_sigma_m",
+            "gradient_threshold"
+          ]
+        },
+        {
+          "description": "Clamped interpolation in log stored map-scale denominator, not zoom/DPI.",
+          "type": "object",
+          "properties": {
+            "fine": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "coarse": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "scale_anchors": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "type": {
+              "type": "string",
+              "const": "scale_blend_shade_v1"
+            }
+          },
+          "required": [
+            "type",
+            "fine",
+            "coarse",
+            "scale_anchors"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "elevation": {

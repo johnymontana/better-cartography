@@ -291,12 +291,15 @@ impl TerrainOperation {
     pub fn output_type(&self) -> TerrainValueType {
         use TerrainValueType::*;
         match self {
-            Self::GaussianV1 { .. } => Elevation,
+            Self::GaussianV1 { .. } | Self::BilateralV1 { .. } | Self::PeronaMalikV1 { .. } => {
+                Elevation
+            }
             Self::SlopeDegreesV1 { .. } => SlopeDegrees,
             Self::AspectDegreesV1 { .. } => AspectDegrees,
             Self::Classic { .. }
             | Self::Multidirectional { .. }
             | Self::CombineShadeV1 { .. }
+            | Self::ScaleBlendShadeV1 { .. }
             | Self::AerialPerspectiveV1 { .. }
             | Self::CurveV1 { .. }
             | Self::LevelsV1 { .. }
@@ -326,12 +329,17 @@ impl TerrainOperation {
         use TerrainValueType::*;
         match self {
             Self::GaussianV1 { elevation, .. }
+            | Self::BilateralV1 { elevation, .. }
+            | Self::PeronaMalikV1 { elevation, .. }
             | Self::SlopeDegreesV1 { elevation }
             | Self::AspectDegreesV1 { elevation }
             | Self::Classic { elevation, .. }
             | Self::Multidirectional { elevation, .. }
             | Self::ElevationMaskV1 { elevation, .. }
             | Self::TintV1 { elevation, .. } => vec![(*elevation, Elevation)],
+            Self::ScaleBlendShadeV1 { fine, coarse, .. } => {
+                vec![(*fine, ScalarShade), (*coarse, ScalarShade)]
+            }
             Self::SlopeMaskV1 { slope, .. } => vec![(*slope, SlopeDegrees)],
             Self::AspectMaskV1 { slope, aspect, .. } => {
                 vec![(*slope, SlopeDegrees), (*aspect, AspectDegrees)]
@@ -372,9 +380,16 @@ impl TerrainOperation {
             }
         }
     }
+    /// Only these operations semantically depend on the stored map scale.
+    pub fn depends_on_map_scale(&self) -> bool {
+        matches!(self, Self::ScaleBlendShadeV1 { .. })
+    }
     pub fn algorithm_id(&self) -> &'static str {
         match self {
             Self::GaussianV1 { .. } => "gaussian/1",
+            Self::BilateralV1 { .. } => "bilateral/1",
+            Self::PeronaMalikV1 { .. } => "perona-malik/1",
+            Self::ScaleBlendShadeV1 { .. } => "log-scale-shade-blend/1",
             Self::SlopeDegreesV1 { .. } => "horn-slope-degrees/1",
             Self::AspectDegreesV1 { .. } => "horn-aspect-degrees/1",
             Self::Classic {
@@ -430,6 +445,25 @@ impl TerrainOperation {
                 truncate_sigma,
                 ..
             } => positive(*sigma_m) && positive(*truncate_sigma) && *truncate_sigma <= 8.0,
+            Self::BilateralV1 {
+                spatial_sigma_m,
+                range_sigma_m,
+                truncate_sigma,
+                ..
+            } => {
+                positive(*spatial_sigma_m)
+                    && positive(*range_sigma_m)
+                    && positive(*truncate_sigma)
+                    && *truncate_sigma <= 8.0
+            }
+            Self::PeronaMalikV1 {
+                diffusion_sigma_m,
+                gradient_threshold,
+                ..
+            } => positive(*diffusion_sigma_m) && positive(*gradient_threshold),
+            Self::ScaleBlendShadeV1 { scale_anchors, .. } => {
+                range(*scale_anchors) && positive(scale_anchors[0])
+            }
             Self::Classic {
                 azimuth_deg,
                 altitude_deg,

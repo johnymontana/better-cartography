@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "id": "swiss-generalization-v1-100000",
+  "revision": 1,
+  "pipeline": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "bc320000-0000-4000-8000-000200000001",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "bilateral_v1",
+          "elevation": {
+            "input": "original_elevation"
+          },
+          "spatial_sigma_m": 15.0,
+          "range_sigma_m": 30.0,
+          "truncate_sigma": 3.0
+        }
+      },
+      {
+        "id": "bc320000-0000-4000-8000-000200000002",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "perona_malik_v1",
+          "elevation": {
+            "input": "original_elevation"
+          },
+          "diffusion_sigma_m": 60.0,
+          "gradient_threshold": 0.8
+        }
+      },
+      {
+        "id": "bc320000-0000-4000-8000-000200000003",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "multidirectional",
+          "elevation": {
+            "input": "node",
+            "id": "bc320000-0000-4000-8000-000200000001"
+          },
+          "algorithm": "mark_v1",
+          "altitude_deg": 45.0,
+          "z_factor": 1.0
+        }
+      },
+      {
+        "id": "bc320000-0000-4000-8000-000200000004",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "multidirectional",
+          "elevation": {
+            "input": "node",
+            "id": "bc320000-0000-4000-8000-000200000002"
+          },
+          "algorithm": "mark_v1",
+          "altitude_deg": 45.0,
+          "z_factor": 1.0
+        }
+      },
+      {
+        "id": "bc320000-0000-4000-8000-000200000005",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "scale_blend_shade_v1",
+          "fine": {
+            "input": "node",
+            "id": "bc320000-0000-4000-8000-000200000003"
+          },
+          "coarse": {
+            "input": "node",
+            "id": "bc320000-0000-4000-8000-000200000004"
+          },
+          "scale_anchors": [
+            25000.0,
+            500000.0
+          ]
+        }
+      },
+      {
+        "id": "bc320000-0000-4000-8000-000200000006",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "shade_to_color_v1",
+          "shade": {
+            "input": "node",
+            "id": "bc320000-0000-4000-8000-000200000005"
+          }
+        }
+      }
+    ],
+    "output": {
+      "input": "node",
+      "id": "bc320000-0000-4000-8000-000200000006"
+    }
+  },
+  "map_scale_denominator": 100000.0
+}
