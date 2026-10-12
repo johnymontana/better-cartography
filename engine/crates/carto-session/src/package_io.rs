@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use carto_core::package::{self, Manifest};
 use carto_core::terrain::ManagedTerrainFile;
-use carto_core::{Assets, Layer, LayerKind, Project};
+use carto_core::{Assets, Layer, LayerKind, Project, VectorSource};
 use carto_data::Database;
 use carto_terrain::TerrainReadControl;
 
@@ -36,6 +36,24 @@ pub(crate) fn inventory(project: &Project) -> Result<Vec<ManagedTerrainFile>, Se
                         {
                             return Err(fail(
                                 "terrain layers disagree about a managed file identity",
+                            ));
+                        }
+                    }
+                }
+                LayerKind::Vector {
+                    source:
+                        VectorSource::Table {
+                            derived: Some(derived),
+                            ..
+                        },
+                    ..
+                } => {
+                    for file in &derived.input.managed_files {
+                        if let Some(old) = files.insert(file.path.clone(), file.clone())
+                            && old != *file
+                        {
+                            return Err(fail(
+                                "derived terrain layers disagree about a managed file identity",
                             ));
                         }
                     }
@@ -129,6 +147,12 @@ impl PackageWriteSnapshot {
         let database = if let Some(db) = self.database {
             let path = working.path().join(package::DATABASE_FILE);
             db.copy_to_file(&path)?;
+            // The exported copy excludes inactive historical generations. The
+            // live private DB keeps them for Undo/Redo and in-flight readers.
+            carto_data::derived_vector::prune_unreferenced_generations(
+                &Database::open(&path)?,
+                &crate::derived_terrain::referenced_generation_tables(&self.project),
+            )?;
             Some(path)
         } else {
             None
@@ -972,6 +996,7 @@ mod tests {
                     table: "countries".into(),
                     geometry_column: "geom".into(),
                     crs: Crs::WGS84,
+                    derived: None,
                 },
                 VectorStyle::default_polygon(),
             );

@@ -385,6 +385,7 @@ mod tests {
                     table: "lakes".into(),
                     geometry_column: "geom".into(),
                     crs: Crs::Epsg { code: 3857 },
+                    derived: None,
                 },
                 style: VectorStyle::default(),
                 label_overrides: Default::default(),

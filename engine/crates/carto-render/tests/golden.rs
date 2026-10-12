@@ -498,6 +498,7 @@ fn layer(table: &str, style: VectorStyle) -> Layer {
         table: table.into(),
         geometry_column: "geom".into(),
         crs: Crs::WGS84,
+        derived: None,
     };
     Layer::vector(table, source, style)
 }
@@ -664,6 +665,7 @@ fn viewport(db: &Database, project: &Project) -> Viewport {
                     table,
                     geometry_column,
                     crs,
+                    ..
                 },
             ..
         } = &layer.kind
@@ -2193,6 +2195,7 @@ fn world_scenes_have_only_finite_coordinates() {
                         table,
                         geometry_column,
                         crs,
+                        ..
                     },
                 style,
                 ..
@@ -2296,6 +2299,7 @@ fn mvt_tiles_render_filter_cache_and_project() {
             table: "tile_outline".into(),
             geometry_column: "geom".into(),
             crs: Crs::WEB_MERCATOR,
+            derived: None,
         },
         outline,
     ));
@@ -2443,6 +2447,7 @@ fn pmtiles_vector_tiles_render_filter_cache_and_project() {
             table: "tile_outline".into(),
             geometry_column: "geom".into(),
             crs: Crs::WEB_MERCATOR,
+            derived: None,
         },
         outline,
     ));

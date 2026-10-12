@@ -2,8 +2,10 @@
 //! the style-to-SQL compiler and GDAL access for rasters and for vector
 //! metadata.
 
+mod contour_spool;
 pub mod crs_catalog;
 pub mod db;
+pub mod derived_vector;
 mod domain;
 pub mod generalization;
 pub mod join;
