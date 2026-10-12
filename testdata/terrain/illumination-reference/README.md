@@ -60,9 +60,19 @@ backend, display transfer and actual parity/fallback evidence. Invalid pixels
 are transparent black. This option is not a golden-image oracle and does not
 satisfy native preview labeling or Final-only export acceptance.
 
-At the source checkpoint that adds this recipe, these pinned tests are authored
-but **not yet run**. Stored before/after images, radius/ray runtime measurements,
-quality labeling and Final-only export verification remain pending. Final export
+The first integrated run on `89320a3` passed both pinned tests with actual Metal
+for every Local/Sky × Preview/Final case: each case covered 18 whole/partition
+windows, with zero CPU fallbacks. Mattertal's largest normalized error was
+2.3841858e-7 (Local); Somme's was 1.7881393e-7 (Local). Sky errors were at most
+5.9604645e-8 and 1.1920929e-7 respectively. The fixed gate stayed 1e-4. Tracked
+terrain allocation peaks were at most 978,220 bytes for this small fixed window;
+this is not whole-process RSS or a large-window performance result. Ten CPU
+comparison PNGs and matching JSON records were generated and inspected for
+nonblank output and intentional strict-support rims. No cartographic quality
+approval follows from that inspection.
+
+Radius/ray runtime measurements, native quality labeling and Final-only export
+verification remain pending. Final export
 and canvas acceptance also require the #35/#315 consumers; a raw shade buffer
 or this fixture recipe does not establish those gates. The governing numerical
 and resource contract is in ADR 0009's local illumination section.

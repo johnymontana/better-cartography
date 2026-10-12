@@ -1247,8 +1247,8 @@ source, execution and editor issues. This foundation does not yet render terrain
 
 The shared executor supports physical Horn classic, Mark multidirectional,
 physical slope/aspect fields, weighted scalar-shade combination, Gaussian/bilateral/
-Perona–Malik elevation generalization, and the preserved legacy classic/equal-four
-algorithms. Tone and linear-premultiplied color composition operate on typed graph
+Perona–Malik elevation generalization, local-curvature light, finite-radius sky view,
+and the preserved legacy classic/equal-four algorithms. Tone and linear-premultiplied color composition operate on typed graph
 outputs. It does not yet add terrain to the canvas. `auto` uses Metal where admitted
 and records equivalent CPU fallback reasons; `metal` requires actual GPU execution.
 
@@ -1303,6 +1303,19 @@ analytical/pinned comparison recipe and unresolved legacy policy are documented 
 [generalization references](../testdata/terrain/generalization/README.md). Coastal
 zeroes can smooth to heights below Horn's existing Metal precision admission;
 Auto reports CPU fallback for that shade stage, while Metal mode explicitly fails.
+
+`local_curvature_light_v1` estimates quadratic terrain structure over a complete
+metric-radius box, then applies a bounded signed azimuth turn to physical Horn
+lighting. It is a named approximation, not a reproduction of Brassel's method.
+`horizon_sky_view_v1` produces visible-sky brightness from a finite stored radius
+and explicit nested Preview/Final direction/spacing schedules. Vertical solid
+angle is integrated analytically; four declared bilinear donors per sample are
+strict dependencies, including zero-weight donors. Neither operation changes the
+original elevation. The [illumination recipe](../testdata/terrain/illumination-reference/README.md)
+stores scalar comparison graphs; append `shade_to_color_v1` when supplying one to
+`terrain run`, whose stream always requests Final. Numerical admission can require
+CPU at extreme height/spacing/conditioning settings: Auto reports the reason and
+Metal mode fails explicitly. This is separate from the native preview/export gates.
 
 The same implementation is exposed by `carto_session::terrain_execution`.
 `TerrainScheduler` supplies bounded preview coalescing, independent export

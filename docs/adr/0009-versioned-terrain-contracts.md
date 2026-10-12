@@ -823,9 +823,9 @@ support and numeric identity; public identity still contains the whole durable
 pipeline, while unchanged numeric sibling branches can reuse caches across
 qualities. Computed elevation ancestors of active adjusted local/sky nodes require
 canonical CPU preparation, retaining strict RequireMetal refusal for mixed graphs.
-Actual producer identity remains transitive. A future Metal implementation must
-pass the 1e-4 normalized-shade gate under explicit numerical admission; this source
-contract does not itself establish GPU or performance acceptance.
+Actual producer identity remains transitive. Native kernels use the numerical
+admission below and retain the 1e-4 normalized-shade parity gate. This source
+contract alone does not establish measured GPU or performance acceptance.
 
 The 90 m local / 300 m sky-view starter settings are candidates for measurement,
 not aesthetic or interactive-performance claims. Quality/DPI never changes the

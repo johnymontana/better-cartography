@@ -16,6 +16,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   bounded executor (#31).
 
 ### Added
+- Versioned local-curvature light adjustment and finite-radius sky view on CPU and
+  Metal, with stored Preview/Final ray schedules, strict terrain support and explicit
+  numerical fallback. Parameters and physical elevation remain editable and unchanged
+  across tile boundaries; canvas/export integration remains separate (#312).
 - Add ground-unit Gaussian, bilateral and Perona–Malik terrain generalization
   on CPU and Metal, explicit log-scale shade blending, and six versioned
   Classic/Swiss-inspired starter presets shared by CLI and native adapters.
