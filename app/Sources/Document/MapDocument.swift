@@ -74,6 +74,7 @@ final class MapDocument: DraftAwareDocument {
     // The session privately owns its database and managed files after a read.
     nonisolated override func read(from url: URL, ofType typeName: String) throws {
         try DocumentPackageIO.read(engine: engine, from: url)
+        documentModelDidRead()
     }
 
     nonisolated override func write(to url: URL, ofType typeName: String,
@@ -133,7 +134,7 @@ final class MapDocument: DraftAwareDocument {
             }
         }
         guard !names.isEmpty else { return }
-        updateChangeCount(.changeDone)
+        markDocumentNonUndoableChange()
         let alert = NSAlert()
         alert.messageText = names.count == 1 ? "Imported “\(names[0])”" : "Imported \(names.count) symbols"
         alert.informativeText = "Add a Pattern symbol layer and enter the imported file name. "
@@ -160,12 +161,19 @@ final class MapDocument: DraftAwareDocument {
     /// Mirror one engine history step into `NSUndoManager`, so Edit › Undo,
     /// the dirty dot and autosave all work.
     func registerEngineUndo(actionName: String, changesSchema: Bool = false) {
+        let transition = recordDocumentModelCommand()
+        registerEngineUndo(actionName: actionName, changesSchema: changesSchema, transition: transition)
+    }
+
+    private func registerEngineUndo(actionName: String, changesSchema: Bool,
+                                    transition: DocumentModelTransition) {
         registerDocumentUndo(actionName: actionName) { manager in
             manager.registerUndo(withTarget: self) { doc in
                 do {
                     try doc.engine.setTerrainWritable(writable: !doc.isLocked)
                     guard try doc.engine.undo() != nil else { return }
-                    doc.registerEngineRedo(actionName: actionName, changesSchema: changesSchema)
+                    doc.restoreDocumentModelState(transition, undo: true)
+                    doc.registerEngineRedo(actionName: actionName, changesSchema: changesSchema, transition: transition)
                     if changesSchema { doc.state.schemas.reset() }
                     doc.changed()
                 } catch { doc.presentEngineError(error, title: "The edit couldn’t be undone.") }
@@ -173,13 +181,15 @@ final class MapDocument: DraftAwareDocument {
         }
     }
 
-    private func registerEngineRedo(actionName: String, changesSchema: Bool) {
+    private func registerEngineRedo(actionName: String, changesSchema: Bool,
+                                    transition: DocumentModelTransition) {
         registerDocumentUndo(actionName: actionName) { manager in
             manager.registerUndo(withTarget: self) { doc in
                 do {
                     try doc.engine.setTerrainWritable(writable: !doc.isLocked)
                     guard try doc.engine.redo() != nil else { return }
-                    doc.registerEngineUndo(actionName: actionName, changesSchema: changesSchema)
+                    doc.restoreDocumentModelState(transition, undo: false)
+                    doc.registerEngineUndo(actionName: actionName, changesSchema: changesSchema, transition: transition)
                     if changesSchema { doc.state.schemas.reset() }
                     doc.changed()
                 } catch { doc.presentEngineError(error, title: "The edit couldn’t be redone.") }

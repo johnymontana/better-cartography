@@ -1,35 +1,83 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
 
-/// The actual NSDocument entry points shared by MapDocument and hostless writer
-/// probes. Only the main-thread preflight touches drafts; background package
-/// writers continue to consume immutable engine snapshots.
+/// The engine model owns dirty state. AppKit still owns Undo safety, save
+/// serialization and background writing, but its delayed Undo notifications
+/// must neither hide an accepted command nor dirty a successfully saved model.
 class DraftAwareDocument: NSDocument {
-    @MainActor lazy var pendingEdits = PendingDocumentEdits()
-    @MainActor lazy var terrainEdits = PendingTerrainEdits()
+    @MainActor lazy var pendingEdits = PendingDocumentEdits(pendingState: pendingState)
+    @MainActor lazy var terrainEdits = PendingTerrainEdits(pendingState: pendingState)
     private var flushingPendingEdits = false
-    private var commandRevision: UInt64 = 0
-    private var acceptedActivities: [UUID: UInt64] = [:]
-    private var decisionReplies: [UUID: DocumentDecisionReply] = [:]
+    nonisolated private let modelChanges = DocumentModelCheckpoints()
+    nonisolated private let pendingState = DocumentPendingState()
 
     // NSDocument invokes init on its concurrent opening queue. Keep the same
     // audited SDK annotation boundary as MapDocument, without touching lazy UI.
     nonisolated override init() { super.init() }
 
-    // NSDocumentController consults edited state before starting Quit's close
-    // review. Include unaccepted drafts without inventing an engine history or
-    // change-count entry; Escape immediately restores the underlying state.
-    override var isDocumentEdited: Bool { terrainEdits.hasPendingEdits || super.isDocumentEdited }
-    override var hasUnautosavedChanges: Bool { terrainEdits.hasPendingEdits || super.hasUnautosavedChanges }
+    // Native recovery's updateChangeCount queries these off-main. Consult only
+    // locked value mirrors; do not touch or initialize MainActor draft stores.
+    nonisolated override var isDocumentEdited: Bool {
+        pendingState.hasPendingEdits || modelChanges.isEdited
+    }
+    nonisolated override var hasUnautosavedChanges: Bool {
+        pendingState.hasPendingEdits || modelChanges.needsAutosave
+    }
+
+    /// Call once after an actual accepted engine command, before registering
+    /// its Undo callback. Undo/Redo restore this transition rather than advance
+    /// a monotonic edit counter, so Undo to the saved state is exactly clean.
+    func recordDocumentModelCommand() -> DocumentModelTransition { modelChanges.recordCommand() }
+
+    /// Invoke only after the corresponding engine Undo/Redo succeeded.
+    func restoreDocumentModelState(_ transition: DocumentModelTransition, undo: Bool) {
+        modelChanges.restore(transition, undo: undo)
+    }
+
+    /// Assets imported without an Undo command remain dirty even when an
+    /// unrelated command is undone back to its saved model state.
+    func markDocumentNonUndoableChange() {
+        modelChanges.recordNonUndoableChange()
+        super.updateChangeCount(.changeDone)
+    }
+
+    /// A successful background read establishes a fresh model incarnation.
+    /// No MainActor hop or file I/O occurs here. Recovery reads are subsequently
+    /// marked by AppKit's documented changeReadOtherContents notification.
+    nonisolated func documentModelDidRead() { modelChanges.didRead() }
+
+    // AppKit's inherited recovery initializer sends this Objective-C callback
+    // on its concurrent opening queue (NSDocument.h, initForURL:...). As with
+    // init(), the SDK's class-wide MainActor annotation is too broad here.
+    // Touch only the locked ledger, then forward directly to the native base;
+    // never hop synchronously to MainActor or initialize draft/UI registries.
+    nonisolated override func updateChangeCount(_ change: NSDocument.ChangeType) {
+        if change == .changeReadOtherContents { modelChanges.didReadOtherContents() }
+        // Do not infer model mutations from framework Undo/safety notifications.
+        // In particular, a delayed changeDone after a successful save is not a
+        // new command, and changeCleared must not erase a newer accepted edit.
+        super.updateChangeCount(change)
+    }
+
+    override func changeCountToken(for saveOperation: NSDocument.SaveOperationType) -> Any {
+        DocumentModelSaveToken(native: super.changeCountToken(for: saveOperation),
+                               stamp: modelChanges.current)
+    }
+
+    override func updateChangeCount(withToken changeCountToken: Any,
+                                     for saveOperation: NSDocument.SaveOperationType) {
+        guard let token = changeCountToken as? DocumentModelSaveToken else {
+            super.updateChangeCount(withToken: changeCountToken, for: saveOperation)
+            return
+        }
+        // Acknowledge the state captured before this write, never whatever is
+        // current at completion. Publish it before AppKit refreshes the title.
+        modelChanges.didSave(token.stamp, operation: saveOperation)
+        super.updateChangeCount(withToken: token.native, for: saveOperation)
+    }
 
     func flushPendingDocumentEdits() throws {
         guard !flushingPendingEdits else { throw PendingTerrainEditError.reentrantFlush }
-        if !acceptedActivities.isEmpty {
-            guard !terrainEdits.hasPendingEdits, !pendingEdits.hasPendingEdits,
-                  acceptedActivities.values.allSatisfy({ $0 == commandRevision }) else {
-                throw PendingTerrainEditError.changedDuringFlush
-            }
-        }
         flushingPendingEdits = true
         defer { flushingPendingEdits = false }
         try terrainEdits.flush { pendingEdits.flush() }
@@ -39,29 +87,18 @@ class DraftAwareDocument: NSDocument {
     /// MapDocument exits transient comparison only after Current is accepted.
     func finishPendingDocumentEditPreflight() throws {}
 
-    /// One accepted engine command owns one synchronous Undo group. AppKit
-    /// updates document change counts when the outer group closes; its default
-    /// event-delayed grouping otherwise lets immediate autosave/close miss the
-    /// command just accepted by preflight. Leave caller-owned and Undo/Redo
-    /// groups intact, and restore event grouping for ordinary AppKit editors.
+    /// Use AppKit's normal event grouping (or an explicit caller-owned group).
+    /// Closing a top-level group here starts autosave-safety work in the middle
+    /// of Save/Close preflight, before the inherited synchronous entry point.
+    /// The model checkpoint already provides immediate dirty-state visibility;
+    /// we do not need to force a group close or alter groupsByEvent for it.
     func registerDocumentUndo(actionName: String, _ register: (UndoManager) -> Void) {
-        commandRevision &+= 1
         guard let manager = undoManager else {
-            updateChangeCount(.changeDone)
+            super.updateChangeCount(.changeDone)
             return
-        }
-        let ownsGroup = manager.groupingLevel == 0 && !manager.isUndoing && !manager.isRedoing
-        let groupsByEvent = manager.groupsByEvent
-        if ownsGroup {
-            manager.groupsByEvent = false
-            manager.beginUndoGrouping()
         }
         register(manager)
         manager.setActionName(actionName)
-        if ownsGroup {
-            manager.endUndoGrouping()
-            manager.groupsByEvent = groupsByEvent
-        }
     }
 
     func discardPendingDocumentEdits() {
@@ -69,77 +106,11 @@ class DraftAwareDocument: NSDocument {
         pendingEdits.cancelAll()
     }
 
-    /// Closing the command's group starts AppKit's autosave-safety activity.
-    /// On the first edit after Save, its change-count update can be deferred.
-    /// Queue AFTER acceptance, without blocking the main thread it needs, then
-    /// use continueActivity for the inherited operation's nested activities.
-    /// A newer draft/command must be retried outside this accepted activity.
-    private func afterAcceptedEdits(reuseAcceptedActivity: Bool = false,
-                                    onError: @escaping (Error) -> Void,
-                                    _ operation: @escaping (@escaping () -> Void) -> Void) {
-        if reuseAcceptedActivity && !acceptedActivities.isEmpty {
-            guard !terrainEdits.hasPendingEdits, !pendingEdits.hasPendingEdits,
-                  acceptedActivities.values.allSatisfy({ $0 == commandRevision }) else {
-                onError(PendingTerrainEditError.changedDuringFlush)
-                return
-            }
-            // AppKit may invoke autosave -> save(to:) asynchronously, after
-            // continueActivity has returned. The parent already owns the
-            // activity until this callback chain finishes. A second queued
-            // activity here would wait forever behind its own parent.
-            operation({})
-            return
-        }
-        let revision = commandRevision
-        performActivity(withSynchronousWaiting: false) { activityDone in
-            guard revision == self.commandRevision, !self.terrainEdits.hasPendingEdits,
-                  !self.pendingEdits.hasPendingEdits else {
-                activityDone()
-                onError(PendingTerrainEditError.changedDuringFlush)
-                return
-            }
-            let id = UUID()
-            self.acceptedActivities[id] = revision
-            var completed = false
-            let finish = {
-                guard !completed else { return }
-                completed = true
-                self.acceptedActivities.removeValue(forKey: id)
-                activityDone()
-            }
-            self.continueActivity { operation(finish) }
-        }
-    }
-
-    private func afterAcceptedDecision(onError: @escaping (Error) -> Void,
-                                        completed: @escaping (Bool) -> Void = { _ in },
-                                        _ operation: @escaping (DocumentDecisionReply) -> Void) {
-        afterAcceptedEdits(onError: onError) { finish in
-            let id = UUID()
-            let reply = DocumentDecisionReply { value in
-                self.decisionReplies.removeValue(forKey: id)
-                finish()
-                completed(value)
-            }
-            self.decisionReplies[id] = reply
-            operation(reply)
-        }
-    }
-
     override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
                            contextInfo: UnsafeMutableRawPointer?) {
         do {
-            // Commit before AppKit checks dirty state, even on an otherwise
-            // clean document. An invalid draft must never disappear on close.
             try flushPendingDocumentEdits()
-            afterAcceptedDecision(onError: { error in
-                self.presentError(error)
-                BCNotifyDocumentCloseDelegate(self, delegate, shouldCloseSelector, contextInfo, false)
-            }, completed: { value in
-                BCNotifyDocumentCloseDelegate(self, delegate, shouldCloseSelector, contextInfo, value)
-            }) { reply in
-                super.canClose(withDelegate: reply, shouldClose: DocumentDecisionReply.selector, contextInfo: nil)
-            }
+            super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
         } catch {
             presentError(error)
             BCNotifyDocumentCloseDelegate(self, delegate, shouldCloseSelector, contextInfo, false)
@@ -152,60 +123,35 @@ class DraftAwareDocument: NSDocument {
     }
 
     override func save(_ sender: Any?) {
-        do {
-            try flushPendingDocumentEdits()
-            afterAcceptedDecision(onError: { self.presentError($0) }) { reply in
-                super.save(withDelegate: reply, didSave: DocumentDecisionReply.selector, contextInfo: nil)
-            }
-        } catch { presentError(error) }
+        do { try flushPendingDocumentEdits(); super.save(sender) }
+        catch { presentError(error) }
     }
 
     override func saveAs(_ sender: Any?) {
-        do {
-            try flushPendingDocumentEdits()
-            afterAcceptedDecision(onError: { self.presentError($0) }) { reply in
-                super.runModalSavePanel(for: .saveAsOperation, delegate: reply,
-                                       didSave: DocumentDecisionReply.selector, contextInfo: nil)
-            }
-        } catch { presentError(error) }
+        do { try flushPendingDocumentEdits(); super.saveAs(sender) }
+        catch { presentError(error) }
     }
 
     override func autosave(withImplicitCancellability cancellable: Bool,
                            completionHandler: @escaping (Error?) -> Void) {
         do {
             try flushPendingDocumentEdits()
-            afterAcceptedEdits(reuseAcceptedActivity: true, onError: completionHandler) { finish in
-                super.autosave(withImplicitCancellability: cancellable) { error in
-                    finish()
-                    completionHandler(error)
-                }
-            }
+            // This may already be inside an AppKit-owned activity or file
+            // access. Never queue a new activity behind its own completion.
+            super.autosave(withImplicitCancellability: cancellable, completionHandler: completionHandler)
         } catch { completionHandler(error) }
     }
 
     override func autosave(withDelegate delegate: Any?, didAutosave didAutosaveSelector: Selector?,
                            contextInfo: UnsafeMutableRawPointer?) {
-        // AppKit's timer enters through this delegate API, which starts its
-        // own activity before calling completion-based autosave. Accept first
-        // and retain the validated parent so that child does not queue behind
-        // the activity whose completion is waiting for that same child.
-        let complete: (Bool) -> Void = { value in
-            if let delegate {
-                BCNotifyDocumentCloseDelegate(self, delegate, didAutosaveSelector, contextInfo, value)
-            }
-        }
         do {
             try flushPendingDocumentEdits()
-            afterAcceptedDecision(onError: { error in
-                self.presentError(error)
-                complete(false)
-            }, completed: complete) { reply in
-                super.autosave(withDelegate: reply, didAutosave: DocumentDecisionReply.selector,
-                               contextInfo: nil)
-            }
+            super.autosave(withDelegate: delegate, didAutosave: didAutosaveSelector, contextInfo: contextInfo)
         } catch {
             presentError(error)
-            complete(false)
+            if let delegate {
+                BCNotifyDocumentCloseDelegate(self, delegate, didAutosaveSelector, contextInfo, false)
+            }
         }
     }
 
@@ -219,12 +165,7 @@ class DraftAwareDocument: NSDocument {
                        completionHandler: @escaping (Error?) -> Void) {
         do {
             try flushPendingDocumentEdits()
-            afterAcceptedEdits(reuseAcceptedActivity: true, onError: completionHandler) { finish in
-                super.save(to: url, ofType: typeName, for: saveOperation) { error in
-                    finish()
-                    completionHandler(error)
-                }
-            }
+            super.save(to: url, ofType: typeName, for: saveOperation, completionHandler: completionHandler)
         } catch { completionHandler(error) }
     }
 
@@ -234,15 +175,68 @@ class DraftAwareDocument: NSDocument {
     }
 }
 
-@MainActor
-private final class DocumentDecisionReply: NSObject {
-    static var selector: Selector { #selector(document(_:didComplete:contextInfo:)) }
-    private var completion: ((Bool) -> Void)?
-    init(_ completion: @escaping (Bool) -> Void) { self.completion = completion }
-    @objc func document(_ document: NSDocument, didComplete: Bool,
-                         contextInfo: UnsafeMutableRawPointer?) {
-        let completion = completion
-        self.completion = nil
-        completion?(didComplete)
+struct DocumentModelTransition: Sendable {
+    fileprivate let incarnation: UUID
+    fileprivate let before: UUID
+    fileprivate let after: UUID
+}
+
+private struct DocumentModelStamp: Equatable, Sendable {
+    let incarnation: UUID
+    var undoState: UUID
+    var nonUndoable: UUID
+    init() { incarnation = UUID(); undoState = UUID(); nonUndoable = UUID() }
+}
+
+private final class DocumentModelSaveToken: NSObject {
+    let native: Any
+    let stamp: DocumentModelStamp
+    init(native: Any, stamp: DocumentModelStamp) { self.native = native; self.stamp = stamp }
+}
+
+/// The only off-main mutation is a completed document read. The lock protects
+/// this small value state; it never covers an engine call, AppKit call or I/O.
+private final class DocumentModelCheckpoints: @unchecked Sendable {
+    private let lock = NSLock()
+    private var state: DocumentModelStamp
+    private var saved: DocumentModelStamp
+    private var autosaved: DocumentModelStamp
+    init() { let initial = DocumentModelStamp(); state = initial; saved = initial; autosaved = initial }
+    var current: DocumentModelStamp { lock.withLock { state } }
+    var isEdited: Bool { lock.withLock { state != saved } }
+    var needsAutosave: Bool { lock.withLock { state != autosaved } }
+    func recordCommand() -> DocumentModelTransition {
+        lock.withLock {
+            let before = state.undoState
+            state.undoState = UUID()
+            return DocumentModelTransition(incarnation: state.incarnation, before: before, after: state.undoState)
+        }
+    }
+    func restore(_ transition: DocumentModelTransition, undo: Bool) {
+        lock.withLock {
+            guard transition.incarnation == state.incarnation else { return }
+            state.undoState = undo ? transition.before : transition.after
+        }
+    }
+    func recordNonUndoableChange() { lock.withLock { state.nonUndoable = UUID() } }
+    func didRead() { lock.withLock { state = DocumentModelStamp(); saved = state; autosaved = state } }
+    // Recovered contents are already autosaved, but differ from the original
+    // document. NSChangeReadOtherContents must not schedule an in-place write.
+    func didReadOtherContents() { lock.withLock { saved = DocumentModelStamp() } }
+    func didSave(_ captured: DocumentModelStamp, operation: NSDocument.SaveOperationType) {
+        lock.withLock {
+            guard captured.incarnation == state.incarnation else { return }
+            switch operation {
+            case .saveOperation, .saveAsOperation, .autosaveInPlaceOperation, .autosaveAsOperation:
+                saved = captured
+                autosaved = captured
+            case .autosaveElsewhereOperation:
+                autosaved = captured
+            case .saveToOperation:
+                break
+            @unknown default:
+                break
+            }
+        }
     }
 }

@@ -465,37 +465,64 @@ qualification and the cartographers' visual review remain separate gates.
 
 ### Terrain editor implementation and local qualification (#36)
 
-The typed modeless terrain editor now exposes named inputs, algorithm-specific
-controls, composition, presets, comparison and render cancellation. The engine
+The typed modeless terrain editor exposes named inputs, algorithm-specific
+controls, composition, presets, comparison and render cancellation. Its engine
 candidate passed formatting, strict workspace Clippy and 1,207 Rust tests with
 the GPU and pinned fixtures required (eight existing ignores). The integrated
-Debug app and 90 hostless tests across 15 suites pass. These are development
-checks; exact-current-base merge CI and the full native authoring matrix remain
-pending.
+Debug app and 99 hostless tests across 15 suites pass with the document
+checkpoint correction below. Exact-current-base merge CI and the full native
+authoring matrix remain pending.
 
-Native checking reproduced two document-boundary failures and supplied focused
-regressions. AppKit's delayed change-count update could omit a just-accepted
-terrain edit from immediate autosave/close; acceptance now uses explicit engine
-Undo groups and an asynchronous document-activity barrier. AppKit's timer-based
-delegate autosave starts another activity before calling completion-based
-autosave; queueing the latter behind that parent stalled subsequent Save and
-Quit. The delegate entry now accepts and tracks its parent first. The timer
-regression failed before this correction and passes for clean maps, accepted
-commands and pending drafts afterward, with one callback and preserved context.
-Invalid drafts retain text and veto writes, duplication and close review.
+Native checking reproduced two document-boundary failures: AppKit's delayed
+change-count notification could omit a just-accepted terrain edit from immediate
+autosave/close, and a custom activity queued from within an AppKit-owned save
+activity could deadlock Save and Quit. An initial activity-based correction
+passed the timer-autosave regression and a short native Save As/Quit sequence,
+but a longer curve-edit sequence reproduced another stall. The package retained
+an older curve while the document remained Edited. Tracing isolated completion-
+based in-place autosave under framework-owned work; direct delegated Save also
+deadlocked in a hostless probe. Wrapping scheduling in `continueActivity` did not
+resolve the deadlock and caused immediate-write failures. These activity-based
+approaches are superseded, not accepted as a complete fix.
+[Reproduced blocker and additional routes](https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6122490418).
 
-The native app subsequently passed document Undo/Redo from the terrain tool,
-Save after the timer interval, invalid Save As/Duplicate/Quit, draft cancellation,
-Save As to a new package, and ordinary Quit after Save As. The saved copy's
-parsed project and managed asset hashes equal the original. A separate selected-
-node accessibility correction keeps Classic and Mark algorithm descriptions
-consistent with their visible controls. Panel actions preserve the first
-responder's text Undo manager before falling back to document history; actual
-typing Undo and post-sheet error focus still need the final native rerun.
+The replacement implementation tracks accepted engine model checkpoints,
+including exact Undo/Redo correspondence and a separate nonundoable asset epoch.
+Native save tokens acknowledge the captured model state, so an older write cannot
+clear a newer accepted command or pending draft. AppKit retains ownership of
+save activities and background serialization; the writer captures immutable
+package contents before unblocking interaction. No custom activity barrier or
+artificial change-count notification is needed. New regressions cover public
+save entry points, concurrent edits after capture, recovery, copies and stale
+save tokens. An actual background recovery initializer exposed main-actor assertions in
+change-count and dirty-state callbacks. Those callbacks now access only locked
+model state and pending-draft registration leases; the inherited recovery and
+background-query regressions pass. The remaining immediate Save/Close deadlock
+was reproduced natively with a valid numeric draft and no Return. Forced
+top-level Undo-group closure started AppKit safety work during preflight.
+Restoring normal event grouping removed that cycle; the checkpoint ledger
+already supplies immediate dirty-state visibility without artificial grouping.
+Caller-owned groups and native safety checks remain intact.
 
-These newly reproduced lifecycle paths are not evidence that the older,
-unreproduced M1 Save hang (#293, retained open in M6) has been fixed. #36 remains
-open: composition/preset/lock/cancellation native checks, the unaided cartographer
-walkthrough under 300 seconds, and final export equivalence through #315 are
-separate outstanding gates. No human M2 approval is inferred from automated
-or computer-use results.
+Other native checks passed document Undo/Redo from the terrain tool, invalid
+Save As/Duplicate/actual Quit, draft cancellation and saved-package/asset equality
+in the short sequence. Panel actions preserve focused text Undo before document
+history; actual typing Undo/Redo and focus restoration after an invalid Duplicate
+or Quit alert pass. A same-node-ID preset replacement exposed a stale algorithm
+accessibility label; its narrow operation-identity correction awaits native
+verification. On the final lifecycle candidate, immediate Cmd-S without Return persisted a
+curve midpoint from 0.60 to 0.65, and immediate Quit with another pending draft
+persisted 0.70 and exited. Native reopen displayed 0.70. Invalid Quit retained
+the exact rejected text and restored focus; Cancel Edit discarded only that
+draft. Document Undo/Save restored 0.70 after accepting 0.75; Redo/Save restored
+0.75. Managed terrain assets remained unchanged. The 99-test run includes
+public save/file-presenter routes, concurrent captured writes, copies, recovery
+and invalid-draft vetoes. Artificial writer gates have independent deadlines;
+concurrent-write setup settles its prior event before holding I/O, while the
+decisive immediate-draft Save/Close regression has no intervening yield.
+
+These newly reproduced paths do not establish a fix for the older, unreproduced
+M1 Save hang (#293, open in M6). #36 remains open for remaining native composition,
+preset, lock and cancellation checks, the unaided cartographer walkthrough under
+300 seconds, and Final export equivalence through #315. No human M2 approval is
+inferred from automated or computer-use results.

@@ -11,6 +11,9 @@ final class PendingTerrainEdits {
     }
     private var entries: [Entry] = []
     private var flushing = false
+    fileprivate let pendingState: DocumentPendingState?
+
+    init(pendingState: DocumentPendingState? = nil) { self.pendingState = pendingState }
 
     var hasPendingEdits: Bool { entries.contains { $0.edit?.isPending == true } }
 
@@ -85,6 +88,7 @@ final class PendingTerrainEdit {
     private var validate: (@MainActor () throws -> Void)?
     private var commit: (@MainActor () throws -> Void)?
     private var discard: (@MainActor () -> Void)?
+    private var pendingRegistration: DocumentPendingRegistration?
 
     var isPending: Bool { commit != nil }
 
@@ -98,6 +102,7 @@ final class PendingTerrainEdit {
         self.commit = commit
         self.discard = discard
         revision &+= 1
+        if pendingRegistration == nil { pendingRegistration = owner.pendingState?.register() }
         owner.add(self)
     }
 
@@ -112,6 +117,7 @@ final class PendingTerrainEdit {
         validate = nil
         commit = nil
         discard = nil
+        pendingRegistration = nil
         revision &+= 1
     }
 
