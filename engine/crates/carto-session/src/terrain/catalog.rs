@@ -67,6 +67,19 @@ pub fn terrain_operation_key(node: &TerrainNode) -> Result<String, SessionError>
         .unwrap_or("legacy_unresolved")
         .into())
 }
+pub fn terrain_operation_title(node: &TerrainNode) -> Result<String, SessionError> {
+    match &node.operation {
+        TerrainOperation::RetouchShadeV1 { .. } => Ok("Shade retouch".into()),
+        TerrainOperation::PaintedMaskV1 { .. } => Ok("Painted mask".into()),
+        _ => {
+            let key = terrain_operation_key(node)?;
+            Ok(defaults()?
+                .into_iter()
+                .find(|entry| entry.key == key)
+                .map_or_else(|| "Unresolved legacy operation".into(), |entry| entry.title))
+        }
+    }
+}
 fn title(key: &str) -> String {
     key.replace('_', " ")
 }
@@ -151,7 +164,8 @@ fn parameters(
         return Ok(());
     };
     for (key, value) in object {
-        if key == "type"
+        if key == "edits"
+            || key == "type"
             || key == "algorithm"
             || value.get("input").is_some()
             || (key == "mask" && value.is_null())

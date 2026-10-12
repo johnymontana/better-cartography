@@ -6,7 +6,7 @@ use crate::{
     DataVersion, Session,
     terrain::TerrainReadGuard,
     terrain_assets::{PreparedTerrainSources, TerrainAssetStore, TerrainSourceCheck},
-    terrain_execution::compile_prepared,
+    terrain_execution::compile_prepared_document,
     terrain_masks::describe_terrain_masks,
 };
 use carto_core::{
@@ -109,6 +109,7 @@ pub struct PreparedTerrainRenderCandidate {
     capture: TerrainRenderCapture,
     sources: PreparedTerrainSources,
     masks: PreparedVectorMasks,
+    artwork: crate::terrain::retouch::PreparedTerrainArtwork,
     plan: CompiledTerrainPlan,
     display_operation: ResolvedHorizontalOperation,
 }
@@ -135,6 +136,7 @@ pub struct ImmutableTerrainRender {
     quality: TerrainQuality,
     sources: PreparedTerrainSources,
     masks: PreparedVectorMasks,
+    artwork: crate::terrain::retouch::PreparedTerrainArtwork,
     plan: CompiledTerrainPlan,
     display_operation: ResolvedHorizontalOperation,
     // The original ledger owns retained preparation allocations even when a
@@ -302,7 +304,10 @@ impl Session {
                 requests,
                 data,
             },
-            store: self.terrain_assets.clone(),
+            store: match policy {
+                TerrainRenderCapturePolicy::Effective => self.terrain_render_assets(layer, durable),
+                TerrainRenderCapturePolicy::Durable => self.terrain_assets.clone(),
+            },
             quality,
             control: control.clone(),
             metadata,
@@ -389,6 +394,7 @@ impl Session {
             quality,
             sources: candidate.sources,
             masks: candidate.masks,
+            artwork: candidate.artwork,
             plan: candidate.plan,
             display_operation: candidate.display_operation,
             _lifetime_control: control,
@@ -467,17 +473,11 @@ impl TerrainRenderCapture {
         let sources = TerrainSourceCheck::new(self.proof.effective.clone(), self.store.clone())
             .prepare(control)
             .map_err(session_error)?;
-        let scale = self
-            .proof
-            .effective
-            .map_scale_denominator
-            .ok_or_else(|| invalid("terrain map scale is unresolved"))?;
-        let plan = compile_prepared(
-            &sources.sources,
-            self.proof.effective.pipeline.clone(),
-            scale,
-            self.quality,
-        )?;
+        let plan =
+            compile_prepared_document(&sources.sources, &self.proof.effective, self.quality)?;
+        let artwork =
+            crate::terrain::retouch::prepare_artwork(&self.proof.effective, &self.store, control)
+                .map_err(session_error)?;
         let masks = prepare_masks(self.proof.requests.clone(), plan.grid().clone(), control)?;
         let display = TerrainDisplayTransform::prepare(plan.grid(), &self.proof.map_crs, control)?;
         let display_operation = display.operation().clone();
@@ -488,6 +488,7 @@ impl TerrainRenderCapture {
             capture: self,
             sources,
             masks,
+            artwork,
             plan,
             display_operation,
         })
@@ -582,10 +583,15 @@ impl ImmutableTerrainRender {
     ) -> Result<TerrainExecution> {
         control.check_cancelled()?;
         let mut provider = NativeElevationProvider::open(&self.sources.sources, control)?;
-        executor.execute_window_with_masks(
+        let mut retouch = self
+            .artwork
+            .resources
+            .open(carto_data::terrain::retouch::DEFAULT_RETOUCH_WORK);
+        executor.execute_window_with_resources(
             &self.plan,
             &mut provider,
             &mut self.masks,
+            &mut retouch,
             window,
             control,
         )
@@ -603,10 +609,15 @@ impl ImmutableTerrainRender {
         let transform =
             TerrainDisplayTransform::open(self.plan.grid(), &self.display_operation, control)?;
         let mut provider = NativeElevationProvider::open(&self.sources.sources, control)?;
-        let image = warp::render(
+        let mut retouch = self
+            .artwork
+            .resources
+            .open(carto_data::terrain::retouch::DEFAULT_RETOUCH_WORK);
+        let image = warp::render_with_resources(
             &self.plan,
             &mut provider,
             &mut self.masks,
+            &mut retouch,
             executor,
             &transform,
             output,

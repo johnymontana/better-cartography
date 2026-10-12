@@ -20,6 +20,7 @@ use crate::{LayerSummary, Session, SessionError, TerrainAssetStore};
 mod catalog;
 mod editor;
 mod presets;
+pub(crate) mod retouch;
 pub use carto_core::Crs;
 pub use carto_core::LayerId as MaskLayerId;
 use carto_core::command::{AddLayer, ApplyTerrainEdit, MoveLayer, SetTerrainPreset};
@@ -29,6 +30,7 @@ pub use carto_data::terrain::fit_processing_grid;
 pub use catalog::*;
 pub use editor::*;
 pub use presets::{builtin_generalization_presets, builtin_terrain_presets};
+pub use retouch::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{
@@ -87,6 +89,7 @@ struct Preview {
     layer: LayerId,
     expected: TerrainDocument,
     replacement: TerrainDocument,
+    stroke: Option<retouch::StrokePreview>,
 }
 struct Lifecycle {
     alive: AtomicBool,
@@ -318,6 +321,8 @@ impl TerrainImportSnapshot {
             preprocessing: Some(self.spec.preprocessing),
             map_scale_denominator: Some(self.spec.map_scale_denominator),
             pipeline: self.spec.pipeline.unwrap_or_else(initial_pipeline),
+            source_managed_files: managed_files.clone(),
+            retouch: vec![],
             managed_files,
             legacy_notes: vec![],
             legacy: None,
@@ -773,6 +778,16 @@ impl Session {
         let layer = self.existing_layer(id)?;
         self.check_unlocked(layer)?;
         let expected = self.terrain_document(id)?;
+        if self
+            .terrain_authoring
+            .previews
+            .values()
+            .any(|p| p.layer == layer && p.stroke.is_some())
+        {
+            return Err(error(
+                "finish or cancel the brush stroke before editing terrain settings",
+            ));
+        }
         self.terrain_authoring
             .previews
             .retain(|_, p| p.layer != layer);
@@ -787,6 +802,7 @@ impl Session {
                 layer,
                 replacement: expected.clone(),
                 expected,
+                stroke: None,
             },
         );
         self.terrain_model_changed();
@@ -833,6 +849,14 @@ impl Session {
         Ok(self.check_token(token)?.replacement.clone())
     }
     pub fn commit_terrain_edit(&mut self, token: TerrainEditToken) -> Result<bool, SessionError> {
+        if self
+            .check_token(token)
+            .is_ok_and(|preview| preview.stroke.is_some())
+        {
+            return Err(error(
+                "finish the prepared brush stroke with commit_terrain_stroke",
+            ));
+        }
         if let Err(e) = self.check_token(token) {
             if token.instance == self.terrain_authoring.instance {
                 self.terrain_authoring.previews.remove(&token.id);
@@ -1002,7 +1026,7 @@ fn remap_operation(operation: &mut TerrainOperation, ids: &BTreeMap<TerrainNodeI
             remap_input(fine, ids);
             remap_input(coarse, ids);
         }
-        VectorMaskV1 { .. } => {}
+        VectorMaskV1 { .. } | PaintedMaskV1 { .. } => {}
         SlopeMaskV1 { slope, .. } => remap_input(slope, ids),
         AspectMaskV1 { slope, aspect, .. } => {
             remap_input(slope, ids);
@@ -1028,7 +1052,8 @@ fn remap_operation(operation: &mut TerrainOperation, ids: &BTreeMap<TerrainNodeI
             remap_input(shade, ids);
             remap_input(elevation, ids);
         }
-        CurveV1 { shade, .. }
+        RetouchShadeV1 { shade, .. }
+        | CurveV1 { shade, .. }
         | LevelsV1 { shade, .. }
         | ClampShadeV1 { shade, .. }
         | BlurShadeV1 { shade, .. }
@@ -1065,6 +1090,8 @@ pub fn initial_preprocessing() -> TerrainPreprocessing {
 }
 pub const INITIAL_MAP_SCALE_DENOMINATOR: f64 = 25_000.;
 
+#[cfg(test)]
+mod retouch_tests;
 #[cfg(test)]
 mod tests;
 

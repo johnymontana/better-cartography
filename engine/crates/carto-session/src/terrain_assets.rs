@@ -597,7 +597,7 @@ impl TerrainSourceCheck {
         check(control)?;
         let store = self
             .store
-            .materialize(&self.document.managed_files, control)?;
+            .materialize(&self.document.source_managed_files, control)?;
         let root = store.root()?;
         let resolver = TerrainResolver {
             package_dir: Some(root.path().to_path_buf()),

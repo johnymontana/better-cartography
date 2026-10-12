@@ -202,7 +202,7 @@ fn physical_input(project: &Project, id: LayerId) -> Result<DerivedTerrainInput,
                 sources: document.sources.clone(),
                 grid: processing.grid.clone(),
                 preprocessing,
-                managed_files: document.managed_files.clone(),
+                managed_files: document.source_managed_files.clone(),
             })
         }
         LayerKind::Vector {

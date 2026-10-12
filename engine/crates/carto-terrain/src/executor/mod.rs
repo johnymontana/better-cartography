@@ -162,7 +162,29 @@ impl TerrainExecutor {
         window: GridWindow,
         control: &TerrainReadControl,
     ) -> Result<TerrainExecution> {
+        self.execute_window_with_resources(
+            plan,
+            provider,
+            masks,
+            &mut crate::retouch::NoTerrainRetouch,
+            window,
+            control,
+        )
+    }
+    /// Document artwork and polygon masks share the caller's execution ledger.
+    /// Resource revisions participate only in nodes that actually consume them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_window_with_resources(
+        &mut self,
+        plan: &CompiledTerrainPlan,
+        provider: &mut dyn ElevationProvider,
+        masks: &mut dyn crate::masks::VectorMaskProvider,
+        retouch: &mut dyn crate::retouch::TerrainRetouchProvider,
+        window: GridWindow,
+        control: &TerrainReadControl,
+    ) -> Result<TerrainExecution> {
         control.check_cancelled()?;
+        retouch.validate_grid(plan.grid())?;
         if self.backend == Backend::RequireMetal && plan.requires_canonical_cpu_preparation() {
             return Err(invalid(
                 "this sensitive transfer or hard-threshold graph requires canonical CPU preparation; RequireMetal cannot execute it; choose CPU or Auto",
@@ -180,22 +202,24 @@ impl TerrainExecutor {
             self.clear_cache();
         }
         self.ledger = Some(control.clone());
-        let result = self.execute_once(plan, provider, masks, window, control, true);
+        let result = self.execute_once(plan, provider, masks, retouch, window, control, true);
         if matches!(result, Err(TerrainReadError::BudgetExceeded { .. })) && !self.cache.is_empty()
         {
             self.clear_cache();
             // Retry without optional caching: intermediate branch entries must not
             // recreate the memory pressure that caused this retry.
-            self.execute_once(plan, provider, masks, window, control, false)
+            self.execute_once(plan, provider, masks, retouch, window, control, false)
         } else {
             result
         }
     }
+    #[allow(clippy::too_many_arguments)]
     fn execute_once(
         &mut self,
         plan: &CompiledTerrainPlan,
         provider: &mut dyn ElevationProvider,
         masks: &mut dyn crate::masks::VectorMaskProvider,
+        retouch: &mut dyn crate::retouch::TerrainRetouchProvider,
         window: GridWindow,
         control: &TerrainReadControl,
         cache_results: bool,
@@ -235,6 +259,14 @@ impl TerrainExecutor {
                             .revision(*layer, filter.as_deref())
                             .ok_or_else(|| invalid("vector mask has not been prepared"))?,
                     )
+                } else if let TerrainOperation::RetouchShadeV1 { edits, .. }
+                | TerrainOperation::PaintedMaskV1 { edits } = &step.node.operation
+                {
+                    Some(
+                        retouch
+                            .revision(*edits)
+                            .ok_or_else(|| invalid("retouch artwork has not been prepared"))?,
+                    )
                 } else {
                     None
                 }
@@ -242,7 +274,7 @@ impl TerrainExecutor {
                 None
             };
             let intended = if external.is_some() {
-                "vector-coverage-cpu/1"
+                step.node.operation.algorithm_id()
             } else if step.canonical_cpu || self.backend == Backend::Cpu {
                 "cpu-reference/1"
             } else {
@@ -308,6 +340,27 @@ impl TerrainExecutor {
                             "vector provider returned incorrect mask window/type",
                         ));
                     }
+                    timing.cpu_ns = ns(started);
+                    Arc::new(tile)
+                } else if let TerrainOperation::RetouchShadeV1 { edits, .. }
+                | TerrainOperation::PaintedMaskV1 { edits } = &step.node.operation
+                {
+                    let started = Instant::now();
+                    let field = retouch.read(*edits, w, control)?;
+                    if field.window() != w {
+                        return Err(invalid("retouch provider returned incorrect window"));
+                    }
+                    let tile =
+                        if matches!(step.node.operation, TerrainOperation::PaintedMaskV1 { .. }) {
+                            field.into_mask(control)?
+                        } else {
+                            field.apply_shade(
+                                tiles
+                                    .first()
+                                    .ok_or_else(|| invalid("missing retouch shade input"))?,
+                                control,
+                            )?
+                        };
                     timing.cpu_ns = ns(started);
                     Arc::new(tile)
                 } else {

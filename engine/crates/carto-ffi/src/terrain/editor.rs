@@ -497,10 +497,9 @@ impl Engine {
         layer_id: String,
     ) -> Result<Vec<TerrainEditorNodeSummarySpec>, EngineError> {
         let document = self.with(|s| s.terrain_document(&layer_id))?;
-        let catalog = core::terrain_operation_catalog().map_err(failed)?;
         document.pipeline.nodes.iter().map(|node|{
             let key=core::terrain_operation_key(node).map_err(failed)?;
-            let title=catalog.iter().find(|entry|entry.key==key).map_or_else(||"Unresolved legacy operation".into(),|entry|entry.title.clone());
+            let title=core::terrain_operation_title(node).map_err(failed)?;
             let diagnostic=matches!(node.operation,core::TerrainOperation::LegacyUnresolved{..}|core::TerrainOperation::LegacyUnresolvedPipeline{..}).then(||"Legacy parameters are preserved. Resolve the terrain source and choose a versioned replacement explicitly before editing this graph.".into());
             Ok(TerrainEditorNodeSummarySpec{id:node.id.0.to_string(),key,title,algorithm_id:node.operation.algorithm_id().into(),output_type:node.operation.output_type().into(),enabled:node.enabled,diagnostic})
         }).collect()

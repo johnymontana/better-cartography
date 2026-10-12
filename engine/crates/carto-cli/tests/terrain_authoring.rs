@@ -98,6 +98,97 @@ fn files(package: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 #[test]
+fn retouch_cli_replays_the_exact_shared_stroke_and_refuses_invalid_files_atomically() {
+    use carto_core::terrain::{
+        RETOUCH_VERSION, TerrainBrushMode, TerrainBrushV1, TerrainEditPoint, TerrainRetouchId,
+        TerrainStrokeV1,
+    };
+    let (dir, package, raster, layer) = fixture();
+    let initial = Session::open_package(&package)
+        .unwrap()
+        .terrain_document(&layer)
+        .unwrap();
+    let physical: BTreeMap<_, _> = initial
+        .source_managed_files
+        .iter()
+        .map(|file| {
+            (
+                file.path.clone(),
+                fs::read(package.join(&file.path)).unwrap(),
+            )
+        })
+        .collect();
+    let shade = initial
+        .pipeline
+        .nodes
+        .iter()
+        .find(|node| matches!(node.operation, TerrainOperation::Classic { .. }))
+        .unwrap()
+        .id
+        .0
+        .to_string();
+    let id = success(&package, &["retouch-add", &layer, "--shade", &shade])
+        .trim()
+        .to_owned();
+    let edits = TerrainRetouchId(id.parse().unwrap());
+    let mut shared = Session::open_package(&package).unwrap();
+    fs::remove_file(raster).unwrap();
+    let stroke = TerrainStrokeV1 {
+        version: RETOUCH_VERSION,
+        mode: TerrainBrushMode::Lighten,
+        brush: TerrainBrushV1 {
+            radius_m: 40_000.,
+            hardness: 0.5,
+            strength: 0.5,
+        },
+        points: vec![
+            TerrainEditPoint { x: 2560, y: 2560 },
+            TerrainEditPoint { x: 12800, y: 8192 },
+        ],
+    };
+    let file = dir.path().join("stroke.json");
+    fs::write(&file, serde_json::to_vec(&stroke).unwrap()).unwrap();
+    let control = carto_session::terrain::TerrainReadControl::new(64 << 20).unwrap();
+    let gesture = shared.begin_terrain_stroke(&layer, edits).unwrap();
+    let prepared = shared
+        .capture_terrain_stroke(gesture, &stroke, &control)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    shared.preview_terrain_stroke(prepared).unwrap();
+    shared.commit_terrain_stroke(gesture).unwrap();
+    success(
+        &package,
+        &["retouch-stroke", &layer, &id, file.to_str().unwrap()],
+    );
+    assert_shared(&package, &shared);
+    for (path, bytes) in &physical {
+        assert_eq!(fs::read(package.join(path)).unwrap(), *bytes);
+    }
+    let before = files(&package);
+    let mut invalid = stroke;
+    invalid.brush.hardness = 1.5;
+    fs::write(&file, serde_json::to_vec(&invalid).unwrap()).unwrap();
+    assert!(
+        !run(
+            &package,
+            &["retouch-stroke", &layer, &id, file.to_str().unwrap()]
+        )
+        .status
+        .success()
+    );
+    assert_eq!(files(&package), before);
+    shared
+        .set_terrain_retouch_enabled(&layer, edits, false)
+        .unwrap();
+    success(&package, &["retouch-enable", &layer, &id, "false"]);
+    assert_shared(&package, &shared);
+    shared.reset_terrain_retouch(&layer, edits).unwrap();
+    success(&package, &["retouch-reset", &layer, &id]);
+    assert_shared(&package, &shared);
+}
+
+#[test]
 fn actual_cli_add_and_edits_equal_shared_commands_with_exact_durable_ids() {
     let (dir, package, raster, id) = fixture();
     let mut shared = Session::open_package(&package).unwrap();

@@ -545,6 +545,9 @@ impl Layer {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// Keep the established inline model API. Terrain's extra inventory Vec headers
+// are fixed-size; stroke bytes and other bulk resources remain managed files.
+#[allow(clippy::large_enum_variant)]
 pub enum LayerKind {
     Vector {
         source: VectorSource,

@@ -38,10 +38,10 @@ fn spec(path: &Path) -> TerrainImportSpec {
         index: None,
     }
 }
-fn control() -> TerrainReadControl {
+pub(super) fn control() -> TerrainReadControl {
     TerrainReadControl::new(32 * 1024 * 1024).unwrap()
 }
-fn session() -> (tempfile::TempDir, Session, String) {
+pub(super) fn session() -> (tempfile::TempDir, Session, String) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("dem.tif");
     fixture(&path);
@@ -402,11 +402,13 @@ fn preset_revision_conflict_and_foreign_asset_reject_before_history_changes() {
     let mut replacement = expected.clone();
     // A structurally valid foreign inventory entry is still not admitted into
     // this session's retained asset pool by a model edit.
-    replacement.managed_files.push(ManagedTerrainFile {
+    let foreign = ManagedTerrainFile {
         path: "assets/terrain/foreign.bin".into(),
         sha256: "ab".repeat(32),
         bytes: 1,
-    });
+    };
+    replacement.source_managed_files.push(foreign.clone());
+    replacement.managed_files.push(foreign);
     replacement.validate_storage().unwrap();
     assert!(
         s.apply_terrain_edit(TerrainEdit {

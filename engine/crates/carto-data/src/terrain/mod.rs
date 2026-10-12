@@ -15,6 +15,7 @@ mod native;
 mod projection;
 mod provider;
 mod range_vsi;
+pub mod retouch;
 mod terrain_png;
 mod util;
 pub mod vector_masks;

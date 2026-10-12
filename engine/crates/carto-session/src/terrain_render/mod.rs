@@ -79,6 +79,11 @@ fn scheduler() -> Result<Arc<TerrainScheduler>> {
         })
         .clone()
 }
+/// Independent cancellation on the same aggregate ledger used by all canvas
+/// terrain jobs. Retouch must not introduce a second native-process allowance.
+pub fn terrain_authoring_control() -> Result<carto_terrain::TerrainReadControl> {
+    Ok(scheduler()?.budget().control())
+}
 fn invalid(message: impl Into<String>) -> TerrainReadError {
     TerrainReadError::InvalidConfiguration(message.into())
 }
@@ -339,7 +344,7 @@ impl TerrainSceneController {
                         && p.document.sources == document.sources
                         && p.document.processing == document.processing
                         && p.document.preprocessing == document.preprocessing
-                        && p.document.managed_files == document.managed_files
+                        && p.document.source_managed_files == document.source_managed_files
                 })
                 .map_or_else(|| Arc::new(Mutex::new(None)), |p| p.prepared.clone());
             let masks = previous
@@ -360,7 +365,7 @@ impl TerrainSceneController {
                 prepared,
                 masks,
                 data,
-                store: session.terrain_assets.clone(),
+                store: session.terrain_render_assets(layer.id, durable),
                 alive: session.terrain_read_guard().map_err(session_error)?,
                 quality,
                 _metadata: metadata,
@@ -931,16 +936,20 @@ impl TerrainSceneSource for TerrainSceneController {
                         prepared
                     }
                 };
-                let map_scale = snapshot
-                    .document
-                    .map_scale_denominator
-                    .ok_or_else(|| invalid("terrain map scale is unresolved"))?;
-                let plan = crate::terrain_execution::compile_prepared(
+                let plan = crate::terrain_execution::compile_prepared_document(
                     &prepared.sources,
-                    snapshot.document.pipeline.clone(),
-                    map_scale,
+                    &snapshot.document,
                     snapshot.quality,
                 )?;
+                let artwork = crate::terrain::retouch::prepare_artwork(
+                    &snapshot.document,
+                    &snapshot.store,
+                    control,
+                )
+                .map_err(session_error)?;
+                let mut retouch = artwork
+                    .resources
+                    .open(carto_data::terrain::retouch::DEFAULT_RETOUCH_WORK);
                 // Detach the worker value before native work/notifications.
                 // Observer callbacks must never run beneath this cache mutex.
                 let cached_masks = snapshot
@@ -1004,10 +1013,11 @@ impl TerrainSceneSource for TerrainSceneController {
                 });
                 let result = match reusable {
                     Some(ready) => Ok((***ready).clone()),
-                    None => warp::render(
+                    None => warp::render_with_resources(
                         &plan,
                         &mut provider,
                         &mut masks,
+                        &mut retouch,
                         executor,
                         &transform,
                         grid,

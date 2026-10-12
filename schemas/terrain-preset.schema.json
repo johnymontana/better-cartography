@@ -807,6 +807,46 @@
           ]
         },
         {
+          "description": "Non-destructive affine shade artwork on the exact fixed edit grid.",
+          "type": "object",
+          "properties": {
+            "shade": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "edits": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "retouch_shade_v1"
+            }
+          },
+          "required": [
+            "type",
+            "shade",
+            "edits"
+          ]
+        },
+        {
+          "description": "Independent valid coverage inside the edit grid, including DEM nodata.",
+          "type": "object",
+          "properties": {
+            "edits": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "painted_mask_v1"
+            }
+          },
+          "required": [
+            "type",
+            "edits"
+          ]
+        },
+        {
           "description": "Removes relief variation toward neutral white; never changes alpha/DEM.",
           "type": "object",
           "properties": {

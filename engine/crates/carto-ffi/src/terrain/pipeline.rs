@@ -274,6 +274,13 @@ pub enum TerrainOperationSpec {
         mask: TerrainInputSpec,
         sigma_m: f64,
     },
+    RetouchShadeV1 {
+        shade: TerrainInputSpec,
+        edits: String,
+    },
+    PaintedMaskV1 {
+        edits: String,
+    },
     FlattenShadeV1 {
         shade: TerrainInputSpec,
         mask: TerrainInputSpec,
@@ -499,6 +506,13 @@ impl TryFrom<TerrainOperationSpec> for core::TerrainOperation {
             TerrainOperationSpec::FeatherMaskV1 { mask, sigma_m } => Self::FeatherMaskV1 {
                 mask: mask.try_into()?,
                 sigma_m,
+            },
+            TerrainOperationSpec::RetouchShadeV1 { shade, edits } => Self::RetouchShadeV1 {
+                shade: shade.try_into()?,
+                edits: core::TerrainRetouchId(edits.parse().map_err(failed)?),
+            },
+            TerrainOperationSpec::PaintedMaskV1 { edits } => Self::PaintedMaskV1 {
+                edits: core::TerrainRetouchId(edits.parse().map_err(failed)?),
             },
             TerrainOperationSpec::FlattenShadeV1 { shade, mask } => Self::FlattenShadeV1 {
                 shade: shade.try_into()?,
@@ -748,6 +762,13 @@ impl TryFrom<core::TerrainOperation> for TerrainOperationSpec {
             core::TerrainOperation::FeatherMaskV1 { mask, sigma_m } => Self::FeatherMaskV1 {
                 mask: mask.into(),
                 sigma_m,
+            },
+            core::TerrainOperation::RetouchShadeV1 { shade, edits } => Self::RetouchShadeV1 {
+                shade: shade.into(),
+                edits: edits.0.to_string(),
+            },
+            core::TerrainOperation::PaintedMaskV1 { edits } => Self::PaintedMaskV1 {
+                edits: edits.0.to_string(),
             },
             core::TerrainOperation::FlattenShadeV1 { shade, mask } => Self::FlattenShadeV1 {
                 shade: shade.into(),

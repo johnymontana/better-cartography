@@ -197,6 +197,8 @@ fn document() -> TerrainDocument {
         }),
         map_scale_denominator: Some(100000.0),
         pipeline: branched_pipeline(),
+        source_managed_files: vec![manifest.clone()],
+        retouch: vec![],
         managed_files: vec![manifest],
         legacy_notes: vec![],
         legacy: None,
@@ -342,6 +344,8 @@ fn terrain_v1_migration_preserves_data_but_requires_explicit_preparation() {
     old.sources[0].band.sample_type = None;
     let mut json = serde_json::to_value(&old).unwrap();
     json["version"] = json!(1);
+    json.as_object_mut().unwrap().remove("source_managed_files");
+    json.as_object_mut().unwrap().remove("retouch");
     json.as_object_mut().unwrap().remove("preprocessing");
     json["sources"][0]
         .as_object_mut()
@@ -358,7 +362,10 @@ fn terrain_v1_migration_preserves_data_but_requires_explicit_preparation() {
         migrated.validate_for_execution(0.0, inspect),
         TerrainErrorCode::MissingPreparation,
     );
-    assert_eq!(serde_json::to_value(&migrated).unwrap()["version"], 2);
+    assert_eq!(
+        serde_json::to_value(&migrated).unwrap()["version"],
+        TERRAIN_VERSION
+    );
     json["preprocessing"] = serde_json::to_value(document().preprocessing).unwrap();
     assert!(serde_json::from_value::<TerrainDocument>(json).is_err());
 }
@@ -405,6 +412,7 @@ fn prepared_identity_changes_cache_and_must_match_inventory_and_crs() {
         TerrainErrorCode::UnsafeReference,
     );
     changed.managed_files[0].sha256 = "02".repeat(32);
+    changed.source_managed_files[0].sha256 = "02".repeat(32);
     assert_ne!(key(&changed), original);
     changed.sources[0]
         .preparation
@@ -1115,6 +1123,7 @@ fn managed_source_inventory_and_revision_must_agree() {
         "missing managed inventory entry"
     );
     d.managed_files.push(file.clone());
+    d.source_managed_files.push(file.clone());
     d.validate_storage().unwrap();
     let mut bad = d.clone();
     bad.managed_files
@@ -1447,5 +1456,112 @@ fn illumination_parameters_and_nested_quality_are_durable_and_strict() {
             &encoded.replace("horizon_sky_view_v1", "horizon_sky_view_v999")
         )
         .is_err()
+    );
+}
+
+#[test]
+fn terrain_v3_separates_creative_inventory_and_refuses_downgrade() {
+    let current = document();
+    let mut old = serde_json::to_value(&current).unwrap();
+    old["version"] = json!(2);
+    old.as_object_mut().unwrap().remove("source_managed_files");
+    old.as_object_mut().unwrap().remove("retouch");
+    let migrated: TerrainDocument = serde_json::from_value(old).unwrap();
+    assert_eq!(migrated, current);
+    assert_eq!(migrated.source_managed_files, migrated.managed_files);
+    let mut downgrade = serde_json::to_value(current).unwrap();
+    downgrade["version"] = json!(2);
+    assert!(serde_json::from_value::<TerrainDocument>(downgrade).is_err());
+}
+#[test]
+fn retouch_assets_need_exact_role_inventory_and_typed_registry() {
+    let mut document = document();
+    let grid = document.processing.as_ref().unwrap().grid.clone();
+    let edits = TerrainRetouchId::new();
+    let node = TerrainNodeId::new();
+    document.retouch.push(TerrainRetouchLayer {
+        id: edits,
+        kind: TerrainRetouchKind::Mask,
+        grid,
+        enabled: true,
+        manifest: None,
+        resources: vec![],
+    });
+    document.pipeline.nodes.push(TerrainNode {
+        id: node,
+        enabled: true,
+        bypass: None,
+        operation: TerrainOperation::PaintedMaskV1 { edits },
+    });
+    document.validate_storage().unwrap();
+    let physical = document.source_managed_files.clone();
+    let file = ManagedTerrainFile {
+        path: "assets/terrain/art.bin".into(),
+        sha256: "12".repeat(32),
+        bytes: 123,
+    };
+    document.retouch[0].manifest = Some(file.clone());
+    document.retouch[0].resources.push(file.clone());
+    assert!(document.validate_storage().is_err());
+    document.managed_files.push(file);
+    document.validate_storage().unwrap();
+    assert_eq!(document.source_managed_files, physical);
+    document.retouch[0].kind = TerrainRetouchKind::Shade;
+    assert!(document.validate_storage().is_err());
+    document.retouch[0].kind = TerrainRetouchKind::Mask;
+    let preset = TerrainPreset {
+        version: PRESET_VERSION,
+        id: "must-not-copy-foreign-art".into(),
+        revision: 1,
+        pipeline: document.pipeline,
+        map_scale_denominator: 25000.,
+    };
+    assert!(preset.validate().is_err());
+}
+
+#[test]
+fn retouch_grid_changes_require_review_even_at_one_ulp_and_disabled_art_is_retained() {
+    let mut document = document();
+    let grid = document.processing.as_ref().unwrap().grid.clone();
+    let layer = TerrainRetouchLayer {
+        id: TerrainRetouchId::new(),
+        kind: TerrainRetouchKind::Mask,
+        grid: grid.clone(),
+        enabled: true,
+        manifest: None,
+        resources: vec![],
+    };
+    assert_eq!(
+        layer.grid_compatibility(&grid),
+        TerrainRetouchCompatibility::CompatibleSameGrid
+    );
+    document.retouch.push(layer.clone());
+    document.validate_for_execution(0., inspect).unwrap();
+    for change in 0..4 {
+        let mut proposed = grid.clone();
+        match change {
+            0 => proposed.origin[0] = f64::from_bits(proposed.origin[0].to_bits() + 1),
+            1 => proposed.resolution_m = f64::from_bits(proposed.resolution_m.to_bits() + 1),
+            2 => proposed.width += 1,
+            _ => proposed.crs = Crs::Epsg { code: 2056 },
+        }
+        assert!(matches!(
+            layer.grid_compatibility(&proposed),
+            TerrainRetouchCompatibility::GridChanged { .. }
+        ));
+    }
+    document.processing.as_mut().unwrap().grid.resolution_m *= 2.;
+    assert!(
+        document
+            .validate_for_execution(0., inspect)
+            .unwrap_err()
+            .iter()
+            .any(|e| e.path.starts_with("retouch"))
+    );
+    document.retouch[0].enabled = false;
+    document.validate_for_execution(0., inspect).unwrap();
+    assert_eq!(
+        document.retouch[0].grid, grid,
+        "disabling never relabels the artwork lattice"
     );
 }

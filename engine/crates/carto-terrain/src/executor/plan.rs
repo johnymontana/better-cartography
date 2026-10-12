@@ -321,7 +321,8 @@ impl CompiledTerrainPlan {
                             },
                         )]
                     }
-                    TerrainOperation::VectorMaskV1 { .. } => vec![],
+                    TerrainOperation::VectorMaskV1 { .. }
+                    | TerrainOperation::PaintedMaskV1 { .. } => vec![],
                     TerrainOperation::FeatherMaskV1 { mask, sigma_m } => vec![(
                         *mask,
                         CellInsets::radius(crate::masks::feather_radius(
@@ -340,7 +341,8 @@ impl CompiledTerrainPlan {
                         .into_iter()
                         .map(|(i, _)| (i, CellInsets::default()))
                         .collect(),
-                    TerrainOperation::ShadeToColorV1 { shade } => {
+                    TerrainOperation::ShadeToColorV1 { shade }
+                    | TerrainOperation::RetouchShadeV1 { shade, .. } => {
                         vec![(*shade, CellInsets::default())]
                     }
                     TerrainOperation::TintV1 { elevation, .. } => {

@@ -8,8 +8,10 @@ mod editor;
 mod pipeline;
 pub use editor::*;
 mod render;
+mod retouch;
 pub use pipeline::*;
 pub use render::*;
+pub use retouch::*;
 #[cfg(test)]
 mod tests;
 

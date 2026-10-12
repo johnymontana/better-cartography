@@ -308,11 +308,13 @@ impl TerrainOperation {
             | Self::ClampShadeV1 { .. }
             | Self::BlurShadeV1 { .. }
             | Self::UnsharpShadeV1 { .. }
-            | Self::FlattenShadeV1 { .. } => ScalarShade,
+            | Self::FlattenShadeV1 { .. }
+            | Self::RetouchShadeV1 { .. } => ScalarShade,
             Self::ElevationMaskV1 { .. }
             | Self::SlopeMaskV1 { .. }
             | Self::AspectMaskV1 { .. }
             | Self::VectorMaskV1 { .. }
+            | Self::PaintedMaskV1 { .. }
             | Self::InvertMaskV1 { .. }
             | Self::CombineMaskV1 { .. }
             | Self::FeatherMaskV1 { .. } => Mask,
@@ -348,7 +350,7 @@ impl TerrainOperation {
             Self::AspectMaskV1 { slope, aspect, .. } => {
                 vec![(*slope, SlopeDegrees), (*aspect, AspectDegrees)]
             }
-            Self::VectorMaskV1 { .. } => vec![],
+            Self::VectorMaskV1 { .. } | Self::PaintedMaskV1 { .. } => vec![],
             Self::InvertMaskV1 { mask } | Self::FeatherMaskV1 { mask, .. } => vec![(*mask, Mask)],
             Self::CombineMaskV1 { left, right, .. } => vec![(*left, Mask), (*right, Mask)],
             Self::FlattenShadeV1 { shade, mask } => vec![(*shade, ScalarShade), (*mask, Mask)],
@@ -358,7 +360,8 @@ impl TerrainOperation {
             Self::AerialPerspectiveV1 {
                 shade, elevation, ..
             } => vec![(*shade, ScalarShade), (*elevation, Elevation)],
-            Self::CurveV1 { shade, .. }
+            Self::RetouchShadeV1 { shade, .. }
+            | Self::CurveV1 { shade, .. }
             | Self::LevelsV1 { shade, .. }
             | Self::ClampShadeV1 { shade, .. }
             | Self::BlurShadeV1 { shade, .. }
@@ -425,6 +428,8 @@ impl TerrainOperation {
             Self::SlopeMaskV1 { .. } => "slope-mask/1",
             Self::AspectMaskV1 { .. } => "aspect-mask/1",
             Self::VectorMaskV1 { .. } => "vector-coverage-4x4/1",
+            Self::RetouchShadeV1 { .. } => "georeferenced-shade-retouch/1",
+            Self::PaintedMaskV1 { .. } => "georeferenced-painted-mask/1",
             Self::InvertMaskV1 { .. } => "invert-mask/1",
             Self::CombineMaskV1 { .. } => "combine-mask/1",
             Self::FeatherMaskV1 { .. } => "gaussian-mask-3sigma/1",
@@ -570,6 +575,7 @@ impl TerrainOperation {
                         .as_ref()
                         .is_none_or(|s| !s.trim().is_empty() && s.len() <= 65536)
             }
+            Self::RetouchShadeV1 { edits, .. } | Self::PaintedMaskV1 { edits } => !edits.0.is_nil(),
             Self::InvertMaskV1 { .. }
             | Self::CombineMaskV1 { .. }
             | Self::FlattenShadeV1 { .. } => true,
@@ -1010,6 +1016,98 @@ impl TerrainSource {
 }
 
 impl TerrainDocument {
+    fn validate_retouch_storage(&self, errors: &mut Vec<TerrainDiagnostic>) {
+        let mut expected = BTreeMap::new();
+        for file in &self.source_managed_files {
+            if let Err(e) = file.validate() {
+                errors.push(e);
+            }
+            if expected
+                .insert(file.path.to_ascii_lowercase(), file)
+                .is_some()
+            {
+                error(
+                    errors,
+                    TerrainErrorCode::UnsafeReference,
+                    "source_managed_files",
+                    "duplicate physical asset path",
+                );
+            }
+        }
+        if self.retouch.len() > 64 {
+            error(
+                errors,
+                TerrainErrorCode::InvalidParameter,
+                "retouch",
+                "a document may retain at most 64 retouch layers",
+            );
+        }
+        let mut ids = BTreeSet::new();
+        for layer in &self.retouch {
+            if layer.id.0.is_nil() || !ids.insert(layer.id) {
+                error(
+                    errors,
+                    TerrainErrorCode::DuplicateId,
+                    "retouch",
+                    "retouch layer IDs must be unique and non-nil",
+                );
+            }
+            if let Err(message) = layer.validate() {
+                error(
+                    errors,
+                    TerrainErrorCode::UnsafeReference,
+                    "retouch",
+                    message,
+                );
+            }
+            for file in &layer.resources {
+                if let Some(previous) = expected.insert(file.path.to_ascii_lowercase(), file)
+                    && previous != file
+                {
+                    error(
+                        errors,
+                        TerrainErrorCode::UnsafeReference,
+                        "retouch.resources",
+                        "a managed path names different immutable content",
+                    );
+                }
+            }
+        }
+        let actual: BTreeMap<_, _> = self
+            .managed_files
+            .iter()
+            .map(|f| (f.path.to_ascii_lowercase(), f))
+            .collect();
+        if actual.len() != self.managed_files.len() || actual != expected {
+            error(
+                errors,
+                TerrainErrorCode::UnsafeReference,
+                "managed_files",
+                "package inventory must exactly equal physical sources and retained retouch resources",
+            );
+        }
+        for node in &self.pipeline.nodes {
+            let (id, kind) = match &node.operation {
+                TerrainOperation::RetouchShadeV1 { edits, .. } => {
+                    (*edits, TerrainRetouchKind::Shade)
+                }
+                TerrainOperation::PaintedMaskV1 { edits } => (*edits, TerrainRetouchKind::Mask),
+                _ => continue,
+            };
+            if !self
+                .retouch
+                .iter()
+                .any(|layer| layer.id == id && layer.kind == kind)
+            {
+                error(
+                    errors,
+                    TerrainErrorCode::UnsafeReference,
+                    format!("pipeline.nodes.{}", node.id.0),
+                    "retouch node needs a matching retained artwork layer of the correct kind",
+                );
+            }
+        }
+    }
     /// Structural/storage checks allow unresolved legacy metadata. No native I/O
     /// is performed. Readiness checks below must precede allocation/computation.
     pub fn validate_storage(&self) -> Result<(), Vec<TerrainDiagnostic>> {
@@ -1065,7 +1163,7 @@ impl TerrainDocument {
             }
             source.validate_storage_in(
                 self.processing.as_ref().map(|p| &p.grid),
-                &self.managed_files,
+                &self.source_managed_files,
                 unresolved,
                 &mut errors,
             );
@@ -1095,6 +1193,7 @@ impl TerrainDocument {
                 "map scale must be a finite positive denominator, independent of viewport zoom/DPI",
             );
         }
+        self.validate_retouch_storage(&mut errors);
         let mut paths = BTreeSet::new();
         for file in &self.managed_files {
             if let Err(e) = file.validate() {
@@ -1216,6 +1315,21 @@ impl TerrainDocument {
                 );
             }
         }
+        for layer in &self.retouch {
+            if layer.enabled
+                && self
+                    .processing
+                    .as_ref()
+                    .is_none_or(|p| p.grid != layer.grid)
+            {
+                error(
+                    &mut errors,
+                    TerrainErrorCode::InvalidGrid,
+                    "retouch.grid",
+                    "retouch artwork remains on its original fixed grid; explicitly review incompatible processing changes before execution",
+                );
+            }
+        }
         for n in &self.pipeline.nodes {
             if matches!(
                 n.operation,
@@ -1254,6 +1368,19 @@ impl TerrainDocument {
 impl TerrainPreset {
     pub fn validate(&self) -> Result<ValidatedTerrainPipeline, Vec<TerrainDiagnostic>> {
         let mut errors = self.pipeline.validate().err().unwrap_or_default();
+        if self.pipeline.nodes.iter().any(|n| {
+            matches!(
+                n.operation,
+                TerrainOperation::RetouchShadeV1 { .. } | TerrainOperation::PaintedMaskV1 { .. }
+            )
+        }) {
+            error(
+                &mut errors,
+                TerrainErrorCode::UnsafeReference,
+                "preset.pipeline",
+                "source-bound retouch artwork cannot be copied into a reusable preset; retain or remove it explicitly in the document",
+            );
+        }
         if self.version != PRESET_VERSION {
             error(
                 &mut errors,

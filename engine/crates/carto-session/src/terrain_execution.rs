@@ -51,6 +51,8 @@ pub fn compile_prepared(
         preprocessing: Some(prepared.preprocessing().clone()),
         map_scale_denominator: Some(map_scale),
         pipeline,
+        source_managed_files: managed_files.clone(),
+        retouch: vec![],
         managed_files,
         legacy_notes: vec![],
         legacy: None,
@@ -73,6 +75,49 @@ pub fn compile_prepared(
             })
         } else {
             Err("CRS was not inspected by this prepared snapshot".into())
+        }
+    })
+}
+/// Document-aware compiler: retains creative resource identities instead of
+/// rebuilding an elevation-only document from the native source snapshot.
+pub fn compile_prepared_document(
+    prepared: &PreparedElevationSources,
+    document: &TerrainDocument,
+    quality: TerrainQuality,
+) -> Result<CompiledTerrainPlan, TerrainReadError> {
+    if document
+        .processing
+        .as_ref()
+        .is_none_or(|p| &p.grid != prepared.grid())
+        || document.preprocessing.as_ref() != Some(prepared.preprocessing())
+        || document.sources.len() != prepared.sources().len()
+        || document
+            .sources
+            .iter()
+            .zip(prepared.sources())
+            .any(|(a, b)| a != &b.source)
+    {
+        return Err(TerrainReadError::SourceChanged(
+            "document and prepared physical sources disagree".into(),
+        ));
+    }
+    CompiledTerrainPlan::compile(document, quality, |crs| {
+        if crs == &prepared.grid().crs {
+            Ok(TerrainCrsFacts {
+                projected: true,
+                metres_per_unit: Some(1.),
+            })
+        } else if prepared
+            .sources()
+            .iter()
+            .any(|s| s.source.horizontal_crs.as_ref() == Some(crs))
+        {
+            Ok(TerrainCrsFacts {
+                projected: false,
+                metres_per_unit: None,
+            })
+        } else {
+            Err("CRS was not inspected by the prepared snapshot".into())
         }
     })
 }

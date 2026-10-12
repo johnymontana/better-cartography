@@ -6,8 +6,8 @@ use carto_terrain::executor::CompiledTerrainPlan;
 /// grid and asset identity must still match; ordinary settings edits are allowed.
 #[derive(Debug, Clone)]
 pub struct TerrainEditorBaseline {
-    instance: u64,
-    layer: LayerId,
+    pub(super) instance: u64,
+    pub(super) layer: LayerId,
     pub(super) document: TerrainDocument,
 }
 impl TerrainEditorBaseline {
@@ -25,6 +25,22 @@ impl TerrainEditorBaseline {
             && self.document.processing == current.processing
             && self.document.preprocessing == current.preprocessing
             && self.document.managed_files == current.managed_files
+            && self.document.source_managed_files == current.source_managed_files
+            && self.document.retouch.len() == current.retouch.len()
+            && self
+                .document
+                .retouch
+                .iter()
+                .zip(&current.retouch)
+                .all(|(a, b)| {
+                    // Enabled state is a presentation comparison parameter. The
+                    // fixed grid and immutable artwork identity must still match.
+                    a.id == b.id
+                        && a.kind == b.kind
+                        && a.grid == b.grid
+                        && a.manifest == b.manifest
+                        && a.resources == b.resources
+                })
             && self.document.version == current.version
     }
 }
@@ -52,7 +68,7 @@ pub fn terrain_editor_diagnostics(document: &TerrainDocument) -> Vec<String> {
     }
     errors
 }
-fn validate_editor(document: &TerrainDocument) -> Result<(), SessionError> {
+pub(super) fn validate_editor(document: &TerrainDocument) -> Result<(), SessionError> {
     let errors = terrain_editor_diagnostics(document);
     if errors.is_empty() {
         Ok(())

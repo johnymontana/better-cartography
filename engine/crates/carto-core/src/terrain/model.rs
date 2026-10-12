@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::{Bbox, Crs, RasterSource};
 
-pub const TERRAIN_VERSION: u32 = 2;
+pub const TERRAIN_VERSION: u32 = 3;
 pub const PIPELINE_VERSION: u32 = 1;
 pub const PRESET_VERSION: u32 = 1;
 
@@ -515,6 +515,15 @@ pub enum TerrainOperation {
         mask: TerrainInput,
         sigma_m: f64,
     },
+    /// Non-destructive affine shade artwork on the exact fixed edit grid.
+    RetouchShadeV1 {
+        shade: TerrainInput,
+        edits: super::TerrainRetouchId,
+    },
+    /// Independent valid coverage inside the edit grid, including DEM nodata.
+    PaintedMaskV1 {
+        edits: super::TerrainRetouchId,
+    },
     /// Removes relief variation toward neutral white; never changes alpha/DEM.
     FlattenShadeV1 {
         shade: TerrainInput,
@@ -590,7 +599,7 @@ pub struct TerrainPreset {
 
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct TerrainDocument {
-    #[schemars(range(min = 2, max = 2))]
+    #[schemars(range(min = 3, max = 3))]
     pub version: u32,
     /// Last valid source wins; ordering is durable, not completion order.
     pub sources: Vec<TerrainSource>,
@@ -600,7 +609,12 @@ pub struct TerrainDocument {
     pub preprocessing: Option<super::TerrainPreprocessing>,
     pub map_scale_denominator: Option<f64>,
     pub pipeline: TerrainPipeline,
+    /// Complete package inventory, including retained artwork.
     pub managed_files: Vec<ManagedTerrainFile>,
+    /// Physical input inventory only. Derived elevation products must never
+    /// depend on a creative stroke or its enabled state.
+    pub source_managed_files: Vec<ManagedTerrainFile>,
+    pub retouch: Vec<super::TerrainRetouchLayer>,
     pub legacy_notes: Vec<String>,
     /// Original v1 parameters, retained verbatim while processing is unresolved.
     pub legacy: Option<super::LegacyTerrainPipeline>,
@@ -617,6 +631,13 @@ impl<'de> Deserialize<'de> for TerrainDocument {
             return Err(serde::de::Error::custom(format!(
                 "unsupported terrain format version {version}; supported versions are 1–{TERRAIN_VERSION}"
             )));
+        }
+        if version < 3
+            && (value.get("source_managed_files").is_some() || value.get("retouch").is_some())
+        {
+            return Err(serde::de::Error::custom(
+                "terrain versions 1–2 cannot contain version 3 retouch metadata",
+            ));
         }
         if version == 1 {
             let supplied = value.get("preprocessing").is_some_and(|v| !v.is_null())
@@ -648,10 +669,20 @@ impl<'de> Deserialize<'de> for TerrainDocument {
             map_scale_denominator: Option<f64>,
             pipeline: TerrainPipeline,
             managed_files: Vec<ManagedTerrainFile>,
+            source_managed_files: Option<Vec<ManagedTerrainFile>>,
+            #[serde(default)]
+            retouch: Vec<super::TerrainRetouchLayer>,
             legacy_notes: Vec<String>,
             legacy: Option<super::LegacyTerrainPipeline>,
         }
         let wire: Wire = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+        let source_managed_files = if version < 3 {
+            wire.managed_files.clone()
+        } else {
+            wire.source_managed_files.ok_or_else(|| {
+                serde::de::Error::custom("terrain version 3 requires source_managed_files")
+            })?
+        };
         Ok(Self {
             version: TERRAIN_VERSION,
             sources: wire.sources,
@@ -660,6 +691,8 @@ impl<'de> Deserialize<'de> for TerrainDocument {
             map_scale_denominator: wire.map_scale_denominator,
             pipeline: wire.pipeline,
             managed_files: wire.managed_files,
+            source_managed_files,
+            retouch: wire.retouch,
             legacy_notes: wire.legacy_notes,
             legacy: wire.legacy,
         })

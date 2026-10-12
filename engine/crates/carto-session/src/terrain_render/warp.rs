@@ -14,12 +14,15 @@ use carto_core::{
 };
 use carto_data::terrain::TerrainDisplayTransform;
 use carto_render::terrain_scene::TerrainOutputGrid;
+#[cfg(test)]
+use carto_terrain::retouch::NoTerrainRetouch;
 use carto_terrain::{
     BudgetedTerrainTile, ElevationProvider, TerrainMemoryReservation, TerrainReadControl,
     TerrainReadError,
     color_sampling::{ColorSamplerV1, ColorSamplingLimits, linear_premultiplied_to_rgba8},
     executor::{ActualBackend, CompiledTerrainPlan, ExecutionStats, TerrainExecutor},
     masks::VectorMaskProvider,
+    retouch::TerrainRetouchProvider,
 };
 use serde::{Serialize, Serializer};
 
@@ -159,6 +162,7 @@ fn allocation(error: std::collections::TryReserveError) -> TerrainReadError {
     TerrainReadError::AllocationFailed(error.to_string())
 }
 
+#[cfg(test)]
 pub(super) fn render(
     plan: &CompiledTerrainPlan,
     provider: &mut dyn ElevationProvider,
@@ -183,10 +187,58 @@ pub(super) fn render(
 // Keep the existing worker seam plus one explicit policy argument; replacing
 // it with a borrowing facade would obscure this small off-thread adapter.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(super) fn render_with_limits(
     plan: &CompiledTerrainPlan,
     provider: &mut dyn ElevationProvider,
     masks: &mut dyn VectorMaskProvider,
+    executor: &mut TerrainExecutor,
+    transform: &TerrainDisplayTransform,
+    output: TerrainOutputGrid,
+    control: &TerrainReadControl,
+    limits: WarpLimits,
+) -> Result<WarpedTerrainImage> {
+    render_resources_with_limits(
+        plan,
+        provider,
+        masks,
+        &mut NoTerrainRetouch,
+        executor,
+        transform,
+        output,
+        control,
+        limits,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_with_resources(
+    plan: &CompiledTerrainPlan,
+    provider: &mut dyn ElevationProvider,
+    masks: &mut dyn VectorMaskProvider,
+    retouch: &mut dyn TerrainRetouchProvider,
+    executor: &mut TerrainExecutor,
+    transform: &TerrainDisplayTransform,
+    output: TerrainOutputGrid,
+    control: &TerrainReadControl,
+) -> Result<WarpedTerrainImage> {
+    render_resources_with_limits(
+        plan,
+        provider,
+        masks,
+        retouch,
+        executor,
+        transform,
+        output,
+        control,
+        WarpLimits::default(),
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn render_resources_with_limits(
+    plan: &CompiledTerrainPlan,
+    provider: &mut dyn ElevationProvider,
+    masks: &mut dyn VectorMaskProvider,
+    retouch: &mut dyn TerrainRetouchProvider,
     executor: &mut TerrainExecutor,
     transform: &TerrainDisplayTransform,
     output: TerrainOutputGrid,
@@ -238,6 +290,7 @@ pub(super) fn render_with_limits(
         plan,
         provider,
         masks,
+        retouch,
         executor,
         control,
         metadata.clone(),
@@ -333,6 +386,7 @@ struct WindowReader<'a> {
     plan: &'a CompiledTerrainPlan,
     provider: &'a mut dyn ElevationProvider,
     masks: &'a mut dyn VectorMaskProvider,
+    retouch: &'a mut dyn TerrainRetouchProvider,
     executor: &'a mut TerrainExecutor,
     control: &'a TerrainReadControl,
     cache: [Option<CachedWindow>; CACHE_WINDOWS],
@@ -343,10 +397,12 @@ struct WindowReader<'a> {
     limits: WarpLimits,
 }
 impl<'a> WindowReader<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         plan: &'a CompiledTerrainPlan,
         provider: &'a mut dyn ElevationProvider,
         masks: &'a mut dyn VectorMaskProvider,
+        retouch: &'a mut dyn TerrainRetouchProvider,
         executor: &'a mut TerrainExecutor,
         control: &'a TerrainReadControl,
         metadata: Arc<TerrainMemoryReservation>,
@@ -360,6 +416,7 @@ impl<'a> WindowReader<'a> {
             plan,
             provider,
             masks,
+            retouch,
             executor,
             control,
             cache: std::array::from_fn(|_| None),
@@ -443,10 +500,11 @@ impl<'a> WindowReader<'a> {
             ));
         }
         self.stats.executed += 1;
-        self.executor.execute_window_with_masks(
+        self.executor.execute_window_with_resources(
             self.plan,
             self.provider,
             self.masks,
+            self.retouch,
             window,
             self.control,
         )
@@ -1158,10 +1216,12 @@ mod tests {
             let metadata = Arc::new(c.reserve_bytes(METADATA_BYTES).unwrap());
             let mut executor = TerrainExecutor::new(Backend::Cpu, 0);
             let mut masks = NoVectorMasks;
+            let mut retouch = NoTerrainRetouch;
             let mut reader = WindowReader::new(
                 &plan,
                 &mut provider,
                 &mut masks,
+                &mut retouch,
                 &mut executor,
                 &c,
                 metadata,

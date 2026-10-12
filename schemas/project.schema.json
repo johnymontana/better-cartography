@@ -2716,8 +2716,8 @@
         "version": {
           "type": "integer",
           "format": "uint32",
-          "minimum": 2,
-          "maximum": 2
+          "minimum": 3,
+          "maximum": 3
         },
         "sources": {
           "description": "Last valid source wins; ordering is durable, not completion order.",
@@ -2759,9 +2759,23 @@
           "$ref": "#/$defs/TerrainPipeline"
         },
         "managed_files": {
+          "description": "Complete package inventory, including retained artwork.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/ManagedTerrainFile"
+          }
+        },
+        "source_managed_files": {
+          "description": "Physical input inventory only. Derived elevation products must never\ndepend on a creative stroke or its enabled state.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManagedTerrainFile"
+          }
+        },
+        "retouch": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainRetouchLayer"
           }
         },
         "legacy_notes": {
@@ -2787,6 +2801,8 @@
         "sources",
         "pipeline",
         "managed_files",
+        "source_managed_files",
+        "retouch",
         "legacy_notes"
       ]
     },
@@ -3613,6 +3629,46 @@
           ]
         },
         {
+          "description": "Non-destructive affine shade artwork on the exact fixed edit grid.",
+          "type": "object",
+          "properties": {
+            "shade": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "edits": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "retouch_shade_v1"
+            }
+          },
+          "required": [
+            "type",
+            "shade",
+            "edits"
+          ]
+        },
+        {
+          "description": "Independent valid coverage inside the edit grid, including DEM nodata.",
+          "type": "object",
+          "properties": {
+            "edits": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "painted_mask_v1"
+            }
+          },
+          "required": [
+            "type",
+            "edits"
+          ]
+        },
+        {
           "description": "Removes relief variation toward neutral white; never changes alpha/DEM.",
           "type": "object",
           "properties": {
@@ -4061,6 +4117,56 @@
       "additionalProperties": false,
       "required": [
         "nodes"
+      ]
+    },
+    "TerrainRetouchLayer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "$ref": "#/$defs/TerrainRetouchKind"
+        },
+        "grid": {
+          "$ref": "#/$defs/ProcessingGrid"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "manifest": {
+          "description": "None is exact empty artwork. Reset changes references, never source DEMs.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManagedTerrainFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resources": {
+          "description": "Manifest and ordered stroke chunks; explicit inventory supports bounded\nsave/history leases without opening any file under the session lock.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManagedTerrainFile"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "grid",
+        "enabled",
+        "resources"
+      ]
+    },
+    "TerrainRetouchKind": {
+      "type": "string",
+      "enum": [
+        "shade",
+        "mask"
       ]
     },
     "TerrainPreset": {

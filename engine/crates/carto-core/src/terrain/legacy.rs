@@ -170,6 +170,8 @@ impl TerrainDocument {
                 output,
             },
             managed_files: vec![],
+            source_managed_files: vec![],
+            retouch: vec![],
             legacy_notes: vec![
                 concat!(
                     "Legacy terrain has no recorded source CRS, resolution, elevation units or ",

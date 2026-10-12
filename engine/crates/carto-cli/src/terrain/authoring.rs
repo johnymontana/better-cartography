@@ -17,6 +17,30 @@ pub struct ProjectArgs {
 
 #[derive(Subcommand)]
 enum ProjectAction {
+    /// Add fixed-grid shade artwork or an independent painted mask.
+    RetouchAdd {
+        layer: String,
+        #[arg(long)]
+        shade: Option<String>,
+        #[arg(long)]
+        mask: bool,
+    },
+    /// Append one canonical georeferenced stroke JSON as one shared command.
+    RetouchStroke {
+        layer: String,
+        edits: String,
+        file: PathBuf,
+    },
+    RetouchEnable {
+        layer: String,
+        edits: String,
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    RetouchReset {
+        layer: String,
+        edits: String,
+    },
     /// List engine-owned node defaults, named ports and parameter domains.
     Catalog,
     /// Validate candidate graph and scale against this terrain's fixed grid.
@@ -176,6 +200,55 @@ pub fn run(args: ProjectArgs) -> Result<()> {
     let mut session = Session::open_package(&args.package).context("opening terrain project")?;
     let mut added_layer = None;
     let changed = match args.action {
+        ProjectAction::RetouchAdd { layer, shade, mask } => {
+            if mask && shade.is_some() {
+                bail!("painted mask does not take --shade");
+            }
+            let shade = shade
+                .map(node_id)
+                .transpose()?
+                .map(|id| TerrainInput::Node { id });
+            let id = session.add_terrain_retouch(
+                &layer,
+                if mask {
+                    TerrainRetouchKind::Mask
+                } else {
+                    TerrainRetouchKind::Shade
+                },
+                shade,
+            )?;
+            println!("{}", id.0);
+            true
+        }
+        ProjectAction::RetouchStroke { layer, edits, file } => {
+            let stroke: TerrainStrokeV1 = serde_json::from_value(json(&file)?)?;
+            let edits = TerrainRetouchId(edits.parse()?);
+            let control = carto_session::terrain_render::terrain_authoring_control()?;
+            let token = session.begin_terrain_stroke(&layer, edits)?;
+            let result = (|| -> Result<bool> {
+                let prepared = session
+                    .capture_terrain_stroke(token, &stroke, &control)?
+                    .prepare()?;
+                session.preview_terrain_stroke(prepared)?;
+                Ok(session.commit_terrain_stroke(token)?)
+            })();
+            if result.is_err() {
+                session.cancel_terrain_stroke(token);
+            }
+            result?
+        }
+        ProjectAction::RetouchEnable {
+            layer,
+            edits,
+            enabled,
+        } => session.set_terrain_retouch_enabled(
+            &layer,
+            TerrainRetouchId(edits.parse()?),
+            enabled,
+        )?,
+        ProjectAction::RetouchReset { layer, edits } => {
+            session.reset_terrain_retouch(&layer, TerrainRetouchId(edits.parse()?))?
+        }
         ProjectAction::Catalog => {
             println!(
                 "{}",

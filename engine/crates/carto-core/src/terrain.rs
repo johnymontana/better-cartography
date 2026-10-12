@@ -3,11 +3,13 @@
 mod legacy;
 mod model;
 mod preparation;
+mod retouch;
 mod validation;
 
 pub use legacy::{LegacyTerrainNode, LegacyTerrainPipeline};
 pub use model::*;
 pub use preparation::*;
+pub use retouch::*;
 pub use validation::*;
 
 #[cfg(test)]
