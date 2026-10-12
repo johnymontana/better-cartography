@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
+import CartoEngine
 import Testing
 
 @MainActor
@@ -100,5 +101,36 @@ struct TerrainEditDraftTests {
         draft.discard()
         #expect(!draft.restoreRejectedFocusAfterSheet(), "Closing/discarding the editor clears its request")
         #expect(previews == 0 && commits == 0)
+    }
+
+    @Test func engineRejectionKeepsDetailedMessageAndCorrectableDraftWithoutDuplicateWrapper() {
+        let message = "terrain parameter is outside its supported range\nPoint 2 input must be less than Point 3 input."
+        let engineError = EngineError.Failed(message: message)
+        var commits = 0
+        let draft = TerrainEditDraft(register: {}, validate: {}, preview: {},
+                                     commit: { commits += 1 }, cancel: {})
+        draft.number("point2.input", title: "Point 2 input", text: "1") { _ in throw engineError }
+        #expect(draft.errors["point2.input"] == message)
+        do {
+            try draft.accept()
+            Issue.record("An invalid engine parameter must remain rejected")
+        } catch {
+            // The same error reaches both the document operation and the draft
+            // list. Presentation includes it once, preserving complete details.
+            let displayed = TerrainEditorError.distinctMessages([TerrainEditorError.message(error)]
+                + draft.errors.keys.sorted().compactMap { draft.errors[$0] })
+            #expect(displayed == [message])
+        }
+        #expect(draft.isDirty && commits == 0)
+        #expect(draft.numberText("point2.input", value: 0.5) == "1")
+        #expect(draft.focusRequest == "point2.input")
+
+        let presented = TerrainEditorError.presentable(engineError) as NSError
+        #expect(presented.localizedDescription == message)
+        #expect(presented.userInfo[NSUnderlyingErrorKey] as? EngineError == engineError)
+        let cancelled = CocoaError(.userCancelled) as NSError
+        #expect(TerrainEditorError.presentable(cancelled) as NSError === cancelled)
+        #expect(TerrainEditorError.distinctMessages([message, "A different source diagnostic", message])
+            == [message, "A different source diagnostic"])
     }
 }

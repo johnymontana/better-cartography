@@ -65,7 +65,7 @@ final class TerrainEditDraft {
             errors["pipeline"] = nil
             schedulePreview()
         } catch {
-            errors[id] = error.localizedDescription
+            errors[id] = TerrainEditorError.message(error)
             stopPreview()
         }
     }
@@ -82,9 +82,9 @@ final class TerrainEditDraft {
         }
         do { try validateCandidate() }
         catch {
-            errors["pipeline"] = error.localizedDescription
+            errors["pipeline"] = TerrainEditorError.message(error)
             requestRejectedFocus("pipeline")
-            throw error
+            throw TerrainEditorError.presentable(error)
         }
     }
 
@@ -113,7 +113,8 @@ final class TerrainEditDraft {
         try validate()
         // No await: the engine commit and the owner's Undo registration are
         // one MainActor callback. Errors retain both registration and text.
-        try commit()
+        do { try commit() }
+        catch { throw TerrainEditorError.presentable(error) }
         clear()
     }
 
@@ -156,7 +157,7 @@ final class TerrainEditDraft {
             do { try await Task.sleep(for: delay) } catch { return }
             guard let self, self.generation == expected, self.isDirty else { return }
             do { try self.validateCandidate(); try self.preview() }
-            catch { self.errors["pipeline"] = error.localizedDescription }
+            catch { self.errors["pipeline"] = TerrainEditorError.message(error) }
         }
     }
 }

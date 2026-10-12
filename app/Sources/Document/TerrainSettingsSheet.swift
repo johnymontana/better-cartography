@@ -34,10 +34,11 @@ struct TerrainSettingsSheet: View {
                             scale.id("map-scale")
                             presets
                             Divider()
-                            // A different operation owns a different native
-                            // accessibility subtree, including selectable text
-                            // and controls whose parameter keys can overlap.
-                            nodeDetails.id(model.selectedNode)
+                            // A preset may reuse the selected UUID for another
+                            // algorithm. Replace its native accessibility tree
+                            // on operation changes, while parameter edits retain
+                            // the same controls and their current text/focus.
+                            nodeDetails.id(model.rows.first(where: { $0.id == model.selectedNode })?.detailIdentity)
                         }.padding(.trailing, 6)
                     }.scrollBounceBehavior(.basedOnSize)
                         .onChange(of: model.draft.focusSerial) { _, _ in

@@ -6,9 +6,14 @@ import Observation
 struct TerrainEditorNodeRow: Identifiable {
     let id: String
     let title: String
+    let operationKey: String
     let algorithm: String
     let type: TerrainValueTypeSpec
     let enabled: Bool
+
+    // Presets can reuse a node UUID for a different operation. Parameters and
+    // enabled/order state are deliberately absent so typing keeps its controls.
+    var detailIdentity: [String] { [id, operationKey, algorithm] }
 }
 
 /// MainActor presentation adapter. Graph construction, defaults, validation,
@@ -60,7 +65,10 @@ final class TerrainEditorController {
 
     var title: String { document?.state.layers.first(where: { $0.id == layerID })?.name ?? "Terrain" }
     var selected: TerrainNodeSpec? { pipeline?.nodes.first(where: { $0.id == selectedNode }) }
-    var messages: [String] { [error].compactMap { $0 } + draft.errors.keys.sorted().compactMap { draft.errors[$0] } }
+    var messages: [String] {
+        TerrainEditorError.distinctMessages([error].compactMap { $0 }
+            + draft.errors.keys.sorted().compactMap { draft.errors[$0] })
+    }
     var editable: Bool { !locked && !unavailable && !comparing && !shuttingDown }
     var vectorLayers: [LayerSummary] { document?.state.layers.filter { $0.kind == "vector" } ?? [] }
 
@@ -72,7 +80,7 @@ final class TerrainEditorController {
                 : try document.engine.cancelTerrainRender(layerId: layerID, requestId: status.requestId)
             if changed { document.changed() }
             document.state.updateTerrainRenderStatus(try document.engine.terrainRenderStatus())
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = TerrainEditorError.message(error) }
     }
 
     func refreshAfterDocumentChange() {
@@ -95,7 +103,7 @@ final class TerrainEditorController {
             pending.cancel()
             sourceRequest.cancel()
             unavailable = true
-            self.error = error.localizedDescription
+            self.error = TerrainEditorError.message(error)
         }
     }
 
@@ -112,11 +120,12 @@ final class TerrainEditorController {
                 committedPipeline = nil
                 unavailable = true
                 rows = nodeSummaries.enumerated().map { index, node in
-                    TerrainEditorNodeRow(id: node.id, title: "\(index + 1). \(node.title)", algorithm: node.algorithmId,
+                    TerrainEditorNodeRow(id: node.id, title: "\(index + 1). \(node.title)",
+                                         operationKey: node.key, algorithm: node.algorithmId,
                                          type: node.outputType, enabled: node.enabled)
                 }
                 selectedNode = rows.first?.id
-                self.error = error.localizedDescription
+                self.error = TerrainEditorError.message(error)
                 return
             }
             committedPipeline = pipeline
@@ -128,7 +137,7 @@ final class TerrainEditorController {
             comparing = try document.engine.terrainComparingOriginal(layerId: layerID)
             unavailable = false
             refreshRows()
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = TerrainEditorError.message(error) }
     }
 
     private func registerDraft() {
@@ -151,7 +160,7 @@ final class TerrainEditorController {
                                                                expectedMapScaleDenominator: committedScale)
         } catch {
             activationError = error
-            self.error = error.localizedDescription
+            self.error = TerrainEditorError.message(error)
         }
     }
 
@@ -222,7 +231,7 @@ final class TerrainEditorController {
             comparing = false
             error = nil
             return true
-        } catch { self.error = error.localizedDescription; return false }
+        } catch { self.error = TerrainEditorError.message(error); return false }
     }
 
     func cancelDraft() {
@@ -333,6 +342,7 @@ final class TerrainEditorController {
                 let key = try document.engine.terrainOperationKey(node: node)
                 let entry = catalog.first(where: { $0.key == key })
                 return TerrainEditorNodeRow(id: node.id, title: "\(index + 1). \(entry?.title ?? key)",
+                                            operationKey: key,
                                             algorithm: nodeSummaries.first(where: { $0.id == node.id })?.algorithmId ?? entry?.algorithmId ?? key,
                                             type: entry?.outputType ?? .color, enabled: node.enabled)
             }
@@ -343,7 +353,7 @@ final class TerrainEditorController {
                 effectiveDetails = try document.engine.terrainNodeEffectiveDetails(layerId: layerID, node: node,
                                                                                     mapScaleDenominator: scale)
             } else { parameters = []; ports = []; effectiveDetails = [] }
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = TerrainEditorError.message(error) }
     }
 
     func inputs(_ type: TerrainValueTypeSpec, excluding: String? = nil) -> [(id: String, title: String)] {
@@ -460,7 +470,7 @@ final class TerrainEditorController {
             _ = try document.engine.setTerrainCompareOriginal(baseline: baseline, enabled: enabled)
             comparing = enabled
             document.changed()
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = TerrainEditorError.message(error) }
     }
 
     func reset() {
@@ -498,7 +508,7 @@ final class TerrainEditorController {
             }
             error = nil
             reload()
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = TerrainEditorError.message(error) }
     }
 
     func verifySources() {
@@ -513,7 +523,7 @@ final class TerrainEditorController {
                 try engine.verifyTerrainSources(layerId: id, control: control)
             }, apply: { [weak self] result in
                 self?.sourceStatus = result.ready ? "Sources match their saved revisions." : result.diagnostics.joined(separator: "\n")
-            }, failure: { [weak self] in self?.sourceStatus = $0.localizedDescription })
-        } catch { sourceStatus = error.localizedDescription }
+            }, failure: { [weak self] in self?.sourceStatus = TerrainEditorError.message($0) })
+        } catch { sourceStatus = TerrainEditorError.message(error) }
     }
 }
