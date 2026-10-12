@@ -17,6 +17,12 @@ use crate::{Database, quote_ident, quote_literal};
 
 type Result<T> = std::result::Result<T, TerrainReadError>;
 pub const GENERATION_TABLE_PREFIX: &str = "__carto_derived_";
+/// DuckDB identifiers are case-insensitive, including metadata-only aliases.
+pub fn is_generation_table(table: &str) -> bool {
+    table
+        .get(..GENERATION_TABLE_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(GENERATION_TABLE_PREFIX))
+}
 fn fail(s: impl Into<String>) -> TerrainReadError {
     TerrainReadError::InvalidConfiguration(s.into())
 }
@@ -526,7 +532,8 @@ pub fn prune_unreferenced_generations(
     retained: &std::collections::BTreeSet<String>,
 ) -> std::result::Result<(), crate::DataError> {
     for table in db.list_tables()? {
-        if table.name.starts_with(GENERATION_TABLE_PREFIX) && !retained.contains(&table.name) {
+        if is_generation_table(&table.name) && !retained.contains(&table.name.to_ascii_lowercase())
+        {
             db.execute_batch(&format!("DROP TABLE {}", quote_ident(&table.name)))?;
         }
     }

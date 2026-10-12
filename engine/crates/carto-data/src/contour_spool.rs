@@ -7,7 +7,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use carto_terrain::contours::{ContourEdge, ContourSegment, canonicalize_line};
+use carto_terrain::contours::{
+    ContourEdge, ContourSegment, canonicalize_line, normalize_retraced_chain,
+};
 use carto_terrain::{TerrainMemoryReservation, TerrainReadControl, TerrainReadError};
 
 type Result<T> = std::result::Result<T, TerrainReadError>;
@@ -377,6 +379,7 @@ impl ContourSpool {
                     break;
                 }
             }
+            normalize_retraced_chain(&mut points, &self.control)?;
             if canonicalize_line(&mut points) {
                 cells.sort_unstable();
                 cells.dedup();

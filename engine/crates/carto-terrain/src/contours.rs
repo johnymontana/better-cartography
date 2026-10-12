@@ -396,6 +396,80 @@ mod tests {
     }
 }
 
+/// An exact-level ridge can trace a simple chain out and back. Keep its one
+/// undirected copy, with the caller retaining the complete original cell support.
+/// This does not use signed area: genuine zero-area figure-eight cycles remain.
+pub fn normalize_retraced_chain(
+    points: &mut Vec<[f64; 2]>,
+    control: &TerrainReadControl,
+) -> Result<(), TerrainReadError> {
+    control.check_cancelled()?;
+    for point in points.iter_mut() {
+        for coordinate in point {
+            if *coordinate == 0.0 {
+                *coordinate = 0.0;
+            }
+        }
+    }
+    points.dedup();
+    if points.len() < 3 || points.first() != points.last() {
+        return Ok(());
+    }
+    let n = points.len() - 1;
+    if !n.is_multiple_of(2) {
+        return Ok(());
+    }
+    let mut turns = [0; 2];
+    let mut count = 0usize;
+    for i in 0..n {
+        if i.is_multiple_of(4096) {
+            control.check_cancelled()?;
+        }
+        if points[(i + n - 1) % n] == points[(i + 1) % n] {
+            if count == 2 {
+                return Err(invalid(
+                    "branching exact-level contour ridge is ambiguous; choose a different base elevation",
+                ));
+            }
+            turns[count] = i;
+            count += 1;
+        }
+    }
+    if count != 2 || turns[1] - turns[0] != n / 2 {
+        return Ok(());
+    }
+    let start = turns[0];
+    let half = n / 2;
+    for i in 0..=half {
+        if i.is_multiple_of(4096) {
+            control.check_cancelled()?;
+        }
+        if points[(start + i) % n] != points[(start + n - i) % n] {
+            return Ok(());
+        }
+    }
+    // Exact uniqueness proves this is one unbranched chain, not a loop attached
+    // to a spur. Allocation is bounded by the already capped feature length.
+    let _memory = control.reserve_bytes((half as u64 + 1).saturating_mul(16))?;
+    let mut unique = Vec::new();
+    unique
+        .try_reserve_exact(half + 1)
+        .map_err(|e| TerrainReadError::AllocationFailed(e.to_string()))?;
+    unique.extend((0..=half).map(|i| points[(start + i) % n]));
+    unique.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    unique.dedup();
+    control.check_cancelled()?;
+    if unique.len() != half + 1 {
+        return Err(invalid(
+            "branching exact-level contour ridge is ambiguous; choose a different base elevation",
+        ));
+    }
+    points.pop();
+    points.rotate_left(start);
+    points.truncate(half + 1);
+    Ok(())
+}
+
 /// Canonical geometry direction and ring start, after global stitching. Signed
 /// zero and consecutive exact-vertex duplicates have one representation. Empty
 /// point/zero-length degeneracies are omitted; no nonzero segment is discarded.
@@ -471,6 +545,61 @@ pub fn canonicalize_line(points: &mut Vec<[f64; 2]>) -> bool {
 #[cfg(test)]
 mod canonical_tests {
     use super::*;
+    #[test]
+    fn exact_ridges_normalize_without_erasing_zero_area_saddle_cycles() {
+        let control = TerrainReadControl::new(4096).unwrap();
+        for path in [vec![[1., 1.], [0., 0.]], vec![[1., 1.], [0., 0.], [2., 1.]]] {
+            let mut expected = path.clone();
+            canonicalize_line(&mut expected);
+            let mut cycle = path.clone();
+            cycle.extend(path[1..path.len() - 1].iter().rev().copied());
+            for reverse in [false, true] {
+                for start in 0..cycle.len() {
+                    let mut actual = cycle.clone();
+                    if reverse {
+                        actual.reverse();
+                    }
+                    actual.rotate_left(start);
+                    actual.push(actual[0]);
+                    normalize_retraced_chain(&mut actual, &control).unwrap();
+                    assert!(canonicalize_line(&mut actual));
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
+        let mut saddle = vec![
+            [0., 0.],
+            [1., 1.],
+            [0., 2.],
+            [-1., 1.],
+            [0., 0.],
+            [1., -1.],
+            [0., -2.],
+            [-1., -1.],
+            [0., 0.],
+        ];
+        let expected = saddle.clone();
+        normalize_retraced_chain(&mut saddle, &control).unwrap();
+        assert_eq!(saddle, expected);
+        // Multiple retraced tips are explicitly ambiguous, never silently lost
+        // or published as duplicate strokes/label distance.
+        let mut branch = vec![
+            [0., 0.],
+            [1., 0.],
+            [2., 1.],
+            [1., 0.],
+            [2., -1.],
+            [1., 0.],
+            [0., 0.],
+        ];
+        assert!(
+            normalize_retraced_chain(&mut branch, &control)
+                .unwrap_err()
+                .to_string()
+                .contains("branching")
+        );
+        assert_eq!(control.used_bytes(), 0);
+    }
     #[test]
     fn canonical_ring_every_start_direction_and_repeated_critical_vertex() {
         for ring in [

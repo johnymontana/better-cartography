@@ -281,3 +281,86 @@ fn canceled_closed_locked_stale_and_foreign_preparations_never_change_model_or_d
         assert!(tables(&s).is_empty());
     }
 }
+
+#[test]
+fn metadata_only_table_aliases_cannot_mutate_generation_data_and_survive_save_pruning() {
+    let (dir, mut s, id) = session();
+    let prepared = s
+        .snapshot_contours(spec(id), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let original = s.commit_contours(prepared, "Contours").unwrap();
+    let VectorSource::Table {
+        table,
+        geometry_column,
+        crs,
+        ..
+    } = source(&s, &original.id)
+    else {
+        panic!("generated table");
+    };
+    let rows =
+        |s: &Session| -> Vec<(i64, String, f64, Vec<u8>)> {
+            s.db.as_ref().unwrap().conn().prepare(&format!(
+            "SELECT rowid,feature_key,elevation_m,ST_AsWKB(geom) FROM {table} ORDER BY rowid"
+        )).unwrap().query_map([], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))
+            .unwrap().collect::<Result<_,_>>().unwrap()
+        };
+    let before_rows = rows(&s);
+    let before_columns = s.db.as_ref().unwrap().describe(&table).unwrap();
+    let csv = dir.path().join("attributes.csv");
+    std::fs::write(&csv, "rowid,new_value\n0,123\n").unwrap();
+    let mut aliases = Vec::new();
+    for alias_table in [table.clone(), table.to_ascii_uppercase()] {
+        let alias = Layer::vector(
+            "Ordinary alias",
+            VectorSource::Table {
+                table: alias_table,
+                geometry_column: geometry_column.clone(),
+                crs: crs.clone(),
+                derived: None,
+            },
+            VectorStyle::default(),
+        );
+        let alias_id = alias.id.to_string();
+        s.project.layers.push(alias);
+        let before = s.project_json().unwrap();
+        // This is a valid ordinary Table source that raw project JSON can express.
+        assert!(Project::from_json(&before).is_ok());
+        let undo = s.undo_label().map(str::to_owned);
+        let revision = s.data_revision;
+        let before_tables = tables(&s);
+        for result in [
+            s.add_column(&alias_id, "new_value", None, "123"),
+            s.set_column(&alias_id, "elevation_m", "0"),
+            s.drop_column(&alias_id, "feature_key"),
+            s.join_table(&alias_id, &csv, "rowid", "rowid", None, None)
+                .map(|_| ()),
+        ] {
+            assert!(result.unwrap_err().to_string().contains("immutable"));
+        }
+        assert_eq!(s.project_json().unwrap(), before);
+        assert_eq!(s.undo_label().map(str::to_owned), undo);
+        assert_eq!(s.data_revision, revision);
+        assert_eq!(tables(&s), before_tables);
+        assert_eq!(rows(&s), before_rows);
+        assert_eq!(
+            s.db.as_ref().unwrap().describe(&table).unwrap(),
+            before_columns
+        );
+        aliases.push(alias_id);
+    }
+    s.remove_layer(&original.id).unwrap();
+    s.remove_layer(&aliases[0]).unwrap();
+    let package = dir.path().join("uppercase-alias.bcarto");
+    s.save_package(&package).unwrap();
+    let reopened = Session::open_package(&package).unwrap();
+    assert_eq!(rows(&reopened), before_rows);
+    assert!(
+        reopened
+            .project
+            .layer(aliases[1].parse().unwrap())
+            .is_some()
+    );
+}

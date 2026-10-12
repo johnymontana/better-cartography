@@ -167,11 +167,12 @@ impl Session {
             &layer.kind,
             LayerKind::Vector {
                 source: VectorSource::Table {
-                    derived: Some(_),
+                    table,
+                    derived,
                     ..
                 },
                 ..
-            }
+            } if derived.is_some() || derived_vector::is_generation_table(table)
         ) {
             return Err(error(
                 "generated contour data is immutable; regenerate it to change its attributes or geometry",
@@ -452,8 +453,8 @@ pub(crate) fn referenced_generation_tables(project: &Project) -> BTreeSet<String
                 LayerKind::Vector {
                     source: VectorSource::Table { table, .. },
                     ..
-                } if table.starts_with(derived_vector::GENERATION_TABLE_PREFIX) => {
-                    tables.insert(table.clone());
+                } if derived_vector::is_generation_table(table) => {
+                    tables.insert(table.to_ascii_lowercase());
                 }
                 LayerKind::Group { children } => visit(children, tables),
                 _ => {}

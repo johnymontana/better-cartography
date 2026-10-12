@@ -361,3 +361,63 @@ fn pinned_alps_100m_contours_have_identical_global_geometry_across_native_tile_s
         drop(output);
     }
 }
+
+#[test]
+fn exact_level_ridge_has_one_open_geometry_and_stable_ids_across_partitions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ridge.tif");
+    let mut values = vec![-1.; 25];
+    values[11..14].fill(0.);
+    write_raster(&path, 5, 5, values, None);
+    let control = TerrainReadControl::new(64 * 1024 * 1024).unwrap();
+    let prepared = prepare_elevation_sources(
+        &prepare(&[&path], 5, 5),
+        &TerrainResolver::default(),
+        &control,
+    )
+    .unwrap();
+    let db = Database::open_in_memory().unwrap();
+    let mut expected = None;
+    for tile_size in [1, 2, 256] {
+        let mut provider = NativeElevationProvider::open(&prepared, &control).unwrap();
+        let table = format!("__carto_derived_ridge_{tile_size}");
+        let mut result = prepare_contours(
+            db.try_clone().unwrap(),
+            table.clone(),
+            input(&prepared),
+            GridWindow {
+                x: 0,
+                y: 0,
+                width: 5,
+                height: 5,
+            },
+            ContourSettings::default(),
+            &mut provider,
+            &control,
+            ContourLimits {
+                tile_size,
+                max_points_per_feature: 1000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        result.commit().unwrap();
+        let actual = rows(&db, &table);
+        assert_eq!(actual.len(), 1);
+        assert_eq!(actual[0].0, 0);
+        let wkb = &actual[0].6;
+        assert_eq!(wkb.len(), 9 + 3 * 16);
+        for (i, xy) in wkb[9..].chunks_exact(16).enumerate() {
+            assert_eq!(
+                f64::from_le_bytes(xy[..8].try_into().unwrap()),
+                2_600_015. + 10. * i as f64
+            );
+            assert_eq!(f64::from_le_bytes(xy[8..].try_into().unwrap()), 1_199_975.);
+        }
+        if let Some(expected) = &expected {
+            assert_eq!(&actual, expected);
+        } else {
+            expected = Some(actual);
+        }
+    }
+}

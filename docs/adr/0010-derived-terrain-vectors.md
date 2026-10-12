@@ -37,6 +37,12 @@ connection; zero chooses top/right and bottom/left. Degenerate exact-vertex brid
 are retained until global stitching, then consecutive identical vertices and
 zero-length features are removed. Shared edges have absolute integer identities
 and one fixed direction/arithmetic, without tolerance-based endpoint matching.
+An exactly retraced, unbranched ridge becomes one canonical open chain, preserving
+every distinct nonzero segment and the original cell support. A trace with three
+or more retraced tips, or a retraced chain with repeated interior vertices, fails
+explicitly as an ambiguous branching ridge; choosing a different base elevation
+resolves that degeneracy. Signed area is never used to erase a trace, so genuine
+figure-eight saddle cycles remain intact.
 
 A bounded external-sort spool joins every tile before feature assignment. Fixed
 fan-in, endpoint chunks, disk quotas, per-cell level quotas and per-feature point
@@ -84,7 +90,8 @@ The live database and history are unchanged. Pending/canceled preparation rolls
 back and leaves no published table, layer or history item.
 
 The generated table's data is immutable: field-calculator and join writes are
-refused. Ordinary style, filter, opacity, labels and manual label placement remain
+refused, including through ordinary layer aliases lacking lineage metadata and
+case variants of its reserved table name. Ordinary style, filter, opacity, labels and manual label placement remain
 editable through the existing vector tools. This preserves frozen geometry and
 attribute identities needed by history and future source-refresh review.
 
