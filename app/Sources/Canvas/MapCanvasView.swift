@@ -18,6 +18,13 @@ final class MapCanvasView: MTKView {
     var labelsMode = false {
         didSet { mousePanPoint = nil; window?.invalidateCursorRects(for: self) }
     }
+    var terrainBrushMode = false {
+        didSet { mousePanPoint = nil; window?.invalidateCursorRects(for: self) }
+    }
+    var onBrushMouseDown: ((CGPoint) -> Void)?
+    var onBrushMouseDragged: ((CGPoint) -> Void)?
+    var onBrushMouseUp: ((CGPoint) -> Void)?
+    var onCancelBrush: (() -> Void)?
     var onLabelMouseDown: ((CGPoint, Int) -> Void)?
     var onLabelMouseDragged: ((CGPoint, Bool) -> Void)?
     var onLabelMouseUp: ((CGPoint, Bool) -> Void)?
@@ -58,7 +65,9 @@ final class MapCanvasView: MTKView {
     /// (and the controller's actions) go to the canvas.
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        if labelsMode {
+        if terrainBrushMode {
+            onBrushMouseDown?(canvasPoint(event))
+        } else if labelsMode {
             if event.modifierFlags.contains(.control) { rightMouseDown(with: event); return }
             onLabelMouseDown?(canvasPoint(event), event.clickCount)
         } else {
@@ -68,7 +77,9 @@ final class MapCanvasView: MTKView {
 
     override func mouseDragged(with event: NSEvent) {
         let point = canvasPoint(event)
-        if labelsMode {
+        if terrainBrushMode {
+            onBrushMouseDragged?(point)
+        } else if labelsMode {
             onLabelMouseDragged?(point, event.modifierFlags.contains(.shift))
         } else if let previous = mousePanPoint {
             onPan?(point.x - previous.x, point.y - previous.y)
@@ -77,7 +88,9 @@ final class MapCanvasView: MTKView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if labelsMode {
+        if terrainBrushMode {
+            onBrushMouseUp?(canvasPoint(event))
+        } else if labelsMode {
             onLabelMouseUp?(canvasPoint(event), event.modifierFlags.contains(.shift))
         } else if mousePanPoint != nil {
             mousePanPoint = nil
@@ -96,13 +109,15 @@ final class MapCanvasView: MTKView {
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
            event.charactersIgnoringModifiers?.lowercased() == "l" {
             onToggleLabels?()
+        } else if event.keyCode == 53 && terrainBrushMode {
+            onCancelBrush?()
         } else if event.keyCode == 53 && labelsMode {
             onClearLabelSelection?()
         } else { super.keyDown(with: event) }
     }
 
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: labelsMode ? .crosshair : .openHand)
+        addCursorRect(bounds, cursor: labelsMode || terrainBrushMode ? .crosshair : .openHand)
     }
 
     private func canvasPoint(_ event: NSEvent) -> CGPoint {

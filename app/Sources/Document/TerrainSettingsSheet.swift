@@ -52,6 +52,9 @@ struct TerrainSettingsSheet: View {
                 Button("Cancel Edit") { model.cancelDraft() }
                     .help("Escape discards only the current uncommitted gesture or text; accepted changes remain undoable.")
                     .keyboardShortcut(.cancelAction)
+                Button("Retouch…") {
+                    if model.flush() { document.showTerrainRetouch(layerID: model.layerID) }
+                }
                 Spacer()
                 Button("Done") { if model.flush() { close() } }.keyboardShortcut(.defaultAction)
             }

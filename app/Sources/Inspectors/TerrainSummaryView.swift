@@ -36,6 +36,7 @@ struct TerrainSummaryView: View {
                         .foregroundStyle(.red)
                 }
                 Button("Terrain Settings…") { document.showTerrainSettings(layerID: id) }
+                Button("Retouch Terrain…") { document.showTerrainRetouch(layerID: id) }
                 Button("Generate Contours…") { document.showContourGeneration(layerID: id) }
                 Button("Generate Class Polygons…") { document.showTerrainClassGeneration(layerID: id) }
             }

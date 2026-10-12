@@ -46,6 +46,10 @@ final class MapWindowController: NSWindowController {
         window.contentViewController = split
         self.canvas = canvas
         canvas.onLabelsModeChanged = { [weak self] enabled in self?.toolControl?.selectedSegment = enabled ? 1 : 0 }
+        canvas.onTerrainBrushModeChanged = { [weak self] enabled in
+            guard let self else { return }
+            self.toolControl?.selectedSegment = enabled ? 2 : (self.canvas?.labelsMode == true ? 1 : 0)
+        }
         let toolbar = NSToolbar(identifier: "MapToolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
@@ -56,7 +60,17 @@ final class MapWindowController: NSWindowController {
     // MARK: - View menu
 
     @IBAction func toggleLabels(_ sender: Any?) { canvas?.toggleLabels(sender) }
-    @objc private func chooseCanvasTool(_ sender: NSSegmentedControl) { canvas?.setLabelsMode(sender.selectedSegment == 1) }
+    @objc private func chooseCanvasTool(_ sender: NSSegmentedControl) {
+        if sender.selectedSegment == 2 {
+            if let document = document as? MapDocument,
+               let id = document.state.selectedLayerID,
+               document.state.layers.contains(where: { $0.id == id && $0.kind == "terrain" }) {
+                document.showTerrainRetouch(layerID: id)
+            }
+            sender.selectedSegment = canvas?.terrainBrushMode == true ? 2 : (canvas?.labelsMode == true ? 1 : 0)
+        } else { canvas?.setLabelsMode(sender.selectedSegment == 1) }
+    }
+    func setTerrainBrushMode(_ enabled: Bool) { canvas?.setTerrainBrushMode(enabled) }
     @IBAction func toggleLayersSidebar(_ sender: Any?) {
         guard let layersSidebar else { return }
         layersSidebar.animator().isCollapsed.toggle()
@@ -114,11 +128,12 @@ extension MapWindowController: NSToolbarDelegate {
         guard identifier == Self.canvasTools else { return nil }
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.label = "Canvas Tool"
-        let control = NSSegmentedControl(labels: ["Pan", "Labels"], trackingMode: .selectOne,
+        let control = NSSegmentedControl(labels: ["Pan", "Labels", "Retouch"], trackingMode: .selectOne,
                                          target: self, action: #selector(chooseCanvasTool(_:)))
-        control.selectedSegment = canvas?.labelsMode == true ? 1 : 0
+        control.selectedSegment = canvas?.terrainBrushMode == true ? 2 : (canvas?.labelsMode == true ? 1 : 0)
         control.setToolTip("Pan the map. Press L on the canvas to switch tools.", forSegment: 0)
         control.setToolTip("Select, move, rotate and edit labels. Press L on the canvas to switch tools.", forSegment: 1)
+        control.setToolTip("Open retouch controls for the selected terrain layer, then choose Paint on Map.", forSegment: 2)
         control.setAccessibilityLabel("Canvas tool")
         item.view = control
         toolControl = control

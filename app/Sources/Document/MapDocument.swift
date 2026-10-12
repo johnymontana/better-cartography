@@ -19,6 +19,7 @@ final class MapDocument: DraftAwareDocument {
     let engine = Engine()
     @MainActor lazy var state = DocumentState()
     @MainActor lazy var terrainRequests = DocumentRequests()
+    @MainActor lazy var terrainBrush = TerrainBrushController(document: self)
 
     /// Only one clipboard render at a time; closing the document discards
     /// its result even if the engine is still finishing the render.
@@ -61,6 +62,7 @@ final class MapDocument: DraftAwareDocument {
     }
 
     override func close() {
+        terrainBrush.shutdown()
         discardPendingDocumentEdits()
         terrainRequests.close()
         try? engine.closeTerrainAuthoring()
@@ -91,6 +93,7 @@ final class MapDocument: DraftAwareDocument {
                                          for saveOperation: NSDocument.SaveOperationType) -> Bool { true }
 
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
+        terrainBrush.shutdown()
         discardPendingDocumentEdits()
         terrainRequests.cancelAll()
         try super.revert(toContentsOf: url, ofType: typeName)

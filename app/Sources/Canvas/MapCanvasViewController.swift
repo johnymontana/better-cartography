@@ -16,6 +16,10 @@ final class MapCanvasViewController: NSViewController {
     private var canvas: MapCanvasView?
     private var observing = false
     private var labelEditor: CanvasLabelEditor?
+    private var terrainBrush: CanvasTerrainBrush?
+    private var brushCanvasSize = CGSize.zero
+    var onTerrainBrushModeChanged: ((Bool) -> Void)?
+    private(set) var terrainBrushMode = false
     var onLabelsModeChanged: ((Bool) -> Void)?
     private(set) var labelsMode = false
 
@@ -67,6 +71,17 @@ final class MapCanvasViewController: NSViewController {
         v.onLabelMouseUp = { [weak editor] point, shift in editor?.mouseUp(at: point, shift: shift) }
         v.labelContextMenu = { [weak editor] point in editor?.contextMenu(at: point) }
         v.onClearLabelSelection = { [weak editor] in editor?.clearSelection() }
+        let brush = CanvasTerrainBrush(model: document.terrainBrush)
+        terrainBrush = brush
+        v.onBrushMouseDown = { [weak self, weak brush] point in
+            guard let self else { return }
+            self.canvas?.finishPendingGesture()
+            if self.gestureActive { self.commitExtent() }
+            brush?.mouseDown(at: point, extent: self.extent, size: self.view.bounds.size)
+        }
+        v.onBrushMouseDragged = { [weak brush] point in brush?.mouseDragged(to: point) }
+        v.onBrushMouseUp = { [weak brush] point in brush?.mouseUp(at: point) }
+        v.onCancelBrush = { [weak brush] in brush?.cancel() }
         v.onToggleLabels = { [weak self] in self?.toggleLabels(nil) }
         renderer.onUnsettledFrame = { [weak editor] in editor?.suspend() }
         renderer.redrawWhenScenesAreReady(in: v)
@@ -106,11 +121,16 @@ final class MapCanvasViewController: NSViewController {
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        terrainBrush?.cancel()
         canvas?.finishPendingGesture()
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        if brushCanvasSize != view.bounds.size {
+            terrainBrush?.cancel()
+            brushCanvasSize = view.bounds.size
+        }
         // The map scale, which the layer list checks scale ranges at,
         // depends on the canvas size.
         document.state.setCanvasSize(view.bounds.size, engine: document.engine)
@@ -137,6 +157,7 @@ final class MapCanvasViewController: NSViewController {
         labelEditor?.suspend()
         let engineExtent = document.engine.viewExtent()
         if engineExtent != committedExtent {
+            terrainBrush?.cancel()
             committedExtent = engineExtent
             extent = engineExtent
         } else {
@@ -152,6 +173,7 @@ final class MapCanvasViewController: NSViewController {
     @IBAction func toggleLabels(_ sender: Any?) { setLabelsMode(!labelsMode) }
 
     func setLabelsMode(_ enabled: Bool) {
+        if terrainBrushMode { document.terrainBrush.setArmed(false) }
         loadViewIfNeeded()
         canvas?.finishPendingGesture()
         if gestureActive { commitExtent() }
@@ -162,6 +184,26 @@ final class MapCanvasViewController: NSViewController {
             ? "Click a label to select; drag to move; drag its handle to rotate (Shift snaps 15°). Double-click to edit text. Restore hidden labels with Reset All Labels in the layer menu. L switches to Pan; Escape clears selection."
             : "Drag to pan; scroll or pinch to zoom. Press L to edit labels."
         onLabelsModeChanged?(enabled)
+        redraw()
+    }
+
+    func setTerrainBrushMode(_ enabled: Bool) {
+        loadViewIfNeeded()
+        canvas?.finishPendingGesture()
+        if gestureActive { commitExtent() }
+        if !enabled { terrainBrush?.cancel() }
+        terrainBrushMode = enabled
+        canvas?.terrainBrushMode = enabled
+        if enabled {
+            labelsMode = false
+            canvas?.labelsMode = false
+            labelEditor?.enabled = false
+            onLabelsModeChanged?(false)
+        }
+        canvas?.toolTip = enabled
+            ? "Paint the selected terrain artwork. Escape cancels the active stroke; scroll or pinch cancels the stroke and navigates."
+            : "Drag to pan; scroll or pinch to zoom. Press L to edit labels."
+        onTerrainBrushModeChanged?(enabled)
         redraw()
     }
 
@@ -179,6 +221,7 @@ final class MapCanvasViewController: NSViewController {
     }
 
     private func pan(dx: CGFloat, dy: CGFloat) {
+        terrainBrush?.cancel()
         let shown = shownExtent
         let s = unitsPerPoint(shown)
         gestureActive = true
@@ -195,6 +238,7 @@ final class MapCanvasViewController: NSViewController {
     /// Scale the shown extent by `factor` around `point` (points from the top
     /// left), which stays under the cursor.
     private func zoom(factor: Double, at point: CGPoint) {
+        terrainBrush?.cancel()
         let shown = shownExtent
         let s = unitsPerPoint(shown)
         let ax = shown.minX + Double(point.x) * s
@@ -230,6 +274,7 @@ final class MapCanvasViewController: NSViewController {
     }
 
     @IBAction func zoomToFit(_ sender: Any?) {
+        terrainBrush?.cancel()
         do {
             if try document.engine.zoomToAll() {
                 document.registerEngineUndo(actionName: "Zoom to Fit")
