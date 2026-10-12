@@ -6,8 +6,8 @@
     "schema_version": {
       "type": "integer",
       "format": "uint32",
-      "minimum": 3,
-      "maximum": 3
+      "minimum": 4,
+      "maximum": 4
     },
     "name": {
       "type": "string"
@@ -300,6 +300,16 @@
             "crs": {
               "$ref": "#/$defs/Crs"
             },
+            "derived": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DerivedTerrainVector"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "kind": {
               "type": "string",
               "const": "table"
@@ -388,6 +398,1076 @@
           "required": [
             "kind",
             "path"
+          ]
+        }
+      ]
+    },
+    "DerivedTerrainVector": {
+      "description": "Versioned lineage shared by contour generation and future class polygons.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "input": {
+          "$ref": "#/$defs/DerivedTerrainInput"
+        },
+        "aoi": {
+          "description": "Complete sample-centre AOI. Cells connect adjacent samples inside it.",
+          "$ref": "#/$defs/GridWindow"
+        },
+        "product": {
+          "$ref": "#/$defs/DerivedTerrainProduct"
+        },
+        "fingerprint": {
+          "description": "Full SHA-256 of versioned input/settings, excluding runtime IDs and table names.",
+          "type": "string"
+        },
+        "content_revision": {
+          "description": "Full SHA-256 of sorted feature IDs, keys, geometry signatures and typed attributes.",
+          "type": "string"
+        },
+        "feature_count": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "input",
+        "aoi",
+        "product",
+        "fingerprint",
+        "content_revision",
+        "feature_count"
+      ]
+    },
+    "DerivedTerrainInput": {
+      "description": "Frozen physical input, independently usable after deleting its terrain layer.\nOnly original support is supported in v1: `preprocessing.void_fill` is None.",
+      "type": "object",
+      "properties": {
+        "source_layer": {
+          "description": "Navigation convenience, not an ownership or recomputation dependency.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainSource"
+          }
+        },
+        "grid": {
+          "$ref": "#/$defs/ProcessingGrid"
+        },
+        "preprocessing": {
+          "$ref": "#/$defs/TerrainPreprocessing"
+        },
+        "managed_files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManagedTerrainFile"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_layer",
+        "sources",
+        "grid",
+        "preprocessing",
+        "managed_files"
+      ]
+    },
+    "TerrainSource": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "location": {
+          "$ref": "#/$defs/TerrainLocation"
+        },
+        "revision": {
+          "description": "Unresolved legacy metadata is preserved but cannot be computed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRevision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "horizontal_crs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Crs"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "geo_transform": {
+          "description": "Source pixel-corner affine: [x0, dx, rx, y0, ry, dy].",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "size": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "band": {
+          "$ref": "#/$defs/TerrainBand"
+        },
+        "provenance": {
+          "$ref": "#/$defs/TerrainProvenance"
+        },
+        "preparation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PreparedTerrainSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "location",
+        "band",
+        "provenance"
+      ]
+    },
+    "TerrainLocation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "linked_file"
+            }
+          },
+          "required": [
+            "type",
+            "path"
+          ]
+        },
+        {
+          "description": "No user info, query or fragment. Credentials belong to an ephemeral\nresolver outside the document. Preparation may resolve signed URLs there.",
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "https"
+            }
+          },
+          "required": [
+            "type",
+            "url"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "file": {
+              "$ref": "#/$defs/ManagedTerrainFile"
+            },
+            "type": {
+              "type": "string",
+              "const": "managed"
+            }
+          },
+          "required": [
+            "type",
+            "file"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "template": {
+              "type": "string"
+            },
+            "encoding": {
+              "$ref": "#/$defs/TerrainEncoding"
+            },
+            "min_zoom": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "max_zoom": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "tile_size": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "terrain_tiles"
+            }
+          },
+          "required": [
+            "type",
+            "template",
+            "encoding",
+            "min_zoom",
+            "max_zoom",
+            "tile_size"
+          ]
+        },
+        {
+          "description": "Preserves unsupported legacy source parameters without treating imagery\nas elevation. Must be explicitly resolved before computation.",
+          "type": "object",
+          "properties": {
+            "source": {
+              "$ref": "#/$defs/RasterSource"
+            },
+            "type": {
+              "type": "string",
+              "const": "legacy_raster"
+            }
+          },
+          "required": [
+            "type",
+            "source"
+          ]
+        }
+      ]
+    },
+    "ManagedTerrainFile": {
+      "description": "Large durable data stays in managed files. A snapshot retains those files\nuntil all current/history/export references are released; caches do not own them.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Relative to the project package, beneath `assets/terrain/`.",
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "bytes"
+      ]
+    },
+    "TerrainEncoding": {
+      "type": "string",
+      "enum": [
+        "terrarium",
+        "mapbox_terrain_rgb"
+      ]
+    },
+    "RasterSource": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path_or_url": {
+              "type": "string"
+            },
+            "attribution": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "path_or_url"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "min_zoom": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255,
+              "default": 0
+            },
+            "max_zoom": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255,
+              "default": 19
+            },
+            "tile_size": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "default": 256
+            },
+            "subdomains": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "attribution": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "url"
+          ]
+        }
+      ]
+    },
+    "SourceRevision": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "sha256"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "etag": {
+              "type": "string"
+            },
+            "content_length": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "last_modified": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "remote"
+            }
+          },
+          "required": [
+            "type",
+            "etag",
+            "content_length"
+          ]
+        }
+      ]
+    },
+    "TerrainBand": {
+      "type": "object",
+      "properties": {
+        "band": {
+          "description": "One-based source band. Decode packed RGB before resampling, independently\nof this numeric-band path. Compare raw nodata before scale/offset.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sample_type": {
+          "description": "None preserves unprepared v1 metadata; execution requires inspection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerrainSampleType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "offset": {
+          "type": "number",
+          "format": "double"
+        },
+        "nodata": {
+          "$ref": "#/$defs/TerrainNodata"
+        },
+        "vertical_unit": {
+          "description": "Physical metres = (raw * scale + offset) * metres_per_unit.",
+          "$ref": "#/$defs/VerticalUnit"
+        },
+        "vertical_reference": {
+          "description": "Unit conversion never transforms a vertical datum.",
+          "$ref": "#/$defs/VerticalReference"
+        }
+      },
+      "required": [
+        "band",
+        "scale",
+        "offset",
+        "nodata",
+        "vertical_unit",
+        "vertical_reference"
+      ]
+    },
+    "TerrainSampleType": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "uint8",
+            "int8",
+            "uint16",
+            "int16",
+            "uint32",
+            "int32",
+            "uint64",
+            "int64",
+            "float32",
+            "float64"
+          ]
+        },
+        {
+          "description": "RGB is decoded into metres before any numeric interpolation.",
+          "type": "string",
+          "const": "packed_rgb"
+        }
+      ]
+    },
+    "TerrainNodata": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "value"
+            },
+            "value": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "nan"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Decimal strings on the wire avoid loss in clients with float JSON numbers.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "int64"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "uint64"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        }
+      ]
+    },
+    "VerticalUnit": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "international_feet",
+        "us_survey_feet",
+        "unknown"
+      ]
+    },
+    "VerticalReference": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "const": "named"
+            }
+          },
+          "required": [
+            "status",
+            "name"
+          ]
+        }
+      ]
+    },
+    "TerrainProvenance": {
+      "type": "object",
+      "properties": {
+        "dataset": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "license": {
+          "type": "string"
+        },
+        "attribution": {
+          "type": "string"
+        },
+        "source_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "acquired_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainAssumption"
+          }
+        }
+      },
+      "required": [
+        "dataset",
+        "provider",
+        "license",
+        "attribution",
+        "assumptions"
+      ]
+    },
+    "TerrainAssumption": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "value",
+        "reason"
+      ]
+    },
+    "PreparedTerrainSource": {
+      "description": "Immutable preparation result. The source's original revision remains its\ncontent identity; this manifest's hash adds ordered child/tile dependencies.",
+      "type": "object",
+      "properties": {
+        "dependency_manifest": {
+          "$ref": "#/$defs/ManagedTerrainFile"
+        },
+        "horizontal_operation": {
+          "$ref": "#/$defs/ResolvedHorizontalOperation"
+        },
+        "acquisition_zoom": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dependency_manifest",
+        "horizontal_operation"
+      ]
+    },
+    "ResolvedHorizontalOperation": {
+      "description": "Direction is processing XY -> source horizontal XY, traditional GIS axis\norder, with no transformed Z and no PROJ network access. Operation text uses\nresource basenames resolved against the verified resource list, never an\nabsolute user path or a credential-bearing URL.",
+      "type": "object",
+      "properties": {
+        "source_crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "processing_crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "pipeline": {
+          "type": "string"
+        },
+        "area_of_interest_wgs84": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "source_epoch": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "processing_epoch": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "proj_version": {
+          "type": "string"
+        },
+        "proj_db_sha256": {
+          "type": "string"
+        },
+        "grids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainProjectionResource"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_crs",
+        "processing_crs",
+        "pipeline",
+        "area_of_interest_wgs84",
+        "proj_version",
+        "proj_db_sha256",
+        "grids"
+      ]
+    },
+    "TerrainProjectionResource": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "managed_file": {
+          "description": "None means a pinned bundled resource; Some is a package-managed resource.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManagedTerrainFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256"
+      ]
+    },
+    "ProcessingGrid": {
+      "description": "Grid north is -row; X is +column. Origin is the upper-left pixel CORNER.\nCentres are origin + [(column + .5)*resolution, -(row + .5)*resolution].",
+      "type": "object",
+      "properties": {
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "resolution_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "crs",
+        "origin",
+        "resolution_m",
+        "width",
+        "height"
+      ]
+    },
+    "TerrainPreprocessing": {
+      "type": "object",
+      "properties": {
+        "resampling": {
+          "$ref": "#/$defs/TerrainResampling"
+        },
+        "void_fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoundedIdwV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resampling"
+      ]
+    },
+    "TerrainResampling": {
+      "description": "Base samples only, Catmull–Rom with signed lobes, complete nonzero support,\ncentre validity, row-major f64 accumulation and one final f32 conversion.\nA missing contributor invalidates the result; budgets instead return errors.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "algorithm": {
+              "type": "string",
+              "const": "footprint_cubic_v1"
+            },
+            "parameters": {
+              "$ref": "#/$defs/FootprintCubicV1"
+            }
+          },
+          "required": [
+            "algorithm",
+            "parameters"
+          ]
+        }
+      ]
+    },
+    "FootprintCubicV1": {
+      "type": "object",
+      "properties": {
+        "max_axis_samples": {
+          "description": "Caps reject unsupported requests; they never truncate a kernel.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "max_contributors": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "max_stencil_residual_px": {
+          "description": "Largest permitted centre/edge deviation from bilinear interpolation of\nthe four mapped corners, measured per coordinate (L-infinity) in source\npixels. Zero permits affine maps only.\nThis is a fixed nine-point distortion check, not a proof of all interior\nextrema. Native preparation must also validate the operation/AOI domain.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "max_axis_samples",
+        "max_contributors",
+        "max_stencil_residual_px"
+      ]
+    },
+    "BoundedIdwV1": {
+      "description": "Four-connected missing components; area counts full cells and radius is\nhalf the full-cell bounding-box diagonal. Components touching the processing\ndomain edge remain missing. Each target uses original valid donors inside\nits own circular radius, sorted by distance, then global row and column.",
+      "type": "object",
+      "properties": {
+        "max_hole_area_m2": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_hole_radius_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "search_radius_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "power": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_neighbors": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "max_neighbors": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "max_hole_area_m2",
+        "max_hole_radius_m",
+        "search_radius_m",
+        "power",
+        "min_neighbors",
+        "max_neighbors"
+      ]
+    },
+    "GridWindow": {
+      "description": "Integer tile address in the fixed processing grid, including any requested\nhalo. Negative origins represent off-grid support; validity handles the edge.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "y": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ]
+    },
+    "DerivedTerrainProduct": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "product": {
+              "type": "string",
+              "const": "contours"
+            },
+            "settings": {
+              "$ref": "#/$defs/ContourSettings"
+            }
+          },
+          "required": [
+            "product",
+            "settings"
+          ]
+        }
+      ]
+    },
+    "ContourSettings": {
+      "type": "object",
+      "properties": {
+        "interval": {
+          "description": "Interval and base are expressed in `unit`; stored output elevations are metres.",
+          "type": "number",
+          "format": "double"
+        },
+        "base": {
+          "type": "number",
+          "format": "double"
+        },
+        "unit": {
+          "$ref": "#/$defs/ContourUnit"
+        },
+        "index_every": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "index_offset": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "simplification": {
+          "$ref": "#/$defs/ContourSimplification"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "interval",
+        "base",
+        "unit",
+        "index_every",
+        "index_offset",
+        "simplification"
+      ]
+    },
+    "ContourUnit": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "international_feet"
+      ]
+    },
+    "ContourSimplification": {
+      "description": "Global, completed-line simplification. No display-scale generalization.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Maximum distance from the raw line in processing-grid metres.\nA candidate that fails geometry/support validation retains its raw line.",
+          "type": "object",
+          "properties": {
+            "tolerance_m": {
+              "type": "number",
+              "format": "double"
+            },
+            "method": {
+              "type": "string",
+              "const": "douglas_peucker_v1"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "tolerance_m"
           ]
         }
       ]
@@ -1380,81 +2460,6 @@
         }
       }
     },
-    "RasterSource": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "path": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "path"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "path_or_url": {
-              "type": "string"
-            },
-            "attribution": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "path_or_url"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "url": {
-              "type": "string"
-            },
-            "min_zoom": {
-              "type": "integer",
-              "format": "uint8",
-              "minimum": 0,
-              "maximum": 255,
-              "default": 0
-            },
-            "max_zoom": {
-              "type": "integer",
-              "format": "uint8",
-              "minimum": 0,
-              "maximum": 255,
-              "default": 19
-            },
-            "tile_size": {
-              "type": "integer",
-              "format": "uint32",
-              "minimum": 0,
-              "default": 256
-            },
-            "subdomains": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "attribution": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "url"
-          ]
-        }
-      ]
-    },
     "RasterStyle": {
       "description": "How a raster layer draws.",
       "type": "object",
@@ -1718,637 +2723,6 @@
         "legacy_notes"
       ]
     },
-    "TerrainSource": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "location": {
-          "$ref": "#/$defs/TerrainLocation"
-        },
-        "revision": {
-          "description": "Unresolved legacy metadata is preserved but cannot be computed.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SourceRevision"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "horizontal_crs": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Crs"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "geo_transform": {
-          "description": "Source pixel-corner affine: [x0, dx, rx, y0, ry, dy].",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 6,
-          "maxItems": 6
-        },
-        "size": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "band": {
-          "$ref": "#/$defs/TerrainBand"
-        },
-        "provenance": {
-          "$ref": "#/$defs/TerrainProvenance"
-        },
-        "preparation": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PreparedTerrainSource"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        }
-      },
-      "required": [
-        "id",
-        "location",
-        "band",
-        "provenance"
-      ]
-    },
-    "TerrainLocation": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "path": {
-              "type": "string"
-            },
-            "type": {
-              "type": "string",
-              "const": "linked_file"
-            }
-          },
-          "required": [
-            "type",
-            "path"
-          ]
-        },
-        {
-          "description": "No user info, query or fragment. Credentials belong to an ephemeral\nresolver outside the document. Preparation may resolve signed URLs there.",
-          "type": "object",
-          "properties": {
-            "url": {
-              "type": "string"
-            },
-            "type": {
-              "type": "string",
-              "const": "https"
-            }
-          },
-          "required": [
-            "type",
-            "url"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "file": {
-              "$ref": "#/$defs/ManagedTerrainFile"
-            },
-            "type": {
-              "type": "string",
-              "const": "managed"
-            }
-          },
-          "required": [
-            "type",
-            "file"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "template": {
-              "type": "string"
-            },
-            "encoding": {
-              "$ref": "#/$defs/TerrainEncoding"
-            },
-            "min_zoom": {
-              "type": "integer",
-              "format": "uint8",
-              "minimum": 0,
-              "maximum": 255
-            },
-            "max_zoom": {
-              "type": "integer",
-              "format": "uint8",
-              "minimum": 0,
-              "maximum": 255
-            },
-            "tile_size": {
-              "type": "integer",
-              "format": "uint32",
-              "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "terrain_tiles"
-            }
-          },
-          "required": [
-            "type",
-            "template",
-            "encoding",
-            "min_zoom",
-            "max_zoom",
-            "tile_size"
-          ]
-        },
-        {
-          "description": "Preserves unsupported legacy source parameters without treating imagery\nas elevation. Must be explicitly resolved before computation.",
-          "type": "object",
-          "properties": {
-            "source": {
-              "$ref": "#/$defs/RasterSource"
-            },
-            "type": {
-              "type": "string",
-              "const": "legacy_raster"
-            }
-          },
-          "required": [
-            "type",
-            "source"
-          ]
-        }
-      ]
-    },
-    "ManagedTerrainFile": {
-      "description": "Large durable data stays in managed files. A snapshot retains those files\nuntil all current/history/export references are released; caches do not own them.",
-      "type": "object",
-      "properties": {
-        "path": {
-          "description": "Relative to the project package, beneath `assets/terrain/`.",
-          "type": "string"
-        },
-        "sha256": {
-          "type": "string"
-        },
-        "bytes": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "path",
-        "sha256",
-        "bytes"
-      ]
-    },
-    "TerrainEncoding": {
-      "type": "string",
-      "enum": [
-        "terrarium",
-        "mapbox_terrain_rgb"
-      ]
-    },
-    "SourceRevision": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "value": {
-              "type": "string"
-            },
-            "type": {
-              "type": "string",
-              "const": "sha256"
-            }
-          },
-          "required": [
-            "type",
-            "value"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "etag": {
-              "type": "string"
-            },
-            "content_length": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "last_modified": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "type": {
-              "type": "string",
-              "const": "remote"
-            }
-          },
-          "required": [
-            "type",
-            "etag",
-            "content_length"
-          ]
-        }
-      ]
-    },
-    "TerrainBand": {
-      "type": "object",
-      "properties": {
-        "band": {
-          "description": "One-based source band. Decode packed RGB before resampling, independently\nof this numeric-band path. Compare raw nodata before scale/offset.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "sample_type": {
-          "description": "None preserves unprepared v1 metadata; execution requires inspection.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/TerrainSampleType"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "scale": {
-          "type": "number",
-          "format": "double"
-        },
-        "offset": {
-          "type": "number",
-          "format": "double"
-        },
-        "nodata": {
-          "$ref": "#/$defs/TerrainNodata"
-        },
-        "vertical_unit": {
-          "description": "Physical metres = (raw * scale + offset) * metres_per_unit.",
-          "$ref": "#/$defs/VerticalUnit"
-        },
-        "vertical_reference": {
-          "description": "Unit conversion never transforms a vertical datum.",
-          "$ref": "#/$defs/VerticalReference"
-        }
-      },
-      "required": [
-        "band",
-        "scale",
-        "offset",
-        "nodata",
-        "vertical_unit",
-        "vertical_reference"
-      ]
-    },
-    "TerrainSampleType": {
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "uint8",
-            "int8",
-            "uint16",
-            "int16",
-            "uint32",
-            "int32",
-            "uint64",
-            "int64",
-            "float32",
-            "float64"
-          ]
-        },
-        {
-          "description": "RGB is decoded into metres before any numeric interpolation.",
-          "type": "string",
-          "const": "packed_rgb"
-        }
-      ]
-    },
-    "TerrainNodata": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "none"
-            }
-          },
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "value"
-            },
-            "value": {
-              "type": "number",
-              "format": "double"
-            }
-          },
-          "required": [
-            "type",
-            "value"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "nan"
-            }
-          },
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "description": "Decimal strings on the wire avoid loss in clients with float JSON numbers.",
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "int64"
-            },
-            "value": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "value"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "uint64"
-            },
-            "value": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "value"
-          ]
-        }
-      ]
-    },
-    "VerticalUnit": {
-      "type": "string",
-      "enum": [
-        "metres",
-        "international_feet",
-        "us_survey_feet",
-        "unknown"
-      ]
-    },
-    "VerticalReference": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "unknown"
-            }
-          },
-          "required": [
-            "status"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "status": {
-              "type": "string",
-              "const": "named"
-            }
-          },
-          "required": [
-            "status",
-            "name"
-          ]
-        }
-      ]
-    },
-    "TerrainProvenance": {
-      "type": "object",
-      "properties": {
-        "dataset": {
-          "type": "string"
-        },
-        "provider": {
-          "type": "string"
-        },
-        "license": {
-          "type": "string"
-        },
-        "attribution": {
-          "type": "string"
-        },
-        "source_url": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "acquired_at": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "assumptions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TerrainAssumption"
-          }
-        }
-      },
-      "required": [
-        "dataset",
-        "provider",
-        "license",
-        "attribution",
-        "assumptions"
-      ]
-    },
-    "TerrainAssumption": {
-      "type": "object",
-      "properties": {
-        "field": {
-          "type": "string"
-        },
-        "value": {
-          "type": "string"
-        },
-        "reason": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "field",
-        "value",
-        "reason"
-      ]
-    },
-    "PreparedTerrainSource": {
-      "description": "Immutable preparation result. The source's original revision remains its\ncontent identity; this manifest's hash adds ordered child/tile dependencies.",
-      "type": "object",
-      "properties": {
-        "dependency_manifest": {
-          "$ref": "#/$defs/ManagedTerrainFile"
-        },
-        "horizontal_operation": {
-          "$ref": "#/$defs/ResolvedHorizontalOperation"
-        },
-        "acquisition_zoom": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint8",
-          "minimum": 0,
-          "maximum": 255
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "dependency_manifest",
-        "horizontal_operation"
-      ]
-    },
-    "ResolvedHorizontalOperation": {
-      "description": "Direction is processing XY -> source horizontal XY, traditional GIS axis\norder, with no transformed Z and no PROJ network access. Operation text uses\nresource basenames resolved against the verified resource list, never an\nabsolute user path or a credential-bearing URL.",
-      "type": "object",
-      "properties": {
-        "source_crs": {
-          "$ref": "#/$defs/Crs"
-        },
-        "processing_crs": {
-          "$ref": "#/$defs/Crs"
-        },
-        "pipeline": {
-          "type": "string"
-        },
-        "area_of_interest_wgs84": {
-          "$ref": "#/$defs/Bbox"
-        },
-        "source_epoch": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "processing_epoch": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "proj_version": {
-          "type": "string"
-        },
-        "proj_db_sha256": {
-          "type": "string"
-        },
-        "grids": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TerrainProjectionResource"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "source_crs",
-        "processing_crs",
-        "pipeline",
-        "area_of_interest_wgs84",
-        "proj_version",
-        "proj_db_sha256",
-        "grids"
-      ]
-    },
-    "TerrainProjectionResource": {
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "sha256": {
-          "type": "string"
-        },
-        "managed_file": {
-          "description": "None means a pinned bundled resource; Some is a package-managed resource.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ManagedTerrainFile"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "name",
-        "sha256"
-      ]
-    },
     "TerrainProcessing": {
       "type": "object",
       "properties": {
@@ -2362,45 +2736,6 @@
       "required": [
         "grid",
         "selection"
-      ]
-    },
-    "ProcessingGrid": {
-      "description": "Grid north is -row; X is +column. Origin is the upper-left pixel CORNER.\nCentres are origin + [(column + .5)*resolution, -(row + .5)*resolution].",
-      "type": "object",
-      "properties": {
-        "crs": {
-          "$ref": "#/$defs/Crs"
-        },
-        "origin": {
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "resolution_m": {
-          "type": "number",
-          "format": "double"
-        },
-        "width": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        },
-        "height": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "crs",
-        "origin",
-        "resolution_m",
-        "width",
-        "height"
       ]
     },
     "ProcessingSelection": {
@@ -2435,117 +2770,6 @@
             "mode"
           ]
         }
-      ]
-    },
-    "TerrainPreprocessing": {
-      "type": "object",
-      "properties": {
-        "resampling": {
-          "$ref": "#/$defs/TerrainResampling"
-        },
-        "void_fill": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BoundedIdwV1"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "resampling"
-      ]
-    },
-    "TerrainResampling": {
-      "description": "Base samples only, Catmull–Rom with signed lobes, complete nonzero support,\ncentre validity, row-major f64 accumulation and one final f32 conversion.\nA missing contributor invalidates the result; budgets instead return errors.",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "algorithm": {
-              "type": "string",
-              "const": "footprint_cubic_v1"
-            },
-            "parameters": {
-              "$ref": "#/$defs/FootprintCubicV1"
-            }
-          },
-          "required": [
-            "algorithm",
-            "parameters"
-          ]
-        }
-      ]
-    },
-    "FootprintCubicV1": {
-      "type": "object",
-      "properties": {
-        "max_axis_samples": {
-          "description": "Caps reject unsupported requests; they never truncate a kernel.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "max_contributors": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        },
-        "max_stencil_residual_px": {
-          "description": "Largest permitted centre/edge deviation from bilinear interpolation of\nthe four mapped corners, measured per coordinate (L-infinity) in source\npixels. Zero permits affine maps only.\nThis is a fixed nine-point distortion check, not a proof of all interior\nextrema. Native preparation must also validate the operation/AOI domain.",
-          "type": "number",
-          "format": "double"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "max_axis_samples",
-        "max_contributors",
-        "max_stencil_residual_px"
-      ]
-    },
-    "BoundedIdwV1": {
-      "description": "Four-connected missing components; area counts full cells and radius is\nhalf the full-cell bounding-box diagonal. Components touching the processing\ndomain edge remain missing. Each target uses original valid donors inside\nits own circular radius, sorted by distance, then global row and column.",
-      "type": "object",
-      "properties": {
-        "max_hole_area_m2": {
-          "type": "number",
-          "format": "double"
-        },
-        "max_hole_radius_m": {
-          "type": "number",
-          "format": "double"
-        },
-        "search_radius_m": {
-          "type": "number",
-          "format": "double"
-        },
-        "power": {
-          "type": "number",
-          "format": "double"
-        },
-        "min_neighbors": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "max_neighbors": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "max_hole_area_m2",
-        "max_hole_radius_m",
-        "search_radius_m",
-        "power",
-        "min_neighbors",
-        "max_neighbors"
       ]
     },
     "TerrainPipeline": {

@@ -32,6 +32,7 @@ use carto_render::{
 use serde::{Deserialize, Serialize};
 
 mod data_commands;
+pub mod derived_terrain;
 mod pmtiles;
 pub mod terrain;
 mod terrain_assets;
@@ -1787,6 +1788,7 @@ impl Session {
                 table,
                 geometry_column,
                 crs,
+                derived: None,
             },
             style,
         );
@@ -2074,6 +2076,7 @@ impl Session {
                         table,
                         geometry_column,
                         crs,
+                        ..
                     },
                 ..
             } = &layer.kind
@@ -2444,6 +2447,7 @@ impl Session {
                         table,
                         geometry_column,
                         crs,
+                        ..
                     },
                 ..
             } => Ok((table, geometry_column, crs)),
@@ -2657,7 +2661,7 @@ impl Session {
         data_type: Option<&str>,
         expr: &str,
     ) -> Result<(), SessionError> {
-        self.require_imported_attributes(id)?;
+        self.require_mutable_vector_data(id)?;
         let (table, _, _) = self.layer_table(id)?;
         let table = table.to_string();
         self.check_unlocked(Self::parse_id(id)?)?;
@@ -2744,7 +2748,7 @@ impl Session {
         id: &str,
         name: &str,
     ) -> Result<(String, String, String), SessionError> {
-        self.require_imported_attributes(id)?;
+        self.require_mutable_vector_data(id)?;
         let (table, geometry_column, _) = self.layer_table(id)?;
         self.check_unlocked(Self::parse_id(id)?)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
@@ -4346,6 +4350,7 @@ mod tests {
                 table: "countries".into(),
                 geometry_column: "geom".into(),
                 crs: Crs::WGS84,
+                derived: None,
             },
             VectorStyle::default_polygon(),
         );
@@ -6016,6 +6021,7 @@ mod tests {
                 table: "t".into(),
                 geometry_column: "geom".into(),
                 crs: Crs::WGS84,
+                derived: None,
             },
             VectorStyle::default_polygon(),
         )

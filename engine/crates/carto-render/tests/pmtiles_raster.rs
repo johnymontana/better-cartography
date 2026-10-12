@@ -44,7 +44,7 @@ fn check(crs: &str, extent: Bbox, name: &str) {
         },
         RasterStyle::default_for(4, Some(4)),
     ));
-    project.layers.push(Layer::vector("Tile boundary",VectorSource::Table{table:"outline".into(),geometry_column:"geom".into(),crs:Crs::parse_auth_string("EPSG:3857")},VectorStyle::from_json(r##"{"rules":[{"name":"outline","symbol":{"layers":[{"type":"stroke","color":"#ffffff","width":2}]}}]}"##).unwrap()));
+    project.layers.push(Layer::vector("Tile boundary",VectorSource::Table{derived:None,table:"outline".into(),geometry_column:"geom".into(),crs:Crs::parse_auth_string("EPSG:3857")},VectorStyle::from_json(r##"{"rules":[{"name":"outline","symbol":{"layers":[{"type":"stroke","color":"#ffffff","width":2}]}}]}"##).unwrap()));
     let vp = Viewport::fit(extent, 320, 200);
     let scene = build_scene_with(&db, &project, &vp, SceneOptions::default()).unwrap();
     assert!(scene.warnings.is_empty(), "{:?}", scene.warnings);

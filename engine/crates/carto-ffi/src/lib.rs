@@ -10,8 +10,10 @@ uniffi::setup_scaffolding!();
 
 mod terrain_runtime;
 pub use terrain_runtime::*;
+mod contours;
 mod raster;
 mod terrain;
+pub use contours::*;
 pub use terrain::*;
 mod package;
 pub use package::*;

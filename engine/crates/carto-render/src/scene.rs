@@ -440,6 +440,7 @@ pub(crate) fn build_fragment(
             table,
             geometry_column,
             crs,
+            ..
         } => (
             table.as_str(),
             geometry_column.as_str(),
@@ -3662,6 +3663,7 @@ mod tests {
                 table: table.into(),
                 geometry_column: "geom".into(),
                 crs: carto_core::Crs::WGS84,
+                derived: None,
             },
             style,
         )
@@ -4275,6 +4277,7 @@ mod tests {
                     table: "polar".into(),
                     geometry_column: "geom".into(),
                     crs: crs.clone(),
+                    derived: None,
                 },
                 carto_core::VectorStyle::default_polygon(),
             ));

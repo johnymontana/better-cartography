@@ -156,7 +156,7 @@ impl TerrainSourceSpec {
 /// session mutex, including while a native HTTP/header read is in progress.
 #[derive(uniffi::Object)]
 pub struct TerrainOperationControl {
-    control: core::TerrainReadControl,
+    pub(crate) control: core::TerrainReadControl,
 }
 #[uniffi::export]
 impl TerrainOperationControl {
