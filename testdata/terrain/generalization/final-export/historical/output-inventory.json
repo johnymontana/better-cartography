@@ -1,0 +1,74 @@
+{
+  "assessment-25000.pgw": {
+    "bytes": 79,
+    "sha256": "3532efa4055c874dc78691aed5a2f6665f3cfbb23ebdbf294dd995a28bb39da5"
+  },
+  "assessment-25000.png": {
+    "bytes": 131694,
+    "sha256": "a0e4a96c4a3d85b4c5a004ef2e9033702344c13b8f4148ef36834023c263ebc5"
+  },
+  "assessment-25000.prj": {
+    "bytes": 470,
+    "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+  },
+  "assessment-500000.pgw": {
+    "bytes": 79,
+    "sha256": "3532efa4055c874dc78691aed5a2f6665f3cfbb23ebdbf294dd995a28bb39da5"
+  },
+  "assessment-500000.png": {
+    "bytes": 102160,
+    "sha256": "e9e200d28205a7993ec4f60f8ea4add56b0122d43f2f5c1620141272a514a2d3"
+  },
+  "assessment-500000.prj": {
+    "bytes": 470,
+    "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+  },
+  "donor-grid.pgw": {
+    "bytes": 44,
+    "sha256": "a860734d8beeef3b372ec7881a060deae3006d1ce79235134a2256f5908c8818"
+  },
+  "donor-grid.png": {
+    "bytes": 8833,
+    "sha256": "be0af751989ef286ac48215e44d187697426247102586da7d412ad35e6cc1014"
+  },
+  "donor-grid.prj": {
+    "bytes": 470,
+    "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+  },
+  "scale100k-150.pgw": {
+    "bytes": 80,
+    "sha256": "f685d444e5fd4a23947532ae74b77db9a97f7e2a7517874090f84360c48026fc"
+  },
+  "scale100k-150.png": {
+    "bytes": 15195,
+    "sha256": "87f3e87766b809a99aae369a366a15cf2203e107fea86fba7ebbc34e36a4c5ae"
+  },
+  "scale100k-150.prj": {
+    "bytes": 470,
+    "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+  },
+  "scale100k-300.pgw": {
+    "bytes": 79,
+    "sha256": "ddb1805f56a396b85753ea3e78a7222891a791bab7499978dc73bd1dccffbfe8"
+  },
+  "scale100k-300.png": {
+    "bytes": 42209,
+    "sha256": "8292fcb2c2d779395770e9419c2373e16fabf38a0d2e052c0e8b66a3ec9f5c0a"
+  },
+  "scale100k-300.prj": {
+    "bytes": 470,
+    "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+  },
+  "scale100k-600.pgw": {
+    "bytes": 79,
+    "sha256": "3532efa4055c874dc78691aed5a2f6665f3cfbb23ebdbf294dd995a28bb39da5"
+  },
+  "scale100k-600.png": {
+    "bytes": 119119,
+    "sha256": "9668ee540fdb94869e7c41c0ed827c2ed075992a1bf7ff47e4b2df7f00714333"
+  },
+  "scale100k-600.prj": {
+    "bytes": 470,
+    "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+  }
+}

@@ -1,0 +1,160 @@
+{
+  "audited_utc": "2026-10-12T08:05:02.654808+00:00",
+  "source": "/tmp/m2-35-native/picture-fix/terrain-vectors.bcarto",
+  "snapshot": "/tmp/m2-35-native/picture-fix/continuous-3857-snapshot/saved-copy.bcarto",
+  "capture_method": "cp -cR; clone hash equality checked at capture; subsequent audit uses this immutable copy, not the now-further-edited active QA package",
+  "snapshot_file_sha256": {
+    "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+    "assets/terrain/fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489.bin": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489",
+    "data.duckdb": "6b715eece51165ea98b83d5b85005af08ed4c2a1fbbfaeeacbc2ae4e481dd164",
+    "manifest.json": "1a485f2233168abe7c56a230a4b0b774e4279be06b87ab37bb1e2d58f6c0c3fb",
+    "project.json": "ff356a2d311cec50e3251ed22f6df93ab4e55a58259a5352d3d2069a8446441b"
+  },
+  "prior_audit": "/tmp/m2-35-native/picture-fix/saved-fixture-audit.json",
+  "project_matches_original_except_crs_view_contours_visibility_continuous_pipeline_and_lock": true,
+  "additional_lock_confirmed_by_parent": "Root locked after Cmd-S and before capture; autosave legitimately persisted locked=true. Later native unlock/hide/reopen edits are not part of this snapshot.",
+  "saved_crs": {
+    "kind": "epsg",
+    "code": 3857
+  },
+  "saved_view": {
+    "extent": {
+      "min_x": 838181.4208531048,
+      "min_y": 5804136.745652109,
+      "max_x": 846813.899142841,
+      "max_y": 5810198.663740013
+    },
+    "rotation_deg": 0.0
+  },
+  "saved_map_scale_denominator": 25000.0,
+  "saved_terrain_locked": true,
+  "layer_order_unchanged": true,
+  "saved_visibility": {
+    "Natural Earth — Switzerland": true,
+    "Mattertal — tint + masked relief": true,
+    "Contours": false,
+    "QA lake polygons": true
+  },
+  "preset": {
+    "name": "QA · Continuous tint + lake",
+    "matches_after_bijective_node_id_normalization": true,
+    "canonical_pipeline_sha256": "ee7c8f867331f351b7fa9746e8db27ebd80276358aa3eeeac331db856e4aa227",
+    "saved_to_preset_node_ids": [
+      {
+        "saved": "00000000-0000-4000-8000-000000000001",
+        "preset": "00000000-0000-4000-8000-000000000001",
+        "operation": "classic"
+      },
+      {
+        "saved": "00000000-0000-4000-8000-000000000002",
+        "preset": "00000000-0000-4000-8000-000000000002",
+        "operation": "multidirectional"
+      },
+      {
+        "saved": "00000000-0000-4000-8000-000000000003",
+        "preset": "00000000-0000-4000-8000-000000000003",
+        "operation": "combine_shade_v1"
+      },
+      {
+        "saved": "00000000-0000-4000-8000-000000000004",
+        "preset": "00000000-0000-4000-8000-000000000004",
+        "operation": "shade_to_color_v1"
+      },
+      {
+        "saved": "00000000-0000-4000-8000-000000000005",
+        "preset": "00000000-0000-4000-8000-000000000005",
+        "operation": "slope_degrees_v1"
+      },
+      {
+        "saved": "00000000-0000-4000-8000-000000000006",
+        "preset": "00000000-0000-4000-8000-000000000006",
+        "operation": "aspect_degrees_v1"
+      },
+      {
+        "saved": "d61bedb8-8527-41f3-a49c-4b9fca2480fa",
+        "preset": "31300000-0000-4000-8000-000000000001",
+        "operation": "vector_mask_v1"
+      },
+      {
+        "saved": "f01bd0d4-22e0-4f83-b910-366d03519851",
+        "preset": "31300000-0000-4000-8000-000000000002",
+        "operation": "feather_mask_v1"
+      },
+      {
+        "saved": "ccd6c214-1ef4-4174-b53b-7164da8d3cbb",
+        "preset": "31300000-0000-4000-8000-000000000003",
+        "operation": "flatten_shade_v1"
+      },
+      {
+        "saved": "3ac28cef-0433-4a9f-b3b4-9c8f474484f0",
+        "preset": "31400000-0000-4000-8000-000000000001",
+        "operation": "tint_v1"
+      },
+      {
+        "saved": "353d4be7-04a6-4108-818f-c3abfd07bf9a",
+        "preset": "31400000-0000-4000-8000-000000000002",
+        "operation": "modulate_color_v1"
+      }
+    ]
+  },
+  "terrain_invariants": {
+    "sources": {
+      "equal_original_and_prior_audit": true,
+      "semantic_sha256": "955a4328acba0c4be322b9f5ccdfdf0de218b743871a2f21ba46c808c24f592d"
+    },
+    "processing": {
+      "equal_original_and_prior_audit": true,
+      "semantic_sha256": "4aa1d04b5b7e3ec5c39a099a169bf6d1ceb3255bdc6ef9ce47bf74e7d6a6f57a"
+    },
+    "preprocessing": {
+      "equal_original_and_prior_audit": true,
+      "semantic_sha256": "c697caf7e6f9758d204618968d7f527a58b9702d115bae64ca216dd85fa87418"
+    },
+    "managed_files": {
+      "equal_original_and_prior_audit": true,
+      "semantic_sha256": "e2296e1cd3023b4c52044d7e8fbfb669ba599ac6992c9f68cf7b1c2e382204c5"
+    },
+    "map_scale_denominator": {
+      "equal_original_and_prior_audit": true,
+      "semantic_sha256": "a799502bfb3db86376bd0faead6a3acf165243f83c3104e26f6b4d2bf1587e80"
+    }
+  },
+  "managed_assets_equal_prior": true,
+  "project_presets_unchanged": true,
+  "db_previous_byte_sha256": "54c785b5d22219ecb6ffa3f255a88571bb361bf4d4ae20e121861a19cdfd6c19",
+  "db_current_byte_sha256": "6b715eece51165ea98b83d5b85005af08ed4c2a1fbbfaeeacbc2ae4e481dd164",
+  "database_comparison": {
+    "status": "all visible and hidden vector layer tables match original baseline",
+    "method": "Bounded SELECT via already-built exact-CI CLI on disposable cloned databases; all columns except native geometry plus rowid and exact ST_AsWKB geometry compared in deterministic order. No render/build.",
+    "cli": "<repository>/.claude/worktrees/localci/engine/target/debug/carto",
+    "cli_sha256": "fc3dd37fd2cba669f63a20fe38d22dd5f53e4ed95933edd60561b07eadceec56",
+    "tables": {
+      "natural_earth_switzerland": {
+        "layer": "Natural Earth — Switzerland",
+        "row_count": 1,
+        "feature_ids_attributes_and_exact_wkb_equal": true,
+        "baseline_semantic_sha256": "281bb44629ec762a2b3a568e0d27674f2001c7c3d7d2ae309c5ab9dc2a389def",
+        "current_semantic_sha256": "281bb44629ec762a2b3a568e0d27674f2001c7c3d7d2ae309c5ab9dc2a389def",
+        "query": "SELECT rowid AS __audit_feature_id, * EXCLUDE (\"geom\"), hex(ST_AsWKB(\"geom\")) AS __audit_geometry_wkb FROM \"natural_earth_switzerland\" ORDER BY rowid LIMIT 10001"
+      },
+      "__carto_derived_260df32a51f647949039ad0e77f6f15e": {
+        "layer": "Contours",
+        "row_count": 26,
+        "feature_ids_attributes_and_exact_wkb_equal": true,
+        "baseline_semantic_sha256": "fdddb22f9f5f54535dca15cb005b252da1cd81b751dd17b73ed0fb43ffbeb209",
+        "current_semantic_sha256": "fdddb22f9f5f54535dca15cb005b252da1cd81b751dd17b73ed0fb43ffbeb209",
+        "query": "SELECT rowid AS __audit_feature_id, * EXCLUDE (\"geom\"), hex(ST_AsWKB(\"geom\")) AS __audit_geometry_wkb FROM \"__carto_derived_260df32a51f647949039ad0e77f6f15e\" ORDER BY rowid LIMIT 10001"
+      },
+      "qa_lake": {
+        "layer": "QA lake polygons",
+        "row_count": 2,
+        "feature_ids_attributes_and_exact_wkb_equal": true,
+        "baseline_semantic_sha256": "7fa55b575ff1ee9af471f20adc564e2abb8bade6e7bfc24484ee531aad49b3f4",
+        "current_semantic_sha256": "7fa55b575ff1ee9af471f20adc564e2abb8bade6e7bfc24484ee531aad49b3f4",
+        "query": "SELECT rowid AS __audit_feature_id, * EXCLUDE (\"geom\"), hex(ST_AsWKB(\"geom\")) AS __audit_geometry_wkb FROM \"qa_lake\" ORDER BY rowid LIMIT 10001"
+      }
+    },
+    "prior_saved_db_rows_available": false,
+    "limit": "The prior saved-fixture-audit retained a database hash but not its bytes or row digest. Current-to-original feature equality is directly proven; direct current-to-that-intermediate-save row comparison is unavailable. No intervening feature edit was reported."
+  }
+}

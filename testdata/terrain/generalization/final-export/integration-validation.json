@@ -1,0 +1,16 @@
+{
+  "status": "PASS lightweight source-only integration checks",
+  "base": "a98be4e6d5aef806aeba04ad9a9265a6b1023048",
+  "python_syntax_files": 5,
+  "historical_retained_files_byte_identical": 60,
+  "export_artifacts_hash_verified": 18,
+  "frozen_oracle_and_plan_hashes": "exact",
+  "fixture_recipe_and_recorded_source_hashes": "exact at branch base",
+  "home_path_scan": "no machine-home prefixes",
+  "data_and_build_outputs": "no DEM, database, package, raw-height lattice, bytecode or native build artifacts",
+  "runtime_execution": "none during integration; historical execution is separately recorded",
+  "original_prepared_bundle": "all manifest entries still exact",
+  "snapshot_date": "2026-10-12",
+  "branch_ci_at_preparation": "pending",
+  "merge_gate_record": "Recorded separately in the evidence pull request; this snapshot asserts no later-head result"
+}

@@ -1,0 +1,9 @@
+{
+  "purpose": "fixed viewport/sampling engineering comparison only",
+  "physical_scale": 100000,
+  "authoring_scales": [
+    25000,
+    500000
+  ],
+  "warning": "These controlled comparison images are not matched-scale25k/500k printed products or a human cartographer review."
+}

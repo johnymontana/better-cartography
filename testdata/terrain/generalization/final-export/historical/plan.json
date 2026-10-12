@@ -1,0 +1,147 @@
+{
+  "status": "planned only; no CLI/render executed",
+  "source_package": "/tmp/m2-downstream-native/scaleblend.bcarto",
+  "source_inventory": {
+    "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+      "bytes": 1049710,
+      "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+    },
+    "assets/terrain/fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489.bin": {
+      "bytes": 1214,
+      "sha256": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489"
+    },
+    "manifest.json": {
+      "bytes": 105,
+      "sha256": "6ce6939401fc614aeb997c9676a834f1afe5852f71e50a755a73bdb35a77b86a"
+    },
+    "project.json": {
+      "bytes": 16765,
+      "sha256": "2f9776dc854787bd2859a71bc87b28ee11f66b8de0cf4c172ae6ccfd47996a36"
+    }
+  },
+  "cli": "/tmp/m2-315-native/bin/carto-cd6496a",
+  "cli_sha256": "40735306a2ea099767dc2d659bae7d9b610b635e34547287e86aea3c86bce394",
+  "cli_source": "cd6496ac254fdb0a2ed7108165407174ee045351",
+  "merged_export": "a98be4e6d5aef806aeba04ad9a9265a6b1023048",
+  "layer": "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+  "source_scale": 500000.0,
+  "test_scale": 100000,
+  "coarse_weight": 0.46275642631951835,
+  "page_mm": [
+    30,
+    30
+  ],
+  "extent": [
+    2608731.6749807,
+    1111122.39397941,
+    2611731.6749807,
+    1114122.39397941
+  ],
+  "outputs": [
+    {
+      "dpi": 150,
+      "width": 177,
+      "height": 177
+    },
+    {
+      "dpi": 300,
+      "width": 354,
+      "height": 354
+    },
+    {
+      "dpi": 600,
+      "width": 709,
+      "height": 709
+    }
+  ],
+  "grid": {
+    "crs": {
+      "kind": "epsg",
+      "code": 2056
+    },
+    "origin": [
+      2608296.6749807,
+      1114587.39397941
+    ],
+    "resolution_m": 30.0,
+    "width": 129,
+    "height": 131
+  },
+  "node_operations": [
+    {
+      "type": "bilateral_v1",
+      "elevation": {
+        "input": "original_elevation"
+      },
+      "spatial_sigma_m": 15.0,
+      "range_sigma_m": 30.0,
+      "truncate_sigma": 3.0
+    },
+    {
+      "type": "perona_malik_v1",
+      "elevation": {
+        "input": "original_elevation"
+      },
+      "diffusion_sigma_m": 60.0,
+      "gradient_threshold": 0.8
+    },
+    {
+      "type": "multidirectional",
+      "elevation": {
+        "input": "node",
+        "id": "00000000-0000-4000-8000-000000000001"
+      },
+      "algorithm": "mark_v1",
+      "altitude_deg": 45.0,
+      "z_factor": 1.0
+    },
+    {
+      "type": "multidirectional",
+      "elevation": {
+        "input": "node",
+        "id": "00000000-0000-4000-8000-000000000002"
+      },
+      "algorithm": "mark_v1",
+      "altitude_deg": 45.0,
+      "z_factor": 1.0
+    },
+    {
+      "type": "scale_blend_shade_v1",
+      "fine": {
+        "input": "node",
+        "id": "00000000-0000-4000-8000-000000000003"
+      },
+      "coarse": {
+        "input": "node",
+        "id": "00000000-0000-4000-8000-000000000004"
+      },
+      "scale_anchors": [
+        25000.0,
+        500000.0
+      ]
+    },
+    {
+      "type": "shade_to_color_v1",
+      "shade": {
+        "input": "node",
+        "id": "00000000-0000-4000-8000-000000000005"
+      }
+    }
+  ],
+  "quantization_straight_codes": 2,
+  "backend_pair_error_linear": 0.0002,
+  "arithmetic_slack_linear": 1e-07,
+  "worldfile_tolerance_m": 1e-09,
+  "required_alpha": 255,
+  "required_grayscale": true,
+  "sampling": "independent bilinear centre reference + exact separable physical footprint integration; no nominal factor resize",
+  "oracle_scope": "DPI and physical sampling consistency of fixed graph; generalization algorithms independently covered by accepted core tests, not independently reimplemented here",
+  "known_limits": [
+    "No native or #40 human review inferred",
+    "No named feature selected yet; review controls must be fixed from independent topography before scale-pair assessment",
+    "No GPU/performance claim from Auto CLI",
+    "Quantization bounds apply only to mandatory opaque AOI and donors; partial/missing support refuses rather than excluding pixels"
+  ],
+  "backend_per_field_error_linear": 0.0001,
+  "footprint_backend_bound": "(2 + sum(abs(donor_coefficient_difference))) * 1e-4 + 1e-7"
+}

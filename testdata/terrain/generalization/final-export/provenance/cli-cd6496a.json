@@ -1,0 +1,10 @@
+{
+  "source_commit": "cd6496ac254fdb0a2ed7108165407174ee045351",
+  "git_status": "",
+  "binary": "<repository>/.claude/worktrees/m2-terrain-export/engine/target/debug/carto",
+  "bytes": 98121208,
+  "sha256": "40735306a2ea099767dc2d659bae7d9b610b635e34547287e86aea3c86bce394",
+  "build_command": "CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 cargo build --workspace --bin carto",
+  "log": "/tmp/m2-315-final-cli-workspace-build.log",
+  "engine_source_sha256": "1ce28075c09ab4088c89e3cd408ad1a90b7e24e8589d599eef9ba3fa73d0825e"
+}

@@ -1,10 +1,20 @@
 # Ground-unit generalization references (#32)
 
-This directory records repeatable algorithm settings and validation gates. Native
-authoring steps below remain pending until the tested app is available; automated
-algorithm checks do not constitute human cartographic quality acceptance. The six authoritative, embedded JSON presets are in
+This directory records repeatable algorithm settings and validation gates. The
+foundation-era native procedure below is retained for repeatability; completed
+evidence is linked separately. Automated algorithm checks do not constitute human
+cartographic quality acceptance. The six authoritative, embedded JSON presets are in
 `engine/crates/carto-session/src/terrain/presets/`. A future change to their
 published defaults must use a new versioned preset identity/revision.
+
+Actual downstream canvas and physical-DPI evidence is recorded in
+[final-export/README.md](final-export/README.md). It combines accepted #35 zoom
+and persistence checks, genuine Swiss ScaleBlend 150/300/600-DPI exports, and a
+DEM-backed 25k/500k engineering comparison. A typed CLI fixture recipe removes
+dependence on retained native QA packages. The native steps below are the earlier
+foundation protocol; current results and their exact tested builds are in that
+report. This does not complete #40's v1 workflow/visual-sanity gates, #479's
+two-cartographer/Eduard review or #320 qualification.
 
 ## Discrete definitions
 

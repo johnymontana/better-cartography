@@ -1,0 +1,50 @@
+{
+  "sources": [
+    {
+      "location": {
+        "type": "linked_file",
+        "path": "/absolute/path/to/testdata/downloads/terrain/alps-mattertal.tif"
+      },
+      "band": 1,
+      "horizontal_crs": null,
+      "vertical_unit": "metres",
+      "expected_revision": {
+        "type": "sha256",
+        "value": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+      },
+      "tile_selection": null
+    }
+  ],
+  "ownership": "managed_copy",
+  "processing": {
+    "mode": "explicit",
+    "grid": {
+      "crs": {
+        "kind": "epsg",
+        "code": 2056
+      },
+      "origin": [
+        2608296.6749807,
+        1114587.39397941
+      ],
+      "resolution_m": 30.0,
+      "width": 129,
+      "height": 131
+    }
+  },
+  "preprocessing": {
+    "resampling": {
+      "algorithm": "footprint_cubic_v1",
+      "parameters": {
+        "max_axis_samples": 256,
+        "max_contributors": 65536,
+        "max_stencil_residual_px": 0.01
+      }
+    },
+    "void_fill": null
+  },
+  "map_scale_denominator": 500000.0,
+  "pipeline": null,
+  "parent": null,
+  "index": null
+}
