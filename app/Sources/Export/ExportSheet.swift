@@ -130,6 +130,7 @@ private struct ExportOptionsForm: View {
                 }
                 .labelsHidden()
             }
+            .accessibilityElement(children: .contain)
             LabeledContent("South, North") {
                 HStack(spacing: 6) {
                     extentField("Min Y", value: $runner.customExtent.minY)
@@ -137,6 +138,7 @@ private struct ExportOptionsForm: View {
                 }
                 .labelsHidden()
             }
+            .accessibilityElement(children: .contain)
         }
         LabeledContent(options.format.isRaster ? "Pixel size" : "Point size") {
             Text(pixelSizeText).monospacedDigit().foregroundStyle(.secondary)
@@ -148,6 +150,8 @@ private struct ExportOptionsForm: View {
         TextField(title, value: value, format: .number.precision(.fractionLength(0...6)).grouping(.never))
             .frame(width: 130)
             .help("\(title), in map units")
+            .accessibilityLabel("\(title), map units")
+            .accessibilityIdentifier("export-extent-\(title)")
     }
 
     private var pixelSizeText: String {
@@ -181,12 +185,17 @@ private struct ExportOptionsForm: View {
                 HStack(spacing: 6) {
                     TextField("Width", value: $runner.options.pixelWidth, format: .number)
                         .frame(width: 80)
+                        .accessibilityLabel("Pixel width")
+                        .accessibilityIdentifier("export-pixel-width")
                     Text("×")
                     TextField("Height", value: $runner.options.pixelHeight, format: .number)
                         .frame(width: 80)
+                        .accessibilityLabel("Pixel height")
+                        .accessibilityIdentifier("export-pixel-height")
                 }
                 .labelsHidden()
             }
+            .accessibilityElement(children: .contain)
         } else {
             pageControls
         }
@@ -199,13 +208,18 @@ private struct ExportOptionsForm: View {
                 }
                 .labelsHidden()
                 .frame(width: 100)
+                .accessibilityLabel("Resolution preset, dots per inch")
+                .accessibilityIdentifier("export-resolution-preset")
                 TextField("dpi", value: $runner.options.dpi, format: .number.precision(.fractionLength(0...2)))
                     .frame(width: 60)
                     .labelsHidden()
                     .help("A custom resolution in dots per inch; it sets the size of text and strokes in pixels")
+                    .accessibilityLabel("Resolution, dots per inch")
+                    .accessibilityIdentifier("export-resolution-dpi")
                 Text("dpi").foregroundStyle(.secondary)
             }
         }
+        .accessibilityElement(children: .contain)
         LabeledContent("Image") {
             let size = options.pixelSize
             Text("\(size.width) × \(size.height) px").monospacedDigit().foregroundStyle(.secondary)
@@ -274,30 +288,41 @@ private struct ExportOptionsForm: View {
                 }
                 .labelsHidden()
                 .frame(width: 110)
+                .accessibilityLabel("Paper preset")
                 if options.paper != .custom {
                     Picker("Orientation", selection: $runner.options.orientation) {
                         ForEach(PageOrientation.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
+                    .accessibilityLabel("Page orientation")
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         LabeledContent("Page") {
             HStack(spacing: 6) {
                 TextField("Width", value: pageLength(width: true), format: .number.precision(.fractionLength(0...2)))
                     .frame(width: 70)
+                    .accessibilityLabel("Page width, \(options.pageUnit == .mm ? "millimetres" : "inches")")
+                    .accessibilityIdentifier("export-page-width")
                 Text("×")
                 TextField("Height", value: pageLength(width: false), format: .number.precision(.fractionLength(0...2)))
                     .frame(width: 70)
+                    .accessibilityLabel("Page height, \(options.pageUnit == .mm ? "millimetres" : "inches")")
+                    .accessibilityIdentifier("export-page-height")
                 Picker("Unit", selection: $runner.options.pageUnit) {
                     ForEach(PageUnit.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 80)
+                .accessibilityLabel("Page unit")
             }
             .labelsHidden()
         }
+        // LabeledContent otherwise merges several interactive controls into
+        // one AX row in a columns Form, hiding their editable values.
+        .accessibilityElement(children: .contain)
     }
 
     /// Choosing Custom starts from the page shown.
