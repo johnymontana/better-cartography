@@ -234,7 +234,7 @@ pub(super) fn render_with_resources(
     )
 }
 #[allow(clippy::too_many_arguments)]
-fn render_resources_with_limits(
+pub(super) fn render_resources_with_limits(
     plan: &CompiledTerrainPlan,
     provider: &mut dyn ElevationProvider,
     masks: &mut dyn VectorMaskProvider,

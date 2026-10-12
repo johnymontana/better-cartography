@@ -351,7 +351,15 @@ impl PreparedRetouchResources {
     pub fn open(&self, max_work: u64) -> RetouchResourceReader<'_> {
         RetouchResourceReader {
             prepared: self,
-            work: RetouchWork::new(max_work),
+            work: ReaderWork::Owned(RetouchWork::new(max_work)),
+        }
+    }
+    /// A page/export owns one counter across all layers, windows and retries.
+    /// Reopening native resources must not reset the admitted distance work.
+    pub fn open_with_work<'a>(&'a self, work: &'a mut RetouchWork) -> RetouchResourceReader<'a> {
+        RetouchResourceReader {
+            prepared: self,
+            work: ReaderWork::Borrowed(work),
         }
     }
 }
@@ -391,7 +399,19 @@ fn retouch_revision(layer: &TerrainRetouchLayer, strokes: &[IndexedStroke]) -> R
 }
 pub struct RetouchResourceReader<'a> {
     prepared: &'a PreparedRetouchResources,
-    work: RetouchWork,
+    work: ReaderWork<'a>,
+}
+enum ReaderWork<'a> {
+    Owned(RetouchWork),
+    Borrowed(&'a mut RetouchWork),
+}
+impl ReaderWork<'_> {
+    fn get_mut(&mut self) -> &mut RetouchWork {
+        match self {
+            Self::Owned(work) => work,
+            Self::Borrowed(work) => work,
+        }
+    }
 }
 impl TerrainRetouchProvider for RetouchResourceReader<'_> {
     fn validate_grid(&self, grid: &ProcessingGrid) -> Result<()> {
@@ -452,7 +472,7 @@ impl TerrainRetouchProvider for RetouchResourceReader<'_> {
                 &layer.descriptor.grid,
                 control,
             )?;
-            field.apply(&decoded, &mut self.work, control)?;
+            field.apply(&decoded, self.work.get_mut(), control)?;
         }
         Ok(field)
     }
@@ -563,6 +583,36 @@ mod tests {
             assert_eq!(field.coefficients(), &[[0.5, 0.]]);
             assert!(c.used_bytes() > 0);
         }
+        assert_eq!(c.used_bytes(), 0);
+    }
+    #[test]
+    fn reopened_readers_share_one_cumulative_distance_allowance() {
+        let dir = tempfile::tempdir().unwrap();
+        let (layer, _) = fixture(dir.path());
+        let c = control();
+        let prepared = open(dir.path(), &layer, &c).unwrap();
+        let window = GridWindow {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        };
+        let mut work = RetouchWork::new(16);
+        {
+            let mut first = prepared.open_with_work(&mut work);
+            let field = first.read(layer.id, window, &c).unwrap();
+            assert_eq!(field.coefficients(), &[[0.5, 0.]]);
+        }
+        assert_eq!(work.used(), 16);
+        {
+            let mut next = prepared.open_with_work(&mut work);
+            assert!(matches!(
+                next.read(layer.id, window, &c),
+                Err(TerrainReadError::UnsupportedFootprint(_))
+            ));
+        }
+        assert_eq!(work.used(), 16);
+        drop(prepared);
         assert_eq!(c.used_bytes(), 0);
     }
     #[test]

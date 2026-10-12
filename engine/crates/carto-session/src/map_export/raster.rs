@@ -23,13 +23,53 @@ pub(super) const TILE: u32 = 256;
 const MAX_PAGE_PIXELS: u64 = 1_000_000_000;
 const MAX_PAGE_CONTRIBUTIONS: u64 = 1_024_000_000;
 
+fn retouch_work_limit() -> u64 {
+    #[cfg(test)]
+    if let Some(limit) = RETOUCH_TEST_LIMIT.get() {
+        return limit;
+    }
+    carto_data::terrain::retouch::DEFAULT_RETOUCH_WORK
+}
+
+#[cfg(test)]
+thread_local! {
+    static RETOUCH_TEST_LIMIT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Exercise the actual format writers at a small deterministic distance cap.
+/// The override is local to one test thread and restores its previous value.
+#[cfg(test)]
+pub(super) struct RetouchWorkLimit(Option<u64>);
+#[cfg(test)]
+impl RetouchWorkLimit {
+    pub fn new(limit: u64) -> Self {
+        Self(RETOUCH_TEST_LIMIT.replace(Some(limit)))
+    }
+}
+#[cfg(test)]
+impl Drop for RetouchWorkLimit {
+    fn drop(&mut self) {
+        RETOUCH_TEST_LIMIT.set(self.0);
+    }
+}
+
 /// Shared across all terrain layers and tiles. Work is admitted before each
 /// callback, including failed/outside samples; splitting a page cannot reset it.
-#[derive(Default)]
 pub(super) struct ExportWork {
     contributions: u64,
     transforms: u64,
     windows: u64,
+    retouch: carto_terrain::retouch::RetouchWork,
+}
+impl Default for ExportWork {
+    fn default() -> Self {
+        Self {
+            contributions: 0,
+            transforms: 0,
+            windows: 0,
+            retouch: carto_terrain::retouch::RetouchWork::new(retouch_work_limit()),
+        }
+    }
 }
 impl ExportWork {
     pub fn render(
@@ -56,7 +96,7 @@ impl ExportWork {
                 "export terrain work budget exhausted; reduce extent, page size or DPI".into(),
             ));
         }
-        let image = worker.render_with_limits(executor, grid, limits)?;
+        let image = worker.render_with_retouch_work(executor, grid, limits, &mut self.retouch)?;
         self.contributions += image.stats.candidate_contributions;
         self.transforms += image.stats.transform_samples;
         self.windows += image.stats.executed_windows;

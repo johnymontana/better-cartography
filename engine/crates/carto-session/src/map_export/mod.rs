@@ -122,3 +122,12 @@ mod metadata_tests;
 
 #[cfg(test)]
 mod dpi_tests;
+
+#[cfg(test)]
+mod retouch_work_tests;
+
+#[cfg(test)]
+mod retouch_tests;
+
+#[cfg(test)]
+mod retouch_dpi_tests;

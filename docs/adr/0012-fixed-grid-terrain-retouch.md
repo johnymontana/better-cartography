@@ -59,6 +59,11 @@ encoded artwork. Coordinates are bounded to ±2^50 ticks. Buffers and retained
 metadata require admission before allocation. The worker has an explicit
 distance-test work limit; it fails rather than changing resolution, spacing or
 coverage. It polls cancellation while reading, normalizing and rasterizing.
+The initial allowance is 256 million subcell-to-segment distance tests. A whole
+export shares one counter across all terrain layers, output tiles and retries;
+opening another resource reader does not reset it. Cached results incur no
+distance work when they do not replay strokes. Single-window/canvas APIs keep
+their independently bounded call allowance.
 
 Preparation verifies content hashes, the complete ordered manifest, and every
 stroke's claimed bounds before those bounds may skip I/O during rendering.
@@ -78,9 +83,12 @@ the durable document without a command.
 
 Canvas and immutable captures use the existing executor and warp with an
 additional prepared artwork provider. They do not add a renderer or a second
-native-process memory allowance. The #315 merge must preserve its durable
-capture policy and use the same resources for export; it is a qualification
-dependency, not an excuse to infer export parity from a preview.
+native-process memory allowance. Effective captures retain private preview
+assets; durable export captures retain only committed assets and ignore
+transient comparisons. The published immutable export owns those resources
+after Undo, reset, layer removal or document closure. Its own cancellation
+control governs subsequent reads. PNG, GeoTIFF and SVG use the same retained
+worker and resource-aware warp with the shared job work counter.
 
 ## Refresh and qualification
 

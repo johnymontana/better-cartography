@@ -174,12 +174,30 @@ impl TerrainRenderWorker {
         output: TerrainOutputGrid,
         limits: warp::WarpLimits,
     ) -> Result<ImmutableTerrainImage> {
+        let mut work = carto_terrain::retouch::RetouchWork::new(
+            carto_data::terrain::retouch::DEFAULT_RETOUCH_WORK,
+        );
+        self.render_with_retouch_work(executor, output, limits, &mut work)
+    }
+
+    /// Export supplies one counter for every layer/tile, including retries.
+    /// Resources retain their immutable file leases; only this worker's control
+    /// governs replay cancellation after the document has closed.
+    pub(crate) fn render_with_retouch_work(
+        &mut self,
+        executor: &mut TerrainExecutor,
+        output: TerrainOutputGrid,
+        limits: warp::WarpLimits,
+        work: &mut carto_terrain::retouch::RetouchWork,
+    ) -> Result<ImmutableTerrainImage> {
         self.control.check_cancelled()?;
         self.provider.check_sources()?;
-        let image = warp::render_with_limits(
+        let mut retouch = self.snapshot.artwork.resources.open_with_work(work);
+        let image = warp::render_resources_with_limits(
             &self.snapshot.plan,
             &mut self.provider,
             &mut self.snapshot.masks,
+            &mut retouch,
             executor,
             &self.transform,
             output,

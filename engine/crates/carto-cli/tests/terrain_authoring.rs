@@ -165,6 +165,9 @@ fn retouch_cli_replays_the_exact_shared_stroke_and_refuses_invalid_files_atomica
     for (path, bytes) in &physical {
         assert_eq!(fs::read(package.join(path)).unwrap(), *bytes);
     }
+    // Both adapters now consume the retained artwork through the immutable
+    // Final export worker. The original raster is already deleted above.
+    let painted = retouch_export_parity(&package, &shared, &layer, dir.path(), "painted");
     let before = files(&package);
     let mut invalid = stroke;
     invalid.brush.hardness = 1.5;
@@ -183,9 +186,103 @@ fn retouch_cli_replays_the_exact_shared_stroke_and_refuses_invalid_files_atomica
         .unwrap();
     success(&package, &["retouch-enable", &layer, &id, "false"]);
     assert_shared(&package, &shared);
+    let disabled = retouch_export_parity(&package, &shared, &layer, dir.path(), "disabled");
+    assert_ne!(
+        painted, disabled,
+        "parity must observe actual artwork, not two empty exports"
+    );
     shared.reset_terrain_retouch(&layer, edits).unwrap();
     success(&package, &["retouch-reset", &layer, &id]);
     assert_shared(&package, &shared);
+}
+
+fn retouch_export_parity(
+    package: &Path,
+    session: &Session,
+    layer: &str,
+    directory: &Path,
+    suffix: &str,
+) -> Vec<u8> {
+    use carto_session::map_export::{
+        ExportCommitState, MapExportControl, MapExportFormat, MapExportOptions,
+    };
+    let before = files(package);
+    let expected = directory.join(format!("session-{suffix}.png"));
+    let c = MapExportControl::from_terrain(
+        carto_session::terrain::TerrainReadControl::new(256 << 20).unwrap(),
+    );
+    let options = MapExportOptions {
+        size: carto_session::ExportSize::Pixels {
+            width: 64,
+            height: 64,
+            dpi: 150.,
+        },
+        extent: session.data_extent().unwrap(),
+        terrain_layer: Some(layer.parse().unwrap()),
+        format: MapExportFormat::Raster {
+            format: carto_session::RasterFormat::Png,
+            bits: 8,
+            background: None,
+            world_file: true,
+        },
+    };
+    let result = session
+        .finish_map_export(
+            session
+                .capture_map_export(options, &c)
+                .unwrap()
+                .prepare()
+                .unwrap(),
+        )
+        .unwrap()
+        .run(&expected, &mut |_| true);
+    assert_eq!(
+        result.publication.state,
+        ExportCommitState::Committed,
+        "{:?}",
+        result.publication.diagnostic
+    );
+    let actual = directory.join(format!("cli-{suffix}.png"));
+    let output = Command::new(env!("CARGO_BIN_EXE_carto"))
+        .arg("export")
+        .arg(package)
+        .arg("--out")
+        .arg(&actual)
+        .args([
+            "--width",
+            "64",
+            "--height",
+            "64",
+            "--dpi",
+            "150",
+            "--extent",
+            "all",
+            "--terrain-layer",
+            layer,
+            "--transparent",
+            "--world-file",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let expected_pixels = carto_testkit::golden::read_png(&expected).unwrap().rgba;
+    let actual_pixels = carto_testkit::golden::read_png(&actual).unwrap().rgba;
+    assert_eq!(actual_pixels, expected_pixels);
+    assert!(actual_pixels.chunks_exact(4).any(|p| p[3] > 0));
+    for extension in ["pgw", "prj"] {
+        assert_eq!(
+            fs::read(actual.with_extension(extension)).unwrap(),
+            fs::read(expected.with_extension(extension)).unwrap()
+        );
+    }
+    assert_eq!(files(package), before);
+    drop(result);
+    assert_eq!(c.terrain().used_bytes(), 0);
+    actual_pixels
 }
 
 #[test]
