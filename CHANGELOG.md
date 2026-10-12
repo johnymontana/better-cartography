@@ -16,6 +16,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   bounded executor (#31).
 
 ### Added
+- Editable metre-based hypsometric/bathymetric tint ramps with continuous or stepped
+  linear-light interpolation and explicit reference elevation. CPU/Metal color
+  modulation preserves tint coverage when combining relief, while presets and
+  document commands retain exact ramp settings (#314).
 - Editable typed terrain masks for physical ranges and polygon coverage, with ground-unit
   feathering, relief flattening, bounded preparation and selective dependency caching.
   Broken references remain repairable; canvas/export integration remains pending (#313).
