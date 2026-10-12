@@ -6,9 +6,11 @@
 mod bounds_tests;
 #[cfg(test)]
 mod quality_tests;
+mod reporting;
 #[cfg(test)]
 mod scene_tests;
 mod snapshot;
+pub use reporting::{SubmittedTerrainImage, TerrainCanvasReport};
 #[cfg(test)]
 mod source_verification_tests;
 #[cfg(test)]
@@ -21,7 +23,7 @@ pub use snapshot::{
     TerrainRenderCapture, TerrainRenderCapturePolicy, TerrainRenderPublication,
     TerrainRenderRevalidation, TerrainRenderWorker,
 };
-pub use warp::WarpStats;
+pub use warp::{WarpStats, WarpTimings};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -30,6 +32,7 @@ use std::{
         Arc, Condvar, Mutex, OnceLock, Weak,
         atomic::{AtomicU64, Ordering},
     },
+    time::Instant,
 };
 
 use crate::{
@@ -40,7 +43,7 @@ use crate::{
 };
 use carto_core::{
     Crs, Layer, LayerId, LayerKind, Project,
-    display_list::{DisplayList, Group, ImageItem, Item},
+    display_list::{DisplayList, Group, ImageItem, Item, TerrainImageOrigin},
     terrain::*,
 };
 use carto_data::terrain::{
@@ -981,6 +984,7 @@ impl TerrainSceneSource for TerrainSceneController {
             };
         };
         entry.generation = generation;
+        let requested_at = Instant::now();
         entry.requested = Some(grid);
         entry.stage = TerrainRenderStage::Queued;
         entry.blocked_capacity_epoch = None;
@@ -1003,6 +1007,11 @@ impl TerrainSceneSource for TerrainSceneController {
             channel,
             generation,
             move |executor, control| {
+                let worker_started = Instant::now();
+                let queue_ns = worker_started
+                    .duration_since(requested_at)
+                    .as_nanos()
+                    .min(u128::from(u64::MAX)) as u64;
                 let lease = snapshot.alive.register(control).map_err(session_error)?;
                 lease.check().map_err(session_error)?;
                 if let Some(controller) = weak.upgrade() {
@@ -1116,6 +1125,7 @@ impl TerrainSceneSource for TerrainSceneController {
                         && ready.mask_identity == mask_identity
                         && ready.display_identity == display_identity
                 });
+                let prepare_ns = warp::elapsed_ns(worker_started);
                 let result = match reusable {
                     Some(ready) => Ok((***ready).clone()),
                     None => warp::render(
@@ -1134,7 +1144,14 @@ impl TerrainSceneSource for TerrainSceneController {
                         image: ImageItem {
                             width: grid.width,
                             height: grid.height,
-                            rgba: result.pixels,
+                            rgba: result.pixels.with_terrain_origin(TerrainImageOrigin {
+                                channel: channel.0,
+                                generation,
+                                requested_at,
+                                queue_ns,
+                                prepare_ns,
+                                worker_ns: warp::elapsed_ns(worker_started),
+                            }),
                             dest: grid.dest.map(|v| v as f32),
                         },
                         grid,

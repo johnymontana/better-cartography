@@ -48,6 +48,9 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     private let engine: Engine
     private let queue: (any MTLCommandQueue)?
     private var lastError: String?
+    #if CANVAS_METRICS
+    private let qualification = TerrainQualificationRecorder()
+    #endif
 
     private static let log = Logger(subsystem: "com.bettercartography.app", category: "canvas")
     private static let signposter = OSSignposter(logger: log)
@@ -99,14 +102,37 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
         #if DEBUG || CANVAS_METRICS
         let start = CACurrentMediaTime()
         #endif
+        #if CANVAS_METRICS
+        let qualificationBefore = CACurrentMediaTime()
+        var qualificationReport: TerrainCanvasReportSpec?
+        #endif
         do {
+            #if CANVAS_METRICS
+            if qualification.enabled {
+                qualificationReport = try engine.renderIntoTextureWithReport(
+                    device: Self.handle(device), queue: Self.handle(queue), texture: Self.handle(texture),
+                    width: UInt32(texture.width), height: UInt32(texture.height),
+                    scale: Double(texture.width) / Double(view.bounds.width),
+                    extent: extent, frame: live || resizing ? .live : .settled)
+            } else {
+                try engine.renderIntoTexture(
+                    device: Self.handle(device), queue: Self.handle(queue), texture: Self.handle(texture),
+                    width: UInt32(texture.width), height: UInt32(texture.height),
+                    scale: Double(texture.width) / Double(view.bounds.width),
+                    extent: extent, frame: live || resizing ? .live : .settled)
+            }
+            #else
             try engine.renderIntoTexture(
                 device: Self.handle(device), queue: Self.handle(queue), texture: Self.handle(texture),
                 width: UInt32(texture.width), height: UInt32(texture.height),
                 scale: Double(texture.width) / Double(view.bounds.width),
                 extent: extent, frame: live || resizing ? .live : .settled)
+            #endif
             lastError = nil
         } catch {
+            #if CANVAS_METRICS
+            qualification.failed("engine_render")
+            #endif
             // Keep the previous frame on screen; report each new failure once.
             let message = String(describing: error)
             if message != lastError {
@@ -115,9 +141,30 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
             }
             return
         }
-        guard let commands = queue.makeCommandBuffer() else { return }
+        #if CANVAS_METRICS
+        let qualificationAfter = CACurrentMediaTime()
+        #endif
+        guard let commands = queue.makeCommandBuffer() else {
+            #if CANVAS_METRICS
+            qualification.failed("presentation_command_buffer")
+            #endif
+            return
+        }
+        #if CANVAS_METRICS
+        var qualificationFrame: UInt64?
+        if let report = qualificationReport {
+            qualificationFrame = qualification.willSubmit(report, before: qualificationBefore, after: qualificationAfter,
+                visible: view.window?.isVisible == true && view.window?.occlusionState.contains(.visible) == true,
+                isVisibleNow: { [weak view] in
+                    view?.window?.isVisible == true && view?.window?.occlusionState.contains(.visible) == true
+                }, drawable: drawable)
+        }
+        #endif
         commands.present(drawable)
         commands.commit()
+        #if CANVAS_METRICS
+        if qualificationReport != nil { qualification.didSubmit(qualificationFrame) }
+        #endif
         if let status = try? engine.terrainRenderStatus() { onTerrainStatus?(status) }
         if !(live || resizing) { onSettledFrame?() }
         #if DEBUG || CANVAS_METRICS

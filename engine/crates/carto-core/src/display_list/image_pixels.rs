@@ -7,6 +7,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    time::Instant,
 };
 
 /// Renderer pixels with optional opaque allocation/lifetime ownership.
@@ -17,11 +18,25 @@ use std::{
 #[derive(Clone)]
 pub struct ImagePixels(Arc<Storage>);
 
+/// Immutable origin of a computed canvas image, retained by scene/picture clones.
+/// Durations are elapsed wall time; queue/prepare/worker spans are nested.
+#[derive(Debug, Clone, Copy)]
+pub struct TerrainImageOrigin {
+    pub channel: u128,
+    pub generation: u64,
+    pub requested_at: Instant,
+    pub queue_ns: u64,
+    pub prepare_ns: u64,
+    pub worker_ns: u64,
+}
+
+#[derive(Clone)]
 struct Storage {
     identity: u64,
     bytes: Arc<Vec<u8>>,
     _owner: Option<Arc<dyn Send + Sync>>,
     terrain_quality: Option<TerrainQuality>,
+    terrain_origin: Option<TerrainImageOrigin>,
 }
 
 impl ImagePixels {
@@ -33,6 +48,7 @@ impl ImagePixels {
             bytes: Arc::new(bytes),
             _owner: Some(owner),
             terrain_quality: None,
+            terrain_origin: None,
         }))
     }
 
@@ -48,7 +64,22 @@ impl ImagePixels {
             bytes: Arc::new(bytes),
             _owner: Some(owner),
             terrain_quality: Some(quality),
+            terrain_origin: None,
         }))
+    }
+
+    /// Tag a newly produced canvas image before it enters any scene. An already
+    /// tagged image retains its first origin; cache/revalidation reuse cannot
+    /// relabel old pixels as a new computation. Storage/pixel identity is unchanged.
+    pub fn with_terrain_origin(mut self, origin: TerrainImageOrigin) -> Self {
+        if self.0.terrain_quality.is_some() && self.0.terrain_origin.is_none() {
+            Arc::make_mut(&mut self.0).terrain_origin = Some(origin);
+        }
+        self
+    }
+
+    pub fn terrain_origin(&self) -> Option<TerrainImageOrigin> {
+        self.0.terrain_origin
     }
 
     /// Process-unique immutable resource identity, preserved by clones. Native
@@ -95,6 +126,7 @@ impl From<Arc<Vec<u8>>> for ImagePixels {
             bytes,
             _owner: None,
             terrain_quality: None,
+            terrain_origin: None,
         }))
     }
 }
@@ -174,5 +206,36 @@ mod tests {
         assert_eq!(retained.terrain_quality(), Some(TerrainQuality::Preview));
         assert_eq!(final_image.terrain_quality(), Some(TerrainQuality::Final));
         assert_eq!(ImagePixels::from(vec![0; 4]).terrain_quality(), None);
+    }
+    #[test]
+    fn origin_is_clone_stable_and_cannot_relabel_a_cached_image() {
+        let origin = TerrainImageOrigin {
+            channel: 1,
+            generation: 9,
+            requested_at: Instant::now(),
+            queue_ns: 3,
+            prepare_ns: 5,
+            worker_ns: 13,
+        };
+        let pixels =
+            ImagePixels::with_terrain_owner(vec![1, 2, 3, 4], Arc::new(()), TerrainQuality::Final)
+                .with_terrain_origin(origin);
+        let clone = pixels.clone().with_terrain_origin(TerrainImageOrigin {
+            channel: 2,
+            ..origin
+        });
+        assert_eq!(clone.cache_identity(), pixels.cache_identity());
+        assert_eq!(clone.terrain_origin().unwrap().channel, 1);
+        assert_eq!(clone.terrain_origin().unwrap().generation, 9);
+        assert_eq!(
+            clone.terrain_origin().unwrap().requested_at,
+            origin.requested_at
+        );
+        assert!(
+            ImagePixels::from(vec![1, 2, 3, 4])
+                .with_terrain_origin(origin)
+                .terrain_origin()
+                .is_none()
+        );
     }
 }

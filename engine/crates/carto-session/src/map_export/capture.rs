@@ -1,4 +1,4 @@
-use super::{ExportLayout, MapExportControl, MapExportOptions};
+use super::{ExportLayout, MapExportControl, MapExportOptions, timing::Phase};
 use crate::{
     DataVersion, Session, SessionError,
     terrain::TerrainReadGuard,
@@ -49,6 +49,7 @@ pub struct MapExportJob {
     pub(super) terrain: Vec<(LayerId, ImmutableTerrainRender)>,
     pub(super) control: TerrainReadControl,
     pub(super) crs: carto_core::Crs,
+    pub(super) measurement: MapExportControl,
     pub(super) _metadata: TerrainMemoryReservation,
     pub(super) _scene_memory: TerrainMemoryReservation,
 }
@@ -91,6 +92,7 @@ impl Session {
         options: MapExportOptions,
         cancellation: &MapExportControl,
     ) -> Result<MapExportCapture, SessionError> {
+        let _span = cancellation.phase(Phase::Capture);
         let control = cancellation.terrain();
         control.check_cancelled()?;
         options.validate()?;
@@ -192,6 +194,7 @@ impl Session {
         &self,
         candidate: PreparedMapExport,
     ) -> Result<MapExportJob, SessionError> {
+        let _span = candidate.capture.cancellation.phase(Phase::SnapshotFinish);
         candidate.capture.control.check_cancelled()?;
         candidate.capture.alive.check()?;
         if self.terrain_instance() != candidate.capture.instance
@@ -217,6 +220,7 @@ impl Session {
             terrain,
             control: capture.control,
             crs: capture.project.crs,
+            measurement: capture.cancellation,
             _metadata: capture.metadata,
             _scene_memory: candidate.scene_memory,
         })
@@ -225,6 +229,7 @@ impl Session {
 
 impl MapExportCapture {
     pub fn prepare(mut self) -> Result<PreparedMapExport, SessionError> {
+        let _span = self.cancellation.phase(Phase::Prepare);
         self.control.check_cancelled()?;
         let guard = self.alive.register(&self.control)?;
         if let Some(context) = &self.bounds_context {
@@ -248,12 +253,14 @@ impl MapExportCapture {
         terrain
             .try_reserve_exact(self.terrain.len())
             .map_err(|e| SessionError::Other(e.to_string()))?;
+        let terrain_span = self.cancellation.phase(Phase::TerrainPrepare);
         for (id, capture) in std::mem::take(&mut self.terrain) {
             terrain.push((
                 id,
                 capture.prepare_in_snapshot(database.as_ref(), &self.control)?,
             ));
         }
+        drop(terrain_span);
         // One bounded retained IR, independent of output DPI/tile count. Scene
         // admission validates the geometry/result bound before constructing it.
         let scene_memory = self.control.reserve_bytes(64 << 20)?;
@@ -262,6 +269,7 @@ impl MapExportCapture {
                 self.control.clone(),
                 32 << 20,
             ));
+        let scene_span = self.cancellation.phase(Phase::SceneBuild);
         let scene = build_export_scene(
             db,
             &self.project,
@@ -269,6 +277,7 @@ impl MapExportCapture {
             self.scene.clone(),
             admission,
         )?;
+        drop(scene_span);
         if let Some(snapshot) = &database {
             snapshot.validate()?;
         }
