@@ -234,6 +234,13 @@ final class TerrainEditorController {
         if document?.terrainRequests.isClosed == false { reload() }
     }
 
+    func restoreInvalidDraftFocusAfterSheet() {
+        guard !shuttingDown, pending.isPending, let document,
+              !document.terrainRequests.isClosed,
+              draft.restoreRejectedFocusAfterSheet() else { return }
+        activateWindow?()
+    }
+
     func shutdown() {
         guard !shuttingDown else { return }
         cancelDraft()

@@ -68,4 +68,37 @@ struct TerrainEditDraftTests {
         #expect(accepted == 0)
         #expect(draft.errors["gamma"] != nil)
     }
+
+    @Test func dismissedErrorRefocusesOnlyTheSameRejectedDraftOnce() throws {
+        var previews = 0
+        var commits = 0
+        let draft = TerrainEditDraft(register: {}, validate: {}, preview: { previews += 1 },
+                                     commit: { commits += 1 }, cancel: {})
+        draft.number("altitude", title: "Altitude", text: "-") { _ in }
+        #expect(!draft.restoreRejectedFocusAfterSheet(), "Typing invalid text alone must not arm sheet focus")
+        #expect(throws: (any Error).self) { try draft.validate() }
+        let rejectedSerial = draft.focusSerial
+        #expect(draft.restoreRejectedFocusAfterSheet())
+        #expect(draft.focusRequest == "altitude")
+        #expect(draft.focusSerial == rejectedSerial + 1)
+        #expect(!draft.restoreRejectedFocusAfterSheet())
+        #expect(draft.numberText("altitude", value: 45) == "-")
+        #expect(draft.isDirty)
+        #expect(previews == 0 && commits == 0)
+
+        #expect(throws: (any Error).self) { try draft.validate() }
+        draft.number("altitude", title: "Altitude", text: "--") { _ in }
+        #expect(!draft.restoreRejectedFocusAfterSheet(), "A different invalid draft must not consume the old focus request")
+        #expect(throws: (any Error).self) { try draft.validate() }
+        draft.number("altitude", title: "Altitude", text: "35") { _ in }
+        #expect(!draft.restoreRejectedFocusAfterSheet())
+        draft.discard()
+        #expect(!draft.restoreRejectedFocusAfterSheet())
+
+        draft.number("altitude", title: "Altitude", text: "-") { _ in }
+        #expect(throws: (any Error).self) { try draft.validate() }
+        draft.discard()
+        #expect(!draft.restoreRejectedFocusAfterSheet(), "Closing/discarding the editor clears its request")
+        #expect(previews == 0 && commits == 0)
+    }
 }

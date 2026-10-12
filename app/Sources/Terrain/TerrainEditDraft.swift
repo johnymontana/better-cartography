@@ -14,6 +14,8 @@ final class TerrainEditDraft {
     private(set) var focusSerial: UInt64 = 0
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var editRevision: UInt64 = 0
+    @ObservationIgnored private var rejectedFocus: (revision: UInt64, key: String)?
     @ObservationIgnored private let delay: Duration
     @ObservationIgnored private let register: () -> Void
     @ObservationIgnored private let validateCandidate: () throws -> Void
@@ -75,15 +77,35 @@ final class TerrainEditDraft {
     func validate() throws {
         stopPreview()
         if let key = errors.keys.sorted().first {
-            focusRequest = key
-            focusSerial &+= 1
+            requestRejectedFocus(key)
             throw TerrainDraftError.message(errors[key] ?? "Correct the terrain draft.")
         }
         do { try validateCandidate() }
         catch {
             errors["pipeline"] = error.localizedDescription
+            requestRejectedFocus("pipeline")
             throw error
         }
+    }
+
+    /// An inherited document error sheet can take focus after validation has
+    /// already focused the tool. Repeat only that rejected draft's request once
+    /// the sheet closes, without validating, previewing or accepting anything.
+    @discardableResult
+    func restoreRejectedFocusAfterSheet() -> Bool {
+        guard let rejectedFocus else { return false }
+        self.rejectedFocus = nil
+        guard isDirty, rejectedFocus.revision == editRevision,
+              errors[rejectedFocus.key] != nil else { return false }
+        focusRequest = rejectedFocus.key
+        focusSerial &+= 1
+        return true
+    }
+
+    private func requestRejectedFocus(_ key: String) {
+        focusRequest = key
+        focusSerial &+= 1
+        rejectedFocus = (editRevision, key)
     }
 
     func accept() throws {
@@ -107,11 +129,14 @@ final class TerrainEditDraft {
         text.removeAll()
         errors.removeAll()
         focusRequest = nil
+        rejectedFocus = nil
     }
 
     func waitForPreview() async { await previewTask?.value }
 
     private func activate() {
+        editRevision &+= 1
+        rejectedFocus = nil
         isDirty = true
         register()
     }

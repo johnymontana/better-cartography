@@ -57,6 +57,8 @@ private final class TerrainEditorPanelAnimator: NSObject, NSViewControllerPresen
         }
         NotificationCenter.default.addObserver(self, selector: #selector(parentWillClose),
                                                name: NSWindow.willCloseNotification, object: parent)
+        NotificationCenter.default.addObserver(self, selector: #selector(parentDidEndSheet),
+                                               name: NSWindow.didEndSheetNotification, object: parent)
         parent.addChildWindow(window, ordered: .above)
         window.makeKeyAndOrderFront(nil)
     }
@@ -87,6 +89,13 @@ private final class TerrainEditorPanelAnimator: NSObject, NSViewControllerPresen
         dismiss()
     }
     @objc private func parentWillClose(_ notification: Notification) { dismiss() }
+    @objc private func parentDidEndSheet(_ notification: Notification) {
+        // Duplicate/Quit may report a rejected draft on the map's window after
+        // the editor's initial focus request. Keep queued sheets in front; only
+        // the unchanged invalid draft can request its tool back, once.
+        guard !dismissing, let parent, parent.attachedSheet == nil else { return }
+        editor.restoreInvalidDraftFocusAfterSheet()
+    }
     private func dismiss() {
         guard !dismissing else { return }
         dismissing = true
