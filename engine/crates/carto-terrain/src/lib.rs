@@ -12,6 +12,7 @@ pub mod mosaic;
 pub mod provider;
 pub mod sampling;
 pub mod shading;
+pub mod tint;
 pub mod tone;
 
 pub use provider::{

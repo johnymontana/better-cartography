@@ -76,6 +76,48 @@ Metal execution for every supported tone primitive; nonamplifying compositions
 separately exercise complete GPU graphs. Extreme unrepresentable parameters and
 subnormal inputs use an explicit CPU fallback in Auto, or refusal in RequireMetal.
 
+## Tint and relief modulation V1 (#314)
+
+`TintV1` requires a named Elevation input. For each valid physical metre sample
+`z`, evaluate `q = f64(z) - reference_m`; compare q to 2–4096 strictly increasing
+finite metre stops. The reference is an artistic sea-level anchor, not a vertical
+datum conversion. Negative values are ordinary elevations and never imply a
+water mask. Endpoint colors clamp outside the stop interval. Stepped ramps use
+the lower stop, with equality selecting the new stop; continuous ramps interpolate
+in linear sRGB. These semantics belong to the versioned operation, so a preset
+cannot silently change its interpolation space.
+
+Each stop persists normalized unassociated sRGB RGBA. Apply the standard sRGB
+transfer curve to RGB, then premultiply by alpha **before** interpolating both RGB
+and alpha. This follows the [sRGB conversion](https://www.w3.org/TR/css-color-4/#color-conversion-code)
+and [premultiplied interpolation](https://www.w3.org/TR/css-color-4/#interpolation-alpha)
+definitions. Output floats are linear premultiplied RGBA; fully transparent colors
+have zero RGB. Invalid elevation yields invalid zero color; valid zero-alpha
+samples remain valid and retain the elevation's filled provenance. UI and export
+adapters must perform their explicit working-space conversions.
+
+`ModulateColorV1` combines Color and ScalarShade with strength in [0,1]. Its
+factor is `(1-strength) + strength*shade`; multiply premultiplied RGB by that
+factor and preserve alpha exactly. Invalid color stays invalid zero. Missing
+shade preserves valid color, including at physical support edges. Filled
+provenance is color-filled OR shade-filled when shade is valid and strength is
+positive. Strength zero ignores shade values/provenance while retaining both
+validated dependencies. This operation is distinct from BlendV1 Multiply, whose
+source-over coverage legitimately increases when an opaque shade layer is added.
+
+Arbitrarily narrow tint transitions can amplify tiny differences in computed
+elevation. Active Tint inputs therefore use canonical CPU ancestors, with an
+explicit diagnostic in Auto and pre-read rejection in RequireMetal. Original
+Elevation requires no such numeric ancestor. Metal quantizes stop comparisons by
+finding the first finite Float32 sample satisfying the exact f64 subtraction
+predicate; step boundaries do not depend on rounded absolute endpoints. Continuous
+ramps use split endpoints and conservative parameter admission; unrepresentable,
+subnormal or ill-conditioned cases use explicit CPU fallback in Auto and refusal
+in RequireMetal. Stop tables, native buffers and output tiles are leased and
+checked against the memory budget; GPU dispatches and cancellation are bounded.
+These are numeric semantics, not acceptance of the final Swiss-style lake mask,
+canvas or 150/300/600-dpi exports, which remain downstream gates.
+
 ## Context
 
 M2 extends PLAN §4.2 beyond a parameter-only linear `TerrainPipeline`. Multiple

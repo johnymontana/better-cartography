@@ -43,6 +43,14 @@ pub(crate) fn execute(
     timing: &mut super::NodeTiming,
 ) -> Result<BudgetedTerrainTile> {
     let started = std::time::Instant::now();
+    if matches!(
+        operation,
+        TerrainOperation::TintV1 { .. } | TerrainOperation::ModulateColorV1 { .. }
+    ) {
+        let result = super::tint_cpu::execute(operation, inputs, window, control)?;
+        timing.cpu_ns = super::ns(started);
+        return Ok(result);
+    }
     if super::tone_cpu::owns(operation) {
         let result = super::tone_cpu::execute(operation, inputs, window, grid, control)?;
         timing.cpu_ns = super::ns(started);

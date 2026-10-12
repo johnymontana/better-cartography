@@ -858,6 +858,10 @@ fn remap_operation(operation: &mut TerrainOperation, ids: &BTreeMap<TerrainNodeI
         | BlurShadeV1 { shade, .. }
         | UnsharpShadeV1 { shade, .. }
         | ShadeToColorV1 { shade } => remap_input(shade, ids),
+        ModulateColorV1 { color, shade, .. } => {
+            remap_input(color, ids);
+            remap_input(shade, ids);
+        }
         BlendV1 {
             bottom, top, mask, ..
         } => {
@@ -887,3 +891,35 @@ pub const INITIAL_MAP_SCALE_DENOMINATOR: f64 = 25_000.;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod modulation_remap_tests {
+    use super::*;
+
+    #[test]
+    fn modulation_preset_remaps_both_branches_at_zero_strength() {
+        let before = [
+            TerrainNodeId(uuid::Uuid::from_u128(1)),
+            TerrainNodeId(uuid::Uuid::from_u128(2)),
+        ];
+        let after = [
+            TerrainNodeId(uuid::Uuid::from_u128(3)),
+            TerrainNodeId(uuid::Uuid::from_u128(4)),
+        ];
+        let ids = BTreeMap::from([(before[0], after[0]), (before[1], after[1])]);
+        let mut op = TerrainOperation::ModulateColorV1 {
+            color: TerrainInput::Node { id: before[0] },
+            shade: TerrainInput::Node { id: before[1] },
+            strength: 0.,
+        };
+        remap_operation(&mut op, &ids);
+        assert_eq!(
+            op,
+            TerrainOperation::ModulateColorV1 {
+                color: TerrainInput::Node { id: after[0] },
+                shade: TerrainInput::Node { id: after[1] },
+                strength: 0.,
+            }
+        );
+    }
+}

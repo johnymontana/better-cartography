@@ -333,9 +333,10 @@ pub enum TerrainBlend {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TerrainTintStop {
+    /// Metres relative to TintV1.reference_m; never an implicit vertical datum.
     pub elevation_m: f64,
     /// Durable UI color is unpremultiplied sRGB [0,1]. TintV1 converts to
-    /// linear sRGB, interpolates there, and produces premultiplied float RGBA.
+    /// linear sRGB and premultiplies each stop before interpolating RGBA.
     pub srgb: [f64; 4],
 }
 
@@ -413,12 +414,22 @@ pub enum TerrainOperation {
         elevation: TerrainInput,
         range_m: [f64; 2],
     },
-    /// Linear-light interpolation (or lower-stop step), endpoint clamping.
+    /// Premultiplied linear-light interpolation (or lower-stop step, including
+    /// exact ties), endpoint clamping. Palette coordinate = elevation-reference_m.
     TintV1 {
         elevation: TerrainInput,
         stops: Vec<TerrainTintStop>,
         stepped: bool,
         reference_m: f64,
+    },
+    /// Darken premultiplied linear RGB by (1-strength)+strength*shade,
+    /// preserving alpha bits. Missing shade preserves valid color; missing
+    /// color remains invalid. Both inputs are scheduled, including strength=0.
+    /// Filled provenance is color.filled OR (strength>0 && shade.valid && shade.filled).
+    ModulateColorV1 {
+        color: TerrainInput,
+        shade: TerrainInput,
+        strength: f64,
     },
     ShadeToColorV1 {
         shade: TerrainInput,
