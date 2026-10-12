@@ -1209,6 +1209,23 @@ impl LayerCache {
             .map(|(l, k)| {
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 k.hash(&mut h);
+                if matches!(l.kind, LayerKind::Terrain { .. }) {
+                    // request() may collect a new image after the key sampled
+                    // layer_version. Native Pictures must name the actual
+                    // immutable fragment, not that earlier controller state.
+                    // The image identity is process-unique across same-UUID
+                    // document copies and survives every retained native owner.
+                    let (fragment, _) = fragments.get(k).expect("built terrain fragment");
+                    fragment.items.len().hash(&mut h);
+                    for item in &fragment.items {
+                        if let carto_core::display_list::Item::Image(image) = item {
+                            image.rgba.cache_identity().hash(&mut h);
+                            image.width.hash(&mut h);
+                            image.height.hash(&mut h);
+                            image.dest.map(f32::to_bits).hash(&mut h);
+                        }
+                    }
+                }
                 (l.id.to_string(), h.finish())
             })
             .collect();

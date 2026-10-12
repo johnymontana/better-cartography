@@ -55,3 +55,6 @@ pub enum RenderError {
     #[error("SVG precision must be 0 to {max}, got {0}", max = SvgOptions::MAX_PRECISION)]
     SvgPrecision(usize),
 }
+
+#[cfg(test)]
+mod terrain_picture_tests;

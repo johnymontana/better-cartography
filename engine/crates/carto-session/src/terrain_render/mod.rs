@@ -159,6 +159,7 @@ struct Entry {
     handle: Option<TerrainTaskHandle<Rendered>>,
     ready: Option<Arc<TerrainTaskOutput<Rendered>>>,
     submitted_quality: Option<TerrainQuality>,
+    submitted_image: Option<u64>,
     stage: TerrainRenderStage,
     error: Option<String>,
 }
@@ -314,6 +315,11 @@ impl TerrainSceneController {
             } else {
                 None
             };
+            let submitted_image = if quality_only {
+                compatible.and_then(|e| e.submitted_image)
+            } else {
+                None
+            };
             let retained = snapshot_bytes(document, durable, &requests)?;
             if retained > metadata.bytes() {
                 return Err(TerrainReadError::BudgetExceeded {
@@ -369,6 +375,7 @@ impl TerrainSceneController {
                     handle: None,
                     ready,
                     submitted_quality,
+                    submitted_image,
                     stage: TerrainRenderStage::Idle,
                     error: None,
                 },
@@ -654,12 +661,15 @@ impl TerrainSceneController {
                         if let Some(entry) = entries.get_mut(&id)
                             && !entry.stale_model
                             && !entry.stale_dependencies
+                            && let Some(image) = group.items.iter().find_map(|item| match item {
+                                Item::Image(image) if image.rgba.terrain_quality().is_some() => {
+                                    Some(image)
+                                }
+                                _ => None,
+                            })
                         {
-                            entry.submitted_quality =
-                                group.items.iter().find_map(|item| match item {
-                                    Item::Image(image) => image.rgba.terrain_quality(),
-                                    _ => None,
-                                });
+                            entry.submitted_quality = image.rgba.terrain_quality();
+                            entry.submitted_image = Some(image.rgba.cache_identity());
                         }
                     }
                     Some(LayerKind::Group { .. }) => walk(group, project, entries),
@@ -670,6 +680,7 @@ impl TerrainSceneController {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         for entry in state.entries.values_mut() {
             entry.submitted_quality = None;
+            entry.submitted_image = None;
         }
         walk(&list.root, project, &mut state.entries);
     }
@@ -698,7 +709,11 @@ impl TerrainSceneController {
                     && !e.stale_dependencies
                     && e.submitted_quality.is_some()
                     && (e.stage != TerrainRenderStage::Ready
-                        || e.submitted_quality != Some(e.snapshot.quality)),
+                        || e.submitted_quality != Some(e.snapshot.quality)
+                        || e.submitted_image
+                            != e.ready
+                                .as_ref()
+                                .map(|ready| ready.image.rgba.cache_identity())),
                 diagnostic: e.error.clone(),
                 statistics: e
                     .ready
@@ -1002,6 +1017,7 @@ impl TerrainSceneSource for TerrainSceneController {
                 }
                 entry.requested = None;
                 entry.submitted_quality = None;
+                entry.submitted_image = None;
                 entry.stage = TerrainRenderStage::Idle;
                 entry.error = None;
                 channels.push(entry.channel);

@@ -13,7 +13,7 @@ enum TerrainRenderStatusText {
         case .preparing: task = "Preparing \(quality.lowercased()) relief"
         case .executing: task = "Rendering \(quality.lowercased()) relief"
         case .ready:
-            task = status.displayedQuality == status.quality
+            task = status.displayedQuality == status.quality && !status.compatibleFallback
                 ? "\(quality) relief ready" : "\(quality) relief available"
         case .failed: task = "Relief could not be rendered"
         case .cancelled: task = "Relief cancelled"

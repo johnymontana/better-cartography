@@ -891,7 +891,13 @@ leases; no API detaches a published result's allocation from its ownership.
 An `ImageItem` retains immutable `ImagePixels`. The renderer transfers one retained
 pixel owner into SkData's supported release callback without copying the pixels.
 SkImages, nested Pictures and their clones thereby keep the host allocation charge
-alive even after scene/session eviction. The callback can run on another thread,
+alive even after scene/session eviction. Each immutable pixel resource also has a
+process-unique, clone-stable runtime ID. Native terrain picture keys include the
+actual built image ID, dimensions and destination, rather than relying only on a
+controller version sampled before request-time completion. This separates same-ID
+document copies and empty-pending versus completed fragments without changing
+semantic executor caches. The runtime ID never enters durable serialization or
+pixel-value equality. The callback can run on another thread,
 requires Send+Sync ownership and cannot unwind through C++. This establishes host
 pixel lifetime only: native GPU texture/surface/cache allowances and in-flight
 commands must be bounded and measured independently before whole canvas memory
@@ -924,6 +930,8 @@ inspector gesture. Status distinguishes requested quality, the latest compatible
 completed image's available quality, and the last successfully submitted canvas
 list's quality. Immutable pixel provenance follows retained display lists; a
 Final completion cannot relabel an older Preview frame retained by SceneCache.
+The latch records exact immutable image identity too: a previous Final at another
+viewport remains an explicit fallback until the newly completed image is submitted.
 Only a successful renderer submission updates that display latch, and a submitted
 blank frame clears it. Completed-image statistics are not frame statistics or
 progress percentages. Immutable export capture keeps its explicit caller-supplied

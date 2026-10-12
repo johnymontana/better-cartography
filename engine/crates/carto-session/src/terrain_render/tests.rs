@@ -226,9 +226,10 @@ pub(super) fn publish_synthetic(
     quality: TerrainQuality,
 ) {
     let current_channel = channel(controller, id);
+    let generation = controller.state.lock().unwrap().entries[&id].generation + 1;
     let delivery = controller
         .scheduler
-        .submit_preview_task(current_channel, 1, move |_, control| {
+        .submit_preview_task(current_channel, generation, move |_, control| {
             Ok(rendered(quality, control))
         })
         .unwrap()
@@ -240,7 +241,7 @@ pub(super) fn publish_synthetic(
             let entry = state.entries.get_mut(&id).unwrap();
             entry.ready = Some(value);
             entry.requested = Some(grid());
-            entry.generation = 1;
+            entry.generation = generation;
             entry.stage = TerrainRenderStage::Ready;
         })
         .unwrap();

@@ -29,7 +29,7 @@ Dependencies must merge before implementation of dependent features begins.
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
 | #313, #314 | Masks and tint | Mask foundation merged in [#419](https://github.com/johnymontana/better-cartography/pull/419); tint foundation merged in [#428](https://github.com/johnymontana/better-cartography/pull/428); downstream acceptance remains open |
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes merged in [#459](https://github.com/johnymontana/better-cartography/pull/459) after exact CI and final-product native checks |
-| #35, #315 | Scene integration and georeferenced raster/SVG export | Integrated scene/Zoom-to-All source passed 1,186 required-GPU/fixture and 70 app tests; exact-CI/native gates pending. Export follows #35 |
+| #35, #315 | Scene integration and georeferenced raster/SVG export | Integrated scene/Zoom-to-All source passed 1,190 required-GPU/fixture and 71 app tests; exact-CI/native gates pending. Export follows #35 |
 | #36, #317, #318 | Native authoring, retouch, source refresh and offline integrity | Waiting for their listed dependencies |
 | #320, #40 | Integrated qualification and human acceptance | Pending implementation |
 | #37, #319, #38, #39 | Optional dataset/neural research | Owner deferred to [separate follow-up](https://github.com/johnymontana/better-cartography/milestone/10); remains open |
@@ -395,7 +395,7 @@ native generation, regeneration, persistence and modeless tool/Quit checks passe
 [Final native and CI evidence](https://github.com/johnymontana/better-cartography/issues/316#issuecomment-6119254121).
 
 The #35 source integrated with merged #316 passed formatting, strict workspace Clippy and
-1,186 Rust tests with actual GPU and pinned fixtures required (eight existing
+1,190 Rust tests with actual GPU and pinned fixtures required (eight existing
 intentional ignores). The source adds bounded asynchronous terrain images to the
 ordinary display list, optional-database scenes, selected-mask/source revalidation,
 shared color warping and immutable export snapshots. Actual Metal/CPU tests check
@@ -409,7 +409,7 @@ Undo/Redo, deleted sources, mixed layers, transformed Swiss bounds and projectio
 cuts/domain refusal. A successful-CRS controller test now uses a resolved managed
 fixture; unresolved-grid refusal is separately tested before history mutation.
 The integrated source passed schema equality, standard bindings/Debug build and
-70 hostless app tests. Its complete 121,752-byte Metal payload is embedded in the
+71 hostless app tests. Its complete 121,752-byte Metal payload is embedded in the
 final app and the ad-hoc signature verifies. No native launch is inferred from
 hostless tests.
 Before the #316 integration, six bounded 800×600 CLI GPU canvas readbacks completed
@@ -420,3 +420,15 @@ commands preserved the complete terrain documents and managed hashes. These are
 functional readbacks, not timing, native UI or cartographer acceptance.
 Exact-current-base CI and native Natural Earth
 ordering/continuity/persistence acceptance remain pending; #35 is not accepted.
+
+Initial native #35 QA observed one transient white terrain-only canvas after Zoom
+to All with Final-ready status; it later recovered, and a fresh unique-layer
+trial did not reproduce it. Independent deterministic tests then reproduced an
+empty native picture replay after request-time completion, cross-document
+same-layer-ID picture bleed, and old-Final/new-Final status ambiguity. The narrow
+correction uses actual post-build immutable image identity/dimensions/destination
+for picture keys, and exact submitted-image identity for fallback status. Three
+SkPicture readback regressions plus the gated status case pass in the 1,190-test
+required-GPU/fixture run. The original native timing is not conclusively attributed;
+corrected native acceptance and exact-merge CI are still pending.
+[Initial blocker and regression evidence](https://github.com/johnymontana/better-cartography/issues/35#issuecomment-6119515071).

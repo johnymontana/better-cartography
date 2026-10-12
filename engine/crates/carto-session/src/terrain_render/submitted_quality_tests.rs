@@ -91,13 +91,10 @@ fn complete(controller: &TerrainSceneController, layer: LayerId, quality: Terrai
     controller.changed(state.entries.get_mut(&layer).unwrap());
 }
 
-#[test]
-fn final_available_cannot_relabel_a_preview_frame_retained_by_scene_cache() {
+fn check_available_final_keeps_previous_image_label(earlier: TerrainQuality) {
     let (_directory, session, controller, layer) = authorable_setup();
-    controller
-        .synchronize(&session, TerrainQuality::Preview)
-        .unwrap();
-    complete(&controller, layer, TerrainQuality::Preview);
+    controller.synchronize(&session, earlier).unwrap();
+    complete(&controller, layer, earlier);
     let source = Arc::new(GatedSceneSource {
         controller: controller.clone(),
         next: Mutex::new(None),
@@ -112,17 +109,11 @@ fn final_available_cannot_relabel_a_preview_frame_retained_by_scene_cache() {
         .list
         .clone();
     assert!(preview.warnings.is_empty(), "{:?}", preview.warnings);
-    assert_eq!(
-        image_qualities(&preview.root),
-        [Some(TerrainQuality::Preview)]
-    );
+    assert_eq!(image_qualities(&preview.root), [Some(earlier)]);
     // Assembling a scene does not prove that any canvas submitted it.
     assert_eq!(status(&controller, layer).displayed_quality, None);
     controller.record_submitted(&session.project, &preview);
-    assert_eq!(
-        status(&controller, layer).displayed_quality,
-        Some(TerrainQuality::Preview)
-    );
+    assert_eq!(status(&controller, layer).displayed_quality, Some(earlier));
 
     controller
         .synchronize(&session, TerrainQuality::Final)
@@ -132,7 +123,7 @@ fn final_available_cannot_relabel_a_preview_frame_retained_by_scene_cache() {
     assert_eq!(completed.stage, TerrainRenderStage::Ready);
     assert_eq!(completed.quality, TerrainQuality::Final);
     assert_eq!(completed.available_quality, Some(TerrainQuality::Final));
-    assert_eq!(completed.displayed_quality, Some(TerrainQuality::Preview));
+    assert_eq!(completed.displayed_quality, Some(earlier));
 
     let (entered, started) = mpsc::channel();
     let (release, receiver) = mpsc::channel();
@@ -149,19 +140,18 @@ fn final_available_cannot_relabel_a_preview_frame_retained_by_scene_cache() {
         frame.list.clone()
     };
     started.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert_eq!(
-        image_qualities(&retained.root),
-        [Some(TerrainQuality::Preview)]
-    );
+    assert_eq!(image_qualities(&retained.root), [Some(earlier)]);
     controller.record_submitted(&session.project, &retained);
     let retained_status = status(&controller, layer);
     assert_eq!(
         retained_status.available_quality,
         Some(TerrainQuality::Final)
     );
-    assert_eq!(
-        retained_status.displayed_quality,
-        Some(TerrainQuality::Preview)
+    assert_eq!(retained_status.displayed_quality, Some(earlier));
+
+    assert!(
+        retained_status.compatible_fallback,
+        "an older image stays previous even at the same Final quality"
     );
 
     drop(release);
@@ -177,10 +167,7 @@ fn final_available_cannot_relabel_a_preview_frame_retained_by_scene_cache() {
     );
     // Even the newly assembled Final list must not change display provenance
     // until the successful-render boundary records that actual list.
-    assert_eq!(
-        status(&controller, layer).displayed_quality,
-        Some(TerrainQuality::Preview)
-    );
+    assert_eq!(status(&controller, layer).displayed_quality, Some(earlier));
     controller.record_submitted(&session.project, &final_list);
     assert_eq!(
         status(&controller, layer).displayed_quality,
@@ -193,4 +180,14 @@ fn final_available_cannot_relabel_a_preview_frame_retained_by_scene_cache() {
     let blank = status(&controller, layer);
     assert_eq!(blank.displayed_quality, None);
     assert_eq!(blank.available_quality, Some(TerrainQuality::Final));
+}
+
+#[test]
+fn final_available_cannot_relabel_a_preview_frame_retained_by_scene_cache() {
+    check_available_final_keeps_previous_image_label(TerrainQuality::Preview);
+}
+
+#[test]
+fn final_available_cannot_relabel_an_older_final_image_as_current() {
+    check_available_final_keeps_previous_image_label(TerrainQuality::Final);
 }

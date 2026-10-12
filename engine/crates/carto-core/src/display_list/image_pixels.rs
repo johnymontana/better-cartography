@@ -1,6 +1,13 @@
 //! Immutable image storage whose allocation owner follows every renderer clone.
 use crate::terrain::TerrainQuality;
-use std::{fmt, ops::Deref, sync::Arc};
+use std::{
+    fmt,
+    ops::Deref,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 /// Renderer pixels with optional opaque allocation/lifetime ownership.
 ///
@@ -11,6 +18,7 @@ use std::{fmt, ops::Deref, sync::Arc};
 pub struct ImagePixels(Arc<Storage>);
 
 struct Storage {
+    identity: u64,
     bytes: Arc<Vec<u8>>,
     _owner: Option<Arc<dyn Send + Sync>>,
     terrain_quality: Option<TerrainQuality>,
@@ -21,6 +29,7 @@ impl ImagePixels {
     /// The producer must charge the vector's capacity before publishing it.
     pub fn with_owner(bytes: Vec<u8>, owner: Arc<dyn Send + Sync>) -> Self {
         Self(Arc::new(Storage {
+            identity: next_identity(),
             bytes: Arc::new(bytes),
             _owner: Some(owner),
             terrain_quality: None,
@@ -35,10 +44,19 @@ impl ImagePixels {
         quality: TerrainQuality,
     ) -> Self {
         Self(Arc::new(Storage {
+            identity: next_identity(),
             bytes: Arc::new(bytes),
             _owner: Some(owner),
             terrain_quality: Some(quality),
         }))
+    }
+
+    /// Process-unique immutable resource identity, preserved by clones. Native
+    /// picture caches use this instead of document IDs, sampled controller
+    /// versions or reusable addresses. It is not a durable/content hash and
+    /// does not participate in value equality or serialized project metadata.
+    pub fn cache_identity(&self) -> u64 {
+        self.0.identity
     }
 
     pub fn terrain_quality(&self) -> Option<TerrainQuality> {
@@ -56,6 +74,14 @@ impl ImagePixels {
     }
 }
 
+fn next_identity() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+        next.checked_add(1)
+    })
+    .expect("immutable image identity space exhausted")
+}
+
 impl From<Vec<u8>> for ImagePixels {
     fn from(bytes: Vec<u8>) -> Self {
         Arc::new(bytes).into()
@@ -65,6 +91,7 @@ impl From<Vec<u8>> for ImagePixels {
 impl From<Arc<Vec<u8>>> for ImagePixels {
     fn from(bytes: Arc<Vec<u8>>) -> Self {
         Self(Arc::new(Storage {
+            identity: next_identity(),
             bytes,
             _owner: None,
             terrain_quality: None,
@@ -118,6 +145,11 @@ mod tests {
         let drops = Arc::new(AtomicUsize::new(0));
         let pixels = ImagePixels::with_owner(vec![1, 2, 3, 4], Arc::new(Lease(drops.clone())));
         let cloned = pixels.clone();
+        assert_eq!(cloned.cache_identity(), pixels.cache_identity());
+        assert_ne!(
+            pixels.cache_identity(),
+            ImagePixels::from(vec![1, 2, 3, 4]).cache_identity()
+        );
         assert_eq!(pixels, ImagePixels::from(vec![1, 2, 3, 4]));
         assert_ne!(pixels, ImagePixels::from(vec![1, 2, 3, 5]));
         drop(pixels);
