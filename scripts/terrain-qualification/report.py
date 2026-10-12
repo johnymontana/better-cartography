@@ -33,10 +33,24 @@ def reduce(records, manifest):
             raise ValueError("empty cohort")
         for attempt in cohort["samples"]:
             request = attempt["origin_request_id"]
-            if not isinstance(request, str) or not request:
-                raise ValueError("attempt must map to a recorded nonempty originating request; unfinished slots remain pending")
             if attempt["kind"] not in ("cold", "warm"):
                 raise ValueError("attempt kind must be cold or warm")
+            if request is not None and not isinstance(request, str):
+                raise ValueError("originating request must be a string or null")
+            attempted = attempt.get("attempted", bool(request))
+            if not isinstance(attempted, bool):
+                raise ValueError("attempted must be a boolean")
+            if not request:
+                # A real edit may never create a request. Preserve that failed
+                # attempt without inventing an ID; untouched template slots are
+                # separately pending and can never complete a cohort either.
+                outcomes.append({"attempt": attempt, "status": "UNMET",
+                    "attempt_state": "attempted" if attempted else "not_attempted",
+                    "reason": "no_originating_request" if attempted else "attempt_not_recorded",
+                    "first_presentation": None, "additional_presentations": [], "unqualified_records": []})
+                continue
+            if not attempted:
+                raise ValueError("an unattempted slot cannot have an originating request")
             key = (cohort["renderer_id"], request)
             if key in seen_attempts:
                 raise ValueError("repeated originating request cannot count as another recomputation")
@@ -74,7 +88,8 @@ def reduce(records, manifest):
                                         "image_id": image["image_id"], "lower_seconds": interval[0], "upper_seconds": interval[1],
                                         "cpu_nodes": image["cpu_nodes"], "metal_nodes": image["metal_nodes"], "cache_hits": image["cache_hits"]})
             matches.sort(key=lambda item: item["presented_time"])
-            outcomes.append({"attempt": attempt, "status": "presented" if matches else "UNMET",
+            outcomes.append({"attempt": attempt, "attempt_state": "attempted",
+                             "status": "presented" if matches else "UNMET",
                              "first_presentation": matches[0] if matches else None,
                              "additional_presentations": matches[1:], "unqualified_records": rejected})
         warm = [item for item in outcomes if item["attempt"]["kind"] == "warm"]

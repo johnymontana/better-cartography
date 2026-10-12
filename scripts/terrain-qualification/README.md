@@ -30,7 +30,13 @@ After runtime, create a cohort manifest from the frozen run plan and append-only
 {"cohorts":[{"name":"Alps Classic Final 2048","renderer_id":"from log","width":2048,"height":1280,"samples":[{"kind":"cold","origin_request_id":"from the recorded attempt"}]}]}
 ```
 
-Add every warm attempt, including IDs with no successful presentation. Repeat IDs are refused. Include receipt links for source/artifact/cache state. Do not fabricate a ten-warm set from repeated presentations of one request. Then:
+Before each actual edit, mark its slot `"attempted": true`. Add every warm attempt,
+including IDs with no successful presentation. If no request appears, retain a null
+`origin_request_id` and the observed failure reason; the reducer emits UNMET for
+that row without inventing an ID. Untouched null-ID template slots remain separately
+not attempted and incomplete. Repeat nonempty IDs are refused. Include receipt links
+for source/artifact/cache state. Do not fabricate a ten-warm set from repeated
+presentations of one request. Then:
 
 ```sh
 python3 scripts/terrain-qualification/report.py --log ABSOLUTE_JSONL --manifest ABSOLUTE_COHORT_JSON --out NEW_REPORT_JSON
@@ -84,6 +90,6 @@ Call `MapExportControl.enable_timings()` before capture (native: `enableTimings`
 
 This preparation does **not** establish increasing-source-extent bounded working sets, compute cessation ≤1 s versus in-flight blocking I/O, or final accepted-artifact resilience/#476 offline checks. These literal hard gates remain pending runtime evidence. Hardware claims are limited to the machine actually tested; if a 16-GB machine is unavailable, #320 explicitly permits reporting that coverage as untested. The actual cartographer walkthrough belongs to #36/#40 and remains a separate dependency, not a new measurement gate added here. Preparation does not add the deferred 100M throughput/#478 gate or weaken the 2 s target. The final #320 matrix must map the current issue’s criteria to PASS, honest UNMET, or only its explicitly permitted owner performance disposition; desired finer timing metrics must be labelled optional.
 
-For native RSS, `sample_process.py --execute --pid ACTUAL_QA_PID --phase-file OPERATOR_PHASE --stop-file FRESH_SENTINEL --out NEW_JSONL` samples an already running app without launch/activation/signals; PID-incarnation changes stop recording. Mark idle, loaded,512/2048 and settled phases. This is bounded sampled RSS only; final qualification still needs the OS-native process high-water receipt, not a claim that100ms polling caught every peak. The export runner's `time -l` value applies only to its own export-helper process.
+For native RSS, `sample_process.py --execute --pid ACTUAL_QA_PID --phase-file OPERATOR_PHASE --stop-file FRESH_SENTINEL --out NEW_JSONL` samples an already running app without launch/activation/signals; PID-incarnation changes stop recording. Mark idle, loaded,512/2048 and settled phases. Phase markers are read before and after `ps`; transitions retain their RSS in the raw record and overall peak without being assigned to a named baseline. This is bounded sampled RSS only; final qualification still needs the OS-native process high-water receipt, not a claim that100ms polling caught every peak. The export runner's `time -l` value applies only to its own export-helper process.
 
 Instrumentation overhead is explicit: existing NodeTiming values are aggregated into fixed WarpTimings even when native receipt logging is disabled. Export phase entry still checks the optional accumulator behind a short mutex; disabled spans do not read a clock or lock on exit. Enabled timing includes bounded aggregation/clock overhead on the normal path. No zero-overhead or separate faster benchmark-path claim is made.

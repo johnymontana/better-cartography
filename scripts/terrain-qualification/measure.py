@@ -11,7 +11,7 @@ import re
 import signal
 import subprocess
 import time
-from prepare import sha, save, inventory
+from prepare import sha, save, inventory, require_quiet_receipt
 from report import summary
 
 HERE=Path(__file__).resolve().parent
@@ -120,6 +120,7 @@ def main():
     a=p.parse_args()
     if not a.execute:raise SystemExit('No measurement executed; --execute requires an authorized exclusive slot.')
     if platform.system()!='Darwin':raise ValueError('this runner records macOS time/ps semantics only')
+    quiet=require_quiet_receipt(json.loads(a.quiet_receipt.read_text()))
     if sha(a.helper)!=a.helper_sha256:raise ValueError('helper hash mismatch')
     artifact=json.loads(a.artifact_receipt.read_text())
     if artifact.get('swift_profile')!='Release' or artifact.get('rust_profile')!='Release':raise ValueError('both exact Swift/Rust Release profiles required')
@@ -131,7 +132,7 @@ def main():
         if inventory(Path(m['package']))!=m['inventory']:raise ValueError('prepared package changed')
     a.out.mkdir(parents=True,exist_ok=False)
     report={'status':'RUNNING','artifact':artifact,'artifact_receipt_sha256':sha(a.artifact_receipt),
-            'quiet_receipt':json.loads(a.quiet_receipt.read_text()),'preparation_sha256':sha(a.preparation),
+            'quiet_receipt':quiet,'quiet_receipt_sha256':sha(a.quiet_receipt),'preparation_sha256':sha(a.preparation),
             'runner_sha256':sha(__file__),'helper_sha256':sha(a.helper),'cohorts':[]}
     commands=[['/usr/bin/sw_vers'],['/usr/sbin/sysctl','hw.model','hw.memsize','machdep.cpu.brand_string'],
               ['/usr/sbin/system_profiler','SPHardwareDataType','SPDisplaysDataType','-json'],

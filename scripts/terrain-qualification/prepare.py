@@ -17,6 +17,11 @@ def sha(path):
 def save(path, value):
     Path(path).write_text(json.dumps(value, indent=2, allow_nan=False) + '\n')
 
+def require_quiet_receipt(value):
+    if not isinstance(value, dict) or value.get('no_background_builds_or_renders') is not True:
+        raise ValueError('explicit no-background-build/render operator receipt required')
+    return value
+
 def inventory(package):
     return {str(p.relative_to(package)): {'bytes': p.stat().st_size, 'sha256': sha(p)}
             for p in sorted(package.rglob('*')) if p.is_file()}

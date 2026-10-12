@@ -9,7 +9,7 @@ import platform
 
 from measure import measure, metadata
 from memory_prepare import case, SPEC
-from prepare import sha, save, inventory
+from prepare import sha, save, inventory, require_quiet_receipt
 
 HERE = Path(__file__).resolve().parent
 
@@ -99,8 +99,7 @@ def main():
     if artifact.get('swift_profile')!='Release' or artifact.get('rust_profile')!='Release':
         raise ValueError('both accepted Release profiles required')
     if prepared['artifact_receipt_sha256']!=sha(args.artifact_receipt): raise ValueError('accepted artifact receipt changed')
-    if quiet.get('no_background_builds_or_renders') is not True:
-        raise ValueError('explicit no-background-build/render operator receipt required')
+    require_quiet_receipt(quiet)
     for m in prepared['maps']:
         n=m['case']['processing']['width']
         if m['case']!=case(spec,n): raise ValueError('extent/grid/support setup changed')

@@ -7,6 +7,24 @@ import json
 from pathlib import Path
 import subprocess
 import time
+from measure import record_rss_sample
+
+def phase_name(path):
+    try:
+        with path.open('rb') as stream: raw=stream.read(129)
+    except FileNotFoundError: return 'unspecified'
+    if len(raw)>128: raise ValueError('phase record exceeds128 bytes')
+    return raw.decode('utf-8').strip()
+
+def sample(pid, identity, phase_file):
+    before=phase_name(phase_file)
+    r=subprocess.run(['/bin/ps','-o','rss=,lstart=','-p',str(pid)],capture_output=True,text=True,timeout=2)
+    after=phase_name(phase_file)
+    fields=r.stdout.strip().split(maxsplit=1)
+    if len(fields)!=2 or fields[1]!=identity: return None
+    rss=int(fields[0])*1024
+    _,phase=record_rss_sample(rss,before,after,0,{})
+    return {'rss_bytes':rss,'phase':phase,'phase_before':before,'phase_after':after}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -26,15 +44,10 @@ def main():
         out.write(json.dumps({'event':'begin','pid':a.pid,'process_start':identity,'duration_cap_seconds':a.seconds})+'\n')
         while time.monotonic()-start<a.seconds and count<18000:
             if a.stop_file.exists():reason='stop_sentinel';break
-            r=subprocess.run(['/bin/ps','-o','rss=,lstart=','-p',str(a.pid)],capture_output=True,text=True,timeout=2)
-            fields=r.stdout.strip().split(maxsplit=1)
-            if len(fields)!=2 or fields[1]!=identity:reason='process_ended_or_replaced';break
-            rss=int(fields[0])*1024;peak=max(peak,rss)
-            phase='unspecified'
-            if a.phase_file.exists():
-                if a.phase_file.stat().st_size>128:raise ValueError('phase record exceeds128 bytes')
-                phase=a.phase_file.read_text().strip()
-            out.write(json.dumps({'event':'sample','elapsed_seconds':time.monotonic()-start,'rss_bytes':rss,'phase':phase})+'\n')
+            current=sample(a.pid,identity,a.phase_file)
+            if current is None:reason='process_ended_or_replaced';break
+            peak=max(peak,current['rss_bytes'])
+            out.write(json.dumps({'event':'sample','elapsed_seconds':time.monotonic()-start,**current})+'\n')
             out.flush();count+=1;time.sleep(.1)
         out.write(json.dumps({'event':'end','reason':reason,'count':count,'sampled_peak_rss_bytes':peak,
             'qualification':'SAMPLED LOWER BOUND ONLY; no native/driver high-water or cancellation-latency claim'})+'\n')

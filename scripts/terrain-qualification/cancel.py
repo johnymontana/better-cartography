@@ -12,7 +12,7 @@ import subprocess
 import time
 import os
 
-from prepare import inventory, save, sha
+from prepare import inventory, save, sha, require_quiet_receipt
 
 HERE = Path(__file__).resolve().parent
 CASES = ("queued", "delivered", "cpu", "metal", "export", "import")
@@ -104,6 +104,7 @@ def main():
         raise SystemExit("No work executed; --execute requires an authorized slot.")
     if platform.system() != "Darwin":
         raise ValueError("declared actual-Metal cohort requires macOS")
+    quiet = require_quiet_receipt(json.loads(args.quiet_receipt.read_text()))
     helper = args.helper.resolve()
     if sha(helper) != args.helper_sha256:
         raise ValueError("helper hash mismatch")
@@ -156,7 +157,7 @@ def main():
     report = {"status": "RUNNING", "qualification": "PARTIAL RECEIPTS ONLY; native/import phase and final issue gates remain separate",
               "definition": definition, "definition_sha256": sha(definition_path), "runner_sha256": sha(__file__),
               "helper_sha256": sha(helper), "artifact": artifact, "artifact_receipt_sha256": sha(args.artifact_receipt),
-              "quiet_receipt": json.loads(args.quiet_receipt.read_text()), "preparation_sha256": sha(args.preparation),
+              "quiet_receipt": quiet, "quiet_receipt_sha256": sha(args.quiet_receipt), "preparation_sha256": sha(args.preparation),
               "import_spec_sha256": import_spec_sha256, "import_inputs": import_inputs, "attempts": []}
     save(args.out / "report.json", report)
     try:
