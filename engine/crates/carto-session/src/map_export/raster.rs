@@ -98,6 +98,64 @@ fn io(error: std::io::Error) -> SessionError {
     SessionError::Other(error.to_string())
 }
 
+#[cfg(not(test))]
+fn png_file(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::create(path)
+}
+
+#[cfg(test)]
+thread_local! {
+    static PNG_WRITE_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PNG_WRITE_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Inject a real writer error at the encoder boundary, independently of
+/// cancellation or publication. Thread-local state cannot affect other tests.
+#[cfg(test)]
+pub(super) struct PngWriteFault;
+#[cfg(test)]
+impl PngWriteFault {
+    pub fn new() -> Self {
+        PNG_WRITE_FULL.set(false);
+        PNG_WRITE_FAILED.set(false);
+        Self
+    }
+    pub fn arm(&self) {
+        PNG_WRITE_FULL.set(true);
+    }
+    pub fn failed(&self) -> bool {
+        PNG_WRITE_FAILED.get()
+    }
+}
+#[cfg(test)]
+impl Drop for PngWriteFault {
+    fn drop(&mut self) {
+        PNG_WRITE_FULL.set(false);
+        PNG_WRITE_FAILED.set(false);
+    }
+}
+
+#[cfg(test)]
+struct PngFile(std::fs::File);
+#[cfg(test)]
+impl Write for PngFile {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if PNG_WRITE_FULL.get() {
+            PNG_WRITE_FAILED.set(true);
+            // ENOSPC on the supported macOS and Unix test platforms.
+            return Err(std::io::Error::from_raw_os_error(28));
+        }
+        self.0.write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+#[cfg(test)]
+fn png_file(path: &Path) -> std::io::Result<PngFile> {
+    std::fs::File::create(path).map(PngFile)
+}
+
 fn isolated(group: &Group) -> u64 {
     u64::from(
         group.opacity < 1.
@@ -340,7 +398,7 @@ impl MapExportJob {
         };
         match format {
             RasterFormat::Png => {
-                let out = BufWriter::new(std::fs::File::create(staging.main()).map_err(io)?);
+                let out = BufWriter::new(png_file(staging.main()).map_err(io)?);
                 let mut png = PngWriter::new(
                     out,
                     layout.width,

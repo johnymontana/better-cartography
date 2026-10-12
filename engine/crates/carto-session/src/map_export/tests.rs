@@ -102,6 +102,103 @@ fn png(path: &std::path::Path) -> Vec<u8> {
 }
 
 #[test]
+fn disk_full_during_png_encoding_preserves_existing_outputs_and_history() {
+    let mut random = 19u32;
+    let samples = (0..1024)
+        .map(|_| {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (random >> 8) as f32 / (1u32 << 24) as f32
+        })
+        .collect();
+    let (dir, session, id) = setup_samples(TerrainSourceOwnership::ManagedCopy, samples);
+    let path = dir.path().join("existing.png");
+    let world = path.with_extension("pgw");
+    let projection = path.with_extension("prj");
+    for (file, content) in [
+        (&path, b"prior image".as_slice()),
+        (&world, b"prior world file".as_slice()),
+        (&projection, b"prior projection".as_slice()),
+    ] {
+        std::fs::write(file, content).unwrap();
+    }
+    let before_files: std::collections::BTreeSet<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    let before = session.project_json().unwrap();
+    let undo = session.undo_label().map(str::to_owned);
+    let c = control();
+    let mut options = options();
+    options.terrain_layer = Some(id.parse().unwrap());
+    options.size = crate::ExportSize::Pixels {
+        width: 1024,
+        height: 1024,
+        dpi: 300.,
+    };
+    options.format = MapExportFormat::Raster {
+        format: crate::RasterFormat::Png,
+        bits: 8,
+        background: None,
+        world_file: true,
+    };
+    let export = session
+        .finish_map_export(
+            session
+                .capture_map_export(options, &c)
+                .unwrap()
+                .prepare()
+                .unwrap(),
+        )
+        .unwrap();
+    let fault = super::raster::PngWriteFault::new();
+    let mut last_progress = None;
+    let result = export.run(&path, &mut |progress| {
+        assert!(
+            progress.done_rows < progress.total_rows,
+            "fault must surface during strip encoding, before finish"
+        );
+        last_progress = Some(progress);
+        fault.arm();
+        true
+    });
+    assert!(
+        last_progress.is_some(),
+        "at least one real strip was encoded before ENOSPC"
+    );
+    assert!(
+        fault.failed(),
+        "the actual PNG output writer must encounter ENOSPC"
+    );
+    assert_eq!(result.publication.state, ExportCommitState::Uncommitted);
+    assert!(!result.cancelled, "an I/O error is not cancellation");
+    assert!(result.publication.files.is_empty());
+    assert!(result.publication.recovery_directory.is_none());
+    assert!(
+        result
+            .publication
+            .diagnostic
+            .as_deref()
+            .unwrap()
+            .contains("No space left")
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"prior image");
+    assert_eq!(std::fs::read(world).unwrap(), b"prior world file");
+    assert_eq!(std::fs::read(projection).unwrap(), b"prior projection");
+    let after_files: std::collections::BTreeSet<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        after_files, before_files,
+        "partial staging output is removed"
+    );
+    assert_eq!(session.project_json().unwrap(), before);
+    assert_eq!(session.undo_label(), undo.as_deref());
+    drop(result);
+    assert_eq!(c.terrain().used_bytes(), 0);
+}
+
+#[test]
 fn map_export_uses_durable_final_and_transient_gesture_does_not_invalidate_capture() {
     let (_dir, mut session, id) = setup(TerrainSourceOwnership::ManagedCopy);
     let token = session.begin_terrain_edit(&id).unwrap();
