@@ -24,6 +24,7 @@ struct TerrainSummaryView: View {
                 if let error { Text(error).font(.caption).foregroundStyle(.red) }
                 Button("Terrain Settings…") { document.showTerrainSettings(layerID: id) }
                 Button("Generate Contours…") { document.showContourGeneration(layerID: id) }
+                Button("Generate Class Polygons…") { document.showTerrainClassGeneration(layerID: id) }
             }
             .padding(12)
             .onChange(of: state.revision, initial: true) {

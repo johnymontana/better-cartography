@@ -1,5 +1,8 @@
 //! Durable provenance for ordinary vectors generated from physical terrain.
 //! Runtime jobs, staging tables and viewport state are deliberately absent.
+mod classes;
+pub use classes::{ClassDefinition, ClassKind, ClassSettings, ClassSimplification};
+
 use serde::{Deserialize, Serialize};
 
 use crate::LayerId;
@@ -149,16 +152,19 @@ impl DerivedTerrainInput {
 #[serde(tag = "product", content = "settings", rename_all = "snake_case")]
 pub enum DerivedTerrainProduct {
     Contours(ContourSettings),
+    /// Horn V1 physical degrees, strict original 3×3 support, four-connected cells.
+    ClassPolygons(ClassSettings),
 }
 
-/// Versioned lineage shared by contour generation and future class polygons.
+/// Versioned lineage shared by contour generation and physical class polygons.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DerivedTerrainVector {
     #[schemars(range(min = 1, max = 1))]
     pub version: u32,
     pub input: DerivedTerrainInput,
-    /// Complete sample-centre AOI. Cells connect adjacent samples inside it.
+    /// Complete sample AOI. Contours connect adjacent sample centres; class
+    /// polygons cover whole classified cell footprints, using source halo outside the AOI.
     pub aoi: GridWindow,
     pub product: DerivedTerrainProduct,
     /// Full SHA-256 of versioned input/settings, excluding runtime IDs and table names.
@@ -173,9 +179,15 @@ impl DerivedTerrainVector {
             return Err("unsupported derived terrain version".into());
         }
         self.input.validate()?;
-        validate_aoi(&self.input.grid, self.aoi)?;
         match &self.product {
-            DerivedTerrainProduct::Contours(settings) => settings.validate()?,
+            DerivedTerrainProduct::Contours(settings) => {
+                validate_aoi(&self.input.grid, self.aoi)?;
+                settings.validate()?;
+            }
+            DerivedTerrainProduct::ClassPolygons(settings) => {
+                validate_class_aoi(&self.input.grid, self.aoi)?;
+                settings.validate()?;
+            }
         }
         for hash in [&self.fingerprint, &self.content_revision] {
             if hash.len() != 64
@@ -193,10 +205,21 @@ impl DerivedTerrainVector {
 }
 
 pub fn validate_aoi(grid: &ProcessingGrid, aoi: GridWindow) -> Result<(), String> {
+    validate_aoi_bounds(grid, aoi, 2).map_err(|_| {
+        "contour AOI must contain at least 2×2 samples within the processing grid".into()
+    })
+}
+
+pub fn validate_class_aoi(grid: &ProcessingGrid, aoi: GridWindow) -> Result<(), String> {
+    validate_aoi_bounds(grid, aoi, 1)
+        .map_err(|_| "class AOI must contain at least one sample within the processing grid".into())
+}
+
+fn validate_aoi_bounds(grid: &ProcessingGrid, aoi: GridWindow, minimum: u32) -> Result<(), ()> {
     if aoi.x < 0
         || aoi.y < 0
-        || aoi.width < 2
-        || aoi.height < 2
+        || aoi.width < minimum
+        || aoi.height < minimum
         || aoi.x.checked_add(i64::from(aoi.width)).is_none()
         || aoi.y.checked_add(i64::from(aoi.height)).is_none()
         || (aoi.x as u64)
@@ -206,9 +229,7 @@ pub fn validate_aoi(grid: &ProcessingGrid, aoi: GridWindow) -> Result<(), String
             .checked_add(u64::from(aoi.height))
             .is_none_or(|y| y > grid.height)
     {
-        return Err(
-            "contour AOI must contain at least 2×2 samples within the processing grid".into(),
-        );
+        return Err(());
     }
     Ok(())
 }

@@ -40,7 +40,7 @@ pub struct ContourArgs {
     #[arg(long, default_value = "Contours")]
     name: String,
 }
-fn parse_aoi(text: &str) -> std::result::Result<GridWindow, String> {
+pub(super) fn parse_aoi(text: &str) -> std::result::Result<GridWindow, String> {
     let values = text
         .split(',')
         .map(str::parse::<i64>)
