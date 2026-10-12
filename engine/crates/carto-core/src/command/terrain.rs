@@ -183,13 +183,13 @@ mod tests {
             old["schema_version"] = version.into();
             old.as_object_mut().unwrap().remove("terrain_presets");
             let migrated: Project = serde_json::from_value(old.clone()).unwrap();
-            assert_eq!(migrated.schema_version, 3);
+            assert_eq!(migrated.schema_version, crate::project::SCHEMA_VERSION);
             assert!(migrated.terrain_presets.is_empty());
             old["terrain_presets"] = serde_json::json!({});
             assert!(serde_json::from_value::<Project>(old).is_err());
         }
         let mut future = serde_json::to_value(Project::new("future")).unwrap();
-        future["schema_version"] = 4.into();
+        future["schema_version"] = (crate::project::SCHEMA_VERSION + 1).into();
         assert!(serde_json::from_value::<Project>(future).is_err());
     }
 }

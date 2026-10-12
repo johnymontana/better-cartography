@@ -1,0 +1,283 @@
+use super::*;
+use crate::terrain::*;
+use crate::{LabelOverride, TerrainSourceOwnership};
+use carto_core::Crs;
+use carto_core::terrain::VerticalUnit;
+use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
+fn control() -> TerrainReadControl {
+    TerrainReadControl::new(128 * 1024 * 1024).unwrap()
+}
+fn session() -> (tempfile::TempDir, Session, LayerId) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("elevation.tif");
+    let mut ds = DriverManager::get_driver_by_name("GTiff")
+        .unwrap()
+        .create_with_band_type::<f32, _>(&path, 17, 13, 1)
+        .unwrap();
+    ds.set_spatial_ref(&SpatialRef::from_epsg(2056).unwrap())
+        .unwrap();
+    ds.set_geo_transform(&[2_600_000., 10., 0., 1_200_000., 0., -10.])
+        .unwrap();
+    ds.rasterband(1)
+        .unwrap()
+        .write(
+            (0, 0),
+            (17, 13),
+            &mut Buffer::new(
+                (17, 13),
+                (0..17 * 13).map(|i| (i % 17) as f32 * 25.).collect(),
+            ),
+        )
+        .unwrap();
+    ds.close().unwrap();
+    let mut request = TerrainSourceRequest::linked(path.to_str().unwrap());
+    request.vertical_unit = Some(VerticalUnit::Metres);
+    let spec = TerrainImportSpec {
+        sources: vec![request],
+        ownership: TerrainSourceOwnership::ManagedCopy,
+        processing: TerrainGridRequest::SourceExtent {
+            crs: Crs::Epsg { code: 2056 },
+            resolution_m: 10.,
+        },
+        preprocessing: initial_preprocessing(),
+        map_scale_denominator: 25_000.,
+        pipeline: None,
+        parent: None,
+        index: None,
+    };
+    let mut s = Session::new("contours");
+    let prepared = s
+        .snapshot_terrain_import(spec, control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let id = s
+        .commit_terrain_import(prepared, "Elevation")
+        .unwrap()
+        .id
+        .parse()
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    (dir, s, id)
+}
+fn spec(id: LayerId) -> ContourSpec {
+    ContourSpec {
+        source: id,
+        aoi: None,
+        settings: ContourSettings::default(),
+        parent: None,
+        replace: None,
+    }
+}
+fn source(s: &Session, id: &str) -> VectorSource {
+    match &s.project.layer(id.parse().unwrap()).unwrap().kind {
+        LayerKind::Vector { source, .. } => source.clone(),
+        _ => panic!("vector"),
+    }
+}
+fn tables(s: &Session) -> Vec<String> {
+    s.db.as_ref()
+        .map(|db| {
+            db.list_tables()
+                .unwrap()
+                .into_iter()
+                .filter(|t| t.name.starts_with(derived_vector::GENERATION_TABLE_PREFIX))
+                .map(|t| t.name)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+#[test]
+fn contour_command_is_one_step_and_regeneration_preserves_current_style_and_label_ids() {
+    let (_dir, mut s, id) = session();
+    let before = s.project_json().unwrap();
+    let pending = s
+        .snapshot_contours(spec(id), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert_eq!(s.project_json().unwrap(), before);
+    assert!(tables(&s).is_empty());
+    let layer = s.commit_contours(pending, "100 m contours").unwrap();
+    let first = source(&s, &layer.id);
+    let encoded = s.project_json().unwrap();
+    assert_eq!(Project::from_json(&encoded).unwrap(), s.project);
+    for mutation in ["table", "geometry_column", "schema_version"] {
+        let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        if mutation == "schema_version" {
+            value[mutation] = 3.into();
+        } else {
+            let vector = value["layers"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|entry| entry["id"] == layer.id)
+                .unwrap();
+            vector["source"][mutation] = "ordinary_user_data".into();
+        }
+        assert!(
+            Project::from_json(&value.to_string()).is_err(),
+            "derived lineage must reject invalid {mutation}"
+        );
+    }
+    assert_eq!(s.undo().unwrap().as_deref(), Some("Generate contours"));
+    assert_eq!(s.project_json().unwrap(), before);
+    s.redo().unwrap();
+    assert_eq!(source(&s, &layer.id), first);
+    s.set_label_override(
+        &layer.id,
+        0,
+        LabelOverride {
+            rotation_deg: Some(15.),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let labels = s.label_overrides(&layer.id).unwrap();
+    let mut refresh = spec(id);
+    refresh.replace = Some(layer.id.parse().unwrap());
+    let pending = s
+        .snapshot_contours(refresh.clone(), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    s.set_layer_opacity(&layer.id, 0.45).unwrap();
+    s.commit_contours(pending, "ignored replacement name")
+        .unwrap();
+    assert_eq!(
+        s.project.layer(layer.id.parse().unwrap()).unwrap().opacity,
+        0.45
+    );
+    assert_eq!(s.label_overrides(&layer.id).unwrap(), labels);
+    let second = source(&s, &layer.id);
+    assert_ne!(first, second);
+    s.undo().unwrap();
+    assert_eq!(source(&s, &layer.id), first);
+    s.redo().unwrap();
+    assert_eq!(source(&s, &layer.id), second);
+    refresh.settings.interval = 50.;
+    let pending = s
+        .snapshot_contours(refresh, control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let before = s.project_json().unwrap();
+    let generation_count = tables(&s).len();
+    assert!(
+        s.commit_contours(pending, "must not publish")
+            .unwrap_err()
+            .to_string()
+            .contains("manual")
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(tables(&s).len(), generation_count);
+    assert!(s.set_column(&layer.id, "elevation_m", "0").is_err());
+    assert!(s.add_column(&layer.id, "extra", None, "1").is_err());
+    assert!(s.drop_column(&layer.id, "feature_key").is_err());
+}
+#[test]
+fn derived_only_assets_survive_source_delete_save_as_reopen_and_history_pruning() {
+    let (dir, mut s, id) = session();
+    let layer = s
+        .commit_contours(
+            s.snapshot_contours(spec(id), control())
+                .unwrap()
+                .prepare()
+                .unwrap(),
+            "Contours",
+        )
+        .unwrap();
+    let mut refresh = spec(id);
+    refresh.replace = Some(layer.id.parse().unwrap());
+    refresh.settings.interval = 50.;
+    let pending = s
+        .snapshot_contours(refresh, control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    s.commit_contours(pending, "ignored").unwrap();
+    assert_eq!(tables(&s).len(), 2);
+    let before = source(&s, &layer.id);
+    s.remove_layer(&id.to_string()).unwrap();
+    let first = dir.path().join("first.bcarto");
+    s.save_package(&first).unwrap();
+    assert_eq!(
+        tables(&s).len(),
+        2,
+        "saving must not prune live history generations"
+    );
+    let saved = Database::open(&first.join("data.duckdb")).unwrap();
+    assert_eq!(
+        saved
+            .list_tables()
+            .unwrap()
+            .iter()
+            .filter(|t| t.name.starts_with(derived_vector::GENERATION_TABLE_PREFIX))
+            .count(),
+        1
+    );
+    drop(saved);
+    let mut reopened = Session::open_package(&first).unwrap();
+    assert_eq!(source(&reopened, &layer.id), before);
+    let second = dir.path().join("copy.bcarto");
+    reopened.save_package(&second).unwrap();
+    std::fs::remove_dir_all(&first).unwrap();
+    let mut only_vectors = Session::open_package(&second).unwrap();
+    let mut request = spec(layer.id.parse().unwrap());
+    request.replace = Some(layer.id.parse().unwrap());
+    request.settings.interval = 25.;
+    let prepared = only_vectors
+        .snapshot_contours(request, control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert!(prepared.descriptor().feature_count > 0);
+    only_vectors.commit_contours(prepared, "ignored").unwrap();
+    // Undo source deletion, then regeneration, still resolves old table/files.
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert_eq!(tables(&s).len(), 2);
+    assert!(s.project.layer(id).is_some());
+    s.redo().unwrap();
+    s.redo().unwrap();
+}
+#[test]
+fn canceled_closed_locked_stale_and_foreign_preparations_never_change_model_or_database() {
+    for mode in 0..6 {
+        let (_dir, mut s, id) = session();
+        let c = control();
+        let pending = s
+            .snapshot_contours(spec(id), c.clone())
+            .unwrap()
+            .prepare()
+            .unwrap();
+        match mode {
+            0 => c.cancel(),
+            1 => s.close_terrain_authoring(),
+            2 => {
+                s.set_layer_locked(&id.to_string(), true).unwrap();
+            }
+            3 => {
+                s.db = Some(Database::open_in_memory().unwrap());
+                s.db.as_ref()
+                    .unwrap()
+                    .execute_batch("CREATE TABLE unrelated(value INTEGER)")
+                    .unwrap();
+                s.invalidate_data();
+            }
+            4 => s = Session::new("other"),
+            _ => {
+                s.remove_layer(&id.to_string()).unwrap();
+            }
+        }
+        let before = s.project_json().unwrap();
+        let label = s.undo_label().map(str::to_owned);
+        assert!(
+            s.commit_contours(pending, "No late layer").is_err(),
+            "mode {mode}"
+        );
+        assert_eq!(s.project_json().unwrap(), before);
+        assert_eq!(s.undo_label().map(str::to_owned), label);
+        assert!(tables(&s).is_empty());
+    }
+}

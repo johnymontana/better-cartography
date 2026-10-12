@@ -121,10 +121,7 @@ impl ContourSpool {
         max_points: usize,
         max_disk_bytes: u64,
     ) -> Result<Self> {
-        if max_segments == 0
-            || max_segments > 10_000_000
-            || max_points < 4
-            || max_points > 1_000_000
+        if max_segments == 0 || max_segments > 10_000_000 || !(4..=1_000_000).contains(&max_points)
         {
             return Err(fail(
                 "contour limits require 1–10000000 segments and 4–1000000 points per feature",
@@ -236,7 +233,7 @@ impl ContourSpool {
         let mut out = BufWriter::new(File::create(output).map_err(io)?);
         let mut written = 0_u64;
         while let Some(head) = heap.pop() {
-            if written % 4096 == 0 {
+            if written.is_multiple_of(4096) {
                 self.control.check_cancelled()?;
             }
             head.endpoint.write(&mut out)?;
@@ -409,10 +406,19 @@ mod tests {
     use carto_terrain::contours::march_cell;
 
     fn lines(size: usize, values: &[f64], missing: Option<usize>, reverse: bool) -> Vec<Vec<u64>> {
+        lines_at_resolution(size, values, missing, reverse, 10.)
+    }
+    pub(super) fn lines_at_resolution(
+        size: usize,
+        values: &[f64],
+        missing: Option<usize>,
+        reverse: bool,
+        resolution_m: f64,
+    ) -> Vec<Vec<u64>> {
         let grid = ProcessingGrid {
             crs: Crs::Epsg { code: 2056 },
             origin: [2_600_000., 1_200_000.],
-            resolution_m: 10.,
+            resolution_m,
             width: size as u64,
             height: size as u64,
         };
@@ -510,5 +516,21 @@ mod tests {
             Err(TerrainReadError::Cancelled)
         ));
         assert_eq!(control.used_bytes(), 0);
+    }
+}
+
+#[cfg(test)]
+mod exact_vertex_regression {
+    #[test]
+    fn isolated_exact_level_extrema_at_decimal_resolution_emit_no_microscopic_ring() {
+        for maximum in [true, false] {
+            let mut values = vec![if maximum { -1. } else { 1. }; 81];
+            values[4 * 9 + 5] = 0.;
+            for reverse in [false, true] {
+                assert!(
+                    super::tests::lines_at_resolution(9, &values, None, reverse, 0.1).is_empty()
+                );
+            }
+        }
     }
 }

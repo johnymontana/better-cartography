@@ -81,6 +81,8 @@ pub fn emit_segments(
         || cells.y < 0
         || cells.width == 0
         || cells.height == 0
+        || cells.x.checked_add(i64::from(cells.width)).is_none()
+        || cells.y.checked_add(i64::from(cells.height)).is_none()
         || offset_x < 0
         || offset_y < 0
         || (cells.x as u64)
@@ -188,13 +190,19 @@ pub fn march_cell(
     {
         return Err(invalid("contour cell is outside its processing grid"));
     }
+    let right = x
+        .checked_add(1)
+        .ok_or_else(|| invalid("contour cell address overflow"))?;
+    let bottom = y
+        .checked_add(1)
+        .ok_or_else(|| invalid("contour cell address overflow"))?;
     let high = z.map(|z| z >= elevation_m);
     let r = grid.resolution_m;
     // Each shared edge uses the same direction and arithmetic in both cells.
     let edges = [
         (0, x, y, z[0], z[1], [r, 0.0]),
-        (1, x + 1, y, z[1], z[2], [0.0, -r]),
-        (0, x, y + 1, z[3], z[2], [r, 0.0]),
+        (1, right, y, z[1], z[2], [0.0, -r]),
+        (0, x, bottom, z[3], z[2], [r, 0.0]),
         (1, x, y, z[0], z[3], [0.0, -r]),
     ];
     let pairs = [(0, 1), (1, 2), (3, 2), (0, 3)];
@@ -209,10 +217,20 @@ pub fn march_cell(
         // Compute the start directly from the absolute edge, avoiding alternate
         // origin+r versus grid.center arithmetic at a tile/cell boundary.
         let start = grid.center(ex, ey).map_err(|e| invalid(e.to_string()))?;
-        let point = [
-            start[0] + fraction * direction[0],
-            start[1] + fraction * direction[1],
-        ];
+        let point = if fraction == 0.0 {
+            start
+        } else if fraction == 1.0 {
+            // The same exact grid vertex can arrive from perpendicular edges.
+            // Adding resolution to another centre differs by an ULP for decimal
+            // resolutions, so exact endpoints always use their absolute address.
+            grid.center(ex + i64::from(axis == 0), ey + i64::from(axis == 1))
+                .map_err(|e| invalid(e.to_string()))?
+        } else {
+            [
+                start[0] + fraction * direction[0],
+                start[1] + fraction * direction[1],
+            ]
+        };
         active[i] = Some(ContourEndpoint {
             edge: ContourEdge {
                 level,
@@ -308,6 +326,49 @@ mod tests {
         )
         .unwrap();
         assert_eq!(count, 0);
+    }
+    #[test]
+    fn contour_base_rounding_keeps_exact_endpoint_level() {
+        let samples = TerrainTile {
+            window: GridWindow {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 2,
+            },
+            values: TerrainValues::Elevation(vec![0.4, 0.5, 0.4, 0.5]),
+            valid: vec![true; 4],
+            filled: vec![false; 4],
+        };
+        // (0.5 - 0.2) / 0.1 rounds below 3, but the actual level equation
+        // 0.2 + 3*0.1 is exactly 0.5. A floor-only range loses the boundary.
+        let mut segments = Vec::new();
+        emit_segments(
+            &grid(),
+            &samples,
+            GridWindow {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+            &ContourSettings {
+                interval: 0.1,
+                base: 0.2,
+                ..Default::default()
+            },
+            10,
+            &TerrainReadControl::new(1024).unwrap(),
+            |s| {
+                segments.push(s);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].a.edge.level, 3);
+        assert_eq!(segments[0].a.point[0], 15.);
+        assert_eq!(segments[0].b.point[0], 15.);
     }
     #[test]
     fn bilinear_saddle_determinant_and_exact_vertex_policy() {

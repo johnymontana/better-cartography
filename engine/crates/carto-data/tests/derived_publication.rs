@@ -38,6 +38,52 @@ fn prepared_indexed_table_is_invisible_until_commit_and_keeps_explicit_ids_throu
     assert_eq!(expected, vec![(7, "b".into()), (42, "a".into())]);
     staged.conn().execute_batch("COMMIT;").unwrap();
     assert_eq!(keys(&db, "__carto_candidate"), expected);
+    // Existing table selection and rendered feature IDs must resolve the real
+    // column, not DuckDB's hidden insertion-order pseudo-rowid (0,1).
+    let page = db
+        .query_table(
+            "__carto_candidate",
+            "geom",
+            &carto_data::TableQuery::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        page.rows.iter().map(|r| r.feature_id).collect::<Vec<_>>(),
+        vec![7, 42]
+    );
+    let extent = db
+        .features_extent("__carto_candidate", "geom", &[42], "EPSG:2056", "EPSG:2056")
+        .unwrap()
+        .unwrap();
+    assert_eq!(extent, carto_core::Bbox::new(0., 0., 1., 1.));
+    let style = carto_core::VectorStyle::from_json(
+        r##"{"rules":[{"name":"Test","symbol":{"layers":[{"type":"stroke","color":"#000000","width":1.0}]}}]}"##,
+    )
+    .unwrap();
+    let source = carto_data::style_query::TableSource {
+        table: "__carto_candidate",
+        geometry_column: "geom",
+        crs: "EPSG:2056",
+        generalized: None,
+        extra_where: None,
+        feature_id_column: None,
+        tile_geometry: false,
+    };
+    let params = carto_data::style_query::RenderParams {
+        target_crs: "EPSG:2056",
+        scale_denominator: 1000.,
+        view_bbox: carto_core::Bbox::new(-10., -10., 10., 10.),
+        window: None,
+    };
+    let query = carto_data::style_query::compile(&style.rules[0], &source, &params);
+    let mut rendered: Vec<_> = db
+        .query_styled(&query)
+        .unwrap()
+        .iter()
+        .map(|r| r.feature_id)
+        .collect();
+    rendered.sort();
+    assert_eq!(rendered, vec![7, 42]);
     // Indexed generations keep immutable table names; Undo/Redo changes the
     // model source pointer, without renaming the indexed table.
     let after = directory.path().join("after.duckdb");

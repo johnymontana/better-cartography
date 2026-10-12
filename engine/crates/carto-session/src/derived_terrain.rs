@@ -301,11 +301,17 @@ impl Session {
             else {
                 return Err(error("Contour replacement lost its lineage"));
             };
-            if !label_overrides.is_empty()
-                && previous.fingerprint != prepared.generation.descriptor().fingerprint
+            let next = prepared.generation.descriptor();
+            if previous.fingerprint == next.fingerprint
+                && previous.content_revision != next.content_revision
             {
                 return Err(error(
-                    "Contour geometry/settings changed with manual label overrides; review the existing feature keys and geometry signatures before regenerating (#318)",
+                    "Identical contour input produced different output; regeneration was not applied",
+                ));
+            }
+            if !label_overrides.is_empty() && previous.fingerprint != next.fingerprint {
+                return Err(error(
+                    "Contour geometry/settings changed with manual label overrides; review the existing feature keys and geometry signatures before regenerating",
                 ));
             }
             id = target;
@@ -496,3 +502,6 @@ impl Session {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

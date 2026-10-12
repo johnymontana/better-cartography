@@ -220,3 +220,144 @@ fn nodata_gap_cancellation_and_disk_limit_never_publish_partial_tables() {
     );
     assert!(db.list_tables().unwrap().is_empty());
 }
+
+#[test]
+fn empty_result_is_valid_and_invalid_interval_never_opens_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("flat.tif");
+    write_raster(&path, 4, 4, vec![100.; 16], None);
+    let control = TerrainReadControl::new(64 * 1024 * 1024).unwrap();
+    let prepared = prepare_elevation_sources(
+        &prepare(&[&path], 4, 4),
+        &TerrainResolver::default(),
+        &control,
+    )
+    .unwrap();
+    let mut provider = NativeElevationProvider::open(&prepared, &control).unwrap();
+    let db = Database::open_in_memory().unwrap();
+    let aoi = GridWindow {
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+    };
+    for interval in [0., -1., f64::NAN, f64::INFINITY] {
+        assert!(
+            prepare_contours(
+                db.try_clone().unwrap(),
+                "__carto_derived_invalid".into(),
+                input(&prepared),
+                aoi,
+                ContourSettings {
+                    interval,
+                    ..Default::default()
+                },
+                &mut provider,
+                &control,
+                ContourLimits::default()
+            )
+            .is_err()
+        );
+        assert!(db.list_tables().unwrap().is_empty());
+    }
+    let mut candidate = prepare_contours(
+        db.try_clone().unwrap(),
+        "__carto_derived_empty".into(),
+        input(&prepared),
+        aoi,
+        ContourSettings::default(),
+        &mut provider,
+        &control,
+        ContourLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(candidate.descriptor().feature_count, 0);
+    candidate.commit().unwrap();
+    assert!(rows(&db, "__carto_derived_empty").is_empty());
+    candidate.accept_publication();
+    drop(candidate);
+    assert_eq!(db.list_tables().unwrap().len(), 1);
+}
+
+#[test]
+fn pinned_alps_100m_contours_have_identical_global_geometry_across_native_tile_sizes() {
+    use sha2::{Digest, Sha256};
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/downloads/terrain/alps-mattertal.tif");
+    if !path.exists() {
+        assert!(
+            std::env::var_os("CARTO_REQUIRE_TERRAIN_FIXTURES").is_none_or(|v| v != "1"),
+            "required pinned Alps fixture missing; run testdata/terrain/fetch.py --fetch alps-mattertal"
+        );
+        eprintln!(
+            "skipped pinned Alps contours: run testdata/terrain/fetch.py --fetch alps-mattertal"
+        );
+        return;
+    }
+    // The committed recipe pins this bounded 512-square original window.
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&bytes)),
+        "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+    );
+    drop(bytes);
+    let control = TerrainReadControl::new(128 * 1024 * 1024).unwrap();
+    let request = TerrainPrepareRequest {
+        sources: vec![request(&path)],
+        grid: carto_core::terrain::ProcessingGrid {
+            crs: carto_core::Crs::Epsg { code: 2056 },
+            origin: [2_606_100., 1_118_500.],
+            resolution_m: 30.,
+            width: 96,
+            height: 96,
+        },
+        preprocessing: preprocessing(),
+    };
+    let prepared =
+        prepare_elevation_sources(&request, &TerrainResolver::default(), &control).unwrap();
+    let db = Database::open_in_memory().unwrap();
+    let mut expected = None;
+    for size in [16, 31, 256] {
+        let mut provider = NativeElevationProvider::open(&prepared, &control).unwrap();
+        let table = format!("__carto_derived_alps_{size}");
+        let mut output = prepare_contours(
+            db.try_clone().unwrap(),
+            table.clone(),
+            input(&prepared),
+            GridWindow {
+                x: 0,
+                y: 0,
+                width: 96,
+                height: 96,
+            },
+            ContourSettings::default(),
+            &mut provider,
+            &control,
+            ContourLimits {
+                tile_size: size,
+                max_points_per_feature: 10000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        output.commit().unwrap();
+        let actual = rows(&db, &table);
+        assert!(!actual.is_empty());
+        assert!(actual.iter().all(|r| r.4 % 100. == 0.));
+        assert!(
+            db.conn()
+                .query_row(
+                    &format!("SELECT bool_and(ST_IsValid(geom)) FROM {table}"),
+                    [],
+                    |r| r.get::<_, bool>(0)
+                )
+                .unwrap()
+        );
+        if let Some(expected) = &expected {
+            assert_eq!(&actual, expected);
+        } else {
+            expected = Some(actual);
+        }
+        drop(output);
+    }
+}

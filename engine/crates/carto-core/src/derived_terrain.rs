@@ -163,7 +163,7 @@ pub struct DerivedTerrainVector {
     pub product: DerivedTerrainProduct,
     /// Full SHA-256 of versioned input/settings, excluding runtime IDs and table names.
     pub fingerprint: String,
-    /// Full SHA-256 of sorted canonical feature keys and geometry signatures.
+    /// Full SHA-256 of sorted feature IDs, keys, geometry signatures and typed attributes.
     pub content_revision: String,
     pub feature_count: u64,
 }
@@ -197,6 +197,8 @@ pub fn validate_aoi(grid: &ProcessingGrid, aoi: GridWindow) -> Result<(), String
         || aoi.y < 0
         || aoi.width < 2
         || aoi.height < 2
+        || aoi.x.checked_add(i64::from(aoi.width)).is_none()
+        || aoi.y.checked_add(i64::from(aoi.height)).is_none()
         || (aoi.x as u64)
             .checked_add(u64::from(aoi.width))
             .is_none_or(|x| x > grid.width)

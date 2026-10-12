@@ -5,6 +5,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 
 ## [Unreleased]
 
+- Generate terrain contours from the native app or CLI with physical units, index
+  styling, global seam stitching and bounded simplification. Prepared immutable
+  vector generations retain lineage and managed elevation through Undo, regeneration
+  and Save As; changed manual-label mappings require explicit review (#34).
+
 - Add versioned physical Horn classic, Mark multidirectional, slope/aspect fields
   and ordered scalar-shade combination on CPU and Metal. Preserve legacy
   classic/equal-four results and explicit masks; typed CLI graphs use the shared

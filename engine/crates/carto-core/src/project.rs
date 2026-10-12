@@ -496,13 +496,17 @@ impl Layer {
             LayerKind::Vector {
                 source:
                     VectorSource::Table {
+                        table,
+                        geometry_column,
                         crs,
                         derived: Some(derived),
-                        ..
                     },
                 ..
             } => {
                 derived.validate()?;
+                if !table.starts_with("__carto_derived_") || geometry_column != "geom" {
+                    return Err("derived vectors require an immutable internal generation table and geom column".into());
+                }
                 if *crs != derived.input.grid.crs {
                     return Err("derived vector CRS differs from its processing grid".into());
                 }
@@ -902,7 +906,7 @@ mod tests {
         let back = Project::from_json(&json).unwrap();
         assert_eq!(back, p);
         assert_eq!(back.schema_version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 3);
+        assert_eq!(SCHEMA_VERSION, 4);
     }
 
     /// Label overrides round-trip with only the fields set; a project

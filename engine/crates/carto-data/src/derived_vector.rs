@@ -185,6 +185,7 @@ impl Drop for QueryCancellation {
 /// canonicalization, SQL insertion/sort and R-tree construction happen here,
 /// outside the Session mutex. Every output row has a real immutable BIGINT
 /// `rowid`; no provisional DuckDB transaction-local pseudo-rowid is published.
+#[allow(clippy::too_many_arguments)] // Separate frozen generation inputs from the worker's database, provider and job limits.
 pub fn prepare_contours(
     db: Database,
     table: String,
@@ -283,8 +284,9 @@ pub fn prepare_contours(
         control.check_cancelled()?;
         let _buffers = control.reserve_bytes(
             (points.len() as u64)
-                .saturating_mul(192)
-                .saturating_add(1024),
+                .saturating_mul(64)
+                .saturating_add((cells.len() as u64).saturating_mul(32))
+                .saturating_add(4096),
         )?;
         let raw_wkb = line_wkb(&points)?;
         let mut key = Sha256::new();
@@ -292,27 +294,27 @@ pub fn prepare_contours(
         key.update(level.to_le_bytes());
         key.update(&raw_wkb);
         let feature_key = format!("{:x}", key.finalize());
-        if let ContourSimplification::DouglasPeuckerV1 { tolerance_m } = settings.simplification {
-            if let Some(mut candidate) = simplify_supported(
+        if let ContourSimplification::DouglasPeuckerV1 { tolerance_m } = settings.simplification
+            && let Some(mut candidate) = simplify_supported(
                 &points,
                 &cells,
                 &prepared.descriptor.input.grid,
                 tolerance_m,
                 control,
-            )? {
-                let candidate_wkb = line_wkb(&candidate)?;
-                let simple: bool = prepared
-                    .db
-                    .conn()
-                    .query_row(
-                        "SELECT ST_IsSimple(ST_GeomFromWKB(?)) AND ST_IsValid(ST_GeomFromWKB(?))",
-                        duckdb::params![&candidate_wkb, &candidate_wkb],
-                        |row| row.get(0),
-                    )
-                    .map_err(sql)?;
-                if simple && canonicalize_line(&mut candidate) {
-                    points = candidate;
-                }
+            )?
+        {
+            let candidate_wkb = line_wkb(&candidate)?;
+            let simple: bool = prepared
+                .db
+                .conn()
+                .query_row(
+                    "SELECT ST_IsSimple(ST_GeomFromWKB(?)) AND ST_IsValid(ST_GeomFromWKB(?))",
+                    duckdb::params![&candidate_wkb, &candidate_wkb],
+                    |row| row.get(0),
+                )
+                .map_err(sql)?;
+            if simple && canonicalize_line(&mut candidate) {
+                points = candidate;
             }
         }
         let wkb = line_wkb(&points)?;
@@ -348,7 +350,7 @@ pub fn prepare_contours(
         .db
         .conn()
         .prepare(&format!(
-            "SELECT rowid,feature_key,geometry_signature FROM {target} ORDER BY rowid"
+            "SELECT rowid,feature_key,geometry_signature,level_index,elevation_m,display_elevation,is_index FROM {target} ORDER BY rowid"
         ))
         .map_err(sql)?;
     let mut rows = statement.query([]).map_err(sql)?;
@@ -362,8 +364,13 @@ pub fn prepare_contours(
         }
         let key: String = row.get(1).map_err(sql)?;
         let signature: String = row.get(2).map_err(sql)?;
+        hash.update(rowid.to_le_bytes());
         hash.update(key.as_bytes());
         hash.update(signature.as_bytes());
+        hash.update(row.get::<_, i64>(3).map_err(sql)?.to_le_bytes());
+        hash.update(row.get::<_, f64>(4).map_err(sql)?.to_bits().to_le_bytes());
+        hash.update(row.get::<_, f64>(5).map_err(sql)?.to_bits().to_le_bytes());
+        hash.update([u8::from(row.get::<_, bool>(6).map_err(sql)?)]);
         prepared.descriptor.feature_count += 1;
     }
     drop(rows);
@@ -391,6 +398,14 @@ fn line_wkb(points: &[[f64; 2]]) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn allocated<T>(capacity: usize) -> Result<Vec<T>> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(capacity)
+        .map_err(|e| TerrainReadError::AllocationFailed(e.to_string()))?;
+    Ok(values)
+}
+
 /// A simplified chord is admitted only within cells traversed by the original
 /// contour. This conservative subset cannot bridge a nodata gap. Unsupported
 /// candidates retain the raw line; simplification never changes validity.
@@ -401,10 +416,12 @@ fn simplify_supported(
     tolerance: f64,
     control: &TerrainReadControl,
 ) -> Result<Option<Vec<[f64; 2]>>> {
-    let mut keep = vec![false; points.len()];
+    let mut keep = allocated(points.len())?;
+    keep.resize(points.len(), false);
     keep[0] = true;
     keep[points.len() - 1] = true;
-    let mut stack = vec![(0, points.len() - 1)];
+    let mut stack = allocated(points.len())?;
+    stack.push((0, points.len() - 1));
     while let Some((a, b)) = stack.pop() {
         control.check_cancelled()?;
         let start = points[a];
@@ -436,11 +453,12 @@ fn simplify_supported(
             stack.push((a, index));
         }
     }
-    let candidate: Vec<_> = points
-        .iter()
-        .zip(keep)
-        .filter_map(|(point, keep)| keep.then_some(*point))
-        .collect();
+    let mut candidate = allocated(points.len())?;
+    for (point, keep) in points.iter().zip(keep) {
+        if keep {
+            candidate.push(*point);
+        }
+    }
     if candidate.len() < 2 || (points.first() == points.last() && candidate.len() < 4) {
         return Ok(None);
     }
@@ -450,6 +468,12 @@ fn simplify_supported(
             (grid.origin[1] - point[1]) / grid.resolution_m - 0.5,
         ]
     };
+    let capacity = cells
+        .len()
+        .checked_mul(4)
+        .and_then(|n| n.checked_add(16))
+        .ok_or_else(|| fail("contour support capacity overflow"))?;
+    let mut crossings = allocated(capacity)?;
     for pair in candidate.windows(2) {
         let a = sample(pair[0]);
         let b = sample(pair[1]);
@@ -459,8 +483,9 @@ fn simplify_supported(
             return Ok(None);
         }
         // Exact grid crossing parameters plus interval midpoints cover every
-        // traversed open cell; checking crossing-neighbour cells is conservative.
-        let mut crossings = vec![0.0, 1.0];
+        // traversed open cell. Boundary-aligned ambiguous support retains raw geometry.
+        crossings.clear();
+        crossings.extend([0.0, 1.0]);
         for axis in 0..2 {
             if delta[axis] == 0.0 {
                 continue;
@@ -468,13 +493,19 @@ fn simplify_supported(
             let low = a[axis].min(b[axis]).ceil() as i64;
             let high = a[axis].max(b[axis]).floor() as i64;
             for boundary in low..=high {
+                if boundary % 4096 == 0 {
+                    control.check_cancelled()?;
+                }
                 let t = (boundary as f64 - a[axis]) / delta[axis];
                 if t > 0.0 && t < 1.0 {
+                    if crossings.len() == capacity {
+                        return Err(fail("contour support bound exceeded"));
+                    }
                     crossings.push(t);
                 }
             }
         }
-        crossings.sort_by(f64::total_cmp);
+        crossings.sort_unstable_by(f64::total_cmp);
         crossings.dedup();
         for times in crossings.windows(2) {
             control.check_cancelled()?;
