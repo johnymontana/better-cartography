@@ -38,6 +38,12 @@ final class DocumentState {
     /// (`Engine.lastRenderWarnings`), which the style editor shows per
     /// layer. Set by the canvas after each settled frame.
     private(set) var renderWarnings: [String] = []
+    /// Requested and displayed quality are distinct while terrain converges.
+    private(set) var terrainRenderStatus: [TerrainRenderStatusSpec] = []
+
+    func updateTerrainRenderStatus(_ status: [TerrainRenderStatusSpec]) {
+        if status != terrainRenderStatus { terrainRenderStatus = status }
+    }
 
     /// Each vector layer's columns, for the style editor's SQL completion;
     /// dropped when a layer is added or removed.

@@ -71,6 +71,9 @@ final class MapCanvasViewController: NSViewController {
         renderer.onUnsettledFrame = { [weak editor] in editor?.suspend() }
         renderer.redrawWhenScenesAreReady(in: v)
         renderer.onSceneReady = { [weak self] in self?.document.state.schemas.sceneDidLoad() }
+        renderer.onTerrainStatus = { [weak self] status in
+            self?.document.state.updateTerrainRenderStatus(status)
+        }
         // The style editor shows the warnings of the scene on screen.
         renderer.onSettledFrame = { [weak self] in
             guard let self else { return }

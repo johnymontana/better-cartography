@@ -1,0 +1,223 @@
+//! Terrain frame admission. These are app-owned reservations, not a measurement
+//! of Skia/driver RSS. Cached resources have a separate soft Skia allowance.
+use crate::RenderError;
+use carto_core::display_list::{BlendMode, DisplayList, Group, Item};
+use skia_safe::{gpu::FlushInfo, wrapper::NativeTransmutableWrapper};
+use std::{
+    ffi::c_void,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+pub(super) const CACHE_ALLOWANCE: usize = 128 << 20;
+const SUBMISSION_ALLOWANCE: u64 = 512 << 20;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerrainSubmissionStats {
+    pub used_bytes: u64,
+    pub peak_bytes: u64,
+    pub limit_bytes: u64,
+}
+struct Budget {
+    limit: u64,
+    used: AtomicU64,
+    peak: AtomicU64,
+}
+impl Budget {
+    fn new(limit: u64) -> Arc<Self> {
+        Arc::new(Self {
+            limit,
+            used: AtomicU64::new(0),
+            peak: AtomicU64::new(0),
+        })
+    }
+    fn reserve(self: &Arc<Self>, bytes: u64) -> Result<SubmissionLease, RenderError> {
+        let used = self.used.fetch_update(Ordering::AcqRel, Ordering::Acquire, |used|
+            used.checked_add(bytes).filter(|&total| total <= self.limit))
+            .map_err(|used| RenderError::Gpu(format!("terrain canvas submission allowance exhausted: {bytes} bytes requested, {} available", self.limit.saturating_sub(used))))?;
+        self.peak.fetch_max(used + bytes, Ordering::AcqRel);
+        Ok(SubmissionLease {
+            bytes,
+            budget: self.clone(),
+        })
+    }
+    fn stats(&self) -> TerrainSubmissionStats {
+        TerrainSubmissionStats {
+            used_bytes: self.used.load(Ordering::Acquire),
+            peak_bytes: self.peak.load(Ordering::Acquire),
+            limit_bytes: self.limit,
+        }
+    }
+}
+fn budget() -> &'static Arc<Budget> {
+    static BUDGET: OnceLock<Arc<Budget>> = OnceLock::new();
+    BUDGET.get_or_init(|| Budget::new(SUBMISSION_ALLOWANCE))
+}
+pub(super) fn stats() -> TerrainSubmissionStats {
+    budget().stats()
+}
+pub(super) struct SubmissionLease {
+    bytes: u64,
+    budget: Arc<Budget>,
+}
+impl Drop for SubmissionLease {
+    fn drop(&mut self) {
+        self.budget.used.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
+}
+fn overflow() -> RenderError {
+    RenderError::Gpu("terrain canvas allowance size overflow".into())
+}
+fn plus(a: u64, b: u64) -> Result<u64, RenderError> {
+    a.checked_add(b).ok_or_else(overflow)
+}
+fn times(a: u64, b: u64) -> Result<u64, RenderError> {
+    a.checked_mul(b).ok_or_else(overflow)
+}
+/// Charges repeated image occurrences, not just unique host allocations: native
+/// picture/image clones may each require an upload. Two aligned RGBA copies per
+/// image admit staging + texture. Surface policy charges BGRA8 main MSAA/resolve,
+/// plus four times that per isolated group (approximate-fit surface slack).
+/// These are explicit workload admission coefficients, not opaque-driver bounds.
+fn bytes(dl: &DisplayList, width: u32, height: u32) -> Result<Option<u64>, RenderError> {
+    fn walk(group: &Group, images: &mut u64, isolated: &mut u64) -> Result<(), RenderError> {
+        if group.opacity < 1. || group.blend != BlendMode::Normal || group.clip.is_some() {
+            *isolated = plus(*isolated, 1)?;
+        }
+        for item in &group.items {
+            match item {
+                Item::Group(group) => walk(group, images, isolated)?,
+                Item::Image(image) if image.rgba.has_owner() => {
+                    let row = plus(times(image.width.into(), 4)?, 255)? & !255;
+                    *images = plus(*images, times(times(row, image.height.into())?, 2)?)?;
+                }
+                _ => (),
+            }
+        }
+        Ok(())
+    }
+    let (mut images, mut isolated) = (0, 0);
+    walk(&dl.root, &mut images, &mut isolated)?;
+    if images == 0 {
+        return Ok(None);
+    }
+    let rgba = times(times(width.into(), height.into())?, 4)?;
+    let surfaces = times(
+        times(rgba, super::MSAA as u64 + 1)?,
+        plus(1, times(isolated, 4)?)?,
+    )?;
+    Ok(Some(plus(plus(images, surfaces)?, 4096)?))
+}
+pub(super) fn reserve(
+    dl: &DisplayList,
+    width: u32,
+    height: u32,
+) -> Result<Option<SubmissionLease>, RenderError> {
+    bytes(dl, width, height)?
+        .map(|bytes| budget().reserve(bytes))
+        .transpose()
+}
+unsafe extern "C" fn finished(context: *mut c_void) {
+    // The pinned GrFlushInfo contract calls once after all preceding GPU work,
+    // immediately if flush fails; context teardown drains outstanding procs.
+    // Only atomic accounting is touched, never renderer/session/UI locks.
+    unsafe { drop(Box::from_raw(context.cast::<SubmissionLease>())) };
+}
+impl SubmissionLease {
+    /// Consumed immediately by DirectContext::flush. Surface/image flush overloads
+    /// may return before adopting callbacks, so they must not receive this. After transfer there
+    /// is no manual release, including submit=false: native completion owns it.
+    pub(super) fn transfer_to_flush(self) -> FlushInfo {
+        let mut info = FlushInfo::default();
+        info.inner_mut().fFinishedProc = Some(finished);
+        info.inner_mut().fFinishedContext = Box::into_raw(Box::new(self)).cast();
+        info
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use carto_core::display_list::{ImageItem, ImagePixels};
+    fn fixture() -> DisplayList {
+        let mut dl = DisplayList::default();
+        dl.root.push(Item::Image(ImageItem {
+            width: 2,
+            height: 2,
+            rgba: ImagePixels::with_owner(vec![255; 16], Arc::new(())),
+            dest: [0., 0., 2., 2.],
+        }));
+        dl
+    }
+    #[test]
+    fn only_owned_terrain_is_charged_and_repeated_images_are_admitted_separately() {
+        assert_eq!(bytes(&DisplayList::default(), 2, 2).unwrap(), None);
+        let mut dl = fixture();
+        let first = bytes(&dl, 2, 2).unwrap().unwrap();
+        dl.root.items.push(dl.root.items[0].clone());
+        assert_eq!(bytes(&dl, 2, 2).unwrap().unwrap() - first, 1024);
+        dl.root.opacity = 0.5;
+        assert_eq!(bytes(&dl, 2, 2).unwrap().unwrap() - first - 1024, 320);
+    }
+    #[test]
+    fn admission_and_preflush_failures_release_and_callback_owns_success_lifetime() {
+        let budget = Budget::new(4096);
+        let lease = budget.reserve(4096).unwrap();
+        assert!(budget.reserve(1).is_err());
+        drop(lease); // an error before native flush
+        assert_eq!(budget.stats().used_bytes, 0);
+        // Models the exact native finishedProc invocation (including immediate
+        // flush failure). Leaving FlushInfo's scope does not release its owner.
+        let (proc, context) = {
+            let info = budget.reserve(1024).unwrap().transfer_to_flush();
+            assert_eq!(budget.stats().used_bytes, 1024);
+            (
+                info.inner().fFinishedProc.unwrap(),
+                info.inner().fFinishedContext,
+            )
+        };
+        unsafe { proc(context) };
+        assert_eq!(budget.stats().used_bytes, 0);
+        assert_eq!(budget.stats().peak_bytes, 4096);
+    }
+    #[test]
+    fn native_context_completion_and_abandonment_release_transferred_allowance() {
+        use crate::metal::{MetalRenderer, offscreen::Offscreen};
+        use crate::scene::ViewTransform;
+        let Some(gpu) = Offscreen::for_test("native_terrain_submission_lifetime") else {
+            return;
+        };
+        let texture = gpu.texture(2, 2);
+        let target = gpu.target(&texture);
+        let mut renderer = unsafe { MetalRenderer::new(target.device, target.queue) }.unwrap();
+        let budget = Budget::new(4096);
+        let mut context = renderer.take_context().unwrap();
+        // Submit real drawing before the tracking flush: its callback must also
+        // cover previous outstanding buffers, not merely its own empty flush.
+        unsafe {
+            super::super::draw_into(
+                &mut context,
+                &target,
+                &fixture(),
+                None,
+                None,
+                ViewTransform::IDENTITY,
+            )
+        }
+        .unwrap();
+        let info = budget.reserve(1024).unwrap().transfer_to_flush();
+        context.flush(&info);
+        let _submitted = context.submit(skia_safe::gpu::SyncCpu::No);
+        // Native teardown drains current/previous buffers and completion procs.
+        drop(context);
+        assert_eq!(budget.stats().used_bytes, 0);
+        assert_eq!(gpu.read_rgba(&texture), vec![255; 16]);
+        let mut context = renderer.take_context().unwrap();
+        context.abandon();
+        let info = budget.reserve(2048).unwrap().transfer_to_flush();
+        context.flush(&info); // abandoned context must invoke immediately
+        assert_eq!(budget.stats().used_bytes, 0);
+        drop(context);
+        assert_eq!(budget.stats().used_bytes, 0);
+    }
+}

@@ -36,6 +36,8 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     var onUnsettledFrame: (() -> Void)?
     /// A fresh scene may have fetched new vector-tile properties.
     var onSceneReady: (() -> Void)?
+    /// Includes live frames: Preview is never presented as a Final result.
+    var onTerrainStatus: (([TerrainRenderStatusSpec]) -> Void)?
 
     /// The drawable size changed recently (live resize, sidebar animation).
     private var resizing = false
@@ -116,6 +118,7 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
         guard let commands = queue.makeCommandBuffer() else { return }
         commands.present(drawable)
         commands.commit()
+        if let status = try? engine.terrainRenderStatus() { onTerrainStatus?(status) }
         if !(live || resizing) { onSettledFrame?() }
         #if DEBUG || CANVAS_METRICS
         frameStats.record(milliseconds: (CACurrentMediaTime() - start) * 1000, drawable: drawable)

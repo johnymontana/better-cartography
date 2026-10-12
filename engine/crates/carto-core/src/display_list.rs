@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::project::LayerId;
 use crate::style::Color;
 
+mod image_pixels;
+pub use image_pixels::ImagePixels;
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DisplayList {
     pub root: Group,
@@ -728,7 +731,7 @@ pub struct ImageItem {
     pub width: u32,
     pub height: u32,
     /// RGBA8, row-major, unpremultiplied.
-    pub rgba: Arc<Vec<u8>>,
+    pub rgba: ImagePixels,
     /// Destination rectangle `[x, y, w, h]`.
     pub dest: [f32; 4],
 }

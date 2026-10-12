@@ -148,11 +148,11 @@ fn mask_nodes(document: &TerrainDocument) -> impl Iterator<Item = &TerrainNode> 
         .filter(|n| n.operation.output_type() == TerrainValueType::Mask)
 }
 fn request(
-    session: &Session,
+    project: &carto_core::Project,
     layer: LayerId,
     filter: Option<String>,
 ) -> Result<VectorMaskRequest, SessionError> {
-    let l = session.project.layer(layer).ok_or_else(|| {
+    let l = project.layer(layer).ok_or_else(|| {
         error(format!(
             "vector mask references missing layer {layer}; restore it or choose another source"
         ))
@@ -180,6 +180,48 @@ fn request(
         filter,
     })
 }
+/// Pure model capture shared by previews and immutable mask snapshots. No
+/// connection cloning, extension loading, source reads or hashing happens here.
+pub(crate) fn describe_terrain_masks(
+    project: &carto_core::Project,
+    document: &TerrainDocument,
+) -> Result<Vec<VectorMaskRequest>, SessionError> {
+    let mut requests = Vec::new();
+    let mut active = BTreeSet::new();
+    let mut pending = vec![document.pipeline.output];
+    while let Some(input) = pending.pop() {
+        if let TerrainInput::Node { id } = input {
+            if !active.insert(id) {
+                continue;
+            }
+            let node = document
+                .pipeline
+                .nodes
+                .iter()
+                .find(|n| n.id == id)
+                .ok_or_else(|| error("mask graph references a missing node"))?;
+            if node.enabled {
+                pending.extend(node.operation.typed_inputs().into_iter().map(|(i, _)| i));
+            } else if let Some(bypass) = node.bypass {
+                pending.push(bypass);
+            }
+        }
+    }
+    // Disabled vector definitions are still diagnosed by metadata, but do not
+    // acquire an external source that the active graph bypasses.
+    for n in &document.pipeline.nodes {
+        if n.enabled
+            && active.contains(&n.id)
+            && let TerrainOperation::VectorMaskV1 { layer, filter } = &n.operation
+        {
+            let r = request(project, *layer, filter.clone())?;
+            if !requests.contains(&r) {
+                requests.push(r);
+            }
+        }
+    }
+    Ok(requests)
+}
 impl Session {
     pub fn terrain_mask_metadata(
         &self,
@@ -193,7 +235,7 @@ impl Session {
                         (
                             Some(*layer),
                             filter.clone(),
-                            request(self, *layer, filter.clone())
+                            request(&self.project, *layer, filter.clone())
                                 .err()
                                 .map(|e| e.to_string()),
                         )
@@ -223,40 +265,7 @@ impl Session {
         document
             .validate_storage()
             .map_err(|e| error(format!("invalid terrain: {e:?}")))?;
-        let mut requests = Vec::new();
-        let mut active = BTreeSet::new();
-        let mut pending = vec![document.pipeline.output];
-        while let Some(input) = pending.pop() {
-            if let TerrainInput::Node { id } = input {
-                if !active.insert(id) {
-                    continue;
-                }
-                let node = document
-                    .pipeline
-                    .nodes
-                    .iter()
-                    .find(|n| n.id == id)
-                    .ok_or_else(|| error("mask graph references a missing node"))?;
-                if node.enabled {
-                    pending.extend(node.operation.typed_inputs().into_iter().map(|(i, _)| i));
-                } else if let Some(bypass) = node.bypass {
-                    pending.push(bypass);
-                }
-            }
-        }
-        // Disabled vector definitions are still diagnosed by metadata, but do not
-        // acquire an external source that the active graph bypasses.
-        for n in &document.pipeline.nodes {
-            if n.enabled
-                && active.contains(&n.id)
-                && let TerrainOperation::VectorMaskV1 { layer, filter } = &n.operation
-            {
-                let r = request(self, *layer, filter.clone())?;
-                if !requests.contains(&r) {
-                    requests.push(r);
-                }
-            }
-        }
+        let requests = describe_terrain_masks(&self.project, &document)?;
         let (db, version) = if requests.is_empty() {
             (None, None)
         } else {
@@ -291,7 +300,7 @@ impl Session {
             ));
         }
         for old in &p.requests {
-            if request(self, old.layer, old.filter.clone())? != *old {
+            if request(&self.project, old.layer, old.filter.clone())? != *old {
                 return Err(error("a vector mask source changed during preparation"));
             }
         }

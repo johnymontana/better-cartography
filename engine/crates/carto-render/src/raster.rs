@@ -9,10 +9,10 @@ use carto_core::display_list::{
 use carto_core::style::Color;
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::{
-    AlphaType, BlendMode as SkBlend, Canvas, ClipOp, Color as SkColor, Color4f, ColorType, Data,
+    AlphaType, BlendMode as SkBlend, Canvas, ClipOp, Color as SkColor, Color4f, ColorType,
     FilterMode, Image, ImageInfo, Matrix, MipmapMode, Paint as SkPaint, PaintCap, PaintJoin,
     PaintStyle, Path as SkPath, PathBuilder, PathEffect, PathFillType, Picture, RSXform, Rect,
-    SamplingOptions, Shader, Surface, TileMode, gradient, images, surfaces,
+    SamplingOptions, Shader, Surface, TileMode, gradient, surfaces,
 };
 
 use crate::{RenderError, text};
@@ -812,7 +812,7 @@ fn set_paint(paint: &mut SkPaint, p: &Paint, bounds: Option<[f32; 4]>) {
         let i = ImageItem {
             width: pattern.image.width,
             height: pattern.image.height,
-            rgba: pattern.image.rgba.clone(),
+            rgba: pattern.image.rgba.clone().into(),
             dest: [0.0; 4],
         };
         if let Some(image) = sk_image(&i) {
@@ -948,14 +948,7 @@ fn draw_image(canvas: &Canvas, i: &ImageItem) {
 /// The item's pixels as a Skia image; `None` when they do not form one (an
 /// empty image, or fewer bytes than its size needs).
 pub(crate) fn sk_image(i: &ImageItem) -> Option<Image> {
-    let info = ImageInfo::new(
-        (i.width as i32, i.height as i32),
-        ColorType::RGBA8888,
-        AlphaType::Unpremul,
-        None,
-    );
-    let data = Data::new_copy(&i.rgba);
-    images::raster_from_data(&info, data, (i.width * 4) as usize)
+    crate::image_resource::image(i)
 }
 
 pub(crate) fn sk_path(path: &Path) -> SkPath {

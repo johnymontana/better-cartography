@@ -1,0 +1,1115 @@
+use super::*;
+use carto_terrain::TerrainReadControl;
+use std::{sync::mpsc, time::Duration};
+
+fn scheduler() -> Arc<TerrainScheduler> {
+    Arc::new(TerrainScheduler::new(Backend::Cpu, 8 << 20, 256 << 20, 8, 0).unwrap())
+}
+fn layer(name: &str) -> Layer {
+    Layer::new(
+        name,
+        LayerKind::Terrain {
+            document: TerrainDocument::from_legacy(
+                carto_core::RasterSource::File {
+                    path: "not-opened-in-controller-tests.tif".into(),
+                },
+                LegacyTerrainPipeline::default(),
+            ),
+        },
+    )
+}
+fn setup(scheduler: Arc<TerrainScheduler>) -> (Session, Arc<TerrainSceneController>, LayerId) {
+    let mut session = Session::new("controller");
+    let layer = layer("terrain");
+    let id = layer.id;
+    session.project.layers.push(layer);
+    let controller = TerrainSceneController::new(scheduler).unwrap();
+    controller
+        .synchronize(&session, TerrainQuality::Final)
+        .unwrap();
+    session.terrain_scene = Some(controller.clone());
+    (session, controller, id)
+}
+fn channel(controller: &TerrainSceneController, id: LayerId) -> PreviewChannel {
+    controller.state.lock().unwrap().entries[&id].channel
+}
+fn grid() -> TerrainOutputGrid {
+    TerrainOutputGrid {
+        width: 2,
+        height: 2,
+        origin: [0., 2.],
+        step: 1.,
+        dest: [0., 0., 2., 2.],
+    }
+}
+fn bounded(f: impl FnOnce() + Send + 'static) {
+    let (done, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        f();
+        let _ = done.send(());
+    });
+    receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("controller operation deadlocked");
+}
+
+#[test]
+fn documents_share_budget_but_close_only_their_unique_channels() {
+    bounded(|| {
+        let scheduler = scheduler();
+        let (_a, a, aid) = setup(scheduler.clone());
+        let (_b, b, bid) = setup(scheduler.clone());
+        assert_ne!(channel(&a, aid), channel(&b, bid));
+        assert!(Arc::ptr_eq(&a.scheduler, &b.scheduler));
+        let (started, running) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let first = scheduler
+            .submit_preview_task::<(), _>(channel(&a, aid), 1, move |_, control| {
+                let _lease = control.reserve_bytes(4096)?;
+                started.send(()).unwrap();
+                gate.recv().unwrap();
+                control.check_cancelled()
+            })
+            .unwrap();
+        running.recv().unwrap();
+        let second = scheduler
+            .submit_preview_task(channel(&b, bid), 1, |_, _| Ok(7u32))
+            .unwrap();
+        a.close();
+        release.send(()).unwrap();
+        assert!(matches!(first.wait(), Err(TerrainReadError::Cancelled)));
+        assert_eq!(second.wait().unwrap().publish(|v| **v).unwrap(), 7);
+        assert_eq!(scheduler.state().unwrap().preview_channels, 1);
+        b.close();
+        assert_eq!(scheduler.state().unwrap().preview_channels, 0);
+    });
+}
+
+#[test]
+fn late_admission_after_close_is_retired_and_does_not_leak_registry_entries() {
+    bounded(|| {
+        let scheduler = scheduler();
+        for _ in 0..1030 {
+            let (_session, controller, id) = setup(scheduler.clone());
+            let old = channel(&controller, id);
+            // Deterministic split at request's lock-release/admission boundary.
+            controller.close();
+            let handle = scheduler
+                .submit_preview_task::<Rendered, _>(old, 1, |_, _| {
+                    Err(invalid("obsolete synthetic job"))
+                })
+                .unwrap();
+            controller.install_handle(id, old, 1, handle);
+            assert_eq!(scheduler.state().unwrap().preview_channels, 0);
+        }
+    });
+}
+
+#[test]
+fn delayed_hidden_channel_release_cannot_cancel_a_re_request() {
+    bounded(|| {
+        let scheduler = scheduler();
+        let (_session, controller, id) = setup(scheduler.clone());
+        let old = channel(&controller, id);
+        controller
+            .state
+            .lock()
+            .unwrap()
+            .entries
+            .get_mut(&id)
+            .unwrap()
+            .requested = Some(grid());
+        controller.retain_visible(&HashSet::new());
+        let new = channel(&controller, id);
+        assert_ne!(old, new);
+        let (started, running) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let handle = scheduler
+            .submit_preview_task(new, 1, move |_, control| {
+                started.send(()).unwrap();
+                gate.recv().unwrap();
+                control.check_cancelled()?;
+                Ok(11u32)
+            })
+            .unwrap();
+        running.recv().unwrap();
+        // Equivalent to a hide retirement delayed past the new admission.
+        scheduler.release_channel(old).unwrap();
+        release.send(()).unwrap();
+        assert_eq!(handle.wait().unwrap().publish(|v| **v).unwrap(), 11);
+    });
+}
+
+#[test]
+fn rejected_replacement_preparation_keeps_existing_entries_and_channels_atomic() {
+    let scheduler = scheduler();
+    let (mut session, controller, id) = setup(scheduler.clone());
+    let before = channel(&controller, id);
+    let control = scheduler.budget().control();
+    let remaining = scheduler.budget().limit() - scheduler.budget().used_bytes();
+    let _occupied = control.reserve_bytes(remaining - 1).unwrap();
+    session.project.layers = vec![layer("replacement")];
+    assert!(matches!(
+        controller.synchronize(&session, TerrainQuality::Final),
+        Err(TerrainReadError::BudgetExceeded { .. })
+    ));
+    let state = controller.state.lock().unwrap();
+    assert_eq!(state.entries.len(), 1);
+    assert_eq!(state.entries[&id].channel, before);
+}
+
+#[test]
+fn command_still_commits_and_withdraws_preview_when_metadata_budget_is_exhausted() {
+    let scheduler = scheduler();
+    let (mut session, controller, id) = setup(scheduler.clone());
+    let control = scheduler.budget().control();
+    let remaining = scheduler.budget().limit() - scheduler.budget().used_bytes();
+    let occupied = control.reserve_bytes(remaining).unwrap();
+    session
+        .set_layer_visibility(&id.to_string(), false)
+        .unwrap();
+    assert!(!session.project.layer(id).unwrap().visible);
+    assert!(session.can_undo());
+    assert!(controller.state.lock().unwrap().entries[&id].stale_model);
+    drop(occupied);
+    session.undo().unwrap();
+    assert!(session.project.layer(id).unwrap().visible);
+}
+
+#[test]
+fn data_epoch_does_not_invalidate_an_unmasked_document() {
+    let scheduler = scheduler();
+    let (mut session, controller, id) = setup(scheduler);
+    let before = channel(&controller, id);
+    session.invalidate_data();
+    let state = controller.state.lock().unwrap();
+    assert_eq!(state.entries[&id].channel, before);
+    assert!(!state.entries[&id].stale_model);
+}
+
+#[test]
+fn rotation_is_an_explicit_capture_diagnostic_not_a_north_up_image() {
+    let (mut session, controller, id) = setup(scheduler());
+    session.project.view.rotation_deg = 20.;
+    session.terrain_model_changed();
+    controller
+        .synchronize(&session, TerrainQuality::Final)
+        .unwrap();
+    let state = controller.state.lock().unwrap();
+    let error = state.entries[&id].snapshot.capture_error.as_ref().unwrap();
+    assert!(error.contains("zero view rotation"));
+    assert!(error.contains("#171"));
+}
+
+fn rendered(quality: TerrainQuality, control: &TerrainReadControl) -> Rendered {
+    Rendered {
+        mask_identity: [0; 32],
+        display_identity: [0; 32],
+        quality,
+        image: ImageItem {
+            width: 2,
+            height: 2,
+            rgba: carto_core::display_list::ImagePixels::with_terrain_owner(
+                vec![255u8; 16],
+                Arc::new(()),
+                quality,
+            ),
+            dest: grid().dest.map(|v| v as f32),
+        },
+        grid: grid(),
+        stats: warp::empty_stats(control).unwrap(),
+    }
+}
+pub(super) fn publish_synthetic(
+    controller: &TerrainSceneController,
+    id: LayerId,
+    quality: TerrainQuality,
+) {
+    let current_channel = channel(controller, id);
+    let delivery = controller
+        .scheduler
+        .submit_preview_task(current_channel, 1, move |_, control| {
+            Ok(rendered(quality, control))
+        })
+        .unwrap()
+        .wait()
+        .unwrap();
+    delivery
+        .publish(|value| {
+            let mut state = controller.state.lock().unwrap();
+            let entry = state.entries.get_mut(&id).unwrap();
+            entry.ready = Some(value);
+            entry.requested = Some(grid());
+            entry.generation = 1;
+            entry.stage = TerrainRenderStage::Ready;
+        })
+        .unwrap();
+}
+
+pub(super) fn record_synthetic_submission(
+    controller: &TerrainSceneController,
+    project: &Project,
+    id: LayerId,
+) {
+    let image = controller.state.lock().unwrap().entries[&id]
+        .ready
+        .as_ref()
+        .unwrap()
+        .image
+        .clone();
+    let mut list = DisplayList::default();
+    list.root.push(Item::Group(Group {
+        id: Some(id.to_string()),
+        items: vec![Item::Image(image)],
+        ..Group::default()
+    }));
+    controller.record_submitted(project, &list);
+}
+
+#[test]
+fn delayed_quality_changes_keep_the_compatible_image_without_satisfying_new_quality() {
+    bounded(|| {
+        let scheduler = scheduler();
+        let (session, controller, id) = setup(scheduler.clone());
+        for (before, after) in [
+            (TerrainQuality::Preview, TerrainQuality::Final),
+            (TerrainQuality::Final, TerrainQuality::Preview),
+        ] {
+            controller.synchronize(&session, before).unwrap();
+            publish_synthetic(&controller, id, before);
+            record_synthetic_submission(&controller, &session.project, id);
+            let compatibility = controller.compatibility();
+            let old_channel = channel(&controller, id);
+            controller.synchronize(&session, after).unwrap();
+            assert_eq!(controller.compatibility(), compatibility);
+            assert_ne!(channel(&controller, id), old_channel);
+            let (started, running) = mpsc::channel();
+            let (release, gate) = mpsc::channel();
+            let blocker = scheduler
+                .submit_preview_task(PreviewChannel::unique().unwrap(), 1, move |_, _| {
+                    started.send(()).unwrap();
+                    gate.recv().unwrap();
+                    Ok(())
+                })
+                .unwrap();
+            running.recv().unwrap();
+            // A real request is queued behind the gate. The intentionally
+            // unresolved source is never read in this publication-only test.
+            let response = controller.request(
+                &session.project,
+                session.project.layer(id).unwrap(),
+                grid(),
+                None,
+            );
+            assert!(response.pending);
+            assert!(response.image.is_some());
+            let status = &controller.statuses()[0];
+            assert_eq!(status.quality, after);
+            assert_eq!(status.displayed_quality, Some(before));
+            assert!(status.compatible_fallback);
+            assert_ne!(status.stage, TerrainRenderStage::Ready);
+            controller.retain_visible(&HashSet::new());
+            release.send(()).unwrap();
+            blocker.wait().unwrap();
+        }
+    });
+}
+
+#[test]
+fn same_view_retries_transient_queue_pressure_only_after_capacity_wakeup() {
+    bounded(|| {
+        let scheduler =
+            Arc::new(TerrainScheduler::new(Backend::Cpu, 8 << 20, 256 << 20, 1, 0).unwrap());
+        let (session, controller, id) = setup(scheduler.clone());
+        let (started, running) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let blocker = scheduler
+            .submit_preview_task(PreviewChannel::unique().unwrap(), 1, move |_, _| {
+                started.send(()).unwrap();
+                gate.recv().unwrap();
+                Ok(())
+            })
+            .unwrap();
+        running.recv().unwrap();
+        let queued = scheduler
+            .submit_preview_task(PreviewChannel::unique().unwrap(), 1, |_, _| Ok(()))
+            .unwrap();
+        let (wakeup, woke) = mpsc::channel();
+        controller.set_observer(Some(Arc::new(move || {
+            let _ = wakeup.send(());
+        })));
+        let layer = session.project.layer(id).unwrap();
+        controller.request(&session.project, layer, grid(), None);
+        let status = controller.statuses().remove(0);
+        assert_eq!(status.stage, TerrainRenderStage::WaitingForCapacity);
+        for _ in 0..3 {
+            controller.request(&session.project, layer, grid(), None);
+        }
+        assert_eq!(controller.statuses()[0].generation, status.generation);
+        assert!(
+            woke.try_recv().is_err(),
+            "a refused request must not spin redraws"
+        );
+        release.send(()).unwrap();
+        woke.recv_timeout(Duration::from_secs(2)).unwrap();
+        blocker.wait().unwrap();
+        queued.wait().unwrap();
+        controller.request(&session.project, layer, grid(), None);
+        assert!(controller.statuses()[0].generation > status.generation);
+        assert_ne!(
+            controller.statuses()[0].stage,
+            TerrainRenderStage::WaitingForCapacity
+        );
+    });
+}
+
+#[test]
+fn panicking_reentrant_observer_does_not_poison_controller_or_mask_cache() {
+    bounded(|| {
+        let (session, controller, id) = setup(scheduler());
+        let weak = Arc::downgrade(&controller);
+        controller.set_observer(Some(Arc::new(move || {
+            let controller = weak.upgrade().unwrap();
+            let snapshot = controller.state.lock().unwrap().entries[&id]
+                .snapshot
+                .clone();
+            assert!(snapshot.masks.try_lock().is_ok());
+            panic!("test observer failure");
+        })));
+        controller.set_stage(
+            id,
+            channel(&controller, id),
+            0,
+            TerrainRenderStage::Executing,
+        );
+        controller
+            .synchronize(&session, TerrainQuality::Preview)
+            .unwrap();
+        assert!(
+            controller.state.lock().unwrap().entries[&id]
+                .snapshot
+                .masks
+                .lock()
+                .is_ok()
+        );
+    });
+}
+
+/// Gate a real admitted job immediately after its initial cancellation check.
+/// Mutators below must retire it without synchronize/request/another draw. The
+/// delayed stage call models a worker already past that check when UI edits land.
+struct DelayedStageJob {
+    release: Option<mpsc::Sender<()>>,
+    finished: mpsc::Receiver<bool>,
+    control: TerrainReadControl,
+}
+impl DelayedStageJob {
+    fn finish(mut self) {
+        self.release.take().unwrap().send(()).unwrap();
+        assert!(
+            self.finished.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "the admitted task must observe cancellation after the command"
+        );
+    }
+}
+impl Drop for DelayedStageJob {
+    fn drop(&mut self) {
+        // Do not strand a worker if an assertion fails before finish().
+        if let Some(release) = self.release.take() {
+            let _ = release.send(());
+        }
+    }
+}
+fn delayed_stage_job(controller: &Arc<TerrainSceneController>, id: LayerId) -> DelayedStageJob {
+    publish_synthetic(controller, id, TerrainQuality::Final);
+    let (channel, generation) = {
+        let mut state = controller.state.lock().unwrap();
+        let entry = state.entries.get_mut(&id).unwrap();
+        entry.generation += 1;
+        entry.stage = TerrainRenderStage::Executing;
+        (entry.channel, entry.generation)
+    };
+    let (started, running) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let (finished, completed) = mpsc::channel();
+    let weak = Arc::downgrade(controller);
+    let handle = controller
+        .scheduler
+        .submit_preview_task(channel, generation, move |_, control| {
+            control.check_cancelled()?;
+            started.send(control.clone()).unwrap();
+            gate.recv().unwrap();
+            if let Some(controller) = weak.upgrade() {
+                controller.set_stage(id, channel, generation, TerrainRenderStage::Executing);
+            }
+            let check = control.check_cancelled();
+            finished.send(check.is_err()).unwrap();
+            check?;
+            Ok(rendered(TerrainQuality::Final, control))
+        })
+        .unwrap();
+    let control = running.recv_timeout(Duration::from_secs(2)).unwrap();
+    controller.install_handle(id, channel, generation, handle);
+    DelayedStageJob {
+        release: Some(release),
+        finished: completed,
+        control,
+    }
+}
+fn assert_retired_without_draw(controller: &TerrainSceneController, id: LayerId) {
+    let state = controller.state.lock().unwrap();
+    let entry = &state.entries[&id];
+    assert!(entry.stale_model);
+    assert!(entry.handle.is_none());
+    assert!(
+        entry.ready.is_none(),
+        "incompatible last-good image must be withdrawn"
+    );
+    assert!(entry.requested.is_none());
+    assert_eq!(entry.stage, TerrainRenderStage::Idle);
+    drop(state);
+    let status = controller
+        .statuses()
+        .into_iter()
+        .find(|s| s.layer == id)
+        .unwrap();
+    assert_eq!(status.stage, TerrainRenderStage::Idle);
+    assert!(status.displayed_quality.is_none());
+    assert!(!status.compatible_fallback);
+}
+pub(super) fn authorable_setup() -> (
+    tempfile::TempDir,
+    Session,
+    Arc<TerrainSceneController>,
+    LayerId,
+) {
+    use crate::terrain::{TerrainGridRequest, TerrainImportSpec, TerrainSourceRequest};
+    use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("controller-gesture.tif");
+    let mut dataset = DriverManager::get_driver_by_name("GTiff")
+        .unwrap()
+        .create_with_band_type::<f32, _>(&path, 16, 16, 1)
+        .unwrap();
+    dataset
+        .set_spatial_ref(&SpatialRef::from_epsg(2056).unwrap())
+        .unwrap();
+    dataset
+        .set_geo_transform(&[2_600_000., 10., 0., 1_200_000., 0., -10.])
+        .unwrap();
+    dataset
+        .rasterband(1)
+        .unwrap()
+        .write(
+            (0, 0),
+            (16, 16),
+            &mut Buffer::new((16, 16), (0..256).map(|i| i as f32).collect()),
+        )
+        .unwrap();
+    dataset.close().unwrap();
+    let mut source = TerrainSourceRequest::linked(path.to_str().unwrap());
+    source.vertical_unit = Some(VerticalUnit::Metres);
+    let mut session = Session::new("gesture controller");
+    let prepared = session
+        .snapshot_terrain_import(
+            TerrainImportSpec {
+                sources: vec![source],
+                ownership: crate::TerrainSourceOwnership::ManagedCopy,
+                processing: TerrainGridRequest::SourceExtent {
+                    crs: Crs::Epsg { code: 2056 },
+                    resolution_m: 10.,
+                },
+                preprocessing: crate::terrain::initial_preprocessing(),
+                map_scale_denominator: 25_000.,
+                pipeline: None,
+                parent: None,
+                index: None,
+            },
+            TerrainReadControl::new(32 << 20).unwrap(),
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let id = Session::parse_id(
+        &session
+            .commit_terrain_import(prepared, "Relief")
+            .unwrap()
+            .id,
+    )
+    .unwrap();
+    let controller = TerrainSceneController::new(scheduler()).unwrap();
+    controller
+        .synchronize(&session, TerrainQuality::Final)
+        .unwrap();
+    session.terrain_scene = Some(controller.clone());
+    (directory, session, controller, id)
+}
+
+#[test]
+fn late_worker_stage_cannot_resurrect_hidden_work_without_a_redraw() {
+    bounded(|| {
+        let (mut session, controller, id) = setup(scheduler());
+        let job = delayed_stage_job(&controller, id);
+        session
+            .set_layer_visibility(&id.to_string(), false)
+            .unwrap();
+        assert_eq!(
+            job.control.check_cancelled(),
+            Err(TerrainReadError::Cancelled)
+        );
+        assert_retired_without_draw(&controller, id);
+        job.finish();
+        // In particular, late Executing must not leave wait() asleep forever.
+        assert_retired_without_draw(&controller, id);
+        controller.wait();
+    });
+}
+
+#[test]
+fn replacing_an_active_gesture_retires_its_pixels_before_any_new_preview_or_draw() {
+    bounded(|| {
+        let (_directory, mut session, controller, id) = authorable_setup();
+        let original = session.terrain_document(&id.to_string()).unwrap();
+        let first = session.begin_terrain_edit(&id.to_string()).unwrap();
+        session
+            .preview_terrain_settings(
+                first,
+                crate::terrain::TerrainSettings {
+                    map_scale_denominator: 50_000.,
+                },
+            )
+            .unwrap();
+        controller
+            .synchronize(&session, TerrainQuality::Final)
+            .unwrap();
+        let job = delayed_stage_job(&controller, id);
+        let second = session.begin_terrain_edit(&id.to_string()).unwrap();
+        assert_eq!(session.terrain_preview(second).unwrap(), original);
+        assert!(session.terrain_preview(first).is_err());
+        assert_eq!(
+            job.control.check_cancelled(),
+            Err(TerrainReadError::Cancelled)
+        );
+        assert_retired_without_draw(&controller, id);
+        job.finish();
+        assert_retired_without_draw(&controller, id);
+        assert_eq!(session.terrain_document(&id.to_string()).unwrap(), original);
+    });
+}
+
+#[test]
+fn locking_layer_or_ancestor_revokes_its_gesture_and_pending_pixels_without_draw() {
+    bounded(|| {
+        for lock_parent in [false, true] {
+            let (_directory, mut session, controller, id) = authorable_setup();
+            let group = session.group_layers(&[id.to_string()], "parent").unwrap();
+            let original = session.terrain_document(&id.to_string()).unwrap();
+            let token = session.begin_terrain_edit(&id.to_string()).unwrap();
+            session
+                .preview_terrain_settings(
+                    token,
+                    crate::terrain::TerrainSettings {
+                        map_scale_denominator: 50_000.,
+                    },
+                )
+                .unwrap();
+            controller
+                .synchronize(&session, TerrainQuality::Final)
+                .unwrap();
+            let job = delayed_stage_job(&controller, id);
+            let target = if lock_parent {
+                group.id
+            } else {
+                id.to_string()
+            };
+            session.set_layer_locked(&target, true).unwrap();
+            assert!(session.terrain_preview(token).is_err());
+            assert_eq!(session.terrain_render_document(id, &original), &original);
+            assert_eq!(
+                job.control.check_cancelled(),
+                Err(TerrainReadError::Cancelled)
+            );
+            assert_retired_without_draw(&controller, id);
+            job.finish();
+            assert_retired_without_draw(&controller, id);
+            session.set_layer_locked(&target, false).unwrap();
+            assert!(
+                session.commit_terrain_edit(token).is_err(),
+                "unlock must not revive an abandoned draft"
+            );
+            assert_eq!(session.terrain_document(&id.to_string()).unwrap(), original);
+        }
+    });
+}
+
+#[test]
+fn layer_and_ancestor_scale_range_edits_retire_pending_windows_without_draw() {
+    bounded(|| {
+        for change_parent in [false, true] {
+            let (mut session, controller, id) = setup(scheduler());
+            let group = session.group_layers(&[id.to_string()], "parent").unwrap();
+            controller
+                .synchronize(&session, TerrainQuality::Final)
+                .unwrap();
+            let job = delayed_stage_job(&controller, id);
+            let target = if change_parent {
+                group.id
+            } else {
+                id.to_string()
+            };
+            session
+                .set_layer_scale_range(&target, Some(1.0e15), None)
+                .unwrap();
+            assert_eq!(
+                job.control.check_cancelled(),
+                Err(TerrainReadError::Cancelled)
+            );
+            assert_retired_without_draw(&controller, id);
+            job.finish();
+            assert_retired_without_draw(&controller, id);
+        }
+    });
+}
+
+#[test]
+fn ordinary_model_commands_cancel_obsolete_work_at_the_command_boundary() {
+    bounded(|| {
+        for action in [
+            "hide_parent",
+            "remove_layer",
+            "remove_parent",
+            "move_to_hidden_parent",
+            "crs",
+            "rotation",
+        ] {
+            // A successful CRS command now fits the stored terrain grid. Use
+            // an authored fixture here; an unresolved legacy layer must refuse
+            // that command and is covered by bounds_tests instead.
+            let (_directory, mut session, controller, id) = authorable_setup();
+            let group = session.group_layers(&[id.to_string()], "parent").unwrap();
+            let destination =
+                Layer::new("hidden destination", LayerKind::Group { children: vec![] });
+            let destination_id = destination.id;
+            session.project.layers.push(destination);
+            session
+                .set_layer_visibility(&destination_id.to_string(), false)
+                .unwrap();
+            controller
+                .synchronize(&session, TerrainQuality::Final)
+                .unwrap();
+            let job = delayed_stage_job(&controller, id);
+            match action {
+                "hide_parent" => session.set_layer_visibility(&group.id, false).unwrap(),
+                "remove_layer" => session.remove_layer(&id.to_string()).unwrap(),
+                "remove_parent" => session.remove_layer(&group.id).unwrap(),
+                "move_to_hidden_parent" => {
+                    session
+                        .move_layer(&id.to_string(), Some(&destination_id.to_string()), 0)
+                        .unwrap();
+                }
+                "crs" => {
+                    session.set_crs("EPSG:4326").unwrap();
+                }
+                "rotation" => {
+                    // Rotation has no public setter yet (#171). Exercise the
+                    // common model boundary used when a future command sets it.
+                    session.project.view.rotation_deg = 15.;
+                    session.terrain_model_changed();
+                }
+                _ => unreachable!(),
+            }
+            assert_eq!(
+                job.control.check_cancelled(),
+                Err(TerrainReadError::Cancelled),
+                "{action}"
+            );
+            assert_retired_without_draw(&controller, id);
+            job.finish();
+            assert_retired_without_draw(&controller, id);
+        }
+    });
+}
+
+#[test]
+fn accepted_pipeline_and_scale_commands_retire_effective_images_without_draw() {
+    bounded(|| {
+        for change_scale in [false, true] {
+            let (_directory, mut session, controller, id) = authorable_setup();
+            let job = delayed_stage_job(&controller, id);
+            if change_scale {
+                session
+                    .set_terrain_settings(
+                        &id.to_string(),
+                        crate::terrain::TerrainSettings {
+                            map_scale_denominator: 50_000.,
+                        },
+                    )
+                    .unwrap();
+            } else {
+                let mut pipeline = session.terrain_document(&id.to_string()).unwrap().pipeline;
+                let TerrainOperation::Classic { azimuth_deg, .. } =
+                    &mut pipeline.nodes[0].operation
+                else {
+                    panic!("initial import must use its versioned Classic recipe");
+                };
+                *azimuth_deg = 135.;
+                session
+                    .set_terrain_pipeline(&id.to_string(), pipeline)
+                    .unwrap();
+            }
+            assert_eq!(
+                job.control.check_cancelled(),
+                Err(TerrainReadError::Cancelled)
+            );
+            assert_retired_without_draw(&controller, id);
+            job.finish();
+            assert_retired_without_draw(&controller, id);
+        }
+    });
+}
+
+#[test]
+fn retained_image_pan_preserves_world_placement_with_offset_destination_and_culls_edges() {
+    let (_session, controller, id) = setup(scheduler());
+    publish_synthetic(&controller, id, TerrainQuality::Final);
+    let mut state = controller.state.lock().unwrap();
+    let entry = state.entries.get_mut(&id).unwrap();
+    entry.stage = TerrainRenderStage::Executing;
+    let requested = TerrainOutputGrid {
+        width: 2,
+        height: 2,
+        origin: [-1., 3.],
+        step: 1.,
+        dest: [10., 20., 4., 4.],
+    };
+    // A one-world-unit pan moves the retained 2x2 world image two screen
+    // points in each axis. Destination stores width/height, not max edges.
+    let response = reply(entry, requested);
+    assert!(response.pending);
+    let image = response.image.unwrap();
+    assert_eq!(image.dest, [12., 22., 4., 4.]);
+    assert_eq!(image.width, 2);
+    assert_eq!(image.height, 2);
+    assert_eq!(&*image.rgba, &[255u8; 16]);
+
+    // Sharing only an edge has zero overlap. Test all four sides so a
+    // nonzero screen origin cannot accidentally be used as a width/height.
+    for origin in [[-2., 2.], [2., 2.], [0., 4.], [0., 0.]] {
+        let outside = reply(
+            entry,
+            TerrainOutputGrid {
+                origin,
+                ..requested
+            },
+        );
+        assert!(outside.pending);
+        assert!(outside.image.is_none(), "offscreen origin {origin:?}");
+    }
+    // A narrow genuine overlap must still retain the correctly placed image.
+    let overlap = reply(
+        entry,
+        TerrainOutputGrid {
+            origin: [-1.75, 2.],
+            ..requested
+        },
+    );
+    assert_eq!(overlap.image.unwrap().dest, [13.5, 20., 4., 4.]);
+}
+
+#[test]
+fn an_old_scene_cannot_readmit_work_after_current_lineage_was_synchronized() {
+    let (mut session, controller, id) = setup(scheduler());
+    let parent = session.group_layers(&[id.to_string()], "parent").unwrap();
+    controller
+        .synchronize(&session, TerrainQuality::Final)
+        .unwrap();
+    let old_project = session.project.clone();
+    session.set_layer_visibility(&parent.id, false).unwrap();
+    controller
+        .synchronize(&session, TerrainQuality::Final)
+        .unwrap();
+    let generation = controller.statuses()[0].generation;
+    let response = controller.request(&old_project, old_project.layer(id).unwrap(), grid(), None);
+    assert!(!response.pending);
+    assert!(response.image.is_none());
+    assert_eq!(controller.statuses()[0].generation, generation);
+    assert_eq!(controller.statuses()[0].stage, TerrainRenderStage::Idle);
+    assert!(
+        controller.state.lock().unwrap().entries[&id]
+            .handle
+            .is_none()
+    );
+}
+
+// These source/provider integration cases use an explicit admission budget and
+// a longer deadlock watchdog than the synthetic controller-only tests. They do
+// not assert a performance threshold or depend on a sleep to order mutations.
+fn bounded_native(f: impl FnOnce() + Send + 'static) {
+    let (done, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        f();
+        let _ = done.send(());
+    });
+    receiver
+        .recv_timeout(Duration::from_secs(30))
+        .expect("native controller operation deadlocked");
+}
+
+fn masked_setup() -> (
+    tempfile::TempDir,
+    Session,
+    Arc<TerrainSceneController>,
+    LayerId,
+    TerrainOutputGrid,
+) {
+    use carto_core::{VectorSource, VectorStyle};
+    let (directory, mut session, _old_controller, id) = authorable_setup();
+    session.project.crs = Crs::Epsg { code: 2056 };
+    let database = carto_data::Database::open_in_memory().unwrap();
+    // Geometry updates may replace DuckDB physical rows. Keep feature IDs
+    // explicit so restoring geometry/filter content truly restores every
+    // fingerprint input, rather than expecting a new pseudo-rowid to match.
+    database.execute_batch("CREATE TABLE lakes(rowid BIGINT PRIMARY KEY, keep BOOLEAN, geom GEOMETRY('EPSG:2056')); INSERT INTO lakes VALUES(1,true, ST_GeomFromText('POLYGON((2600040 1199920,2600080 1199920,2600080 1199960,2600040 1199960,2600040 1199920))')); CREATE TABLE other(value INTEGER); INSERT INTO other VALUES(1);").unwrap();
+    session.data.set(database.try_clone().unwrap());
+    session.db = Some(database);
+    let vector = Layer::new(
+        "lakes",
+        LayerKind::Vector {
+            source: VectorSource::Table {
+                table: "lakes".into(),
+                geometry_column: "geom".into(),
+                crs: Crs::Epsg { code: 2056 },
+                derived: None,
+            },
+            style: VectorStyle::default(),
+            label_overrides: Default::default(),
+        },
+    );
+    let vector_id = vector.id;
+    session.project.layers.push(vector);
+    let mut pipeline = session.terrain_document(&id.to_string()).unwrap().pipeline;
+    let shade = pipeline.nodes[0].id;
+    let color = pipeline.nodes[1].id;
+    let mask = TerrainNodeId::new();
+    let flatten = TerrainNodeId::new();
+    pipeline.nodes.push(TerrainNode {
+        id: mask,
+        enabled: true,
+        bypass: None,
+        operation: TerrainOperation::VectorMaskV1 {
+            layer: vector_id,
+            filter: Some("keep".into()),
+        },
+    });
+    pipeline.nodes.push(TerrainNode {
+        id: flatten,
+        enabled: true,
+        bypass: None,
+        operation: TerrainOperation::FlattenShadeV1 {
+            shade: TerrainInput::Node { id: shade },
+            mask: TerrainInput::Node { id: mask },
+        },
+    });
+    pipeline
+        .nodes
+        .iter_mut()
+        .find(|node| node.id == color)
+        .unwrap()
+        .operation = TerrainOperation::ShadeToColorV1 {
+        shade: TerrainInput::Node { id: flatten },
+    };
+    session
+        .set_terrain_pipeline(&id.to_string(), pipeline)
+        .unwrap();
+    let scheduler =
+        Arc::new(TerrainScheduler::new(Backend::Cpu, 128 << 20, 512 << 20, 8, 0).unwrap());
+    let controller = TerrainSceneController::new(scheduler).unwrap();
+    controller
+        .synchronize(&session, TerrainQuality::Final)
+        .unwrap();
+    session.terrain_scene = Some(controller.clone());
+    let output = TerrainOutputGrid {
+        width: 10,
+        height: 10,
+        origin: [2_600_030., 1_199_970.],
+        step: 10.,
+        dest: [10., 20., 10., 10.],
+    };
+    (directory, session, controller, id, output)
+}
+
+fn database_factory(session: &Session) -> TerrainDatabaseFactory {
+    let db = session.db.as_ref().unwrap();
+    let version = TerrainDatabaseVersion {
+        database_id: db.id(),
+        revision: session.data_revision,
+    };
+    let retained = Mutex::new(db.try_clone().unwrap());
+    TerrainDatabaseFactory::new(
+        Some(version),
+        Arc::new(move || Ok(retained.lock().unwrap().try_clone()?)),
+    )
+}
+fn render_ready(
+    session: &Session,
+    controller: &TerrainSceneController,
+    id: LayerId,
+    output: TerrainOutputGrid,
+) -> Arc<TerrainTaskOutput<Rendered>> {
+    controller
+        .synchronize(session, TerrainQuality::Final)
+        .unwrap();
+    controller.request(
+        &session.project,
+        session.project.layer(id).unwrap(),
+        output,
+        Some(database_factory(session)),
+    );
+    controller.wait();
+    controller.collect();
+    let state = controller.state.lock().unwrap();
+    let entry = &state.entries[&id];
+    assert_eq!(entry.stage, TerrainRenderStage::Ready, "{:?}", entry.error);
+    assert!(!entry.stale_dependencies);
+    entry.ready.as_ref().unwrap().clone()
+}
+fn mutate_data(session: &mut Session, sql: &str) {
+    session.db.as_ref().unwrap().execute_batch(sql).unwrap();
+    // The direct SQL keeps the fixture focused. This is the same boundary all
+    // accepted Session data commands and data Undo/Redo call after mutation.
+    session.invalidate_data();
+}
+fn assert_quarantined(controller: &TerrainSceneController, id: LayerId, output: TerrainOutputGrid) {
+    let state = controller.state.lock().unwrap();
+    let entry = &state.entries[&id];
+    assert!(entry.stale_model);
+    assert!(entry.stale_dependencies);
+    assert!(
+        entry.ready.is_some(),
+        "retain bytes privately pending proof"
+    );
+    assert!(entry.handle.is_none());
+    assert!(
+        reply(entry, output).image.is_none(),
+        "unverified image cannot escape"
+    );
+    drop(state);
+    let status = controller
+        .statuses()
+        .into_iter()
+        .find(|s| s.layer == id)
+        .unwrap();
+    assert!(status.displayed_quality.is_none());
+    assert!(status.statistics.is_none());
+    assert!(!status.compatible_fallback);
+}
+
+#[test]
+fn unrelated_data_epoch_quarantines_then_reuses_exact_verified_pixels_and_mask_identity() {
+    bounded_native(|| {
+        let (_directory, mut session, controller, id, output) = masked_setup();
+        let first = render_ready(&session, &controller, id, output);
+        assert!(first.image.rgba.chunks_exact(4).any(|p| p[3] != 0));
+        assert!(
+            first
+                .image
+                .rgba
+                .chunks_exact(4)
+                .any(|p| p[3] != 0 && p[0] != 255)
+        );
+        mutate_data(&mut session, "UPDATE other SET value=2");
+        // No draw/synchronize has happened since this mutation.
+        assert_quarantined(&controller, id, output);
+        let revalidated = render_ready(&session, &controller, id, output);
+        assert_eq!(revalidated.mask_identity, first.mask_identity);
+        assert_eq!(revalidated.display_identity, first.display_identity);
+        assert_eq!(revalidated.image.rgba.as_ptr(), first.image.rgba.as_ptr());
+        assert_eq!(revalidated.image.rgba, first.image.rgba);
+
+        mutate_data(
+            &mut session,
+            "UPDATE lakes SET geom=ST_GeomFromText('POLYGON((2600100 1199920,2600140 1199920,2600140 1199960,2600100 1199960,2600100 1199920))')",
+        );
+        assert_quarantined(&controller, id, output);
+        let moved = render_ready(&session, &controller, id, output);
+        assert_ne!(moved.mask_identity, first.mask_identity);
+        assert_ne!(moved.image.rgba.as_ptr(), first.image.rgba.as_ptr());
+        assert_ne!(moved.image.rgba, first.image.rgba);
+
+        mutate_data(&mut session, "UPDATE lakes SET keep=false");
+        let filtered = render_ready(&session, &controller, id, output);
+        assert_ne!(filtered.mask_identity, moved.mask_identity);
+        assert_ne!(filtered.image.rgba, moved.image.rgba);
+
+        // Restoring selected content restores its semantic identity naturally;
+        // no global epoch number becomes a permanent mask cache key.
+        mutate_data(
+            &mut session,
+            "UPDATE lakes SET keep=true,geom=ST_GeomFromText('POLYGON((2600040 1199920,2600080 1199920,2600080 1199960,2600040 1199960,2600040 1199920))')",
+        );
+        let feature_id: i64 = session
+            .db
+            .as_ref()
+            .unwrap()
+            .conn()
+            .query_row("SELECT rowid FROM lakes", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            feature_id, 1,
+            "restoration must retain the original feature ID"
+        );
+        let restored = render_ready(&session, &controller, id, output);
+        assert_eq!(restored.mask_identity, first.mask_identity);
+        assert_eq!(restored.image.rgba, first.image.rgba);
+    });
+}
+
+#[test]
+fn a_second_epoch_during_revalidation_cannot_publish_the_old_request() {
+    bounded_native(|| {
+        let (_directory, mut session, controller, id, output) = masked_setup();
+        let first = render_ready(&session, &controller, id, output);
+        mutate_data(&mut session, "UPDATE other SET value=2");
+        controller
+            .synchronize(&session, TerrainQuality::Final)
+            .unwrap();
+        let original_factory = database_factory(&session);
+        let (entered, started) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let gate = Mutex::new(gate);
+        let factory = TerrainDatabaseFactory::new(
+            original_factory.version,
+            Arc::new(move || {
+                entered.send(()).unwrap();
+                gate.lock().unwrap().recv().unwrap();
+                original_factory.open()
+            }),
+        );
+        controller.request(
+            &session.project,
+            session.project.layer(id).unwrap(),
+            output,
+            Some(factory),
+        );
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        let generation = controller.statuses()[0].generation;
+        mutate_data(&mut session, "UPDATE lakes SET keep=false");
+        assert_quarantined(&controller, id, output);
+        release.send(()).unwrap();
+        // The scheduler is one serial worker. This marker establishes that all
+        // old worker callbacks have returned, without a timing sleep/redraw.
+        controller
+            .scheduler
+            .submit_preview_task(PreviewChannel::unique().unwrap(), 1, |_, _| Ok(()))
+            .unwrap()
+            .wait()
+            .unwrap();
+        controller.collect();
+        assert_quarantined(&controller, id, output);
+        assert_eq!(controller.statuses()[0].generation, generation);
+        assert_eq!(controller.statuses()[0].stage, TerrainRenderStage::Idle);
+        let current = render_ready(&session, &controller, id, output);
+        assert_ne!(current.mask_identity, first.mask_identity);
+        assert_ne!(current.image.rgba, first.image.rgba);
+    });
+}

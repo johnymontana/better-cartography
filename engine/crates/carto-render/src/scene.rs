@@ -274,7 +274,8 @@ pub(crate) fn drawn_layers<'a>(project: &'a Project, vp: &Viewport) -> Vec<&'a L
                     source: VectorSource::Table { .. } | VectorSource::Tiles { .. },
                     ..
                 }
-                | LayerKind::Raster { .. } => out.push(layer),
+                | LayerKind::Raster { .. }
+                | LayerKind::Terrain { .. } => out.push(layer),
                 _ => {}
             }
         }
@@ -369,11 +370,17 @@ fn assemble_layer(
             layer.name,
             path.display()
         )),
-        LayerKind::Terrain { .. } => warnings.push(format!(
-            "layer “{}” was not drawn: {} layers are not supported by the renderer yet",
-            layer.name,
-            layer.kind.type_name()
-        )),
+        LayerKind::Terrain { .. } => {
+            if let Some(f) = fragment(layer) {
+                group.items = f.items;
+                warnings.extend(f.warnings);
+            } else {
+                warnings.push(format!(
+                    "layer “{}” requires a prepared terrain scene source",
+                    layer.name,
+                ));
+            }
+        }
     }
     Some(group)
 }
@@ -423,6 +430,15 @@ pub(crate) fn build_fragment(
             vp,
             package_dir,
         ));
+    }
+    if matches!(layer.kind, LayerKind::Terrain { .. }) {
+        return Ok(Fragment {
+            warnings: vec![format!(
+                "layer “{}” requires a prepared terrain scene source",
+                layer.name
+            )],
+            ..Fragment::default()
+        });
     }
     let LayerKind::Vector {
         source,

@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use crate::{Engine, EngineError};
 use carto_session::terrain as core;
 mod pipeline;
+mod render;
 pub use pipeline::*;
+pub use render::*;
 #[cfg(test)]
 mod tests;
 

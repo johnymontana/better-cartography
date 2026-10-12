@@ -31,6 +31,14 @@ use crate::scene::ViewTransform;
 
 #[cfg(any(test, feature = "offscreen"))]
 pub mod offscreen;
+mod submission;
+pub use submission::TerrainSubmissionStats;
+
+/// App-owned reservations for terrain uploads and in-flight canvas work. This
+/// is workload admission, not a measurement of opaque native/driver memory.
+pub fn terrain_submission_stats() -> TerrainSubmissionStats {
+    submission::stats()
+}
 
 /// A raw Objective-C object pointer, as Skia takes it.
 pub type Handle = *const c_void;
@@ -179,8 +187,11 @@ impl MetalRenderer {
         {
             return Ok(context);
         }
-        let context = gpu::direct_contexts::make_metal(&self.backend, None)
+        let mut context = gpu::direct_contexts::make_metal(&self.backend, None)
             .ok_or_else(|| RenderError::Gpu("could not create a Metal context".into()))?;
+        // Pinned/in-flight resources may exceed this soft cache limit. Their
+        // app-owned workload allowance is retained through native completion.
+        context.set_resource_cache_limit(submission::CACHE_ALLOWANCE);
         self.contexts_created += 1;
         Ok(context)
     }
@@ -204,6 +215,8 @@ unsafe fn draw_into(
     background: Option<Color>,
     transform: ViewTransform,
 ) -> Result<(), RenderError> {
+    context.check_async_work_completion();
+    let lease = submission::reserve(dl, target.width, target.height)?;
     let (width, height) = (target.width as i32, target.height as i32);
     // SAFETY: the caller guarantees a live texture; Skia retains it while the
     // surface (and then its command buffer) uses it.
@@ -241,7 +254,27 @@ unsafe fn draw_into(
         }
         None => raster::draw(canvas, dl, background),
     }
-    context.flush_and_submit_surface(&mut surface, None);
+    if let Some(lease) = lease {
+        // Resolve this wrapped MSAA surface into the caller's texture before
+        // the context-wide tracking flush. A context flush alone does not
+        // request the surface resolve, leaving the drawable unchanged.
+        // This flush has no callback, so early surface-return paths cannot
+        // lose ownership of the submission lease.
+        context.flush_surface(&mut surface);
+        // Only context-wide flush unconditionally adopts finishedProc. A
+        // surface/image overload can return early without taking ownership.
+        let info = lease.transfer_to_flush();
+        context.flush(&info);
+        // No manual release after transfer, including failed submit: the
+        // native callback (or context teardown) now owns the reservation.
+        if !context.submit(gpu::SyncCpu::No) {
+            return Err(RenderError::Gpu(
+                "terrain canvas GPU submission failed".into(),
+            ));
+        }
+    } else {
+        context.flush_and_submit_surface(&mut surface, None);
+    }
     Ok(())
 }
 
