@@ -5,12 +5,28 @@ Read this before changing anything. It applies to humans and coding agents alike
 ## What this is
 
 Better Cartography: a Mac-native cartography app. `PLAN.md` is the product and engineering
-plan; `docs/adr/` holds the architecture decisions; GitHub milestones M0–M7 and their issues
-track execution. Each issue has Context, Tasks, Acceptance and Pointers sections and names
-the issues it depends on. Pick issues labelled `agent-ready` in the earliest open milestone.
+plan; `docs/adr/` holds the architecture decisions. GitHub milestones M0–M7, their
+intermediate milestones and issues track execution. Each issue has Context, Tasks, Acceptance and Pointers sections and names
+the issues it depends on. Pick issues labelled `agent-ready` in the earliest open milestone
+in the approved execution sequence below, not by GitHub milestone number.
 `docs/m1-status.md` records the accepted baseline, retained limitations and local merge policy.
 `docs/m2-status.md` tracks the active terrain work and its engineering/native/human gates.
-Read both first; M2 issue #40 is the authoritative dependency and acceptance index.
+Read both first. The owner-approved October 12 sequence is **M2 Terrain v1 → M3 Agents v1
+→ M3.5 Terrain v2 → M4**, then the existing M5 → M5.5 → M6 → M7 sequence. Finish narrowed
+M2 [#40](https://github.com/johnymontana/better-cartography/issues/40), then start M3
+[#321](https://github.com/johnymontana/better-cartography/issues/321)/[#41](https://github.com/johnymontana/better-cartography/issues/41)
+under [#50](https://github.com/johnymontana/better-cartography/issues/50). Do not wait for
+milestone 12 (required Terrain v2) or milestone 10 (optional neural research) to finish M2
+or begin M3. After M3, complete milestone 12 under
+[#479](https://github.com/johnymontana/better-cartography/issues/479) before M4.
+
+#317/#318/#477/#478/#479 are retained pre-1.0 requirements, not current M2 blockers.
+M2 retains local-input integrity #476 and baseline qualification #320. Older M3 #328/#50
+references to required M2 mean revised #40: expose every implemented v1 capability,
+report unavailable v2 operations honestly, and add their coverage through #477 when they
+ship. The exact mapping and proposed M3 issue wording are in `docs/m2-status.md`.
+Explicit issue dependencies, current review/CI/native rules and owner authorization still
+apply; a scope move or this documentation handoff does not authorize code or release work.
 
 ## Layout and ownership
 
@@ -61,7 +77,8 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
 ## How work moves
 
 - One issue, one branch, one pull request whose commit says `Closes #N`. Work in a git worktree
-  under `.claude/worktrees/` (gitignored). Check `df -h /` first, then seed its build caches:
+  under `.claude/worktrees/` (gitignored). Check `df -h /` first. Documentation-only work
+  needs no build-cache seed. When builds are required, seed its build caches:
   `python3 scripts/worktree-cache.py seed <worktree>`. This APFS-clones an immutable snapshot
   published after successful local CI, under `.claude/cache/worktree-build`. Do not copy a
   live build directory or share/symlink a Cargo target between worktrees. If no snapshot is

@@ -1,14 +1,28 @@
-# M2 terrain — execution and evidence
+# M2 Terrain v1 — execution and evidence
 
-M2 is in progress. This record begins on 2026-10-11 from main
-`dd1fc4bc696118928e220c0ab2aed22f2e58a675`, the published M1 internal preview.
-The contract, fixture, DEM provider and tiled executor foundations are merged.
-Terrain authoring, shading primitives, tone/blends, contours, generalization and
-the mask/tint foundations are merged. Integrated terrain rendering is now accepted;
-general authoring, Final export, qualification and customer acceptance remain pending.
-[Issue #40](https://github.com/johnymontana/better-cartography/issues/40) is the
-authoritative execution and acceptance index. Read `AGENTS.md` and
-[the M1 handoff](m1-status.md) before changing code.
+**Scope reconciled 2026-10-12; acceptance remains open.** The owner-approved
+[revised #40](https://github.com/johnymontana/better-cartography/issues/40) is the
+Terrain v1 execution/acceptance index. Required order is **M2 v1 → M3 v1 → M3.5 v2
+→ M4**, then the existing later milestones. This handoff implements documentation
+issue [#480](https://github.com/johnymontana/better-cartography/issues/480).
+Later on October 12, the owner explicitly resumed revised M2 and requested a new
+active goal. Authorized work now follows the queue below, beginning with this
+handoff; the scope amendment alone authorized no restart or release. This PR changes
+only documentation. Read [AGENTS.md](../AGENTS.md) and
+[the accepted M1 handoff](m1-status.md) first.
+
+The record began on 2026-10-11 at main `dd1fc4bc696118928e220c0ab2aed22f2e58a675`.
+The current reconciliation baseline is main `35df1df90edf860ef00613f994caa3cb8f78110d`.
+Scene integration, native editor implementation and Final export are merged; open
+algorithm acceptance, editor correctness/walkthrough, local-input integrity and v1
+qualification are distinguished below. Historical test tuples remain evidence for
+those exact artifacts, not new execution on current main.
+
+The old milestone-3 summary still described the two-cartographer Eduard exit when
+this reconciliation began. The description was reconciled on October 12 to the
+owner-approved scope in revised #40, preserving title, state and due date. Use the current
+[milestone summary](https://github.com/johnymontana/better-cartography/milestone/3)
+and #40; the earlier full-terrain boundary is historical, not an extra M2 dependency.
 
 ## Implementation order
 
@@ -24,14 +38,18 @@ Dependencies must merge before implementation of dependent features begins.
 | #30 | Bounded CPU/Metal executor | Merged in [#337](https://github.com/johnymontana/better-cartography/pull/337) |
 | #311 | Session commands, transactions and persistence | Merged in [#364](https://github.com/johnymontana/better-cartography/pull/364) |
 | #31 | Shading primitives and weighted shade combination | Merged in [#392](https://github.com/johnymontana/better-cartography/pull/392) |
-| #32 | Ground-unit generalization and map-scale blend | Foundation merged in [#429](https://github.com/johnymontana/better-cartography/pull/429); integrated visual/DPI acceptance remains open |
-| #312 | Local light and horizon AO | Foundation merged in [#461](https://github.com/johnymontana/better-cartography/pull/461); exact local CI, native authoring and small-fixture Release cost measurements passed; integrated appearance/Final export acceptance remains open |
+| #32 | Ground-unit generalization and map-scale blend | Foundation #429 merged; closeout [PR #470](https://github.com/johnymontana/better-cartography/pull/470) is draft/open at `4444e113`; its own visual/DPI criteria and current-base CI remain acceptance gates |
+| #312 | Local light and horizon AO | Foundation #461 merged; evidence [PR #474](https://github.com/johnymontana/better-cartography/pull/474) is draft/open at `884189f3`; reconcile actual Preview/Final/appearance results and execute any relied-on helper before acceptance |
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
-| #313, #314 | Masks and tint | Mask foundation merged in [#419](https://github.com/johnymontana/better-cartography/pull/419); tint foundation merged in [#428](https://github.com/johnymontana/better-cartography/pull/428); downstream acceptance remains open |
+| #313 | Masks | Foundation #419 merged; exported shoreline [PR #473](https://github.com/johnymontana/better-cartography/pull/473) is draft/open at `dcc3193d`; focused evidence is not its current-base full-CI/merge acceptance |
+| #314 | Tint | Foundation #428 merged; composed tint/shade/lake and actual varying-ramp fixed-scale DPI closeout remain open; preserve existing CPU/Metal/persistence evidence |
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes merged in [#459](https://github.com/johnymontana/better-cartography/pull/459) after exact CI and final-product native checks |
-| #35, #315 | Scene integration and georeferenced raster/SVG export | Scene/Zoom-to-All accepted in [#462](https://github.com/johnymontana/better-cartography/pull/462); #315 export implementation, full workspace checks and native/QGIS checks pass, with exact-merge CI pending |
-| #36, #317, #318 | Native authoring, retouch, source refresh and offline integrity | #36 implementation is in progress after #35; retouch and source management await their listed dependencies |
-| #320, #40 | Integrated qualification and human acceptance | Pending implementation |
+| #35, #315 | Scene integration and georeferenced raster/SVG export | Scene #462 accepted; export [#464](https://github.com/johnymontana/better-cartography/pull/464) merged as `a98be4e6` after exact CI/native/QGIS and CLI equivalence; #315 closed |
+| #36 | Native authoring | Implementation [#463](https://github.com/johnymontana/better-cartography/pull/463) merged as `0a5162de`; integrated verification and actual <300-second cartographer walkthrough remain open |
+| #471 | Focused numeric autosave correctness | [PR #475](https://github.com/johnymontana/better-cartography/pull/475) is draft/open at `60692c9f`; exact CI and six native checks pass, ordinary valid Tab/Shift-Tab and merge review remain pending |
+| #476 | Local-input integrity | Open; closed prerequisites permit independent start when authorized; managed/linked network-denied cold recomputation and source-specific diagnostics still need qualification |
+| #320, #40 | V1 qualification and owner acceptance | Open; retained memory/cancel/integrity, measured latency, basic human workflow and visual sanity gates |
+| #317, #318, #477, #478, #479 | Required Terrain v2 | Open in milestone 12; execute after accepted M3, before M4; frozen development branches are not shipped v1 capabilities |
 | #37, #319, #38, #39 | Optional dataset/neural research | Owner deferred to [separate follow-up](https://github.com/johnymontana/better-cartography/milestone/10); remains open |
 
 The owner explicitly elected on 2026-10-11: **“Defer optional neural work;
@@ -41,7 +59,151 @@ with the decision recorded on each issue and #40. This satisfies the optional-wo
 scope disposition; it does not claim implementation, a negative experiment or
 research acceptance. Future neural work requires an explicit owner election and
 scope/budget. No paid compute, data purchases or model downloads are authorized.
-Required M2 implementation, performance, native and human gates remain unchanged.
+The October 12 amendment changes required-terrain scheduling only; it does not
+resume this optional research or mark transferred work complete.
+
+## Resume queue and retained scope
+
+Recheck live issue dependencies, PR heads and current main before each step. The
+October 12 audit found ten open M2 issues and no explicit dependency on
+#317/#318/#477/#478/#479; references to them are dispositions. Milestone counters
+can include pull requests and are not the issue inventory.
+
+1. Finish this #480 documentation review; resume #471/#475's ordinary valid
+   Tab/Shift-Tab native check and guarded merge. Its successful CI is already recorded
+   below; rerun if the tested base or head moves.
+2. Finish the existing #32/#470, #312/#474 and #313/#473 acceptance PRs, preserving
+   their own criteria and avoiding duplicate algorithm implementation or unneeded runs.
+3. Finish #314 composition/DPI and #36 editor/walkthrough acceptance against accepted
+   #35/#315 and the final editor fixes. #476 can proceed independently from its closed
+   #29/#311/#35/#315 prerequisites; it need not wait for retouch or the human walkthrough.
+4. Qualify #320 on the accepted v1 artifact; complete #40's native, visual sanity and
+   one-cartographer <300-second workflow, then obtain owner acceptance.
+5. Begin M3 #321/#41 under #50. Milestone 12 and optional milestone 10 do not block
+   this transition. After M3 acceptance, complete #317 → #318 → #477 → #478 → #479
+   before M4. #317 supplies compatibility tests; #318 owns integrated replacement,
+   so neither feature depends on the other's acceptance in a cycle.
+
+The owner's explicit resumption permits work on revised M2; current task authorization
+controls each queue item. Scope reassignment itself grants no pending-PR merge or
+release permission. Exact-current-base review/CI and native rules still apply.
+
+| Commitment | Required owner and limit |
+|---|---|
+| Supported managed/local linked sources; cold offline integrity; missing/changed source/projection diagnostics | M2 #476: already-local inputs/resources, real network denial and disposable-cache removal; no silent replacement or download |
+| Baseline memory/cancel, 512/2048 preview and output/persistence integrity | M2 #320; named hardware, actual Release evidence and explicit latency-miss disposition |
+| Lighten/darken and painted masks on a fixed edit grid | M3.5 #317; retain frozen implementation work, not an accepted v1 feature |
+| Compatible replacement/relink, retained old/new sources, ambiguous manual-override review and remote AOI preparation | M3.5 #318; hands stable interfaces to M4 #360 |
+| New retouch/refresh/preparation agent actions and collaborative scenarios | M3.5 #477, using the M3 runtime/manifest and unchanged qualification standard |
+| Full retouch/refresh/model contention, remote offline preparation and original 100M-cell <1-second GPU goal | M3.5 #478; not a v1 pass or waived requirement |
+| Full customer workflow and two independent cartographers/Eduard comparison | M3.5 #479; required before 1.0, distinct from v1 visual sanity |
+
+## M3 capability mapping and proposed issue wording
+
+Older #328/#50 “required M2” references mean revised #40 under the dated owner
+scope decision. #328 v1 covers **every shipped node and parameter**, masks/ramps,
+contours/classes and lineage, editor graph operations/compare/presets, local-source
+and dependency inspection, progress/cancel and every supported export setting.
+#321 inventories source entry points and truthful availability; retouch, compatible
+replacement/conflict resolution and automated offline preparation remain unavailable
+until implemented/qualified. No placeholder tool may claim them complete.
+
+Current shared API ownership anchors (source inspection, not new qualification):
+
+| V1 adapter surface | Existing implementation |
+|---|---|
+| Import/settings, gestures and presets | [session terrain](../engine/crates/carto-session/src/terrain.rs), [catalog](../engine/crates/carto-session/src/terrain/catalog.rs), [editor](../engine/crates/carto-session/src/terrain/editor.rs) |
+| Masks and selected-content identity | [terrain masks](../engine/crates/carto-session/src/terrain_masks.rs) |
+| Contour/class generation, regeneration and lineage | [derived terrain](../engine/crates/carto-session/src/derived_terrain.rs); existing regeneration remains v1, distinct from DEM replacement/conflict review |
+| Render status, cancellation and retry | [render controller](../engine/crates/carto-session/src/terrain_render/mod.rs), [typed render FFI](../engine/crates/carto-ffi/src/terrain/render.rs) |
+| Local-source verification | [terrain FFI](../engine/crates/carto-ffi/src/terrain.rs) `verify_terrain_sources`; inspection does not imply refresh/relink |
+| Durable physical output and coordinate context | [export capture](../engine/crates/carto-session/src/map_export/capture.rs), [context](../engine/crates/carto-session/src/map_export/context.rs), [export FFI](../engine/crates/carto-ffi/src/map_export.rs) |
+
+#50 still requires **100% of implemented capabilities**, fully local language/vision
+inference, collaboration/manual-edit preservation, critical-integrity suites and
+actual-model qualification: at least 100 tasks, at least 95% on each of three runs.
+Its #325 hardware/resource requirements, including actual 16-GB evidence, are unchanged.
+This scheduling split neither reduces that coverage denominator nor fabricates v2
+capabilities. #477 extends the same manifest/runtime/scenarios when v2 ships.
+
+The following is proposed exact follow-up text for the M3 issue owners. **This PR
+has not edited #328, #50, #321, #41 or any other-milestone issue.**
+
+**#328 title:** `M3 capability adapters: complete Terrain v1 operations and local-input workflows`
+
+**#328 dated scope amendment:**
+
+> Under the owner-approved 2026-10-12 split in #40, required M2 means the accepted
+> Terrain v1 baseline. Keep complete typed coverage of all shipped terrain nodes
+> and parameters, masks/ramps, contours/classes and lineage, editor/compare/presets,
+> local-source/dependency inspection, progress/cancel and supported exports. The
+> region/stroke retouch task, replacement/relink/conflict/automated-offline-preparation
+> task and those portions of the end-to-end refresh scenario transfer to #477 after
+> #317/#318; they are not #328 dependencies. Keep v1 create/refine/save/reopen/export,
+> local-input verification and cancel/stale/missing-asset/invalid-unit preservation
+> tests. Unavailable v2 operations must be reported unavailable, never fabricated.
+> Existing dependencies and local-only/complete-implemented-capability standards
+> remain unchanged; no completed acceptance is implied by this amendment.
+
+**#50 dated scope amendment:**
+
+> “Required M2” means Terrain v1 as accepted under revised #40. Complete coverage
+> remains 100% of capabilities actually implemented at the qualification commit,
+> including the full #328 v1 mapping; future v2 features are unavailable until shipped.
+> Retouch, source replacement/relink/conflict review and automated offline preparation,
+> with their collaborative scenarios, are retained by #477 after #317/#318. Keep all
+> v1 native/CLI/shared-command, local-input offline, save/reopen/export and deliberate-
+> edit preservation scenarios. This changes no local-only inference rule, collaboration
+> or critical-integrity gate, actual hardware/model requirement, or >=100-task / three
+> runs / >=95%-each threshold. #321 records truthful availability; #477 extends the
+> same production runtime and evidence when v2 is implemented. No unsupported operation
+> or mocked/skipped qualification is counted as success.
+
+## Current merged and pending evidence — 2026-10-12
+
+- **#36 implementation:** [#463](https://github.com/johnymontana/better-cartography/pull/463)
+  merged as `0a5162de10f5f40185b874b14a890af39a9d6949`; its final exact CI passed
+  1,207 Rust tests (eight existing ignored), 99 app tests and 21 Python checks,
+  maximum scene A/B +2.7%. Native lifecycle/editor evidence is linked in
+  [the handoff](https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6123843989).
+  The issue remains open; this is not the timed cartographer walkthrough.
+- **#315 export:** [#464](https://github.com/johnymontana/better-cartography/pull/464)
+  merged as `a98be4e6d5aef806aeba04ad9a9265a6b1023048`, exact tested tree
+  `5132ec36dfebeef5c6e927288ab8a6d4a870b44c`. Final CI passed 1,267 Rust tests
+  (eight existing ignored), 106 app tests, 21 Python checks and maximum A/B +1.6%.
+  Native PNG/Byte and nonempty UInt16 color-relief TIFF/SVG, independent QGIS alignment,
+  cancellation/retry and native/CLI pixel/georeferencing equivalence passed. The
+  historical candidate narrative below predates this closure. It is not evidence of
+  #476's OS-network-denied, cache-cleared managed-and-linked cold workflow.
+- **Merged corrections:** render-preview redraw [#467](https://github.com/johnymontana/better-cartography/pull/467)
+  (`990006e3`), fragmented-header HTTP fixture [#469](https://github.com/johnymontana/better-cartography/pull/469)
+  (`ed4bf3e4`) and draft cancellation [#472](https://github.com/johnymontana/better-cartography/pull/472)
+  (`35df1df9`) are on main. They do not resolve #471 or the separate historical #293.
+- **#471 remains unmerged:** draft [#475](https://github.com/johnymontana/better-cartography/pull/475)
+  at `60692c9fda0a9c0b156c1a1554282d23cdde1d07` passed exact CI merge
+  `7f91d7f270b7fee5048fbecfa398598c72ded622`, base
+  `35df1df90edf860ef00613f994caa3cb8f78110d`, head
+  `60692c9fda0a9c0b156c1a1554282d23cdde1d07`: **1,268 Rust / eight existing
+  ignored, 113 app, 21 Python**; required GPU/fixtures, schemas/lint, budget gates,
+  CLI smoke, bindings/app and immutable cache publication passed. Engine source was
+  unchanged, so A/B performed no comparison and has no regression percentage.
+  [Exact receipt](https://github.com/johnymontana/better-cartography/pull/475#issuecomment-6128794903).
+  Six native checks passed on the source-identical candidate: focused `3` through
+  real autosave and continued `380`; invalid Tab refusal/Escape; one Undo restoring
+  the complete saved project; equivalent map-scale continuation; Save/close/reopen;
+  and operation selection retiring lexical spelling. **Ordinary valid Tab/Shift-Tab
+  on this exact build is still pending**, as is guarded merge review. Three old-control
+  hidden-host runs passed and did not reproduce the native failure; they are not red
+  proof. Actual native before/after is the regression evidence, not a human quality gate.
+- **Open verification work:** #470/#473/#474 remain draft PRs, not accepted outputs
+  merely because foundation code merged. #314's varying-ramp DPI extension is
+  source-reviewed but unexecuted; that review is not a pass. Reuse valid #315 and
+  foundation evidence only for the criterion and source/workload it actually covers.
+
+Local receipts retain detailed source/product hashes and logs:
+`/tmp/m2-471-focused-text-source/exact-ci-result.json`, `/tmp/m2-471-local-ci.log`,
+`/tmp/m2-471-native/native-result.json` and `/tmp/m2-315-native`. Durable PR/issue
+links above are the handoff index; a `/tmp` path alone is not a portable acceptance artifact.
 
 ## Engineering contracts to preserve
 
@@ -63,11 +225,17 @@ Required M2 implementation, performance, native and human gates remain unchanged
 - Source refresh is explicit, undoable and preserves editable settings/assets.
   Do not guess contour feature identity or discard unmatched overrides silently.
 
-## Validation and merge evidence
+## Historical implementation checkpoints
+
+The following records preserve their original commit/test/native provenance. Statements
+that work was pending describe that checkpoint; the current table and October 12
+reconciliation above govern readiness. Do not relabel these runs as current-main tests.
+
+### Validation and merge policy
 
 One issue, branch and PR; merge sequentially after full local CI on the current
 main merge candidate. Hosted Actions remain unavailable. Run
-`CARTO_REQUIRE_GPU=1 scripts/local-ci.sh <pr>` and record
+`CARTO_REQUIRE_GPU=1 CARTO_REQUIRE_TERRAIN_FIXTURES=1 scripts/local-ci.sh <pr>` and record
 `LOCAL CI PASSED <merge> base <base> head <head>`. Fetch and verify all three refs
 immediately before merging; rerun if base or head changed. Keep benchmarking free
 of other builds/renders and the local-CI worktree/cache exclusive.
@@ -274,60 +442,77 @@ open for visible tint/lake composition, general controls and fixed-scale DPI
 acceptance with #35/#315/#36; no canvas or human quality pass is implied.
 [CI and native evidence](https://github.com/johnymontana/better-cartography/pull/428#issuecomment-6116928362).
 
-## Required native and human gates
+## V1 native, human and local-input gates
 
-The complete #40 flow includes source/units/processing-CRS setup, Swiss relief,
-generalization/light/tone/tint, lake masks and local retouch; contours and class
-polygons; styled vector composition; locks/undo/save/reopen/Save As; explicit DEM
-replacement with conflict review; and offline cold recomputation with caches removed.
+Revised #40 requires local source/band/units/processing-CRS inspection, Swiss relief,
+generalization/light/tone/tint and lake masks; contours/classes; vector composition;
+locks/cancel/one-command Undo/Redo; reliable Save/reopen/Save As; and correct Final
+PNG/TIFF/GeoTIFF/SVG. Fixed-scale 150/300/600-DPI, alpha, georeferencing and ordering
+criteria remain. Accepted QGIS alignment can be reused with artifact provenance;
+QGIS/Illustrator finishing is not part of the supported v1 workflow. Nonzero terrain
+rotation must refuse explicitly until #171; no PDF/CMYK scope is added here.
 
-Final-quality PNG/TIFF/GeoTIFF and SVG must retain fixed physical scale and pass
-150/300/600-dpi, alpha, georeferencing and layer-order checks. QGIS alignment is an
-independent QA check. PDF implementation and nonzero terrain view rotation are outside
-M2; the latter must fail explicitly instead of emitting misleading georeferencing.
+One actual cartographer (the qualified owner is permitted) must complete #36's
+prepared-input basic workflow in **<300 seconds**, recording time, waits and friction.
+This remains an **unexecuted human gate**; automated or agent-operated native checks
+do not supply the cartographer's timed walkthrough.
 
-Two cartographers must independently record whether the pinned Alps result is
-comparable to Eduard. Freeze the matched inputs/settings and the rubric before review:
-landform fidelity, ridge/valley readability, micro-noise, seams/halos, water treatment,
-tint balance, and vector/label legibility. Include a non-Alpine sample and synthetic
-edge cases. Disagreement is not automatic success. A separate native authoring
-walkthrough must be completed by a cartographer in under five minutes from its
-recorded start state, including compute waits and any friction.
+Declared Alps and non-Alpine output must also pass visual sanity for seams/halos,
+water/tint, missing terrain and vector/label legibility. This output inspection remains
+pending; revised #40 does not require a separate human signoff for this sanity check.
 
-The owner confirmed on 2026-10-11 that both reviewers and Eduard can be arranged.
-Eduard is available locally. Preliminary agent exploration used a **synthetic**
-512-square, 15-metre grid to inspect the layer stack, macro/micro generalization,
-illumination, aerial perspective, curves and layer masks. This is workflow research,
-not the Alps comparison or a quality signoff. No review outcome is recorded yet.
-The criterion-by-criterion rubric and independent overall comparable decision are
-recorded in [the review preparation](https://github.com/johnymontana/better-cartography/issues/40#issuecomment-6111871905).
+#476 retains managed and explicitly linked local-input cold/offline integrity with
+already-available projection resources: deny network, remove only disposable caches,
+restart, recompute Final and export. Managed assets are durable inputs, never caches.
+Linked-file portability limits must be visible. Missing/changed files and projection
+resources must refuse with source-specific/path-specific recovery guidance while
+preserving project/history; restoring the exact input/resource or importing a new
+terrain layer is an acceptable v1 recovery path. The observed #36 missing-linked
+message was generic (“linked elevation file is unavailable”), so source identity/path
+and actionable recovery remain a concrete #476 gap. No complete cold/network-denied
+managed-and-linked result is claimed by existing cache/source-deletion tests.
 
-Eduard 1.4.18 also opened the pinned #310 projected Mattertal reference through
-its native Import Grid flow. A separate default Manual Shading document and
-GeoTIFF were saved under `/tmp/m2-eduard-reference`, with input/export hashes and
-settings in `input.json` and `export.json`. The export preserves the 367×528
-grid, 30-metre cells and EPSG:2056 affine exactly. This preliminary reference
-establishes a reproducible comparison path; it is not a matched finished map,
-the timed walkthrough or either cartographer's quality approval. Eduard's displayed
-illumination angle is not presumed equivalent to our grid-north azimuth.
+### Retained full-human-review history, now owned by #479
 
-## Performance and resilience gate
+The two-cartographer matched Eduard comparison is required M3.5 work, not an M2
+blocker or a completed gate. The owner confirmed on 2026-10-11 that reviewers and
+Eduard could be arranged. Preliminary agent exploration used a synthetic 512-square,
+15-metre grid; it was workflow research, not quality approval. The original rubric
+preparation is retained in [the historical review note](https://github.com/johnymontana/better-cartography/issues/40#issuecomment-6111871905).
+#479 now owns landform/ridge/valley readability, micro-noise, seams/halos, water, tint,
+retouch continuity and vector/label legibility, with independent judgments and
+explicit unmatched settings. Disagreement or absent reviewers is not a pass.
 
-Issue #320 owns reproducible Release measurements: commit, OS, chip/GPU, RAM,
-thermal/power state, fixture/settings and cold/warm cache state; separate read/warp,
-compute, transfer, composition and export stages. Record at least ten warm samples
-and p50/p95. Do not infer 16-GB support from higher-memory hardware.
+Eduard 1.4.18 opened the pinned #310 Mattertal reference through native Import Grid.
+A default Manual Shading document/GeoTIFF and hashes/settings remain in
+`/tmp/m2-eduard-reference/{input,export}.json`; 367×528, 30-metre cells and EPSG:2056
+affine were preserved. This establishes a reference path, not a finished matched map,
+timed walkthrough or cartographer signoff. Eduard's angle is not assumed equivalent
+to grid-north azimuth.
 
-Terrain-owned allocations must stay within min(2 GiB, 25% physical RAM); report total
-process/baseline allocations separately. Cancellation prevents document commit
-immediately and stops scheduled compute within one second, with blocking I/O reported
-separately. The 10000-square classic compute goal and 2048-pixel warm preview p95 target
-need measured results or explicit owner-approved disposition. Never waive corruption,
-lost edits, stale commits, seams or wrong georeferencing as performance limitations.
+## V1 performance and resilience gate
 
-Implementation, qualification and human results remain pending unless explicitly
-linked to actual issue/PR evidence above. The historical Save hang #293, broader performance
-#286, rotation #171 and other approved M1 deferrals are not resolved by M2 planning.
+#320 records actual Release commit/artifact, OS/chip/GPU/RAM, power/thermal state,
+fixture/settings and cold/warm cache state; separate read/warp, compute, transfer,
+composition and Final export. Measure 512/2048 previews, cold results and p50/p95
+across at least ten warm samples without competing builds/renders. Warm 2048-pixel
+Final p95 remains <=2 seconds on the named machine; a miss needs explicit owner
+performance disposition before #40. Do not infer 16-GB support from larger hardware.
+
+Terrain job/cache allocations stay within min(2 GiB, 25% physical RAM); report full
+process peak RSS/native baseline separately and demonstrate bounded tile working
+sets as source extent grows. Cancel invalidates publication immediately and stops
+further scheduled compute within one second, with blocking I/O reported separately.
+Corruption, lost edits, stale commits, wrong-source output, seams and georeferencing
+failures cannot be waived as latency limitations. #476 supplies the actual cold/offline
+local-input run. These gates are pending, not established by small-fixture counters.
+
+The original 10000×10000/<1-second compute target, retouch/refresh/offline-preparation
+stress and simultaneous local-model contention move intact to #478. No v1 result
+claims they passed. Existing #171 rotation, #293 historical Save hang and #286 broader
+performance dispositions remain open. External previews retain PLAN §7 signing,
+distribution and artifact conditions; there is no broad-beta/commercial authorization,
+retouch/automatic refresh/preparation claim, or Eduard-equivalence claim.
 
 ### Generalization foundation (#32)
 
@@ -463,7 +648,7 @@ Metal payload. #35 is closed. Final export, broader node editing, physical-DPI
 qualification and the cartographers' visual review remain separate gates.
 [Final native and CI evidence](https://github.com/johnymontana/better-cartography/issues/35#issuecomment-6120386913).
 
-### Terrain editor implementation and local qualification (#36)
+### Historical terrain editor implementation and local qualification (#36)
 
 The typed modeless terrain editor exposes named inputs, algorithm-specific
 controls, composition, presets, comparison and render cancellation. Its engine
@@ -555,7 +740,7 @@ diagnostic and quality checks, the unaided cartographer walkthrough under
 300 seconds, and Final export equivalence through #315. No human M2 approval is
 inferred from automated or computer-use results.
 
-### Terrain export candidate (#315)
+### Historical terrain export candidate (#315; closure recorded above)
 
 Durable Final terrain now enters the shared raster/SVG display list through
 immutable, independently cancellable export jobs. Selected masks and vector

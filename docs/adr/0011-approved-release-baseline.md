@@ -76,6 +76,44 @@ documents, exact artifacts and accepted evidence establish implementation status
 New owner decisions should update the relevant specification, this plan and ADRs
 as needed; a rewritten summary must not silently change an issue contract.
 
+## Amendment — Terrain v1/v2 sequence, 2026-10-12
+
+The owner-approved revised [M2 #40](https://github.com/johnymontana/better-cartography/issues/40)
+and [documentation handoff #480](https://github.com/johnymontana/better-cartography/issues/480)
+supersede only the terrain scheduling/acceptance boundary in decisions 3 and 6 above.
+The original decision text remains history; no architecture rewrite or release approval
+follows from this amendment.
+
+- Required order is **M2 Terrain v1 → M3 Agents v1 → M3.5 Terrain v2 → M4**, then the
+  existing M5 → M5.5 → M6 → M7 sequence. Milestone IDs are not execution order.
+- M2 v1 retains supported local/managed DEM relief, native editing, contours/classes,
+  vector composition, reliable persistence and georeferenced output. #476 retains
+  local-input cold/offline integrity and actionable missing/changed-input refusal;
+  #320 retains baseline memory/cancellation, integrity and measured latency gates.
+  #40 requires the actual <300-second basic cartographer workflow and visual sanity
+  checks, without claiming Eduard equivalence.
+- Required retouch #317, source refresh/relink/automated offline preparation #318,
+  new agent coverage #477, expanded qualification #478 and full two-cartographer
+  matched Eduard acceptance #479 transfer to
+  [milestone 12](https://github.com/johnymontana/better-cartography/milestone/12).
+  They remain open pre-1.0 obligations, to finish after M3 and before M4; they do not
+  block v1. #318 supplies M4's source-refresh interface without implementing its catalog.
+- Older M3 #328/#50 “required M2” wording now means revised #40. All shipped nodes,
+  parameters, masks/ramps, contours/classes, presets, local-source inspection,
+  progress/cancel and supported outputs need agent coverage. #477 owns the new v2
+  retouch/refresh/preparation operations and scenarios. Unavailable capabilities are
+  reported unavailable. The 100%-implemented coverage, local-only inference,
+  collaborative/critical suites and actual-model thresholds in decision 2 are unchanged.
+- The October 11 optional-neural disposition is unchanged. Milestone 10 is not a
+  dependency of v1, M3 or required v2 and resumes only by explicit owner election.
+- Exact-current-base CI, native acceptance, signing/distribution and later release
+  conditions remain. No broad 16-GB/performance, retouch, automatic refresh/offline
+  preparation, or Eduard-equivalence claim belongs to an unqualified v1 preview.
+
+[The M2 handoff](../m2-status.md) records actual evidence, pending work and exact
+proposed #328/#50 wording. This documentation change edits neither those M3 issues
+nor their model/resource requirements and authorizes no production-code restart.
+
 ## Alternatives considered
 
 - Only add a milestone row: leaves contradictory agent, pricing, staffing and
