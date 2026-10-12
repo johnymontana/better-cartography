@@ -125,3 +125,6 @@ mod dpi_tests;
 
 #[cfg(test)]
 mod shoreline_tests;
+
+#[cfg(test)]
+mod tint_dpi_tests;
