@@ -43,6 +43,11 @@ pub(crate) fn execute(
     timing: &mut super::NodeTiming,
 ) -> Result<BudgetedTerrainTile> {
     let started = std::time::Instant::now();
+    if super::tone_cpu::owns(operation) {
+        let result = super::tone_cpu::execute(operation, inputs, window, grid, control)?;
+        timing.cpu_ns = super::ns(started);
+        return Ok(result);
+    }
     if let TerrainOperation::CombineShadeV1 { inputs: weights } = operation {
         let result = combine(weights, inputs, window, control)?;
         timing.cpu_ns = super::ns(started);

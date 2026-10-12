@@ -1,0 +1,222 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "classic",
+        "elevation": {
+          "input": "original_elevation"
+        },
+        "algorithm": "horn_lambert_v1",
+        "azimuth_deg": 315.0,
+        "altitude_deg": 45.0,
+        "z_factor": 1.0
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000002",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "multidirectional",
+        "elevation": {
+          "input": "original_elevation"
+        },
+        "algorithm": "mark_v1",
+        "altitude_deg": 45.0,
+        "z_factor": 1.0
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000003",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "combine_shade_v1",
+        "inputs": [
+          {
+            "input": {
+              "input": "node",
+              "id": "00000000-0000-0000-0000-000000000001"
+            },
+            "weight": 1.0
+          },
+          {
+            "input": {
+              "input": "node",
+              "id": "00000000-0000-0000-0000-000000000002"
+            },
+            "weight": 3.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000004",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "aerial_perspective_v1",
+        "shade": {
+          "input": "node",
+          "id": "00000000-0000-0000-0000-000000000003"
+        },
+        "elevation": {
+          "input": "original_elevation"
+        },
+        "range_m": [
+          -100.0,
+          4500.0
+        ],
+        "strength": 0.6,
+        "brightness": 0.9
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000005",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "curve_v1",
+        "shade": {
+          "input": "node",
+          "id": "00000000-0000-0000-0000-000000000004"
+        },
+        "points": [
+          [
+            0.0,
+            0.1
+          ],
+          [
+            0.3,
+            0.35
+          ],
+          [
+            0.65,
+            0.65
+          ],
+          [
+            1.0,
+            0.9
+          ]
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000006",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "levels_v1",
+        "shade": {
+          "input": "node",
+          "id": "00000000-0000-0000-0000-000000000005"
+        },
+        "input_range": [
+          0.0,
+          1.0
+        ],
+        "gamma": 1.0,
+        "output_range": [
+          0.05,
+          0.9
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000007",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "clamp_shade_v1",
+        "shade": {
+          "input": "node",
+          "id": "00000000-0000-0000-0000-000000000006"
+        },
+        "range": [
+          0.15,
+          0.85
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000008",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "blur_shade_v1",
+        "shade": {
+          "input": "node",
+          "id": "00000000-0000-0000-0000-000000000007"
+        },
+        "sigma_m": 12.0,
+        "truncate_sigma": 3.0
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000009",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "unsharp_shade_v1",
+        "shade": {
+          "input": "node",
+          "id": "00000000-0000-0000-0000-000000000008"
+        },
+        "sigma_m": 8.0,
+        "truncate_sigma": 3.0,
+        "amount": 0.0
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000000a",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "shade_to_color_v1",
+        "shade": {
+          "input": "node",
+          "id": "00000000-0000-0000-0000-000000000009"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000000b",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "shade_to_color_v1",
+        "shade": {
+          "input": "node",
+          "id": "00000000-0000-0000-0000-000000000002"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000000c",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "blend_v1",
+        "bottom": {
+          "input": "node",
+          "id": "00000000-0000-0000-0000-00000000000a"
+        },
+        "top": {
+          "input": "node",
+          "id": "00000000-0000-0000-0000-00000000000b"
+        },
+        "mask": null,
+        "mode": "normal",
+        "opacity": 0.45
+      }
+    }
+  ],
+  "output": {
+    "input": "node",
+    "id": "00000000-0000-0000-0000-00000000000c"
+  }
+}

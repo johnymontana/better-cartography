@@ -4,6 +4,7 @@ mod cpu;
 mod metal;
 mod plan;
 pub mod scheduler;
+mod tone_cpu;
 use crate::{BudgetedTerrainTile, ElevationProvider, TerrainReadControl, TerrainReadError};
 use carto_core::terrain::*;
 pub use plan::{CellInsets, CompiledTerrainPlan, required_windows};
@@ -146,6 +147,11 @@ impl TerrainExecutor {
         control: &TerrainReadControl,
     ) -> Result<TerrainExecution> {
         control.check_cancelled()?;
+        if self.backend == Backend::RequireMetal && plan.requires_canonical_cpu_preparation() {
+            return Err(invalid(
+                "this sensitive transfer graph requires canonical CPU preparation; RequireMetal cannot execute it; choose CPU or Auto",
+            ));
+        }
         if provider.grid() != plan.grid() {
             return Err(invalid("provider grid differs from compiled plan"));
         }
@@ -206,10 +212,14 @@ impl TerrainExecutor {
                 plan: plan.identity,
                 node: i,
                 window: [w.x, w.y, w.width.into(), w.height.into()],
-                backend: match self.backend {
-                    Backend::Cpu => 0,
-                    Backend::Auto => 1,
-                    Backend::RequireMetal => 2,
+                backend: if step.canonical_cpu {
+                    0
+                } else {
+                    match self.backend {
+                        Backend::Cpu => 0,
+                        Backend::Auto => 1,
+                        Backend::RequireMetal => 2,
+                    }
                 },
             };
             let start = Instant::now();
@@ -257,7 +267,12 @@ impl TerrainExecutor {
                         Arc::new(cpu::crop(input, w, control)?)
                     }
                 } else {
-                    let gpu = if self.backend == Backend::Cpu {
+                    if step.canonical_cpu && self.backend != Backend::Cpu {
+                        timing.fallback = Some(
+                            "canonical CPU preparation for sensitive transfer precision".into(),
+                        );
+                    }
+                    let gpu = if self.backend == Backend::Cpu || step.canonical_cpu {
                         None
                     } else {
                         Some(if let Some(metal) = self.metal.as_mut() {
@@ -329,7 +344,10 @@ impl TerrainExecutor {
                 // caching never changes admission of an otherwise valid result.
                 let entry_bytes = (2 * size_of::<Cached>()) as u64;
                 let cache_cost = tile.reserved_bytes() + entry_bytes;
-                if cache_results && timing.fallback.is_none() && cache_cost <= self.cache_limit {
+                if cache_results
+                    && (timing.fallback.is_none() || step.canonical_cpu)
+                    && cache_cost <= self.cache_limit
+                {
                     while self.cache_bytes + cache_cost > self.cache_limit {
                         if let Some(old) = self.cache.pop_back() {
                             self.cache_bytes -= old.tile.reserved_bytes() + old.metadata.bytes();

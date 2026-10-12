@@ -16,6 +16,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   bounded executor (#31).
 
 ### Added
+- Versioned aerial perspective, curves, levels, clamp, Gaussian blur and unsharp
+  shade nodes, plus linear-premultiplied Normal/Multiply/Screen/Overlay composition.
+  CPU and Metal use the same typed graph, cumulative support and explicit validity;
+  presets retain editable parameters and bypass connections (#33).
 - Bounded tiled terrain execution for legacy classic hillshade and grayscale color,
   with CPU/Metal parity, cumulative support planning, cancelable preview scheduling,
   retained memory accounting, compiled kernels and CLI timing reports (#30).

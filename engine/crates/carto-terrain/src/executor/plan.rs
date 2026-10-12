@@ -110,6 +110,7 @@ pub fn required_windows(
 pub(crate) struct Step {
     pub node: TerrainNode,
     pub inputs: Vec<usize>,
+    pub canonical_cpu: bool,
 }
 #[derive(Debug, Clone)]
 pub struct CompiledTerrainPlan {
@@ -195,6 +196,49 @@ impl CompiledTerrainPlan {
                     TerrainOperation::ShadeToColorV1 { shade } => {
                         vec![(*shade, CellInsets::default())]
                     }
+                    TerrainOperation::CurveV1 { shade, .. }
+                    | TerrainOperation::LevelsV1 { shade, .. }
+                    | TerrainOperation::ClampShadeV1 { shade, .. } => {
+                        vec![(*shade, CellInsets::default())]
+                    }
+                    TerrainOperation::AerialPerspectiveV1 {
+                        shade, elevation, ..
+                    } => {
+                        vec![
+                            (*shade, CellInsets::default()),
+                            (*elevation, CellInsets::default()),
+                        ]
+                    }
+                    TerrainOperation::BlurShadeV1 {
+                        shade,
+                        sigma_m,
+                        truncate_sigma,
+                    }
+                    | TerrainOperation::UnsharpShadeV1 {
+                        shade,
+                        sigma_m,
+                        truncate_sigma,
+                        ..
+                    } => {
+                        let support = crate::gaussian::GaussianSupportV1::resolve(
+                            *sigma_m,
+                            *truncate_sigma,
+                            grid.resolution_m,
+                        )?;
+                        vec![(*shade, CellInsets::radius(support.radius_cells()))]
+                    }
+                    TerrainOperation::BlendV1 {
+                        bottom, top, mask, ..
+                    } => {
+                        let mut inputs = vec![
+                            (*bottom, CellInsets::default()),
+                            (*top, CellInsets::default()),
+                        ];
+                        if let Some(mask) = mask {
+                            inputs.push((*mask, CellInsets::default()));
+                        }
+                        inputs
+                    }
                     // Zero weights remain typed/validated graph references, but are
                     // neither scheduled nor mask/provenance dependencies.
                     TerrainOperation::CombineShadeV1 { inputs } => inputs
@@ -217,11 +261,55 @@ impl CompiledTerrainPlan {
             steps.push(Step {
                 node: node.clone(),
                 inputs: dependencies.iter().map(|(input, _)| *input).collect(),
+                canonical_cpu: false,
             });
             edges.push(dependencies);
             indices.insert(id, steps.len());
         }
         let output = index(pipeline.output, &indices)?;
+        // A sensitive transfer can amplify ordinary same-input CPU/Metal
+        // roundoff into a visible difference. In the regression plane, Classic
+        // differed by one ULP, but gamma=10 amplified it to 0.1686 versus zero.
+        // Mark active numeric ancestors, not the transfer itself: its native
+        // kernel can still consume canonical f32 inputs. Propagation naturally
+        // marks a transfer when another sensitive transfer consumes its output.
+        let mut active = vec![false; steps.len() + 1];
+        active[output] = true;
+        for i in (1..=steps.len()).rev() {
+            if active[i] {
+                for &input in &steps[i - 1].inputs {
+                    active[input] = true;
+                }
+            }
+        }
+        let mut canonical = vec![false; steps.len() + 1];
+        for (i, step) in steps.iter().enumerate() {
+            let variable_alpha_normal = matches!(
+                step.node.operation,
+                TerrainOperation::BlendV1 { mode: TerrainBlend::Normal, opacity, .. } if opacity > 0.0
+            ) && step
+                .inputs
+                .iter()
+                .any(|&input| !direct_opaque_color(input, &steps));
+            if active[i + 1]
+                && step.node.enabled
+                && (needs_canonical_inputs(&step.node.operation) || variable_alpha_normal)
+            {
+                for &input in &step.inputs {
+                    canonical[input] = true;
+                }
+            }
+        }
+        for i in (1..=steps.len()).rev() {
+            if canonical[i] {
+                for &input in &steps[i - 1].inputs {
+                    canonical[input] = true;
+                }
+            }
+        }
+        for (i, step) in steps.iter_mut().enumerate() {
+            step.canonical_cpu = canonical[i + 1] && step.node.enabled;
+        }
         let mut hash = Sha256::new();
         hash.update(identity);
         hash.update(super::compiled_kernel_identity());
@@ -236,6 +324,9 @@ impl CompiledTerrainPlan {
             identity: hash.finalize().into(),
             quality,
         })
+    }
+    pub fn requires_canonical_cpu_preparation(&self) -> bool {
+        self.steps.iter().any(|step| step.canonical_cpu)
     }
     pub fn grid(&self) -> &ProcessingGrid {
         &self.grid
@@ -257,5 +348,313 @@ fn index(input: TerrainInput, indices: &BTreeMap<TerrainNodeId, usize>) -> Resul
             .get(&id)
             .copied()
             .ok_or_else(|| invalid("invalid graph order")),
+    }
+}
+
+/// Conservative parameter-only gain bound, independent of view/sample values.
+/// Keep ancestor marking separate from numeric dispatch so other hard-threshold
+/// operations can reuse it. This does not approximate a versioned equation.
+fn needs_canonical_inputs(operation: &TerrainOperation) -> bool {
+    match operation {
+        TerrainOperation::LevelsV1 {
+            input_range,
+            gamma,
+            output_range,
+            ..
+        } => {
+            let span = output_range[1] - output_range[0];
+            span > 0.0 && (*gamma > 1.0 || span / (input_range[1] - input_range[0]) / gamma > 1.0)
+        }
+        TerrainOperation::CurveV1 { points, .. } => points
+            .windows(2)
+            .any(|p| (p[1][1] - p[0][1]).abs() / (p[1][0] - p[0][0]) > 1.0),
+        TerrainOperation::UnsharpShadeV1 { amount, .. } => *amount > 0.0,
+        TerrainOperation::AerialPerspectiveV1 {
+            range_m, strength, ..
+        } => *strength / (range_m[1] - range_m[0]) > 1.0,
+        // Shared ancestors matter: Screen(x,x) has derivative2(1-x),
+        // Multiply(x,x) has derivative2x, and Overlay can double a channel.
+        TerrainOperation::BlendV1 {
+            mode,
+            mask,
+            opacity,
+            ..
+        } => *opacity > 0.0 && (*mode != TerrainBlend::Normal || mask.is_some()),
+        _ => false,
+    }
+}
+
+// A deliberately narrow alpha proof: each valid ShadeToColor output has alpha
+// exactly1. With no mask, Normal blending these two inputs is a convex RGB
+// combination (or one valid input scaled by <=1). Do not infer opacity for
+// future tint nodes or nested blends; use canonical preparation instead.
+fn direct_opaque_color(mut index: usize, steps: &[Step]) -> bool {
+    while index > 0 {
+        let step = &steps[index - 1];
+        if step.node.enabled {
+            return matches!(step.node.operation, TerrainOperation::ShadeToColorV1 { .. });
+        }
+        index = step.inputs[0];
+    }
+    false
+}
+
+#[cfg(test)]
+mod precision_tests {
+    use super::*;
+    fn reference(id: u8) -> TerrainInput {
+        TerrainInput::Node { id: node_id(id) }
+    }
+    fn node_id(id: u8) -> TerrainNodeId {
+        TerrainNodeId(format!("00000000-0000-0000-0000-{id:012}").parse().unwrap())
+    }
+    fn levels(shade: TerrainInput, gamma: f64) -> TerrainOperation {
+        TerrainOperation::LevelsV1 {
+            shade,
+            input_range: [0., 1.],
+            gamma,
+            output_range: [0., 1.],
+        }
+    }
+    #[test]
+    fn sensitive_transfer_gain_is_parameter_only_and_conservative() {
+        let shade = TerrainInput::OriginalElevation;
+        assert!(!needs_canonical_inputs(&levels(shade, 1.)));
+        assert!(needs_canonical_inputs(&levels(shade, 10.)));
+        assert!(needs_canonical_inputs(&levels(shade, 0.5)));
+        assert!(!needs_canonical_inputs(&TerrainOperation::LevelsV1 {
+            shade,
+            input_range: [0., 1.],
+            gamma: 10.,
+            output_range: [0.4, 0.4]
+        }));
+        assert!(!needs_canonical_inputs(&TerrainOperation::CurveV1 {
+            shade,
+            points: vec![[0., 0.2], [0.5, 0.4], [1., 0.1]]
+        }));
+        assert!(needs_canonical_inputs(&TerrainOperation::CurveV1 {
+            shade,
+            points: vec![[0., 0.], [0.1, 1.], [1., 0.]]
+        }));
+        for mode in [
+            TerrainBlend::Normal,
+            TerrainBlend::Multiply,
+            TerrainBlend::Screen,
+            TerrainBlend::Overlay,
+        ] {
+            for opacity in [0., 0.5, 1.] {
+                assert_eq!(
+                    needs_canonical_inputs(&TerrainOperation::BlendV1 {
+                        bottom: shade,
+                        top: shade,
+                        mask: None,
+                        mode,
+                        opacity
+                    }),
+                    opacity > 0.0 && mode != TerrainBlend::Normal
+                );
+            }
+        }
+        assert!(needs_canonical_inputs(&TerrainOperation::BlendV1 {
+            bottom: shade,
+            top: shade,
+            mask: Some(shade),
+            mode: TerrainBlend::Normal,
+            opacity: 1.
+        }));
+        for (amount, expected) in [(0., false), (0.1, true)] {
+            assert_eq!(
+                needs_canonical_inputs(&TerrainOperation::UnsharpShadeV1 {
+                    shade,
+                    sigma_m: 1.,
+                    truncate_sigma: 3.,
+                    amount
+                }),
+                expected
+            );
+        }
+        for (range_m, expected) in [([0., 1000.], false), ([0., 0.1], true)] {
+            assert_eq!(
+                needs_canonical_inputs(&TerrainOperation::AerialPerspectiveV1 {
+                    shade,
+                    elevation: TerrainInput::OriginalElevation,
+                    range_m,
+                    strength: 0.5,
+                    brightness: 1.
+                }),
+                expected
+            );
+        }
+    }
+    #[test]
+    fn canonical_transfer_cone_excludes_dead_nodes_and_propagates_through_bypasses() {
+        let grid = ProcessingGrid {
+            crs: Crs::Epsg { code: 2056 },
+            origin: [0., 3.],
+            resolution_m: 1.,
+            width: 3,
+            height: 3,
+        };
+        let mut pipeline = TerrainPipeline {
+            version: 1,
+            nodes: vec![
+                TerrainNode {
+                    id: node_id(1),
+                    enabled: true,
+                    bypass: None,
+                    operation: TerrainOperation::Classic {
+                        elevation: TerrainInput::OriginalElevation,
+                        algorithm: ClassicAlgorithm::HornLambertV1,
+                        azimuth_deg: 315.,
+                        altitude_deg: 45.,
+                        z_factor: 1.,
+                    },
+                },
+                TerrainNode {
+                    id: node_id(2),
+                    enabled: true,
+                    bypass: None,
+                    operation: levels(reference(1), 10.),
+                },
+                TerrainNode {
+                    id: node_id(3),
+                    enabled: true,
+                    bypass: None,
+                    operation: levels(reference(2), 10.),
+                },
+            ],
+            output: reference(1),
+        };
+        let compile = |pipeline: &TerrainPipeline| {
+            CompiledTerrainPlan::procedural(
+                pipeline,
+                &grid,
+                TerrainQuality::Final,
+                "canonical-cone",
+            )
+            .unwrap()
+        };
+        assert!(!compile(&pipeline).requires_canonical_cpu_preparation());
+        pipeline.output = reference(2);
+        assert_eq!(
+            compile(&pipeline)
+                .steps
+                .iter()
+                .map(|s| s.canonical_cpu)
+                .collect::<Vec<_>>(),
+            [true, false, false]
+        );
+        pipeline.output = reference(3);
+        assert_eq!(
+            compile(&pipeline)
+                .steps
+                .iter()
+                .map(|s| s.canonical_cpu)
+                .collect::<Vec<_>>(),
+            [true, true, false]
+        );
+        pipeline.nodes[1].enabled = false;
+        pipeline.nodes[1].bypass = Some(reference(1));
+        assert_eq!(
+            compile(&pipeline)
+                .steps
+                .iter()
+                .map(|s| s.canonical_cpu)
+                .collect::<Vec<_>>(),
+            [true, false, false]
+        );
+        pipeline.nodes[2].operation = levels(reference(2), 1.);
+        assert!(!compile(&pipeline).requires_canonical_cpu_preparation());
+    }
+    #[test]
+    fn normal_blend_only_admits_proven_opaque_predecessors_without_canonical_inputs() {
+        let grid = ProcessingGrid {
+            crs: Crs::Epsg { code: 2056 },
+            origin: [0., 3.],
+            resolution_m: 1.,
+            width: 3,
+            height: 3,
+        };
+        let mut pipeline = TerrainPipeline {
+            version: 1,
+            nodes: vec![
+                TerrainNode {
+                    id: node_id(1),
+                    enabled: true,
+                    bypass: None,
+                    operation: TerrainOperation::Classic {
+                        elevation: TerrainInput::OriginalElevation,
+                        algorithm: ClassicAlgorithm::HornLambertV1,
+                        azimuth_deg: 315.,
+                        altitude_deg: 45.,
+                        z_factor: 1.,
+                    },
+                },
+                TerrainNode {
+                    id: node_id(2),
+                    enabled: true,
+                    bypass: None,
+                    operation: TerrainOperation::ShadeToColorV1 {
+                        shade: reference(1),
+                    },
+                },
+                TerrainNode {
+                    id: node_id(3),
+                    enabled: false,
+                    bypass: Some(reference(2)),
+                    operation: TerrainOperation::ShadeToColorV1 {
+                        shade: reference(1),
+                    },
+                },
+                TerrainNode {
+                    id: node_id(4),
+                    enabled: true,
+                    bypass: None,
+                    operation: TerrainOperation::BlendV1 {
+                        bottom: reference(2),
+                        top: reference(3),
+                        mask: None,
+                        mode: TerrainBlend::Normal,
+                        opacity: 0.5,
+                    },
+                },
+            ],
+            output: reference(4),
+        };
+        let compile = |pipeline: &TerrainPipeline| {
+            CompiledTerrainPlan::procedural(pipeline, &grid, TerrainQuality::Final, "opaque-proof")
+                .unwrap()
+        };
+        assert!(!compile(&pipeline).requires_canonical_cpu_preparation());
+        for mode in [
+            TerrainBlend::Multiply,
+            TerrainBlend::Screen,
+            TerrainBlend::Overlay,
+        ] {
+            let TerrainOperation::BlendV1 { mode: stored, .. } = &mut pipeline.nodes[3].operation
+            else {
+                panic!()
+            };
+            *stored = mode;
+            assert!(compile(&pipeline).requires_canonical_cpu_preparation());
+        }
+        let TerrainOperation::BlendV1 { mode, .. } = &mut pipeline.nodes[3].operation else {
+            panic!()
+        };
+        *mode = TerrainBlend::Normal;
+        pipeline.nodes.push(TerrainNode {
+            id: node_id(5),
+            enabled: true,
+            bypass: None,
+            operation: TerrainOperation::BlendV1 {
+                bottom: reference(4),
+                top: reference(2),
+                mask: None,
+                mode: TerrainBlend::Normal,
+                opacity: 0.5,
+            },
+        });
+        pipeline.output = reference(5);
+        assert!(compile(&pipeline).requires_canonical_cpu_preparation());
     }
 }

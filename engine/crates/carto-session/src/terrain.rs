@@ -855,7 +855,12 @@ fn remap_operation(operation: &mut TerrainOperation, ids: &BTreeMap<TerrainNodeI
             remap_input(shade, ids);
             remap_input(elevation, ids);
         }
-        CurveV1 { shade, .. } | ShadeToColorV1 { shade } => remap_input(shade, ids),
+        CurveV1 { shade, .. }
+        | LevelsV1 { shade, .. }
+        | ClampShadeV1 { shade, .. }
+        | BlurShadeV1 { shade, .. }
+        | UnsharpShadeV1 { shade, .. }
+        | ShadeToColorV1 { shade } => remap_input(shade, ids),
         BlendV1 {
             bottom, top, mask, ..
         } => {

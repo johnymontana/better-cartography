@@ -134,6 +134,27 @@ pub enum TerrainOperationSpec {
         shade: TerrainInputSpec,
         points: Vec<TerrainPairSpec>,
     },
+    LevelsV1 {
+        shade: TerrainInputSpec,
+        input_range: TerrainPairSpec,
+        gamma: f64,
+        output_range: TerrainPairSpec,
+    },
+    ClampShadeV1 {
+        shade: TerrainInputSpec,
+        range: TerrainPairSpec,
+    },
+    BlurShadeV1 {
+        shade: TerrainInputSpec,
+        sigma_m: f64,
+        truncate_sigma: f64,
+    },
+    UnsharpShadeV1 {
+        shade: TerrainInputSpec,
+        sigma_m: f64,
+        truncate_sigma: f64,
+        amount: f64,
+    },
     ElevationMaskV1 {
         elevation: TerrainInputSpec,
         range_m: TerrainPairSpec,
@@ -225,6 +246,41 @@ impl TryFrom<TerrainOperationSpec> for core::TerrainOperation {
             TerrainOperationSpec::CurveV1 { shade, points } => Self::CurveV1 {
                 shade: shade.try_into()?,
                 points: points.into_iter().map(Into::into).collect(),
+            },
+            TerrainOperationSpec::LevelsV1 {
+                shade,
+                input_range,
+                gamma,
+                output_range,
+            } => Self::LevelsV1 {
+                shade: shade.try_into()?,
+                input_range: input_range.into(),
+                gamma,
+                output_range: output_range.into(),
+            },
+            TerrainOperationSpec::ClampShadeV1 { shade, range } => Self::ClampShadeV1 {
+                shade: shade.try_into()?,
+                range: range.into(),
+            },
+            TerrainOperationSpec::BlurShadeV1 {
+                shade,
+                sigma_m,
+                truncate_sigma,
+            } => Self::BlurShadeV1 {
+                shade: shade.try_into()?,
+                sigma_m,
+                truncate_sigma,
+            },
+            TerrainOperationSpec::UnsharpShadeV1 {
+                shade,
+                sigma_m,
+                truncate_sigma,
+                amount,
+            } => Self::UnsharpShadeV1 {
+                shade: shade.try_into()?,
+                sigma_m,
+                truncate_sigma,
+                amount,
             },
             TerrainOperationSpec::ElevationMaskV1 { elevation, range_m } => Self::ElevationMaskV1 {
                 elevation: elevation.try_into()?,
@@ -334,6 +390,41 @@ impl TryFrom<core::TerrainOperation> for TerrainOperationSpec {
             core::TerrainOperation::CurveV1 { shade, points } => Self::CurveV1 {
                 shade: shade.into(),
                 points: points.into_iter().map(Into::into).collect(),
+            },
+            core::TerrainOperation::LevelsV1 {
+                shade,
+                input_range,
+                gamma,
+                output_range,
+            } => Self::LevelsV1 {
+                shade: shade.into(),
+                input_range: input_range.into(),
+                gamma,
+                output_range: output_range.into(),
+            },
+            core::TerrainOperation::ClampShadeV1 { shade, range } => Self::ClampShadeV1 {
+                shade: shade.into(),
+                range: range.into(),
+            },
+            core::TerrainOperation::BlurShadeV1 {
+                shade,
+                sigma_m,
+                truncate_sigma,
+            } => Self::BlurShadeV1 {
+                shade: shade.into(),
+                sigma_m,
+                truncate_sigma,
+            },
+            core::TerrainOperation::UnsharpShadeV1 {
+                shade,
+                sigma_m,
+                truncate_sigma,
+                amount,
+            } => Self::UnsharpShadeV1 {
+                shade: shade.into(),
+                sigma_m,
+                truncate_sigma,
+                amount,
             },
             core::TerrainOperation::ElevationMaskV1 { elevation, range_m } => {
                 Self::ElevationMaskV1 {
