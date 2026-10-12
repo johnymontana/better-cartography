@@ -12,6 +12,12 @@ final class TerrainEditDraft {
     private(set) var errors: [String: String] = [:]
     var focusRequest: String?
     private(set) var focusSerial: UInt64 = 0
+    // Stable throughout one edit, retired only when that draft ends. Native
+    // text editors can deliver buffered text/focus callbacks after Escape.
+    private(set) var fieldRevision: UInt64 = 0
+    // Cancellation/reload must also discard AppKit's buffered text. Acceptance
+    // keeps native control identity so Tab/Return do not destroy current focus.
+    private(set) var nativeFieldRevision: UInt64 = 0
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var editRevision: UInt64 = 0
@@ -32,6 +38,10 @@ final class TerrainEditDraft {
         self.preview = preview
         self.commit = commit
         self.cancel = cancel
+    }
+
+    func fieldCallbacks() -> TerrainDraftFieldCallbacks {
+        TerrainDraftFieldCallbacks(draft: self, revision: fieldRevision, nativeRevision: nativeFieldRevision)
     }
 
     func numberText(_ id: String, value: Double) -> String { text[id] ?? String(value) }
@@ -115,16 +125,19 @@ final class TerrainEditDraft {
         // one MainActor callback. Errors retain both registration and text.
         do { try commit() }
         catch { throw TerrainEditorError.presentable(error) }
-        clear()
+        clear(resetNativeFields: false)
     }
 
     func discard() {
-        stopPreview()
-        cancel()
+        // Retire native field callbacks before restoring the engine/UI. That
+        // restoration can itself trigger focus or observation callbacks.
         clear()
+        cancel()
     }
 
-    func clear() {
+    func clear(resetNativeFields: Bool = true) {
+        fieldRevision &+= 1
+        if resetNativeFields { nativeFieldRevision &+= 1 }
         stopPreview()
         isDirty = false
         text.removeAll()
@@ -159,6 +172,21 @@ final class TerrainEditDraft {
             do { try self.validateCandidate(); try self.preview() }
             catch { self.errors["pipeline"] = TerrainEditorError.message(error) }
         }
+    }
+}
+
+/// Capture when constructing a native field, not when its callback fires. An
+/// obsolete field may still deliver its buffered value or focus-loss action;
+/// neither may re-register a discarded draft or accept a newer one.
+@MainActor
+struct TerrainDraftFieldCallbacks {
+    fileprivate weak var draft: TerrainEditDraft?
+    let revision: UInt64
+    let nativeRevision: UInt64
+
+    func perform(_ action: () throws -> Void) rethrows {
+        guard let draft, draft.fieldRevision == revision else { return }
+        try action()
     }
 }
 

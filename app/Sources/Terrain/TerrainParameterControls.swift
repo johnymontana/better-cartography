@@ -48,9 +48,14 @@ struct TerrainParameterControls: View {
                     Text("Choose a polygon layer. Geometry and the optional mask SQL filter are checked by the terrain worker; display visibility does not affect the mask.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    TextField(title, text: Binding(get: { model.parameterText(parameter, value: value) }, set: {
-                        model.parameterText(parameter, text: $0)
-                    })).onSubmit { _ = model.flush() }
+                    let field = model.draft.fieldCallbacks()
+                    TextField(title, text: Binding(get: { model.parameterText(parameter, value: value) }, set: { text in
+                        field.perform { model.parameterText(parameter, text: text) }
+                    }))
+                    .onSubmit { field.perform { _ = model.flush() } }
+                    .onExitCommand { field.perform { model.cancelDraft() } }
+                    .id(field.nativeRevision)
+                    .id(model.fieldID(parameter.key))
                     if parameter.key == "filter" { Text("Optional SQL condition owned by this mask.").font(.caption).foregroundStyle(.secondary) }
                 }
             case let .numbers(values):
@@ -141,14 +146,18 @@ struct TerrainParameterControls: View {
         if suffix.isEmpty, let minimum = parameter.minimum, let maximum = parameter.maximum, minimum < maximum {
             bounds = minimum...maximum
         } else { bounds = nil }
+        let field = model.draft.fieldCallbacks()
         return TerrainNumberControl(title: title, unit: unit ?? parameter.unit,
-            text: Binding(get: { model.numberText(parameter.key, value: value, suffix: suffix) }, set: {
-                model.number(parameter, suffix: suffix, text: $0, value: replacement)
+            text: Binding(get: { model.numberText(parameter.key, value: value, suffix: suffix) }, set: { text in
+                field.perform { model.number(parameter, suffix: suffix, text: text, value: replacement) }
             }), value: value, slider: bounds, sliderStep: parameter.step,
-            valueChanged: { model.number(parameter, suffix: suffix, text: String($0), value: replacement) },
-            editingChanged: model.gesture, accept: { _ = model.flush() }, cancel: model.cancelDraft,
+            valueChanged: { value in field.perform { model.number(parameter, suffix: suffix, text: String(value), value: replacement) } },
+            editingChanged: { editing in field.perform { model.gesture(editing) } },
+            accept: { field.perform { _ = model.flush() } },
+            cancel: { field.perform { model.cancelDraft() } },
             requestFocus: model.draft.focusRequest == model.fieldID(parameter.key, suffix: suffix),
             focusSerial: model.draft.focusSerial)
+            .id(field.nativeRevision)
             .id(model.fieldID(parameter.key, suffix: suffix))
     }
 }
