@@ -231,19 +231,24 @@ shoreline alignment in #35/#315; this foundation does not establish appearance,
 export, whole-process memory, performance qualification or human quality.
 [Exact CI and native evidence](https://github.com/johnymontana/better-cartography/pull/419#issuecomment-6116566775).
 
-The class-polygon implementation (#316) has passed its engine preparation gates
-on the #419 main foundation; it is not yet accepted or merged. The required fixture
-preflight verified Mattertal and Somme, and the workspace suite passed 1,012 tests
-(eight existing ignored) with `CARTO_REQUIRE_GPU=1` and
-`CARTO_REQUIRE_TERRAIN_FIXTURES=1`, with no device or fixture skips. Schema
-generation, formatting and strict all-target Clippy passed. Twenty-nine distinct
-focused tests cover every binary 3×3 neighborhood, native polygon validity and
-literal-cell coverage, physical f64 class boundaries, flat versus missing aspect,
-real Mattertal full/tiled identity, unit conversion, cancellation, shared
-publication/Undo/Save As/retained-source behavior, and contour regressions. V1
-retains exact cell boundaries and offers no simplification. CLI smoke, app
-compilation/tests, native acceptance and exact-current-main local CI remain
-pending; these engine results do not close #316 or the broader M2 gates.
+The class-polygon implementation (#316) is under validation in PR #459. Its
+`e5d3f65` candidate passed full local CI on merge `9bcfad0`, base `d46ed55`, with
+1,089 required-GPU/fixture Rust tests (eight existing ignores), 67 app tests,
+21 Python tests and all lint/schema/smoke/budget checks. Maximum interleaved
+scene regression was +2.5%. Analytical and topology tests cover every binary
+3×3 neighborhood, physical f64 boundaries, flat/wrapped aspect, exact cell
+coverage, valid stitched geometry, unit conversion and prepared publication.
+V1 retains exact cell boundaries and offers no simplification.
+
+Native full slope/aspect and 64×64 cell crops matched CLI descriptors, IDs,
+attributes and WKB exactly (408/473/97/148 polygons). Styling, actual manual label
+movement, Undo/Redo, Save As/reopen and regeneration from retained inputs after
+deleting the terrain layer passed. Changed bins with manual labels refused
+without changing the project or history; active-job Cancel also preserved both.
+Native testing found truncated/wrapped diagnostics and an AppKit sheet policy
+that blocked Quit during generation. The corrected head still needs fresh exact
+CI and native dialog/lifecycle checks; this record does not close #316.
+[Native progress and remaining gates](https://github.com/johnymontana/better-cartography/issues/316#issuecomment-6118414605).
 
 The tint foundation [#428](https://github.com/johnymontana/better-cartography/pull/428)
 merged as `292db943a7b51160d75f60fb99fd5c747c84486c` after full local CI passed

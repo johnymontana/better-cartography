@@ -121,6 +121,15 @@ struct TerrainClassSheet: View {
     }
 }
 
+private final class TerrainClassHostingController: NSHostingController<TerrainClassSheet> {
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        // This cancellable sheet must allow AppKit's ordinary document save and
+        // close flow; otherwise a modal window vetoes Quit before close runs.
+        view.window?.preventsApplicationTerminationWhenModal = false
+    }
+}
+
 extension MapDocument {
     @IBAction func generateTerrainClasses(_ sender: Any?) {
         guard let id = state.selectedLayerID else { return }
@@ -131,7 +140,7 @@ extension MapDocument {
         do {
             let info = try engine.classSourceInfo(layerId: layerID)
             weak var controller: NSViewController?
-            let sheet = NSHostingController(rootView: TerrainClassSheet(document: self,
+            let sheet = TerrainClassHostingController(rootView: TerrainClassSheet(document: self,
                 sourceID: layerID, sourceInfo: info) { controller?.dismiss(nil) })
             controller = sheet
             sheet.sizingOptions = .preferredContentSize
