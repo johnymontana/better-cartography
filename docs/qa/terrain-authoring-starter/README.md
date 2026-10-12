@@ -105,7 +105,11 @@ build produces another grid, retain it and investigate before changing the card;
 do not patch the package to hide the difference. The human starter has no terrain.
 
 Copy [ACTION-CARD.txt](ACTION-CARD.txt), replace `<attempt directory>` with the
-actual absolute directory, and let the participant read it before timing. Archive
+actual absolute directory, and let the participant read it before timing. The
+current card is revision 2, prepared after attempt 01 stopped at the Lake step
+without row 7 in the shade menu. Its complete replay and new human attempt remain
+pending. Do not replace the original attempt-01 card, package snapshot or result;
+use a new attempt 02 directory after validation. Archive
 the resolved card/hash and [blank attempt template](attempt-template.json), product
 receipt, machine/OS/display/cache state, setup receipt and untouched starter
 inventory. Record any primed file chooser. Leave one unoccluded app window and no
@@ -119,4 +123,5 @@ The original helper built against #482's exact-CI Swift bindings/Rust Release
 library; its helper binary SHA-256 was
 `dc4cfd18ce7461574b4a678f82a155541e057fc533194c14af35d38cdfcd8e0b`.
 This historical value is not a requirement that another build produce identical
-machine-code bytes. Human timing and feedback remain pending.
+machine-code bytes. Attempt 01 was incomplete, with elapsed time unreported;
+successful human timing and feedback remain pending.

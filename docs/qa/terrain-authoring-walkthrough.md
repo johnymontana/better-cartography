@@ -1,15 +1,19 @@
 # Terrain v1 authoring walkthrough — #36
 
-**2026-10-12: prepared and rehearsed; actual human timing is pending.** This is
+**2026-10-12: first human attempt interrupted; acceptance remains pending.** This is
 the fixed task for [#36](https://github.com/johnymontana/better-cartography/issues/36),
-not a claim that a cartographer has completed it. The owner has agreed to perform
-the check. The untouched starter is handed off; do not operate their app, change
-the package, build or render while they are working.
+not a claim that a cartographer has completed it. Attempt 01 stopped at the Lake
+step with elapsed time unreported. Its original card and interrupted state are
+retained. A clarified revision 2 card is prepared for a new attempt after validation;
+the complete replay and new human result remain pending. Do not operate the app,
+change the package, build or render while the participant is working.
 
 Use the portable [action card](terrain-authoring-starter/ACTION-CARD.txt) and
 [starter preparation recipe](terrain-authoring-starter/README.md). Replace
 `<attempt directory>` in the participant's copy with the actual absolute path
-before timing. Setup, data availability, building the helper and explaining the
+before timing. Archive the exact card revision separately for each attempt;
+never replace attempt 01's original card with revision 2. Setup, data availability,
+building the helper and explaining the
 task are recorded separately from the human attempt.
 
 ## Starting state and timed task
@@ -26,8 +30,8 @@ The six card steps are: import managed terrain at EPSG:2056/30 m/1:25,000; apply
 midpoint (0.5, 0.6); add the selected lake mask with 60 m feather; add the continuous
 default tint and relief strength 1; compare Original/Current, save **My Alps** as a
 map preset, Save As, close and reopen Current Final with the preset present.
-Each Compose step explicitly selects the preceding shade output. Accepting a
-retained input choice can bypass the curve or lake, so those selections are part
+Each Compose step explicitly selects the preceding shade output. Choosing an
+earlier shade can bypass the curve or lake, so those selections are part
 of the card. Swiss Mark has no single azimuth; no fictional control is required.
 
 One actual cartographer, including the qualified owner, starts a continuous clock
@@ -51,7 +55,7 @@ the full 12-node Swiss/light/curve/lake/tint composition, saved preset, native
 Save As and close/reopen completed. Reopened Current reported **Final relief
 ready**, and **My Alps** appeared under **Saved in this map**. The saved graph and
 preset matched exactly; the starting view and managed asset hashes were retained.
-The human starter still matched its original byte inventory.
+At that handoff, the human starter still matched its original byte inventory.
 
 The actual native fitted grid was **368 × 528**, 30 m cells, EPSG:2056, origin
 **[2604720, 1120560]**. This is neither the older 129 × 131 cropped QA processing
@@ -84,6 +88,32 @@ record](https://github.com/johnymontana/better-cartography/issues/36#issuecommen
 links the original local receipts. Fresh attempts must freeze their own source,
 products, machine/display/cache state, inputs and package inventory. Do not copy
 these historical identities into a later result without verification.
+
+## Interrupted human attempt and clarified retry
+
+Attempt 01 was reported incomplete at step 4: the Lake **Relief shade** menu
+offered nodes 3, 4 and 5, without **7. Tone curve**. Elapsed time and prior exact
+task familiarity were not reported. The original card, screenshot/report and
+interrupted package snapshot are retained; a disk snapshot may lag unsaved edits.
+This is not a successful timed result, and no user-error cause is inferred.
+
+A separate root-operated check on the current app successfully added Tone curve,
+set Point 2 Output to 0.6 with Return, and found row 7 in the subsequent Lake
+picker. That narrow reproduction does not explain the interrupted state or count
+as a complete replay/human pass. Complete replay of the clarified flow and a new
+human attempt remain pending.
+
+Revision 2 separates opening Compose, selecting inputs, clicking **Add adjustment**,
+waiting for the popover to close and confirming row 7 before editing its point.
+The Lake step stops if row 7 is absent and returns to verify the curve addition;
+it does not silently use shade 5. Tint explicitly selects shade 10 after confirming
+the Lake addition. The task, parameters and continuous <300-second threshold are
+unchanged. Any retry is a fresh attempt 02 with its own starter, exact card hash,
+product/replay receipt, elapsed time and disclosed familiarity/help.
+
+The original attempt-01 card SHA-256 remains
+`f7ef64d4ac451d899a82bd506c0c09e18d1d2476a9d7379734dfc2a6dd57225e`.
+Do not rewrite its card or result when preparing the next handoff.
 
 ## Reuse accepted checks; run only missing or changed paths
 

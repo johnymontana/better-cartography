@@ -1,4 +1,5 @@
 ALPS STYLING — CARTOGRAPHER CHECK
+Revision 2 — prepared for a new attempt after validation; do not replace attempt 01's card.
 
 Read this before starting. Better Cartography M2 QA is open on “Alps styling starter.bcarto”, with one hidden Lake mask layer and a blank map. The polygon is a synthetic test lake with an island; keep it hidden and keep the starting map view.
 
@@ -15,13 +16,18 @@ Choose Local file > Choose > Mattertal.tif. Set layer name “Alps relief”, Ba
 Select Alps relief > Terrain Settings. Expand Presets, choose swiss-generalization-v1-25000 > Apply. Collapse Presets if it gets in the way. Select row 3, Mark multidirectional light; set Altitude Deg 35, Return.
 
 3. CURVE
-Compose > Adjustment: Tone curve; Relief shade: 5. Map-scale shade blend > Add adjustment. Select row 7 Tone curve. Scroll its detail pane down to Point 2: retain Input 0.5, set Output 0.6, Return.
+Click Compose… below the Operations list. In the Compose terrain popover, choose Adjustment: Tone curve and Relief shade: 5. Map-scale shade blend.
+Click the Add adjustment button inside the popover. Wait for the popover to close. Before continuing, confirm that 7. Tone curve now appears in the Operations list; it should be selected automatically.
+Select 7. Tone curve. Scroll its detail pane down to Point 2. Leave Input at 0.5, set Output to 0.6, and press Return. Confirm Point 2 shows Input 0.5 and Output 0.6.
 
 4. LAKE
-Compose > Adjustment: Lake flattening. Explicitly choose Relief shade: 7. Tone curve; Polygon layer: Lake mask; leave SQL blank; Feather sigma: 60 metres > Add adjustment. The new final shade is row 10 Flatten relief.
+Click Compose… again and choose Adjustment: Lake flattening. Open Relief shade and explicitly choose 7. Tone curve.
+If 7. Tone curve is absent, stop this Lake step: click Cancel to close the popover, return to step 3 and verify that the Tone curve addition succeeded. Do not substitute shade 5. Keep the clock running and report the backtrack or any error; if the curve remains unavailable, retain this as an interrupted attempt.
+With 7. Tone curve selected, choose Polygon layer: Lake mask, leave SQL blank, and set Feather sigma to 60 metres. Click Add adjustment. Wait for the popover to close and confirm 10. Flatten relief appears in Operations.
 
 5. TINT
-Compose > Adjustment: Hypsometric tint + relief. Explicitly choose Relief shade: 10. Flatten relief > Add adjustment. Inspect row 11 Hypsometric tint and retain its continuous default (Stepped off), Reference M 0 and stops 0 / 2000 / 4000 metres. Retain row 12 Tint relief strength 1.
+Click Compose… again and choose Adjustment: Hypsometric tint + relief. Explicitly choose Relief shade: 10. Flatten relief, then click Add adjustment. Wait for the popover to close.
+Inspect row 11 Hypsometric tint and retain its continuous default (Stepped off), Reference M 0 and stops 0 / 2000 / 4000 metres. Retain row 12 Tint relief strength 1.
 
 6. COMPARE, SAVE, REOPEN
 Move the editor aside enough to see the map. Choose Comparison > Original at editor open, inspect the map, then Current. Original means the imported map before this editor session. Save/autosave can return comparison to Current; if so, select Original again. Wait for Current to say Final relief ready.

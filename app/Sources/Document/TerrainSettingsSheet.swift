@@ -298,9 +298,13 @@ struct TerrainSettingsSheet: View {
                     guard composition != "lake" || Double(featherText)?.isFinite == true else {
                         model.error = "Enter a finite feather sigma in metres."; return
                     }
-                    model.compose(kind: composition, shade: compositionShade, polygon: lakeLayer,
-                                  filter: lakeFilter, feather: Double(featherText) ?? 0)
-                    if model.messages.isEmpty { showingComposition = false }
+                    if model.compose(kind: composition, shade: compositionShade, polygon: lakeLayer,
+                                     filter: lakeFilter, feather: Double(featherText) ?? 0) {
+                        // The next adjustment should start from the newly
+                        // composed shade, not bypass it via the old selection.
+                        compositionShade = ""
+                        showingComposition = false
+                    }
                 }.disabled(compositionShade.isEmpty || (composition == "lake" && lakeLayer.isEmpty))
             }
         }.onAppear {

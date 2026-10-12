@@ -49,7 +49,7 @@ Dependencies must merge before implementation of dependent features begins.
 | #314 | Tint | Closed by [PR #482](https://github.com/johnymontana/better-cartography/pull/482), merged as `b14fcc21` after exact-current-base CI, varying-ramp 150/300/600-DPI export and actual native RGB edit/Undo/Redo/reopen |
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes merged in [#459](https://github.com/johnymontana/better-cartography/pull/459) after exact CI and final-product native checks |
 | #35, #315 | Scene integration and georeferenced raster/SVG export | Scene #462 accepted; export [#464](https://github.com/johnymontana/better-cartography/pull/464) merged as `a98be4e6` after exact CI/native/QGIS and CLI equivalence; #315 closed |
-| #36 | Native authoring | Implementation [#463](https://github.com/johnymontana/better-cartography/pull/463) merged as `0a5162de`; [fixed walkthrough](qa/terrain-authoring-walkthrough.md) prepared and rehearsed, actual <300-second cartographer result and remaining native checks pending |
+| #36 | Native authoring | Implementation [#463](https://github.com/johnymontana/better-cartography/pull/463) merged as `0a5162de`; [fixed walkthrough](qa/terrain-authoring-walkthrough.md) rehearsed, first human attempt interrupted at Lake with elapsed time unreported; clarified-card replay, new <300-second result and remaining native checks pending |
 | #471 | Focused numeric autosave correctness | Closed by [PR #475](https://github.com/johnymontana/better-cartography/pull/475), merged as `7729226a`; exact-current-base CI, six native checks and ordinary valid Tab/Shift-Tab passed |
 | #476 | Local-input integrity | Open; closed prerequisites permit independent start when authorized; managed/linked network-denied cold recomputation and source-specific diagnostics still need qualification |
 | #320, #40 | V1 qualification and owner acceptance | Open; retained memory/cancel/integrity, measured latency, basic human workflow and visual sanity gates |
@@ -586,17 +586,23 @@ rotation must refuse explicitly until #171; no PDF/CMYK scope is added here.
 
 One actual cartographer (the qualified owner is permitted) must complete #36's
 prepared-input basic workflow in **<300 seconds**, recording time, waits and friction.
-This remains an **unexecuted human gate**; automated or agent-operated native checks
-do not supply the cartographer's timed walkthrough.
+This remains an **unmet human gate**: attempt 01 was interrupted at the Lake step,
+with elapsed time unreported. Automated or agent-operated native checks do not
+supply the cartographer's timed walkthrough.
 
 The [fixed card and portable starter recipe](qa/terrain-authoring-walkthrough.md)
-preserve the executed, untimed October 12 rehearsal and untouched human handoff.
+preserve the executed, untimed October 12 rehearsal and original human handoff.
 Native import actually fitted 368 × 528 cells at 30 m; the recipe does not force
 that grid. Original was occluded during the rehearsal, and Cmd-Shift-S invoked
 Duplicate before the actual File → Save As succeeded. Both deviations remain
 recorded. The original temporary setup helper executed successfully; the new
 portable source copy is unrun. Human elapsed time/feedback and visible Original
-comparison remain pending. The earlier declared arrow-nudge check has no located
+comparison remain pending. Attempt 01 reported only shades 3/4/5 in the Lake menu,
+without Tone curve 7; its original card and interrupted snapshot are preserved,
+and no user-error cause is inferred. A separate narrow replay successfully added
+the curve and offered 7 in Lake. The clarified revision-2 card still needs complete
+replay before a fresh attempt 02; neither reproduction nor revised wording is a
+human pass. The earlier declared arrow-nudge check has no located
 execution receipt and is retained as a narrow outstanding check, not an inferred
 failure. [Handoff evidence](https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6131029970).
 
