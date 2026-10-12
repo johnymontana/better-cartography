@@ -8,6 +8,7 @@ pub mod contours;
 pub mod executor;
 pub mod fill;
 pub mod gaussian;
+pub mod generalization;
 pub mod hillshade;
 pub mod illumination;
 pub mod mosaic;

@@ -17,12 +17,14 @@ pub use carto_terrain::{
 
 pub use crate::TerrainSourceOwnership;
 use crate::{LayerSummary, Session, SessionError, TerrainAssetStore};
+mod presets;
 pub use carto_core::Crs;
 pub use carto_core::LayerId as MaskLayerId;
 use carto_core::command::{AddLayer, ApplyTerrainEdit, MoveLayer, SetTerrainPreset};
 pub use carto_core::terrain::*;
 use carto_core::{Layer, LayerId, LayerKind};
 pub use carto_data::terrain::fit_processing_grid;
+pub use presets::builtin_generalization_presets;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{
@@ -866,6 +868,8 @@ fn remap_operation(operation: &mut TerrainOperation, ids: &BTreeMap<TerrainNodeI
     use TerrainOperation::*;
     match operation {
         GaussianV1 { elevation, .. }
+        | BilateralV1 { elevation, .. }
+        | PeronaMalikV1 { elevation, .. }
         | Classic { elevation, .. }
         | Multidirectional { elevation, .. }
         | LocalCurvatureLightV1 { elevation, .. }
@@ -874,6 +878,10 @@ fn remap_operation(operation: &mut TerrainOperation, ids: &BTreeMap<TerrainNodeI
         | AspectDegreesV1 { elevation }
         | ElevationMaskV1 { elevation, .. }
         | TintV1 { elevation, .. } => remap_input(elevation, ids),
+        ScaleBlendShadeV1 { fine, coarse, .. } => {
+            remap_input(fine, ids);
+            remap_input(coarse, ids);
+        }
         VectorMaskV1 { .. } => {}
         SlopeMaskV1 { slope, .. } => remap_input(slope, ids),
         AspectMaskV1 { slope, aspect, .. } => {

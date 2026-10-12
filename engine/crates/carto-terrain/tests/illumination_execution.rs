@@ -269,8 +269,8 @@ fn disabled_elevation_bypass_and_invalid_support_are_resolved_before_reads() {
         panic!()
     };
     *elevation = node(4);
-    // Gaussian is not yet executable on this base before #32; a disabled identity
-    // bypass still ensures the ancestor walk does not accidentally mark dead work.
+    // A disabled identity bypass must not canonicalize or schedule its unused
+    // generalization kernel, even though that operation is executable.
     g.nodes[0].enabled = false;
     g.nodes[0].bypass = Some(TerrainInput::OriginalElevation);
     let p = plan(&g, &source, TerrainQuality::Final);
@@ -294,4 +294,119 @@ fn disabled_elevation_bypass_and_invalid_support_are_resolved_before_reads() {
         TerrainReadError::Cancelled
     );
     assert_eq!(source.reads, 0);
+}
+
+#[test]
+fn resolved_scale_and_horizon_quality_reuse_only_unchanged_numeric_branches() {
+    let mut source = Surface::new();
+    let mut graph = graph();
+    graph.nodes[2].operation = TerrainOperation::ScaleBlendShadeV1 {
+        fine: node(1),
+        coarse: node(2),
+        scale_anchors: [25_000., 400_000.],
+    };
+    let compile = |quality, scale| {
+        CompiledTerrainPlan::procedural_with_scale(
+            &graph,
+            &source.grid,
+            quality,
+            "illumination-fixture-v1",
+            scale,
+        )
+        .unwrap()
+    };
+    // Doubling scale across four octaves gives literal weights 1/4 and 1/2.
+    let first = compile(TerrainQuality::Preview, 50_000.);
+    let scaled = compile(TerrainQuality::Preview, 100_000.);
+    let final_plan = compile(TerrainQuality::Final, 100_000.);
+    assert_ne!(first.identity(), scaled.identity());
+    assert_ne!(scaled.identity(), final_plan.identity());
+    let control = TerrainReadControl::new(32 * 1024 * 1024).unwrap();
+    let mut warm = TerrainExecutor::new(Backend::Cpu, 8 * 1024 * 1024);
+    let window = source.whole();
+    let initial = warm
+        .execute_window(&first, &mut source, window, &control)
+        .unwrap();
+    drop(initial);
+    for (plan, quality, expected_backends) in [
+        (
+            &scaled,
+            TerrainQuality::Preview,
+            [
+                ActualBackend::Cache,
+                ActualBackend::Cache,
+                ActualBackend::Cpu,
+            ],
+        ),
+        (
+            &final_plan,
+            TerrainQuality::Final,
+            [ActualBackend::Cache, ActualBackend::Cpu, ActualBackend::Cpu],
+        ),
+    ] {
+        let actual = warm
+            .execute_window(plan, &mut source, window, &control)
+            .unwrap();
+        assert_eq!(
+            actual
+                .stats
+                .nodes
+                .iter()
+                .map(|n| n.backend)
+                .collect::<Vec<_>>(),
+            expected_backends
+        );
+        let mut branches = Vec::new();
+        for output in [node(1), node(2)] {
+            let mut branch = graph.clone();
+            branch.nodes.truncate(2);
+            branch.output = output;
+            let branch_plan = CompiledTerrainPlan::procedural(
+                &branch,
+                &source.grid,
+                quality,
+                "illumination-fixture-v1",
+            )
+            .unwrap();
+            branches.push(
+                TerrainExecutor::new(Backend::Cpu, 0)
+                    .execute_window(&branch_plan, &mut source, window, &control)
+                    .unwrap(),
+            );
+        }
+        let TerrainValues::ScalarShade(a) = &branches[0].tile.values else {
+            panic!()
+        };
+        let TerrainValues::ScalarShade(b) = &branches[1].tile.values else {
+            panic!()
+        };
+        let TerrainValues::ScalarShade(values) = &actual.tile.values else {
+            panic!()
+        };
+        for (i, value) in values.iter().enumerate() {
+            let valid = branches[0].tile.valid[i] && branches[1].tile.valid[i];
+            assert_eq!(actual.tile.valid[i], valid);
+            if valid {
+                let literal = ((f64::from(a[i]) + f64::from(b[i])) * 0.5) as f32;
+                assert_eq!(value.to_bits(), literal.to_bits());
+                assert_eq!(
+                    actual.tile.filled[i],
+                    branches[0].tile.filled[i] || branches[1].tile.filled[i]
+                );
+            }
+        }
+    }
+    let restored = warm
+        .execute_window(&first, &mut source, window, &control)
+        .unwrap();
+    assert!(
+        restored
+            .stats
+            .nodes
+            .iter()
+            .all(|n| n.backend == ActualBackend::Cache)
+    );
+    drop(restored);
+    drop(warm);
+    assert_eq!(control.used_bytes(), 0);
 }

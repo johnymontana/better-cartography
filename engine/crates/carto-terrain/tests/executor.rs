@@ -352,7 +352,7 @@ fn completed_command_failure_falls_back_and_submitted_cancellation_releases_leas
     assert_eq!(budget.used_bytes(), 0);
 }
 #[test]
-fn invalid_graph_and_future_algorithm_fail_before_read() {
+fn invalid_graph_and_excessive_support_fail_before_read() {
     let source = Fixture::new(8, 8);
     let mut pipeline = classic_pipeline(HillshadeParams::default(), false);
     let id = pipeline.nodes[0].id;
@@ -364,11 +364,11 @@ fn invalid_graph_and_future_algorithm_fail_before_read() {
             .is_err()
     );
     pipeline = classic_pipeline(HillshadeParams::default(), false);
-    // Horn V1 is now implemented. Generalization remains a separately owned
-    // future operation: the graph is well typed but execution must fail closed.
+    // A valid physical Gaussian parameter can still exceed the explicitly
+    // supported cell radius on this grid. Refuse before reading any source.
     pipeline.nodes[0].operation = TerrainOperation::GaussianV1 {
         elevation: TerrainInput::OriginalElevation,
-        sigma_m: 10.0,
+        sigma_m: 10_000.0,
         truncate_sigma: 3.0,
     };
     assert!(pipeline.validate().is_ok());

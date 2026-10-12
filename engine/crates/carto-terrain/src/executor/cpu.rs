@@ -1,3 +1,4 @@
+mod generalization;
 use super::{Result, invalid};
 use crate::provider::filled_buffer;
 use crate::{BudgetedTerrainTile, TerrainReadControl};
@@ -92,6 +93,16 @@ pub(crate) fn execute(
     let input = inputs
         .first()
         .ok_or_else(|| invalid("missing kernel input"))?;
+    if matches!(
+        operation,
+        TerrainOperation::GaussianV1 { .. }
+            | TerrainOperation::BilateralV1 { .. }
+            | TerrainOperation::PeronaMalikV1 { .. }
+    ) {
+        let result = generalization::execute(operation, input, window, grid, control)?;
+        timing.cpu_ns = super::ns(started);
+        return Ok(result);
+    }
     let color = matches!(operation, TerrainOperation::ShadeToColorV1 { .. });
     let (mut tile, memory) = allocate(window, color, control)?;
     scalar_type(&mut tile, operation.output_type());
@@ -388,6 +399,9 @@ pub(crate) fn crop(
 pub(crate) fn scalar_type(tile: &mut TerrainTile, kind: TerrainValueType) {
     if let TerrainValues::ScalarShade(values) = &mut tile.values {
         match kind {
+            TerrainValueType::Elevation => {
+                tile.values = TerrainValues::Elevation(std::mem::take(values))
+            }
             TerrainValueType::Mask => tile.values = TerrainValues::Mask(std::mem::take(values)),
             TerrainValueType::SlopeDegrees => {
                 tile.values = TerrainValues::SlopeDegrees(std::mem::take(values))

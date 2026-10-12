@@ -37,6 +37,7 @@ impl From<&str> for ExecutionError {
 }
 #[cfg(target_os = "macos")]
 mod native {
+    mod generalization;
     mod illumination;
     mod tint;
     mod tone;
@@ -85,6 +86,7 @@ mod native {
         pub(super) mask_vertical: Pipeline,
         tone_scalar: Pipeline,
         tone_blend: Pipeline,
+        generalization: Pipeline,
         tint: Pipeline,
         illumination: Pipeline,
         modulate: Pipeline,
@@ -120,6 +122,7 @@ mod native {
             let mask_vertical = make("mask_feather_vertical")?;
             let tone_scalar = make("tone_scalar")?;
             let tone_blend = make("tone_blend")?;
+            let generalization = make("elevation_generalization")?;
             let tint = make("terrain_tint")?;
             let illumination = make("terrain_illumination")?;
             let modulate = make("terrain_modulate_color")?;
@@ -139,6 +142,7 @@ mod native {
                 mask_vertical,
                 tone_scalar,
                 tone_blend,
+                generalization,
                 tint,
                 illumination,
                 modulate,
@@ -184,6 +188,14 @@ mod native {
                 return self.execute_combine(weights, inputs, window, control, timing);
             }
             let input = inputs.first().ok_or("missing Metal input")?;
+            if matches!(
+                op,
+                TerrainOperation::GaussianV1 { .. }
+                    | TerrainOperation::BilateralV1 { .. }
+                    | TerrainOperation::PeronaMalikV1 { .. }
+            ) {
+                return self.execute_generalization(op, input, window, grid, control, timing);
+            }
             let checked = || control.check_cancelled();
             checked()?;
             let scalar = match &input.values {

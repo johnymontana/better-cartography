@@ -376,6 +376,26 @@ pub struct TerrainHorizonSamplingV1 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TerrainOperation {
+    /// Finite square bilateral support; spatial and elevation sigmas in metres.
+    BilateralV1 {
+        elevation: TerrainInput,
+        spatial_sigma_m: f64,
+        range_sigma_m: f64,
+        truncate_sigma: f64,
+    },
+    /// Four-neighbor reciprocal-conductivity diffusion, with physical diffusion
+    /// length and a dimensionless (metres/metre) gradient threshold.
+    PeronaMalikV1 {
+        elevation: TerrainInput,
+        diffusion_sigma_m: f64,
+        gradient_threshold: f64,
+    },
+    /// Clamped interpolation in log stored map-scale denominator, not zoom/DPI.
+    ScaleBlendShadeV1 {
+        fine: TerrainInput,
+        coarse: TerrainInput,
+        scale_anchors: [f64; 2],
+    },
     GaussianV1 {
         elevation: TerrainInput,
         sigma_m: f64,

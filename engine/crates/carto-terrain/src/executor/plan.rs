@@ -109,6 +109,8 @@ pub fn required_windows(
 #[derive(Debug, Clone)]
 pub(crate) struct Step {
     pub node: TerrainNode,
+    /// Executable parameters resolved from durable semantics (for example map scale).
+    pub operation: TerrainOperation,
     pub inputs: Vec<usize>,
     pub canonical_cpu: bool,
     semantic: Vec<u8>,
@@ -147,7 +149,13 @@ impl CompiledTerrainPlan {
             &document.preprocessing,
         ))
         .map_err(|e| invalid(e.to_string()))?;
-        let mut plan = Self::from_pipeline(&document.pipeline, grid, quality, &identity)?;
+        let mut plan = Self::from_pipeline(
+            &document.pipeline,
+            grid,
+            quality,
+            &identity,
+            document.map_scale_denominator,
+        )?;
         // The public plan identity describes the entire prepared document,
         // including authoring intent such as map scale. It is deliberately
         // separate from the selective numeric identities used by the node LRU.
@@ -160,7 +168,7 @@ impl CompiledTerrainPlan {
                     height: 1,
                 },
                 quality,
-                "executor-shading-v1-r2",
+                "executor-generalization-v1-r1",
             )
             .map_err(|e| invalid(format!("{e:?}")))?;
         let mut hash = Sha256::new();
@@ -181,13 +189,39 @@ impl CompiledTerrainPlan {
         if content_revision.trim().is_empty() {
             return Err(invalid("procedural source needs a content revision"));
         }
-        Self::from_pipeline(pipeline, grid, quality, content_revision.as_bytes())
+        Self::from_pipeline(pipeline, grid, quality, content_revision.as_bytes(), None)
+    }
+    /// Explicit cartographic scale for runtime-only providers. This is never
+    /// inferred from cell resolution, viewport zoom or export DPI.
+    pub fn procedural_with_scale(
+        pipeline: &TerrainPipeline,
+        grid: &ProcessingGrid,
+        quality: TerrainQuality,
+        content_revision: &str,
+        map_scale_denominator: f64,
+    ) -> Result<Self> {
+        if content_revision.trim().is_empty()
+            || !map_scale_denominator.is_finite()
+            || map_scale_denominator <= 0.0
+        {
+            return Err(invalid(
+                "procedural source needs a revision and positive finite map scale",
+            ));
+        }
+        Self::from_pipeline(
+            pipeline,
+            grid,
+            quality,
+            content_revision.as_bytes(),
+            Some(map_scale_denominator),
+        )
     }
     fn from_pipeline(
         pipeline: &TerrainPipeline,
         grid: &ProcessingGrid,
         quality: TerrainQuality,
         identity: &[u8],
+        map_scale: Option<f64>,
     ) -> Result<Self> {
         let validated = pipeline.validate().map_err(|e| invalid(format!("{e:?}")))?;
         grid.validate().map_err(|e| invalid(e.to_string()))?;
@@ -200,13 +234,56 @@ impl CompiledTerrainPlan {
                 .iter()
                 .find(|n| n.id == id)
                 .expect("validated node");
+            let operation = if node.enabled {
+                crate::generalization::resolved_scale_operation(&node.operation, map_scale)?
+            } else {
+                node.operation.clone()
+            };
             let inputs = if !node.enabled {
                 vec![(
                     node.bypass.ok_or_else(|| invalid("missing bypass"))?,
                     CellInsets::default(),
                 )]
             } else {
-                match &node.operation {
+                match &operation {
+                    TerrainOperation::GaussianV1 {
+                        elevation,
+                        sigma_m,
+                        truncate_sigma,
+                    } => {
+                        let support = crate::gaussian::GaussianSupportV1::resolve(
+                            *sigma_m,
+                            *truncate_sigma,
+                            grid.resolution_m,
+                        )?;
+                        vec![(*elevation, CellInsets::radius(support.radius_cells()))]
+                    }
+                    TerrainOperation::BilateralV1 {
+                        elevation,
+                        spatial_sigma_m,
+                        range_sigma_m,
+                        truncate_sigma,
+                    } => {
+                        let support = crate::generalization::BilateralSupportV1::resolve(
+                            *spatial_sigma_m,
+                            *range_sigma_m,
+                            *truncate_sigma,
+                            grid.resolution_m,
+                        )?;
+                        vec![(*elevation, CellInsets::radius(support.radius))]
+                    }
+                    TerrainOperation::PeronaMalikV1 {
+                        elevation,
+                        diffusion_sigma_m,
+                        gradient_threshold,
+                    } => {
+                        let support = crate::generalization::DiffusionSupportV1::resolve(
+                            *diffusion_sigma_m,
+                            *gradient_threshold,
+                            grid.resolution_m,
+                        )?;
+                        vec![(*elevation, CellInsets::radius(support.steps))]
+                    }
                     TerrainOperation::Classic { elevation, .. }
                     | TerrainOperation::Multidirectional { elevation, .. }
                     | TerrainOperation::SlopeDegreesV1 { elevation }
@@ -215,7 +292,7 @@ impl CompiledTerrainPlan {
                     }
                     TerrainOperation::LocalCurvatureLightV1 { elevation, .. } => {
                         let support = crate::illumination::LocalLightSupportV1::resolve(
-                            super::illumination_cpu::local_parameters(&node.operation)?,
+                            super::illumination_cpu::local_parameters(&operation)?,
                             grid.resolution_m,
                         )?;
                         vec![(*elevation, CellInsets::radius(support.radius_cells()))]
@@ -336,11 +413,15 @@ impl CompiledTerrainPlan {
                 .into_iter()
                 .map(|(input, support)| Ok((index(input, &indices)?, support)))
                 .collect::<Result<Vec<_>>>()?;
+            // Numeric cache identity uses the resolved weights, not only the
+            // durable scale anchors. Upstream branches stay scale-independent.
+            let semantic = semantic_operation(&operation, quality)?;
             steps.push(Step {
                 node: node.clone(),
+                operation,
                 inputs: dependencies.iter().map(|(input, _)| *input).collect(),
                 canonical_cpu: false,
-                semantic: semantic_operation(&node.operation, quality)?,
+                semantic,
             });
             edges.push(dependencies);
             indices.insert(id, steps.len());
@@ -365,7 +446,7 @@ impl CompiledTerrainPlan {
         let mut canonical = vec![false; steps.len() + 1];
         for (i, step) in steps.iter().enumerate() {
             let variable_alpha_normal = matches!(
-                step.node.operation,
+                step.operation,
                 TerrainOperation::BlendV1 { mode: TerrainBlend::Normal, opacity, .. } if opacity > 0.0
             ) && step
                 .inputs
@@ -373,7 +454,7 @@ impl CompiledTerrainPlan {
                 .any(|&input| !direct_opaque_color(input, &steps));
             if active[i + 1]
                 && step.node.enabled
-                && (needs_canonical_inputs(&step.node.operation) || variable_alpha_normal)
+                && (needs_canonical_inputs(&step.operation) || variable_alpha_normal)
             {
                 for &input in &step.inputs {
                     canonical[input] = true;
@@ -407,7 +488,8 @@ impl CompiledTerrainPlan {
         hash.update(identity);
         hash.update(super::compiled_kernel_identity());
         hash.update(
-            serde_json::to_vec(&(pipeline, grid, quality)).map_err(|e| invalid(e.to_string()))?,
+            serde_json::to_vec(&(pipeline, grid, quality, map_scale))
+                .map_err(|e| invalid(e.to_string()))?,
         );
         Ok(Self {
             grid: grid.clone(),
@@ -461,10 +543,10 @@ impl CompiledTerrainPlan {
             if !step.node.enabled {
                 continue;
             }
-            let contributors = match &step.node.operation {
+            let contributors = match &step.operation {
                 TerrainOperation::LocalCurvatureLightV1 { .. } => {
                     crate::illumination::LocalLightSupportV1::resolve(
-                        super::illumination_cpu::local_parameters(&step.node.operation)?,
+                        super::illumination_cpu::local_parameters(&step.operation)?,
                         self.grid.resolution_m,
                     )?
                     .contributors_per_output()
@@ -598,7 +680,7 @@ fn direct_opaque_color(mut index: usize, steps: &[Step]) -> bool {
     while index > 0 {
         let step = &steps[index - 1];
         if step.node.enabled {
-            return matches!(step.node.operation, TerrainOperation::ShadeToColorV1 { .. });
+            return matches!(step.operation, TerrainOperation::ShadeToColorV1 { .. });
         }
         index = step.inputs[0];
     }
