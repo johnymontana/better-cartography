@@ -25,10 +25,10 @@ Dependencies must merge before implementation of dependent features begins.
 | #311 | Session commands, transactions and persistence | Merged in [#364](https://github.com/johnymontana/better-cartography/pull/364) |
 | #31 | Shading primitives and weighted shade combination | Merged in [#392](https://github.com/johnymontana/better-cartography/pull/392) |
 | #32 | Ground-unit generalization and map-scale blend | Foundation merged in [#429](https://github.com/johnymontana/better-cartography/pull/429); integrated visual/DPI acceptance remains open |
-| #312 | Local light and horizon AO | CPU/Metal implementation in progress; bounded synthetic tests passed, broader integration and acceptance pending |
+| #312 | Local light and horizon AO | Implemented in [#461](https://github.com/johnymontana/better-cartography/pull/461); strict lint/schema checks and 1,071 required-GPU/fixture workspace tests passed (eight intentional ignores), including pinned CPU/Metal comparisons; exact current-base CI, native, runtime and downstream acceptance pending |
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
 | #313, #314 | Masks and tint | Mask foundation merged in [#419](https://github.com/johnymontana/better-cartography/pull/419); tint foundation merged in [#428](https://github.com/johnymontana/better-cartography/pull/428); downstream acceptance remains open |
-| #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes in progress |
+| #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes under validation in [#459](https://github.com/johnymontana/better-cartography/pull/459), not yet merged or accepted |
 | #35, #315 | Scene integration and georeferenced raster/SVG export | Scene integration in progress; export follows #35 |
 | #36, #317, #318 | Native authoring, retouch, source refresh and offline integrity | Waiting for their listed dependencies |
 | #320, #40 | Integrated qualification and human acceptance | Pending implementation |
