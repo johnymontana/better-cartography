@@ -37,6 +37,7 @@ impl From<&str> for ExecutionError {
 }
 #[cfg(target_os = "macos")]
 mod native {
+    mod tint;
     mod tone;
     use super::super::{ActualBackend, NodeTiming, cpu, ns};
     use super::ExecutionError;
@@ -83,6 +84,8 @@ mod native {
         pub(super) mask_vertical: Pipeline,
         tone_scalar: Pipeline,
         tone_blend: Pipeline,
+        tint: Pipeline,
+        modulate: Pipeline,
         pub(super) allocation_failure: bool,
         pub(super) command_failure: bool,
         pub(super) cancel_after_submit: bool,
@@ -115,6 +118,8 @@ mod native {
             let mask_vertical = make("mask_feather_vertical")?;
             let tone_scalar = make("tone_scalar")?;
             let tone_blend = make("tone_blend")?;
+            let tint = make("terrain_tint")?;
+            let modulate = make("terrain_modulate_color")?;
             let queue = device
                 .newCommandQueueWithMaxCommandBufferCount(1)
                 .ok_or("Metal queue allocation failed")?;
@@ -131,6 +136,8 @@ mod native {
                 mask_vertical,
                 tone_scalar,
                 tone_blend,
+                tint,
+                modulate,
                 allocation_failure: false,
                 command_failure: false,
                 cancel_after_submit: false,
@@ -154,6 +161,12 @@ mod native {
             control: &TerrainReadControl,
             timing: &mut NodeTiming,
         ) -> Result<BudgetedTerrainTile, ExecutionError> {
+            if matches!(op, TerrainOperation::ModulateColorV1 { .. }) {
+                return self.execute_modulate(op, inputs, window, control, timing);
+            }
+            if matches!(op, TerrainOperation::TintV1 { .. }) {
+                return self.execute_tint(op, inputs, window, control, timing);
+            }
             if super::masks::supports(op) {
                 return super::masks::execute(self, op, inputs, window, grid, control, timing);
             }

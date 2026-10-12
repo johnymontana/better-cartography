@@ -1675,7 +1675,7 @@
           ]
         },
         {
-          "description": "Linear-light interpolation (or lower-stop step), endpoint clamping.",
+          "description": "Premultiplied linear-light interpolation (or lower-stop step, including\nexact ties), endpoint clamping. Palette coordinate = elevation-reference_m.",
           "type": "object",
           "properties": {
             "elevation": {
@@ -1705,6 +1705,32 @@
             "stops",
             "stepped",
             "reference_m"
+          ]
+        },
+        {
+          "description": "Darken premultiplied linear RGB by (1-strength)+strength*shade,\npreserving alpha bits. Missing shade preserves valid color; missing\ncolor remains invalid. Both inputs are scheduled, including strength=0.\nFilled provenance is color.filled OR (strength>0 && shade.valid && shade.filled).",
+          "type": "object",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "shade": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "strength": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "modulate_color_v1"
+            }
+          },
+          "required": [
+            "type",
+            "color",
+            "shade",
+            "strength"
           ]
         },
         {
@@ -1891,11 +1917,12 @@
       "type": "object",
       "properties": {
         "elevation_m": {
+          "description": "Metres relative to TintV1.reference_m; never an implicit vertical datum.",
           "type": "number",
           "format": "double"
         },
         "srgb": {
-          "description": "Durable UI color is unpremultiplied sRGB [0,1]. TintV1 converts to\nlinear sRGB, interpolates there, and produces premultiplied float RGBA.",
+          "description": "Durable UI color is unpremultiplied sRGB [0,1]. TintV1 converts to\nlinear sRGB and premultiplies each stop before interpolating RGBA.",
           "type": "array",
           "items": {
             "type": "number",
