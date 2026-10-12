@@ -399,7 +399,7 @@ fn tint_and_relief_modulation_preserve_alpha_nodata_and_source_at_tile_edges() {
         compare(&full.tile, &actual.tile, 1e-4);
         assert_eq!(
             actual.stats.nodes.iter().any(|n| n.fallback.as_deref()
-                == Some("canonical CPU preparation for sensitive transfer precision")),
+                == Some("canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification")),
             strength > 0.
         );
         if std::env::var_os("CARTO_REQUIRE_GPU").is_some_and(|v| v == "1") {

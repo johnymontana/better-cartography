@@ -32,6 +32,14 @@ and Somme DEMs through continuous, stepped and modulated graphs. It compares
 normalized CPU/Metal values at 1e-4, exact full/partition output on each backend,
 source bytes and preservation of tint where physical shade support is missing.
 
+`carto-terrain/tests/tint_masks.rs` composes explicit polygon coverage, ground
+feathering, scalar relief flattening and partial-alpha tint modulation. An
+independent direct two-dimensional Gaussian oracle checks neutral lake interiors,
+coverage/provenance, nodata and fringe bounds. CPU reverse partitions are exact;
+actual Metal and selective cache tests cover polygon edits/restoration and changes
+between canonical CPU and native ancestors. These checks establish float color
+composition, not display resampling or the final shoreline pixel budget.
+
 Run from `engine/` with the fetched fixtures and an actual Metal device:
 
 ```sh
@@ -46,7 +54,7 @@ precision admission. A mixed graph must not be described as a wholly GPU run.
 ## Acceptance still owed downstream
 
 These tests establish numeric behavior only after they have actually run. Issue
-#314 stays open through the #313 flat-water-mask composition, #35 canvas and
+#314 stays open through the #35 visible flat-water/tint composition and
 #315 fixed-map-scale 150/300/600-dpi export comparisons. The native inspector
 presentation belongs to #36. Final Swiss-style appearance and the two-cartographer
 comparison remain #40 gates; a passing color kernel is not their substitute.
