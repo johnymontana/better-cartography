@@ -29,7 +29,7 @@ Dependencies must merge before implementation of dependent features begins.
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
 | #313, #314 | Masks and tint | Mask foundation merged in [#419](https://github.com/johnymontana/better-cartography/pull/419); tint foundation merged in [#428](https://github.com/johnymontana/better-cartography/pull/428); downstream acceptance remains open |
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes merged in [#459](https://github.com/johnymontana/better-cartography/pull/459) after exact CI and final-product native checks |
-| #35, #315 | Scene integration and georeferenced raster/SVG export | Scene/Zoom-to-All accepted in [#462](https://github.com/johnymontana/better-cartography/pull/462) after exact CI and native checks; #315 export implementation is in progress |
+| #35, #315 | Scene integration and georeferenced raster/SVG export | Scene/Zoom-to-All accepted in [#462](https://github.com/johnymontana/better-cartography/pull/462); #315 export implementation, full workspace checks and native/QGIS checks pass, with exact-merge CI pending |
 | #36, #317, #318 | Native authoring, retouch, source refresh and offline integrity | #36 implementation is in progress after #35; retouch and source management await their listed dependencies |
 | #320, #40 | Integrated qualification and human acceptance | Pending implementation |
 | #37, #319, #38, #39 | Optional dataset/neural research | Owner deferred to [separate follow-up](https://github.com/johnymontana/better-cartography/milestone/10); remains open |
@@ -554,3 +554,49 @@ M1 Save hang (#293, open in M6). #36 remains open for remaining native compositi
 diagnostic and quality checks, the unaided cartographer walkthrough under
 300 seconds, and Final export equivalence through #315. No human M2 approval is
 inferred from automated or computer-use results.
+
+### Terrain export candidate (#315)
+
+Durable Final terrain now enters the shared raster/SVG display list through
+immutable, independently cancellable export jobs. Selected masks and vector
+overlays use one database snapshot; metadata capture and publication validate
+the document, data epoch and coordinate context. Physical page extent is fixed
+before DPI rounding, with independent X/Y pixel spacing. Bounded raster strips
+and SVG image fragments reuse the canvas color sampler and global output lattice.
+The existing terrain-free M1 route remains available. Unsupported terrain-map
+asset expansion and nonzero rotation fail explicitly; no PDF writer is added.
+
+At `cc4a7a994597e69d114eae66526d645470e294e7`, formatting, strict workspace Clippy
+and the full workspace suite passed: **1,267 passed, eight existing ignored**,
+with actual GPU and pinned terrain fixtures required. The standard Debug bindings
+and app build passed; **106 hostless tests in 16 suites** passed. Numerical
+tests cover 150/300/600 DPI at fixed scale, fractional extent, independent
+metadata/corner/centre controls, alpha/nodata/strip seams, newer edits, cancellation,
+and bounded scene expansion. A real staged PNG writer test injects ENOSPC after
+one encoded strip and before completion; old image/world/CRS files and history
+survive, temporary output disappears and reservations are released. This is
+distinct from the existing publication rename/rollback/recovery tests.
+
+Native d5d0a779/a9d342c checks exported accepted Current while Original was being
+compared; invalid text refused export and remained focused. Save-panel cancel
+then retry worked, and one Undo after PNG/TIFF exports restored the complete
+original project. The 100×50 mm/300 DPI outputs were 1,181×591, with matching
+decoded RGB and geotransforms. Nonempty selected relief exported as transparent
+UInt16 RGBA, LZW-compressed 256×256 tiles; color relief is not an elevation raster
+and the container does not add source terrain precision. Native cancellation
+during terrain reading preserved an existing image and both sidecars; retry
+succeeded. A stored rotated fixture refused with #171 guidance and no artifact.
+The corrected sheet exposes separate editable width, height, DPI and pixel
+controls with current unit labels.
+
+QGIS 3.44.15 independently overlaid the actual EPSG:3857 GeoTIFF with its original
+EPSG:4326 DEM, unchanged EPSG:2056 contours/lake geometry and corner/centre
+controls at overview and 1:15,000. The selected hole/island and excluded polygon
+aligned without an observed shift or strip seam. Native embedded 300-DPI/mm and
+linked 150-DPI/point SVGs retained physical page dimensions, named editable vector
+paths/text and terrain image fragments. Exact artifacts, hashes, QGIS project,
+native observations and their limits are under `/tmp/m2-315-native`.
+
+Exact-current-base local CI and final native/CLI pixel comparison remain pending
+at this checkpoint. No whole-process RSS, performance, human cartographer review,
+or #40 approval is inferred. #315 remains open until its final integration gates.
