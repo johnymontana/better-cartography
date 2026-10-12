@@ -1,0 +1,67 @@
+{
+  "local-final-300.pgw": {
+    "count": 6,
+    "finite": true,
+    "coefficients": [
+      2.117148906139732,
+      0.0,
+      0.0,
+      -2.117148906139732,
+      2608732.733555153,
+      1114121.335404957
+    ],
+    "literal_max_error_m": 0.0
+  },
+  "sky-final-300.pgw": {
+    "count": 6,
+    "finite": true,
+    "coefficients": [
+      2.117148906139732,
+      0.0,
+      0.0,
+      -2.117148906139732,
+      2608732.733555153,
+      1114121.335404957
+    ],
+    "literal_max_error_m": 0.0
+  },
+  "combined-final-300.pgw": {
+    "count": 6,
+    "finite": true,
+    "coefficients": [
+      2.117148906139732,
+      0.0,
+      0.0,
+      -2.117148906139732,
+      2608732.733555153,
+      1114121.335404957
+    ],
+    "literal_max_error_m": 0.0
+  },
+  "sky-preview16-final-300.pgw": {
+    "count": 6,
+    "finite": true,
+    "coefficients": [
+      2.117148906139732,
+      0.0,
+      0.0,
+      -2.117148906139732,
+      2608732.733555153,
+      1114121.335404957
+    ],
+    "literal_max_error_m": 0.0
+  },
+  "sky-final8-final-300.pgw": {
+    "count": 6,
+    "finite": true,
+    "coefficients": [
+      2.117148906139732,
+      0.0,
+      0.0,
+      -2.117148906139732,
+      2608732.733555153,
+      1114121.335404957
+    ],
+    "literal_max_error_m": 0.0
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "status": "passed functional schedule discriminator",
+  "cli_commands": 18,
+  "nonzero_cli_exits": [],
+  "gpu_claim": false,
+  "backend_warnings": {
+    "local": "warning: no Metal device",
+    "sky": "warning: no Metal device",
+    "combined": "warning: no Metal device",
+    "sky-preview16": "warning: no Metal device",
+    "sky-final8": "warning: no Metal device"
+  },
+  "source_package_exact_before_after": true,
+  "all_export_input_packages_exact_before_after": true,
+  "physical_sources_grid_preprocessing_managed_inventory_unchanged": true,
+  "native_preview_observed": false,
+  "independent_same_grid_numerical_reference": false,
+  "qualification_or_timing_claim": false
+}

@@ -1,0 +1,35 @@
+{
+  "date": "2026-10-12",
+  "original_head": "884189f35efcf48b122e1ee1bc31420365198e42",
+  "scope": "Add the reviewed executed portable-helper receipt; current guidance and manifest update only. No helper, numerical criterion, frozen or historical payload changes.",
+  "original_bundle_manifest": {
+    "path": "provenance/bundle-manifest-before-helper-run.json",
+    "bytes": 21548,
+    "sha256": "9111a790354dab29b2b0d8dd35f255eab2dbb6c78e91cda7206be5e57b54cae9"
+  },
+  "current_readme": {
+    "before": {
+      "bytes": 9422,
+      "sha256": "cb33382a5862e850145fc02b40f46fdca92332a2d4e25f2fdf6ef2a421d96c72"
+    },
+    "after": {
+      "bytes": 11044,
+      "sha256": "c36ad868a4ced9ccda1accc3810c7a1a0d66367db9a82868f3ec9655d347bb20"
+    }
+  },
+  "reviewed_package": {
+    "destination": "portable-smoke-2026-10-12",
+    "files": 94,
+    "bytes": 1718496,
+    "manifest": {
+      "bytes": 14558,
+      "sha256": "d925e57eeb8e15339da27e49b2dd51a09728558fb7d7365ed541f33214af226e"
+    },
+    "all_copied_files_byte_identical": true
+  },
+  "unchanged_original_manifest_entries": 131,
+  "unchanged_original_payloads": 131,
+  "old_preparation_records_preserved": true,
+  "runtime_execution_during_integration": false,
+  "current_base_ci": "pending; rebased onto accepted PR470 main e220e49e4f5c86442559609d0b4169501546409a without new runtime execution"
+}

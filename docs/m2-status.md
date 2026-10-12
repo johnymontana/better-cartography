@@ -15,8 +15,8 @@ Read [AGENTS.md](../AGENTS.md) and
 
 The record began on 2026-10-11 at main `dd1fc4bc696118928e220c0ab2aed22f2e58a675`.
 The scope reconciliation recorded main `35df1df90edf860ef00613f994caa3cb8f78110d`.
-The current integration baseline, after #480 and #471 closed, is main
-`7729226a278418b9178c4c6e4bc293488a7776b5`.
+The current integration baseline, after #480, #471 and #32 closed, is main
+`e220e49e4f5c86442559609d0b4169501546409a`.
 Scene integration, native editor implementation and Final export are merged; open
 algorithm acceptance, editor correctness/walkthrough, local-input integrity and v1
 qualification are distinguished below. Historical test tuples remain evidence for
@@ -42,8 +42,8 @@ Dependencies must merge before implementation of dependent features begins.
 | #30 | Bounded CPU/Metal executor | Merged in [#337](https://github.com/johnymontana/better-cartography/pull/337) |
 | #311 | Session commands, transactions and persistence | Merged in [#364](https://github.com/johnymontana/better-cartography/pull/364) |
 | #31 | Shading primitives and weighted shade combination | Merged in [#392](https://github.com/johnymontana/better-cartography/pull/392) |
-| #32 | Ground-unit generalization and map-scale blend | Foundation #429 merged; [executed engineering/DPI evidence](../testdata/terrain/generalization/final-export/README.md) reviewed in draft [PR #470](https://github.com/johnymontana/better-cartography/pull/470); exact-current-base CI and merge remain pending |
-| #312 | Local light and horizon AO | Foundation #461 merged; evidence [PR #474](https://github.com/johnymontana/better-cartography/pull/474) is draft/open at `884189f3`; reconcile actual Preview/Final/appearance results and execute any relied-on helper before acceptance |
+| #32 | Ground-unit generalization and map-scale blend | Closed by [PR #470](https://github.com/johnymontana/better-cartography/pull/470), merged as `e220e49e` after exact-current-base CI and review of [executed engineering/DPI evidence](../testdata/terrain/generalization/final-export/README.md) |
+| #312 | Local light and horizon AO | Foundation #461 merged; [Alps/Somme, native Preview and Final export evidence](../testdata/terrain/local-illumination/README.md) now includes an executed portable helper; draft [PR #474](https://github.com/johnymontana/better-cartography/pull/474) still requires exact-current-base CI and merge |
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
 | #313 | Masks | Foundation #419 merged; exported shoreline [PR #473](https://github.com/johnymontana/better-cartography/pull/473) is draft/open at `dcc3193d`; focused evidence is not its current-base full-CI/merge acceptance |
 | #314 | Tint | Foundation #428 merged; composed tint/shade/lake and actual varying-ramp fixed-scale DPI closeout remain open; preserve existing CPU/Metal/persistence evidence |
@@ -73,10 +73,11 @@ October 12 audit found ten open M2 issues and no explicit dependency on
 #317/#318/#477/#478/#479; references to them are dispositions. Milestone counters
 can include pull requests and are not the issue inventory.
 
-The #480 scope handoff and #471 focused-text correction are closed after their
-exact-current-base gates; the final native Tab/Shift-Tab check also passed.
+The #480 scope handoff, #471 focused-text correction and #32 generalization
+acceptance are closed after their exact-current-base gates; #471's final native
+Tab/Shift-Tab check also passed.
 
-1. Finish the existing #32/#470, #312/#474 and #313/#473 acceptance PRs, preserving
+1. Finish the existing #312/#474 and #313/#473 acceptance PRs, preserving
    their own criteria and avoiding duplicate algorithm implementation or unneeded runs.
 2. Finish #314 composition/DPI and #36 editor/walkthrough acceptance against accepted
    #35/#315 and the final editor fixes. #476 can proceed independently from its closed
@@ -217,17 +218,45 @@ has not edited #328, #50, #321, #41 or any other-milestone issue.**
   the native app sources match the final rebased head. Three old-control hidden-host
   runs passed and did not reproduce the native failure; they are not red proof.
   Actual native before/after is the regression evidence, not a human quality gate.
-- **#32 downstream evidence:** the [committed bundle](../testdata/terrain/generalization/final-export/README.md)
+- **#32 closed:** [#470](https://github.com/johnymontana/better-cartography/pull/470)
+  merged as `e220e49e4f5c86442559609d0b4169501546409a`, matching exact tested tree
+  `e816cd29ae345f4d6f2aea85319ffb4e9f6c323f`. Final CI passed merge
+  `42980a01d6602e56a85ca0f887eedb56eda57364`, base
+  `7729226a278418b9178c4c6e4bc293488a7776b5`, head
+  `e3687597fa51348777c59128421a05de6305bf7c`: **1,268 Rust / eight existing
+  ignored, 113 app, 21 Python**, with required GPU/fixtures, every workflow stage
+  and immutable cache publication passing. Engine source was unchanged, so the
+  conditional A/B gate ran no comparison and has no regression percentage.
+  Full log SHA-256: `f6c43990220764459641749341389e8fef634ac75b0aebe9965cbcadcad67d55`.
+  The [committed bundle](../testdata/terrain/generalization/final-export/README.md)
   records 659,326 point samples and 62,658 common physical footprints with zero
   failures across actual fixed-scale 150/300/600-DPI exports. The same-frame stored
   25k/500k comparison includes an executed independent DEM-backed R1/R2/V1
   engineering assessment. Accepted #35 pan/zoom/reprojection checks preserve stored
   source/grid/settings. Those CLI exports used CPU fallback; required-Metal/full-tiled
   algorithm gates are separately recorded in accepted #464 CI. These are results
-  for their exact builds, not new execution on PR #470's current head. Current-base
-  CI and merge remain pending. #479's full two-cartographer/Eduard review, #40's v1
-  workflow/visual-sanity gates and #320 qualification remain separate.
-- **Open verification work:** #470/#473/#474 remain draft PRs, not accepted outputs
+  for their exact builds, separate from PR #470's passing merge gate. #479's full
+  two-cartographer/Eduard review, #40's v1 workflow/visual-sanity gates and #320
+  qualification remain separate.
+- **#312 downstream evidence:** the [integrated record](../testdata/terrain/local-illumination/README.md)
+  retains ten Mattertal/Somme CPU comparison images and stored settings, separately
+  reported actual-Metal numerical windows, historical Final exports and accepted
+  #467 native visible Preview/Final behavior. The
+  [executed portable helper](../testdata/terrain/local-illumination/portable-smoke-2026-10-12/README.md)
+  now records six preparation and 18 export commands, all exit 0, and five actual
+  Final outputs on the retained accepted #315 CLI. Within that run, Preview-only
+  changes leave the PNG/pixels exact; changed Final parameters alter 1,498,102 of
+  2,007,889 pixels, maximum 11 RGB codes, with exact alpha/georeferencing. Sources,
+  settings and package inventories remain unchanged except for the declared fields.
+  Four unique new PNGs are retained; Preview aliases Sky. Relative to historical
+  outputs, the five cases differ by 18/1/10/1/3 pixels of one RGB code, with no changed
+  alpha. No cross-run tolerance or cause is inferred. New stderr is empty, so this
+  helper run establishes neither CPU nor Metal backend; the historical CPU fallback
+  and actual-device algorithm records remain separate. Helpers and numerical criteria
+  are unchanged, the execution-time `9111a790…` manifest is retained, and all earlier
+  evidence stays intact. PR #474's current-base CI and merge remain pending; this
+  is not a later-head binary, performance, native or human-qualification result.
+- **Open verification work:** #473/#474 remain draft PRs, not accepted outputs
   merely because foundation code merged. #314's varying-ramp DPI extension is
   source-reviewed but unexecuted; that review is not a pass. Reuse valid #315 and
   foundation evidence only for the criterion and source/workload it actually covers.
@@ -236,7 +265,9 @@ Local receipts retain detailed source/product hashes and logs:
 `/tmp/m2-471-focused-text-source/exact-ci-result.json`, `/tmp/m2-471-local-ci.log`,
 `/tmp/m2-471-native/native-result.json`, `/tmp/m2-471-native/tab-native-result.json`,
 `/tmp/m2-v1-resume-20261012/475-exact-ci-result.json`,
-`/tmp/m2-v1-resume-20261012/475-merge-result.json` and `/tmp/m2-315-native`. Durable PR/issue
+`/tmp/m2-v1-resume-20261012/475-merge-result.json`,
+`/tmp/m2-v1-resume-20261012/470-exact-ci-result.json`,
+`/tmp/m2-v1-resume-20261012/470-merge-result.json` and `/tmp/m2-315-native`. Durable PR/issue
 links above are the handoff index; a `/tmp` path alone is not a portable acceptance artifact.
 
 ## Engineering contracts to preserve

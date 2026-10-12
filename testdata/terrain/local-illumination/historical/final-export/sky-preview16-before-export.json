@@ -1,0 +1,22 @@
+{
+  "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+    "bytes": 1049710,
+    "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+  },
+  "assets/terrain/fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489.bin": {
+    "bytes": 1214,
+    "sha256": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489"
+  },
+  "data.duckdb": {
+    "bytes": 3420160,
+    "sha256": "3aaef436a305c9c5266a5725b346d72dbedfa359747e9f45da751238d4f318a7"
+  },
+  "manifest.json": {
+    "bytes": 105,
+    "sha256": "e360ab2a4145b1012a2d37fcdd6afc0d712a5a45e1b0a36ab91ef4c0848ba527"
+  },
+  "project.json": {
+    "bytes": 59215,
+    "sha256": "41d03713d7dd729513cbe41ccd6e67f802ba603d440bd2622159ba2b6bacba34"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "date": "2026-10-12",
+  "source": "https://github.com/johnymontana/better-cartography/issues/465#issuecomment-6128217784",
+  "pr": "https://github.com/johnymontana/better-cartography/pull/467",
+  "merged_main": "990006e30c0c2efadf69087c64c92d4db2acabf8",
+  "tested_merge": "0b1501514d24886bc4d1208eb8063b8358fa183b",
+  "base": "ed4bf3e474469cffcf4d3d350e578eea6d5073bd",
+  "head": "5097ec70882d53995f7887d28548c0dd6cf053ab",
+  "tree": "02bfde40f40db7222e07749794760b410d188d62",
+  "all_workflow_steps": 19,
+  "rust_passed": 1268,
+  "rust_existing_ignored": 8,
+  "app_passed": 106,
+  "python_passed": 21,
+  "required_gpu_and_fixtures": true,
+  "log_sha256": "49f6c91ca11338cd39b13f554cc14efe0726247b6366810c36f037dedf61a37a",
+  "native_source_candidate": "a0d4a51d6682fbebfaeeb4e2d217bebc0e34e585",
+  "app_source_diff_to_final_head": [],
+  "evidence_branch_runtime_or_ci_claim": false,
+  "limitations": "Existing #466/#471 field editing, #40 human review and #320 qualification remain separate; no new binary run on the evidence branch."
+}

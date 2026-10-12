@@ -1,0 +1,1853 @@
+{
+  "schema_version": 4,
+  "name": "M2 Local and Sky native authoring QA",
+  "crs": {
+    "kind": "epsg",
+    "code": 2056
+  },
+  "view": {
+    "extent": {
+      "min_x": 2608116.6749807,
+      "min_y": 1110477.39397941,
+      "max_x": 2612346.6749807,
+      "max_y": 1114767.39397941
+    },
+    "rotation_deg": 0.0
+  },
+  "layers": [
+    {
+      "id": "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "name": "Mattertal — Local + Sky 3:1",
+      "visible": true,
+      "opacity": 1.0,
+      "type": "terrain",
+      "document": {
+        "version": 2,
+        "sources": [
+          {
+            "id": "85eed52b-8d86-480f-a4f5-03f0253342f5",
+            "location": {
+              "type": "managed",
+              "file": {
+                "path": "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif",
+                "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+                "bytes": 1049710
+              }
+            },
+            "revision": {
+              "type": "sha256",
+              "value": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+            },
+            "horizontal_crs": {
+              "kind": "proj",
+              "definition": "GEOGCRS[\"WGS 84\",ENSEMBLE[\"World Geodetic System 1984 ensemble\",MEMBER[\"World Geodetic System 1984 (Transit)\"],MEMBER[\"World Geodetic System 1984 (G730)\"],MEMBER[\"World Geodetic System 1984 (G873)\"],MEMBER[\"World Geodetic System 1984 (G1150)\"],MEMBER[\"World Geodetic System 1984 (G1674)\"],MEMBER[\"World Geodetic System 1984 (G1762)\"],MEMBER[\"World Geodetic System 1984 (G2139)\"],MEMBER[\"World Geodetic System 1984 (G2296)\"],ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]],ENSEMBLEACCURACY[2.0]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],CS[ellipsoidal,2],AXIS[\"geodetic latitude (Lat)\",north,ORDER[1],ANGLEUNIT[\"degree\",0.0174532925199433]],AXIS[\"geodetic longitude (Lon)\",east,ORDER[2],ANGLEUNIT[\"degree\",0.0174532925199433]],USAGE[SCOPE[\"Horizontal component of 3D system.\"],AREA[\"World.\"],BBOX[-90,-180,90,180]],ID[\"EPSG\",4326]]"
+            },
+            "geo_transform": [
+              7.4998611111111115,
+              0.0002777777777777778,
+              0.0,
+              46.236250000000005,
+              0.0,
+              -0.0002777777777777778
+            ],
+            "size": [
+              512,
+              512
+            ],
+            "band": {
+              "band": 1,
+              "sample_type": "float32",
+              "scale": 1.0,
+              "offset": 0.0,
+              "nodata": {
+                "type": "none"
+              },
+              "vertical_unit": "metres",
+              "vertical_reference": {
+                "status": "unknown"
+              }
+            },
+            "provenance": {
+              "dataset": "Copernicus GLO-30 Mattertal test window",
+              "provider": "Copernicus / DLR / Airbus",
+              "license": "https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf",
+              "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+              "source_url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N46_00_E007_00_DEM/Copernicus_DSM_COG_10_N46_00_E007_00_DEM.tif",
+              "acquired_at": null,
+              "assumptions": [
+                {
+                  "field": "vertical_unit",
+                  "value": "Metres",
+                  "reason": "explicit caller-approved unit override"
+                }
+              ]
+            },
+            "preparation": {
+              "dependency_manifest": {
+                "path": "assets/terrain/fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489.bin",
+                "sha256": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489",
+                "bytes": 1214
+              },
+              "horizontal_operation": {
+                "source_crs": {
+                  "kind": "proj",
+                  "definition": "GEOGCRS[\"WGS 84\",ENSEMBLE[\"World Geodetic System 1984 ensemble\",MEMBER[\"World Geodetic System 1984 (Transit)\"],MEMBER[\"World Geodetic System 1984 (G730)\"],MEMBER[\"World Geodetic System 1984 (G873)\"],MEMBER[\"World Geodetic System 1984 (G1150)\"],MEMBER[\"World Geodetic System 1984 (G1674)\"],MEMBER[\"World Geodetic System 1984 (G1762)\"],MEMBER[\"World Geodetic System 1984 (G2139)\"],MEMBER[\"World Geodetic System 1984 (G2296)\"],ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]],ENSEMBLEACCURACY[2.0]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],CS[ellipsoidal,2],AXIS[\"geodetic latitude (Lat)\",north,ORDER[1],ANGLEUNIT[\"degree\",0.0174532925199433]],AXIS[\"geodetic longitude (Lon)\",east,ORDER[2],ANGLEUNIT[\"degree\",0.0174532925199433]],USAGE[SCOPE[\"Horizontal component of 3D system.\"],AREA[\"World.\"],BBOX[-90,-180,90,180]],ID[\"EPSG\",4326]]"
+                },
+                "processing_crs": {
+                  "kind": "epsg",
+                  "code": 2056
+                },
+                "pipeline": "+proj=pipeline +step +inv +proj=somerc +lat_0=46.9524055555556 +lon_0=7.43958333333333 +k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel +step +proj=push +v_3 +step +proj=cart +ellps=bessel +step +proj=helmert +x=674.374 +y=15.056 +z=405.346 +step +inv +proj=cart +ellps=WGS84 +step +proj=pop +v_3 +step +proj=unitconvert +xy_in=rad +xy_out=deg",
+                "area_of_interest_wgs84": {
+                  "min_x": 7.546025000620871,
+                  "min_y": 46.14729177898397,
+                  "max_x": 7.596213496675223,
+                  "max_y": 46.18270271700959
+                },
+                "source_epoch": null,
+                "processing_epoch": null,
+                "proj_version": "9.8.1",
+                "proj_db_sha256": "ba59d662d0e3e4d46b3b43e72dba5d25b8bbd1e1441c80f03cb70572aa8862b4",
+                "grids": []
+              },
+              "acquisition_zoom": null
+            }
+          }
+        ],
+        "processing": {
+          "grid": {
+            "crs": {
+              "kind": "epsg",
+              "code": 2056
+            },
+            "origin": [
+              2608296.6749807,
+              1114587.39397941
+            ],
+            "resolution_m": 30.0,
+            "width": 129,
+            "height": 131
+          },
+          "selection": {
+            "mode": "explicit"
+          }
+        },
+        "preprocessing": {
+          "resampling": {
+            "algorithm": "footprint_cubic_v1",
+            "parameters": {
+              "max_axis_samples": 256,
+              "max_contributors": 65536,
+              "max_stencil_residual_px": 0.01
+            }
+          },
+          "void_fill": null
+        },
+        "map_scale_denominator": 25000.0,
+        "pipeline": {
+          "version": 1,
+          "nodes": [
+            {
+              "id": "31200000-0000-4000-8000-000000000001",
+              "enabled": true,
+              "bypass": null,
+              "operation": {
+                "type": "horizon_sky_view_v1",
+                "elevation": {
+                  "input": "original_elevation"
+                },
+                "radius_m": 320.0,
+                "preview": {
+                  "directions": 8,
+                  "sample_spacing_m": 60.0
+                },
+                "final_sampling": {
+                  "directions": 32,
+                  "sample_spacing_m": 30.0
+                }
+              }
+            },
+            {
+              "id": "31200000-0000-4000-8000-000000000002",
+              "enabled": true,
+              "bypass": null,
+              "operation": {
+                "type": "shade_to_color_v1",
+                "shade": {
+                  "input": "node",
+                  "id": "31200000-0000-4000-8000-000000000001"
+                }
+              }
+            }
+          ],
+          "output": {
+            "input": "node",
+            "id": "31200000-0000-4000-8000-000000000002"
+          }
+        },
+        "managed_files": [
+          {
+            "path": "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif",
+            "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+            "bytes": 1049710
+          },
+          {
+            "path": "assets/terrain/fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489.bin",
+            "sha256": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489",
+            "bytes": 1214
+          }
+        ],
+        "legacy_notes": [],
+        "legacy": null
+      }
+    },
+    {
+      "id": "af956ec4-3aee-490f-8e90-c99f964f2686",
+      "name": "Contours",
+      "visible": true,
+      "opacity": 1.0,
+      "type": "vector",
+      "source": {
+        "kind": "table",
+        "table": "__carto_derived_260df32a51f647949039ad0e77f6f15e",
+        "geometry_column": "geom",
+        "crs": {
+          "kind": "epsg",
+          "code": 2056
+        },
+        "derived": {
+          "version": 1,
+          "input": {
+            "source_layer": "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+            "sources": [
+              {
+                "id": "85eed52b-8d86-480f-a4f5-03f0253342f5",
+                "location": {
+                  "type": "managed",
+                  "file": {
+                    "path": "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif",
+                    "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+                    "bytes": 1049710
+                  }
+                },
+                "revision": {
+                  "type": "sha256",
+                  "value": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+                },
+                "horizontal_crs": {
+                  "kind": "proj",
+                  "definition": "GEOGCRS[\"WGS 84\",ENSEMBLE[\"World Geodetic System 1984 ensemble\",MEMBER[\"World Geodetic System 1984 (Transit)\"],MEMBER[\"World Geodetic System 1984 (G730)\"],MEMBER[\"World Geodetic System 1984 (G873)\"],MEMBER[\"World Geodetic System 1984 (G1150)\"],MEMBER[\"World Geodetic System 1984 (G1674)\"],MEMBER[\"World Geodetic System 1984 (G1762)\"],MEMBER[\"World Geodetic System 1984 (G2139)\"],MEMBER[\"World Geodetic System 1984 (G2296)\"],ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]],ENSEMBLEACCURACY[2.0]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],CS[ellipsoidal,2],AXIS[\"geodetic latitude (Lat)\",north,ORDER[1],ANGLEUNIT[\"degree\",0.0174532925199433]],AXIS[\"geodetic longitude (Lon)\",east,ORDER[2],ANGLEUNIT[\"degree\",0.0174532925199433]],USAGE[SCOPE[\"Horizontal component of 3D system.\"],AREA[\"World.\"],BBOX[-90,-180,90,180]],ID[\"EPSG\",4326]]"
+                },
+                "geo_transform": [
+                  7.4998611111111115,
+                  0.0002777777777777778,
+                  0.0,
+                  46.236250000000005,
+                  0.0,
+                  -0.0002777777777777778
+                ],
+                "size": [
+                  512,
+                  512
+                ],
+                "band": {
+                  "band": 1,
+                  "sample_type": "float32",
+                  "scale": 1.0,
+                  "offset": 0.0,
+                  "nodata": {
+                    "type": "none"
+                  },
+                  "vertical_unit": "metres",
+                  "vertical_reference": {
+                    "status": "unknown"
+                  }
+                },
+                "provenance": {
+                  "dataset": "Copernicus GLO-30 Mattertal test window",
+                  "provider": "Copernicus / DLR / Airbus",
+                  "license": "https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf",
+                  "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+                  "source_url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N46_00_E007_00_DEM/Copernicus_DSM_COG_10_N46_00_E007_00_DEM.tif",
+                  "acquired_at": null,
+                  "assumptions": [
+                    {
+                      "field": "vertical_unit",
+                      "value": "Metres",
+                      "reason": "explicit caller-approved unit override"
+                    }
+                  ]
+                },
+                "preparation": {
+                  "dependency_manifest": {
+                    "path": "assets/terrain/fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489.bin",
+                    "sha256": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489",
+                    "bytes": 1214
+                  },
+                  "horizontal_operation": {
+                    "source_crs": {
+                      "kind": "proj",
+                      "definition": "GEOGCRS[\"WGS 84\",ENSEMBLE[\"World Geodetic System 1984 ensemble\",MEMBER[\"World Geodetic System 1984 (Transit)\"],MEMBER[\"World Geodetic System 1984 (G730)\"],MEMBER[\"World Geodetic System 1984 (G873)\"],MEMBER[\"World Geodetic System 1984 (G1150)\"],MEMBER[\"World Geodetic System 1984 (G1674)\"],MEMBER[\"World Geodetic System 1984 (G1762)\"],MEMBER[\"World Geodetic System 1984 (G2139)\"],MEMBER[\"World Geodetic System 1984 (G2296)\"],ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]],ENSEMBLEACCURACY[2.0]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],CS[ellipsoidal,2],AXIS[\"geodetic latitude (Lat)\",north,ORDER[1],ANGLEUNIT[\"degree\",0.0174532925199433]],AXIS[\"geodetic longitude (Lon)\",east,ORDER[2],ANGLEUNIT[\"degree\",0.0174532925199433]],USAGE[SCOPE[\"Horizontal component of 3D system.\"],AREA[\"World.\"],BBOX[-90,-180,90,180]],ID[\"EPSG\",4326]]"
+                    },
+                    "processing_crs": {
+                      "kind": "epsg",
+                      "code": 2056
+                    },
+                    "pipeline": "+proj=pipeline +step +inv +proj=somerc +lat_0=46.9524055555556 +lon_0=7.43958333333333 +k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel +step +proj=push +v_3 +step +proj=cart +ellps=bessel +step +proj=helmert +x=674.374 +y=15.056 +z=405.346 +step +inv +proj=cart +ellps=WGS84 +step +proj=pop +v_3 +step +proj=unitconvert +xy_in=rad +xy_out=deg",
+                    "area_of_interest_wgs84": {
+                      "min_x": 7.546025000620871,
+                      "min_y": 46.14729177898397,
+                      "max_x": 7.596213496675223,
+                      "max_y": 46.18270271700959
+                    },
+                    "source_epoch": null,
+                    "processing_epoch": null,
+                    "proj_version": "9.8.1",
+                    "proj_db_sha256": "ba59d662d0e3e4d46b3b43e72dba5d25b8bbd1e1441c80f03cb70572aa8862b4",
+                    "grids": []
+                  },
+                  "acquisition_zoom": null
+                }
+              }
+            ],
+            "grid": {
+              "crs": {
+                "kind": "epsg",
+                "code": 2056
+              },
+              "origin": [
+                2608296.6749807,
+                1114587.39397941
+              ],
+              "resolution_m": 30.0,
+              "width": 129,
+              "height": 131
+            },
+            "preprocessing": {
+              "resampling": {
+                "algorithm": "footprint_cubic_v1",
+                "parameters": {
+                  "max_axis_samples": 256,
+                  "max_contributors": 65536,
+                  "max_stencil_residual_px": 0.01
+                }
+              },
+              "void_fill": null
+            },
+            "managed_files": [
+              {
+                "path": "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif",
+                "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+                "bytes": 1049710
+              },
+              {
+                "path": "assets/terrain/fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489.bin",
+                "sha256": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489",
+                "bytes": 1214
+              }
+            ]
+          },
+          "aoi": {
+            "x": 0,
+            "y": 0,
+            "width": 129,
+            "height": 131
+          },
+          "product": {
+            "product": "contours",
+            "settings": {
+              "interval": 100.0,
+              "base": 0.0,
+              "unit": "metres",
+              "index_every": 5,
+              "index_offset": 0,
+              "simplification": {
+                "method": "none"
+              }
+            }
+          },
+          "fingerprint": "d2e3715ba414078d2a8e31b8189b0c9787e4ef8aceb495fce13f7174757c3e8f",
+          "content_revision": "5ebe3ee15211cfa01820d734263bd4c9e7533d43fd184ddf5af4eeecc64f5a7d",
+          "feature_count": 26
+        }
+      },
+      "style": {
+        "rules": [
+          {
+            "name": "Index contours",
+            "filter": "is_index",
+            "symbol": {
+              "layers": [
+                {
+                  "type": "stroke",
+                  "color": "#795d45",
+                  "width": 0.8
+                }
+              ]
+            }
+          },
+          {
+            "name": "Intermediate contours",
+            "filter": "NOT is_index",
+            "symbol": {
+              "layers": [
+                {
+                  "type": "stroke",
+                  "color": "#94765c",
+                  "width": 0.35
+                },
+                {
+                  "type": "label",
+                  "text": {
+                    "sql": "display_elevation"
+                  },
+                  "size": 10.0,
+                  "color": "#000000",
+                  "placement": {
+                    "type": "line",
+                    "upright": true
+                  },
+                  "priority": 0.0
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "762c7cfd-2cd3-4943-b50a-2d6e737b6a36",
+      "name": "QA lake polygons",
+      "visible": false,
+      "opacity": 1.0,
+      "type": "vector",
+      "source": {
+        "kind": "table",
+        "table": "qa_lake",
+        "geometry_column": "geom",
+        "crs": {
+          "kind": "epsg",
+          "code": 2056
+        }
+      },
+      "style": {
+        "rules": [
+          {
+            "name": "default",
+            "symbol": {
+              "layers": [
+                {
+                  "type": "fill",
+                  "color": "#b8dcf5"
+                },
+                {
+                  "type": "stroke",
+                  "color": "#7fb3db",
+                  "width": 0.3
+                }
+              ]
+            }
+          }
+        ],
+        "obstacle": true
+      }
+    }
+  ],
+  "terrain_presets": {
+    "M2 Mark Combine Physical QA": {
+      "version": 1,
+      "id": "M2 Mark Combine Physical QA",
+      "revision": 1,
+      "pipeline": {
+        "version": 1,
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "classic",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "horn_lambert_v1",
+              "azimuth_deg": 315.0,
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "multidirectional",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "mark_v1",
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "combine_shade_v1",
+              "inputs": [
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000001"
+                  },
+                  "weight": 1.0
+                },
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000002"
+                  },
+                  "weight": 3.0
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "shade_to_color_v1",
+              "shade": {
+                "input": "node",
+                "id": "00000000-0000-4000-8000-000000000003"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000005",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "slope_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "aspect_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          }
+        ],
+        "output": {
+          "input": "node",
+          "id": "00000000-0000-4000-8000-000000000004"
+        }
+      },
+      "map_scale_denominator": 25000.0
+    },
+    "QA 312 native roundtrip": {
+      "version": 1,
+      "id": "QA 312 native roundtrip",
+      "revision": 1,
+      "pipeline": {
+        "version": 1,
+        "nodes": [
+          {
+            "id": "31200000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "horizon_sky_view_v1",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "radius_m": 300.0,
+              "preview": {
+                "directions": 8,
+                "sample_spacing_m": 60.0
+              },
+              "final_sampling": {
+                "directions": 32,
+                "sample_spacing_m": 30.0
+              }
+            }
+          },
+          {
+            "id": "31200000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "shade_to_color_v1",
+              "shade": {
+                "input": "node",
+                "id": "31200000-0000-4000-8000-000000000001"
+              }
+            }
+          }
+        ],
+        "output": {
+          "input": "node",
+          "id": "31200000-0000-4000-8000-000000000002"
+        }
+      },
+      "map_scale_denominator": 25000.0
+    },
+    "QA 312 · Combined": {
+      "version": 1,
+      "id": "QA 312 · Combined",
+      "revision": 1,
+      "pipeline": {
+        "version": 1,
+        "nodes": [
+          {
+            "id": "31200000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "local_curvature_light_v1",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "radius_m": 90.0,
+              "curvature_scale_per_m": 0.001,
+              "azimuth_deg": 315.0,
+              "altitude_deg": 45.0,
+              "z_factor": 1.0,
+              "max_turn_deg": 30.0,
+              "strength": 1.0
+            }
+          },
+          {
+            "id": "31200000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "horizon_sky_view_v1",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "radius_m": 300.0,
+              "preview": {
+                "directions": 8,
+                "sample_spacing_m": 60.0
+              },
+              "final_sampling": {
+                "directions": 32,
+                "sample_spacing_m": 30.0
+              }
+            }
+          },
+          {
+            "id": "31200000-0000-4000-8000-000000000003",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "combine_shade_v1",
+              "inputs": [
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "31200000-0000-4000-8000-000000000001"
+                  },
+                  "weight": 3.0
+                },
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "31200000-0000-4000-8000-000000000002"
+                  },
+                  "weight": 1.0
+                }
+              ]
+            }
+          },
+          {
+            "id": "31200000-0000-4000-8000-000000000006",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "shade_to_color_v1",
+              "shade": {
+                "input": "node",
+                "id": "31200000-0000-4000-8000-000000000003"
+              }
+            }
+          }
+        ],
+        "output": {
+          "input": "node",
+          "id": "31200000-0000-4000-8000-000000000006"
+        }
+      },
+      "map_scale_denominator": 25000.0
+    },
+    "QA 312 · Local": {
+      "version": 1,
+      "id": "QA 312 · Local",
+      "revision": 1,
+      "pipeline": {
+        "version": 1,
+        "nodes": [
+          {
+            "id": "31200000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "local_curvature_light_v1",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "radius_m": 90.0,
+              "curvature_scale_per_m": 0.001,
+              "azimuth_deg": 315.0,
+              "altitude_deg": 45.0,
+              "z_factor": 1.0,
+              "max_turn_deg": 30.0,
+              "strength": 1.0
+            }
+          },
+          {
+            "id": "31200000-0000-4000-8000-000000000004",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "shade_to_color_v1",
+              "shade": {
+                "input": "node",
+                "id": "31200000-0000-4000-8000-000000000001"
+              }
+            }
+          }
+        ],
+        "output": {
+          "input": "node",
+          "id": "31200000-0000-4000-8000-000000000004"
+        }
+      },
+      "map_scale_denominator": 25000.0
+    },
+    "QA 312 · Sky": {
+      "version": 1,
+      "id": "QA 312 · Sky",
+      "revision": 1,
+      "pipeline": {
+        "version": 1,
+        "nodes": [
+          {
+            "id": "31200000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "horizon_sky_view_v1",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "radius_m": 300.0,
+              "preview": {
+                "directions": 8,
+                "sample_spacing_m": 60.0
+              },
+              "final_sampling": {
+                "directions": 32,
+                "sample_spacing_m": 30.0
+              }
+            }
+          },
+          {
+            "id": "31200000-0000-4000-8000-000000000005",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "shade_to_color_v1",
+              "shade": {
+                "input": "node",
+                "id": "31200000-0000-4000-8000-000000000002"
+              }
+            }
+          }
+        ],
+        "output": {
+          "input": "node",
+          "id": "31200000-0000-4000-8000-000000000005"
+        }
+      },
+      "map_scale_denominator": 25000.0
+    },
+    "QA native roundtrip": {
+      "version": 1,
+      "id": "QA native roundtrip",
+      "revision": 1,
+      "pipeline": {
+        "version": 1,
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "classic",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "horn_lambert_v1",
+              "azimuth_deg": 315.0,
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "multidirectional",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "mark_v1",
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "combine_shade_v1",
+              "inputs": [
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000001"
+                  },
+                  "weight": 1.0
+                },
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000002"
+                  },
+                  "weight": 3.0
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "shade_to_color_v1",
+              "shade": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000003"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000005",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "slope_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "aspect_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "vector_mask_v1",
+              "layer": "762c7cfd-2cd3-4943-b50a-2d6e737b6a36",
+              "filter": "\"keep\" = true"
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "feather_mask_v1",
+              "mask": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000001"
+              },
+              "sigma_m": 60.0
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000003",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "flatten_shade_v1",
+              "shade": {
+                "input": "node",
+                "id": "00000000-0000-4000-8000-000000000003"
+              },
+              "mask": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000002"
+              }
+            }
+          }
+        ],
+        "output": {
+          "input": "node",
+          "id": "00000000-0000-4000-8000-000000000004"
+        }
+      },
+      "map_scale_denominator": 25000.0
+    },
+    "QA native tint roundtrip": {
+      "version": 1,
+      "id": "QA native tint roundtrip",
+      "revision": 1,
+      "pipeline": {
+        "version": 1,
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "classic",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "horn_lambert_v1",
+              "azimuth_deg": 315.0,
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "multidirectional",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "mark_v1",
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "combine_shade_v1",
+              "inputs": [
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000001"
+                  },
+                  "weight": 1.0
+                },
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000002"
+                  },
+                  "weight": 3.0
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "shade_to_color_v1",
+              "shade": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000003"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000005",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "slope_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "aspect_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "vector_mask_v1",
+              "layer": "762c7cfd-2cd3-4943-b50a-2d6e737b6a36",
+              "filter": "\"keep\" = true"
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "feather_mask_v1",
+              "mask": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000001"
+              },
+              "sigma_m": 60.0
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000003",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "flatten_shade_v1",
+              "shade": {
+                "input": "node",
+                "id": "00000000-0000-4000-8000-000000000003"
+              },
+              "mask": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000002"
+              }
+            }
+          },
+          {
+            "id": "496a2788-bd14-4cd0-88b3-39490fb0bf2b",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "tint_v1",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "stops": [
+                {
+                  "elevation_m": -1000.0,
+                  "srgb": [
+                    0.02,
+                    0.08,
+                    0.3,
+                    0.25
+                  ]
+                },
+                {
+                  "elevation_m": -100.0,
+                  "srgb": [
+                    0.08,
+                    0.35,
+                    0.65,
+                    0.4
+                  ]
+                },
+                {
+                  "elevation_m": 0.0,
+                  "srgb": [
+                    0.5,
+                    0.7,
+                    0.45,
+                    0.5
+                  ]
+                },
+                {
+                  "elevation_m": 500.0,
+                  "srgb": [
+                    0.25,
+                    0.5,
+                    0.18,
+                    0.6
+                  ]
+                },
+                {
+                  "elevation_m": 2000.0,
+                  "srgb": [
+                    0.65,
+                    0.5,
+                    0.3,
+                    0.75
+                  ]
+                },
+                {
+                  "elevation_m": 4500.0,
+                  "srgb": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    0.9
+                  ]
+                }
+              ],
+              "stepped": false,
+              "reference_m": 0.0
+            }
+          },
+          {
+            "id": "ccf9df81-da8a-40b3-b709-f7976d77baa3",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "modulate_color_v1",
+              "color": {
+                "input": "node",
+                "id": "496a2788-bd14-4cd0-88b3-39490fb0bf2b"
+              },
+              "shade": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000003"
+              },
+              "strength": 0.8
+            }
+          }
+        ],
+        "output": {
+          "input": "node",
+          "id": "ccf9df81-da8a-40b3-b709-f7976d77baa3"
+        }
+      },
+      "map_scale_denominator": 25000.0
+    },
+    "QA · Continuous tint + lake": {
+      "version": 1,
+      "id": "QA · Continuous tint + lake",
+      "revision": 1,
+      "pipeline": {
+        "version": 1,
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "classic",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "horn_lambert_v1",
+              "azimuth_deg": 315.0,
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "multidirectional",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "mark_v1",
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "combine_shade_v1",
+              "inputs": [
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000001"
+                  },
+                  "weight": 1.0
+                },
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000002"
+                  },
+                  "weight": 3.0
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "shade_to_color_v1",
+              "shade": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000003"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000005",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "slope_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "aspect_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "vector_mask_v1",
+              "layer": "762c7cfd-2cd3-4943-b50a-2d6e737b6a36",
+              "filter": "\"keep\" = true"
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "feather_mask_v1",
+              "mask": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000001"
+              },
+              "sigma_m": 60.0
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000003",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "flatten_shade_v1",
+              "shade": {
+                "input": "node",
+                "id": "00000000-0000-4000-8000-000000000003"
+              },
+              "mask": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000002"
+              }
+            }
+          },
+          {
+            "id": "31400000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "tint_v1",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "stops": [
+                {
+                  "elevation_m": -1000.0,
+                  "srgb": [
+                    0.02,
+                    0.08,
+                    0.3,
+                    0.25
+                  ]
+                },
+                {
+                  "elevation_m": -100.0,
+                  "srgb": [
+                    0.08,
+                    0.35,
+                    0.65,
+                    0.4
+                  ]
+                },
+                {
+                  "elevation_m": 0.0,
+                  "srgb": [
+                    0.5,
+                    0.7,
+                    0.45,
+                    0.5
+                  ]
+                },
+                {
+                  "elevation_m": 500.0,
+                  "srgb": [
+                    0.25,
+                    0.5,
+                    0.18,
+                    0.6
+                  ]
+                },
+                {
+                  "elevation_m": 2000.0,
+                  "srgb": [
+                    0.65,
+                    0.5,
+                    0.3,
+                    0.75
+                  ]
+                },
+                {
+                  "elevation_m": 4500.0,
+                  "srgb": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    0.9
+                  ]
+                }
+              ],
+              "stepped": false,
+              "reference_m": 0.0
+            }
+          },
+          {
+            "id": "31400000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "modulate_color_v1",
+              "color": {
+                "input": "node",
+                "id": "31400000-0000-4000-8000-000000000001"
+              },
+              "shade": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000003"
+              },
+              "strength": 0.8
+            }
+          }
+        ],
+        "output": {
+          "input": "node",
+          "id": "31400000-0000-4000-8000-000000000002"
+        }
+      },
+      "map_scale_denominator": 25000.0
+    },
+    "QA · Lake mask 60 m": {
+      "version": 1,
+      "id": "QA · Lake mask 60 m",
+      "revision": 1,
+      "pipeline": {
+        "version": 1,
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "classic",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "horn_lambert_v1",
+              "azimuth_deg": 315.0,
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "multidirectional",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "mark_v1",
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "combine_shade_v1",
+              "inputs": [
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000001"
+                  },
+                  "weight": 1.0
+                },
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000002"
+                  },
+                  "weight": 3.0
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "shade_to_color_v1",
+              "shade": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000003"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000005",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "slope_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "aspect_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "vector_mask_v1",
+              "layer": "762c7cfd-2cd3-4943-b50a-2d6e737b6a36",
+              "filter": "\"keep\" = true"
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "feather_mask_v1",
+              "mask": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000001"
+              },
+              "sigma_m": 60.0
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000003",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "flatten_shade_v1",
+              "shade": {
+                "input": "node",
+                "id": "00000000-0000-4000-8000-000000000003"
+              },
+              "mask": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000002"
+              }
+            }
+          }
+        ],
+        "output": {
+          "input": "node",
+          "id": "00000000-0000-4000-8000-000000000004"
+        }
+      },
+      "map_scale_denominator": 50000.0
+    },
+    "QA · Plain relief": {
+      "version": 1,
+      "id": "QA · Plain relief",
+      "revision": 1,
+      "pipeline": {
+        "version": 1,
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "classic",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "horn_lambert_v1",
+              "azimuth_deg": 315.0,
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "multidirectional",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "mark_v1",
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "combine_shade_v1",
+              "inputs": [
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000001"
+                  },
+                  "weight": 1.0
+                },
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000002"
+                  },
+                  "weight": 3.0
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "shade_to_color_v1",
+              "shade": {
+                "input": "node",
+                "id": "00000000-0000-4000-8000-000000000003"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000005",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "slope_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "aspect_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          }
+        ],
+        "output": {
+          "input": "node",
+          "id": "00000000-0000-4000-8000-000000000004"
+        }
+      },
+      "map_scale_denominator": 25000.0
+    },
+    "QA · Stepped tint reference 35.25 m": {
+      "version": 1,
+      "id": "QA · Stepped tint reference 35.25 m",
+      "revision": 1,
+      "pipeline": {
+        "version": 1,
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "classic",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "horn_lambert_v1",
+              "azimuth_deg": 315.0,
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "multidirectional",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "algorithm": "mark_v1",
+              "altitude_deg": 45.0,
+              "z_factor": 1.0
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "combine_shade_v1",
+              "inputs": [
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000001"
+                  },
+                  "weight": 1.0
+                },
+                {
+                  "input": {
+                    "input": "node",
+                    "id": "00000000-0000-4000-8000-000000000002"
+                  },
+                  "weight": 3.0
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "shade_to_color_v1",
+              "shade": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000003"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000005",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "slope_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "aspect_degrees_v1",
+              "elevation": {
+                "input": "original_elevation"
+              }
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "vector_mask_v1",
+              "layer": "762c7cfd-2cd3-4943-b50a-2d6e737b6a36",
+              "filter": "\"keep\" = true"
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "feather_mask_v1",
+              "mask": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000001"
+              },
+              "sigma_m": 60.0
+            }
+          },
+          {
+            "id": "31300000-0000-4000-8000-000000000003",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "flatten_shade_v1",
+              "shade": {
+                "input": "node",
+                "id": "00000000-0000-4000-8000-000000000003"
+              },
+              "mask": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000002"
+              }
+            }
+          },
+          {
+            "id": "31400000-0000-4000-8000-000000000001",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "tint_v1",
+              "elevation": {
+                "input": "original_elevation"
+              },
+              "stops": [
+                {
+                  "elevation_m": -1000.0,
+                  "srgb": [
+                    0.02,
+                    0.08,
+                    0.3,
+                    0.25
+                  ]
+                },
+                {
+                  "elevation_m": -100.0,
+                  "srgb": [
+                    0.08,
+                    0.35,
+                    0.65,
+                    0.4
+                  ]
+                },
+                {
+                  "elevation_m": 0.0,
+                  "srgb": [
+                    0.5,
+                    0.7,
+                    0.45,
+                    0.5
+                  ]
+                },
+                {
+                  "elevation_m": 500.0,
+                  "srgb": [
+                    0.25,
+                    0.5,
+                    0.18,
+                    0.6
+                  ]
+                },
+                {
+                  "elevation_m": 2000.0,
+                  "srgb": [
+                    0.65,
+                    0.5,
+                    0.3,
+                    0.75
+                  ]
+                },
+                {
+                  "elevation_m": 4500.0,
+                  "srgb": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    0.9
+                  ]
+                }
+              ],
+              "stepped": true,
+              "reference_m": 35.25
+            }
+          },
+          {
+            "id": "31400000-0000-4000-8000-000000000002",
+            "enabled": true,
+            "bypass": null,
+            "operation": {
+              "type": "modulate_color_v1",
+              "color": {
+                "input": "node",
+                "id": "31400000-0000-4000-8000-000000000001"
+              },
+              "shade": {
+                "input": "node",
+                "id": "31300000-0000-4000-8000-000000000003"
+              },
+              "strength": 0.8
+            }
+          }
+        ],
+        "output": {
+          "input": "node",
+          "id": "31400000-0000-4000-8000-000000000002"
+        }
+      },
+      "map_scale_denominator": 50000.0
+    }
+  }
+}

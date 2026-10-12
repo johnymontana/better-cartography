@@ -1,0 +1,18 @@
+{
+  "commit": "a0d4a51d6682fbebfaeeb4e2d217bebc0e34e585",
+  "app_identity": "com.bettercartography.m2-authoring-qa-3",
+  "app_path": "/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app",
+  "profile": "Debug Swift with exact CI464 Release Rust bindings",
+  "fixture": "/tmp/m2-downstream-native/sky-preview.bcarto",
+  "before": "Merged a98be4e6: idle Final sky at radius300, focused radius310 showed old Final indefinitely; acceptance triggered refresh.",
+  "after": [
+    "Native focused radius300→310 immediately showed Preview relief ready, with 8 Metal nodes, without panning, resizing or committing.",
+    "All five package file SHA256s remained exactly equal to the pre-open inventory while the draft was focused.",
+    "Escape restored radius300 and Final relief ready without an unrelated map action.",
+    "A second focused radius320 edit displayed Preview. Done and Save returned Final and serialized radius320.",
+    "One Cmd-Z followed by Save restored the exact original project.json and terrain assets. DuckDB and manifest changed on ordinary save, so no full-package byte-equality claim after save.",
+    "Typing an invalid '-' preserved Final and showed the finite-number validation message. Cancel/Escape visibly restored radius300, but Done subsequently revived the old invalid field value: tracked separately as a pre-existing native field-editor lifetime defect."
+  ],
+  "scope": "Native before/after adapter regression for first Preview and durable restore; 106 existing hostless app tests also pass. Does not constitute #40 cartographer quality review, performance qualification, or success of the separate invalid-number cancellation path.",
+  "source_review": "Independent attribute_table review found no blocker in the seven-line presentation refresh change. hatch_patterns confirmed the invalid-text lifetime code is unchanged from merged base."
+}

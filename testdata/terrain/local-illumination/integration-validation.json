@@ -1,0 +1,9 @@
+{
+  "snapshot_date": "2026-10-12",
+  "base_at_preparation": "ed4bf3e474469cffcf4d3d350e578eea6d5073bd",
+  "status": "Source-only publication prepared; preview correction accepted in PR467. Evidence branch exact CI remains pending at this dated preparation snapshot.",
+  "historical_records": "Historical outputs/settings are byte-exact; publication-transform.json records prose and portable-analyzer admission changes.",
+  "portable_helpers": "Syntax/source reviewed; no fixture creation, CLI export, build, rendering or GUI execution during publication",
+  "current_branch_runtime_claim": false,
+  "accepted_preview_main": "990006e30c0c2efadf69087c64c92d4db2acabf8"
+}

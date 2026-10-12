@@ -1,0 +1,12 @@
+{
+  "historical/native465/provenance.json": {
+    "original_sha256": "dbadc95189cad8818db30ca1a00c6a8b225dad8b4852ca67ffad10de5201e480",
+    "published_sha256": "dc9312bbf956d26f35538e71fbad71bee3b741efa2f1ef32a05f38d273665e1c",
+    "transformation": "Replace machine-specific repository home prefix with <repository>/; all recorded source and binary hashes unchanged."
+  },
+  "historical/native465/prerequisite-tree-equivalence.json": {
+    "original_sha256": "152d02c64e5b854e4d367d4ad908bd4c0bb772a46a8242e2a92c2de3533aaf20",
+    "published_sha256": "d67cf3e3ec6bd0c2c6a9f135e4fc5b3399211d529e3766faff40d2316eb85bc7",
+    "transformation": "Replace machine-specific repository home prefix with <repository>/; all recorded source and binary hashes unchanged."
+  }
+}

@@ -1,0 +1,179 @@
+{
+  "version": 2,
+  "sources": [
+    {
+      "id": "d460ba92-54e5-4375-995f-655b72385518",
+      "location": {
+        "type": "managed",
+        "file": {
+          "path": "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif",
+          "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+          "bytes": 1049710
+        }
+      },
+      "revision": {
+        "type": "sha256",
+        "value": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+      },
+      "horizontal_crs": {
+        "kind": "proj",
+        "definition": "GEOGCRS[\"WGS 84\",ENSEMBLE[\"World Geodetic System 1984 ensemble\",MEMBER[\"World Geodetic System 1984 (Transit)\"],MEMBER[\"World Geodetic System 1984 (G730)\"],MEMBER[\"World Geodetic System 1984 (G873)\"],MEMBER[\"World Geodetic System 1984 (G1150)\"],MEMBER[\"World Geodetic System 1984 (G1674)\"],MEMBER[\"World Geodetic System 1984 (G1762)\"],MEMBER[\"World Geodetic System 1984 (G2139)\"],MEMBER[\"World Geodetic System 1984 (G2296)\"],ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]],ENSEMBLEACCURACY[2.0]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],CS[ellipsoidal,2],AXIS[\"geodetic latitude (Lat)\",north,ORDER[1],ANGLEUNIT[\"degree\",0.0174532925199433]],AXIS[\"geodetic longitude (Lon)\",east,ORDER[2],ANGLEUNIT[\"degree\",0.0174532925199433]],USAGE[SCOPE[\"Horizontal component of 3D system.\"],AREA[\"World.\"],BBOX[-90,-180,90,180]],ID[\"EPSG\",4326]]"
+      },
+      "geo_transform": [
+        7.4998611111111115,
+        0.0002777777777777778,
+        0.0,
+        46.236250000000005,
+        0.0,
+        -0.0002777777777777778
+      ],
+      "size": [
+        512,
+        512
+      ],
+      "band": {
+        "band": 1,
+        "sample_type": "float32",
+        "scale": 1.0,
+        "offset": 0.0,
+        "nodata": {
+          "type": "none"
+        },
+        "vertical_unit": "metres",
+        "vertical_reference": {
+          "status": "unknown"
+        }
+      },
+      "provenance": {
+        "dataset": "",
+        "provider": "",
+        "license": "",
+        "attribution": "",
+        "source_url": null,
+        "acquired_at": null,
+        "assumptions": [
+          {
+            "field": "vertical_unit",
+            "value": "Metres",
+            "reason": "explicit caller-approved unit override"
+          }
+        ]
+      },
+      "preparation": {
+        "dependency_manifest": {
+          "path": "assets/terrain/0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0.bin",
+          "sha256": "0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0",
+          "bytes": 729
+        },
+        "horizontal_operation": {
+          "source_crs": {
+            "kind": "proj",
+            "definition": "GEOGCRS[\"WGS 84\",ENSEMBLE[\"World Geodetic System 1984 ensemble\",MEMBER[\"World Geodetic System 1984 (Transit)\"],MEMBER[\"World Geodetic System 1984 (G730)\"],MEMBER[\"World Geodetic System 1984 (G873)\"],MEMBER[\"World Geodetic System 1984 (G1150)\"],MEMBER[\"World Geodetic System 1984 (G1674)\"],MEMBER[\"World Geodetic System 1984 (G1762)\"],MEMBER[\"World Geodetic System 1984 (G2139)\"],MEMBER[\"World Geodetic System 1984 (G2296)\"],ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]],ENSEMBLEACCURACY[2.0]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],CS[ellipsoidal,2],AXIS[\"geodetic latitude (Lat)\",north,ORDER[1],ANGLEUNIT[\"degree\",0.0174532925199433]],AXIS[\"geodetic longitude (Lon)\",east,ORDER[2],ANGLEUNIT[\"degree\",0.0174532925199433]],USAGE[SCOPE[\"Horizontal component of 3D system.\"],AREA[\"World.\"],BBOX[-90,-180,90,180]],ID[\"EPSG\",4326]]"
+          },
+          "processing_crs": {
+            "kind": "epsg",
+            "code": 2056
+          },
+          "pipeline": "+proj=pipeline +step +inv +proj=somerc +lat_0=46.9524055555556 +lon_0=7.43958333333333 +k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel +step +proj=push +v_3 +step +proj=cart +ellps=bessel +step +proj=helmert +x=674.374 +y=15.056 +z=405.346 +step +inv +proj=cart +ellps=WGS84 +step +proj=pop +v_3 +step +proj=unitconvert +xy_in=rad +xy_out=deg",
+          "area_of_interest_wgs84": {
+            "min_x": 7.546025000620871,
+            "min_y": 46.14729177898397,
+            "max_x": 7.596213496675223,
+            "max_y": 46.18270271700959
+          },
+          "source_epoch": null,
+          "processing_epoch": null,
+          "proj_version": "9.8.1",
+          "proj_db_sha256": "ba59d662d0e3e4d46b3b43e72dba5d25b8bbd1e1441c80f03cb70572aa8862b4",
+          "grids": []
+        },
+        "acquisition_zoom": null
+      }
+    }
+  ],
+  "processing": {
+    "grid": {
+      "crs": {
+        "kind": "epsg",
+        "code": 2056
+      },
+      "origin": [
+        2608296.6749807,
+        1114587.39397941
+      ],
+      "resolution_m": 30.0,
+      "width": 129,
+      "height": 131
+    },
+    "selection": {
+      "mode": "explicit"
+    }
+  },
+  "preprocessing": {
+    "resampling": {
+      "algorithm": "footprint_cubic_v1",
+      "parameters": {
+        "max_axis_samples": 256,
+        "max_contributors": 65536,
+        "max_stencil_residual_px": 0.01
+      }
+    },
+    "void_fill": null
+  },
+  "map_scale_denominator": 25000.0,
+  "pipeline": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "31200000-0000-4000-8000-000000000002",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "horizon_sky_view_v1",
+          "elevation": {
+            "input": "original_elevation"
+          },
+          "radius_m": 300.0,
+          "preview": {
+            "directions": 8,
+            "sample_spacing_m": 60.0
+          },
+          "final_sampling": {
+            "directions": 32,
+            "sample_spacing_m": 30.0
+          }
+        }
+      },
+      {
+        "id": "31200000-0000-4000-8000-000000000005",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "shade_to_color_v1",
+          "shade": {
+            "input": "node",
+            "id": "31200000-0000-4000-8000-000000000002"
+          }
+        }
+      }
+    ],
+    "output": {
+      "input": "node",
+      "id": "31200000-0000-4000-8000-000000000005"
+    }
+  },
+  "managed_files": [
+    {
+      "path": "assets/terrain/0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0.bin",
+      "sha256": "0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0",
+      "bytes": 729
+    },
+    {
+      "path": "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif",
+      "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+      "bytes": 1049710
+    }
+  ],
+  "legacy_notes": [],
+  "legacy": null
+}

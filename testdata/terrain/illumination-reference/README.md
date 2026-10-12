@@ -71,8 +71,10 @@ comparison PNGs and matching JSON records were generated and inspected for
 nonblank output and intentional strict-support rims. No cartographic quality
 approval follows from that inspection.
 
-Radius/ray runtime measurements, native quality labeling and Final-only export
-verification remain pending. Final export
-and canvas acceptance also require the #35/#315 consumers; a raw shade buffer
-or this fixture recipe does not establish those gates. The governing numerical
-and resource contract is in ADR 0009's local illumination section.
+[Retained integrated evidence](../local-illumination/README.md) records the ten
+comparison images/settings, actual Final schedule discriminator, native Preview
+observations and exact build provenance. Those downstream observations remain
+separate from this numerical fixture; the report records the accepted preview
+correction and each run's actual CPU/Metal backend. Radius/ray timing is
+limited to the accepted small-fixture foundation measurements. The governing
+numerical and resource contract is in ADR 0009's local illumination section.

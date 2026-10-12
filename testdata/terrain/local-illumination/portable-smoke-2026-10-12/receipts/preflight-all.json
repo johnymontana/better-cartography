@@ -1,0 +1,8 @@
+{
+  "status": "INPUTS_VERIFIED_NOT_EXECUTION_RESULT",
+  "mode": "all",
+  "cli_sha256": "40735306a2ea099767dc2d659bae7d9b610b635e34547287e86aea3c86bce394",
+  "dem_sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+  "bundle_manifest_sha256": "9111a790354dab29b2b0d8dd35f255eab2dbb6c78e91cda7206be5e57b54cae9",
+  "source_commit": "cd6496ac254fdb0a2ed7108165407174ee045351"
+}

@@ -1,0 +1,55 @@
+{
+  "date": "2026-10-12",
+  "prepared_bundle_manifest_sha256": "68591bff245a428a10309a2a1085eb7f24cca7601b37ee095915191f3b69a255",
+  "scope": "Repository publication of frozen evidence. Historical outputs/settings and numerical decoder/statistics/bounds unchanged; portable analyzer adds actual artifact hash and exact graph-change admission. Preview correction merge evidence added.",
+  "modified_prepared_files": {
+    "README.md": {
+      "prepared": {
+        "bytes": 8300,
+        "sha256": "2182e10929df9d603b6b966cad9c390ee0a6334e2de20a5b6ad73bfd29649c62"
+      },
+      "published": {
+        "bytes": 9422,
+        "sha256": "cb33382a5862e850145fc02b40f46fdca92332a2d4e25f2fdf6ef2a421d96c72"
+      }
+    },
+    "REPRODUCING.md": {
+      "prepared": {
+        "bytes": 6325,
+        "sha256": "2e1b981c35b9aad6372ec24a449d55fd53cef07f8a3bbcf27bca53442901193c"
+      },
+      "published": {
+        "bytes": 6601,
+        "sha256": "4e6c417a3e608d80fb30f7c59dfa8dfe974a6c3e866c7b0391c0ae13e4e4f29d"
+      }
+    },
+    "analyze.py": {
+      "prepared": {
+        "bytes": 5692,
+        "sha256": "5dfc7e845c920c2ae4dc2670d9ca98691b3ea485c6634a55b988fe8b009ac814"
+      },
+      "published": {
+        "bytes": 7494,
+        "sha256": "fd01d2f210a4077bc4c2c9a9823c4624256e41657ae8632681629d8e4c024a2c"
+      }
+    },
+    "provenance/portable-analyzer-transform.json": {
+      "prepared": {
+        "bytes": 496,
+        "sha256": "70ccfa15e79a07e0da416808e808c96f5872c57888c0b2e0fe82b45141a0e845"
+      },
+      "published": {
+        "bytes": 850,
+        "sha256": "0696c8ce190732f11c704527a9dda43ac112c34173af329c3f9f9051e45980c2"
+      }
+    }
+  },
+  "added_files": [
+    "preparation-manifest.json",
+    "publication-transform.json",
+    "integration-validation.json",
+    "provenance/pr-467-ci.json"
+  ],
+  "existing_privacy_transform": "provenance/privacy-transform.json",
+  "no_dem_database_package_or_binary": true
+}

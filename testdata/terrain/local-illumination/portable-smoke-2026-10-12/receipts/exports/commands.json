@@ -1,0 +1,295 @@
+[
+  {
+    "label": "local-preset",
+    "argv": [
+      "${CLI}",
+      "terrain",
+      "project",
+      "${RUN}/exports/local.bcarto",
+      "preset-apply",
+      "7feb7663-0f03-4101-8760-9802969e6fac",
+      "QA 312 · Local"
+    ],
+    "shell": "${CLI} terrain project ${RUN}/exports/local.bcarto preset-apply 7feb7663-0f03-4101-8760-9802969e6fac 'QA 312 · Local'",
+    "exit": 0
+  },
+  {
+    "label": "local-validate",
+    "argv": [
+      "${CLI}",
+      "terrain",
+      "project",
+      "${RUN}/exports/local.bcarto",
+      "validate",
+      "7feb7663-0f03-4101-8760-9802969e6fac"
+    ],
+    "shell": "${CLI} terrain project ${RUN}/exports/local.bcarto validate 7feb7663-0f03-4101-8760-9802969e6fac",
+    "exit": 0
+  },
+  {
+    "label": "local-export",
+    "argv": [
+      "${CLI}",
+      "export",
+      "${RUN}/exports/local.bcarto",
+      "--out",
+      "${RUN}/exports/local-final-300.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "120x120",
+      "--dpi",
+      "300",
+      "--terrain-layer",
+      "7feb7663-0f03-4101-8760-9802969e6fac",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "${CLI} export ${RUN}/exports/local.bcarto --out ${RUN}/exports/local-final-300.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 120x120 --dpi 300 --terrain-layer 7feb7663-0f03-4101-8760-9802969e6fac --transparent --world-file",
+    "exit": 0
+  },
+  {
+    "label": "sky-preset",
+    "argv": [
+      "${CLI}",
+      "terrain",
+      "project",
+      "${RUN}/exports/sky.bcarto",
+      "preset-apply",
+      "7feb7663-0f03-4101-8760-9802969e6fac",
+      "QA 312 · Sky"
+    ],
+    "shell": "${CLI} terrain project ${RUN}/exports/sky.bcarto preset-apply 7feb7663-0f03-4101-8760-9802969e6fac 'QA 312 · Sky'",
+    "exit": 0
+  },
+  {
+    "label": "sky-validate",
+    "argv": [
+      "${CLI}",
+      "terrain",
+      "project",
+      "${RUN}/exports/sky.bcarto",
+      "validate",
+      "7feb7663-0f03-4101-8760-9802969e6fac"
+    ],
+    "shell": "${CLI} terrain project ${RUN}/exports/sky.bcarto validate 7feb7663-0f03-4101-8760-9802969e6fac",
+    "exit": 0
+  },
+  {
+    "label": "sky-export",
+    "argv": [
+      "${CLI}",
+      "export",
+      "${RUN}/exports/sky.bcarto",
+      "--out",
+      "${RUN}/exports/sky-final-300.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "120x120",
+      "--dpi",
+      "300",
+      "--terrain-layer",
+      "7feb7663-0f03-4101-8760-9802969e6fac",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "${CLI} export ${RUN}/exports/sky.bcarto --out ${RUN}/exports/sky-final-300.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 120x120 --dpi 300 --terrain-layer 7feb7663-0f03-4101-8760-9802969e6fac --transparent --world-file",
+    "exit": 0
+  },
+  {
+    "label": "combined-preset",
+    "argv": [
+      "${CLI}",
+      "terrain",
+      "project",
+      "${RUN}/exports/combined.bcarto",
+      "preset-apply",
+      "7feb7663-0f03-4101-8760-9802969e6fac",
+      "QA 312 · Combined"
+    ],
+    "shell": "${CLI} terrain project ${RUN}/exports/combined.bcarto preset-apply 7feb7663-0f03-4101-8760-9802969e6fac 'QA 312 · Combined'",
+    "exit": 0
+  },
+  {
+    "label": "combined-validate",
+    "argv": [
+      "${CLI}",
+      "terrain",
+      "project",
+      "${RUN}/exports/combined.bcarto",
+      "validate",
+      "7feb7663-0f03-4101-8760-9802969e6fac"
+    ],
+    "shell": "${CLI} terrain project ${RUN}/exports/combined.bcarto validate 7feb7663-0f03-4101-8760-9802969e6fac",
+    "exit": 0
+  },
+  {
+    "label": "combined-export",
+    "argv": [
+      "${CLI}",
+      "export",
+      "${RUN}/exports/combined.bcarto",
+      "--out",
+      "${RUN}/exports/combined-final-300.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "120x120",
+      "--dpi",
+      "300",
+      "--terrain-layer",
+      "7feb7663-0f03-4101-8760-9802969e6fac",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "${CLI} export ${RUN}/exports/combined.bcarto --out ${RUN}/exports/combined-final-300.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 120x120 --dpi 300 --terrain-layer 7feb7663-0f03-4101-8760-9802969e6fac --transparent --world-file",
+    "exit": 0
+  },
+  {
+    "label": "sky-preview16-preset",
+    "argv": [
+      "${CLI}",
+      "terrain",
+      "project",
+      "${RUN}/exports/sky-preview16.bcarto",
+      "preset-apply",
+      "7feb7663-0f03-4101-8760-9802969e6fac",
+      "QA 312 · Sky"
+    ],
+    "shell": "${CLI} terrain project ${RUN}/exports/sky-preview16.bcarto preset-apply 7feb7663-0f03-4101-8760-9802969e6fac 'QA 312 · Sky'",
+    "exit": 0
+  },
+  {
+    "label": "sky-preview16-preview.directions",
+    "argv": [
+      "${CLI}",
+      "terrain",
+      "project",
+      "${RUN}/exports/sky-preview16.bcarto",
+      "parameter",
+      "7feb7663-0f03-4101-8760-9802969e6fac",
+      "31200000-0000-4000-8000-000000000002",
+      "preview.directions",
+      "${RUN}/exports/number-16.json"
+    ],
+    "shell": "${CLI} terrain project ${RUN}/exports/sky-preview16.bcarto parameter 7feb7663-0f03-4101-8760-9802969e6fac 31200000-0000-4000-8000-000000000002 preview.directions ${RUN}/exports/number-16.json",
+    "exit": 0
+  },
+  {
+    "label": "sky-preview16-validate",
+    "argv": [
+      "${CLI}",
+      "terrain",
+      "project",
+      "${RUN}/exports/sky-preview16.bcarto",
+      "validate",
+      "7feb7663-0f03-4101-8760-9802969e6fac"
+    ],
+    "shell": "${CLI} terrain project ${RUN}/exports/sky-preview16.bcarto validate 7feb7663-0f03-4101-8760-9802969e6fac",
+    "exit": 0
+  },
+  {
+    "label": "sky-preview16-export",
+    "argv": [
+      "${CLI}",
+      "export",
+      "${RUN}/exports/sky-preview16.bcarto",
+      "--out",
+      "${RUN}/exports/sky-preview16-final-300.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "120x120",
+      "--dpi",
+      "300",
+      "--terrain-layer",
+      "7feb7663-0f03-4101-8760-9802969e6fac",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "${CLI} export ${RUN}/exports/sky-preview16.bcarto --out ${RUN}/exports/sky-preview16-final-300.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 120x120 --dpi 300 --terrain-layer 7feb7663-0f03-4101-8760-9802969e6fac --transparent --world-file",
+    "exit": 0
+  },
+  {
+    "label": "sky-final8-preset",
+    "argv": [
+      "${CLI}",
+      "terrain",
+      "project",
+      "${RUN}/exports/sky-final8.bcarto",
+      "preset-apply",
+      "7feb7663-0f03-4101-8760-9802969e6fac",
+      "QA 312 · Sky"
+    ],
+    "shell": "${CLI} terrain project ${RUN}/exports/sky-final8.bcarto preset-apply 7feb7663-0f03-4101-8760-9802969e6fac 'QA 312 · Sky'",
+    "exit": 0
+  },
+  {
+    "label": "sky-final8-final_sampling.directions",
+    "argv": [
+      "${CLI}",
+      "terrain",
+      "project",
+      "${RUN}/exports/sky-final8.bcarto",
+      "parameter",
+      "7feb7663-0f03-4101-8760-9802969e6fac",
+      "31200000-0000-4000-8000-000000000002",
+      "final_sampling.directions",
+      "${RUN}/exports/number-8.json"
+    ],
+    "shell": "${CLI} terrain project ${RUN}/exports/sky-final8.bcarto parameter 7feb7663-0f03-4101-8760-9802969e6fac 31200000-0000-4000-8000-000000000002 final_sampling.directions ${RUN}/exports/number-8.json",
+    "exit": 0
+  },
+  {
+    "label": "sky-final8-final_sampling.sample_spacing_m",
+    "argv": [
+      "${CLI}",
+      "terrain",
+      "project",
+      "${RUN}/exports/sky-final8.bcarto",
+      "parameter",
+      "7feb7663-0f03-4101-8760-9802969e6fac",
+      "31200000-0000-4000-8000-000000000002",
+      "final_sampling.sample_spacing_m",
+      "${RUN}/exports/number-60.json"
+    ],
+    "shell": "${CLI} terrain project ${RUN}/exports/sky-final8.bcarto parameter 7feb7663-0f03-4101-8760-9802969e6fac 31200000-0000-4000-8000-000000000002 final_sampling.sample_spacing_m ${RUN}/exports/number-60.json",
+    "exit": 0
+  },
+  {
+    "label": "sky-final8-validate",
+    "argv": [
+      "${CLI}",
+      "terrain",
+      "project",
+      "${RUN}/exports/sky-final8.bcarto",
+      "validate",
+      "7feb7663-0f03-4101-8760-9802969e6fac"
+    ],
+    "shell": "${CLI} terrain project ${RUN}/exports/sky-final8.bcarto validate 7feb7663-0f03-4101-8760-9802969e6fac",
+    "exit": 0
+  },
+  {
+    "label": "sky-final8-export",
+    "argv": [
+      "${CLI}",
+      "export",
+      "${RUN}/exports/sky-final8.bcarto",
+      "--out",
+      "${RUN}/exports/sky-final8-final-300.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "120x120",
+      "--dpi",
+      "300",
+      "--terrain-layer",
+      "7feb7663-0f03-4101-8760-9802969e6fac",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "${CLI} export ${RUN}/exports/sky-final8.bcarto --out ${RUN}/exports/sky-final8-final-300.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 120x120 --dpi 300 --terrain-layer 7feb7663-0f03-4101-8760-9802969e6fac --transparent --world-file",
+    "exit": 0
+  }
+]
