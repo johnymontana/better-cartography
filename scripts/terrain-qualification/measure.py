@@ -18,16 +18,33 @@ HERE=Path(__file__).resolve().parent
 MAX_SECONDS=1800
 MAX_RSS_SAMPLES=18000
 
+def sample_phase(path):
+    try: return path.read_text()
+    except FileNotFoundError: return 'unknown'
+
+def record_rss_sample(current, before, after, highest, baseline_peaks):
+    # A phase transition during ps cannot identify the sample's baseline.
+    # Keep its RSS in the total peak and raw receipt, without inventing a
+    # loaded/prepared/settled attribution from only the later phase.
+    phase=before if before==after else 'transition'
+    if current is not None:
+        highest=max(highest,current)
+        if phase in ('process_baseline','loaded_baseline','prepared_baseline','settled_baseline'):
+            baseline_peaks[phase]=max(baseline_peaks.get(phase,0),current)
+    return highest,phase
+
 def metadata(argv):
     r=subprocess.run(argv,capture_output=True,text=True,timeout=30)
     if len(r.stdout)+len(r.stderr)>2*1024*1024: raise ValueError('metadata output exceeds 2MiB')
     return {'argv':argv,'exit':r.returncode,'stdout':r.stdout,'stderr':r.stderr}
 
-def measure(helper, package, out, memory_cap):
+def measure(helper, package, out, memory_cap, *, mode='export', expected_dimensions=(1181,1181), attempt_count=11):
+    if mode not in ('export','memory-export') or attempt_count not in (1,11):
+        raise ValueError('unknown fixed measurement mode')
     out.mkdir()
     work=out/'job';work.mkdir()
     stdout=out/'stdout';stderr=out/'stderr';timefile=out/'time.txt'
-    argv=['/usr/bin/time','-l','-o',str(timefile),str(helper),'export',str(package),str(work)]
+    argv=['/usr/bin/time','-l','-o',str(timefile),str(helper),mode,str(package),str(work)]
     started=time.monotonic();samples=0;highest=0;helper_pid=None;timeout=False;baseline_peaks={}
     with stdout.open('wb') as so,stderr.open('wb') as se,(out/'rss.jsonl').open('w') as rss:
         proc=subprocess.Popen(argv,stdout=so,stderr=se,start_new_session=True)
@@ -43,14 +60,14 @@ def measure(helper, package, out, memory_cap):
                     text=(work/'pid').read_text()
                     if text.strip().isdigit():helper_pid=int(text)
                 if helper_pid is not None:
+                    before=sample_phase(work/'phase')
                     result=subprocess.run(['/bin/ps','-o','rss=','-p',str(helper_pid)],capture_output=True,text=True,timeout=2)
+                    after=sample_phase(work/'phase')
                     try: current=int(result.stdout.strip())*1024
                     except ValueError: current=None
-                    highest=max(highest,current or 0)
-                    phase=(work/'phase').read_text() if (work/'phase').exists() else 'unknown'
-                    if phase in ('process_baseline','loaded_baseline','settled_baseline'):
-                        baseline_peaks[phase]=max(baseline_peaks.get(phase,0),current or 0)
-                    rss.write(json.dumps({'elapsed_seconds':time.monotonic()-started,'pid':helper_pid,'rss_bytes':current,'phase':phase})+'\n')
+                    highest,phase=record_rss_sample(current,before,after,highest,baseline_peaks)
+                    rss.write(json.dumps({'elapsed_seconds':time.monotonic()-started,'pid':helper_pid,'rss_bytes':current,
+                                          'phase':phase,'phase_before':before,'phase_after':after})+'\n')
                     samples+=1
                 time.sleep(.1)
         finally:
@@ -69,13 +86,13 @@ def measure(helper, package, out, memory_cap):
     attempts=[r for r in records if r.get('event')=='export']
     unmet=[]
     if proc.returncode or timeout:unmet.append('process_failure_or_timeout')
-    if [r['index'] for r in attempts]!=list(range(11)):unmet.append('missing_or_duplicate_attempt')
+    if [r['index'] for r in attempts]!=list(range(attempt_count)):unmet.append('missing_or_duplicate_attempt')
     if maximum_rss is None:unmet.append('missing_process_peak_rss')
     for r in attempts:
-        t=r.get('timings',{})
+        t=r.get('timings') or {}
         reasons=[]
         if r.get('state')!='committed':reasons.append('not_committed')
-        if (r.get('width'),r.get('height'))!=(1181,1181):reasons.append('wrong_dimensions')
+        if (r.get('width'),r.get('height'))!=tuple(expected_dimensions):reasons.append('wrong_dimensions')
         if t.get('committed_runs')!=1 or t.get('run_attempts')!=1:reasons.append('not_one_export_job')
         if t.get('cpu_nodes',0)+t.get('metal_nodes',0)<=0:reasons.append('no_numeric_execution')
         if t.get('saturated'):reasons.append('counter_overflow')
@@ -90,7 +107,8 @@ def measure(helper, package, out, memory_cap):
             'baseline_sampled_peaks_bytes':baseline_peaks,'policy_memory_cap_bytes':memory_cap,
             'time_maximum_rss_bytes':maximum_rss,'all_records':records,'warm_inclusive':summary(warm),
             'unmet':unmet,'outputs':inventory(work),'limitations':
-            'Export timings, not a native preview qualification. Shared ledger high-water is process cumulative. ps sampled maximum is a lower bound; time -l is separate absolute process peak. Fresh immutable job/executor each iteration, one process/Engine for all eleven. No outlier deletion.'}
+            ('Export timings, not a native preview qualification. Shared ledger high-water is process cumulative. ps sampled maximum is a lower bound; time -l is separate absolute process peak. Fresh immutable job/executor each iteration, one process/Engine for all eleven. No outlier deletion.' if mode=='export' else
+             'One ordinary immutable Final export per fresh process. Adapter elapsed includes explicit baseline holds. Shared ledger and absolute process RSS are separate; sampled RSS is a lower bound, not GPU-driver total residency. No latency or memory-trend acceptance inferred.')}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

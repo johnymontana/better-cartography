@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "status": "SOURCE_ONLY_UNRUN",
+  "issue": 320,
+  "trials_per_case": 3,
+  "cancel_gate_ns": 1000000000,
+  "watchdog_seconds": 120,
+  "maximum_log_bytes_per_attempt": 4194304,
+  "cases": ["queued", "delivered", "cpu", "metal", "export", "import"],
+  "executor_fixture": {
+    "crs": "EPSG:2056",
+    "origin": [2600000, 1200000],
+    "resolution_m": 30,
+    "width": 2048,
+    "height": 2048,
+    "values": "500 + x/8 - y/16; exact binary plane at integer cell addresses; outside grid invalid",
+    "window_size": [256, 256],
+    "cpu_max_windows": 64,
+    "cpu_graph": "GaussianV1 sigma60m truncate3 -> Classic HornLambertV1 az315 alt45 z1 -> ShadeToColorV1",
+    "metal_graph": "Classic HornLambertV1 az315 alt45 z1 -> ShadeToColorV1",
+    "executor_cache_bytes": 0,
+    "budget": "normal process terrain ledger; no additional ledger for scheduler/Metal"
+  },
+  "export_workload": "alps-mattertal-swiss-mask-tint",
+  "export_output": {"width": 512, "height": 512, "dpi": 72, "format": "PNG", "bits": 8, "world_files": true},
+  "export_cancel_point": "first callback following an actual encoded strip, before the last strip",
+  "import_workload": "alps-mattertal-classic",
+  "import_budget_bytes": 134217728,
+  "import_limit": "public worker-entry and owned-return boundary only; actual native acquisition phase unobservable, so NOT_EXERCISED for running-import criterion even if bound/barrier pass",
+  "aggregation": "preserve every fixed trial including failures and NOT_EXERCISED; no retry-until-green, averages or omitted outliers",
+  "scope": "shared production APIs; distinct bounded cancellation fixtures, not substitutes for the four real-map latency cohorts or native close/edit/retry"
+}
