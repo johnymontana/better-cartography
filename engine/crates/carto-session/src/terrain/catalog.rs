@@ -112,11 +112,11 @@ fn ports(
                 });
             } else if value.is_object() {
                 ports(value, &path, result)?;
-            } else if key == "inputs" {
-                if let Some(values) = value.as_array() {
-                    for (index, value) in values.iter().enumerate() {
-                        ports(value, &format!("{path}.{index}"), result)?;
-                    }
+            } else if key == "inputs"
+                && let Some(values) = value.as_array()
+            {
+                for (index, value) in values.iter().enumerate() {
+                    ports(value, &format!("{path}.{index}"), result)?;
                 }
             }
         }
@@ -202,10 +202,10 @@ fn parameters(
         let (mut minimum, mut maximum, mut exclusive, mut step) = (None, None, false, 0.1);
         let unit = if key.ends_with("_deg") {
             "degrees"
-        } else if key.ends_with("_m") {
-            "metres"
         } else if key == "curvature_scale_per_m" {
             "1/metre"
+        } else if key.ends_with("_m") {
+            "metres"
         } else if key == "gradient_threshold" {
             "metres/metre"
         } else if key == "scale_anchors" {
@@ -525,6 +525,19 @@ mod tests {
             found.sort_by_key(|(_, t)| format!("{t:?}"));
             expected.sort_by_key(|(_, t)| format!("{t:?}"));
             assert_eq!(found, expected, "{}", terrain_operation_key(&node).unwrap());
+        }
+    }
+    #[test]
+    fn physical_units_distinguish_curvature_from_length_and_angles_from_bearings() {
+        let node = default_terrain_node("local_curvature_light_v1", &[], None).unwrap();
+        let parameters = terrain_node_parameters(&node).unwrap();
+        for (key, unit) in [
+            ("curvature_scale_per_m", "1/metre"),
+            ("radius_m", "metres"),
+            ("altitude_deg", "degrees"),
+            ("azimuth_deg", "degrees"),
+        ] {
+            assert_eq!(parameters.iter().find(|p| p.key == key).unwrap().unit, unit);
         }
     }
     #[test]

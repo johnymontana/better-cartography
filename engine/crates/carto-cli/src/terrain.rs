@@ -179,9 +179,7 @@ pub fn run(action: TerrainAction) -> Result<()> {
         TerrainAction::Presets => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(
-                    &carto_session::terrain::builtin_terrain_presets()?
-                )?
+                serde_json::to_string_pretty(&carto_session::terrain::builtin_terrain_presets()?)?
             );
             return Ok(());
         }

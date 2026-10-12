@@ -41,6 +41,18 @@ impl Session {
     }
 }
 
+/// Full frozen starter catalog, including the independent sky-view composition.
+pub fn builtin_terrain_presets() -> Result<Vec<TerrainPreset>, SessionError> {
+    let mut presets = builtin_generalization_presets()?;
+    let sky: TerrainPreset = serde_json::from_str(include_str!(
+        "presets/multidirectional-sky-view-25000-v1.json"
+    ))
+    .map_err(|e| error(e.to_string()))?;
+    sky.validate().map_err(diagnostics)?;
+    presets.push(sky);
+    Ok(presets)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,16 +112,4 @@ mod tests {
             }
         ));
     }
-}
-
-/// Full frozen starter catalog, including the independent sky-view composition.
-pub fn builtin_terrain_presets() -> Result<Vec<TerrainPreset>, SessionError> {
-    let mut presets = builtin_generalization_presets()?;
-    let sky: TerrainPreset = serde_json::from_str(include_str!(
-        "presets/multidirectional-sky-view-25000-v1.json"
-    ))
-    .map_err(|e| error(e.to_string()))?;
-    sky.validate().map_err(diagnostics)?;
-    presets.push(sky);
-    Ok(presets)
 }
