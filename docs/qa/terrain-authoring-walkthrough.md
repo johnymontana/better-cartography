@@ -1,14 +1,13 @@
 # Terrain v1 authoring walkthrough — #36
 
-**2026-10-12: first human attempt interrupted; acceptance remains pending.** This is
-the fixed task for [#36](https://github.com/johnymontana/better-cartography/issues/36),
-not a claim that a cartographer has completed it. Attempt 01 stopped at the Lake
-step with elapsed time unreported. Its original card and interrupted state are
-retained. A clarified revision 2 card completed a separate untimed replay on the
-first corrected app. Additional checks found disabled Undo in the floating editor;
-the final focus/selection correction passed 114 app tests and targeted native
-checks. Exact-merge CI for [PR #484](https://github.com/johnymontana/better-cartography/pull/484)
-and the new human result remain pending.
+**2026-10-12: owner reports the basic styling workflow completed in three minutes.**
+The owner said **“yes this worked under 5 minutes”**, then clarified **“3 minutes”**.
+This is self-reported 180 seconds at whole-minute precision, not an agent estimate
+or independently clocked literal card pass. The saved map has the correct graph
+and preset with recorded parameter, view and save-location variations below.
+Attempt 01 remains preserved as interrupted, with elapsed time unreported and the
+missing-curve cause unproven. Technical native closeout is separate from this
+accepted basic-workflow report; #36 and #40 are not closed by this document.
 Do not operate the app, change the package, build or render while the participant
 is working.
 
@@ -51,6 +50,53 @@ Contours and class polygons are linked from the selected terrain inspector;
 JSON, terminal, external editing, retouch, refresh, second reviewer or Eduard
 comparison is added to it. #476 integrity, #320 qualification and #40's broader
 visual/native acceptance remain separate.
+
+## Human attempt 02: reported result and artifact audit
+
+After the accepted #484 build and a fresh prepared starter, the owner
+[reported](https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6134009463)
+**“yes this worked under 5 minutes”**, then **“3 minutes”**. The basic-workflow
+result is accepted on that owner report: **180 seconds, whole-minute precision**.
+There are no independently recorded start/end timestamps. Waits, friction and
+additional help were not reported; an empty feedback field must not be interpreted
+as “none.” Prior exposure includes interrupted attempt 01; further rehearsal is
+unknown. No repeat human test is requested.
+
+The [durable attempt receipt](terrain-authoring-evidence/attempt-02.json) and
+[package audit](terrain-authoring-evidence/attempt-02-package-audit.json) preserve
+this distinction. The saved map has the intended 12-node chain, fine Mark 35°,
+Curve 7 feeding Lake/Flatten 10 with 60 m feather, default continuous Tint 11,
+Modulate 12 strength 1, and **My Alps** exactly matching the active pipeline at
+1:25,000. The hidden lake descriptor, 368 × 528/30 m EPSG:2056 grid, pinned
+projection operation, managed DEM and dependency-manifest bytes are verified.
+
+Three variations are recorded without attributing a product defect or user error:
+
+- The curve midpoint was saved as **(0.5, 0.7)** rather than the card's (0.5, 0.6).
+- The view changed while the processing grid, map scale, CRS and zero rotation stayed
+  intact.
+- The edited starter was saved in place; the expected `output/My Alps.bcarto` was
+  absent. The filesystem audit does not establish the participant's Save As or
+  close/reopen actions. The separate agent replay below supplies that technical
+  verification, not additional human timing.
+
+The original saved package was read only and copied to an immutable postrun
+snapshot. Its project SHA-256 is
+`b6358d62d2dbc054080c41dc9f593ac548ca685f37de6871e74ea56416f1bb08`.
+Sixteen of eighteen literal package checks matched; the exact curve-value and
+view checks record the two differences above. The graph structure and every other
+operation value matched. Database container bytes were inventoried without a new
+semantic SQL query. This is an accepted reported basic workflow, **not a strict
+literal card pass or a claim that every human action was observed**.
+
+The attempt used committed source `4cfb4be599611f2e5a19cf1b77a318c4695d6b15`,
+merged by [PR #484](https://github.com/johnymontana/better-cartography/pull/484) as
+`cfc7cd2711287730738a9344c373edd31f3b1f7f`. Exact merge
+`db96dea27971b02e1aa942101866c6f109c243c3` passed all 19 workflow stages:
+1,271 Rust tests (eight existing ignored), 114 app tests and 21 Python tests,
+with actual GPU and terrain fixtures required. The workflow did not require an
+engine A/B comparison for this app/docs-only change. The identified QA app uses
+Swift Debug / Rust Release; this does not establish Release performance.
 
 ## Executed rehearsal and limits
 
@@ -111,8 +157,9 @@ waiting for the popover to close and confirming row 7 before editing its point.
 The Lake step stops if row 7 is absent and returns to verify the curve addition;
 it does not silently use shade 5. Tint explicitly selects shade 10 after confirming
 the Lake addition. The task, parameters and continuous <300-second threshold are
-unchanged. Any retry is a fresh attempt 02 with its own starter, exact card hash,
-product/replay receipt, elapsed time and disclosed familiarity/help.
+unchanged. Attempt 02 used its own starter, exact card hash and product/replay
+receipt. Its reported result and disclosed limitations are recorded above; attempt 01 was not
+rewritten or removed.
 
 The original attempt-01 card SHA-256 remains
 `f7ef64d4ac451d899a82bd506c0c09e18d1d2476a9d7379734dfc2a6dd57225e`.
@@ -172,9 +219,10 @@ tests in 16 suites passed**. Native checks then confirmed:
 The full six-step replay belongs to the first candidate. The final candidate ran
 these changed focus/selection paths, **not another full six-step replay**. Its
 product receipt records the source diff and hashes on top of `a4f8312`, avoiding
-attribution of the final changes to that earlier commit alone. Human retry remains
-pending. [PR #484](https://github.com/johnymontana/better-cartography/pull/484) will
-record the exact-merge CI and final source outcome; that run has not passed yet.
+attribution of the final changes to that earlier commit alone.
+[PR #484](https://github.com/johnymontana/better-cartography/pull/484#issuecomment-6133579047)
+subsequently passed exact-merge CI and merged; its final source and counts are
+recorded with attempt 02 above.
 
 Local evidence is retained under `/tmp/m2-36-step4-repro/`:
 `candidate-product-receipt.json`, `validation-after-cache-repair/result.json`,
@@ -184,7 +232,8 @@ Local evidence is retained under `/tmp/m2-36-step4-repro/`:
 `validation-focus-fix/result.json`, `final-focus-native-checks.json`,
 `portable-helper-build.log` and `candidate-setup-command.json`; setup is
 `/tmp/m2-36-candidate-rehearsal/setup-result.json`. These identify a **Swift Debug /
-Rust Release** candidate and untimed native checks, not final CI or human acceptance.
+Rust Release** candidate and untimed native checks. The later exact CI and human
+report have their own receipts above.
 
 ## Reuse accepted checks; run only missing or changed paths
 
@@ -206,10 +255,21 @@ checks](https://github.com/johnymontana/better-cartography/issues/36#issuecommen
 the missing linked-source path/recovery gap now belongs to #476, superseding that
 historical comment's #318 ownership.
 
-Human timing/feedback and full unobscured Original inspection remain pending.
-The right-strip comparison above is the narrower executed evidence. The older
-declared keyboard matrix also names arrow nudges, for which no executed receipt
-was located in the consolidation; locate that evidence or make one bounded probe
-after the human attempt, outside its clock. Later app changes may require a narrow
-#471 autosave/invalid-cancel smoke, not an automatic repeat of every older check.
-Do not mark #36/#40 complete from this documentation.
+The [subsequent native receipt](terrain-authoring-evidence/final-native-checks.json)
+used a copy of the human artifact, preserving the immutable audit. It reopened
+with Final ready. From the editor-open Tint 12 baseline, Current was changed to
+Grayscale 6 and saved. Original selected Current=0/Original=1 and disabled editing
+controls; Current restored them. Done exposed Current grayscale and Save completed.
+The editor occluded most of Original; the earlier right-strip difference and
+owner workflow report are the visual comparison evidence.
+
+Right collapsed the Altitude 35.0 selection, Shift-Left selected the final 0, and
+typing 5 then Return produced 35.5° in the field and slider with Final ready.
+This supplements accepted Tab/Shift-Tab, Return and Escape checks. Slider/list
+arrow behavior without established keyboard focus was not qualified. These
+untimed actions used a disposable copy, outside the human clock.
+
+Accepted editor diagnostics and export checks support #36 native closeout.
+#476 owns the new local-input integrity matrix; #320 qualification and #40's
+broader visual/owner handoff remain separate. Later changes should receive
+focused regression checks where they affect accepted behavior.

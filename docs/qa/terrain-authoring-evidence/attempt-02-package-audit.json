@@ -1,0 +1,179 @@
+{
+  "status": "GRAPH_AND_SOURCE_VERIFIED_WITH_RECORDED_VARIATIONS",
+  "project_sha256": "b6358d62d2dbc054080c41dc9f593ac548ca685f37de6871e74ea56416f1bb08",
+  "checks": [
+    {
+      "check": "Exact twelve operation values and positional input graph",
+      "pass": false
+    },
+    {
+      "check": "Enabled nodes, exact bypasses and final output node 12",
+      "pass": true
+    },
+    {
+      "check": "Hidden Lake mask descriptor preserved",
+      "pass": true
+    },
+    {
+      "check": "Starting view preserved",
+      "pass": false
+    },
+    {
+      "check": "Map and processing CRS EPSG:2056; explicit 368 × 528 grid at 30 m",
+      "pass": true
+    },
+    {
+      "check": "Alps relief visibility flag enabled; scale 1:25,000; no unresolved legacy operation",
+      "pass": true
+    },
+    {
+      "check": "One managed 512 × 512 Float32 band-1 source in metres",
+      "pass": true
+    },
+    {
+      "check": "Managed DEM bytes equal original replay input and accepted setup hash",
+      "pass": true
+    },
+    {
+      "check": "Every managed descriptor matches exact file bytes",
+      "pass": true
+    },
+    {
+      "check": "Managed inventory contains exactly source plus dependency manifest",
+      "pass": true
+    },
+    {
+      "check": "Pinned dependency manifest identifies same source and bytes",
+      "pass": true
+    },
+    {
+      "check": "Stored horizontal operation and resources match rehearsed import contract",
+      "pass": true
+    },
+    {
+      "check": "My Alps preset exactly retains active pipeline and scale",
+      "pass": true
+    },
+    {
+      "check": "All other eleven operation values match the literal rubric",
+      "pass": true
+    },
+    {
+      "check": "Curve input is node 5, endpoints are 0/1 and midpoint input is 0.5",
+      "pass": true
+    },
+    {
+      "check": "Rehearsal starter matches setup original project bytes",
+      "pass": true
+    },
+    {
+      "check": "Source geotransform and preprocessing unchanged from fixed replay",
+      "pass": true
+    },
+    {
+      "check": "Snapshot copy stable and exact",
+      "pass": true
+    }
+  ],
+  "exact_rubric_mismatches": [
+    "Exact twelve operation values and positional input graph",
+    "Starting view preserved"
+  ],
+  "differences": [
+    {
+      "field": "Curve7.points[1]",
+      "card_expected": [
+        0.5,
+        0.6
+      ],
+      "saved_actual": [
+        0.5,
+        0.7
+      ],
+      "classification": "Parameter variation: the correct graph and preset retain the actual value 0.7. No product defect is inferred."
+    },
+    {
+      "field": "project.view",
+      "card_expected": {
+        "extent": {
+          "min_x": 2608116.6749807,
+          "min_y": 1110477.39397941,
+          "max_x": 2612346.6749807,
+          "max_y": 1114767.39397941
+        },
+        "rotation_deg": 0.0
+      },
+      "saved_actual": {
+        "extent": {
+          "min_x": 2606045.213290315,
+          "min_y": 1108666.6431722268,
+          "max_x": 2616263.612544717,
+          "max_y": 1115842.2302042067
+        },
+        "rotation_deg": 0.0
+      },
+      "classification": "Navigation variation: processing grid, map scale and CRS are unchanged. No product defect is inferred."
+    },
+    {
+      "field": "save destination",
+      "card_expected": "<attempt directory>/output/My Alps.bcarto",
+      "observed_saved_package": "<attempt directory>/Alps styling starter.bcarto",
+      "output_directory_empty": true,
+      "classification": "requested Save As artifact not found in output; starter saved in place. Save As and close/reopen cannot be established by this filesystem audit."
+    }
+  ],
+  "inventory": {
+    "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+      "bytes": 1049710,
+      "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+    },
+    "assets/terrain/c5c7b76f98beada6ae0fec5334903e1b8a5016e7aed949fddecc75feaa593888.bin": {
+      "bytes": 729,
+      "sha256": "c5c7b76f98beada6ae0fec5334903e1b8a5016e7aed949fddecc75feaa593888"
+    },
+    "data.duckdb": {
+      "bytes": 798720,
+      "sha256": "eabda401c1636befb3af682439d23508ee6e3defc8f79a28cd507a7d5e465628"
+    },
+    "manifest.json": {
+      "bytes": 105,
+      "sha256": "b010fc8ea2917d6ea6e517810b517eae21f1cb162e2b73f40bb5618d2cd095b3"
+    },
+    "project.json": {
+      "bytes": 21649,
+      "sha256": "b6358d62d2dbc054080c41dc9f593ac548ca685f37de6871e74ea56416f1bb08"
+    }
+  },
+  "preset": {
+    "name": "My Alps",
+    "revision": 1,
+    "pipeline_exactly_matches_active": true,
+    "map_scale_denominator": 25000.0
+  },
+  "processing_grid": {
+    "crs": {
+      "kind": "epsg",
+      "code": 2056
+    },
+    "origin": [
+      2604720.0,
+      1120560.0
+    ],
+    "resolution_m": 30.0,
+    "width": 368,
+    "height": 528
+  },
+  "pipeline_canonical_json_sha256": "d824a9c22687054b8d568e0a3224ce3790e41f421709b3ca46c99f0a7d1bdc89",
+  "horizontal_operation_canonical_json_sha256": "45dd59273ef64c425106dfe26e1f308d95335fb2bcf658854755be40f48fb640",
+  "scope": "Compact derivative of the immutable read-only package audit. The original SHA-256 is retained; parameter and navigation differences are recorded without treating them as product defects.",
+  "raw_audit_sha256": "f08ed2afe14c566855edc32fa71d6ab8b38e2df746b2bea3ed03b54ba341d88b",
+  "snapshot_copy_before_after_identical": true,
+  "inspected_package": "<attempt directory>/Alps styling starter.bcarto",
+  "expected_output": "<attempt directory>/output/My Alps.bcarto",
+  "human_timing": "See attempt-02.json; no stopwatch evidence is derived from this artifact.",
+  "limitations": [
+    "No database semantic re-query.",
+    "No GUI observation or saved/reopened-action inference.",
+    "All source and manifest file hashes verified; existing source files were not modified."
+  ]
+}
