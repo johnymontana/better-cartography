@@ -70,6 +70,9 @@ struct TerrainSettingsSheet: View {
             }
         }
         .padding(24).frame(width: 510)
+        // preferredContentSize measures the vertical ideal. Use that same
+        // height after asynchronous verification inserts a status message.
+        .fixedSize(horizontal: false, vertical: true)
         .onChange(of: document.state.revision, initial: true) { load() }
         .onDisappear { cancelDraft() }
     }

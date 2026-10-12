@@ -20,6 +20,9 @@ struct TerrainDiagnosticsView: View {
                     .frame(height: maximumHeight)
                 }
                 .frame(maxHeight: maximumHeight)
+                // Match the capped ideal height used by AppKit's hosting
+                // controller instead of expanding into a later height proposal.
+                .fixedSize(horizontal: false, vertical: true)
             } else {
                 text
             }
