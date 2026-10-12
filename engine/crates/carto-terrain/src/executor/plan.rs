@@ -111,6 +111,7 @@ pub(crate) struct Step {
     pub node: TerrainNode,
     pub inputs: Vec<usize>,
     pub canonical_cpu: bool,
+    semantic: Vec<u8>,
 }
 #[derive(Debug, Clone)]
 pub struct CompiledTerrainPlan {
@@ -119,6 +120,8 @@ pub struct CompiledTerrainPlan {
     pub(crate) edges: Vec<Vec<(usize, CellInsets)>>,
     pub(crate) output: usize,
     pub(crate) identity: [u8; 32],
+    context_identity: [u8; 32],
+    pub(crate) elevation_identity: [u8; 32],
     pub(crate) quality: TerrainQuality,
 }
 impl CompiledTerrainPlan {
@@ -135,7 +138,20 @@ impl CompiledTerrainPlan {
             .as_ref()
             .ok_or_else(|| invalid("missing processing grid"))?
             .grid;
-        let identity = document
+        // Source identity deliberately excludes graph nodes, presets, display
+        // state and map scale. Each numeric consumer adds only its own semantics.
+        let identity = serde_json::to_vec(&(
+            "elevation-source-v1",
+            document.version,
+            &document.sources,
+            &document.preprocessing,
+        ))
+        .map_err(|e| invalid(e.to_string()))?;
+        let mut plan = Self::from_pipeline(&document.pipeline, grid, quality, &identity)?;
+        // The public plan identity describes the entire prepared document,
+        // including authoring intent such as map scale. It is deliberately
+        // separate from the selective numeric identities used by the node LRU.
+        let full_identity = document
             .cache_key_material(
                 GridWindow {
                     x: 0,
@@ -147,7 +163,11 @@ impl CompiledTerrainPlan {
                 "executor-shading-v1-r2",
             )
             .map_err(|e| invalid(format!("{e:?}")))?;
-        Self::from_pipeline(&document.pipeline, grid, quality, identity.as_bytes())
+        let mut hash = Sha256::new();
+        hash.update(full_identity.as_bytes());
+        hash.update(super::compiled_kernel_identity());
+        plan.identity = hash.finalize().into();
+        Ok(plan)
     }
     /// Runtime-only procedural/test providers have no durable source document.
     /// Their caller supplies an immutable content revision, never a view generation.
@@ -193,6 +213,25 @@ impl CompiledTerrainPlan {
                     | TerrainOperation::AspectDegreesV1 { elevation } => {
                         vec![(*elevation, CellInsets::radius(1))]
                     }
+                    TerrainOperation::VectorMaskV1 { .. } => vec![],
+                    TerrainOperation::FeatherMaskV1 { mask, sigma_m } => vec![(
+                        *mask,
+                        CellInsets::radius(crate::masks::feather_radius(
+                            *sigma_m,
+                            grid.resolution_m,
+                        )?),
+                    )],
+                    TerrainOperation::ElevationMaskV1 { .. }
+                    | TerrainOperation::SlopeMaskV1 { .. }
+                    | TerrainOperation::AspectMaskV1 { .. }
+                    | TerrainOperation::InvertMaskV1 { .. }
+                    | TerrainOperation::CombineMaskV1 { .. }
+                    | TerrainOperation::FlattenShadeV1 { .. } => node
+                        .operation
+                        .typed_inputs()
+                        .into_iter()
+                        .map(|(i, _)| (i, CellInsets::default()))
+                        .collect(),
                     TerrainOperation::ShadeToColorV1 { shade } => {
                         vec![(*shade, CellInsets::default())]
                     }
@@ -270,11 +309,13 @@ impl CompiledTerrainPlan {
                 node: node.clone(),
                 inputs: dependencies.iter().map(|(input, _)| *input).collect(),
                 canonical_cpu: false,
+                semantic: semantic_operation(&node.operation)?,
             });
             edges.push(dependencies);
             indices.insert(id, steps.len());
         }
         let output = index(pipeline.output, &indices)?;
+        // Hard thresholds and sensitive transfers require canonical ancestors.
         // A sensitive transfer can amplify ordinary same-input CPU/Metal
         // roundoff into a visible difference. In the regression plane, Classic
         // differed by one ULP, but gamma=10 amplified it to 0.1686 versus zero.
@@ -318,6 +359,20 @@ impl CompiledTerrainPlan {
         for (i, step) in steps.iter_mut().enumerate() {
             step.canonical_cpu = canonical[i + 1] && step.node.enabled;
         }
+        let context_identity: [u8; 32] = Sha256::digest(
+            serde_json::to_vec(&(
+                "terrain-node-context-v1",
+                grid,
+                quality,
+                super::compiled_kernel_identity(),
+            ))
+            .map_err(|e| invalid(e.to_string()))?,
+        )
+        .into();
+        let mut source = Sha256::new();
+        source.update(context_identity);
+        source.update(identity);
+        let elevation_identity = source.finalize().into();
         let mut hash = Sha256::new();
         hash.update(identity);
         hash.update(super::compiled_kernel_identity());
@@ -330,11 +385,36 @@ impl CompiledTerrainPlan {
             edges,
             output,
             identity: hash.finalize().into(),
+            context_identity,
+            elevation_identity,
             quality,
         })
     }
+    pub(crate) fn node_identity(
+        &self,
+        index: usize,
+        inputs: &[[u8; 32]],
+        external: Option<[u8; 32]>,
+        producer: &str,
+    ) -> [u8; 32] {
+        let step = &self.steps[index - 1];
+        if !step.node.enabled {
+            return inputs[step.inputs[0]];
+        }
+        let mut hash = Sha256::new();
+        hash.update(self.context_identity);
+        hash.update(&step.semantic);
+        hash.update(producer.as_bytes());
+        for &input in &step.inputs {
+            hash.update(inputs[input]);
+        }
+        if let Some(revision) = external {
+            hash.update(revision);
+        }
+        hash.finalize().into()
+    }
     pub fn requires_canonical_cpu_preparation(&self) -> bool {
-        self.steps.iter().any(|step| step.canonical_cpu)
+        self.steps.iter().any(|s| s.canonical_cpu)
     }
     pub fn grid(&self) -> &ProcessingGrid {
         &self.grid
@@ -359,6 +439,37 @@ fn index(input: TerrainInput, indices: &BTreeMap<TerrainNodeId, usize>) -> Resul
     }
 }
 
+// Remove only typed wiring identities; ordered dependency digests replace them.
+// String SQL predicates and all numeric/versioned operation parameters remain.
+fn semantic_operation(operation: &TerrainOperation) -> Result<Vec<u8>> {
+    fn normalize(value: &mut serde_json::Value) {
+        if value
+            .get("input")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| matches!(s, "node" | "original_elevation"))
+        {
+            *value = serde_json::json!({"input":"semantic_dependency"});
+            return;
+        }
+        match value {
+            serde_json::Value::Object(map) => {
+                for v in map.values_mut() {
+                    normalize(v);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for v in items {
+                    normalize(v);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut value = serde_json::to_value(operation).map_err(|e| invalid(e.to_string()))?;
+    normalize(&mut value);
+    serde_json::to_vec(&value).map_err(|e| invalid(e.to_string()))
+}
+
 /// Conservative parameter-only gain bound, independent of view/sample values.
 /// Keep ancestor marking separate from numeric dispatch so other hard-threshold
 /// operations can reuse it. This does not approximate a versioned equation.
@@ -372,6 +483,9 @@ fn needs_canonical_inputs(operation: &TerrainOperation) -> bool {
         // The joint channel gain can reach 1+strength, so prepare both branches
         // canonically before modulation instead of widening the 1e-4 gate.
         TerrainOperation::ModulateColorV1 { strength, .. } => *strength > 0.0,
+        TerrainOperation::ElevationMaskV1 { .. }
+        | TerrainOperation::SlopeMaskV1 { .. }
+        | TerrainOperation::AspectMaskV1 { .. } => true,
         TerrainOperation::LevelsV1 {
             input_range,
             gamma,

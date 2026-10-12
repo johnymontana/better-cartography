@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+#[path = "metal_masks.rs"]
+mod masks;
 pub fn kernel_bytes() -> &'static [u8] {
     #[cfg(target_os = "macos")]
     {
@@ -69,20 +72,23 @@ mod native {
     type Device = Retained<ProtocolObject<dyn MTLDevice>>;
     type Pipeline = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
     pub struct MetalBackend {
-        device: Device,
-        queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+        pub(super) device: Device,
+        pub(super) queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
         classic: Pipeline,
         color: Pipeline,
         physical: Pipeline,
         equal_four: Pipeline,
         combine: Pipeline,
+        pub(super) mask_point: Pipeline,
+        pub(super) mask_horizontal: Pipeline,
+        pub(super) mask_vertical: Pipeline,
         tone_scalar: Pipeline,
         tone_blend: Pipeline,
         tint: Pipeline,
         modulate: Pipeline,
-        allocation_failure: bool,
-        command_failure: bool,
-        cancel_after_submit: bool,
+        pub(super) allocation_failure: bool,
+        pub(super) command_failure: bool,
+        pub(super) cancel_after_submit: bool,
     }
     impl MetalBackend {
         pub fn new() -> Result<Self, String> {
@@ -107,6 +113,9 @@ mod native {
             let physical = make("physical_shading")?;
             let equal_four = make("legacy_equal_four")?;
             let combine = make("combine_shade")?;
+            let mask_point = make("mask_point")?;
+            let mask_horizontal = make("mask_feather_horizontal")?;
+            let mask_vertical = make("mask_feather_vertical")?;
             let tone_scalar = make("tone_scalar")?;
             let tone_blend = make("tone_blend")?;
             let tint = make("terrain_tint")?;
@@ -122,6 +131,9 @@ mod native {
                 physical,
                 equal_four,
                 combine,
+                mask_point,
+                mask_horizontal,
+                mask_vertical,
                 tone_scalar,
                 tone_blend,
                 tint,
@@ -154,6 +166,9 @@ mod native {
             }
             if matches!(op, TerrainOperation::TintV1 { .. }) {
                 return self.execute_tint(op, inputs, window, control, timing);
+            }
+            if super::masks::supports(op) {
+                return super::masks::execute(self, op, inputs, window, grid, control, timing);
             }
             if super::super::tone_cpu::owns(op) {
                 return self.execute_tone(op, inputs, window, grid, control, timing);

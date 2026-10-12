@@ -331,6 +331,15 @@ pub enum TerrainBlend {
     Overlay,
 }
 
+/// Fuzzy set operations on valid coverage, independent of color alpha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TerrainMaskCombine {
+    Union,
+    Intersection,
+    Subtract,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TerrainTintStop {
     /// Metres relative to TintV1.reference_m; never an implicit vertical datum.
@@ -338,6 +347,20 @@ pub struct TerrainTintStop {
     /// Durable UI color is unpremultiplied sRGB [0,1]. TintV1 converts to
     /// linear sRGB and premultiplies each stop before interpolating RGBA.
     pub srgb: [f64; 4],
+}
+
+/// Aspect bearings are clockwise from processing-grid north, in [0,360).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TerrainAspectRange {
+    FullCircle,
+    Sector { start_deg: f64, end_deg: f64 },
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TerrainFlatAspect {
+    Exclude,
+    Include,
 }
 
 /// Variant/version names identify exact math, not a runtime function registry.
@@ -413,6 +436,42 @@ pub enum TerrainOperation {
     ElevationMaskV1 {
         elevation: TerrainInput,
         range_m: [f64; 2],
+    },
+    SlopeMaskV1 {
+        slope: TerrainInput,
+        range_deg: [f64; 2],
+    },
+    /// Slope validity separates undefined flat aspect from missing support.
+    AspectMaskV1 {
+        slope: TerrainInput,
+        aspect: TerrainInput,
+        range: TerrainAspectRange,
+        flat: TerrainFlatAspect,
+    },
+    /// Explicit project polygon input. The SQL filter belongs to this mask,
+    /// not to display style rules; hidden layers remain usable inputs.
+    VectorMaskV1 {
+        layer: crate::LayerId,
+        filter: Option<String>,
+    },
+    InvertMaskV1 {
+        mask: TerrainInput,
+    },
+    CombineMaskV1 {
+        left: TerrainInput,
+        right: TerrainInput,
+        mode: TerrainMaskCombine,
+    },
+    /// Separable Gaussian at processing-cell centres; fixed 3-sigma support.
+    /// Missing support stays invalid. Zero sigma is an exact bypass.
+    FeatherMaskV1 {
+        mask: TerrainInput,
+        sigma_m: f64,
+    },
+    /// Removes relief variation toward neutral white; never changes alpha/DEM.
+    FlattenShadeV1 {
+        shade: TerrainInput,
+        mask: TerrainInput,
     },
     /// Premultiplied linear-light interpolation (or lower-stop step, including
     /// exact ties), endpoint clamping. Palette coordinate = elevation-reference_m.

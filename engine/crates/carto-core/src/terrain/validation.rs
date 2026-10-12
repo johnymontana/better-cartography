@@ -302,8 +302,15 @@ impl TerrainOperation {
             | Self::LevelsV1 { .. }
             | Self::ClampShadeV1 { .. }
             | Self::BlurShadeV1 { .. }
-            | Self::UnsharpShadeV1 { .. } => ScalarShade,
-            Self::ElevationMaskV1 { .. } => Mask,
+            | Self::UnsharpShadeV1 { .. }
+            | Self::FlattenShadeV1 { .. } => ScalarShade,
+            Self::ElevationMaskV1 { .. }
+            | Self::SlopeMaskV1 { .. }
+            | Self::AspectMaskV1 { .. }
+            | Self::VectorMaskV1 { .. }
+            | Self::InvertMaskV1 { .. }
+            | Self::CombineMaskV1 { .. }
+            | Self::FeatherMaskV1 { .. } => Mask,
             Self::TintV1 { .. }
             | Self::ModulateColorV1 { .. }
             | Self::ShadeToColorV1 { .. }
@@ -325,6 +332,14 @@ impl TerrainOperation {
             | Self::Multidirectional { elevation, .. }
             | Self::ElevationMaskV1 { elevation, .. }
             | Self::TintV1 { elevation, .. } => vec![(*elevation, Elevation)],
+            Self::SlopeMaskV1 { slope, .. } => vec![(*slope, SlopeDegrees)],
+            Self::AspectMaskV1 { slope, aspect, .. } => {
+                vec![(*slope, SlopeDegrees), (*aspect, AspectDegrees)]
+            }
+            Self::VectorMaskV1 { .. } => vec![],
+            Self::InvertMaskV1 { mask } | Self::FeatherMaskV1 { mask, .. } => vec![(*mask, Mask)],
+            Self::CombineMaskV1 { left, right, .. } => vec![(*left, Mask), (*right, Mask)],
+            Self::FlattenShadeV1 { shade, mask } => vec![(*shade, ScalarShade), (*mask, Mask)],
             Self::CombineShadeV1 { inputs } => {
                 inputs.iter().map(|x| (x.input, ScalarShade)).collect()
             }
@@ -386,6 +401,13 @@ impl TerrainOperation {
             Self::BlurShadeV1 { .. } => "scalar-gaussian-blur/1",
             Self::UnsharpShadeV1 { .. } => "scalar-unsharp/1",
             Self::ElevationMaskV1 { .. } => "elevation-mask/1",
+            Self::SlopeMaskV1 { .. } => "slope-mask/1",
+            Self::AspectMaskV1 { .. } => "aspect-mask/1",
+            Self::VectorMaskV1 { .. } => "vector-coverage-4x4/1",
+            Self::InvertMaskV1 { .. } => "invert-mask/1",
+            Self::CombineMaskV1 { .. } => "combine-mask/1",
+            Self::FeatherMaskV1 { .. } => "gaussian-mask-3sigma/1",
+            Self::FlattenShadeV1 { .. } => "flatten-shade/1",
             Self::TintV1 { .. } => "linear-srgb-tint/1",
             Self::ModulateColorV1 { .. } => "premultiplied-color-shade-modulation/1",
             Self::ShadeToColorV1 { .. } => "linear-grey/1",
@@ -464,6 +486,29 @@ impl TerrainOperation {
                     && (0.0..=8.0).contains(amount)
             }
             Self::ElevationMaskV1 { range_m, .. } => range(*range_m),
+            Self::SlopeMaskV1 { range_deg, .. } => {
+                range(*range_deg) && range_deg[0] >= 0. && range_deg[1] <= 90.
+            }
+            Self::AspectMaskV1 { range, .. } => match range {
+                TerrainAspectRange::FullCircle => true,
+                TerrainAspectRange::Sector { start_deg, end_deg } => {
+                    finite(*start_deg)
+                        && finite(*end_deg)
+                        && (0.0..360.0).contains(start_deg)
+                        && (0.0..360.0).contains(end_deg)
+                        && start_deg != end_deg
+                }
+            },
+            Self::VectorMaskV1 { layer, filter } => {
+                !layer.0.is_nil()
+                    && filter
+                        .as_ref()
+                        .is_none_or(|s| !s.trim().is_empty() && s.len() <= 65536)
+            }
+            Self::InvertMaskV1 { .. }
+            | Self::CombineMaskV1 { .. }
+            | Self::FlattenShadeV1 { .. } => true,
+            Self::FeatherMaskV1 { sigma_m, .. } => finite(*sigma_m) && *sigma_m >= 0.0,
             Self::TintV1 {
                 stops, reference_m, ..
             } => {

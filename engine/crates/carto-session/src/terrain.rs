@@ -18,6 +18,7 @@ pub use carto_terrain::{
 pub use crate::TerrainSourceOwnership;
 use crate::{LayerSummary, Session, SessionError, TerrainAssetStore};
 pub use carto_core::Crs;
+pub use carto_core::LayerId as MaskLayerId;
 use carto_core::command::{AddLayer, ApplyTerrainEdit, MoveLayer, SetTerrainPreset};
 pub use carto_core::terrain::*;
 use carto_core::{Layer, LayerId, LayerKind};
@@ -85,6 +86,19 @@ struct Lifecycle {
     alive: AtomicBool,
     writable: AtomicBool,
     jobs: Mutex<Vec<Weak<TerrainReadControl>>>,
+}
+/// Read-only worker snapshots remain usable for locked documents but must not
+/// publish after their owning document closes or its session is replaced.
+#[derive(Clone)]
+pub(crate) struct TerrainReadGuard(Arc<Lifecycle>);
+impl TerrainReadGuard {
+    pub(crate) fn check(&self) -> Result<(), SessionError> {
+        if self.0.alive.load(Ordering::Acquire) {
+            Ok(())
+        } else {
+            Err(SessionError::Cancelled)
+        }
+    }
 }
 impl Default for Lifecycle {
     fn default() -> Self {
@@ -344,6 +358,15 @@ impl Session {
                 });
             }
         }
+        for mask in self.terrain_mask_metadata(id)? {
+            if let Some(message) = mask.diagnostic {
+                diagnostics.push(TerrainDiagnostic {
+                    code: TerrainErrorCode::DanglingInput,
+                    path: format!("pipeline.nodes.{}", mask.node.0),
+                    message,
+                });
+            }
+        }
         Ok(TerrainSummary {
             layer_id: id.into(),
             document,
@@ -358,6 +381,11 @@ impl Session {
                 .map_scale_denominator
                 .ok_or_else(|| error("legacy terrain map scale is unresolved"))?,
         })
+    }
+    pub(crate) fn terrain_read_guard(&self) -> Result<TerrainReadGuard, SessionError> {
+        let guard = TerrainReadGuard(self.terrain_authoring.lifecycle.clone());
+        guard.check()?;
+        Ok(guard)
     }
     pub(crate) fn terrain_instance(&self) -> u64 {
         self.terrain_authoring.instance
@@ -844,6 +872,21 @@ fn remap_operation(operation: &mut TerrainOperation, ids: &BTreeMap<TerrainNodeI
         | AspectDegreesV1 { elevation }
         | ElevationMaskV1 { elevation, .. }
         | TintV1 { elevation, .. } => remap_input(elevation, ids),
+        VectorMaskV1 { .. } => {}
+        SlopeMaskV1 { slope, .. } => remap_input(slope, ids),
+        AspectMaskV1 { slope, aspect, .. } => {
+            remap_input(slope, ids);
+            remap_input(aspect, ids);
+        }
+        InvertMaskV1 { mask } | FeatherMaskV1 { mask, .. } => remap_input(mask, ids),
+        CombineMaskV1 { left, right, .. } => {
+            remap_input(left, ids);
+            remap_input(right, ids);
+        }
+        FlattenShadeV1 { shade, mask } => {
+            remap_input(shade, ids);
+            remap_input(mask, ids);
+        }
         CombineShadeV1 { inputs } => {
             for input in inputs {
                 remap_input(&mut input.input, ids);

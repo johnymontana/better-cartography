@@ -8,6 +8,9 @@ use std::{
 };
 pub type ProviderFactory =
     Arc<dyn Fn(&TerrainReadControl) -> Result<Box<dyn ElevationProvider>> + Send + Sync>;
+pub type MaskProviderFactory = Arc<
+    dyn Fn(&TerrainReadControl) -> Result<Box<dyn crate::masks::VectorMaskProvider>> + Send + Sync,
+>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PreviewChannel(pub u128);
 #[derive(Clone, Copy)]
@@ -18,6 +21,7 @@ struct Ticket {
 struct Job {
     plan: Arc<CompiledTerrainPlan>,
     factory: ProviderFactory,
+    masks: Option<MaskProviderFactory>,
     window: GridWindow,
     control: TerrainReadControl,
     ticket: Ticket,
@@ -160,9 +164,14 @@ impl TerrainScheduler {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         job.control.check_cancelled()?;
                         let mut provider = (job.factory)(&job.control)?;
-                        executor.execute_window(
+                        let mut masks: Box<dyn crate::masks::VectorMaskProvider> = match job.masks {
+                            Some(factory) => factory(&job.control)?,
+                            None => Box::new(crate::masks::NoVectorMasks),
+                        };
+                        executor.execute_window_with_masks(
                             &job.plan,
                             provider.as_mut(),
+                            masks.as_mut(),
                             job.window,
                             &job.control,
                         )
@@ -205,6 +214,7 @@ impl TerrainScheduler {
             },
             plan,
             factory,
+            None,
             window,
         )
     }
@@ -221,6 +231,47 @@ impl TerrainScheduler {
             },
             plan,
             factory,
+            None,
+            window,
+        )
+    }
+    /// Mask acquisition is performed by the worker under the same cancellation
+    /// and memory ledger as DEM acquisition. Factories must return pinned inputs.
+    pub fn submit_preview_with_masks(
+        &self,
+        channel: PreviewChannel,
+        generation: u64,
+        plan: Arc<CompiledTerrainPlan>,
+        factory: ProviderFactory,
+        masks: MaskProviderFactory,
+        window: GridWindow,
+    ) -> Result<JobHandle> {
+        self.submit(
+            Ticket {
+                channel: Some(channel),
+                generation,
+            },
+            plan,
+            factory,
+            Some(masks),
+            window,
+        )
+    }
+    pub fn submit_export_with_masks(
+        &self,
+        plan: Arc<CompiledTerrainPlan>,
+        factory: ProviderFactory,
+        masks: MaskProviderFactory,
+        window: GridWindow,
+    ) -> Result<JobHandle> {
+        self.submit(
+            Ticket {
+                channel: None,
+                generation: 0,
+            },
+            plan,
+            factory,
+            Some(masks),
             window,
         )
     }
@@ -229,6 +280,7 @@ impl TerrainScheduler {
         ticket: Ticket,
         plan: Arc<CompiledTerrainPlan>,
         factory: ProviderFactory,
+        masks: Option<MaskProviderFactory>,
         window: GridWindow,
     ) -> Result<JobHandle> {
         plan.required_windows(window)?;
@@ -275,6 +327,7 @@ impl TerrainScheduler {
         let job = Job {
             plan,
             factory,
+            masks,
             window,
             control: control.clone(),
             ticket,
