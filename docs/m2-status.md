@@ -15,8 +15,8 @@ Read [AGENTS.md](../AGENTS.md) and
 
 The record began on 2026-10-11 at main `dd1fc4bc696118928e220c0ab2aed22f2e58a675`.
 The scope reconciliation recorded main `35df1df90edf860ef00613f994caa3cb8f78110d`.
-The current integration baseline, after #480, #471, #32 and #312 closed, is main
-`2cc3058b480d705ca86630542d1607da51879720`.
+The current integration baseline, after #480, #471, #32, #312 and #313 closed, is main
+`30243e4c8deded96a33184bab8ff332f9b773824`.
 Scene integration, native editor implementation and Final export are merged; open
 algorithm acceptance, editor correctness/walkthrough, local-input integrity and v1
 qualification are distinguished below. Historical test tuples remain evidence for
@@ -45,8 +45,8 @@ Dependencies must merge before implementation of dependent features begins.
 | #32 | Ground-unit generalization and map-scale blend | Closed by [PR #470](https://github.com/johnymontana/better-cartography/pull/470), merged as `e220e49e` after exact-current-base CI and review of [executed engineering/DPI evidence](../testdata/terrain/generalization/final-export/README.md) |
 | #312 | Local light and horizon AO | Closed by [PR #474](https://github.com/johnymontana/better-cartography/pull/474), merged as `2cc3058b` after exact-current-base CI and review of [Alps/Somme, native Preview, Final export and executed portable-helper evidence](../testdata/terrain/local-illumination/README.md) |
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
-| #313 | Masks | Foundation #419 merged; [PR #473](https://github.com/johnymontana/better-cartography/pull/473) adds the fixed one-pixel exported-shoreline gate (144 old-base focused crossings passed); current-base full/exact CI and guarded merge remain pending |
-| #314 | Tint | Foundation #428 merged; composed tint/shade/lake and actual varying-ramp fixed-scale DPI closeout remain open; preserve existing CPU/Metal/persistence evidence |
+| #313 | Masks | Closed by [PR #473](https://github.com/johnymontana/better-cartography/pull/473), merged as `30243e4c` after exact-current-base CI, retaining the [fixed one-pixel exported-shoreline oracle](../testdata/terrain/shoreline-reference/README.md) |
+| #314 | Tint | Foundation #428 merged; varying-ramp fixed-scale DPI test integrated after #473 but not executed; existing composition/CPU/Metal/persistence evidence retained, native RGB edit validation pending |
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes merged in [#459](https://github.com/johnymontana/better-cartography/pull/459) after exact CI and final-product native checks |
 | #35, #315 | Scene integration and georeferenced raster/SVG export | Scene #462 accepted; export [#464](https://github.com/johnymontana/better-cartography/pull/464) merged as `a98be4e6` after exact CI/native/QGIS and CLI equivalence; #315 closed |
 | #36 | Native authoring | Implementation [#463](https://github.com/johnymontana/better-cartography/pull/463) merged as `0a5162de`; integrated verification and actual <300-second cartographer walkthrough remain open |
@@ -73,18 +73,16 @@ October 12 audit found ten open M2 issues and no explicit dependency on
 #317/#318/#477/#478/#479; references to them are dispositions. Milestone counters
 can include pull requests and are not the issue inventory.
 
-The #480 scope handoff, #471 focused-text correction, #32 generalization and #312
-local-illumination acceptance are closed after their exact-current-base gates;
+The #480 scope handoff, #471 focused-text correction, #32 generalization, #312
+local illumination and #313 masks are closed after their exact-current-base gates;
 #471's final native Tab/Shift-Tab check also passed.
 
-1. Finish #313/#473 acceptance, preserving its criteria and avoiding duplicate
-   algorithm implementation or unneeded runs.
-2. Finish #314 composition/DPI and #36 editor/walkthrough acceptance against accepted
+1. Finish #314 composition/DPI and #36 editor/walkthrough acceptance against accepted
    #35/#315 and the final editor fixes. #476 can proceed independently from its closed
    #29/#311/#35/#315 prerequisites; it need not wait for retouch or the human walkthrough.
-3. Qualify #320 on the accepted v1 artifact; complete #40's native, visual sanity and
+2. Qualify #320 on the accepted v1 artifact; complete #40's native, visual sanity and
    one-cartographer <300-second workflow, then obtain owner acceptance.
-4. Begin M3 #321/#41 under #50. Milestone 12 and optional milestone 10 do not block
+3. Begin M3 #321/#41 under #50. Milestone 12 and optional milestone 10 do not block
    this transition. After M3 acceptance, complete #317 → #318 → #477 → #478 → #479
    before M4. #317 supplies compatibility tests; #318 owns integrated replacement,
    so neither feature depends on the other's acceptance in a cycle.
@@ -269,10 +267,31 @@ has not edited #328, #50, #321, #41 or any other-milestone issue.**
   [Acceptance reconciliation](https://github.com/johnymontana/better-cartography/issues/312#issuecomment-6130058132)
   closes the issue's own criteria; #320 qualification, #40 v1 acceptance and #479's
   full human comparison remain separate.
-- **Open verification work:** #473 remains a draft PR, not an accepted output
-  merely because foundation code merged. #314's varying-ramp DPI extension is
-  source-reviewed but unexecuted; that review is not a pass. Reuse valid #315 and
-  foundation evidence only for the criterion and source/workload it actually covers.
+- **#313 closed:** [PR #473](https://github.com/johnymontana/better-cartography/pull/473)
+  merged as `30243e4c8deded96a33184bab8ff332f9b773824`, exactly matching tested tree
+  `2bdc98aec86787e186fc3a06dc7513e96ddcc8b0`. All 19 local-CI stages passed on merge
+  `f77c933f16f9a74476d6e428ee7694826e08fb3f`, base
+  `2cc3058b480d705ca86630542d1607da51879720`, head
+  `d1b1a4b20681960fb93e41866468985114c3416a`: **1,270 Rust / eight existing
+  ignored, 113 app, 21 Python**, with required GPU/fixtures and immutable cache
+  publication. Maximum interleaved scene regression was +0.5%, within the +10%
+  gate. Full log SHA-256:
+  `27bc9ab38730a65f9b23339934b543ae821e00125dc570b1335a0232697881ba`.
+  The unchanged shoreline test retains its declared one-pixel gate and fixture
+  scope; existing composition, alpha and selective-invalidation evidence remains
+  separate. This is not new #320 or human #40/#479 qualification.
+- **#314 source preparation:** the varying-color/varying-alpha ramp extension is
+  source-reviewed and integrated after #473, but uncompiled and unexecuted. Its
+  managed 1 m plane, explicit reference and independent shade-0.5 oracle use the
+  actual immutable Final PNG/worldfile path at 150/300/600 DPI, with predeclared
+  RGBA8 intervals and common-physical-footprint comparisons. Test SHA-256:
+  `53be3c416d34d092a20b65859b59d7429b9a2a970c80179448bd01460207928b`.
+  Accepted foundation/#35/#315 and current #473 checks separately cover composed
+  lake/tint/alpha, CPU/Metal, tiling and persistence; they do not execute this new
+  test. Reopened reference, stop-height and alpha edits with Undo/Redo passed.
+  The user confirmed the color chooser appears in the foreground; actual RGB
+  edit/persistence validation is still pending, and no picker defect is claimed.
+  #314 remains open pending those numerical/current-base and native gates.
 
 Local receipts retain detailed source/product hashes and logs:
 `/tmp/m2-471-focused-text-source/exact-ci-result.json`, `/tmp/m2-471-local-ci.log`,
@@ -491,8 +510,8 @@ on the declared grid-aligned fixture, not feather width or arbitrary subcell/
 curved geometry. [Fixture and oracle](../testdata/terrain/shoreline-reference/README.md).
 Accepted #35/#315 evidence separately covers canvas alignment, translucent alpha,
 selective dependency invalidation and restoration. [PR #473](https://github.com/johnymontana/better-cartography/pull/473)
-still requires current-base strict/full required-GPU-and-fixture checks and exact
-CI after integration. No new native, performance or human acceptance is inferred.
+passed current-base exact CI and merged as `30243e4c`; its exact tuple is recorded
+above. No new native, performance or human acceptance is inferred.
 
 The class-polygon implementation (#316) merged in PR #459. Its earlier
 `e5d3f65` candidate passed full local CI on merge `9bcfad0`, base `d46ed55`, with
