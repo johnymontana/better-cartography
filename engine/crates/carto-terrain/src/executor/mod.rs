@@ -324,7 +324,7 @@ impl TerrainExecutor {
                                 &step.node.operation,
                                 &tiles,
                                 w,
-                                plan,
+                                &plan.grid,
                                 control,
                                 &mut timing,
                             )
