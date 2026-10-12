@@ -4,8 +4,8 @@ M2 is in progress. This record begins on 2026-10-11 from main
 `dd1fc4bc696118928e220c0ab2aed22f2e58a675`, the published M1 internal preview.
 The contract, fixture, DEM provider and tiled executor foundations are merged.
 Terrain authoring, shading primitives, tone/blends, contours, generalization and
-the mask/tint foundations are merged. Integrated rendering and customer acceptance remain
-pending.
+the mask/tint foundations are merged. Integrated terrain rendering is now accepted;
+general authoring, Final export, qualification and customer acceptance remain pending.
 [Issue #40](https://github.com/johnymontana/better-cartography/issues/40) is the
 authoritative execution and acceptance index. Read `AGENTS.md` and
 [the M1 handoff](m1-status.md) before changing code.
@@ -29,8 +29,8 @@ Dependencies must merge before implementation of dependent features begins.
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
 | #313, #314 | Masks and tint | Mask foundation merged in [#419](https://github.com/johnymontana/better-cartography/pull/419); tint foundation merged in [#428](https://github.com/johnymontana/better-cartography/pull/428); downstream acceptance remains open |
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes merged in [#459](https://github.com/johnymontana/better-cartography/pull/459) after exact CI and final-product native checks |
-| #35, #315 | Scene integration and georeferenced raster/SVG export | Integrated scene/Zoom-to-All source passed 1,190 required-GPU/fixture and 71 app tests; exact-CI/native gates pending. Export follows #35 |
-| #36, #317, #318 | Native authoring, retouch, source refresh and offline integrity | Waiting for their listed dependencies |
+| #35, #315 | Scene integration and georeferenced raster/SVG export | Scene/Zoom-to-All accepted in [#462](https://github.com/johnymontana/better-cartography/pull/462) after exact CI and native checks; #315 export implementation is in progress |
+| #36, #317, #318 | Native authoring, retouch, source refresh and offline integrity | #36 implementation is in progress after #35; retouch and source management await their listed dependencies |
 | #320, #40 | Integrated qualification and human acceptance | Pending implementation |
 | #37, #319, #38, #39 | Optional dataset/neural research | Owner deferred to [separate follow-up](https://github.com/johnymontana/better-cartography/milestone/10); remains open |
 
@@ -418,8 +418,8 @@ above/below the exact Natural Earth Switzerland feature in EPSG:2056/3857, plus
 terrain-only and generalized relief. Images were inspected; ordinary vector/CRS
 commands preserved the complete terrain documents and managed hashes. These are
 functional readbacks, not timing, native UI or cartographer acceptance.
-Exact-current-base CI and native Natural Earth
-ordering/continuity/persistence acceptance remain pending; #35 is not accepted.
+At this checkpoint, exact-current-base CI and native Natural Earth
+ordering/continuity/persistence acceptance remained pending; #35 was not yet accepted.
 
 Initial native #35 QA observed one transient white terrain-only canvas after Zoom
 to All with Final-ready status; it later recovered, and a fresh unique-layer
@@ -430,5 +430,127 @@ correction uses actual post-build immutable image identity/dimensions/destinatio
 for picture keys, and exact submitted-image identity for fallback status. Three
 SkPicture readback regressions plus the gated status case pass in the 1,190-test
 required-GPU/fixture run. The original native timing is not conclusively attributed;
-corrected native acceptance and exact-merge CI are still pending.
+corrected native acceptance and exact-merge CI were still pending at that checkpoint.
 [Initial blocker and regression evidence](https://github.com/johnymontana/better-cartography/issues/35#issuecomment-6119515071).
+
+### Scene integration accepted (#35)
+
+The final scene implementation [#462](https://github.com/johnymontana/better-cartography/pull/462)
+merged as `2ceaf6cb2745b9fd96050111e068d0eb3353fca0`. Exact local CI passed
+merge `d60517f5c1400491255f16b99682133c1fe3e86b`, base
+`cebb148820ee31cb30167f89821c82a26c9b4de2`, head
+`461bfcea1b7555e084443165dc0ef0b545a66716`. GPU and pinned terrain fixtures were
+required: 1,190 Rust tests passed (eight existing ignores), 71 app tests and 21
+Python tests, with strict lint/schema, CLI smoke, bindings/app builds and all
+benchmark budgets. Maximum interleaved scene regression was +1.5%, below +10%.
+Immediately before merge, current refs and the tested parents/tree were checked;
+merged main has exactly the tested tree.
+
+Final-product native checks passed terrain-only fitting and same-UUID documents,
+terrain/vector composition in EPSG:2056 and EPSG:3857, same-document reprojection,
+pan/zoom alignment, masked lake flattening, tint/alpha, previous-Final status,
+rapid preset/visibility changes, independent stored generalization scale, locks,
+Undo/Redo, Save As and reopen. Source hashes and original vector feature IDs,
+attributes and WKB remained unchanged. Alternate layer orders were prepared as
+fixtures; the unsuccessful short row drags are not claimed as a reorder test.
+Close was tested with final work queued, without claiming exact GPU timing.
+
+The later blank screenshots were separately traced to occluded windows: raising
+the window exposed the already completed image without new render/worker events.
+That does not establish the cause of the original transient observation. Temporary
+tracing was removed; the verified clean native app retained its 121,752-byte terrain
+Metal payload. #35 is closed. Final export, broader node editing, physical-DPI
+qualification and the cartographers' visual review remain separate gates.
+[Final native and CI evidence](https://github.com/johnymontana/better-cartography/issues/35#issuecomment-6120386913).
+
+### Terrain editor implementation and local qualification (#36)
+
+The typed modeless terrain editor exposes named inputs, algorithm-specific
+controls, composition, presets, comparison and render cancellation. Its engine
+candidate passed formatting, strict workspace Clippy and 1,207 Rust tests with
+the GPU and pinned fixtures required (eight existing ignores). The integrated
+Debug app and 99 hostless tests across 15 suites pass with the document
+checkpoint correction below. Exact local merge CI passed on head `97cb8d3`,
+base `2ceaf6c`, merge `570247fd148b282a83e983c0512e934e7aff848e`
+(tree `c592c8bea5f8680f0b1db9be949b9645dc7bf0b8`): all workflow run
+steps, 21 cache-helper tests, the Rust/app suites, smoke renders/export and
+interleaved scene comparisons. The largest scene regression was 0.7% against
+the 10% gate. Native inspection subsequently prompted small header/preset
+selection corrections; their final-head CI is separate.
+
+Native checking reproduced two document-boundary failures: AppKit's delayed
+change-count notification could omit a just-accepted terrain edit from immediate
+autosave/close, and a custom activity queued from within an AppKit-owned save
+activity could deadlock Save and Quit. An initial activity-based correction
+passed the timer-autosave regression and a short native Save As/Quit sequence,
+but a longer curve-edit sequence reproduced another stall. The package retained
+an older curve while the document remained Edited. Tracing isolated completion-
+based in-place autosave under framework-owned work; direct delegated Save also
+deadlocked in a hostless probe. Wrapping scheduling in `continueActivity` did not
+resolve the deadlock and caused immediate-write failures. These activity-based
+approaches are superseded, not accepted as a complete fix.
+[Reproduced blocker and additional routes](https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6122490418).
+
+The replacement implementation tracks accepted engine model checkpoints,
+including exact Undo/Redo correspondence and a separate nonundoable asset epoch.
+Native save tokens acknowledge the captured model state, so an older write cannot
+clear a newer accepted command or pending draft. AppKit retains ownership of
+save activities and background serialization; the writer captures immutable
+package contents before unblocking interaction. No custom activity barrier or
+artificial change-count notification is needed. New regressions cover public
+save entry points, concurrent edits after capture, recovery, copies and stale
+save tokens. An actual background recovery initializer exposed main-actor assertions in
+change-count and dirty-state callbacks. Those callbacks now access only locked
+model state and pending-draft registration leases; the inherited recovery and
+background-query regressions pass. The remaining immediate Save/Close deadlock
+was reproduced natively with a valid numeric draft and no Return. Forced
+top-level Undo-group closure started AppKit safety work during preflight.
+Restoring normal event grouping removed that cycle; the checkpoint ledger
+already supplies immediate dirty-state visibility without artificial grouping.
+Caller-owned groups and native safety checks remain intact.
+
+Other native checks passed document Undo/Redo from the terrain tool, invalid
+Save As/Duplicate/actual Quit, draft cancellation and saved-package/asset equality
+in the short sequence. Panel actions preserve focused text Undo before document
+history; actual typing Undo/Redo and focus restoration after an invalid Duplicate
+or Quit alert pass. A same-node-ID preset replacement exposed a stale algorithm
+accessibility label; its narrow operation-identity correction passed native
+verification. On the final lifecycle candidate, immediate Cmd-S without Return persisted a
+curve midpoint from 0.60 to 0.65, and immediate Quit with another pending draft
+persisted 0.70 and exited. Native reopen displayed 0.70. Invalid Quit retained
+the exact rejected text and restored focus; Cancel Edit discarded only that
+draft. Document Undo/Save restored 0.70 after accepting 0.75; Redo/Save restored
+0.75. Managed terrain assets remained unchanged. The 99-test run includes
+public save/file-presenter routes, concurrent captured writes, copies, recovery
+and invalid-draft vetoes. Artificial writer gates have independent deadlines;
+concurrent-write setup settles its prior event before holding I/O, while the
+decisive immediate-draft Save/Close regression has no intervening yield.
+
+Further native checks passed numeric altitude editing and a complete slider
+drag, each restored with one document Undo; Save, Save As and Duplicate retained
+an invalid numeric draft with a finite-number diagnostic, and Escape restored
+the accepted value. Removing a referenced operation without a replacement was
+refused. Explicit compatible replacement, bypass assignment, disabling and
+typed-node addition remained undoable. A missing required input stayed
+correctable, and reordering changed only list order, not the saved node inputs.
+Saving while comparing Original left comparison and saved Current. Reset to
+Original was one Undo. Preset collisions refused silent replacement; rename,
+duplicate and explicit replacement persisted, and each tested Undo restored
+only that command. Replacement Undo preserved the independent terrain edit.
+Preset selection now follows successful save/rename/duplicate and clears when
+Undo removes its selected entry; failed commands retain the selection.
+
+Locked settings remained readable with mutation controls disabled. Verify
+Sources reported matching saved revisions. A cancelled render stayed cancelled
+after a canvas pan and editor reopen; explicit Retry started work again. Closing
+the parent during that work returned to the other open document. These are
+functional Debug checks, not Release latency/RSS qualification. Remaining
+composition, diagnostic and quality checks continue with the integrated export
+build; opaque request identity and draft/history races are covered separately
+by engine and hostless tests.
+
+These newly reproduced paths do not establish a fix for the older, unreproduced
+M1 Save hang (#293, open in M6). #36 remains open for remaining native composition,
+diagnostic and quality checks, the unaided cartographer walkthrough under
+300 seconds, and Final export equivalence through #315. No human M2 approval is
+inferred from automated or computer-use results.

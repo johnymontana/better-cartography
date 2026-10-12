@@ -13,6 +13,11 @@ final class PendingDocumentEdits {
     }
     private var entries: [UUID: Entry] = [:]
     private var flushing = false
+    fileprivate let pendingState: DocumentPendingState?
+
+    init(pendingState: DocumentPendingState? = nil) { self.pendingState = pendingState }
+
+    var hasPendingEdits: Bool { entries.values.contains { $0.edit != nil } }
 
     fileprivate func add(_ edit: PendingDocumentEdit) { entries[edit.id] = Entry(edit: edit) }
     fileprivate func remove(_ id: UUID) { entries.removeValue(forKey: id) }
@@ -48,6 +53,7 @@ final class PendingDocumentEdit {
     private weak var owner: PendingDocumentEdits?
     private var action: (@MainActor () -> Void)?
     private var delayedCommit: Task<Void, Never>?
+    private var pendingRegistration: DocumentPendingRegistration?
 
     func set(in owner: PendingDocumentEdits?, phase: PendingDocumentEdits.Phase,
              action: @escaping @MainActor () -> Void) {
@@ -56,6 +62,7 @@ final class PendingDocumentEdit {
         self.owner = owner
         self.phase = phase
         self.action = action
+        pendingRegistration = owner.pendingState?.register()
         owner.add(self)
     }
 
@@ -75,6 +82,7 @@ final class PendingDocumentEdit {
         owner?.remove(id)
         owner = nil
         action = nil
+        pendingRegistration = nil
     }
 
     fileprivate func take() -> (@MainActor () -> Void)? {
@@ -86,4 +94,25 @@ final class PendingDocumentEdit {
 
 extension EnvironmentValues {
     @Entry var pendingDocumentEdits: PendingDocumentEdits?
+}
+
+/// Dirty-state queries can originate on AppKit's concurrent recovery queue.
+/// Mirror only registration lifetime here, never callbacks or UI references.
+final class DocumentPendingState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var registrations = 0
+    var hasPendingEdits: Bool { lock.withLock { registrations != 0 } }
+    func register() -> DocumentPendingRegistration {
+        lock.withLock { registrations += 1 }
+        return DocumentPendingRegistration(state: self)
+    }
+    fileprivate func remove() { lock.withLock { registrations -= 1 } }
+}
+
+/// Owned by the view's draft, not the weak registry. Releasing a view therefore
+/// clears the mirror even when no explicit cancel/clear callback is delivered.
+final class DocumentPendingRegistration: Sendable {
+    private let state: DocumentPendingState
+    fileprivate init(state: DocumentPendingState) { self.state = state }
+    deinit { state.remove() }
 }

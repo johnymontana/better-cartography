@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use crate::{Engine, EngineError};
 use carto_session::terrain as core;
+mod editor;
 mod pipeline;
+pub use editor::*;
 mod render;
 pub use pipeline::*;
 pub use render::*;

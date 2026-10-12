@@ -15,10 +15,9 @@ extension UTType {
 /// swap the on-disk `data.duckdb` out from under an open connection. So the
 /// engine works on a copy in a per-document temporary directory and exports
 /// it into the package on every save (ADR 0003).
-final class MapDocument: NSDocument {
+final class MapDocument: DraftAwareDocument {
     let engine = Engine()
     @MainActor lazy var state = DocumentState()
-    @MainActor lazy var pendingEdits = PendingDocumentEdits()
     @MainActor lazy var terrainRequests = DocumentRequests()
 
     /// Only one clipboard render at a time; closing the document discards
@@ -57,16 +56,12 @@ final class MapDocument: NSDocument {
         #endif
     }
 
-    override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
-                           contextInfo: UnsafeMutableRawPointer?) {
-        // AppKit checks dirty state before deciding whether to call autosave.
-        // A pending accepted draft must participate in that save decision.
-        pendingEdits.flush()
-        super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
+    override func finishPendingDocumentEditPreflight() throws {
+        if try engine.endTerrainComparisons() { state.refresh(from: engine) }
     }
 
     override func close() {
-        pendingEdits.cancelAll()
+        discardPendingDocumentEdits()
         terrainRequests.close()
         try? engine.closeTerrainAuthoring()
         copySVGTask?.cancel()
@@ -75,34 +70,11 @@ final class MapDocument: NSDocument {
 
     // MARK: - Package I/O
 
-    override func save(_ sender: Any?) {
-        pendingEdits.flush()
-        super.save(sender)
-    }
-
-    override func saveAs(_ sender: Any?) {
-        pendingEdits.flush()
-        super.saveAs(sender)
-    }
-
-    override func autosave(withImplicitCancellability cancellable: Bool,
-                           completionHandler: @escaping (Error?) -> Void) {
-        // AppKit checks for unsaved changes before reaching save(to:...). A
-        // transient draft has no change count until it becomes one engine edit.
-        pendingEdits.flush()
-        super.autosave(withImplicitCancellability: cancellable, completionHandler: completionHandler)
-    }
-
-    override func duplicate() throws -> NSDocument {
-        // AppKit duplicates through writeSafely, bypassing save(to:...).
-        pendingEdits.flush()
-        return try super.duplicate()
-    }
-
     // URL callbacks avoid FileWrapper materializing multi-gigabyte terrain data.
     // The session privately owns its database and managed files after a read.
     nonisolated override func read(from url: URL, ofType typeName: String) throws {
         try DocumentPackageIO.read(engine: engine, from: url)
+        documentModelDidRead()
     }
 
     nonisolated override func write(to url: URL, ofType typeName: String,
@@ -118,17 +90,8 @@ final class MapDocument: NSDocument {
     override func canAsynchronouslyWrite(to url: URL, ofType typeName: String,
                                          for saveOperation: NSDocument.SaveOperationType) -> Bool { true }
 
-    override func save(to url: URL, ofType typeName: String,
-                       for saveOperation: NSDocument.SaveOperationType,
-                       completionHandler: @escaping (Error?) -> Void) {
-        // Covers autosave as well as explicit Save and Save As. Flushing is
-        // metadata-only and completes before AppKit starts the background writer.
-        pendingEdits.flush()
-        super.save(to: url, ofType: typeName, for: saveOperation, completionHandler: completionHandler)
-    }
-
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
-        pendingEdits.cancelAll()
+        discardPendingDocumentEdits()
         terrainRequests.cancelAll()
         try super.revert(toContentsOf: url, ofType: typeName)
         state.refresh(from: engine)
@@ -171,7 +134,7 @@ final class MapDocument: NSDocument {
             }
         }
         guard !names.isEmpty else { return }
-        updateChangeCount(.changeDone)
+        markDocumentNonUndoableChange()
         let alert = NSAlert()
         alert.messageText = names.count == 1 ? "Imported “\(names[0])”" : "Imported \(names.count) symbols"
         alert.informativeText = "Add a Pattern symbol layer and enter the imported file name. "
@@ -198,29 +161,40 @@ final class MapDocument: NSDocument {
     /// Mirror one engine history step into `NSUndoManager`, so Edit › Undo,
     /// the dirty dot and autosave all work.
     func registerEngineUndo(actionName: String, changesSchema: Bool = false) {
-        undoManager?.registerUndo(withTarget: self) { doc in
-            do {
-                try doc.engine.setTerrainWritable(writable: !doc.isLocked)
-                guard try doc.engine.undo() != nil else { return }
-                doc.registerEngineRedo(actionName: actionName, changesSchema: changesSchema)
-                if changesSchema { doc.state.schemas.reset() }
-                doc.changed()
-            } catch { doc.presentEngineError(error, title: "The edit couldn’t be undone.") }
-        }
-        undoManager?.setActionName(actionName)
+        let transition = recordDocumentModelCommand()
+        registerEngineUndo(actionName: actionName, changesSchema: changesSchema, transition: transition)
     }
 
-    private func registerEngineRedo(actionName: String, changesSchema: Bool) {
-        undoManager?.registerUndo(withTarget: self) { doc in
-            do {
-                try doc.engine.setTerrainWritable(writable: !doc.isLocked)
-                guard try doc.engine.redo() != nil else { return }
-                doc.registerEngineUndo(actionName: actionName, changesSchema: changesSchema)
-                if changesSchema { doc.state.schemas.reset() }
-                doc.changed()
-            } catch { doc.presentEngineError(error, title: "The edit couldn’t be redone.") }
+    private func registerEngineUndo(actionName: String, changesSchema: Bool,
+                                    transition: DocumentModelTransition) {
+        registerDocumentUndo(actionName: actionName) { manager in
+            manager.registerUndo(withTarget: self) { doc in
+                do {
+                    try doc.engine.setTerrainWritable(writable: !doc.isLocked)
+                    guard try doc.engine.undo() != nil else { return }
+                    doc.restoreDocumentModelState(transition, undo: true)
+                    doc.registerEngineRedo(actionName: actionName, changesSchema: changesSchema, transition: transition)
+                    if changesSchema { doc.state.schemas.reset() }
+                    doc.changed()
+                } catch { doc.presentEngineError(error, title: "The edit couldn’t be undone.") }
+            }
         }
-        undoManager?.setActionName(actionName)
+    }
+
+    private func registerEngineRedo(actionName: String, changesSchema: Bool,
+                                    transition: DocumentModelTransition) {
+        registerDocumentUndo(actionName: actionName) { manager in
+            manager.registerUndo(withTarget: self) { doc in
+                do {
+                    try doc.engine.setTerrainWritable(writable: !doc.isLocked)
+                    guard try doc.engine.redo() != nil else { return }
+                    doc.restoreDocumentModelState(transition, undo: false)
+                    doc.registerEngineUndo(actionName: actionName, changesSchema: changesSchema, transition: transition)
+                    if changesSchema { doc.state.schemas.reset() }
+                    doc.changed()
+                } catch { doc.presentEngineError(error, title: "The edit couldn’t be redone.") }
+            }
+        }
     }
 
     /// Call after any engine mutation.

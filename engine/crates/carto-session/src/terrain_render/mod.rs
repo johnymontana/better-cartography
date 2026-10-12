@@ -106,6 +106,8 @@ pub enum TerrainRenderStage {
 pub struct TerrainRenderStatus {
     pub layer: LayerId,
     pub generation: u64,
+    /// Opaque channel + generation identity; generation alone is not unique.
+    pub request_id: String,
     pub quality: TerrainQuality,
     /// Latest compatible completed image, which may not be in the canvas yet.
     pub available_quality: Option<TerrainQuality>,
@@ -150,6 +152,7 @@ struct Rendered {
 struct Entry {
     channel: PreviewChannel,
     generation: u64,
+    user_cancelled: bool,
     version: u64,
     snapshot: Arc<Snapshot>,
     stale_model: bool,
@@ -310,6 +313,8 @@ impl TerrainSceneController {
                 .get(&layer.id)
                 .map_or(1, |e| e.version.wrapping_add(1));
             let quality_only = compatible.is_some() && !stale_dependencies;
+            let user_cancelled =
+                quality_only && compatible.is_some_and(|entry| entry.user_cancelled);
             let submitted_quality = if quality_only {
                 compatible.and_then(|e| e.submitted_quality)
             } else {
@@ -366,6 +371,7 @@ impl TerrainSceneController {
                 Entry {
                     channel,
                     generation: 0,
+                    user_cancelled,
                     version,
                     snapshot,
                     stale_model: false,
@@ -376,7 +382,11 @@ impl TerrainSceneController {
                     ready,
                     submitted_quality,
                     submitted_image,
-                    stage: TerrainRenderStage::Idle,
+                    stage: if user_cancelled {
+                        TerrainRenderStage::Cancelled
+                    } else {
+                        TerrainRenderStage::Idle
+                    },
                     error: None,
                 },
                 quality_only,
@@ -685,6 +695,48 @@ impl TerrainSceneController {
         walk(&list.root, project, &mut state.entries);
     }
 
+    fn set_user_cancelled(&self, layer: LayerId, expected: &str, cancelled: bool) -> Result<bool> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.closed {
+            return Err(TerrainReadError::Cancelled);
+        }
+        let entry = state
+            .entries
+            .get_mut(&layer)
+            .ok_or_else(|| invalid("terrain render request no longer exists"))?;
+        if request_id(entry) != expected {
+            return Err(invalid(
+                "terrain render request changed; reload its current status",
+            ));
+        }
+        if cancelled && entry.user_cancelled {
+            return Ok(false);
+        }
+        let next_channel = PreviewChannel::unique()?;
+        let previous_channel = entry.channel;
+        let handle = entry.handle.take();
+        entry.channel = next_channel;
+        entry.generation = 0;
+        entry.user_cancelled = cancelled;
+        entry.blocked_capacity_epoch = None;
+        entry.stage = if cancelled {
+            TerrainRenderStage::Cancelled
+        } else {
+            TerrainRenderStage::Idle
+        };
+        entry.error = None;
+        if !cancelled {
+            entry.requested = None;
+        }
+        self.changed(entry);
+        drop(state);
+        // Neither scheduler cleanup nor captured result destruction occurs with
+        // the controller state locked. A new channel rejects old late delivery.
+        let _ = self.scheduler.release_channel(previous_channel);
+        drop(handle);
+        self.wake.notify_all();
+        Ok(true)
+    }
     pub(crate) fn statuses(&self) -> Vec<TerrainRenderStatus> {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut statuses: Vec<_> = state
@@ -693,6 +745,7 @@ impl TerrainSceneController {
             .map(|(&layer, e)| TerrainRenderStatus {
                 layer,
                 generation: e.generation,
+                request_id: request_id(e),
                 quality: e.snapshot.quality,
                 available_quality: e
                     .ready
@@ -726,6 +779,10 @@ impl TerrainSceneController {
         statuses
     }
 }
+fn request_id(entry: &Entry) -> String {
+    format!("{:032x}:{:016x}", entry.channel.0, entry.generation)
+}
+
 impl Drop for TerrainSceneController {
     fn drop(&mut self) {
         self.close();
@@ -787,6 +844,9 @@ impl TerrainSceneSource for TerrainSceneController {
                 })
         {
             return TerrainSceneReply::default();
+        }
+        if entry.user_cancelled {
+            return reply(entry, grid);
         }
         let capacity_released = entry
             .blocked_capacity_epoch
@@ -1246,6 +1306,34 @@ impl Session {
         };
         controller.synchronize(self, quality)?;
         Ok(())
+    }
+    /// User cancellation is transient and scoped to one exact request identity.
+    /// Redraw/pan cannot restart it; an explicit retry or a semantic model change can.
+    pub fn cancel_terrain_render(
+        &mut self,
+        layer: &str,
+        request: &str,
+    ) -> std::result::Result<bool, SessionError> {
+        self.terrain_read_guard()?.check()?;
+        let id = self.existing_layer(layer)?;
+        self.terrain_scene
+            .as_ref()
+            .ok_or_else(|| SessionError::Other("terrain renderer has not started".into()))?
+            .set_user_cancelled(id, request, true)
+            .map_err(Into::into)
+    }
+    pub fn retry_terrain_render(
+        &mut self,
+        layer: &str,
+        request: &str,
+    ) -> std::result::Result<bool, SessionError> {
+        self.terrain_read_guard()?.check()?;
+        let id = self.existing_layer(layer)?;
+        self.terrain_scene
+            .as_ref()
+            .ok_or_else(|| SessionError::Other("terrain renderer has not started".into()))?
+            .set_user_cancelled(id, request, false)
+            .map_err(Into::into)
     }
     /// Read-only progress, including the actual quality of the current request.
     pub fn terrain_render_status(&self) -> Vec<TerrainRenderStatus> {

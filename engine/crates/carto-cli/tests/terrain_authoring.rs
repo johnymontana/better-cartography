@@ -368,3 +368,77 @@ fn actual_mask_inspection_verifies_hidden_dependencies_and_never_rewrites_the_pa
     assert!(String::from_utf8_lossy(&verification.stderr).contains("missing layer"));
     assert_eq!(files(&package), broken);
 }
+
+#[test]
+fn editor_cli_parameter_and_revision_checked_presets_match_exact_session_state() {
+    use carto_session::terrain::{TerrainParameterValue, update_terrain_node_parameter};
+    let (dir, package, _raster, id) = fixture();
+    let mut shared = Session::open_package(&package).unwrap();
+    let before = files(&package);
+    let catalog: serde_json::Value =
+        serde_json::from_str(&success(&package, &["catalog"])).unwrap();
+    assert_eq!(catalog.as_array().unwrap().len(), 29);
+    assert_eq!(files(&package), before);
+    let node = shared.terrain_document(&id).unwrap().pipeline.nodes[0].clone();
+    let node_id = node.id.0.to_string();
+    let value = TerrainParameterValue::Number { value: 35. };
+    let path = dir.path().join("altitude.json");
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    success(
+        &package,
+        &[
+            "parameter",
+            &id,
+            &node_id,
+            "altitude_deg",
+            path.to_str().unwrap(),
+        ],
+    );
+    shared
+        .set_terrain_node(
+            &id,
+            update_terrain_node_parameter(node, "altitude_deg", value).unwrap(),
+        )
+        .unwrap();
+    assert_shared(&package, &shared);
+    success(&package, &["preset-save", &id, "A"]);
+    shared.save_terrain_preset(&id, "A").unwrap();
+    success(&package, &["preset-duplicate", "A", "1", "B"]);
+    shared.duplicate_terrain_preset("A", 1, "B").unwrap();
+    assert_shared(&package, &shared);
+    success(&package, &["preset-rename", "B", "1", "C"]);
+    shared.rename_terrain_preset("B", 1, "C").unwrap();
+    assert_shared(&package, &shared);
+    let before = files(&package);
+    assert!(
+        !run(&package, &["preset-rename", "C", "2", "D"])
+            .status
+            .success()
+    );
+    assert!(
+        !run(&package, &["preset-duplicate", "A", "1", "C"])
+            .status
+            .success()
+    );
+    assert_eq!(files(&package), before);
+    fs::write(
+        &path,
+        serde_json::to_vec(&TerrainParameterValue::Number { value: 0. }).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !run(
+            &package,
+            &[
+                "parameter",
+                &id,
+                &node_id,
+                "altitude_deg",
+                path.to_str().unwrap()
+            ]
+        )
+        .status
+        .success()
+    );
+    assert_eq!(files(&package), before);
+}

@@ -17,6 +17,8 @@ pub use carto_terrain::{
 
 pub use crate::TerrainSourceOwnership;
 use crate::{LayerSummary, Session, SessionError, TerrainAssetStore};
+mod catalog;
+mod editor;
 mod presets;
 pub use carto_core::Crs;
 pub use carto_core::LayerId as MaskLayerId;
@@ -24,7 +26,9 @@ use carto_core::command::{AddLayer, ApplyTerrainEdit, MoveLayer, SetTerrainPrese
 pub use carto_core::terrain::*;
 use carto_core::{Layer, LayerId, LayerKind};
 pub use carto_data::terrain::fit_processing_grid;
-pub use presets::builtin_generalization_presets;
+pub use catalog::*;
+pub use editor::*;
+pub use presets::{builtin_generalization_presets, builtin_terrain_presets};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{
@@ -184,6 +188,7 @@ pub(crate) struct TerrainAuthoringState {
     generation: u64,
     next_token: u64,
     previews: BTreeMap<u64, Preview>,
+    comparisons: std::collections::HashMap<LayerId, TerrainEditorBaseline>,
 }
 impl Default for TerrainAuthoringState {
     fn default() -> Self {
@@ -193,6 +198,7 @@ impl Default for TerrainAuthoringState {
             generation: 0,
             next_token: 0,
             previews: BTreeMap::new(),
+            comparisons: std::collections::HashMap::new(),
         }
     }
 }
@@ -399,6 +405,11 @@ impl Session {
         layer: LayerId,
         durable: &'a TerrainDocument,
     ) -> &'a TerrainDocument {
+        if let Some(baseline) = self.terrain_authoring.comparisons.get(&layer)
+            && baseline.matches(self, layer, durable)
+        {
+            return &baseline.document;
+        }
         self.active_terrain_preview(layer, durable)
             .map_or(durable, |p| &p.replacement)
     }
@@ -411,7 +422,9 @@ impl Session {
         durable: &TerrainDocument,
         requested: TerrainQuality,
     ) -> TerrainQuality {
-        if self.active_terrain_preview(layer, durable).is_some() {
+        if self.terrain_authoring.comparisons.contains_key(&layer) {
+            TerrainQuality::Final
+        } else if self.active_terrain_preview(layer, durable).is_some() {
             TerrainQuality::Preview
         } else {
             requested
@@ -420,6 +433,16 @@ impl Session {
     /// Lock/model changes revoke affected gestures immediately, including when
     /// no canvas draw follows the command. Unlocking cannot resurrect a preview.
     pub(crate) fn revoke_invalid_terrain_previews(&mut self) {
+        let comparisons = std::mem::take(&mut self.terrain_authoring.comparisons);
+        self.terrain_authoring.comparisons = comparisons
+            .into_iter()
+            .filter(|(id, baseline)| {
+                self.project.layer(*id).is_some_and(|layer| {
+                    matches!(&layer.kind,
+                LayerKind::Terrain { document } if baseline.matches(self, *id, document))
+                })
+            })
+            .collect();
         let before = self.terrain_authoring.previews.len();
         let project = &self.project;
         self.terrain_authoring.previews.retain(|_, preview| {
@@ -484,6 +507,7 @@ impl Session {
     }
     pub(crate) fn invalidate_terrain_edits(&mut self) {
         self.terrain_authoring.previews.clear();
+        self.terrain_authoring.comparisons.clear();
         self.terrain_authoring.generation = self.terrain_authoring.generation.wrapping_add(1);
         self.terrain_model_changed();
     }
