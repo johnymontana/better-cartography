@@ -283,7 +283,7 @@ final class TerrainBrushController {
                 try document.engine.previewTerrainStroke(prepared: prepared)
                 guard self.stroke.completed(revision) else { return }
                 document.changed()
-                if !self.stroke.isDrawing { try self.pending.flush() }
+                if !self.stroke.isDrawing { try self.pending.acceptCurrent() }
             }, failure: { [weak self] error in
                 guard let self else { return }
                 self.stroke.failed(revision)

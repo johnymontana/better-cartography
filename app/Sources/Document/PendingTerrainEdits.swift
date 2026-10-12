@@ -110,6 +110,15 @@ final class PendingTerrainEdit {
         if let owner { try owner.flush() }
     }
 
+    /// Finish one explicit gesture without accepting other editors. Background
+    /// completion can arrive after a different owner has started a new draft.
+    /// Save/Export/Done continue to use registry-wide preflight through flush.
+    func acceptCurrent() throws {
+        guard let prepared = prepare() else { return }
+        try prepared.validate()
+        try prepared.accept()
+    }
+
     /// Accepted/no-op edits unregister without canceling their engine token.
     func clear() {
         owner?.remove(self)

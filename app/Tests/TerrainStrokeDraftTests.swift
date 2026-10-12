@@ -31,6 +31,39 @@ struct TerrainStrokeDraftTests {
         #expect(commands == 1 && !registry.hasPendingEdits)
     }
 
+    @Test func finalStrokeAcceptsOnlyItsOwnDraftWhileAnotherEditorKeepsTyping() throws {
+        let registry = PendingTerrainEdits()
+        let strokePending = PendingTerrainEdit()
+        let otherPending = PendingTerrainEdit()
+        let draft = TerrainStrokeDraft()
+        var commands: [String] = []
+        var otherValidations = 0
+        draft.begin()
+        strokePending.set(in: registry, validate: { try draft.validate() }, commit: {
+            commands.append("stroke")
+            draft.clear()
+        }, discard: { draft.clear() })
+        draft.released()
+        let final = draft.preparing()
+        // A different editor starts a valid but unsubmitted draft while the
+        // final prefix is on its worker. Stroke completion is not a Save action.
+        otherPending.set(in: registry, validate: { otherValidations += 1 }, commit: {
+            commands.append("other editor")
+        }, discard: {})
+        #expect(throws: (any Error).self) { try strokePending.acceptCurrent() }
+        #expect(commands.isEmpty && strokePending.isPending && otherPending.isPending)
+        #expect(otherValidations == 0)
+        #expect(draft.completed(final))
+        try strokePending.acceptCurrent()
+        try strokePending.acceptCurrent()
+        #expect(commands == ["stroke"])
+        #expect(!strokePending.isPending && otherPending.isPending && registry.hasPendingEdits)
+        #expect(otherValidations == 0, "Completing A must not validate, focus or accept B")
+        try registry.flush() // The next explicit Save still accepts all owners.
+        #expect(commands == ["stroke", "other editor"])
+        #expect(otherValidations == 1 && !registry.hasPendingEdits)
+    }
+
     @Test func failedFinalPreparationRetainsCorrectableStrokeAndCancelDropsLateResult() throws {
         let registry = PendingTerrainEdits()
         let pending = PendingTerrainEdit()
