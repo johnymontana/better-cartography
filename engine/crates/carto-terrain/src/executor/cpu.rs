@@ -44,6 +44,21 @@ pub(crate) fn execute(
     timing: &mut super::NodeTiming,
 ) -> Result<BudgetedTerrainTile> {
     let started = std::time::Instant::now();
+    if matches!(
+        operation,
+        TerrainOperation::ElevationMaskV1 { .. }
+            | TerrainOperation::SlopeMaskV1 { .. }
+            | TerrainOperation::AspectMaskV1 { .. }
+            | TerrainOperation::InvertMaskV1 { .. }
+            | TerrainOperation::CombineMaskV1 { .. }
+            | TerrainOperation::FeatherMaskV1 { .. }
+            | TerrainOperation::FlattenShadeV1 { .. }
+    ) {
+        let result = crate::masks::execute(operation, inputs, window, grid, control)?;
+        timing.cpu_ns = super::ns(started);
+        return Ok(result);
+    }
+
     if super::tone_cpu::owns(operation) {
         let result = super::tone_cpu::execute(operation, inputs, window, grid, control)?;
         timing.cpu_ns = super::ns(started);
@@ -366,6 +381,7 @@ pub(crate) fn scalar_type(tile: &mut TerrainTile, kind: TerrainValueType) {
             TerrainValueType::Elevation => {
                 tile.values = TerrainValues::Elevation(std::mem::take(values))
             }
+            TerrainValueType::Mask => tile.values = TerrainValues::Mask(std::mem::take(values)),
             TerrainValueType::SlopeDegrees => {
                 tile.values = TerrainValues::SlopeDegrees(std::mem::take(values))
             }

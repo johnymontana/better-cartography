@@ -28,6 +28,12 @@ enum ProjectAction {
     Show {
         layer: String,
     },
+    /// Describe stable mask definitions; --verify prepares their current vector dependencies without mutation.
+    Masks {
+        layer: String,
+        #[arg(long)]
+        verify: bool,
+    },
     /// Validate one terrain document. Does not save or refresh its sources.
     Validate {
         layer: String,
@@ -123,6 +129,26 @@ pub fn run(args: ProjectArgs) -> Result<()> {
                 "{}",
                 serde_json::to_string_pretty(&session.terrain_summary(&layer)?)?
             );
+            false
+        }
+        ProjectAction::Masks { layer, verify } => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&session.terrain_mask_metadata(&layer)?)?
+            );
+            if verify {
+                let control = TerrainReadControl::new(128 * 1024 * 1024)?;
+                let prepared = session.snapshot_terrain_masks(&layer)?.prepare(&control)?;
+                if session.terrain_masks_publication(&prepared)?
+                    != carto_session::terrain_masks::TerrainMaskPublication::Ready
+                {
+                    bail!("mask dependencies changed during verification; retry");
+                }
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&prepared.dependencies())?
+                );
+            }
             false
         }
         ProjectAction::Validate { layer } => {

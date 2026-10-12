@@ -68,6 +68,28 @@ fn prepared_native_tiff_executes_without_publishing_a_document() {
     let changed_scale =
         compile_prepared(&prepared, pipeline, 50000.0, TerrainQuality::Final).unwrap();
     assert_ne!(plan.identity(), changed_scale.identity());
+    // Full document identity retains scale intent, but Classic has no scale
+    // parameter: changing scale must not discard its unaffected numeric cache.
+    {
+        let mut provider = NativeElevationProvider::open(&prepared, &control).unwrap();
+        let mut executor = TerrainExecutor::new(Backend::Cpu, 1024 * 1024);
+        let window = GridWindow {
+            x: 0,
+            y: 0,
+            width: 24,
+            height: 24,
+        };
+        let first = executor
+            .execute_window(&plan, &mut provider, window, &control)
+            .unwrap();
+        let changed = executor
+            .execute_window(&changed_scale, &mut provider, window, &control)
+            .unwrap();
+        assert_eq!(changed.stats.cache_hits, 2);
+        assert_eq!(changed.tile.values, first.tile.values);
+        assert_eq!(changed.tile.valid, first.tile.valid);
+        assert_eq!(changed.tile.filled, first.tile.filled);
+    }
     let mut count = 0;
     execute_prepared_classic(&prepared, 7, Backend::Cpu, &control, |result| {
         assert!(result.tile.valid.iter().all(|v| *v));

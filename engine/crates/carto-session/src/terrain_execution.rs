@@ -141,6 +141,57 @@ pub fn execute_prepared_pipeline_with_options(
     backend: Backend,
     options: TerrainExecutionOptions,
     control: &TerrainReadControl,
+    sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
+) -> Result<(), TerrainReadError> {
+    execute_prepared_pipeline_with_masks_and_options(
+        prepared,
+        pipeline,
+        &mut carto_terrain::masks::NoVectorMasks,
+        tile_size,
+        backend,
+        options,
+        control,
+        sink,
+    )
+}
+
+/// Compatibility wrapper with the original explicit default scale and quality.
+/// Document adapters use `execute_prepared_pipeline_with_masks_and_options` to
+/// supply their persisted cartographic settings and prepared mask dependencies.
+pub fn execute_prepared_pipeline_with_masks(
+    prepared: &PreparedElevationSources,
+    pipeline: TerrainPipeline,
+    masks: &mut dyn carto_terrain::masks::VectorMaskProvider,
+    tile_size: u32,
+    backend: Backend,
+    control: &TerrainReadControl,
+    sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
+) -> Result<(), TerrainReadError> {
+    execute_prepared_pipeline_with_masks_and_options(
+        prepared,
+        pipeline,
+        masks,
+        tile_size,
+        backend,
+        TerrainExecutionOptions::default(),
+        control,
+        sink,
+    )
+}
+
+/// Read-only mask-aware adapter with persisted scale and selected quality.
+/// Callers capture/validate Session mask dependency proofs separately; inputs
+/// retain their pinned transform and geometry. The two public compatibility
+/// wrappers delegate here so masks cannot silently drop scale or quality.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_prepared_pipeline_with_masks_and_options(
+    prepared: &PreparedElevationSources,
+    pipeline: TerrainPipeline,
+    masks: &mut dyn carto_terrain::masks::VectorMaskProvider,
+    tile_size: u32,
+    backend: Backend,
+    options: TerrainExecutionOptions,
+    control: &TerrainReadControl,
     mut sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
 ) -> Result<(), TerrainReadError> {
     if !options.map_scale_denominator.is_finite() || options.map_scale_denominator <= 0.0 {
@@ -170,7 +221,8 @@ pub fn execute_prepared_pipeline_with_options(
                 width: (prepared.grid().width - x).min(tile_size as u64) as u32,
                 height: (prepared.grid().height - y).min(tile_size as u64) as u32,
             };
-            let result = executor.execute_window(&plan, &mut provider, window, control)?;
+            let result =
+                executor.execute_window_with_masks(&plan, &mut provider, masks, window, control)?;
             control.check_cancelled()?;
             sink(result)?;
         }

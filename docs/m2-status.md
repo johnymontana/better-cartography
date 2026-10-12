@@ -254,9 +254,10 @@ linked to actual issue/PR evidence above. The historical Save hang #293, broader
 
 ### Generalization work in progress (#32)
 
-The #32 branch on the merged #34 base passes 981 required-GPU/terrain-fixture engine
-tests (eight existing ignored), strict workspace lint, formatting and regenerated
-schemas. Gaussian, bilateral and bounded Perona–Malik use ground-unit settings;
+The #32 branch integrated with merged masks (#313) passes 1017 required-GPU/terrain-fixture
+engine tests (eight existing ignored), strict workspace lint, formatting and regenerated
+schemas. Selective cache regressions confirm scale edits reuse upstream filters while
+recomputing the resolved blend; hard masks retain canonical generalized elevation. Gaussian, bilateral and bounded Perona–Malik use ground-unit settings;
 six versioned Classic/Swiss-inspired presets select two shaded branches using
 stored log map scale. Pinned Mattertal filters and preset graphs passed actual
 Metal; coastal filter outputs passed Metal and coastal presets exercised explicit
@@ -266,5 +267,7 @@ admission. All retain the declared 1e-4 shade gate and exact masks.
 Repeatable inputs, equations, image-generation instructions and pending native
 steps are in `testdata/terrain/generalization/README.md`. The 150/300/600 dpi
 experiment resamples a fixed physical terrain result; scene/export integration
-remains #35/#315. These checks precede integration with #313 and exact-merge CI;
-this paragraph does not claim a merge, native acceptance or cartographer approval.
+remains #35/#315. The warm Debug CLI catalog, shared preset application/save/reopen and explicit-scale
+CPU/Metal smoke checks also passed, preserving original source metadata and managed
+file hashes. Exact-merge CI and native verification remain pending; this paragraph
+does not claim a merge, native acceptance or cartographer approval.

@@ -1316,3 +1316,34 @@ XCFramework.
 
 See [executor qualification](crates/carto-terrain/benches/README.md) for the
 optimized benchmark command, recorded stages and explicit measurement limits.
+
+## Editable terrain masks
+
+Terrain pipelines support closed elevation/metre and slope/degree ranges,
+wrapped aspect sectors with an explicit flat policy, project polygon coverage,
+invert, union/intersection/subtraction, Gaussian feathering in metres, and relief
+flattening. They remain typed stable-ID nodes through shared terrain commands,
+presets and package reopen. A vector mask stores its layer ID and its own SQL
+filter; a hidden layer still supplies geometry. Missing references are repairable
+errors, never an unmasked result. Read their definitions without changing a map:
+
+```sh
+carto terrain project /path/to/map.bcarto masks TERRAIN_LAYER_UUID
+carto terrain project /path/to/map.bcarto masks TERRAIN_LAYER_UUID --verify
+```
+
+Verification prepares pinned selected geometry on a worker and reports dependency
+hashes; it does not refresh sources or edit the document. Coverage uses fixed 4×4
+subcell sampling on the stored processing grid, not export DPI. An edit to selected
+geometry invalidates its mask and downstream nodes; unrelated branches retain
+their content identity, and Undo can reuse prior coverage.
+
+Masks represent coverage independently of nodata and color alpha. Flattening
+moves scalar relief toward neutral white inside a lake; later color composition
+preserves the intended lake color/alpha. Feathering requires complete valid
+support and never fills nodata. Auto uses canonical CPU fields before hard
+physical thresholds and reports that preparation; RequireMetal refuses graphs
+requiring it. The mask kernels themselves have Metal implementations with exact
+hard membership and validity parity. See ADR 0009 for boundary, projection,
+budget and numerical contracts. Canvas/export shoreline acceptance remains an
+integration gate for the later terrain presentation and export work.

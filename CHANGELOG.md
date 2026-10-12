@@ -20,6 +20,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   on CPU and Metal, explicit log-scale shade blending, and six versioned
   Classic/Swiss-inspired starter presets shared by CLI and native adapters.
   These edit derived relief; original elevation and contour inputs remain intact (#32).
+- Editable typed terrain masks for physical ranges and polygon coverage, with ground-unit
+  feathering, relief flattening, bounded preparation and selective dependency caching.
+  Broken references remain repairable; canvas/export integration remains pending (#313).
 - Versioned aerial perspective, curves, levels, clamp, Gaussian blur and unsharp
   shade nodes, plus linear-premultiplied Normal/Multiply/Screen/Overlay composition.
   CPU and Metal use the same typed graph, cumulative support and explicit validity;

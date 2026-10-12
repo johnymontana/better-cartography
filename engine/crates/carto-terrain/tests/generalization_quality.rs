@@ -641,6 +641,114 @@ fn stored_scale_selects_branches_and_never_comes_from_processing_resolution() {
     }
 }
 
+#[test]
+fn changing_stored_scale_reuses_filter_branches_but_not_the_resolved_blend() {
+    let mut surface = complex_surface();
+    let pipeline = cases().pop().unwrap().1;
+    let first = compile(&pipeline, &surface, 100_000.0);
+    let second = compile(&pipeline, &surface, 200_000.0);
+    assert_ne!(first.identity(), second.identity());
+    let expected_first = run_cpu(&pipeline, &mut surface, 100_000.0);
+    let expected_second = run_cpu(&pipeline, &mut surface, 200_000.0);
+    assert!(expected_first.valid.iter().enumerate().any(|(i, &valid)| {
+        valid
+            && expected_second.valid[i]
+            && (values(&expected_first)[i] - values(&expected_second)[i]).abs() > 1e-5
+    }));
+    let control = TerrainReadControl::new(BUDGET).unwrap();
+    let window = surface.whole();
+    let mut executor = TerrainExecutor::new(Backend::Cpu, 1024 * 1024);
+    let original = executor
+        .execute_window(&first, &mut surface, window, &control)
+        .unwrap();
+    assert_eq!(original.stats.cache_hits, 0);
+    compare(&original.tile, &expected_first, true);
+    drop(original);
+    let changed = executor
+        .execute_window(&second, &mut surface, window, &control)
+        .unwrap();
+    // Two filters and their two shades are numerically independent of scale;
+    // the resolved Combine weights change and must produce a fresh result.
+    assert_eq!(changed.stats.cache_hits, 4);
+    compare(&changed.tile, &expected_second, true);
+    assert_eq!(
+        changed.stats.nodes.last().unwrap().backend,
+        ActualBackend::Cpu
+    );
+    drop(changed);
+    let restored = executor
+        .execute_window(&first, &mut surface, window, &control)
+        .unwrap();
+    assert_eq!(restored.stats.cache_hits, 5);
+    compare(&restored.tile, &expected_first, true);
+    drop(restored);
+    drop(executor);
+    assert_eq!(control.used_bytes(), 0);
+}
+
+#[test]
+fn hard_masks_canonicalize_generalized_elevation_before_any_gpu_classification() {
+    let mut auto = TerrainExecutor::new(Backend::Auto, 1024 * 1024);
+    if !auto.metal_available() {
+        assert!(std::env::var_os("CARTO_REQUIRE_GPU").is_none_or(|v| v != "1"));
+        eprintln!("skipped generalized hard mask Metal parity: no Metal device");
+        return;
+    }
+    for operation in [
+        gaussian(15., 3.),
+        bilateral(15., 20., 2.),
+        diffusion(10., 0.8),
+    ] {
+        let mut surface = complex_surface();
+        let elevation = node(operation);
+        let mask = node(TerrainOperation::ElevationMaskV1 {
+            elevation: TerrainInput::Node { id: elevation.id },
+            range_m: [-80., 0.],
+        });
+        let plan = compile(&pipeline(vec![elevation, mask]), &surface, 25_000.);
+        assert!(plan.requires_canonical_cpu_preparation());
+        let control = TerrainReadControl::new(BUDGET).unwrap();
+        let window = surface.whole();
+        let error = TerrainExecutor::new(Backend::RequireMetal, 0)
+            .execute_window(&plan, &mut surface, window, &control)
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("canonical CPU"));
+        assert!(surface.reads.is_empty());
+        let expected = TerrainExecutor::new(Backend::Cpu, 0)
+            .execute_window(&plan, &mut surface, window, &control)
+            .unwrap();
+        let actual = auto
+            .execute_window(&plan, &mut surface, window, &control)
+            .unwrap();
+        assert_eq!(actual.tile.valid, expected.tile.valid);
+        assert_eq!(actual.tile.filled, expected.tile.filled);
+        let (TerrainValues::Mask(a), TerrainValues::Mask(b)) =
+            (&actual.tile.values, &expected.tile.values)
+        else {
+            panic!("mask expected")
+        };
+        for (i, &valid) in actual.tile.valid.iter().enumerate() {
+            if valid {
+                assert_eq!(a[i].to_bits(), b[i].to_bits());
+            }
+        }
+        assert_eq!(actual.stats.nodes[0].backend, ActualBackend::Cpu);
+        assert!(
+            actual.stats.nodes[0]
+                .fallback
+                .as_deref()
+                .unwrap()
+                .contains("canonical CPU")
+        );
+        assert_eq!(actual.stats.nodes[1].backend, ActualBackend::Metal);
+        drop(actual);
+        drop(expected);
+        auto.clear_cache();
+        assert_eq!(control.used_bytes(), 0);
+    }
+}
+
 #[derive(Clone)]
 struct SampledShade {
     width: usize,
