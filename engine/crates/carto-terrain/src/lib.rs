@@ -22,7 +22,7 @@ pub mod tone;
 
 pub use provider::{
     BudgetedTerrainTile, ElevationProvider, TerrainMemoryBudget, TerrainMemoryReservation,
-    TerrainReadControl, TerrainReadError, physical_memory_bytes,
+    TerrainReadControl, TerrainReadError, physical_memory_bytes, process_terrain_budget,
 };
 
 pub use hillshade::{HillshadeParams, hillshade, multidirectional};

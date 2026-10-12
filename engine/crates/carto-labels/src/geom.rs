@@ -519,6 +519,85 @@ pub fn chord_through(p: [f32; 2], u: [f32; 2], rings: &[Vec<[f32; 2]>]) -> Optio
     (behind.is_finite() && ahead.is_finite()).then_some((behind, ahead))
 }
 
+/// Fallible export band index: counts incidences before any edge duplication.
+pub(crate) fn bands_bounded(
+    rings: &[Vec<[f32; 2]>],
+    y0: f32,
+    step: f32,
+    n: usize,
+    admit: &mut crate::bounded::Admission<'_>,
+) -> Result<Vec<Vec<Edge>>, String> {
+    let mut counts = crate::bounded::vec::<usize>(n, admit)?;
+    counts.resize(n, 0);
+    if n == 0 || !step.is_finite() || step <= 0.0 {
+        return Ok(Vec::new());
+    }
+    let last = (n - 1) as f32;
+    let band = |y: f32| ((y - y0) / step).floor().clamp(0.0, last) as usize;
+    // Retain cleaned rings once for both passes; this matches bands' finite
+    // vertex policy, including the closing edge after filtering.
+    let mut clean = crate::bounded::vec(rings.len(), admit)?;
+    for ring in rings {
+        let mut points = crate::bounded::vec(ring.len(), admit)?;
+        for (i, p) in ring.iter().enumerate() {
+            if i % 256 == 0 {
+                admit(0)?;
+            }
+            if finite(p) {
+                points.push(*p);
+            }
+        }
+        clean.push(points);
+    }
+    for ring in &clean {
+        if ring.len() < 3 {
+            continue;
+        }
+        for i in 0..ring.len() {
+            admit(0)?;
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            let (lo, hi) = (a[1].min(b[1]), a[1].max(b[1]));
+            let first = band(lo).saturating_sub(1);
+            let end = band(hi).saturating_add(1).min(n - 1);
+            for (k, count) in counts.iter_mut().enumerate().take(end + 1).skip(first) {
+                if k % 256 == 0 {
+                    admit(0)?;
+                }
+                if lo <= band_top(y0, step, k + 1) && hi >= band_top(y0, step, k) {
+                    *count = count
+                        .checked_add(1)
+                        .ok_or("label band incidence overflow")?;
+                }
+            }
+        }
+    }
+    let mut out = crate::bounded::vec(n, admit)?;
+    for count in counts {
+        out.push(crate::bounded::vec(count, admit)?);
+    }
+    for ring in clean {
+        if ring.len() < 3 {
+            continue;
+        }
+        for i in 0..ring.len() {
+            admit(0)?;
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            let (lo, hi) = (a[1].min(b[1]), a[1].max(b[1]));
+            let first = band(lo).saturating_sub(1);
+            let end = band(hi).saturating_add(1).min(n - 1);
+            for (k, edges) in out.iter_mut().enumerate().take(end + 1).skip(first) {
+                if k % 256 == 0 {
+                    admit(0)?;
+                }
+                if lo <= band_top(y0, step, k + 1) && hi >= band_top(y0, step, k) {
+                    edges.push((a, b));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

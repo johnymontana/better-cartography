@@ -16,7 +16,8 @@ mod tests;
 mod warp;
 pub use snapshot::{
     ImmutableTerrainImage, ImmutableTerrainRender, PreparedTerrainRenderCandidate,
-    TerrainRenderCapture, TerrainRenderPublication, TerrainRenderRevalidation,
+    TerrainRenderCapture, TerrainRenderCapturePolicy, TerrainRenderPublication,
+    TerrainRenderRevalidation, TerrainRenderWorker,
 };
 pub use warp::WarpStats;
 
@@ -68,10 +69,9 @@ static PROCESS_SCHEDULER: OnceLock<Result<Arc<TerrainScheduler>>> = OnceLock::ne
 fn scheduler() -> Result<Arc<TerrainScheduler>> {
     PROCESS_SCHEDULER
         .get_or_init(|| {
-            TerrainScheduler::new(
+            TerrainScheduler::with_budget(
                 Backend::Auto,
-                DEFAULT_BYTES,
-                carto_terrain::physical_memory_bytes()?,
+                carto_terrain::process_terrain_budget()?,
                 64,
                 DEFAULT_BYTES / 4,
             )
@@ -1168,11 +1168,14 @@ fn reply(entry: &Entry, requested: TerrainOutputGrid) -> TerrainSceneReply {
                 requested.dest[3] / f64::from(requested.height),
             ];
             let left = requested.dest[0]
-                + (grid.origin[0] - requested.origin[0]) / requested.step * points[0];
+                + (grid.corner(0, 0)[0] - requested.corner(0, 0)[0]) / requested.step[0]
+                    * points[0];
             let top = requested.dest[1]
-                + (requested.origin[1] - grid.origin[1]) / requested.step * points[1];
-            let right = left + f64::from(grid.width) * grid.step / requested.step * points[0];
-            let bottom = top + f64::from(grid.height) * grid.step / requested.step * points[1];
+                + (requested.corner(0, 0)[1] - grid.corner(0, 0)[1]) / requested.step[1]
+                    * points[1];
+            let right = left + f64::from(grid.width) * grid.step[0] / requested.step[0] * points[0];
+            let bottom =
+                top + f64::from(grid.height) * grid.step[1] / requested.step[1] * points[1];
             if [left, top, right, bottom]
                 .iter()
                 .any(|v| !v.is_finite() || !(*v as f32).is_finite())
@@ -1342,3 +1345,5 @@ impl Session {
             .map_or_else(Vec::new, |c| c.statuses())
     }
 }
+
+pub use warp::WarpLimits;

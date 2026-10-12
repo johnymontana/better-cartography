@@ -148,6 +148,122 @@ fn piece_between(a: [f32; 2], b: [f32; 2], y0: f32, y1: f32) -> Option<[f32; 2]>
     Some([p.min(q), p.max(q)])
 }
 
+pub fn stroke_obstacles_bounded(
+    line: &[[f32; 2]],
+    width: f32,
+    step: f32,
+    layer: Option<u32>,
+    admit: &mut crate::bounded::Admission<'_>,
+) -> Result<Vec<Obstacle>, String> {
+    let half = if width.is_finite() {
+        width.max(0.0) / 2.0
+    } else {
+        0.0
+    };
+    let step = if step.is_finite() && step > 0.0 {
+        step
+    } else {
+        16.0
+    };
+    let mut out = Vec::new();
+    for w in line.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if !(a.iter().chain(&b).all(|v| v.is_finite())) {
+            continue;
+        }
+        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let pieces = crate::bounded::count((len / step).ceil().max(1.0))?;
+        admit(crate::bounded::bytes(
+            pieces,
+            4 * std::mem::size_of::<Obstacle>(),
+        )?)?;
+        out.try_reserve(pieces)
+            .map_err(|e| format!("stroke obstacle allocation failed: {e}"))?;
+        for k in 0..pieces {
+            if k % 256 == 0 {
+                admit(0)?;
+            }
+            let t0 = k as f32 / pieces as f32;
+            let t1 = (k + 1) as f32 / pieces as f32;
+            let p = [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0];
+            let q = [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1];
+            out.push(Obstacle {
+                bbox: [
+                    p[0].min(q[0]) - half,
+                    p[1].min(q[1]) - half,
+                    p[0].max(q[0]) + half,
+                    p[1].max(q[1]) + half,
+                ],
+                layer,
+            });
+        }
+    }
+    Ok(out)
+}
+
+pub fn fill_obstacles_bounded(
+    rings: &[Vec<[f32; 2]>],
+    step: f32,
+    layer: Option<u32>,
+    admit: &mut crate::bounded::Admission<'_>,
+) -> Result<Vec<Obstacle>, String> {
+    let step = if step.is_finite() && step > 0.0 {
+        step
+    } else {
+        16.0
+    };
+    let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
+    for p in rings
+        .iter()
+        .filter(|r| r.len() >= 3)
+        .flatten()
+        .filter(|p| p[0].is_finite() && p[1].is_finite())
+    {
+        top = top.min(p[1]);
+        bottom = bottom.max(p[1]);
+    }
+    if top > bottom {
+        return Ok(Vec::new());
+    }
+    let n = crate::bounded::count(((bottom - top) / step).ceil())?.max(1);
+    let mut out = Vec::new();
+    for (k, edges) in geom::bands_bounded(rings, top, step, n, admit)?
+        .iter()
+        .enumerate()
+    {
+        // Crossings + spans + extended stretches + merged spans + retained
+        // obstacles, including capacity growth (at most 2 spans per edge).
+        admit(crate::bounded::bytes(edges.len(), 256)?)?;
+        out.try_reserve(edges.len().saturating_mul(2))
+            .map_err(|e| format!("fill obstacle allocation failed: {e}"))?;
+        let y0 = geom::band_top(top, step, k);
+        let y1 = geom::band_top(top, step, k + 1).min(bottom);
+        // A point of the polygon in the band lies straight below a point
+        // inside the polygon on the band's top line, or below an edge in
+        // the band: the stretches are the spans inside at the top and the
+        // pieces of the edges in the band, merged.
+        let mut stretches = geom::spans(edges, y0);
+        stretches.extend(
+            edges
+                .iter()
+                .filter_map(|&(a, b)| piece_between(a, b, y0, y1)),
+        );
+        stretches.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut merged: Vec<[f32; 2]> = Vec::with_capacity(stretches.len());
+        for s in stretches {
+            match merged.last_mut() {
+                Some(m) if s[0] <= m[1] => m[1] = m[1].max(s[1]),
+                _ => merged.push(s),
+            }
+        }
+        out.extend(merged.into_iter().map(|s| Obstacle {
+            bbox: [s[0], y0, s[1], y1.max(y0)],
+            layer,
+        }));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

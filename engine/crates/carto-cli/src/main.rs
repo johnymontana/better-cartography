@@ -197,8 +197,8 @@ enum Command {
     Layer(LayerArgs),
     /// Export a package's current view (or --extent) to SVG (one group per
     /// layer, feature ids, real text), PNG, GeoTIFF (8 or 16 bits) or JPEG.
-    /// Rasters are rendered in tiles, so any size works (e.g. --page
-    /// 594x841 --dpi 300 for A1).
+    /// Relief is streamed in bounded tiles. Export refuses requests exceeding
+    /// the shared memory/work limits (e.g. --page 594x841 --dpi 300 for A1).
     Export {
         package: PathBuf,
         #[arg(long, short)]
@@ -219,6 +219,10 @@ enum Command {
         /// cropped; the package is not changed.
         #[arg(long, value_parser = parse_export_extent, allow_hyphen_values = true)]
         extent: Option<ExportExtent>,
+        /// Export only this terrain layer UUID as color relief at opacity 1,
+        /// without map overlays or inherited group effects.
+        #[arg(long)]
+        terrain_layer: Option<String>,
         #[command(flatten)]
         svg: SvgArgs,
         #[command(flatten)]
@@ -283,7 +287,14 @@ impl SvgArgs {
 /// Refuses the flags that an export to `format` would ignore, naming them.
 fn check_export_flags(format: ExportFormat, svg: &SvgArgs, raster: &RasterArgs) -> Result<()> {
     let (ignored, applies_to) = match format {
-        ExportFormat::Svg => (raster.given(), "PNG, TIFF and JPEG"),
+        ExportFormat::Svg => (
+            raster
+                .given()
+                .into_iter()
+                .filter(|flag| !["--dpi", "--page", "--progress"].contains(flag))
+                .collect(),
+            "PNG, TIFF and JPEG",
+        ),
         ExportFormat::Png | ExportFormat::Tiff | ExportFormat::Jpeg => (svg.given(), "SVG"),
     };
     match ignored.as_slice() {
@@ -296,12 +307,12 @@ fn check_export_flags(format: ExportFormat, svg: &SvgArgs, raster: &RasterArgs) 
 /// `carto export`'s PNG, TIFF and JPEG options.
 #[derive(Args, Debug, Clone, PartialEq)]
 struct RasterArgs {
-    /// PNG/TIFF: resolution in dots per inch (default 72). With --width and
+    /// Raster resolution, or SVG embedded-relief resolution, in dots per inch (default 72). With --width and
     /// --height the page is width × 72 / dpi points; style lengths are in
     /// points, so a higher dpi draws the same map with more pixels.
     #[arg(long)]
     dpi: Option<f64>,
-    /// PNG/TIFF: page size in millimetres, WxH (e.g. 594x841 for A1), instead
+    /// Page size in millimetres, WxH (e.g. 594x841 for A1), instead
     /// of --width and --height; needs --dpi.
     #[arg(long, value_parser = parse_page, requires = "dpi", value_name = "WxH")]
     page: Option<(f64, f64)>,
@@ -323,7 +334,7 @@ struct RasterArgs {
     /// JPEG: quality, 1 to 100 (default 85).
     #[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
     quality: Option<u8>,
-    /// PNG/TIFF: print progress on stderr, one line per strip of rows.
+    /// Print completed strip/terrain-row progress on stderr.
     #[arg(long)]
     progress: bool,
 }
@@ -1856,48 +1867,166 @@ fn main() -> Result<()> {
             width,
             height,
             extent,
+            terrain_layer,
             svg,
             raster,
         } => {
+            use carto_session::map_export::{
+                ExportCommitState, MapExportControl, MapExportFormat, MapExportOptions,
+            };
             let format = export_format(format, &out)?;
             check_export_flags(format, &svg, &raster)?;
             let s = Session::open_package(&package).context("opening package")?;
             let extent = extent.map(|e| e.resolve(&s)).transpose()?;
-            match format {
+            // Terrain-free maps preserve the accepted M1 asset and vector-tile
+            // path. Explicit physical SVG page/DPI is an opt-in new capability.
+            if terrain_layer.is_none()
+                && !s.has_terrain_layers()
+                && !(format == ExportFormat::Svg && (raster.page.is_some() || raster.dpi.is_some()))
+            {
+                return export_legacy(&s, &out, format, (width, height), extent, &svg, &raster);
+            }
+            let mut options = match format {
                 ExportFormat::Png | ExportFormat::Tiff | ExportFormat::Jpeg => {
-                    let options = raster.options(format, width, height, extent)?;
-                    let job = s.prepare_raster_export(&options).context("rendering")?;
-                    for warning in s.last_render_warnings() {
-                        eprintln!("warning: {warning}");
-                    }
-                    let mut progress = |p: carto_session::ExportProgress| {
-                        if raster.progress {
-                            eprintln!("rendered {}/{} strips", p.done_rows, p.total_rows);
-                        }
-                        true
+                    MapExportOptions::from(raster.options(format, width, height, extent)?)
+                }
+                ExportFormat::Svg => {
+                    let dpi = raster.dpi.unwrap_or(72.);
+                    let size = match raster.page {
+                        Some((width_mm, height_mm)) => ExportSize::Page {
+                            width_mm,
+                            height_mm,
+                            dpi,
+                        },
+                        None => MapExportOptions::svg_scene_size(
+                            width,
+                            height,
+                            dpi,
+                            svg.options(extent).unit,
+                        ),
                     };
-                    let written = job.run(&out, &mut progress).context("exporting")?;
-                    let (w, h) = (written.width, written.height);
-                    println!("wrote {} ({w}×{h} px)", out.display());
-                    for file in &written.files[1..] {
+                    MapExportOptions {
+                        size,
+                        extent,
+                        format: MapExportFormat::Svg(svg.options(extent)),
+                        terrain_layer: None,
+                    }
+                }
+            };
+            options.terrain_layer = terrain_layer
+                .map(|id| id.parse().context("invalid terrain layer UUID"))
+                .transpose()?;
+            let control = MapExportControl::new().context("admitting export")?;
+            let prepared = s
+                .capture_map_export(options, &control)
+                .context("capturing durable map")?
+                .prepare()
+                .context("preparing map export")?;
+            let job = s
+                .finish_map_export(prepared)
+                .context("publishing map snapshot")?;
+            let written = job.run(&out, &mut |p| {
+                if raster.progress {
+                    eprintln!("completed {}/{} export rows", p.done_rows, p.total_rows);
+                }
+                true
+            });
+            for warning in written.warnings {
+                eprintln!("warning: {warning}");
+            }
+            match written.publication.state {
+                ExportCommitState::Committed => {
+                    println!(
+                        "wrote {} ({}×{} raster pixels at {} DPI)",
+                        out.display(),
+                        written.layout.width,
+                        written.layout.height,
+                        written.layout.dpi
+                    );
+                    for file in written.publication.files.iter().skip(1) {
                         println!("wrote {}", file.display());
                     }
                 }
-                ExportFormat::Svg => {
-                    let options = svg.options(extent);
-                    let written = s
-                        .export_svg(&out, width, height, &options)
-                        .context("exporting SVG")?;
-                    for warning in s.last_render_warnings() {
-                        eprintln!("warning: {warning}");
-                    }
-                    println!(
-                        "wrote {} ({width}×{height}, {} linked image(s))",
-                        written.svg.display(),
-                        written.images.len()
-                    );
-                }
+                ExportCommitState::Uncommitted => bail!(
+                    "export was not committed: {}",
+                    written
+                        .publication
+                        .diagnostic
+                        .unwrap_or_else(|| "cancelled".into())
+                ),
+                ExportCommitState::RecoveryRequired => bail!(
+                    "export requires companion recovery: {}; recovery files: {}; affected targets: {}",
+                    written.publication.diagnostic.unwrap_or_default(),
+                    written
+                        .publication
+                        .recovery_directory
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default(),
+                    written
+                        .publication
+                        .files
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
             }
+        }
+    }
+    Ok(())
+}
+
+// Preserve existing M1 export capabilities and file behavior for terrain-free
+// maps. The shared Session entry points remain the sole implementation.
+fn export_legacy(
+    session: &Session,
+    out: &std::path::Path,
+    format: ExportFormat,
+    size: (u32, u32),
+    extent: Option<Bbox>,
+    svg: &SvgArgs,
+    raster: &RasterArgs,
+) -> Result<()> {
+    let (width, height) = size;
+    let mut progress = |p: carto_session::ExportProgress| {
+        if raster.progress {
+            eprintln!("completed {}/{} export steps", p.done_rows, p.total_rows);
+        }
+        true
+    };
+    match format {
+        ExportFormat::Png | ExportFormat::Tiff | ExportFormat::Jpeg => {
+            let options = raster.options(format, width, height, extent)?;
+            let job = session
+                .prepare_raster_export(&options)
+                .context("rendering")?;
+            for warning in session.last_render_warnings() {
+                eprintln!("warning: {warning}");
+            }
+            let written = job.run(out, &mut progress).context("exporting")?;
+            println!(
+                "wrote {} ({}×{} px)",
+                out.display(),
+                written.width,
+                written.height
+            );
+            for file in written.files.iter().skip(1) {
+                println!("wrote {}", file.display());
+            }
+        }
+        ExportFormat::Svg => {
+            let job = session
+                .prepare_svg_export(width, height, &svg.options(extent))
+                .context("preparing SVG")?;
+            for warning in session.last_render_warnings() {
+                eprintln!("warning: {warning}");
+            }
+            let written = job.run(out, &mut progress).context("exporting SVG")?;
+            println!(
+                "wrote {} ({width}×{height}, {} linked image(s))",
+                written.svg.display(),
+                written.images.len()
+            );
         }
     }
     Ok(())
@@ -2420,7 +2549,7 @@ mod tests {
         export_flags_check("out.svg", &["--precision", "3", "--unit", "mm"]).unwrap();
         assert_eq!(
             refused("out.svg", &["--dpi", "300", "--transparent"]),
-            "--dpi, --transparent apply to PNG, TIFF and JPEG only"
+            "--transparent applies to PNG, TIFF and JPEG only"
         );
         assert_eq!(
             refused("out.jpg", &["--outline-text"]),

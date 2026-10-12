@@ -171,6 +171,86 @@ pub struct StripRenderer<'a> {
     next_y: u32,
 }
 
+/// Pull source shared by static-IR exports and bounded terrain hydration.
+pub trait StripSource {
+    fn size(&self) -> (u32, u32);
+    fn depth(&self) -> SampleDepth;
+    fn current(&self) -> &Strip;
+    fn next_strip(&mut self) -> Result<Option<&Strip>, RenderError>;
+}
+impl StripSource for StripRenderer<'_> {
+    fn size(&self) -> (u32, u32) {
+        self.size()
+    }
+    fn depth(&self) -> SampleDepth {
+        self.depth()
+    }
+    fn current(&self) -> &Strip {
+        self.current()
+    }
+    fn next_strip(&mut self) -> Result<Option<&Strip>, RenderError> {
+        self.next_strip()
+    }
+}
+
+/// Replay immutable global IR under a disjoint pixel clip. Terrain ImageItems
+/// have already been hydrated by the session worker; this backend performs no
+/// source reads. Independent x/y scales preserve physical page rounding.
+pub fn render_export_tile(
+    dl: &DisplayList,
+    pixel_rect: [u32; 4],
+    scale: [f64; 2],
+    background: Option<Color>,
+    depth: SampleDepth,
+    control: &carto_terrain::TerrainReadControl,
+) -> Result<Strip, RenderError> {
+    let [x, y, width, height] = pixel_rect;
+    let error = |e: carto_terrain::TerrainReadError| RenderError::Build(e.to_string());
+    control.check_cancelled().map_err(error)?;
+    if width == 0
+        || height == 0
+        || width > 2048
+        || height > 2048
+        || scale
+            .iter()
+            .any(|v| !v.is_finite() || *v <= 0. || *v > f64::from(f32::MAX))
+    {
+        return Err(RenderError::Surface(width, height));
+    }
+    let mut surface = match depth {
+        SampleDepth::Eight => new_surface(width, height)?,
+        SampleDepth::Sixteen => {
+            new_surface_16(width, height).ok_or(RenderError::Surface(width, height))?
+        }
+    };
+    let canvas = surface.canvas();
+    canvas.translate((-(x as f32), -(y as f32)));
+    canvas.scale((scale[0] as f32, scale[1] as f32));
+    draw(canvas, dl, background);
+    control.check_cancelled().map_err(error)?;
+    let row = width as usize * depth.bytes_per_pixel();
+    let mut rgba = Vec::new();
+    rgba.try_reserve_exact(row * height as usize)
+        .map_err(|e| RenderError::Build(e.to_string()))?;
+    rgba.resize(row * height as usize, 0);
+    let info = ImageInfo::new(
+        (width as i32, height as i32),
+        depth.color_type(),
+        AlphaType::Unpremul,
+        None,
+    );
+    if !surface.read_pixels(&info, &mut rgba, row, (0, 0)) {
+        return Err(RenderError::Encode);
+    }
+    Ok(Strip {
+        y,
+        width,
+        height,
+        depth,
+        rgba,
+    })
+}
+
 impl<'a> StripRenderer<'a> {
     /// A renderer of `dl` at `pixels_per_point` into `pixels` (width,
     /// height) in tiles of at most `tile` pixels a side, with samples of
@@ -322,7 +402,7 @@ pub enum JpegError {
 /// the result is then `Ok(false)`, with what was written so far left in
 /// `out`, and `Ok(true)` once the image is complete and `out` flushed.
 pub fn write_jpeg<W: Write>(
-    strips: &mut StripRenderer,
+    strips: &mut dyn StripSource,
     out: W,
     quality: u8,
     dpi: f64,
@@ -396,20 +476,20 @@ impl<W: Write> Write for Stoppable<W> {
 }
 
 /// The rows of a [`StripRenderer`] as `jpeg-encoder` asks for them.
-struct JpegRows<'r, 'a, 's> {
+struct JpegRows<'r, 's> {
     width: u16,
     height: u16,
-    pull: RefCell<Pull<'r, 'a, 's>>,
+    pull: RefCell<Pull<'r, 's>>,
 }
 
-struct Pull<'r, 'a, 's> {
-    strips: &'r mut StripRenderer<'a>,
+struct Pull<'r, 's> {
+    strips: &'r mut dyn StripSource,
     step: &'s mut dyn FnMut(&Strip) -> bool,
     stopped: Rc<Cell<bool>>,
     failure: Option<RenderError>,
 }
 
-impl Pull<'_, '_, '_> {
+impl Pull<'_, '_> {
     /// The strip holding row `y`, drawn when the encoder first reaches it;
     /// `None` once stopped.
     fn strip_for(&mut self, y: u32) -> Option<&Strip> {
@@ -437,7 +517,7 @@ impl Pull<'_, '_, '_> {
     }
 }
 
-impl jpeg_encoder::ImageBuffer for &JpegRows<'_, '_, '_> {
+impl jpeg_encoder::ImageBuffer for &JpegRows<'_, '_> {
     fn get_jpeg_color_type(&self) -> jpeg_encoder::JpegColorType {
         jpeg_encoder::JpegColorType::Ycbcr
     }

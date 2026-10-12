@@ -192,10 +192,25 @@ impl TerrainScheduler {
         max_pending: usize,
         cache_bytes: u64,
     ) -> Result<Self> {
+        Self::with_budget(
+            backend,
+            TerrainMemoryBudget::new(requested_bytes, physical_ram)?,
+            max_pending,
+            cache_bytes,
+        )
+    }
+
+    /// Production shares a process ledger with native drawing and export;
+    /// `new` remains an explicitly isolated budget for tests/standalone users.
+    pub fn with_budget(
+        backend: Backend,
+        budget: TerrainMemoryBudget,
+        max_pending: usize,
+        cache_bytes: u64,
+    ) -> Result<Self> {
         if max_pending == 0 || max_pending > 1024 {
             return Err(invalid("pending queue must be 1..1024"));
         }
-        let budget = TerrainMemoryBudget::new(requested_bytes, physical_ram)?;
         let metadata = budget
             .control()
             .reserve_bytes(1024 * 256 + max_pending as u64 * 1024)?;

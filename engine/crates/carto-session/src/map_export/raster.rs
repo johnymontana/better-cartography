@@ -1,0 +1,472 @@
+use super::{
+    ExportLayout, ExportPublication, MapExportFormat, MapExportJob, publication::StagedExport,
+};
+use crate::{ExportProgress, RasterFormat, SessionError, terrain_render::TerrainRenderWorker};
+use carto_core::{
+    LayerId,
+    display_list::{DisplayList, Group, ImageItem, Item},
+};
+use carto_render::{
+    PngWriter, RenderError, SampleDepth, Strip, has_alpha,
+    raster::{StripSource, render_export_tile},
+};
+use carto_terrain::{
+    TerrainMemoryReservation, TerrainReadControl,
+    executor::{Backend, TerrainExecutor},
+};
+use std::{
+    io::{BufWriter, Write},
+    path::Path,
+};
+
+pub(super) const TILE: u32 = 256;
+const MAX_PAGE_PIXELS: u64 = 1_000_000_000;
+const MAX_PAGE_CONTRIBUTIONS: u64 = 1_024_000_000;
+
+/// Shared across all terrain layers and tiles. Work is admitted before each
+/// callback, including failed/outside samples; splitting a page cannot reset it.
+#[derive(Default)]
+pub(super) struct ExportWork {
+    contributions: u64,
+    transforms: u64,
+    windows: u64,
+}
+impl ExportWork {
+    pub fn render(
+        &mut self,
+        worker: &mut TerrainRenderWorker,
+        executor: &mut TerrainExecutor,
+        grid: carto_render::terrain_scene::TerrainOutputGrid,
+    ) -> Result<crate::terrain_render::ImmutableTerrainImage, SessionError> {
+        let mut limits = crate::terrain_render::WarpLimits::default();
+        limits.max_total_contributions = limits
+            .max_total_contributions
+            .min(MAX_PAGE_CONTRIBUTIONS.saturating_sub(self.contributions));
+        limits.max_transform_samples = limits
+            .max_transform_samples
+            .min(2_048_000_000u64.saturating_sub(self.transforms));
+        limits.max_executed_windows = limits
+            .max_executed_windows
+            .min(262_144u64.saturating_sub(self.windows));
+        if limits.max_total_contributions == 0
+            || limits.max_transform_samples < 9
+            || limits.max_executed_windows == 0
+        {
+            return Err(SessionError::Other(
+                "export terrain work budget exhausted; reduce extent, page size or DPI".into(),
+            ));
+        }
+        let image = worker.render_with_limits(executor, grid, limits)?;
+        self.contributions += image.stats.candidate_contributions;
+        self.transforms += image.stats.transform_samples;
+        self.windows += image.stats.executed_windows;
+        Ok(image)
+    }
+}
+
+pub struct MapExportResult {
+    pub publication: ExportPublication,
+    pub layout: ExportLayout,
+    pub warnings: Vec<String>,
+    /// Terrain enters shared IR as RGBA8. A UInt16 container preserves later
+    /// compositing precision but does not invent additional terrain precision.
+    pub terrain_color_bits: u8,
+    /// True only for an uncommitted job whose independent control was cancelled.
+    pub cancelled: bool,
+}
+
+pub(super) struct ExportStrips {
+    pub scene: DisplayList,
+    pub terrain: Vec<(LayerId, TerrainRenderWorker)>,
+    pub layout: ExportLayout,
+    pub control: TerrainReadControl,
+    pub executor: TerrainExecutor,
+    background: Option<carto_core::style::Color>,
+    strip: Strip,
+    next_y: u32,
+    work: ExportWork,
+    // Field order releases drawing buffers/providers before their leases.
+    _working: TerrainMemoryReservation,
+    _metadata: TerrainMemoryReservation,
+    _scene: TerrainMemoryReservation,
+}
+
+fn error(error: impl std::fmt::Display) -> RenderError {
+    RenderError::Build(error.to_string())
+}
+fn io(error: std::io::Error) -> SessionError {
+    SessionError::Other(error.to_string())
+}
+
+#[cfg(not(test))]
+fn png_file(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::create(path)
+}
+
+#[cfg(test)]
+thread_local! {
+    static PNG_WRITE_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PNG_WRITE_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Inject a real writer error at the encoder boundary, independently of
+/// cancellation or publication. Thread-local state cannot affect other tests.
+#[cfg(test)]
+pub(super) struct PngWriteFault;
+#[cfg(test)]
+impl PngWriteFault {
+    pub fn new() -> Self {
+        PNG_WRITE_FULL.set(false);
+        PNG_WRITE_FAILED.set(false);
+        Self
+    }
+    pub fn arm(&self) {
+        PNG_WRITE_FULL.set(true);
+    }
+    pub fn failed(&self) -> bool {
+        PNG_WRITE_FAILED.get()
+    }
+}
+#[cfg(test)]
+impl Drop for PngWriteFault {
+    fn drop(&mut self) {
+        PNG_WRITE_FULL.set(false);
+        PNG_WRITE_FAILED.set(false);
+    }
+}
+
+#[cfg(test)]
+struct PngFile(std::fs::File);
+#[cfg(test)]
+impl Write for PngFile {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if PNG_WRITE_FULL.get() {
+            PNG_WRITE_FAILED.set(true);
+            // ENOSPC on the supported macOS and Unix test platforms.
+            return Err(std::io::Error::from_raw_os_error(28));
+        }
+        self.0.write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+#[cfg(test)]
+fn png_file(path: &Path) -> std::io::Result<PngFile> {
+    std::fs::File::create(path).map(PngFile)
+}
+
+fn isolated(group: &Group) -> u64 {
+    u64::from(
+        group.opacity < 1.
+            || group.blend != carto_core::display_list::BlendMode::Normal
+            || group.clip.is_some(),
+    ) + group
+        .items
+        .iter()
+        .map(|item| {
+            if let Item::Group(g) = item {
+                isolated(g)
+            } else {
+                0
+            }
+        })
+        .sum::<u64>()
+}
+
+impl ExportStrips {
+    pub fn new(
+        job: MapExportJob,
+        bits: u8,
+        background: Option<carto_core::style::Color>,
+    ) -> Result<Self, SessionError> {
+        job.control.check_cancelled()?;
+        let layout = job.layout;
+        if u64::from(layout.width) * u64::from(layout.height) > MAX_PAGE_PIXELS
+            || layout.width > 65_536
+            || layout.height > 65_536
+        {
+            return Err(SessionError::Other(
+                "export exceeds 1 billion pixels or 65,536 pixels per side; reduce page size or DPI"
+                    .into(),
+            ));
+        }
+        let depth = if bits == 16 {
+            SampleDepth::Sixteen
+        } else {
+            SampleDepth::Eight
+        };
+        let sample = depth.bytes_per_pixel() as u64;
+        let row_bytes = u64::from(layout.width) * sample;
+        // Full-width strip + channel/PNG/JPEG scratch + GDAL tiled band caches;
+        // each isolated group has a tile-sized surface, plus raster/readback.
+        let working = job.control.reserve_bytes(
+            row_bytes * u64::from(TILE) * 6
+                + u64::from(TILE).pow(2) * sample * (isolated(&job.scene.root) + 4)
+                + (8 << 20),
+        )?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(row_bytes as usize * TILE as usize)
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        let mut terrain = Vec::new();
+        terrain
+            .try_reserve_exact(job.terrain.len())
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        for (id, snapshot) in job.terrain {
+            terrain.push((id, snapshot.into_worker(&job.control)?));
+        }
+        Ok(Self {
+            scene: job.scene,
+            terrain,
+            layout,
+            control: job.control,
+            executor: TerrainExecutor::new(Backend::Auto, 64 << 20),
+            background,
+            strip: Strip {
+                y: 0,
+                width: layout.width,
+                height: 0,
+                depth,
+                rgba: bytes,
+            },
+            next_y: 0,
+            work: ExportWork::default(),
+            _working: working,
+            _metadata: job._metadata,
+            _scene: job._scene_memory,
+        })
+    }
+
+    pub fn hydrate(&mut self, x: u32, y: u32, width: u32, height: u32) -> Result<(), SessionError> {
+        // One output-pixel gutter makes filtering independent of tile edges;
+        // the raster surface itself clips to the disjoint requested rectangle.
+        let left = x.saturating_sub(1);
+        let top = y.saturating_sub(1);
+        let right = (x + width + 1).min(self.layout.width);
+        let bottom = (y + height + 1).min(self.layout.height);
+        let grid = self.layout.grid(left, top, right - left, bottom - top)?;
+        for (id, terrain) in &mut self.terrain {
+            self.control.check_cancelled()?;
+            let image = self.work.render(terrain, &mut self.executor, grid)?;
+            for reason in image.stats.fallback_reasons.as_slice() {
+                if !self.scene.warnings.contains(reason) && self.scene.warnings.len() < 128 {
+                    self.scene.warnings.push(reason.clone());
+                }
+            }
+            fn replace(group: &mut Group, id: &str, image: &mut Option<ImageItem>) -> bool {
+                if group.id.as_deref() == Some(id) {
+                    group.items.clear();
+                    group
+                        .items
+                        .push(Item::Image(image.take().expect("one layer group")));
+                    return true;
+                }
+                group.items.iter_mut().any(|item| match item {
+                    Item::Group(g) => replace(g, id, image),
+                    _ => false,
+                })
+            }
+            let mut image = Some(ImageItem {
+                width: grid.width,
+                height: grid.height,
+                rgba: image.pixels,
+                dest: grid.dest.map(|v| v as f32),
+            });
+            if !replace(&mut self.scene.root, &id.to_string(), &mut image) {
+                return Err(SessionError::Other(
+                    "captured terrain group is missing from export IR".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl StripSource for ExportStrips {
+    fn size(&self) -> (u32, u32) {
+        (self.layout.width, self.layout.height)
+    }
+    fn depth(&self) -> SampleDepth {
+        self.strip.depth
+    }
+    fn current(&self) -> &Strip {
+        &self.strip
+    }
+    fn next_strip(&mut self) -> Result<Option<&Strip>, RenderError> {
+        self.control.check_cancelled().map_err(error)?;
+        let y = self.next_y;
+        if y == self.layout.height {
+            return Ok(None);
+        }
+        let height = TILE.min(self.layout.height - y);
+        let sample = self.strip.depth.bytes_per_pixel();
+        let row = self.layout.width as usize * sample;
+        self.strip.rgba.resize(row * height as usize, 0);
+        self.strip.y = y;
+        self.strip.height = height;
+        for x in (0..self.layout.width).step_by(TILE as usize) {
+            let width = TILE.min(self.layout.width - x);
+            self.hydrate(x, y, width, height).map_err(error)?;
+            let tile = render_export_tile(
+                &self.scene,
+                [x, y, width, height],
+                self.layout.pixels_per_point(),
+                self.background,
+                self.strip.depth,
+                &self.control,
+            )?;
+            for row_index in 0..height as usize {
+                let start = row_index * row + x as usize * sample;
+                self.strip.rgba[start..start + width as usize * sample].copy_from_slice(
+                    &tile.rgba[row_index * width as usize * sample
+                        ..(row_index + 1) * width as usize * sample],
+                );
+            }
+        }
+        self.next_y += height;
+        Ok(Some(&self.strip))
+    }
+}
+
+impl MapExportJob {
+    pub fn run(
+        self,
+        path: &Path,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> MapExportResult {
+        let layout = self.layout;
+        let warnings = self.scene.warnings.clone();
+        let control = self.control.clone();
+        match self.run_staged(path, progress) {
+            Ok(mut result) => {
+                result.cancelled = result.publication.state
+                    == super::ExportCommitState::Uncommitted
+                    && control.check_cancelled().is_err();
+                result
+            }
+            // Every fallible render/encode operation precedes publication. A
+            // writer error therefore has a precise uncommitted outcome, even
+            // if Cancel raced with a different failure. Retain the actual cause.
+            Err(error) => MapExportResult {
+                publication: ExportPublication {
+                    state: super::ExportCommitState::Uncommitted,
+                    files: Vec::new(),
+                    diagnostic: Some(error.to_string()),
+                    recovery_directory: None,
+                    _leases: Vec::new(),
+                },
+                layout,
+                warnings,
+                terrain_color_bits: 8,
+                cancelled: control.check_cancelled().is_err()
+                    || matches!(error, SessionError::Cancelled),
+            },
+        }
+    }
+
+    fn run_staged(
+        self,
+        path: &Path,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<MapExportResult, SessionError> {
+        let MapExportFormat::Raster {
+            format,
+            bits,
+            background,
+            world_file,
+        } = self.options.format
+        else {
+            return self.run_svg(path, progress);
+        };
+        let crs = self.crs.to_auth_string();
+        let layout = self.layout;
+        let control = self.control.clone();
+        let mut staging = StagedExport::new(path, &control).map_err(io)?;
+        let mut strips = ExportStrips::new(self, bits, background)?;
+        let total_rows = layout.height.div_ceil(TILE);
+        let mut done_rows = 0;
+        let mut step = || {
+            done_rows += 1;
+            if !progress(ExportProgress {
+                done_rows,
+                total_rows,
+            }) {
+                control.cancel();
+            }
+            control.check_cancelled().is_ok()
+        };
+        match format {
+            RasterFormat::Png => {
+                let out = BufWriter::new(png_file(staging.main()).map_err(io)?);
+                let mut png = PngWriter::new(
+                    out,
+                    layout.width,
+                    layout.height,
+                    has_alpha(background),
+                    layout.dpi,
+                )
+                .map_err(io)?;
+                while let Some(strip) = strips.next_strip()? {
+                    png.write_strip(strip).map_err(io)?;
+                    if !step() {
+                        return Err(SessionError::Cancelled);
+                    }
+                }
+                let mut out = png.finish().map_err(io)?;
+                out.flush().map_err(io)?;
+            }
+            RasterFormat::Tiff { compression } => {
+                let mut tiff = carto_data::GeoTiffWriter::create(
+                    staging.main(),
+                    carto_data::GeoTiffLayout {
+                        width: layout.width,
+                        height: layout.height,
+                        alpha: has_alpha(background),
+                        bits,
+                        compression,
+                    },
+                    layout.geo_transform(),
+                    &carto_data::crs_wkt(&crs)?,
+                    layout.dpi,
+                )?;
+                while let Some(strip) = strips.next_strip()? {
+                    control.check_cancelled()?;
+                    tiff.write_strip(strip.y, strip.height, &strip.rgba)?;
+                    if !step() {
+                        return Err(SessionError::Cancelled);
+                    }
+                }
+                tiff.finish()?;
+            }
+            RasterFormat::Jpeg { quality } => {
+                let out = BufWriter::new(std::fs::File::create(staging.main()).map_err(io)?);
+                match carto_render::write_jpeg(&mut strips, out, quality, layout.dpi, &mut |_| {
+                    step()
+                }) {
+                    Ok(true) => (),
+                    Ok(false) => return Err(SessionError::Cancelled),
+                    Err(e) => return Err(SessionError::Other(e.to_string())),
+                }
+            }
+        }
+        if world_file || matches!(format, RasterFormat::Jpeg { .. }) {
+            let world = staging
+                .companion(path.with_extension(format.world_file_extension()))
+                .map_err(io)?;
+            std::fs::write(world, crate::world_file_text(&layout.geo_transform())).map_err(io)?;
+            let prj = staging.companion(path.with_extension("prj")).map_err(io)?;
+            std::fs::write(prj, carto_data::crs_esri_wkt(&crs)?).map_err(io)?;
+        }
+        let warnings = std::mem::take(&mut strips.scene.warnings);
+        drop(strips);
+        let publication = staging.publish(|| control.check_cancelled().is_err());
+        Ok(MapExportResult {
+            publication,
+            layout,
+            warnings,
+            terrain_color_bits: 8,
+            cancelled: false,
+        })
+    }
+}

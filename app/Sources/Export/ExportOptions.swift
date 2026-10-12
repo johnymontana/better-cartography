@@ -52,6 +52,14 @@ enum ExportFormat: String, CaseIterable, Codable, Sendable {
 enum ExportExtentMode: String, CaseIterable, Sendable {
     case view, all, custom
 
+    var engine: MapExportExtentMode {
+        switch self {
+        case .view: .currentView
+        case .all: .allLayers
+        case .custom: .custom
+        }
+    }
+
     var title: String {
         switch self {
         case .view: "Current view"
@@ -182,6 +190,17 @@ enum ExportSvgUnit: String, CaseIterable, Codable, Sendable {
 struct ExportOptions: Codable, Equatable, Sendable {
     /// The resolutions offered in the sheet; any positive value is valid.
     static let dpiPresets: [Double] = [72, 144, 150, 300, 600]
+    /// Invalid draft values stay visible in the text field, but never become
+    /// picker tags. Formatting valid large values must not convert to Int.
+    static func dpiChoices(including dpi: Double) -> [Double] {
+        guard dpi.isFinite, dpi > 0, !dpiPresets.contains(dpi) else { return dpiPresets }
+        return (dpiPresets + [dpi]).sorted()
+    }
+
+    static func dpiLabel(_ dpi: Double) -> String {
+        String(format: "%.6g dpi", dpi)
+    }
+
     /// The bits per sample a GeoTIFF can have; the other rasters have 8.
     static let tiffBits = [8, 16]
     /// The JPEG quality range the engine accepts.
@@ -213,6 +232,8 @@ struct ExportOptions: Codable, Equatable, Sendable {
     var jpegQuality = 85
 
     // SVG
+    /// Terrain requires a physical page; other maps opt in explicitly.
+    var svgPhysicalPage = false
     var svgUnit: ExportSvgUnit = .px
     var svgPrecision = 2
     var illustrator = true
@@ -272,7 +293,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
     /// Why the options cannot be exported, or `nil` when they can. The
     /// engine checks them again.
     var problem: String? {
-        if format.isRaster {
+        if format.isRaster || svgPhysicalPage {
             guard dpi.isFinite, dpi > 0 else { return "The resolution must be more than 0 dpi." }
             let size = pixelSize
             guard size.width >= 1, size.height >= 1 else { return "The image must be at least 1 × 1 pixels." }
@@ -288,7 +309,8 @@ struct ExportOptions: Codable, Equatable, Sendable {
                     return "A JPEG is at most \(Self.jpegMaxSide) pixels a side; export PNG or GeoTIFF."
                 }
             }
-        } else {
+        }
+        if format == .svg {
             guard Self.precisionRange.contains(svgPrecision) else { return "The precision must be 0 to 6." }
         }
         return nil
@@ -296,15 +318,30 @@ struct ExportOptions: Codable, Equatable, Sendable {
 
     // MARK: - Engine options
 
-    /// The options of `Engine.prepareRasterExport` for `extent`, or the
-    /// current view when `nil`.
-    func rasterExportOptions(extent: ViewExtent?) -> RasterExportOptions {
-        let size: ExportSize = switch sizeMode {
+    /// Shared raster/physical-SVG layout. Rust resolves the page and exact
+    /// independent X/Y lattice; Swift only converts units entered in controls.
+    var engineSize: ExportSize {
+        switch sizeMode {
         case .pixels:
             .pixels(width: UInt32(clamping: pixelWidth), height: UInt32(clamping: pixelHeight), dpi: dpi)
         case .page:
             .page(widthMm: pageMillimetres.width, heightMm: pageMillimetres.height, dpi: dpi)
         }
+    }
+
+    mutating func requirePhysicalSvg(canvasSize: CGSize) {
+        guard format == .svg, !svgPhysicalPage else { return }
+        svgPhysicalPage = true
+        sizeMode = .page
+        paper = .custom
+        customWidthMm = max(1, canvasSize.width) * 25.4 / 72
+        customHeightMm = max(1, canvasSize.height) * 25.4 / 72
+    }
+
+    /// The options of `Engine.prepareRasterExport` for `extent`, or the
+    /// current view when `nil`.
+    func rasterExportOptions(extent: ViewExtent?) -> RasterExportOptions {
+        let size = engineSize
         let rasterFormat: RasterFormat = switch format {
         case .tiff: .tiff(compression: compression.engine)
         case .jpeg: .jpeg(quality: UInt8(clamping: jpegQuality))
@@ -418,6 +455,7 @@ extension ExportOptions {
         compression = try c.decodeIfPresent(ExportCompression.self, forKey: .compression) ?? compression
         bits = try c.decodeIfPresent(Int.self, forKey: .bits) ?? bits
         jpegQuality = try c.decodeIfPresent(Int.self, forKey: .jpegQuality) ?? jpegQuality
+        svgPhysicalPage = try c.decodeIfPresent(Bool.self, forKey: .svgPhysicalPage) ?? svgPhysicalPage
         svgUnit = try c.decodeIfPresent(ExportSvgUnit.self, forKey: .svgUnit) ?? svgUnit
         svgPrecision = try c.decodeIfPresent(Int.self, forKey: .svgPrecision) ?? svgPrecision
         illustrator = try c.decodeIfPresent(Bool.self, forKey: .illustrator) ?? illustrator

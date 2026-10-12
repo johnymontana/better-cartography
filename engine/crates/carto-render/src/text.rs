@@ -62,6 +62,17 @@ pub(crate) fn text_blob(t: &TextItem) -> Option<TextBlob> {
 /// per glyph run, so per font, in drawing order. A run whose glyphs have no
 /// outline (spaces) is left out; empty when nothing would be drawn.
 pub(crate) fn glyph_paths(t: &TextItem) -> Vec<SkPath> {
+    glyph_paths_admitted(t, &mut |_| Ok(())).expect("unlimited glyph path admission")
+}
+
+/// Export supplies admission before growing combined paths or converting them
+/// to Rust commands/XML. Individual cached font outlines remain native font
+/// baseline; the accumulated export paths and copies are charged here.
+pub(crate) fn glyph_paths_admitted(
+    t: &TextItem,
+    admit: &mut dyn FnMut(u64) -> Result<(), crate::RenderError>,
+) -> Result<Vec<SkPath>, crate::RenderError> {
+    admit(t.text.len() as u64 * 512 + 4096)?;
     let runs = shape(t);
     // Each run's font and its glyphs, each with the matrix from glyph space
     // to output.
@@ -86,19 +97,27 @@ pub(crate) fn glyph_paths(t: &TextItem) -> Vec<SkPath> {
             })
             .collect(),
     };
-    placed
-        .into_iter()
-        .filter_map(|(font, glyphs)| {
-            let mut builder = PathBuilder::new();
-            for (glyph, matrix) in glyphs {
-                if let Some(outline) = font.get_path(glyph) {
-                    builder.add_path_with_transform(&outline, &matrix, None);
-                }
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(placed.len())
+        .map_err(|e| crate::RenderError::Build(e.to_string()))?;
+    for (font, glyphs) in placed {
+        let mut builder = PathBuilder::new();
+        for (glyph, matrix) in glyphs {
+            admit(0)?;
+            if let Some(outline) = font.get_path(glyph) {
+                // A conic converts to at most four quads in SVG; allow path
+                // builder growth, conversion and XML/escaped copies together.
+                admit((outline.count_verbs() as u64 + outline.count_points() as u64) * 1024 + 256)?;
+                builder.add_path_with_transform(&outline, &matrix, None);
             }
-            let path = builder.detach();
-            (!path.is_empty()).then_some(path)
-        })
-        .collect()
+        }
+        let path = builder.detach();
+        if !path.is_empty() {
+            output.push(path);
+        }
+    }
+    Ok(output)
 }
 
 /// The matrix Skia applies for an [`RSXform`]: rotate and scale by

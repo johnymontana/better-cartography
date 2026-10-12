@@ -250,11 +250,14 @@ pub(super) fn render_with_limits(
                 for x in bx..(bx + OUTPUT_BLOCK).min(output.width) {
                     control.check_cancelled()?;
                     let value = pixel(
-                        [f64::from(x), f64::from(y)],
+                        [
+                            f64::from(output.offset[0]) + f64::from(x),
+                            f64::from(output.offset[1]) + f64::from(y),
+                        ],
                         &mut |p| {
                             let world = [
-                                output.origin[0] + p[0] * output.step,
-                                output.origin[1] - p[1] * output.step,
+                                output.origin[0] + p[0] * output.step[0],
+                                output.origin[1] - p[1] * output.step[1],
                             ];
                             transform.map_to_pixel(world)
                         },
@@ -1113,7 +1116,8 @@ mod tests {
             width: 257,
             height: 129,
             origin: plan.grid().origin,
-            step: 1.,
+            step: [1.; 2],
+            offset: [0, 0],
             dest: [0., 0., 257., 129.],
         };
         let mut executor = TerrainExecutor::new(Backend::Cpu, 0);

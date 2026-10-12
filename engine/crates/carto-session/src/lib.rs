@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 mod data_commands;
 pub mod derived_terrain;
+pub mod map_export;
 mod pmtiles;
 pub mod terrain;
 mod terrain_assets;
@@ -2046,6 +2047,15 @@ impl Session {
     /// The union of vector, raster and stored terrain-grid
     /// extent in `target_crs`, unpadded, or `None` when there is no data.
     fn data_bounds(&self, target_crs: &str) -> Result<Option<Bbox>, SessionError> {
+        Self::project_data_bounds(&self.project, self.db.as_ref(), target_crs)
+    }
+
+    /// Shared bounds equations for an immutable off-lock export snapshot.
+    pub(crate) fn project_data_bounds(
+        project: &Project,
+        database: Option<&Database>,
+        target_crs: &str,
+    ) -> Result<Option<Bbox>, SessionError> {
         let mut union: Option<Bbox> = None;
         fn walk<'a>(layers: &'a [Layer], out: &mut Vec<&'a Layer>) {
             for l in layers {
@@ -2056,7 +2066,7 @@ impl Session {
             }
         }
         let mut leaves = Vec::new();
-        walk(&self.project.layers, &mut leaves);
+        walk(&project.layers, &mut leaves);
         let mut include = |ext: Bbox| match &mut union {
             Some(u) => u.expand_to_include(&ext),
             None => union = Some(ext),
@@ -2089,7 +2099,7 @@ impl Session {
                 }
                 continue;
             }
-            let Some(db) = self.db.as_ref() else {
+            let Some(db) = database else {
                 continue;
             };
             if let LayerKind::Vector {

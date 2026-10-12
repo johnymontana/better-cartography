@@ -13,22 +13,33 @@ struct ExportSheet: View {
             Text("Export Map").font(.headline)
             switch runner.phase {
             case let .editing(message):
-                ExportOptionsForm(runner: runner)
+                ScrollView {
+                    ExportOptionsForm(runner: runner)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 520)
                 if let message {
-                    Label(message, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    TerrainDiagnosticsView(messages: [message], maximumHeight: 140)
                 }
                 editingButtons
             case let .running(status, fraction, cancellable):
                 running(status: status, fraction: fraction, cancellable: cancellable)
             case let .finished(files, warnings):
                 ExportResultView(runner: runner, files: files, warnings: warnings)
+            case let .recovery(message, files, directory):
+                TerrainDiagnosticsView(messages: [message] + files.map(\.path), maximumHeight: 240)
+                HStack {
+                    if let directory {
+                        Button("Reveal Recovery Folder") { NSWorkspace.shared.activateFileViewerSelecting([directory]) }
+                    }
+                    Spacer()
+                    Button("Done") { runner.done() }.keyboardShortcut(.defaultAction)
+                }
             }
         }
         .padding(20)
-        .frame(width: 460)
+        .frame(width: 480)
+        .onDisappear { runner.dismissed() }
     }
 
     private var editingButtons: some View {
@@ -57,7 +68,7 @@ struct ExportSheet: View {
                 Button("Cancel", role: .cancel) { runner.cancel() }
                     .keyboardShortcut(.cancelAction)
                     .disabled(!cancellable)
-                    .help(cancellable ? "Stop the export; nothing is written" : "This export can’t be cancelled")
+                    .help(cancellable ? "Request cancellation before publication; a completed export remains saved" : "This export can’t be cancelled")
             }
         }
     }
@@ -76,6 +87,20 @@ private struct ExportOptionsForm: View {
                 ForEach(ExportFormat.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
+            if runner.hasTerrain {
+                Picker("Content", selection: $runner.terrainLayerID) {
+                    Text("Entire map").tag("")
+                    ForEach(runner.terrainLayers, id: \.id) { layer in
+                        Text("Relief only: \(layer.name)").tag(layer.id)
+                    }
+                }
+                if !runner.terrainLayerID.isEmpty {
+                    Text("Color relief only, without map backdrop or layer/group opacity. This is not an elevation raster.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text("Relief uses Final quality and the accepted terrain settings, independently of the canvas preview.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             extentControls
             if options.format.isRaster {
                 rasterControls
@@ -105,6 +130,7 @@ private struct ExportOptionsForm: View {
                 }
                 .labelsHidden()
             }
+            .accessibilityElement(children: .contain)
             LabeledContent("South, North") {
                 HStack(spacing: 6) {
                     extentField("Min Y", value: $runner.customExtent.minY)
@@ -112,6 +138,7 @@ private struct ExportOptionsForm: View {
                 }
                 .labelsHidden()
             }
+            .accessibilityElement(children: .contain)
         }
         LabeledContent(options.format.isRaster ? "Pixel size" : "Point size") {
             Text(pixelSizeText).monospacedDigit().foregroundStyle(.secondary)
@@ -123,9 +150,19 @@ private struct ExportOptionsForm: View {
         TextField(title, value: value, format: .number.precision(.fractionLength(0...6)).grouping(.never))
             .frame(width: 130)
             .help("\(title), in map units")
+            .accessibilityLabel("\(title), map units")
+            .accessibilityIdentifier("export-extent-\(title)")
     }
 
     private var pixelSizeText: String {
+        if let layout = runner.layout {
+            let format = FloatingPointFormatStyle<Double>.number.precision(.significantDigits(1...6))
+            if options.format.isRaster {
+                return "1 px = \(layout.pixelWidthMapUnits.formatted(format)) × \(layout.pixelHeightMapUnits.formatted(format)) map units"
+            }
+            let units = (layout.extent.maxX - layout.extent.minX) / layout.pageWidthPoints
+            return "1 pt = \(units.formatted(format)) map units"
+        }
         guard let units = runner.unitsPerPageUnit else { return "—" }
         let unit = options.format.isRaster ? "px" : "pt"
         return "1 \(unit) = \(units.formatted(.number.precision(.significantDigits(1...6)))) map units"
@@ -134,6 +171,11 @@ private struct ExportOptionsForm: View {
     // MARK: - Raster
 
     @ViewBuilder private var rasterControls: some View {
+        sizeControls
+        rasterFormatControls
+    }
+
+    @ViewBuilder private var sizeControls: some View {
         Picker("Size", selection: $runner.options.sizeMode) {
             ForEach(ExportSizeMode.allCases, id: \.self) { Text($0.title).tag($0) }
         }
@@ -143,33 +185,48 @@ private struct ExportOptionsForm: View {
                 HStack(spacing: 6) {
                     TextField("Width", value: $runner.options.pixelWidth, format: .number)
                         .frame(width: 80)
+                        .accessibilityLabel("Pixel width")
+                        .accessibilityIdentifier("export-pixel-width")
                     Text("×")
                     TextField("Height", value: $runner.options.pixelHeight, format: .number)
                         .frame(width: 80)
+                        .accessibilityLabel("Pixel height")
+                        .accessibilityIdentifier("export-pixel-height")
                 }
                 .labelsHidden()
             }
+            .accessibilityElement(children: .contain)
         } else {
             pageControls
         }
         LabeledContent("Resolution") {
             HStack(spacing: 6) {
                 Picker("Resolution", selection: $runner.options.dpi) {
-                    ForEach(dpiChoices, id: \.self) { Text("\(Int($0)) dpi").tag($0) }
+                    ForEach(ExportOptions.dpiChoices(including: options.dpi), id: \.self) {
+                        Text(ExportOptions.dpiLabel($0)).tag($0)
+                    }
                 }
                 .labelsHidden()
                 .frame(width: 100)
+                .accessibilityLabel("Resolution preset, dots per inch")
+                .accessibilityIdentifier("export-resolution-preset")
                 TextField("dpi", value: $runner.options.dpi, format: .number.precision(.fractionLength(0...2)))
                     .frame(width: 60)
                     .labelsHidden()
                     .help("A custom resolution in dots per inch; it sets the size of text and strokes in pixels")
+                    .accessibilityLabel("Resolution, dots per inch")
+                    .accessibilityIdentifier("export-resolution-dpi")
                 Text("dpi").foregroundStyle(.secondary)
             }
         }
+        .accessibilityElement(children: .contain)
         LabeledContent("Image") {
             let size = options.pixelSize
             Text("\(size.width) × \(size.height) px").monospacedDigit().foregroundStyle(.secondary)
         }
+    }
+
+    @ViewBuilder private var rasterFormatControls: some View {
         if options.format == .jpeg {
             LabeledContent("Background") {
                 Text("White").foregroundStyle(.secondary)
@@ -199,7 +256,7 @@ private struct ExportOptionsForm: View {
             .pickerStyle(.segmented)
             .disabled(options.format != .tiff)
             .help(options.format == .tiff
-                  ? "Bits per sample: 16 draws the map with 16-bit precision, for further processing"
+                  ? "The 16-bit container does not add precision to terrain colors, which enter the map at 8 bits per channel"
                   : "16 bits a sample are for GeoTIFF only")
         }
     }
@@ -223,12 +280,6 @@ private struct ExportOptionsForm: View {
         }
     }
 
-    /// The presets, plus a custom resolution typed in the field.
-    private var dpiChoices: [Double] {
-        let presets = ExportOptions.dpiPresets
-        return presets.contains(options.dpi) || !(options.dpi > 0) ? presets : (presets + [options.dpi]).sorted()
-    }
-
     @ViewBuilder private var pageControls: some View {
         LabeledContent("Paper") {
             HStack(spacing: 6) {
@@ -237,30 +288,41 @@ private struct ExportOptionsForm: View {
                 }
                 .labelsHidden()
                 .frame(width: 110)
+                .accessibilityLabel("Paper preset")
                 if options.paper != .custom {
                     Picker("Orientation", selection: $runner.options.orientation) {
                         ForEach(PageOrientation.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
+                    .accessibilityLabel("Page orientation")
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         LabeledContent("Page") {
             HStack(spacing: 6) {
                 TextField("Width", value: pageLength(width: true), format: .number.precision(.fractionLength(0...2)))
                     .frame(width: 70)
+                    .accessibilityLabel("Page width, \(options.pageUnit == .mm ? "millimetres" : "inches")")
+                    .accessibilityIdentifier("export-page-width")
                 Text("×")
                 TextField("Height", value: pageLength(width: false), format: .number.precision(.fractionLength(0...2)))
                     .frame(width: 70)
+                    .accessibilityLabel("Page height, \(options.pageUnit == .mm ? "millimetres" : "inches")")
+                    .accessibilityIdentifier("export-page-height")
                 Picker("Unit", selection: $runner.options.pageUnit) {
                     ForEach(PageUnit.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 80)
+                .accessibilityLabel("Page unit")
             }
             .labelsHidden()
         }
+        // LabeledContent otherwise merges several interactive controls into
+        // one AX row in a columns Form, hiding their editable values.
+        .accessibilityElement(children: .contain)
     }
 
     /// Choosing Custom starts from the page shown.
@@ -297,14 +359,26 @@ private struct ExportOptionsForm: View {
     // MARK: - SVG
 
     @ViewBuilder private var svgControls: some View {
-        LabeledContent("Size") {
-            Text("The canvas, in points").foregroundStyle(.secondary)
+        if runner.hasTerrain {
+            sizeControls
+            Text("Resolution controls embedded relief images. Page size and terrain ground-unit settings remain fixed when Page mode is used.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            Toggle("Physical page and raster resolution", isOn: $runner.options.svgPhysicalPage)
+            if options.svgPhysicalPage { sizeControls }
+            else {
+                LabeledContent("Size") {
+                    Text("The canvas, in points").foregroundStyle(.secondary)
+                }
+            }
         }
         Picker("Unit", selection: $runner.options.svgUnit) {
             ForEach(ExportSvgUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }
         .pickerStyle(.segmented)
-        .help("The unit of the SVG’s width and height: px shows it at the canvas size in a browser, pt and mm at print size")
+        .help(runner.usesBoundedExport
+              ? "Physical width and height expressed in mm, points, or CSS pixels (96 per inch); independent of embedded-image resolution"
+              : "The unit of the SVG’s width and height: px shows it at the canvas size in a browser, pt and mm at print size")
         LabeledContent("Precision") {
             // The stepper's own label is hidden: in a columns form it would
             // take the label column and push "Precision" out of line.

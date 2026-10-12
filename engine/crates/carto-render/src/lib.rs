@@ -58,3 +58,5 @@ pub enum RenderError {
 
 #[cfg(test)]
 mod terrain_picture_tests;
+
+pub mod export_admission;

@@ -15,6 +15,10 @@ use crate::style_query::{
 };
 use crate::{DataError, check_user_identifier, quote_ident, quote_literal};
 
+mod export_rows;
+mod read_snapshot;
+pub use read_snapshot::{DatabaseReadCapture, DatabaseReadSnapshot};
+
 /// The project database: one DuckDB file inside the `.bcarto` package (or
 /// in memory for unsaved projects) with the spatial extension loaded and the
 /// style helper macros registered.
@@ -37,6 +41,7 @@ pub struct Database {
     /// [`query_styled`](Self::query_styled): never shared, so connections
     /// on different threads check their queries in parallel.
     parser: OnceCell<Connection>,
+    export_rows: Option<export_rows::ExportRows>,
     // Last field: every connection closes before its backing private directory.
     // try_clone retains the lease for worker reads after the session closes.
     file_owner: Option<Arc<tempfile::TempDir>>,
@@ -200,6 +205,7 @@ impl Database {
             conn,
             id,
             parser: OnceCell::new(),
+            export_rows: None,
             file_owner: None,
         })
     }
@@ -430,6 +436,22 @@ impl Database {
         let Some(tolerance) = generalization::bucket_tolerance(bucket, source_crs) else {
             return Ok(None);
         };
+        if self.export_rows.is_some() {
+            let kind = self.geometry_type(table, geometry_column)?;
+            if matches!(kind.as_deref(), Some("POINT" | "MULTIPOINT")) {
+                return Ok(None);
+            }
+            // A private view uses the exact same simplification equation from
+            // this read transaction. Never call generalized_source here: its
+            // BEGIN/COMMIT/cache publication would end or contaminate the
+            // coherent export snapshot and the live document's cache registry.
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::hash::DefaultHasher::new();
+            (table, geometry_column, bucket, tolerance.to_bits()).hash(&mut hash);
+            let name = format!("__carto_export_generalized_{:016x}", hash.finish());
+            self.conn.execute_batch(&format!("CREATE TEMP VIEW IF NOT EXISTS {} AS SELECT rowid AS rowid, ST_SimplifyPreserveTopology({},CAST({tolerance:e} AS DOUBLE)) AS {GEN_GEOM} FROM {}",quote_ident(&name),quote_ident(geometry_column),quote_ident(table)))?;
+            return Ok(Some(name));
+        }
         let key = (self.id, table.to_string());
         let (known, epoch) = {
             let state = generalized_state();
@@ -741,6 +763,9 @@ impl Database {
     /// differently in a view with a window than in one without.
     pub fn query_styled(&self, query: &CompiledQuery) -> Result<Vec<StyledRow>, DataError> {
         one_select(self.parser()?, &query.sql, query.params.len())?;
+        if self.export_rows.is_some() {
+            return self.query_styled_export(query);
+        }
         let mut rows: Vec<StyledRow> = self.run(|conn| {
             let mut stmt = prepare_style(conn, query)?;
             let params = duckdb::params_from_iter(&query.params);
@@ -799,6 +824,23 @@ impl Database {
             return Ok(());
         };
         let sql = format!("{repair_sql}({})", failed.join(", "));
+        if self.export_rows.is_some() {
+            let mut statement = self.conn.prepare(&sql)?;
+            let mut cursor = statement.query([])?;
+            while let Some(value) = cursor.next()? {
+                self.admit_export_row(value, 2)?;
+                let id: i64 = value.get(0)?;
+                if let Some(geometry) = value.get::<_, Option<String>>(1)?
+                    && let Some(row) = rows
+                        .iter_mut()
+                        .find(|row| row.feature_id == id && row.repair == ClipRepair::Skipped)
+                {
+                    row.geojson = geometry;
+                    row.repair = ClipRepair::Repaired;
+                }
+            }
+            return Ok(());
+        }
         let repaired: std::collections::HashMap<i64, String> = self.run(|conn| {
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map([], |r| {

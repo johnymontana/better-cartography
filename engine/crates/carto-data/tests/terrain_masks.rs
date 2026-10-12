@@ -347,3 +347,43 @@ fn shared_table_aliases_hash_only_selected_geometry_and_restored_ids_restore_cov
         original.values
     );
 }
+
+#[test]
+fn shared_export_snapshot_preserves_mask_and_overlay_generation_without_ending_transaction() {
+    let (db, request, grid) = setup();
+    let c = control();
+    let original = prepare_vector_mask(&db, request.clone(), grid.clone(), &c).unwrap();
+    let snapshot = db.capture_read_snapshot().unwrap().prepare().unwrap();
+    db.execute_batch("UPDATE lakes SET keep=false").unwrap();
+    let masks =
+        prepare_vector_masks_in_snapshot(&snapshot, vec![request.clone()], grid.clone(), &c)
+            .unwrap();
+    assert_eq!(masks.masks[0].fingerprint(), original.fingerprint());
+    assert_eq!(
+        snapshot
+            .database()
+            .conn()
+            .query_row("SELECT count(*) FROM lakes WHERE keep", [], |row| row
+                .get::<_, u64>(0),)
+            .unwrap(),
+        1,
+        "overlay queries after mask staging still see the captured generation"
+    );
+    snapshot.validate().unwrap();
+    let cancelled = control();
+    cancelled.cancel();
+    assert!(matches!(
+        prepare_vector_masks_in_snapshot(
+            &snapshot,
+            vec![request.clone()],
+            grid.clone(),
+            &cancelled
+        ),
+        Err(TerrainReadError::Cancelled)
+    ));
+    snapshot.validate().unwrap();
+    drop(snapshot);
+    let current = prepare_vector_mask(&db, request, grid, &c).unwrap();
+    assert_eq!(current.features, 0);
+    assert_ne!(current.fingerprint(), original.fingerprint());
+}

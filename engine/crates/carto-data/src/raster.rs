@@ -1034,6 +1034,20 @@ impl GeoTiffWriter {
     /// native-endian `u16`s, two bytes each.
     pub fn write_strip(&mut self, y: u32, height: u32, rgba: &[u8]) -> Result<(), DataError> {
         let size = (self.layout.width as usize, height as usize);
+        let cells = size
+            .0
+            .checked_mul(size.1)
+            .ok_or_else(|| DataError::Other("TIFF strip dimensions overflow".into()))?;
+        let sample_bytes = if self.layout.bits == 16 { 8 } else { 4 };
+        if height == 0
+            || y.checked_add(height)
+                .is_none_or(|end| end > self.layout.height)
+            || cells.checked_mul(sample_bytes) != Some(rgba.len())
+        {
+            return Err(DataError::Other(
+                "TIFF strip is outside the image or has a mismatched sample count".into(),
+            ));
+        }
         let at = (0, y as isize);
         let bands = if self.layout.alpha { 4 } else { 3 };
         for b in 0..bands {
@@ -1041,6 +1055,14 @@ impl GeoTiffWriter {
             if self.layout.bits == 16 {
                 let mut data = std::mem::take(&mut self.band16);
                 data.clear();
+                let capacity_limit = data.capacity().max(cells.saturating_mul(2));
+                data.try_reserve_exact(cells)
+                    .map_err(|e| DataError::Other(e.to_string()))?;
+                if data.capacity() > capacity_limit {
+                    return Err(DataError::Other(
+                        "TIFF channel allocator exceeds admitted capacity".into(),
+                    ));
+                }
                 data.extend(
                     rgba.chunks_exact(8)
                         .map(|p| u16::from_ne_bytes([p[2 * b], p[2 * b + 1]])),
@@ -1051,6 +1073,14 @@ impl GeoTiffWriter {
             } else {
                 let mut data = std::mem::take(&mut self.band8);
                 data.clear();
+                let capacity_limit = data.capacity().max(cells.saturating_mul(2));
+                data.try_reserve_exact(cells)
+                    .map_err(|e| DataError::Other(e.to_string()))?;
+                if data.capacity() > capacity_limit {
+                    return Err(DataError::Other(
+                        "TIFF channel allocator exceeds admitted capacity".into(),
+                    ));
+                }
                 data.extend(rgba.chunks_exact(4).map(|p| p[b]));
                 let mut buffer = Buffer::new(size, data);
                 band.write(at, size, &mut buffer)?;

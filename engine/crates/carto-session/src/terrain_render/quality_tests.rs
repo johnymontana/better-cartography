@@ -202,7 +202,8 @@ fn ended_noop_gesture_requests_final_while_explicitly_showing_retained_preview()
         width: 2,
         height: 2,
         origin: [0., 2.],
-        step: 1.,
+        step: [1.; 2],
+        offset: [0, 0],
         dest: [0., 0., 2., 2.],
     };
     let reply = controller.request(

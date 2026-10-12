@@ -15,7 +15,11 @@
 //! blend mode. Labels whose boxes would leave the viewport are not placed,
 //! so only the parts of obstacles in the view are cut into boxes.
 
+use crate::{RenderError, export_admission::ExportSceneAdmission};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+#[path = "labels_export.rs"]
+mod export;
 
 use carto_core::display_list::{
     BlendMode, FeatureRef, FontSpec, Group, Halo, Item, Path, PathCmd, PathItem, Stroke, TextAlign,
@@ -165,8 +169,10 @@ struct PassLayer {
 }
 
 /// Labels collected while the layers are built, placed by [`finish`](Self::finish).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct LabelPass {
+    export: Option<Arc<ExportSceneAdmission>>,
+    export_error: Option<String>,
     requests: Vec<LabelRequest>,
     layers: Vec<PassLayer>,
     /// Features drawn as points: their paths are markers, obstacles to
@@ -182,6 +188,7 @@ pub(crate) struct LabelPass {
 /// [`LabelPass::add_layer_labels`] adds them to a scene's pass.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LayerLabels {
+    export_error: Option<String>,
     requests: Vec<LabelRequest>,
     points: HashSet<FeatureRef>,
 }
@@ -209,6 +216,9 @@ impl LabelPass {
     /// The layers registered until the matching
     /// [`leave_group`](Self::leave_group) are in `group`.
     pub(crate) fn enter_group(&mut self, group: &Layer) {
+        if !self.admit_export(128) {
+            return;
+        }
         self.groups.push((group.opacity, group.blend));
     }
 
@@ -219,6 +229,13 @@ impl LabelPass {
     /// Register a vector layer being built: its index for
     /// [`template`](Self::template).
     pub(crate) fn layer(&mut self, layer: &Layer, obstacle: LabelObstacle) -> usize {
+        if !self.admit_export(
+            (layer.name.len() as u64)
+                .saturating_mul(2)
+                .saturating_add(512),
+        ) {
+            return 0;
+        }
         let opacity = self.groups.iter().map(|g| g.0).product::<f32>() * layer.opacity;
         let blend = std::iter::once(layer.blend)
             .chain(self.groups.iter().rev().map(|g| g.1))
@@ -237,6 +254,7 @@ impl LabelPass {
     /// What a pass of one layer collected, to add to a scene's pass.
     pub(crate) fn into_layer_labels(self) -> LayerLabels {
         LayerLabels {
+            export_error: self.export_error,
             requests: self.requests,
             points: self.points,
         }
@@ -245,6 +263,17 @@ impl LabelPass {
     /// Add what layer `index` (as [`layer`](Self::layer) registered it)
     /// collected on its own, after the labels of the layers before it.
     pub(crate) fn add_layer_labels(&mut self, index: usize, labels: LayerLabels) {
+        if let Some(error) = labels.export_error {
+            self.export_error = Some(error);
+            return;
+        }
+        if !self.admit_export(
+            (labels.requests.len() as u64)
+                .saturating_mul(2 * std::mem::size_of::<LabelRequest>() as u64)
+                .saturating_add((labels.points.len() as u64).saturating_mul(128)),
+        ) {
+            return;
+        }
         self.requests.extend(
             labels
                 .requests
@@ -262,6 +291,26 @@ impl LabelPass {
         symbol: &'a Symbol,
         slots: &'a [Slot],
     ) -> LabelTemplate<'a> {
+        let count = (symbol.layers.len() as u64)
+            .saturating_mul(256)
+            .saturating_add((slots.len() as u64).saturating_mul(128));
+        if !self.admit_export(count) {
+            return LabelTemplate {
+                layer: index,
+                labels: Vec::new(),
+                resolved: 0,
+            };
+        }
+        let sql_bytes = slots
+            .iter()
+            .fold(0u64, |n, s| n.saturating_add(s.sql.len() as u64));
+        if !self.admit_export(sql_bytes.saturating_mul(4)) {
+            return LabelTemplate {
+                layer: index,
+                labels: Vec::new(),
+                resolved: 0,
+            };
+        }
         let labels = symbol
             .layers
             .iter()
@@ -974,6 +1023,17 @@ pub(crate) fn collect_label(
     label_override: Option<&LabelOverride>,
     anchor_px: Option<[f32; 2]>,
 ) {
+    if let Some(admission) = pass.export.clone() {
+        if pass.export_error.is_some() {
+            return;
+        }
+        if let Err(error) =
+            export::admit_collect(&admission, template, geom, values, label_override)
+        {
+            pass.export_error = Some(error.to_string());
+            return;
+        }
+    }
     if matches!(geom, Geometry::Point(_) | Geometry::MultiPoint(_)) {
         pass.points.insert(feature);
     }

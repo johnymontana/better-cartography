@@ -43,7 +43,7 @@ fn size(w: f32, h: f32) -> Result<(u32, u32), String> {
     Ok((w.ceil() as u32, h.ceil() as u32))
 }
 
-fn decode(name: &str, asset: &Asset, scale: f64) -> Result<ImageData, String> {
+pub(crate) fn decode(name: &str, asset: &Asset, scale: f64) -> Result<ImageData, String> {
     if Asset::kind(name) == "svg" {
         let parsed = svg_symbol::symbol_for(name, asset);
         let symbol = parsed.as_ref().as_ref().map_err(ToString::to_string)?;

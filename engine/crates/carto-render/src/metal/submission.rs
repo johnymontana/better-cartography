@@ -40,6 +40,7 @@ impl Budget {
         Ok(SubmissionLease {
             bytes,
             budget: self.clone(),
+            _process: None,
         })
     }
     fn stats(&self) -> TerrainSubmissionStats {
@@ -60,6 +61,7 @@ pub(super) fn stats() -> TerrainSubmissionStats {
 pub(super) struct SubmissionLease {
     bytes: u64,
     budget: Arc<Budget>,
+    _process: Option<carto_terrain::TerrainMemoryReservation>,
 }
 impl Drop for SubmissionLease {
     fn drop(&mut self) {
@@ -115,8 +117,26 @@ pub(super) fn reserve(
     height: u32,
 ) -> Result<Option<SubmissionLease>, RenderError> {
     bytes(dl, width, height)?
-        .map(|bytes| budget().reserve(bytes))
+        .map(|bytes| {
+            let process = carto_terrain::process_terrain_budget()
+                .and_then(|budget| budget.control().reserve_bytes(bytes))
+                .map_err(|e| RenderError::Gpu(e.to_string()))?;
+            let mut lease = budget().reserve(bytes)?;
+            lease._process = Some(process);
+            Ok(lease)
+        })
         .transpose()
+}
+
+pub(super) fn uses_terrain(dl: &DisplayList) -> bool {
+    fn walk(group: &Group) -> bool {
+        group.items.iter().any(|item| match item {
+            Item::Group(group) => walk(group),
+            Item::Image(image) => image.rgba.has_owner(),
+            _ => false,
+        })
+    }
+    walk(&dl.root)
 }
 unsafe extern "C" fn finished(context: *mut c_void) {
     // The pinned GrFlushInfo contract calls once after all preceding GPU work,

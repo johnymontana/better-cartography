@@ -70,6 +70,10 @@ pub struct MetalRenderer {
     contexts_created: u32,
     /// Unique per renderer created in this process.
     id: u64,
+    // Reserved lazily before the first terrain upload; retained at least as long
+    // as the native context and its soft cache. In-flight work has separate
+    // completion-owned reservations in the same process ledger.
+    terrain_cache: Option<carto_terrain::TerrainMemoryReservation>,
 }
 
 /// Renderers created so far, for [`MetalRenderer::id`].
@@ -105,6 +109,7 @@ impl MetalRenderer {
             context: None,
             contexts_created: 0,
             id: RENDERERS_CREATED.fetch_add(1, Ordering::Relaxed) + 1,
+            terrain_cache: None,
         };
         // Create the context now so a bad device fails here, not mid-frame.
         let context = renderer.take_context()?;
@@ -172,6 +177,17 @@ impl MetalRenderer {
         }
         if target.texture.is_null() || target.width == 0 || target.height == 0 {
             return Err(RenderError::Surface(target.width, target.height));
+        }
+        if self.terrain_cache.is_none() && submission::uses_terrain(dl) {
+            self.terrain_cache = Some(
+                carto_terrain::process_terrain_budget()
+                    .and_then(|budget| {
+                        budget
+                            .control()
+                            .reserve_bytes(submission::CACHE_ALLOWANCE as u64)
+                    })
+                    .map_err(|e| RenderError::Gpu(e.to_string()))?,
+            );
         }
         let mut context = self.take_context()?;
         // SAFETY: the caller guarantees the texture.
