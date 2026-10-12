@@ -660,3 +660,87 @@ fn builtin_generalization_presets_remap_once_undo_and_preserve_source_assets() {
     );
     assert_eq!(session.project_json().unwrap(), snapshot);
 }
+
+#[test]
+fn tint_preset_node_edits_undo_and_save_as_preserve_exact_metres_and_assets() {
+    let (dir, mut session, layer) = session();
+    let before = session.terrain_document(&layer).unwrap();
+    let id = TerrainNodeId::new();
+    let pipeline = TerrainPipeline {
+        version: PIPELINE_VERSION,
+        nodes: vec![TerrainNode {
+            id,
+            enabled: true,
+            bypass: None,
+            operation: TerrainOperation::TintV1 {
+                elevation: TerrainInput::OriginalElevation,
+                stops: vec![
+                    TerrainTintStop {
+                        elevation_m: -100.12345678901234,
+                        srgb: [0.1, 0.2, 0.7, 0.4],
+                    },
+                    TerrainTintStop {
+                        elevation_m: 0.,
+                        srgb: [0.2, 0.6, 0.1, 1.],
+                    },
+                    TerrainTintStop {
+                        elevation_m: 4500.5,
+                        srgb: [1.; 4],
+                    },
+                ],
+                stepped: false,
+                reference_m: 0.1234567890123456,
+            },
+        }],
+        output: TerrainInput::Node { id },
+    };
+    session
+        .set_terrain_pipeline(&layer, pipeline.clone())
+        .unwrap();
+    session
+        .save_terrain_preset(&layer, "Land and depth")
+        .unwrap();
+    let original = session.terrain_document(&layer).unwrap();
+    let mut node = pipeline.nodes[0].clone();
+    let TerrainOperation::TintV1 {
+        stepped,
+        reference_m,
+        ..
+    } = &mut node.operation
+    else {
+        panic!()
+    };
+    *stepped = true;
+    *reference_m = 125.5;
+    session.set_terrain_node(&layer, node).unwrap();
+    let edited = session.terrain_document(&layer).unwrap();
+    session.undo().unwrap();
+    assert_eq!(session.terrain_document(&layer).unwrap(), original);
+    session.redo().unwrap();
+    assert_eq!(session.terrain_document(&layer).unwrap(), edited);
+    session
+        .apply_named_terrain_preset(&layer, "Land and depth")
+        .unwrap();
+    assert_eq!(session.terrain_document(&layer).unwrap(), original);
+    assert_eq!(original.sources, before.sources);
+    assert_eq!(original.managed_files, before.managed_files);
+    assert_eq!(original.processing, before.processing);
+    let package = dir.path().join("tint.bcarto");
+    session.save_package(&package).unwrap();
+    let mut reopened = Session::open_package(&package).unwrap();
+    assert_eq!(reopened.terrain_document(&layer).unwrap(), original);
+    let copy = dir.path().join("tint-copy.bcarto");
+    reopened.save_package(&copy).unwrap();
+    let copy_session = Session::open_package(&copy).unwrap();
+    assert_eq!(copy_session.terrain_document(&layer).unwrap(), original);
+    assert_eq!(
+        copy_session.list_terrain_presets(),
+        session.list_terrain_presets()
+    );
+    for asset in &original.managed_files {
+        assert_eq!(
+            std::fs::read(package.join(&asset.path)).unwrap(),
+            std::fs::read(copy.join(&asset.path)).unwrap()
+        );
+    }
+}

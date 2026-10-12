@@ -20,6 +20,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   on CPU and Metal, explicit log-scale shade blending, and six versioned
   Classic/Swiss-inspired starter presets shared by CLI and native adapters.
   These edit derived relief; original elevation and contour inputs remain intact (#32).
+- Editable metre-based hypsometric/bathymetric tint ramps with continuous or stepped
+  linear-light interpolation and explicit reference elevation. CPU/Metal color
+  modulation preserves tint coverage when combining relief, while presets and
+  document commands retain exact ramp settings (#314).
 - Editable typed terrain masks for physical ranges and polygon coverage, with ground-unit
   feathering, relief flattening, bounded preparation and selective dependency caching.
   Broken references remain repairable; canvas/export integration remains pending (#313).

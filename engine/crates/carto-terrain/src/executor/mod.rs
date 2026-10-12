@@ -4,6 +4,7 @@ mod cpu;
 mod metal;
 mod plan;
 pub mod scheduler;
+mod tint_cpu;
 mod tone_cpu;
 use crate::{BudgetedTerrainTile, ElevationProvider, TerrainReadControl, TerrainReadError};
 use carto_core::terrain::*;

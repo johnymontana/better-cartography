@@ -749,6 +749,91 @@ fn hard_masks_canonicalize_generalized_elevation_before_any_gpu_classification()
     }
 }
 
+#[test]
+fn tint_and_modulation_keep_generalized_ancestors_canonical() {
+    let mut auto = TerrainExecutor::new(Backend::Auto, 0);
+    if !auto.metal_available() {
+        assert!(std::env::var_os("CARTO_REQUIRE_GPU").is_none_or(|v| v != "1"));
+        eprintln!("skipped generalized tint integration: no Metal device");
+        return;
+    }
+    for operation in [
+        gaussian(15., 3.),
+        bilateral(15., 20., 2.),
+        diffusion(10., 0.8),
+    ] {
+        let mut surface = complex_surface();
+        let elevation = node(operation);
+        let tint = node(TerrainOperation::TintV1 {
+            elevation: TerrainInput::Node { id: elevation.id },
+            stops: vec![
+                TerrainTintStop {
+                    elevation_m: -1000.,
+                    srgb: [0.2, 0.4, 0.8, 0.25],
+                },
+                TerrainTintStop {
+                    elevation_m: 1000.,
+                    srgb: [0.8, 0.6, 0.3, 0.75],
+                },
+            ],
+            stepped: false,
+            reference_m: 100.,
+        });
+        let shade = node(classic(TerrainInput::Node { id: elevation.id }));
+        let output = node(TerrainOperation::ModulateColorV1 {
+            color: TerrainInput::Node { id: tint.id },
+            shade: TerrainInput::Node { id: shade.id },
+            strength: 0.7,
+        });
+        let plan = compile(
+            &pipeline(vec![elevation, tint, shade, output]),
+            &surface,
+            25_000.,
+        );
+        assert!(plan.requires_canonical_cpu_preparation());
+        let control = TerrainReadControl::new(BUDGET).unwrap();
+        let window = surface.whole();
+        let error = TerrainExecutor::new(Backend::RequireMetal, 0)
+            .execute_window(&plan, &mut surface, window, &control)
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("canonical CPU"));
+        assert!(surface.reads.is_empty());
+        let expected = TerrainExecutor::new(Backend::Cpu, 0)
+            .execute_window(&plan, &mut surface, window, &control)
+            .unwrap();
+        let actual = auto
+            .execute_window(&plan, &mut surface, window, &control)
+            .unwrap();
+        assert_eq!(actual.tile.valid, expected.tile.valid);
+        assert_eq!(actual.tile.filled, expected.tile.filled);
+        let (TerrainValues::Color(a), TerrainValues::Color(b)) =
+            (&actual.tile.values, &expected.tile.values)
+        else {
+            panic!("color expected")
+        };
+        for (i, &valid) in actual.tile.valid.iter().enumerate() {
+            if valid {
+                for channel in 0..4 {
+                    near(a[i][channel].into(), b[i][channel].into(), SHADE_TOLERANCE);
+                }
+                assert_eq!(a[i][3].to_bits(), b[i][3].to_bits());
+            }
+        }
+        assert!(actual.stats.nodes[..3].iter().all(|n| {
+            n.backend == ActualBackend::Cpu
+                && n.fallback
+                    .as_deref()
+                    .is_some_and(|s| s.contains("canonical CPU"))
+        }));
+        assert_eq!(actual.stats.nodes[3].backend, ActualBackend::Metal);
+        drop(actual);
+        drop(expected);
+        auto.clear_cache();
+        assert_eq!(control.used_bytes(), 0);
+    }
+}
+
 #[derive(Clone)]
 struct SampledShade {
     width: usize,

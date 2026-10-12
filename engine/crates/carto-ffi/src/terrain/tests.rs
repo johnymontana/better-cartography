@@ -508,3 +508,60 @@ fn builtin_generalization_presets_have_lossless_typed_ffi_parameters() {
     }
     assert!(engine.list_terrain_presets().unwrap().is_empty());
 }
+
+#[test]
+fn typed_tint_stops_roundtrip_and_invalid_edit_preserves_redo() {
+    let (_dir, path) = fixture();
+    let engine = Engine::new();
+    let layer = import(&engine, options(&path));
+    let before = engine.project_json().unwrap();
+    let id = core::TerrainNodeId::new();
+    let mut pipeline = core::TerrainPipeline {
+        version: 1,
+        output: core::TerrainInput::Node { id },
+        nodes: vec![core::TerrainNode {
+            id,
+            enabled: true,
+            bypass: None,
+            operation: core::TerrainOperation::TintV1 {
+                elevation: core::TerrainInput::OriginalElevation,
+                stops: vec![
+                    core::TerrainTintStop {
+                        elevation_m: -200.125,
+                        srgb: [0.1, 0.2, 0.7, 0.3],
+                    },
+                    core::TerrainTintStop {
+                        elevation_m: 3500.5,
+                        srgb: [1.; 4],
+                    },
+                ],
+                stepped: true,
+                reference_m: 125.12345678901234,
+            },
+        }],
+    };
+    let typed: TerrainPipelineSpec = pipeline.clone().try_into().unwrap();
+    engine.set_terrain_pipeline(layer.clone(), typed).unwrap();
+    let actual: core::TerrainPipeline = engine
+        .terrain_pipeline(layer.clone())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(actual, pipeline);
+    let after = engine.project_json().unwrap();
+    engine.undo().unwrap();
+    assert_eq!(engine.project_json().unwrap(), before);
+    let core::TerrainOperation::TintV1 { stops, .. } = &mut pipeline.nodes[0].operation else {
+        panic!()
+    };
+    stops[1].elevation_m = stops[0].elevation_m;
+    assert!(
+        engine
+            .set_terrain_pipeline(layer, pipeline.try_into().unwrap())
+            .is_err()
+    );
+    assert_eq!(engine.project_json().unwrap(), before);
+    assert!(engine.can_redo());
+    engine.redo().unwrap();
+    assert_eq!(engine.project_json().unwrap(), after);
+}

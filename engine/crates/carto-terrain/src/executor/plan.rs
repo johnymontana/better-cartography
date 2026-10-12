@@ -312,6 +312,14 @@ impl CompiledTerrainPlan {
                     TerrainOperation::ShadeToColorV1 { shade } => {
                         vec![(*shade, CellInsets::default())]
                     }
+                    TerrainOperation::TintV1 { elevation, .. } => {
+                        vec![(*elevation, CellInsets::default())]
+                    }
+                    // Both branches remain live even when strength is zero.
+                    TerrainOperation::ModulateColorV1 { color, shade, .. } => vec![
+                        (*color, CellInsets::default()),
+                        (*shade, CellInsets::default()),
+                    ],
                     TerrainOperation::CurveV1 { shade, .. }
                     | TerrainOperation::LevelsV1 { shade, .. }
                     | TerrainOperation::ClampShadeV1 { shade, .. } => {
@@ -549,6 +557,14 @@ fn semantic_operation(operation: &TerrainOperation) -> Result<Vec<u8>> {
 /// operations can reuse it. This does not approximate a versioned equation.
 fn needs_canonical_inputs(operation: &TerrainOperation) -> bool {
     match operation {
+        // A physical-field metre tolerance does not bound color error at an
+        // arbitrary ramp interval or step. Original elevation is already
+        // canonical; computed ancestors require CPU preparation.
+        TerrainOperation::TintV1 { .. } => true,
+        // Color and shade errors may be correlated through a shared ancestor.
+        // The joint channel gain can reach 1+strength, so prepare both branches
+        // canonically before modulation instead of widening the 1e-4 gate.
+        TerrainOperation::ModulateColorV1 { strength, .. } => *strength > 0.0,
         TerrainOperation::ElevationMaskV1 { .. }
         | TerrainOperation::SlopeMaskV1 { .. }
         | TerrainOperation::AspectMaskV1 { .. } => true,
@@ -632,6 +648,16 @@ mod precision_tests {
             shade,
             points: vec![[0., 0.], [0.1, 1.], [1., 0.]]
         }));
+        for strength in [0., 0.5, 1.] {
+            assert_eq!(
+                needs_canonical_inputs(&TerrainOperation::ModulateColorV1 {
+                    color: shade,
+                    shade,
+                    strength,
+                }),
+                strength > 0.0
+            );
+        }
         for mode in [
             TerrainBlend::Normal,
             TerrainBlend::Multiply,
