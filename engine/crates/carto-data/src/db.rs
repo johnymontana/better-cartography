@@ -704,6 +704,11 @@ impl Database {
         })
     }
 
+    /// Validate one read-only expression query before preparing user SQL.
+    pub(crate) fn check_select(&self, sql: &str) -> Result<(), DataError> {
+        one_select(self.parser()?, sql, 0)
+    }
+
     /// Execute statements that return nothing (DDL, inserts).
     pub fn execute_batch(&self, sql: &str) -> Result<(), DataError> {
         self.run(|conn| conn.execute_batch(sql))

@@ -16,6 +16,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   bounded executor (#31).
 
 ### Added
+- Editable typed terrain masks for physical ranges and polygon coverage, with ground-unit
+  feathering, relief flattening, bounded preparation and selective dependency caching.
+  Broken references remain repairable; canvas/export integration remains pending (#313).
 - Versioned aerial perspective, curves, levels, clamp, Gaussian blur and unsharp
   shade nodes, plus linear-premultiplied Normal/Multiply/Screen/Overlay composition.
   CPU and Metal use the same typed graph, cumulative support and explicit validity;

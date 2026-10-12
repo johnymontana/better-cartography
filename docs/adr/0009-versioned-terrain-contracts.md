@@ -557,3 +557,98 @@ window that fits cold or force an avoidable Auto fallback. RequireMetal preserve
 kernel if native buffers still cannot fit. Actual native allocation/command
 failures retain their separate backend diagnostics. No retry publishes a partial
 result or releases buffers before submitted work completes.
+### Non-destructive masks (#313)
+
+Mask definitions are ordinary stable-ID typed pipeline nodes. A vector mask stores
+its project layer ID and its own optional SQL filter. There is no layer-wide filter
+in the current vector model: per-style-rule predicates remain presentation settings,
+and neither those rules nor visibility, scale visibility, labels or opacity define
+mask membership. Only imported polygon tables are admitted initially; an unavailable
+reference remains a saveable, editable diagnostic, never an all-one mask.
+
+`ElevationMaskV1` uses closed finite metre bounds (`lo < hi`). Mask zero is valid
+coverage outside the selection. Invert is `1-m`; union/intersection/subtract are
+`max(a,b)`, `min(a,b)`, `min(a,1-b)`. All declared input validity is required.
+`FeatherMaskV1` samples a separable normalized Gaussian at processing-cell centres,
+with sigma in metres and fixed `ceil(3*sigma/resolution)` support. Zero sigma is an
+exact bypass. Invalid or out-of-grid support remains invalid; feather does not fill
+nodata. Filled provenance is the OR of contributing valid inputs. `FlattenShadeV1`
+returns `(1-m)*shade + m`, removing relief variation toward multiplicative-neutral
+white, without changing the DEM or color alpha. Color composition must scale both
+premultiplied RGB and alpha together; it must not interpolate straight RGB against
+transparent black.
+
+Vector preparation runs on an independent DuckDB connection in an explicit read
+transaction. Relevant geometries are checked as valid 2D polygons and clipped in source
+coordinates against a one-cell-padded inverse processing outline. Mid/quarterpoint
+refinement targets 1/32 processing-cell deviation; ambiguous/discontinuous inverse
+outlines refuse preparation. This excludes distant out-of-domain features without
+trying to warp them and retains crossing polygons' local coverage. The selected
+clipped WKB is read in stable feature-ID order by one streaming query, split into
+at most 4 KiB fragments, rather than repeated per-feature table scans. Fetch errors
+remain errors (the fallible DuckDB step API is used). Only one <=4 MiB feature is
+assembled at a time, transformed by the fixed offline PROJ operation, then staged
+in a private numeric file. Selected WKB and aggregate projected staging each have
+512 MiB caps; bounded worker scratch and retained descriptor metadata are charged.
+No native file descriptor is retained per prepared mask. The fingerprint includes layer/table/filter, selected
+clipped WKB and feature IDs, processing grid, transform and resource hashes, and algorithm
+version. It intentionally excludes unrelated columns, tables and display properties.
+It is an exact selected-content identity, not a topological-equivalence claim for
+arbitrarily reordered WKB/rings. Alias layers remain distinct explicit dependencies.
+
+Coverage uses 4×4 subcell centres on absolute processing-grid coordinates. Polygon
+holes subtract membership; overlapping polygons form a union, so order cannot add
+coverage twice. Half-open ray crossings define vertex/edge ties consistently.
+Projection curves are adaptively checked at midpoints and quarter points to 1/32
+processing cell, with explicit depth/vertex limits; this is a sampled curvature
+bound, not a proof for arbitrary pathological transforms. Nonfinite/domain failures
+refuse the snapshot rather than omit lake vertices. Coverage resolution is fixed by
+the stored grid, not output DPI. The one-output-pixel shoreline acceptance remains a
+measured gate on a declared sufficiently fine grid in canvas and export.
+
+Global data revision detects a concurrent preparation race but is not a mask cache
+key. A changed global version allows off-lock selected-content revalidation; an
+unchanged dependency fingerprint receives a fresh short publication proof. The
+publication boundary checks document identity, terrain settings, referenced source
+metadata and the current proof under the engine lock. Per-node transitive cache
+identities must retain unrelated mask branches and DEM shading. Undo that restores
+selected content restores its fingerprint. Native database memory is governed by the
+database runtime budget; mask-owned geometry, transforms, coverage and staging have
+separate explicit job/disk bounds and cancellation checks. No whole-process RSS cap
+is implied.
+
+Slope/aspect mask integration reuses #31's versioned physical Horn fields, including
+complete 3×3 validity, grid-north bearings, exact-flat undefined aspect and no lighting
+z-factor. It must not reproduce derivatives through LegacyV0 shading. The mask needs
+slope validity to distinguish a known flat from missing support. Full lake presentation
+and export acceptance awaits #35/#315; core mask tests do not establish that gate.
+
+`SlopeMaskV1` accepts a closed degree interval in `[0,90]`. `AspectMaskV1`
+uses either an explicit full circle or two distinct bearings in `[0,360)`;
+start greater than end wraps across north. Both endpoints are included. Known
+zero slope uses an explicit include/exclude-flat setting even though its aspect
+is undefined; missing slope support stays invalid. No tolerance widens a range.
+Hard classifications consume canonical CPU numeric ancestor cones in Auto so
+CPU/Metal derivative rounding cannot flip a threshold. This policy is recorded
+in node diagnostics. RequireMetal rejects such graphs before source reads; it
+never silently runs those CPU cones. A direct elevation mask needs no computed
+ancestor, and mask kernels can run on Metal with identical prepared fields.
+Metal rounds f64 range bounds inward to the representable f32 interval, preserving
+exact membership of every supplied f32 field sample. Feathering is separable on
+both backends; its floating values have a tested numeric tolerance, while
+validity, filled provenance and hard membership are exact. Extreme native batch
+support produces an explicit Auto fallback or RequireMetal error, never a
+smaller halo. Submitted work retains all native leases through completion.
+
+Executor cache entries identify each node by its versioned operation parameters,
+ordered upstream content digests, actual CPU/Metal producer, processing grid,
+quality, kernel build and any prepared vector fingerprint. Stable node IDs and
+list order are wiring, not numeric content. A disabled node aliases its typed
+bypass identity. A changed vector does not evict unrelated vector coverage or
+DEM shading; restored content can reuse prior entries. CPU fallback output is
+not cached under a Metal identity, including downstream nodes. Mask workers use
+the ordinary scheduler cancellation/generation boundary and ledger, and the
+session retains its selected-content publication proof independently. A native
+consumer must validate both before presenting a result. Compiled shader sources
+are separately linked translation units; the content identity covers their
+sorted sources, headers, compiler version and resulting embedded metallib.

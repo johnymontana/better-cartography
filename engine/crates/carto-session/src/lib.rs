@@ -37,6 +37,7 @@ mod pmtiles;
 pub mod terrain;
 mod terrain_assets;
 pub mod terrain_execution;
+pub mod terrain_masks;
 pub use terrain_assets::{
     ManagedAssetLease, TerrainAssetStore, TerrainSourceCheck, TerrainSourceOwnership,
     TerrainSourceVerification,

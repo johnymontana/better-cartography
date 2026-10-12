@@ -62,6 +62,41 @@ enum_adapter!(
     Overlay
 );
 
+enum_adapter!(
+    TerrainMaskCombineSpec,
+    TerrainMaskCombine,
+    Union,
+    Intersection,
+    Subtract
+);
+
+enum_adapter!(TerrainFlatAspectSpec, TerrainFlatAspect, Exclude, Include);
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum TerrainAspectRangeSpec {
+    FullCircle,
+    Sector { start_deg: f64, end_deg: f64 },
+}
+impl From<TerrainAspectRangeSpec> for core::TerrainAspectRange {
+    fn from(v: TerrainAspectRangeSpec) -> Self {
+        match v {
+            TerrainAspectRangeSpec::FullCircle => Self::FullCircle,
+            TerrainAspectRangeSpec::Sector { start_deg, end_deg } => {
+                Self::Sector { start_deg, end_deg }
+            }
+        }
+    }
+}
+impl From<core::TerrainAspectRange> for TerrainAspectRangeSpec {
+    fn from(v: core::TerrainAspectRange) -> Self {
+        match v {
+            core::TerrainAspectRange::FullCircle => Self::FullCircle,
+            core::TerrainAspectRange::Sector { start_deg, end_deg } => {
+                Self::Sector { start_deg, end_deg }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct TerrainPairSpec {
     pub first: f64,
@@ -158,6 +193,36 @@ pub enum TerrainOperationSpec {
     ElevationMaskV1 {
         elevation: TerrainInputSpec,
         range_m: TerrainPairSpec,
+    },
+    SlopeMaskV1 {
+        slope: TerrainInputSpec,
+        range_deg: TerrainPairSpec,
+    },
+    AspectMaskV1 {
+        slope: TerrainInputSpec,
+        aspect: TerrainInputSpec,
+        range: TerrainAspectRangeSpec,
+        flat: TerrainFlatAspectSpec,
+    },
+    VectorMaskV1 {
+        layer: String,
+        filter: Option<String>,
+    },
+    InvertMaskV1 {
+        mask: TerrainInputSpec,
+    },
+    CombineMaskV1 {
+        left: TerrainInputSpec,
+        right: TerrainInputSpec,
+        mode: TerrainMaskCombineSpec,
+    },
+    FeatherMaskV1 {
+        mask: TerrainInputSpec,
+        sigma_m: f64,
+    },
+    FlattenShadeV1 {
+        shade: TerrainInputSpec,
+        mask: TerrainInputSpec,
     },
     TintV1 {
         elevation: TerrainInputSpec,
@@ -285,6 +350,41 @@ impl TryFrom<TerrainOperationSpec> for core::TerrainOperation {
             TerrainOperationSpec::ElevationMaskV1 { elevation, range_m } => Self::ElevationMaskV1 {
                 elevation: elevation.try_into()?,
                 range_m: range_m.into(),
+            },
+            TerrainOperationSpec::SlopeMaskV1 { slope, range_deg } => Self::SlopeMaskV1 {
+                slope: slope.try_into()?,
+                range_deg: range_deg.into(),
+            },
+            TerrainOperationSpec::AspectMaskV1 {
+                slope,
+                aspect,
+                range,
+                flat,
+            } => Self::AspectMaskV1 {
+                slope: slope.try_into()?,
+                aspect: aspect.try_into()?,
+                range: range.into(),
+                flat: flat.into(),
+            },
+            TerrainOperationSpec::VectorMaskV1 { layer, filter } => Self::VectorMaskV1 {
+                layer: core::MaskLayerId(layer.parse().map_err(failed)?),
+                filter,
+            },
+            TerrainOperationSpec::InvertMaskV1 { mask } => Self::InvertMaskV1 {
+                mask: mask.try_into()?,
+            },
+            TerrainOperationSpec::CombineMaskV1 { left, right, mode } => Self::CombineMaskV1 {
+                left: left.try_into()?,
+                right: right.try_into()?,
+                mode: mode.into(),
+            },
+            TerrainOperationSpec::FeatherMaskV1 { mask, sigma_m } => Self::FeatherMaskV1 {
+                mask: mask.try_into()?,
+                sigma_m,
+            },
+            TerrainOperationSpec::FlattenShadeV1 { shade, mask } => Self::FlattenShadeV1 {
+                shade: shade.try_into()?,
+                mask: mask.try_into()?,
             },
             TerrainOperationSpec::TintV1 {
                 elevation,
@@ -432,6 +532,41 @@ impl TryFrom<core::TerrainOperation> for TerrainOperationSpec {
                     range_m: range_m.into(),
                 }
             }
+            core::TerrainOperation::SlopeMaskV1 { slope, range_deg } => Self::SlopeMaskV1 {
+                slope: slope.into(),
+                range_deg: range_deg.into(),
+            },
+            core::TerrainOperation::AspectMaskV1 {
+                slope,
+                aspect,
+                range,
+                flat,
+            } => Self::AspectMaskV1 {
+                slope: slope.into(),
+                aspect: aspect.into(),
+                range: range.into(),
+                flat: flat.into(),
+            },
+            core::TerrainOperation::VectorMaskV1 { layer, filter } => Self::VectorMaskV1 {
+                layer: layer.0.to_string(),
+                filter,
+            },
+            core::TerrainOperation::InvertMaskV1 { mask } => {
+                Self::InvertMaskV1 { mask: mask.into() }
+            }
+            core::TerrainOperation::CombineMaskV1 { left, right, mode } => Self::CombineMaskV1 {
+                left: left.into(),
+                right: right.into(),
+                mode: mode.into(),
+            },
+            core::TerrainOperation::FeatherMaskV1 { mask, sigma_m } => Self::FeatherMaskV1 {
+                mask: mask.into(),
+                sigma_m,
+            },
+            core::TerrainOperation::FlattenShadeV1 { shade, mask } => Self::FlattenShadeV1 {
+                shade: shade.into(),
+                mask: mask.into(),
+            },
             core::TerrainOperation::TintV1 {
                 elevation,
                 stops,
@@ -623,5 +758,137 @@ impl Engine {
     pub fn put_terrain_preset(&self, preset: TerrainPresetSpec) -> Result<bool, EngineError> {
         let preset = preset.try_into()?;
         self.with(|session| session.put_terrain_preset(preset))
+    }
+}
+
+/// Structural mask diagnostics are cheap; source acquisition remains a worker job.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TerrainMaskMetadataSpec {
+    pub node_id: String,
+    pub algorithm: String,
+    pub vector_layer_id: Option<String>,
+    pub filter: Option<String>,
+    pub diagnostic: Option<String>,
+}
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TerrainMaskDependencySpec {
+    pub vector_layer_id: String,
+    pub filter: Option<String>,
+    pub sha256: String,
+    pub feature_count: u64,
+    pub staged_bytes: u64,
+}
+#[uniffi::export]
+impl Engine {
+    /// Call on a worker: capture and publication use the short engine lock;
+    /// selected geometry, transforms and revalidation run outside it.
+    pub fn verify_terrain_masks(
+        &self,
+        layer_id: String,
+        control: std::sync::Arc<super::TerrainOperationControl>,
+    ) -> Result<Vec<TerrainMaskDependencySpec>, EngineError> {
+        use carto_session::terrain_masks::TerrainMaskPublication;
+        let snapshot = self.with(|s| s.snapshot_terrain_masks(&layer_id))?;
+        let mut prepared = snapshot.prepare(&control.control)?;
+        for _ in 0..3 {
+            control.control.check_cancelled().map_err(failed)?;
+            let ready = self.with(|s| {
+                if s.terrain_masks_publication(&prepared)? == TerrainMaskPublication::Ready {
+                    Ok(Some(prepared.dependencies()))
+                } else {
+                    Ok(None)
+                }
+            })?;
+            if let Some(dependencies) = ready {
+                return Ok(dependencies
+                    .into_iter()
+                    .map(|d| TerrainMaskDependencySpec {
+                        vector_layer_id: d.layer.to_string(),
+                        filter: d.filter,
+                        sha256: d.sha256,
+                        feature_count: d.features,
+                        staged_bytes: d.staged_bytes,
+                    })
+                    .collect());
+            }
+            let recheck = self.with(|s| s.snapshot_terrain_mask_revalidation(prepared))?;
+            prepared = recheck.verify(&control.control)?;
+        }
+        Err(failed(
+            "map data kept changing during mask verification; try again",
+        ))
+    }
+    pub fn terrain_mask_metadata(
+        &self,
+        layer_id: String,
+    ) -> Result<Vec<TerrainMaskMetadataSpec>, EngineError> {
+        self.with(|s| s.terrain_mask_metadata(&layer_id))
+            .map(|items| {
+                items
+                    .into_iter()
+                    .map(|m| TerrainMaskMetadataSpec {
+                        node_id: m.node.0.to_string(),
+                        algorithm: m.algorithm,
+                        vector_layer_id: m.vector_layer.map(|l| l.0.to_string()),
+                        filter: m.filter,
+                        diagnostic: m.diagnostic,
+                    })
+                    .collect()
+            })
+    }
+}
+
+#[cfg(test)]
+mod mask_tests {
+    use super::*;
+    #[test]
+    fn typed_mask_adapter_preserves_layer_filter_edges_order_and_parameters() {
+        let a = core::TerrainInput::Node {
+            id: core::TerrainNodeId::new(),
+        };
+        let b = core::TerrainInput::Node {
+            id: core::TerrainNodeId::new(),
+        };
+        for op in [
+            core::TerrainOperation::SlopeMaskV1 {
+                slope: a,
+                range_deg: [0., 42.125],
+            },
+            core::TerrainOperation::AspectMaskV1 {
+                slope: a,
+                aspect: b,
+                range: core::TerrainAspectRange::Sector {
+                    start_deg: 315.,
+                    end_deg: 45.,
+                },
+                flat: core::TerrainFlatAspect::Exclude,
+            },
+            core::TerrainOperation::VectorMaskV1 {
+                layer: core::MaskLayerId::new(),
+                filter: Some("kind='lake' AND area>0".into()),
+            },
+            core::TerrainOperation::InvertMaskV1 { mask: a },
+            core::TerrainOperation::CombineMaskV1 {
+                left: a,
+                right: b,
+                mode: core::TerrainMaskCombine::Subtract,
+            },
+            core::TerrainOperation::FeatherMaskV1 {
+                mask: b,
+                sigma_m: 12.375,
+            },
+            core::TerrainOperation::FlattenShadeV1 { shade: a, mask: b },
+        ] {
+            let bridge: TerrainOperationSpec = op.clone().try_into().unwrap();
+            let returned: core::TerrainOperation = bridge.try_into().unwrap();
+            assert_eq!(op, returned);
+        }
+        assert!(
+            core::TerrainOperation::try_from(TerrainOperationSpec::VectorMaskV1 {
+                layer: "not a UUID".into(),
+                filter: None
+            })
+            .is_err()
+        );
     }
 }
