@@ -1,0 +1,291 @@
+use super::{ExportLayout, MapExportControl, MapExportOptions};
+use crate::{
+    DataVersion, Session, SessionError,
+    terrain::TerrainReadGuard,
+    terrain_render::{
+        ImmutableTerrainRender, PreparedTerrainRenderCandidate, TerrainRenderCapture,
+        TerrainRenderCapturePolicy,
+    },
+};
+use carto_core::{
+    Layer, LayerId, LayerKind, Project, display_list::DisplayList, terrain::TerrainQuality,
+};
+use carto_data::{DatabaseReadCapture, DatabaseReadSnapshot};
+use carto_render::{
+    SceneOptions,
+    scene::{build_export_scene, map_scale_denominator},
+};
+use carto_terrain::{TerrainMemoryReservation, TerrainReadControl};
+
+pub struct MapExportCapture {
+    proof: Project,
+    project: Project,
+    instance: u64,
+    alive: TerrainReadGuard,
+    data: Option<DataVersion>,
+    database: Option<DatabaseReadCapture>,
+    options: MapExportOptions,
+    layout: ExportLayout,
+    scene: SceneOptions,
+    terrain: Vec<(LayerId, TerrainRenderCapture)>,
+    control: TerrainReadControl,
+    cancellation: MapExportControl,
+    metadata: TerrainMemoryReservation,
+}
+
+pub struct PreparedMapExport {
+    capture: MapExportCapture,
+    terrain: Vec<(LayerId, PreparedTerrainRenderCandidate)>,
+    pub(super) scene: DisplayList,
+    // Reserved before query/IR construction. Kept until the immutable IR drops.
+    pub(super) scene_memory: TerrainMemoryReservation,
+}
+
+pub struct MapExportJob {
+    pub(super) options: MapExportOptions,
+    pub(super) layout: ExportLayout,
+    pub(super) scene: DisplayList,
+    pub(super) terrain: Vec<(LayerId, ImmutableTerrainRender)>,
+    pub(super) control: TerrainReadControl,
+    pub(super) crs: carto_core::Crs,
+    pub(super) _metadata: TerrainMemoryReservation,
+    pub(super) _scene_memory: TerrainMemoryReservation,
+}
+
+fn changed() -> SessionError {
+    SessionError::Other("Map changed during export preparation; try again".into())
+}
+fn data(session: &Session) -> Option<DataVersion> {
+    session.db.as_ref().map(|db| DataVersion {
+        database_id: db.id(),
+        revision: session.data_revision,
+    })
+}
+
+fn model_bytes(project: &Project) -> Result<u64, SessionError> {
+    struct Counter(u64);
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_add(bytes.len() as u64)
+                .filter(|n| *n <= 16 << 20)
+                .ok_or_else(|| std::io::Error::other("export document metadata exceeds 16 MiB"))?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Counter(0);
+    serde_json::to_writer(&mut count, project).map_err(|e| SessionError::Other(e.to_string()))?;
+    Ok(count.0 * 8 + (1 << 20))
+}
+
+impl Session {
+    /// Short durable capture, usable for read-only documents. No history or
+    /// gesture/compare state is changed. Native reads and SQL run in prepare().
+    pub fn capture_map_export(
+        &self,
+        options: MapExportOptions,
+        cancellation: &MapExportControl,
+    ) -> Result<MapExportCapture, SessionError> {
+        let control = cancellation.terrain();
+        control.check_cancelled()?;
+        options.validate()?;
+        if self.project.view.rotation_deg != 0. {
+            return Err(SessionError::Other("Export of a rotated map is not supported yet (#171); set map rotation to 0° before exporting".into()));
+        }
+        let alive = self.terrain_read_guard()?;
+        let assets_bytes = self
+            .assets
+            .iter()
+            .try_fold(0u64, |n, (_, a)| n.checked_add(a.bytes.len() as u64))
+            .ok_or_else(|| SessionError::Other("export asset size overflow".into()))?;
+        let metadata = control.reserve_bytes(
+            model_bytes(&self.project)?
+                .checked_add(assets_bytes)
+                .ok_or_else(|| SessionError::Other("export metadata size overflow".into()))?,
+        )?;
+        let mut project = self.project.clone();
+        if let Some(id) = options.terrain_layer {
+            let mut layer = project
+                .layer(id)
+                .ok_or_else(|| SessionError::Other("selected relief layer does not exist".into()))?
+                .clone();
+            if !matches!(layer.kind, LayerKind::Terrain { .. }) {
+                return Err(SessionError::Other(
+                    "standalone relief export requires a terrain layer".into(),
+                ));
+            }
+            // Standalone color relief has no map backdrop/group compositing.
+            layer.visible = true;
+            layer.opacity = 1.;
+            layer.blend = carto_core::display_list::BlendMode::Normal;
+            layer.min_scale = None;
+            layer.max_scale = None;
+            project.layers = vec![layer];
+        }
+        let layout =
+            ExportLayout::new(options.size, options.extent.unwrap_or(project.view.extent))?;
+        let scale = map_scale_denominator(&project, &layout.viewport());
+        fn ids(layers: &[Layer], scale: f64, out: &mut Vec<LayerId>) {
+            for layer in layers {
+                if !layer.visible || !layer.shows_at_scale(scale) {
+                    continue;
+                }
+                match &layer.kind {
+                    LayerKind::Terrain { .. } => out.push(layer.id),
+                    LayerKind::Group { children } => ids(children, scale, out),
+                    _ => (),
+                }
+            }
+        }
+        let mut terrain_ids = Vec::new();
+        ids(&project.layers, scale, &mut terrain_ids);
+        if terrain_ids.len() > 256 {
+            return Err(SessionError::Other(
+                "export supports at most 256 visible terrain layers".into(),
+            ));
+        }
+        let mut terrain = Vec::new();
+        terrain
+            .try_reserve_exact(terrain_ids.len())
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        for id in terrain_ids {
+            terrain.push((
+                id,
+                self.capture_terrain_render_with_policy(
+                    &id.to_string(),
+                    TerrainQuality::Final,
+                    TerrainRenderCapturePolicy::Durable,
+                    control,
+                )?,
+            ));
+        }
+        Ok(MapExportCapture {
+            proof: self.project.clone(),
+            project,
+            instance: self.terrain_instance(),
+            alive,
+            data: data(self),
+            database: self
+                .db
+                .as_ref()
+                .map(|db| db.capture_read_snapshot())
+                .transpose()?,
+            options,
+            layout,
+            scene: self.export_scene_options(),
+            terrain,
+            control: control.clone(),
+            cancellation: cancellation.clone(),
+            metadata,
+        })
+    }
+
+    /// One combined barrier publishes overlays and all terrain/mask snapshots.
+    /// An epoch change never accepts a mask-only proof for vector overlay data.
+    pub fn finish_map_export(
+        &self,
+        candidate: PreparedMapExport,
+    ) -> Result<MapExportJob, SessionError> {
+        candidate.capture.control.check_cancelled()?;
+        candidate.capture.alive.check()?;
+        if self.terrain_instance() != candidate.capture.instance
+            || self.project != candidate.capture.proof
+            || data(self) != candidate.capture.data
+        {
+            return Err(changed());
+        }
+        // Read-transaction validation already ran off-lock after the last SQL;
+        // the connection is private and performs no further queries here.
+        let mut terrain = Vec::new();
+        terrain
+            .try_reserve_exact(candidate.terrain.len())
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        for (id, value) in candidate.terrain {
+            terrain.push((id, self.finish_terrain_render(value)?));
+        }
+        let capture = candidate.capture;
+        Ok(MapExportJob {
+            options: capture.options,
+            layout: capture.layout,
+            scene: candidate.scene,
+            terrain,
+            control: capture.control,
+            crs: capture.project.crs,
+            _metadata: capture.metadata,
+            _scene_memory: candidate.scene_memory,
+        })
+    }
+}
+
+impl MapExportCapture {
+    pub fn prepare(mut self) -> Result<PreparedMapExport, SessionError> {
+        self.control.check_cancelled()?;
+        let guard = self.alive.register(&self.control)?;
+        let _interrupt = self
+            .database
+            .as_ref()
+            .map(|database| self.cancellation.register(database.interrupt()))
+            .transpose()?;
+        let mut database = self
+            .database
+            .take()
+            .map(DatabaseReadCapture::prepare)
+            .transpose()?;
+        if let Some(database) = &mut database {
+            database.set_export_row_limit(self.control.clone(), 32 << 20);
+        }
+        let db = database.as_ref().map(DatabaseReadSnapshot::database);
+        let mut terrain = Vec::new();
+        terrain
+            .try_reserve_exact(self.terrain.len())
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        for (id, capture) in std::mem::take(&mut self.terrain) {
+            terrain.push((
+                id,
+                capture.prepare_in_snapshot(database.as_ref(), &self.control)?,
+            ));
+        }
+        // One bounded retained IR, independent of output DPI/tile count. Scene
+        // admission validates the geometry/result bound before constructing it.
+        let scene_memory = self.control.reserve_bytes(64 << 20)?;
+        let admission =
+            std::sync::Arc::new(carto_render::export_admission::ExportSceneAdmission::new(
+                self.control.clone(),
+                32 << 20,
+            ));
+        let scene = build_export_scene(
+            db,
+            &self.project,
+            &self.layout.viewport(),
+            self.scene.clone(),
+            admission,
+        )?;
+        if let Some(snapshot) = &database {
+            snapshot.validate()?;
+        }
+        // End the private read transaction on the worker, before returning the
+        // short publication value. All queried geometry is now immutable IR.
+        drop(database);
+        guard.check()?;
+        self.control.check_cancelled()?;
+        Ok(PreparedMapExport {
+            capture: self,
+            terrain,
+            scene,
+            scene_memory,
+        })
+    }
+}
+
+impl MapExportJob {
+    pub fn layout(&self) -> ExportLayout {
+        self.layout
+    }
+    pub fn warnings(&self) -> &[String] {
+        &self.scene.warnings
+    }
+}

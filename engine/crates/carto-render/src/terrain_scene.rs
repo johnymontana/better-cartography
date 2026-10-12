@@ -8,14 +8,16 @@ use carto_data::Database;
 use crate::{RenderError, SceneObserver, Viewport};
 
 /// One north-up device-pixel lattice in the map CRS. `origin` is the upper-left
-/// pixel corner; positive `step` advances x east and y south. The lattice follows
+/// global pixel corner; positive axis `step` advances x east and y south. `offset`
+/// selects a subwindow without rebasing that global origin. The lattice follows
 /// the actual point-to-device transform, including fractional backing scales.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TerrainOutputGrid {
     pub width: u32,
     pub height: u32,
     pub origin: [f64; 2],
-    pub step: f64,
+    pub step: [f64; 2],
+    pub offset: [u32; 2],
     /// Display-list destination `[x, y, width, height]` in point coordinates.
     pub dest: [f64; 4],
 }
@@ -63,29 +65,29 @@ impl TerrainOutputGrid {
             width,
             height,
             origin,
-            step,
+            step: [step; 2],
+            offset: [0, 0],
             dest,
         })
     }
 
     /// Validate caller-constructed lattices before native work or allocation.
     pub fn validate(&self) -> Result<(), RenderError> {
-        let far = [
-            self.origin[0] + f64::from(self.width) * self.step,
-            self.origin[1] - f64::from(self.height) * self.step,
-        ];
+        let far = self.corner(self.width, self.height);
+        let near = self.corner(0, 0);
         if self.width == 0
             || self.height == 0
-            || !self.step.is_finite()
-            || self.step <= 0.
+            || self.step.iter().any(|v| !v.is_finite() || *v <= 0.)
+            || self.offset[0].checked_add(self.width).is_none()
+            || self.offset[1].checked_add(self.height).is_none()
             || !self
                 .origin
                 .iter()
                 .chain(&self.dest)
                 .chain(&far)
                 .all(|v| v.is_finite())
-            || far[0] <= self.origin[0]
-            || far[1] >= self.origin[1]
+            || far[0] <= near[0]
+            || far[1] >= near[1]
             || self.dest.iter().any(|&v| !(v as f32).is_finite())
             || self.dest[2] <= 0.
             || self.dest[3] <= 0.
@@ -103,18 +105,28 @@ impl TerrainOutputGrid {
 
     pub fn center(&self, x: u32, y: u32) -> [f64; 2] {
         [
-            self.origin[0] + (x as f64 + 0.5) * self.step,
-            self.origin[1] - (y as f64 + 0.5) * self.step,
+            self.origin[0] + (f64::from(self.offset[0]) + f64::from(x) + 0.5) * self.step[0],
+            self.origin[1] - (f64::from(self.offset[1]) + f64::from(y) + 0.5) * self.step[1],
         ]
     }
 
-    pub(crate) fn key(&self) -> [u64; 9] {
+    pub fn corner(&self, x: u32, y: u32) -> [f64; 2] {
+        [
+            self.origin[0] + (f64::from(self.offset[0]) + f64::from(x)) * self.step[0],
+            self.origin[1] - (f64::from(self.offset[1]) + f64::from(y)) * self.step[1],
+        ]
+    }
+
+    pub(crate) fn key(&self) -> [u64; 12] {
         [
             self.width as u64,
             self.height as u64,
             self.origin[0].to_bits(),
             self.origin[1].to_bits(),
-            self.step.to_bits(),
+            self.step[0].to_bits(),
+            self.step[1].to_bits(),
+            self.offset[0].into(),
+            self.offset[1].into(),
             self.dest[0].to_bits(),
             self.dest[1].to_bits(),
             self.dest[2].to_bits(),
@@ -242,7 +254,8 @@ mod tests {
             width: 2,
             height: 2,
             origin: [0., 2.],
-            step: 1.,
+            step: [1.; 2],
+            offset: [0, 0],
             dest: [100., 200., 4., 8.],
         };
         grid.validate().unwrap();

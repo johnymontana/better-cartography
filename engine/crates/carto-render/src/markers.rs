@@ -152,6 +152,28 @@ pub(crate) fn midpoint(line: &[[f32; 2]]) -> Option<Anchor> {
 /// midpoint, so every part is marked. A closed ring is not marked again
 /// where it ends, at its start.
 pub(crate) fn along(line: &[[f32; 2]], spacing: f32, offset: f32, clip: &[f32; 4]) -> Vec<Anchor> {
+    let mut out = Vec::new();
+    let result: Result<(), std::convert::Infallible> =
+        visit_along(line, spacing, offset, clip, &mut || Ok(()), &mut |anchor| {
+            out.push(anchor);
+            Ok(())
+        });
+    match result {
+        Ok(()) => out,
+        Err(never) => match never {},
+    }
+}
+
+/// Same placement walk with checked sinks, so exports admit each anchor before
+/// allocating it and can cancel even when most candidates lie outside the clip.
+pub(crate) fn visit_along<E>(
+    line: &[[f32; 2]],
+    spacing: f32,
+    offset: f32,
+    clip: &[f32; 4],
+    check: &mut impl FnMut() -> Result<(), E>,
+    emit: &mut impl FnMut(Anchor) -> Result<(), E>,
+) -> Result<(), E> {
     // Distances along the line are f64 and the k-th marker sits at
     // `offset + k * spacing` with an integer `k`: adding the spacing up in
     // f32 stops moving once the distance's ulp passes twice the spacing
@@ -170,12 +192,12 @@ pub(crate) fn along(line: &[[f32; 2]], spacing: f32, offset: f32, clip: &[f32; 4
         f64::INFINITY
     };
     let clip64 = clip.map(f64::from);
-    let mut out = Vec::new();
     // The index of the next marker, and the distance of the segment's start.
     let mut next = 0.0f64;
     let mut start = 0.0f64;
     let mut any = false;
     for s in line.windows(2) {
+        check()?;
         let (a, b) = (s[0], s[1]);
         let len = dist64(a, b);
         let end = start + len;
@@ -201,15 +223,16 @@ pub(crate) fn along(line: &[[f32; 2]], spacing: f32, offset: f32, clip: &[f32; 4
                 let dir = direction(a, b);
                 let mut k = lo.max(next);
                 while k <= hi.min(last) && at_k(k) < limit {
+                    check()?;
                     let t = (at_k(k) - start) / len;
                     let p = [a64[0] + d[0] * t, a64[1] + d[1] * t];
                     if (clip64[0]..=clip64[2]).contains(&p[0])
                         && (clip64[1]..=clip64[3]).contains(&p[1])
                     {
-                        out.push(Anchor {
+                        emit(Anchor {
                             at: [p[0] as f32, p[1] as f32],
                             direction: dir,
-                        });
+                        })?;
                     }
                     k += 1.0;
                 }
@@ -219,9 +242,9 @@ pub(crate) fn along(line: &[[f32; 2]], spacing: f32, offset: f32, clip: &[f32; 4
         start = end;
     }
     if !any && let Some(mid) = midpoint(line).filter(|m| inside(m.at, clip)) {
-        out.push(mid);
+        emit(mid)?;
     }
-    out
+    Ok(())
 }
 
 fn dist64(a: [f32; 2], b: [f32; 2]) -> f64 {

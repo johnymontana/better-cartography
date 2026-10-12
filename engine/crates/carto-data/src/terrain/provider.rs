@@ -462,6 +462,16 @@ pub struct NativeElevationProvider {
     _worker_staging: tempfile::TempDir,
 }
 impl NativeElevationProvider {
+    /// Recheck retained source identities even when an executor answers wholly
+    /// from optional numeric caches. Export contexts call this at each tile
+    /// boundary; a changed linked file is never silently refreshed or ignored.
+    pub fn check_sources(&self) -> Result<()> {
+        self.control.check_cancelled()?;
+        for source in &self.sources {
+            source.acquired.check()?;
+        }
+        Ok(())
+    }
     pub fn open(prepared: &PreparedElevationSources, control: &TerrainReadControl) -> Result<Self> {
         control.check_cancelled()?;
         let mut sources = Vec::new();

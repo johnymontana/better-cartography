@@ -32,3 +32,5 @@ carto-render = { workspace = true, features = ["offscreen"] }
 roxmltree = "0.20"
 png = "0.18"
 skia-safe = "0.153"
+# Independent SVG re-rendering for streamed relief tile/alpha acceptance.
+resvg = { version = "0.48", default-features = false, features = ["text", "system-fonts", "raster-images"] }

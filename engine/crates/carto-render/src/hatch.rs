@@ -6,12 +6,30 @@ use carto_core::display_list::Path;
 /// seams at corners. Degenerate input draws nothing.
 pub(crate) fn lines(bounds: [f32; 4], spacing: f64, angle_deg: f64, cross: bool) -> Path {
     let mut path = Path::new();
+    visit(bounds, spacing, angle_deg, cross, &mut |points| {
+        path.add_polyline(&points);
+    });
+    path
+}
+
+pub(crate) fn command_count(bounds: [f32; 4], spacing: f64, angle_deg: f64, cross: bool) -> usize {
+    let mut count = 0;
+    visit(bounds, spacing, angle_deg, cross, &mut |_| count += 2);
+    count
+}
+fn visit(
+    bounds: [f32; 4],
+    spacing: f64,
+    angle_deg: f64,
+    cross: bool,
+    emit: &mut impl FnMut([[f32; 2]; 2]),
+) {
     if !spacing.is_finite()
         || spacing <= 0.0
         || !angle_deg.is_finite()
         || !bounds.iter().all(|v| v.is_finite())
     {
-        return path;
+        return;
     }
     for angle in std::iter::once(angle_deg).chain(cross.then_some(angle_deg + 90.0)) {
         let (s, c) = angle.rem_euclid(360.0).to_radians().sin_cos();
@@ -49,7 +67,7 @@ pub(crate) fn lines(bounds: [f32; 4], spacing: f64, angle_deg: f64, cross: bool)
         let (a, b) = (min(d) - padding, max(d) + padding);
         for i in 0..count {
             let k = (start + i as f64 * step) * spacing;
-            path.add_polyline(&[
+            emit([
                 [
                     (cx + d[0] * a + n[0] * k) as f32,
                     (cy + d[1] * a + n[1] * k) as f32,
@@ -61,7 +79,6 @@ pub(crate) fn lines(bounds: [f32; 4], spacing: f64, angle_deg: f64, cross: bool)
             ]);
         }
     }
-    path
 }
 
 #[cfg(test)]

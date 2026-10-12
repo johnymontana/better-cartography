@@ -13,14 +13,18 @@ use carto_core::{
     Crs, LayerId, LayerKind, Project,
     display_list::ImagePixels,
     terrain::{
-        GridWindow, ResolvedHorizontalOperation, TerrainDocument, TerrainOperation, TerrainQuality,
+        GridWindow, ProcessingGrid, ResolvedHorizontalOperation, TerrainDocument, TerrainOperation,
+        TerrainQuality,
     },
 };
 use carto_data::{
-    Database,
+    Database, DatabaseReadSnapshot,
     terrain::{
         NativeElevationProvider, TerrainDisplayTransform,
-        vector_masks::{PreparedVectorMasks, VectorMaskRequest, prepare_vector_masks},
+        vector_masks::{
+            PreparedVectorMasks, VectorMaskRequest, prepare_vector_masks,
+            prepare_vector_masks_in_snapshot,
+        },
     },
 };
 use carto_render::terrain_scene::TerrainOutputGrid;
@@ -68,12 +72,21 @@ pub(super) fn request_metadata_bound(project: &Project, document: &TerrainDocume
         .ok_or_else(|| invalid("terrain mask metadata size overflow"))
 }
 
+/// Canvas reads may include an accepted live gesture; export always captures
+/// committed document state, independently of the quality used to evaluate it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerrainRenderCapturePolicy {
+    Effective,
+    Durable,
+}
+
 struct ModelProof {
     instance: u64,
     alive: TerrainReadGuard,
     layer: LayerId,
     durable: TerrainDocument,
     effective: TerrainDocument,
+    policy: TerrainRenderCapturePolicy,
     map_crs: Crs,
     requests: Vec<VectorMaskRequest>,
     data: Option<DataVersion>,
@@ -135,6 +148,50 @@ pub struct ImmutableTerrainImage {
     pub stats: warp::WarpStats,
 }
 
+/// Native handles are worker-local and retained across a bounded sequence of
+/// output tiles. The immutable descriptor owns managed source/mask leases; the
+/// provider verifies pinned revisions at open and never reselects dependencies.
+pub struct TerrainRenderWorker {
+    snapshot: ImmutableTerrainRender,
+    provider: NativeElevationProvider,
+    transform: TerrainDisplayTransform,
+    control: TerrainReadControl,
+}
+
+impl TerrainRenderWorker {
+    pub fn render(
+        &mut self,
+        executor: &mut TerrainExecutor,
+        output: TerrainOutputGrid,
+    ) -> Result<ImmutableTerrainImage> {
+        self.render_with_limits(executor, output, warp::WarpLimits::default())
+    }
+    pub fn render_with_limits(
+        &mut self,
+        executor: &mut TerrainExecutor,
+        output: TerrainOutputGrid,
+        limits: warp::WarpLimits,
+    ) -> Result<ImmutableTerrainImage> {
+        self.control.check_cancelled()?;
+        self.provider.check_sources()?;
+        let image = warp::render_with_limits(
+            &self.snapshot.plan,
+            &mut self.provider,
+            &mut self.snapshot.masks,
+            executor,
+            &self.transform,
+            output,
+            &self.control,
+            limits,
+        )?;
+        self.provider.check_sources()?;
+        Ok(ImmutableTerrainImage {
+            pixels: image.pixels,
+            stats: image.stats,
+        })
+    }
+}
+
 fn version(session: &Session, requests: &[VectorMaskRequest]) -> Result<Option<DataVersion>> {
     if requests.is_empty() {
         return Ok(None);
@@ -177,6 +234,21 @@ impl Session {
         quality: TerrainQuality,
         control: &TerrainReadControl,
     ) -> Result<TerrainRenderCapture> {
+        self.capture_terrain_render_with_policy(
+            id,
+            quality,
+            TerrainRenderCapturePolicy::Effective,
+            control,
+        )
+    }
+
+    pub fn capture_terrain_render_with_policy(
+        &self,
+        id: &str,
+        quality: TerrainQuality,
+        policy: TerrainRenderCapturePolicy,
+        control: &TerrainReadControl,
+    ) -> Result<TerrainRenderCapture> {
         control.check_cancelled()?;
         let alive = self.terrain_read_guard().map_err(session_error)?;
         let layer = self.existing_layer(id).map_err(session_error)?;
@@ -188,7 +260,10 @@ impl Session {
         else {
             return Err(invalid("layer is not terrain"));
         };
-        let effective = self.terrain_render_document(layer, durable);
+        let effective = match policy {
+            TerrainRenderCapturePolicy::Effective => self.terrain_render_document(layer, durable),
+            TerrainRenderCapturePolicy::Durable => durable,
+        };
         let request_bytes = request_metadata_bound(&self.project, effective)?;
         let base_bytes = snapshot_bytes(effective, durable, &[])?
             .checked_add(DISPLAY_METADATA_BYTES)
@@ -222,6 +297,7 @@ impl Session {
                 layer,
                 durable: durable.clone(),
                 effective: effective.clone(),
+                policy,
                 map_crs: self.project.crs.clone(),
                 requests,
                 data,
@@ -248,8 +324,14 @@ impl Session {
         let LayerKind::Terrain { document } = &layer.kind else {
             return Err(invalid("captured layer is no longer terrain"));
         };
+        let current = match proof.policy {
+            TerrainRenderCapturePolicy::Effective => {
+                self.terrain_render_document(proof.layer, document)
+            }
+            TerrainRenderCapturePolicy::Durable => document,
+        };
         if document != &proof.durable
-            || self.terrain_render_document(proof.layer, document) != &proof.effective
+            || current != &proof.effective
             || describe_terrain_masks(&self.project, &proof.effective).map_err(session_error)?
                 != proof.requests
         {
@@ -339,9 +421,48 @@ impl TerrainRenderCapture {
         database: Option<&Database>,
         control: &TerrainReadControl,
     ) -> Result<PreparedTerrainRenderCandidate> {
+        self.prepare_with_masks(
+            database,
+            control,
+            |requests, grid, control| match database {
+                Some(database) => prepare_vector_masks(database, requests, grid, control),
+                None => Ok(PreparedVectorMasks::default()),
+            },
+        )
+    }
+
+    /// Export preparation shares the typed transaction owner with overlay
+    /// capture. Ordinary terrain preparation continues to own its transaction.
+    pub(crate) fn prepare_in_snapshot(
+        self,
+        snapshot: Option<&DatabaseReadSnapshot>,
+        control: &TerrainReadControl,
+    ) -> Result<PreparedTerrainRenderCandidate> {
+        self.prepare_with_masks(
+            snapshot.map(DatabaseReadSnapshot::database),
+            control,
+            |requests, grid, control| match snapshot {
+                Some(snapshot) => {
+                    prepare_vector_masks_in_snapshot(snapshot, requests, grid, control)
+                }
+                None => Ok(PreparedVectorMasks::default()),
+            },
+        )
+    }
+
+    fn prepare_with_masks(
+        self,
+        database: Option<&Database>,
+        control: &TerrainReadControl,
+        prepare_masks: impl FnOnce(
+            Vec<VectorMaskRequest>,
+            ProcessingGrid,
+            &TerrainReadControl,
+        ) -> Result<PreparedVectorMasks>,
+    ) -> Result<PreparedTerrainRenderCandidate> {
         self.check_control(control)?;
         let lease = self.proof.alive.register(control).map_err(session_error)?;
-        let database = database_for(database, self.proof.data)?;
+        database_for(database, self.proof.data)?;
         let _scratch = control.reserve_bytes(self.metadata.bytes())?;
         let sources = TerrainSourceCheck::new(self.proof.effective.clone(), self.store.clone())
             .prepare(control)
@@ -357,15 +478,7 @@ impl TerrainRenderCapture {
             scale,
             self.quality,
         )?;
-        let masks = match database {
-            Some(database) => prepare_vector_masks(
-                database,
-                self.proof.requests.clone(),
-                plan.grid().clone(),
-                control,
-            )?,
-            None => PreparedVectorMasks::default(),
-        };
+        let masks = prepare_masks(self.proof.requests.clone(), plan.grid().clone(), control)?;
         let display = TerrainDisplayTransform::prepare(plan.grid(), &self.proof.map_crs, control)?;
         let display_operation = display.operation().clone();
         self.check()?;
@@ -428,6 +541,21 @@ impl TerrainRenderRevalidation {
 }
 
 impl ImmutableTerrainRender {
+    /// Opens one verified context for the export worker, independently of the
+    /// preparation token and document lifetime. This avoids reopening/hash work
+    /// for every output strip while retaining exact captured operation choices.
+    pub fn into_worker(self, control: &TerrainReadControl) -> Result<TerrainRenderWorker> {
+        control.check_cancelled()?;
+        let transform =
+            TerrainDisplayTransform::open(self.plan.grid(), &self.display_operation, control)?;
+        let provider = NativeElevationProvider::open(&self.sources.sources, control)?;
+        Ok(TerrainRenderWorker {
+            snapshot: self,
+            provider,
+            transform,
+            control: control.clone(),
+        })
+    }
     pub fn document(&self) -> &TerrainDocument {
         &self.document
     }
@@ -780,7 +908,8 @@ mod tests {
                     width: 2,
                     height: 2,
                     origin: [3., 13.],
-                    step: 1.,
+                    step: [1.; 2],
+                    offset: [0, 0],
                     dest: [0., 0., 2., 2.],
                 },
                 &worker,

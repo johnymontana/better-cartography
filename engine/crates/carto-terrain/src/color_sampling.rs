@@ -162,6 +162,7 @@ impl ColorSamplerV1 {
             .ok_or_else(|| unsupported("color footprint bounding-box work overflows"))?;
         self.admit(count)?;
         let mut sums = [Sum::default(); 4];
+        let mut reference = None;
         let mut coverage = Sum::default();
         for row in first[1]..end[1] {
             for column in first[0]..end[0] {
@@ -182,8 +183,11 @@ impl ColorSamplerV1 {
                     return Err(unsupported("color footprint overlap is not representable"));
                 }
                 coverage.add(weight);
-                if let Some(color) = read(column, row)? {
-                    add_color(&mut sums, color, weight)?;
+                let color = read(column, row)?.unwrap_or([0.0; 4]).map(f64::from);
+                validate_color(color)?;
+                let base = *reference.get_or_insert(color);
+                for axis in 0..4 {
+                    sums[axis].add(weight * (color[axis] - base[axis]));
                 }
             }
         }
@@ -197,7 +201,14 @@ impl ColorSamplerV1 {
                 "color footprint intersections do not conserve area within roundoff bounds",
             ));
         }
-        finish(sums)
+        // Use geometric coverage, including missing donors as zero, for the
+        // reference component. Difference accumulation preserves constant color
+        // and half-alpha exactly without dividing by valid coverage. The
+        // independent area-conservation guard above remains mandatory.
+        let base = reference.unwrap_or([0.0; 4]);
+        finish_color(std::array::from_fn(|axis| {
+            base[axis] * expected_coverage + sums[axis].value()
+        }))
     }
 
     /// Reconstruct at an absolute pixel-corner coordinate. Exactly zero weights
@@ -217,21 +228,33 @@ impl ColorSamplerV1 {
         let count =
             wx.iter().filter(|&&w| w > 0.0).count() * wy.iter().filter(|&&w| w > 0.0).count();
         self.admit(count as u64)?;
-        let mut sums = [Sum::default(); 4];
+        // Difference-form separable interpolation preserves constant components
+        // exactly. Summing four rounded x*y products can put constant alpha 0.5
+        // below its RGBA8 half tie, creating one-code seams in an otherwise
+        // uniform surface. Missing donors remain literal transparent zero; this
+        // does not renormalize valid coverage or read zero-weight support.
+        let mut donors = [[[0.0; 4]; 2]; 2];
         for (row, y) in wy.into_iter().enumerate() {
             for (column, x) in wx.into_iter().enumerate() {
-                let weight = x * y;
-                if weight == 0.0 {
+                if x == 0.0 || y == 0.0 {
                     continue;
                 }
                 self.control.check_cancelled()?;
                 if let Some(color) = read(first[0] + column as i64, first[1] + row as i64)? {
-                    add_color(&mut sums, color, weight)?;
+                    let color = color.map(f64::from);
+                    validate_color(color)?;
+                    donors[row][column] = color;
                 }
             }
         }
+        let rows: [[f64; 4]; 2] = donors.map(|row| {
+            std::array::from_fn(|axis| row[0][axis] + fractions[0] * (row[1][axis] - row[0][axis]))
+        });
+        let color = std::array::from_fn(|axis| {
+            rows[0][axis] + fractions[1] * (rows[1][axis] - rows[0][axis])
+        });
         self.control.check_cancelled()?;
-        finish(sums)
+        finish_color(color)
     }
 
     fn admit(&mut self, count: u64) -> Result<()> {
@@ -443,16 +466,7 @@ fn validate_color(color: [f64; 4]) -> Result<()> {
     }
     Ok(())
 }
-fn add_color(sums: &mut [Sum; 4], color: [f32; 4], weight: f64) -> Result<()> {
-    let color = color.map(f64::from);
-    validate_color(color)?;
-    for (sum, value) in sums.iter_mut().zip(color) {
-        sum.add(weight * value);
-    }
-    Ok(())
-}
-fn finish(sums: [Sum; 4]) -> Result<[f64; 4]> {
-    let color = sums.map(Sum::value);
+fn finish_color(color: [f64; 4]) -> Result<[f64; 4]> {
     if color
         .iter()
         .any(|v| !v.is_finite() || !(-ROUND_OFF..=1.0 + ROUND_OFF).contains(v))

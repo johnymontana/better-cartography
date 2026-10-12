@@ -20,4 +20,5 @@ serde_json = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+carto-testkit = { workspace = true }
 tempfile = { workspace = true }

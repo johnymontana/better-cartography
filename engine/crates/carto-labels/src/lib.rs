@@ -26,7 +26,9 @@
 //! id and position rather than input order, so shuffling the candidates
 //! places the same labels at the same positions.
 
+pub mod bounded;
 pub mod candidates;
+pub use bounded::pole_bounded;
 mod geom;
 pub mod obstacles;
 
@@ -137,6 +139,55 @@ pub fn place_with(candidates: &[Candidate], obstacles: &[Obstacle], budget: Budg
     placer.result()
 }
 
+/// Export placement with pre-admitted tree/index/owner storage and cancellable
+/// refinement. RTree's internal allocations have no fallible public allocator;
+/// its nodes and temporary bulk-load copies are covered conservatively before
+/// entering it. This is application admission, not a total native-RSS bound.
+pub fn place_with_bounded(
+    candidates: &[Candidate],
+    obstacles: &[Obstacle],
+    budget: Budget,
+    admit: &mut bounded::Admission<'_>,
+) -> Result<Vec<Placed>, String> {
+    let boxes = candidates.iter().try_fold(0usize, |n, c| {
+        n.checked_add(c.position.boxes.len())
+            .ok_or("label box count overflow")
+    })?;
+    let bytes = bounded::bytes(candidates.len(), 1024)?
+        .checked_add(bounded::bytes(boxes, 512)?)
+        .and_then(|n| n.checked_add(bounded::bytes(obstacles.len(), 256).ok()?))
+        .ok_or("label placement allocation overflow")?;
+    admit(bytes)?;
+    let error = std::cell::RefCell::new(None);
+    let callback = std::cell::RefCell::new(admit);
+    let cancelled = || {
+        if error.borrow().is_some() {
+            return true;
+        }
+        if let Err(e) = (callback.borrow_mut())(0) {
+            *error.borrow_mut() = Some(e);
+            true
+        } else {
+            false
+        }
+    };
+    let mut placer =
+        Placer::new_checked(candidates, obstacles, budget.iterations, Some(&cancelled));
+    placer.greedy();
+    if budget.iterations > 0 {
+        while !cancelled() && placer.repair() {}
+        placer.anneal(&mut XorShift::new(budget.seed));
+    }
+    placer.polish();
+    while !cancelled() && placer.repair() {}
+    if cancelled() {
+        return Err(error
+            .into_inner()
+            .unwrap_or_else(|| "label placement cancelled".into()));
+    }
+    Ok(placer.result())
+}
+
 /// A label: its candidates, cheapest first.
 #[derive(Debug)]
 struct Label {
@@ -184,6 +235,7 @@ fn sane(p: f32) -> f32 {
 }
 
 struct Placer<'a> {
+    cancelled: Option<&'a dyn Fn() -> bool>,
     candidates: &'a [Candidate],
     /// In placement order: priority, highest first, then label id.
     labels: Vec<Label>,
@@ -198,6 +250,15 @@ struct Placer<'a> {
 
 impl<'a> Placer<'a> {
     fn new(candidates: &'a [Candidate], obstacles: &[Obstacle], limit: u32) -> Self {
+        Self::new_checked(candidates, obstacles, limit, None)
+    }
+    fn new_checked(
+        candidates: &'a [Candidate],
+        obstacles: &[Obstacle],
+        limit: u32,
+        cancelled: Option<&'a dyn Fn() -> bool>,
+    ) -> Self {
+        let stopped = || cancelled.is_some_and(|check| check());
         let obstacles = RTree::bulk_load(
             obstacles
                 .iter()
@@ -208,12 +269,16 @@ impl<'a> Placer<'a> {
         let blocked = candidates
             .iter()
             .map(|c| {
-                c.position.boxes.is_empty()
+                stopped()
+                    || c.position.boxes.is_empty()
                     || c.position.boxes.iter().any(|b| {
-                        !b.iter().all(|v| v.is_finite())
+                        stopped()
+                            || !b.iter().all(|v| v.is_finite())
                             || obstacles
                                 .locate_in_envelope_intersecting(&aabb(b))
-                                .any(|o| o.0.blocks(c.layer) && overlaps(&o.0.bbox, b))
+                                .any(|o| {
+                                    stopped() || (o.0.blocks(c.layer) && overlaps(&o.0.bbox, b))
+                                })
                     })
             })
             .collect();
@@ -224,6 +289,9 @@ impl<'a> Placer<'a> {
         order.sort_by_key(|&i| candidates[i].label_id);
         let mut labels: Vec<Label> = Vec::new();
         for i in order {
+            if stopped() {
+                break;
+            }
             let c = &candidates[i];
             match labels.last_mut() {
                 Some(l) if l.id == c.label_id => {
@@ -251,6 +319,7 @@ impl<'a> Placer<'a> {
         labels.sort_by(|a, b| b.priority.total_cmp(&a.priority).then(a.id.cmp(&b.id)));
         let n = labels.len();
         Placer {
+            cancelled,
             candidates,
             labels,
             blocked,
@@ -261,6 +330,10 @@ impl<'a> Placer<'a> {
         }
     }
 
+    fn cancelled(&self) -> bool {
+        self.cancelled.is_some_and(|check| check())
+    }
+
     fn cost(&self, c: usize) -> f32 {
         self.candidates[c].position.cost
     }
@@ -269,7 +342,13 @@ impl<'a> Placer<'a> {
     fn blockers(&self, c: usize) -> Vec<usize> {
         let mut out = Vec::new();
         for b in &self.candidates[c].position.boxes {
+            if self.cancelled() {
+                return Vec::new();
+            }
             for o in self.occupied.locate_in_envelope_intersecting(&aabb(b)) {
+                if self.cancelled() {
+                    return Vec::new();
+                }
                 if overlaps(&corners(&o.aabb), b) && !out.contains(&o.label) {
                     out.push(o.label);
                 }
@@ -281,12 +360,15 @@ impl<'a> Placer<'a> {
 
     /// Whether `c` could go in with only label `except` (its own) moved out.
     fn is_free(&self, c: usize, except: Option<usize>) -> bool {
-        !self.blocked[c] && self.blockers(c).iter().all(|&b| Some(b) == except)
+        !self.cancelled() && !self.blocked[c] && self.blockers(c).iter().all(|&b| Some(b) == except)
     }
 
     fn put(&mut self, label: usize, c: usize) {
         debug_assert!(self.at[label].is_none());
         for b in &self.candidates[c].position.boxes {
+            if self.cancelled() {
+                return;
+            }
             self.occupied.insert(Occupied {
                 aabb: aabb(b),
                 label,
@@ -298,6 +380,9 @@ impl<'a> Placer<'a> {
     fn take(&mut self, label: usize) {
         if let Some(c) = self.at[label].take() {
             for b in &self.candidates[c].position.boxes {
+                if self.cancelled() {
+                    return;
+                }
                 self.occupied.remove(&Occupied {
                     aabb: aabb(b),
                     label,
@@ -308,6 +393,9 @@ impl<'a> Placer<'a> {
 
     fn greedy(&mut self) {
         for l in 0..self.labels.len() {
+            if self.cancelled() {
+                return;
+            }
             let found = self.labels[l]
                 .candidates
                 .iter()
@@ -323,10 +411,16 @@ impl<'a> Placer<'a> {
     fn repair(&mut self) -> bool {
         let mut changed = false;
         for l in 0..self.labels.len() {
+            if self.cancelled() {
+                return false;
+            }
             if self.at[l].is_some() {
                 continue;
             }
             for k in 0..self.labels[l].candidates.len() {
+                if self.cancelled() {
+                    return false;
+                }
                 if self.spent >= self.limit {
                     return changed;
                 }
@@ -360,14 +454,23 @@ impl<'a> Placer<'a> {
             .filter_map(|&b| Some((b, self.at[b]?)))
             .collect();
         for &(b, _) in &saved {
+            if self.cancelled() {
+                return false;
+            }
             self.take(b);
         }
         self.put(l, c);
         let mut moved = Vec::new();
         let mut ok = true;
         for &(b, old) in &saved {
+            if self.cancelled() {
+                return false;
+            }
             let mut found = None;
             for k in 0..self.labels[b].candidates.len() {
+                if self.cancelled() {
+                    return false;
+                }
                 let alt = self.labels[b].candidates[k];
                 if alt == old {
                     continue;
@@ -392,10 +495,16 @@ impl<'a> Placer<'a> {
         }
         if !ok {
             for b in moved {
+                if self.cancelled() {
+                    return false;
+                }
                 self.take(b);
             }
             self.take(l);
             for (b, old) in saved {
+                if self.cancelled() {
+                    return false;
+                }
                 self.put(b, old);
             }
         }
@@ -411,6 +520,9 @@ impl<'a> Placer<'a> {
         let mut temperature = 1.0f32;
         let mut stale = 0;
         while self.spent < self.limit && stale < STALE_ROUNDS && self.at.contains(&None) {
+            if self.cancelled() {
+                return;
+            }
             let movable: Vec<usize> = (0..self.labels.len())
                 .filter(|&l| self.at[l].is_some() && self.labels[l].candidates.len() > 1)
                 .collect();
@@ -418,6 +530,9 @@ impl<'a> Placer<'a> {
                 return;
             }
             for _ in 0..MOVES_PER_ROUND {
+                if self.cancelled() {
+                    return;
+                }
                 if self.spent >= self.limit {
                     break;
                 }
@@ -443,6 +558,9 @@ impl<'a> Placer<'a> {
     /// Move every placed label to its cheapest free candidate.
     fn polish(&mut self) {
         for l in 0..self.labels.len() {
+            if self.cancelled() {
+                return;
+            }
             let Some(current) = self.at[l] else { continue };
             let better = self.labels[l]
                 .candidates

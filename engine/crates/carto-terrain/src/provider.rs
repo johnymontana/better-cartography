@@ -123,6 +123,17 @@ pub fn physical_memory_bytes() -> Result<u64, TerrainReadError> {
 /// Aggregate accounting shared by independent preview/export cancellation tokens.
 #[derive(Debug, Clone)]
 pub struct TerrainMemoryBudget(Arc<MemoryBudget>);
+
+/// One admission ledger for app-owned terrain allocations: preview work and
+/// retained images, export jobs, renderer upload/surface reservations and its
+/// declared cache allowance. It does not measure opaque native/driver RSS.
+pub fn process_terrain_budget() -> Result<TerrainMemoryBudget, TerrainReadError> {
+    static BUDGET: std::sync::OnceLock<Result<TerrainMemoryBudget, TerrainReadError>> =
+        std::sync::OnceLock::new();
+    BUDGET
+        .get_or_init(|| TerrainMemoryBudget::new(512 << 20, physical_memory_bytes()?))
+        .clone()
+}
 impl TerrainMemoryBudget {
     pub fn new(requested: u64, physical_ram: u64) -> Result<Self, TerrainReadError> {
         let limit = requested

@@ -467,3 +467,95 @@ fn known_grid_bounds_skip_outside_work_without_renormalizing_coverage() {
         [0.; 4]
     );
 }
+
+#[test]
+fn bilinear_preserves_half_alpha_dc_at_nonbinary_and_translated_positions() {
+    let mut sampler = make_sampler(&control());
+    let constant = [0.25, 0.25, 0.25, 0.5];
+    for origin in [0., -4096., 1e9] {
+        for x in 1..100 {
+            for y in 1..100 {
+                let centre = [
+                    origin + 0.5 + f64::from(x) / 103.,
+                    origin + 0.5 + f64::from(y) / 107.,
+                ];
+                let color = sampler
+                    .sample_bilinear(centre, |_, _| Ok(Some(constant)))
+                    .unwrap();
+                assert_eq!(color, constant.map(f64::from), "{centre:?}");
+                assert_eq!(
+                    linear_premultiplied_to_rgba8(color).unwrap(),
+                    [188, 188, 188, 128]
+                );
+            }
+        }
+    }
+    // Zero-weight neighbours stay unread. An absent nonzero donor contributes
+    // transparent zero, rather than changing the denominator to valid coverage.
+    let mut reads = Vec::new();
+    let partial = sampler
+        .sample_bilinear([0.75, 1.], |x, y| {
+            reads.push((x, y));
+            Ok((x == 0 && y == 0).then_some([0.5, 0., 0., 0.5]))
+        })
+        .unwrap();
+    assert_eq!(reads, [(0, 0), (1, 0), (0, 1), (1, 1)]);
+    assert_eq!(partial, [0.1875, 0., 0., 0.1875]);
+    let mut reads = 0;
+    assert_eq!(
+        sampler
+            .sample_bilinear([0.5, 0.5], |_, _| {
+                reads += 1;
+                Ok(Some(constant))
+            })
+            .unwrap(),
+        constant.map(f64::from)
+    );
+    assert_eq!(reads, 1);
+}
+
+#[test]
+fn area_preserves_half_alpha_dc_without_erasing_missing_or_clipped_coverage() {
+    let mut sampler = make_sampler(&control());
+    let constant = [0.25, 0.25, 0.25, 0.5];
+    for origin in [0., -4096., 1e9] {
+        for offset in 1..30 {
+            let f = f64::from(offset) / 37.;
+            let quad = [
+                [origin + f, origin + 0.5],
+                [origin + 2.3, origin + 0.1],
+                [origin + 2.8, origin + 3.],
+                [origin + f + 0.5, origin + 3.4],
+            ];
+            let color = sampler
+                .sample_area(quad, |_, _| Ok(Some(constant)))
+                .unwrap();
+            assert_eq!(color, constant.map(f64::from), "{quad:?}");
+            assert_eq!(
+                linear_premultiplied_to_rgba8(color).unwrap(),
+                [188, 188, 188, 128]
+            );
+        }
+    }
+    let partial = sampler
+        .sample_area_in_bounds(
+            rect(-1., 0., 2., 1.),
+            carto_core::terrain::GridWindow {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 1,
+            },
+            |_, _| Ok(Some(constant)),
+        )
+        .unwrap();
+    assert_eq!(partial, [0.125, 0.125, 0.125, 0.25]);
+    for missing in [0, 1] {
+        let value = sampler
+            .sample_area(rect(0., 0., 3., 1.), |x, _| {
+                Ok((x != missing).then_some(constant))
+            })
+            .unwrap();
+        close(value, [1. / 6., 1. / 6., 1. / 6., 1. / 3.]);
+    }
+}

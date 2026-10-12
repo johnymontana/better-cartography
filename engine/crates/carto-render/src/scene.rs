@@ -27,8 +27,13 @@
 //! thread can build layers in parallel and keep them between scenes
 //! (`crate::cache`). Generalization (#11) follows.
 
+mod export_assets;
+mod export_geometry;
+
+use crate::export_admission::ExportSceneAdmission;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use carto_core::display_list::{
     DisplayList, FeatureRef, FillRule, Gradient, GradientKind, GradientStop, GradientUnits, Group,
@@ -243,6 +248,97 @@ pub fn build_scene_with(
     }))
 }
 
+/// Lay out vector overlays and labels once for a frozen export. Terrain groups
+/// remain empty, in their original hierarchy, for bounded ImageItem hydration.
+/// The caller supplies one read-transaction connection for overlays and masks.
+pub fn build_export_scene(
+    db: Option<&Database>,
+    project: &Project,
+    vp: &Viewport,
+    options: SceneOptions,
+    admission: Arc<ExportSceneAdmission>,
+) -> Result<DisplayList, RenderError> {
+    let mut fragments = HashMap::new();
+    let mut assets = export_assets::ExportAssets::default();
+    for layer in drawn_layers(project, vp) {
+        admission.check()?;
+        let fragment = match &layer.kind {
+            LayerKind::Terrain { .. } => Fragment::default(),
+            LayerKind::Raster { style, .. } => {
+                let (w, h) = crate::raster_layer::sample_size(vp);
+                let bytes = (w as u64)
+                    .checked_mul(h as u64)
+                    .and_then(|n| n.checked_mul(16 + style.bands_read().len() as u64 * 16))
+                    .ok_or_else(|| {
+                        RenderError::Build("export raster window size overflow".into())
+                    })?;
+                admission.charge(bytes, "legacy raster window")?;
+                // Read the captured result once; do not populate a canvas image
+                // cache whose pixels could outlive this export's IR lease.
+                crate::raster_layer::read_raster_fragment(
+                    project,
+                    layer,
+                    vp,
+                    options.package_dir.as_deref(),
+                )
+            }
+            LayerKind::Vector {
+                source: VectorSource::Tiles { .. },
+                ..
+            } => {
+                return Err(RenderError::Build(format!(
+                    "export layer “{}” uses live vector tiles; import a fixed vector snapshot before exporting with terrain",
+                    layer.name
+                )));
+            }
+            _ => build_fragment_admitted(
+                db.ok_or_else(|| {
+                    RenderError::Build(
+                        "vector export requires the captured project database".into(),
+                    )
+                })?,
+                project,
+                layer,
+                vp,
+                options.vertex_budget,
+                &options.assets,
+                options.package_dir.as_deref(),
+                Some((&admission, &mut assets)),
+            )?,
+        };
+        admission.charge(1024, "layer fragment metadata")?;
+        fragments
+            .try_reserve(1)
+            .map_err(|e| RenderError::Build(e.to_string()))?;
+        fragments.insert(layer.id, fragment);
+    }
+    admission.check()?;
+    // Identical tree assembly and label equations; the export label path adds
+    // admission before its candidate/obstacle/placement allocations.
+    let mut root = Group::named("map");
+    let mut warnings = Vec::new();
+    let mut labels = LabelPass::for_export(admission.clone());
+    let scale = map_scale_denominator(project, vp);
+    for layer in &project.layers {
+        admission.check()?;
+        if let Some(group) = assemble_layer(
+            layer,
+            scale,
+            &mut |layer| fragments.remove(&layer.id),
+            &mut labels,
+            &mut warnings,
+        ) {
+            root.push(Item::Group(group));
+        }
+    }
+    if options.labels
+        && let Some(group) = labels.finish_export(&root, vp, &mut warnings)?
+    {
+        root.push(Item::Group(group));
+    }
+    Ok(DisplayList { root, warnings })
+}
+
 /// One table-backed vector layer drawn for a viewport on its own: what
 /// [`assemble`] puts into a scene for it. Building it needs nothing from any
 /// other layer, so layers can be built in parallel and kept between scenes,
@@ -423,6 +519,20 @@ pub(crate) fn build_fragment(
     assets: &Assets,
     package_dir: Option<&std::path::Path>,
 ) -> Result<Fragment, RenderError> {
+    build_fragment_admitted(db, project, layer, vp, budget, assets, package_dir, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_fragment_admitted(
+    db: &Database,
+    project: &Project,
+    layer: &Layer,
+    vp: &Viewport,
+    budget: usize,
+    assets: &Assets,
+    package_dir: Option<&std::path::Path>,
+    mut export: Option<(&Arc<ExportSceneAdmission>, &mut export_assets::ExportAssets)>,
+) -> Result<Fragment, RenderError> {
     if let LayerKind::Raster { .. } = layer.kind {
         return Ok(crate::raster_layer::build_raster_fragment(
             project,
@@ -570,6 +680,7 @@ pub(crate) fn build_fragment(
     let mut rules = Vec::new();
     let in_range = |rule: &&Rule| rule.applies_at(params.scale_denominator);
     for rule in style.rules.iter().filter(in_range) {
+        db.set_export_symbol_multiplier(rule.symbol.layers.len())?;
         let (rows, slots) = query_rule(db, &layer.name, rule, &source, &params, &mut warnings)?;
         let features = rows
             .into_iter()
@@ -623,7 +734,11 @@ pub(crate) fn build_fragment(
     let mut levels: Vec<Group> = Vec::new();
     // The layer's labels, on their own: assembly adds them to the scene's
     // label pass.
-    let mut labels = LabelPass::default();
+    let mut labels = export
+        .as_ref()
+        .map_or_else(LabelPass::default, |(admission, _)| {
+            LabelPass::for_export((*admission).clone())
+        });
     let label_layer = labels.layer(layer, style.obstacle);
     let anchors = override_anchors(label_overrides, &source_crs, &target_crs, vp);
     let mut asset_problems: Vec<String> = Vec::new();
@@ -633,7 +748,32 @@ pub(crate) fn build_fragment(
         features,
     } in &rules
     {
-        let mut template = SymbolTemplate::new(&rule.symbol, slots, assets);
+        if let Some((admission, _)) = &export {
+            // Reports quote SQL and names, and SQL whitespace normalization
+            // temporarily holds one slice per token. Admit these copies before
+            // either template is constructed or an unusable value is reported.
+            let names = (layer.name.len() as u64)
+                .saturating_add(rule.name.len() as u64)
+                .saturating_add(1024);
+            let bytes = slots.iter().try_fold(0u64, |total, slot| {
+                total.checked_add(
+                    (slot.sql.len() as u64)
+                        .saturating_mul(32)
+                        .saturating_add(names.saturating_mul(4)),
+                )
+            });
+            admission.charge(
+                bytes
+                    .ok_or_else(|| RenderError::Build("export diagnostic size overflow".into()))?,
+                "style diagnostics",
+            )?;
+        }
+        let mut template = if let Some((admission, cache)) = export.as_mut() {
+            let base = cache.constants(&rule.symbol, assets, admission)?;
+            SymbolTemplate::with_base(&rule.symbol, slots, base)
+        } else {
+            SymbolTemplate::new(&rule.symbol, slots, assets)
+        };
         for problem in template.asset_problems() {
             if !asset_problems.contains(&problem) {
                 asset_problems.push(problem);
@@ -651,16 +791,38 @@ pub(crate) fn build_fragment(
                     levels.resize_with(symbol.layers.len(), Group::default);
                 }
                 for (level, resolved) in levels.iter_mut().zip(&symbol.layers) {
-                    push_geometry(
-                        level,
-                        &feature.geom,
-                        std::slice::from_ref(resolved),
-                        vp,
-                        fref,
-                    );
+                    if let Some((admission, _)) = &export {
+                        export_geometry::push(
+                            level,
+                            &feature.geom,
+                            std::slice::from_ref(resolved),
+                            vp,
+                            fref,
+                            admission,
+                        )?;
+                    } else {
+                        push_geometry(
+                            level,
+                            &feature.geom,
+                            std::slice::from_ref(resolved),
+                            vp,
+                            fref,
+                        );
+                    }
                 }
             } else {
-                push_geometry(&mut group, &feature.geom, &symbol.layers, vp, fref);
+                if let Some((admission, _)) = &export {
+                    export_geometry::push(
+                        &mut group,
+                        &feature.geom,
+                        &symbol.layers,
+                        vp,
+                        fref,
+                        admission,
+                    )?;
+                } else {
+                    push_geometry(&mut group, &feature.geom, &symbol.layers, vp, fref);
+                }
             }
             collect_label(
                 &mut labels,
@@ -672,6 +834,7 @@ pub(crate) fn build_fragment(
                 label_overrides.get(&feature.id),
                 anchors.get(&feature.id).copied(),
             );
+            labels.export_result()?;
         }
         template.report(&layer.name, &rule.name, &mut warnings);
         label.report(&layer.name, &rule.name, &mut warnings);
@@ -1458,6 +1621,9 @@ struct SymbolTemplate<'a> {
 
 impl<'a> SymbolTemplate<'a> {
     fn new(symbol: &Symbol, slots: &'a [Slot], assets: &Assets) -> Self {
+        Self::with_base(symbol, slots, ResolvedSymbol::constants(symbol, assets))
+    }
+    fn with_base(symbol: &Symbol, slots: &'a [Slot], base: ResolvedSymbol) -> Self {
         let active = slots
             .iter()
             .map(|slot| {
@@ -1478,7 +1644,7 @@ impl<'a> SymbolTemplate<'a> {
                     _ => None,
                 })
                 .collect(),
-            base: ResolvedSymbol::constants(symbol, assets),
+            base,
             active,
             invalid: vec![(0, String::new()); slots.len()],
             resolved: 0,

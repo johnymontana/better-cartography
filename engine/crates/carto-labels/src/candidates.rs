@@ -260,6 +260,78 @@ pub fn line_candidates(
     groups
 }
 
+/// Export variant: admit each repetition before generating its candidates.
+pub fn line_candidates_bounded(
+    extent: Box2,
+    line: &[[f32; 2]],
+    options: LineOptions,
+    admit: &mut crate::bounded::Admission<'_>,
+) -> Result<Vec<Vec<Position>>, String> {
+    let Some((w, h)) = size(&extent) else {
+        return Ok(Vec::new());
+    };
+    admit(crate::bounded::bytes(line.len(), 64)?)?;
+    let point_count = line
+        .len()
+        .checked_add(2)
+        .ok_or("line point count overflow")?;
+    let line = Polyline::new(line);
+    let total = line.length();
+    if total < w {
+        return Ok(Vec::new());
+    }
+    let stretches = match options.repeat {
+        Some(r) if r.is_finite() && r > 0.0 => ((total / r.max(w)).floor() as usize).max(1),
+        _ => 1,
+    };
+    if !total.is_finite() {
+        return Err("non-finite label line length".into());
+    }
+    let stretch = total / stretches as f32;
+    let mut groups = crate::bounded::vec(stretches, admit)?;
+    for k in 0..stretches {
+        admit(0)?;
+        let (s0, s1) = (stretch * k as f32, stretch * (k + 1) as f32);
+        // Where the text's centre may go: in the stretch, the text on the line.
+        let (lo, hi) = (s0.max(-extent[0]), s1.min(total - extent[2]));
+        if lo > hi {
+            continue;
+        }
+        let mid = ((s0 + s1) / 2.0).clamp(lo, hi);
+        let step = h.max((hi - lo) / (LINE_POSITIONS as f32 - 1.0));
+        let mut centres = vec![mid];
+        for j in 1..LINE_POSITIONS {
+            let c = mid + step * (j.div_ceil(2) as f32) * if j % 2 == 1 { -1.0 } else { 1.0 };
+            if (lo..=hi).contains(&c) {
+                centres.push(c);
+            }
+        }
+        let mut group = crate::bounded::vec(centres.len(), admit)?;
+        for c in centres {
+            // Retained path/boxes plus both temporary Polyline arrays. A path
+            // under one label is at most its width, with two interpolated ends.
+            admit(crate::bounded::bytes(point_count, 192)?)?;
+            let path = line.sub(c + extent[0], c + extent[2]);
+            let piece = Polyline::new(&path);
+            let boxes = crate::bounded::count((piece.length() / (h / 2.0).max(1.0)).ceil())?
+                .checked_add(4)
+                .ok_or("label box count overflow")?;
+            admit(crate::bounded::bytes(boxes, 64)?)?;
+            drop(piece);
+            drop(path);
+            if let Some(mut p) = along(&line, c, extent, h, options) {
+                p.cost += (c - mid).abs() / stretch.max(1.0);
+                group.push(p);
+            }
+            admit(0)?;
+        }
+        if !group.is_empty() {
+            groups.push(group);
+        }
+    }
+    Ok(groups)
+}
+
 /// The text centred at distance `centre` along `line`, or `None` when the
 /// line bends too much under it.
 fn along(
@@ -457,6 +529,17 @@ pub fn polygon_candidates(
     let Some(pole) = pole(rings) else {
         return Vec::new();
     };
+    polygon_candidates_at(extent, rings, options, pole, w, h)
+}
+
+fn polygon_candidates_at(
+    extent: Box2,
+    rings: &[Vec<[f32; 2]>],
+    options: PolygonOptions,
+    pole: [f32; 2],
+    w: f32,
+    h: f32,
+) -> Vec<Position> {
     let centre = [(extent[0] + extent[2]) / 2.0, (extent[1] + extent[3]) / 2.0];
     let mut out = Vec::new();
     // Each kind of position costs more than every one before it.
@@ -810,6 +893,88 @@ fn along_chord(
         path: Some(path),
         leader: None,
     })
+}
+
+/// Export point candidates, including every leader-obstacle box.
+pub fn point_candidates_bounded(
+    extent: Box2,
+    point: [f32; 2],
+    options: PointOptions,
+    admit: &mut crate::bounded::Admission<'_>,
+) -> Result<Vec<Position>, String> {
+    let Some((w, h)) = size(&extent) else {
+        return Ok(Vec::new());
+    };
+    let distance = finite_or_zero(options.radius)
+        + finite_or_zero(options.offset)
+        + options
+            .leader
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(0.0)
+        + finite_or_zero(options.leader_width)
+        + w
+        + h
+        + 4.0;
+    let boxes = crate::bounded::count((distance * 3.0 / LEADER_STEP).ceil())?
+        .checked_add(4)
+        .ok_or("point label leader count overflow")?;
+    admit(
+        crate::bounded::bytes(boxes, 16 * 64)?
+            .checked_add(4096)
+            .ok_or("point label allocation overflow")?,
+    )?;
+    let result = point_candidates(extent, point, options);
+    admit(0)?;
+    Ok(result)
+}
+
+/// Export polygon candidates. The pole queue is independently admitted. The
+/// following fixed (<=256-cut) shape search admits every possible edge-band
+/// incidence and its crossing/clearance scratch before the ordinary equations.
+pub fn polygon_candidates_bounded(
+    extent: Box2,
+    parts: &[Vec<Vec<[f32; 2]>>],
+    options: PolygonOptions,
+    admit: &mut crate::bounded::Admission<'_>,
+) -> Result<Vec<Position>, String> {
+    admit(0)?;
+    let Some((w, h)) = size(&extent) else {
+        return Ok(Vec::new());
+    };
+    let area = |rings: &Vec<Vec<[f32; 2]>>| {
+        let mut a = rings.iter().map(|r| geom::ring_area(r));
+        a.next().unwrap_or(0.0) - a.sum::<f32>()
+    };
+    let Some(rings) = parts
+        .iter()
+        .filter(|p| p.first().is_some_and(|r| r.len() >= 3))
+        .max_by(|a, b| area(a).total_cmp(&area(b)))
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(pole) = crate::bounded::pole_bounded(rings, admit)? else {
+        return Ok(Vec::new());
+    };
+    let points = crate::bounded::points(rings)?;
+    let per_point = if options.follow_shape {
+        (CENTRELINE_MAX_SAMPLES + 2) * 128
+    } else {
+        32
+    };
+    // Besides the bands: rotated geometry, chord intersections, candidate
+    // path/box copies, clearance scratch and final candidate vector.
+    let band_boxes = crate::bounded::count((w / (h / 2.0).max(1.0)).ceil())?
+        .checked_add(4)
+        .ok_or("polygon label box overflow")?;
+    admit(
+        crate::bounded::bytes(points, per_point)?
+            .checked_add(crate::bounded::bytes(band_boxes, LINE_POSITIONS * 128)?)
+            .and_then(|n| n.checked_add(65536))
+            .ok_or("polygon label allocation overflow")?,
+    )?;
+    let result = polygon_candidates_at(extent, rings, options, pole, w, h);
+    admit(0)?;
+    Ok(result)
 }
 
 #[cfg(test)]

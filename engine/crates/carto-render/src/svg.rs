@@ -164,11 +164,67 @@ pub fn write_svg(
     if width == 0 || height == 0 {
         return Err(RenderError::Surface(width, height));
     }
+    write_svg_inner(
+        dl,
+        [f64::from(width), f64::from(height)],
+        background,
+        opts,
+        None,
+    )
+}
+
+/// Stream the body through an on-disk spool; only bounded image fragments and
+/// vector definitions are retained. All ordinary vector/group writing uses the
+/// same Writer as write_svg. The callback yields IR, never source geometry.
+pub struct SvgStream<'a> {
+    pub body: &'a mut dyn std::io::Write,
+    pub image: &'a mut dyn FnMut(LinkedImage) -> Result<(), RenderError>,
+    pub terrain: &'a mut TerrainFragments<'a>,
+    pub check: &'a mut dyn FnMut() -> Result<(), RenderError>,
+    /// Retained XML/ID allowance, backed by a lease held by the caller.
+    pub admission: std::sync::Arc<crate::export_admission::ExportSceneAdmission>,
+    /// Per-image encoding workspace uses the same aggregate job ledger.
+    pub control: carto_terrain::TerrainReadControl,
+}
+pub type TerrainFragments<'a> = dyn FnMut(&Group, &mut dyn FnMut(&Item) -> Result<(), RenderError>) -> Result<(), RenderError>
+    + 'a;
+
+/// Returns only the XML header/defs. The caller appends the spooled body and
+/// closing tag, using bounded copies and its cancellation token.
+pub fn write_svg_stream_header<'a>(
+    dl: &DisplayList,
+    page: [f64; 2],
+    background: Option<Color>,
+    opts: &'a SvgOptions,
+    stream: SvgStream<'a>,
+) -> Result<String, RenderError> {
+    Ok(write_svg_inner(dl, page, background, opts, Some(stream))?.svg)
+}
+
+fn write_svg_inner<'a>(
+    dl: &DisplayList,
+    page: [f64; 2],
+    background: Option<Color>,
+    opts: &'a SvgOptions,
+    stream: Option<SvgStream<'a>>,
+) -> Result<SvgDocument, RenderError> {
+    if page.iter().any(|v| !v.is_finite() || *v <= 0.) {
+        return Err(RenderError::Build("invalid SVG physical page".into()));
+    }
     if opts.precision > SvgOptions::MAX_PRECISION {
         return Err(RenderError::SvgPrecision(opts.precision));
     }
+    let admission = stream.as_ref().map(|s| s.admission.clone());
+    let control = stream.as_ref().map(|s| s.control.clone());
+    if let Some(a) = &admission {
+        admit_id_tree(&dl.root, a)?;
+    }
     let mut w = Writer {
         opts,
+        admission,
+        control,
+        prepared_outlines: None,
+        image_scratch: Vec::new(),
         body: String::new(),
         defs: String::new(),
         ids: HashSet::new(),
@@ -179,8 +235,10 @@ pub fn write_svg(
         gradients: HashMap::new(),
         patterns: Vec::new(),
         linked_images: Vec::new(),
+        image_count: 0,
+        stream,
     };
-    let (page_w, page_h) = (f64::from(width), f64::from(height));
+    let [page_w, page_h] = page;
     if let Some(bg) = background.filter(|c| c.a > 0) {
         let id = w.unique_id("background");
         w.body.push_str("<rect");
@@ -232,6 +290,7 @@ pub fn write_svg(
     }
 
     let (size_w, size_h, unit) = match opts.unit {
+        SvgUnit::Px if w.stream.is_some() => (page_w * 96. / 72., page_h * 96. / 72., "px"),
         SvgUnit::Px => (page_w, page_h, "px"),
         SvgUnit::Pt => (page_w, page_h, "pt"),
         SvgUnit::Mm => (page_w * 25.4 / 72.0, page_h * 25.4 / 72.0, "mm"),
@@ -239,6 +298,23 @@ pub fn write_svg(
     // The page size keeps three decimals even at a coarse precision so that
     // its aspect matches the viewBox.
     let size_precision = opts.precision.max(3);
+    // Streaming exports retain exact physical page/viewBox values independently
+    // of the user's path-coordinate precision. CSS px are 1/96 inch, while IR
+    // scene coordinates and pt are 1/72 inch.
+    let page_num = |value: f64| {
+        if w.stream.is_some() {
+            value.to_string()
+        } else {
+            fmt_num(value, size_precision)
+        }
+    };
+    let view_num = |value: f64| {
+        if w.stream.is_some() {
+            value.to_string()
+        } else {
+            w.num(value)
+        }
+    };
     let mut svg = String::with_capacity(w.body.len() + w.defs.len() + 512);
     svg.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     let _ = writeln!(
@@ -246,22 +322,46 @@ pub fn write_svg(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" \
          xmlns:xlink=\"http://www.w3.org/1999/xlink\" version=\"1.1\" \
          width=\"{}{unit}\" height=\"{}{unit}\" viewBox=\"0 0 {} {}\">",
-        fmt_num(size_w, size_precision),
-        fmt_num(size_h, size_precision),
-        w.num(page_w),
-        w.num(page_h),
+        page_num(size_w),
+        page_num(size_h),
+        view_num(page_w),
+        view_num(page_h),
     );
     if !w.defs.is_empty() {
         svg.push_str("<defs>\n");
         svg.push_str(&w.defs);
         svg.push_str("</defs>\n");
     }
-    svg.push_str(&w.body);
-    svg.push_str("</svg>\n");
+    if w.stream.is_some() {
+        w.flush_body()?;
+    } else {
+        svg.push_str(&w.body);
+        svg.push_str("</svg>\n");
+    }
     Ok(SvgDocument {
         svg,
         linked_images: w.linked_images,
     })
+}
+
+fn admit_id_tree(
+    g: &Group,
+    a: &crate::export_admission::ExportSceneAdmission,
+) -> Result<(), RenderError> {
+    a.charge(
+        4096 + (g.id.as_ref().map_or(0, |s| s.len()) + g.name.as_ref().map_or(0, |s| s.len()))
+            as u64
+            * 32,
+        "SVG group IDs",
+    )?;
+    for item in &g.items {
+        match item {
+            Item::Group(g) => admit_id_tree(g, a)?,
+            Item::Text(t) => a.charge(t.text.len() as u64 * 32 + 4096, "SVG label IDs")?,
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 struct Writer<'a> {
@@ -285,9 +385,102 @@ struct Writer<'a> {
     gradients: HashMap<String, String>,
     patterns: Vec<(carto_core::display_list::Pattern, String)>,
     linked_images: Vec<LinkedImage>,
+    image_count: usize,
+    stream: Option<SvgStream<'a>>,
+    admission: Option<std::sync::Arc<crate::export_admission::ExportSceneAdmission>>,
+    control: Option<carto_terrain::TerrainReadControl>,
+    prepared_outlines: Option<Vec<SkPath>>,
+    image_scratch: Vec<carto_terrain::TerrainMemoryReservation>,
 }
 
 impl Writer<'_> {
+    fn admit_item(
+        &mut self,
+        item: &Item,
+    ) -> Result<Option<carto_terrain::TerrainMemoryReservation>, RenderError> {
+        let Some(a) = &self.admission else {
+            return Ok(None);
+        };
+        a.check()?;
+        let path_bytes = |p: &Path| p.commands.len() as u64 * 512 + 4096;
+        let paint_bytes = |p: &Paint| {
+            p.gradient
+                .as_ref()
+                .map_or(0, |g| g.stops.len() as u64 * 2048)
+        };
+        let bytes = match item {
+            Item::Group(g) => g.clip.as_ref().map_or(4096, path_bytes),
+            Item::Path(p) => {
+                path_bytes(&p.path)
+                    + p.fill.as_ref().map_or(0, paint_bytes)
+                    + p.stroke.as_ref().map_or(0, |s| {
+                        s.dash.as_ref().map_or(0, |d| d.len() as u64 * 128) + paint_bytes(&s.paint)
+                    })
+            }
+            Item::Text(t) => {
+                let base = t.text.len() as u64 * 512 + t.path.as_ref().map_or(0, path_bytes) + 8192;
+                a.charge(base, "SVG text and ID serialization")?;
+                if self.opts.outline_text {
+                    self.prepared_outlines = Some(text::glyph_paths_admitted(t, &mut |bytes| {
+                        a.charge(bytes, "SVG glyph outline serialization")
+                    })?);
+                }
+                0
+            }
+            Item::Image(i) => {
+                a.charge(2048, "SVG image/ID metadata")?;
+                let bytes = u64::from(i.width)
+                    .checked_mul(u64::from(i.height))
+                    .and_then(|n| n.checked_mul(32))
+                    .and_then(|n| n.checked_add(65536))
+                    .ok_or_else(|| RenderError::Build("SVG image workspace overflow".into()))?;
+                return self
+                    .control
+                    .as_ref()
+                    .map(|c| {
+                        c.reserve_bytes(bytes)
+                            .map_err(|e| RenderError::Build(e.to_string()))
+                    })
+                    .transpose();
+            }
+        };
+        a.charge(bytes, "SVG item/definition serialization")?;
+        // Pattern PNGs are serialized into retained defs. Repeated patterns
+        // may over-admit; admission must precede their first native encode.
+        if let Item::Path(p) = item {
+            for paint in p.fill.iter().chain(p.stroke.iter().map(|s| &s.paint)) {
+                if let Some(pattern) = &paint.pattern {
+                    a.charge(
+                        u64::from(pattern.image.width) * u64::from(pattern.image.height) * 32
+                            + 65536,
+                        "SVG pattern encoding/definition",
+                    )?;
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn flush_body(&mut self) -> Result<(), RenderError> {
+        if let Some(stream) = &mut self.stream {
+            (stream.check)()?;
+            // Admission precedes generation. This is a second invariant guard
+            // on the writer, not the allocation limit itself.
+            if self.body.len() > 64 << 20 || self.defs.len() > 64 << 20 {
+                return Err(RenderError::Build(
+                    "SVG item/definitions exceed64 MiB".into(),
+                ));
+            }
+            stream
+                .body
+                .write_all(self.body.as_bytes())
+                .map_err(|e| RenderError::Build(e.to_string()))?;
+            self.body = String::new();
+            self.image_scratch.clear();
+        }
+        Ok(())
+    }
+
     fn num(&self, v: f64) -> String {
         fmt_num(v, self.opts.precision)
     }
@@ -314,13 +507,16 @@ impl Writer<'_> {
     /// `scope` is the id of the innermost enclosing layer, a group with a
     /// [`Group::id`]; the Illustrator profile derives feature ids from it.
     fn item(&mut self, item: &Item, scope: Option<&str>) -> Result<(), RenderError> {
+        if let Some(encoding) = self.admit_item(item)? {
+            self.image_scratch.push(encoding);
+        }
         match item {
             Item::Group(g) => self.group(g, scope)?,
-            Item::Path(p) => self.path(p, scope),
+            Item::Path(p) => self.path(p, scope)?,
             Item::Text(t) => self.text(t, scope),
             Item::Image(i) => self.image(i)?,
         }
-        Ok(())
+        self.flush_body()
     }
 
     /// An XML id from a name, in the profile's encoding.
@@ -443,6 +639,29 @@ impl Writer<'_> {
         // Features are named after their layer, not after a symbol level or
         // another group inside it, whose id may change with other layers.
         let scope = g.id.as_ref().and(id.as_deref()).or(scope);
+        self.flush_body()?;
+        // Temporarily detach callback ownership while it emits into this
+        // writer. The stream itself remains installed for image/body flushing.
+        if let Some(stream) = self.stream.take() {
+            let mut fragment_body = String::new();
+            (stream.terrain)(g, &mut |fragment| {
+                (stream.check)()?;
+                self.item(fragment, scope)?;
+                // Linked output is handed off immediately rather than retained.
+                for linked in self.linked_images.drain(..) {
+                    (stream.image)(linked)?;
+                }
+                std::mem::swap(&mut fragment_body, &mut self.body);
+                stream
+                    .body
+                    .write_all(fragment_body.as_bytes())
+                    .map_err(|e| RenderError::Build(e.to_string()))?;
+                fragment_body = String::new();
+                self.image_scratch.clear();
+                Ok(())
+            })?;
+            self.stream = Some(stream);
+        }
         for item in &g.items {
             self.item(item, scope)?;
         }
@@ -533,17 +752,21 @@ impl Writer<'_> {
         out
     }
 
-    fn paint_ref(&mut self, paint: &Paint, bounds: Option<[f32; 4]>) -> Option<String> {
+    fn paint_ref(
+        &mut self,
+        paint: &Paint,
+        bounds: Option<[f32; 4]>,
+    ) -> Result<Option<String>, RenderError> {
         let Some(pattern) = &paint.pattern else {
-            return self.gradient_ref(paint, bounds);
+            return Ok(self.gradient_ref(paint, bounds));
         };
         if let Some((_, id)) = self.patterns.iter().find(|(p, _)| p == pattern) {
-            return Some(format!("url(#{id})"));
+            return Ok(Some(format!("url(#{id})")));
         }
         let width = pattern.image.width as f32 * pattern.scale;
         let height = pattern.image.height as f32 * pattern.scale;
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
-            return None;
+            return Ok(None);
         }
         let item = ImageItem {
             width: pattern.image.width,
@@ -551,7 +774,12 @@ impl Writer<'_> {
             rgba: pattern.image.rgba.clone().into(),
             dest: [0.0, 0.0, width, height],
         };
-        let href = self.image_href(&item).ok()??;
+        let href = match self.image_href(&item) {
+            Ok(Some(href)) => href,
+            Ok(None) => return Ok(None),
+            Err(error) if self.admission.is_some() => return Err(error),
+            Err(_) => return Ok(None), // Preserve the original unbounded writer's fallback.
+        };
         let id = self.unique_id(&format!("pattern-{}", self.patterns.len() + 1));
         let (w, h) = (
             fmt_num(f64::from(width), self.style_precision()),
@@ -573,16 +801,16 @@ impl Writer<'_> {
         attr(out, "xlink:href", &href);
         out.push_str("/></pattern>\n");
         self.patterns.push((pattern.clone(), id.clone()));
-        Some(format!("url(#{id})"))
+        Ok(Some(format!("url(#{id})")))
     }
 
-    fn path(&mut self, p: &PathItem, scope: Option<&str>) {
+    fn path(&mut self, p: &PathItem, scope: Option<&str>) -> Result<(), RenderError> {
         // A stroke without width draws nothing in the raster backend either
         // (not a hairline, which SVG cannot express).
         let stroke = p.stroke.as_ref().filter(|s| s.is_drawn());
         // Nothing to draw, as in the raster backend.
         if p.path.is_empty() || (p.fill.is_none() && stroke.is_none()) {
-            return;
+            return Ok(());
         }
         // `.` never occurs in a group id (`sanitize_id` replaces it and
         // `illustrator_id` encodes it), so a feature id cannot take a
@@ -603,8 +831,16 @@ impl Writer<'_> {
             .chain(stroke.map(|s| &s.paint))
             .any(|paint| paint.gradient.is_some());
         let bounds = if has_gradient { p.path.bounds() } else { None };
-        let fill_ref = p.fill.as_ref().and_then(|f| self.paint_ref(f, bounds));
-        let stroke_ref = stroke.and_then(|s| self.paint_ref(&s.paint, bounds));
+        let fill_ref = p
+            .fill
+            .as_ref()
+            .map(|f| self.paint_ref(f, bounds))
+            .transpose()?
+            .flatten();
+        let stroke_ref = stroke
+            .map(|s| self.paint_ref(&s.paint, bounds))
+            .transpose()?
+            .flatten();
         let out = &mut self.body;
         out.push_str("<path");
         if let Some(id) = &id {
@@ -649,6 +885,7 @@ impl Writer<'_> {
             attr(out, "data-id", &f.feature_id.to_string());
         }
         out.push_str("/>\n");
+        Ok(())
     }
 
     /// Text stays text, so it remains editable in Illustrator. It is laid
@@ -787,7 +1024,11 @@ impl Writer<'_> {
     ///   (unique, `-2`, `-3`… for repeats), so the Layers panel names it.
     fn outlined_text(&mut self, t: &TextItem, lines: &[text::Line]) {
         let precision = self.style_precision();
-        let outlines: Vec<String> = text::glyph_paths(t)
+        let paths = self
+            .prepared_outlines
+            .take()
+            .unwrap_or_else(|| text::glyph_paths(t));
+        let outlines: Vec<String> = paths
             .iter()
             .map(|path| path_data(&display_path(path), precision))
             .collect();
@@ -973,9 +1214,15 @@ impl Writer<'_> {
                 base64::engine::general_purpose::STANDARD.encode(&png)
             ),
             SvgImages::Link { prefix } => {
-                let path = format!("{prefix}{}.png", self.linked_images.len() + 1);
+                self.image_count += 1;
+                let path = format!("{prefix}{}.png", self.image_count);
                 let href = percent_encode(&path);
-                self.linked_images.push(LinkedImage { path, png });
+                let linked = LinkedImage { path, png };
+                if let Some(stream) = &mut self.stream {
+                    (stream.image)(linked)?;
+                } else {
+                    self.linked_images.push(linked);
+                }
                 href
             }
         };
@@ -2779,5 +3026,129 @@ mod tests {
             escape("a<b>&\"c\"\u{1}\n"),
             "a&lt;b&gt;&amp;&quot;c&quot;\n"
         );
+    }
+}
+
+#[cfg(test)]
+mod bounded_export_tests {
+    use super::*;
+    use crate::export_admission::ExportSceneAdmission;
+    use carto_core::display_list::{ImageData, Pattern, PatternOrigin};
+    use std::sync::Arc;
+    #[test]
+    fn linked_pattern_write_failure_refuses_export_instead_of_falling_back_to_solid() {
+        let control = carto_terrain::TerrainReadControl::new(256 << 20).unwrap();
+        let _retained = control.reserve_bytes(128 << 20).unwrap();
+        let admission = Arc::new(ExportSceneAdmission::new(control.clone(), 64 << 20));
+        let mut dl = DisplayList::default();
+        dl.root.push(Item::Path(PathItem {
+            path: Path::polygon(&[[0., 0.], [10., 0.], [10., 10.], [0., 10.]]),
+            fill: Some(Paint {
+                color: Color::WHITE,
+                gradient: None,
+                pattern: Some(Pattern {
+                    image: Arc::new(ImageData {
+                        width: 1,
+                        height: 1,
+                        rgba: vec![255, 0, 0, 255].into(),
+                    }),
+                    scale: 1.,
+                    origin: PatternOrigin::Page,
+                }),
+            }),
+            stroke: None,
+            feature: None,
+        }));
+        let options = SvgOptions {
+            images: SvgImages::Link {
+                prefix: "tile-".into(),
+            },
+            ..Default::default()
+        };
+        let mut body = Vec::new();
+        let mut called = false;
+        let error = write_svg_stream_header(
+            &dl,
+            [10., 10.],
+            None,
+            &options,
+            SvgStream {
+                body: &mut body,
+                image: &mut |_| {
+                    called = true;
+                    Err(RenderError::Build(
+                        "injected companion write failure".into(),
+                    ))
+                },
+                terrain: &mut |_, _| Ok(()),
+                check: &mut || Ok(()),
+                admission,
+                control: control.clone(),
+            },
+        )
+        .unwrap_err();
+        assert!(called);
+        assert!(
+            error
+                .to_string()
+                .contains("injected companion write failure")
+        );
+        assert_eq!(
+            control.used_bytes(),
+            128 << 20,
+            "failed encode released all temporary leases"
+        );
+    }
+    #[test]
+    fn streamed_image_scratch_is_released_after_each_flushed_fragment() {
+        let control = carto_terrain::TerrainReadControl::new(16 << 20).unwrap();
+        let admission = Arc::new(ExportSceneAdmission::new(control.clone(), 1 << 20));
+        let mut dl = DisplayList::default();
+        dl.root.push(Item::Group(Group {
+            id: Some("terrain".into()),
+            ..Default::default()
+        }));
+        let mut body = Vec::new();
+        let mut baseline = None;
+        let options = SvgOptions::default();
+        write_svg_stream_header(
+            &dl,
+            [4., 4.],
+            None,
+            &options,
+            SvgStream {
+                body: &mut body,
+                image: &mut |_| Ok(()),
+                terrain: &mut |group, emit| {
+                    if group.id.as_deref() == Some("terrain") {
+                        for _ in 0..20 {
+                            let used = control.used_bytes();
+                            if let Some(base) = baseline {
+                                assert_eq!(used, base);
+                            } else {
+                                baseline = Some(used);
+                            }
+                            emit(&Item::Image(ImageItem {
+                                width: 4,
+                                height: 4,
+                                rgba: vec![128; 64].into(),
+                                dest: [0., 0., 4., 4.],
+                            }))?;
+                            assert_eq!(
+                                control.used_bytes(),
+                                used,
+                                "fragment encoding buffer lease survives until flush then releases"
+                            );
+                        }
+                    }
+                    Ok(())
+                },
+                check: &mut || Ok(()),
+                admission,
+                control: control.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(control.used_bytes(), 0);
     }
 }

@@ -987,7 +987,7 @@ struct FragmentKey {
     data_version: u64,
     raster_version: u64,
     terrain_version: u64,
-    terrain_grid: Option<[u64; 9]>,
+    terrain_grid: Option<[u64; 12]>,
 }
 
 impl FragmentKey {

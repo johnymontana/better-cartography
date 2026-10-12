@@ -1,0 +1,568 @@
+use super::*;
+use crate::{Session, TerrainSourceOwnership, terrain::*};
+use carto_core::{Bbox, Crs, Layer, LayerKind, VectorSource, VectorStyle, terrain::*};
+use carto_terrain::TerrainReadControl;
+use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
+
+fn control() -> MapExportControl {
+    MapExportControl::from_terrain(TerrainReadControl::new(256 << 20).unwrap())
+}
+fn options() -> MapExportOptions {
+    MapExportOptions {
+        size: crate::ExportSize::Pixels {
+            width: 32,
+            height: 32,
+            dpi: 72.,
+        },
+        extent: Some(Bbox::new(0., 0., 32., 32.)),
+        format: MapExportFormat::Raster {
+            format: crate::RasterFormat::Png,
+            bits: 8,
+            background: None,
+            world_file: false,
+        },
+        terrain_layer: None,
+    }
+}
+fn setup(ownership: TerrainSourceOwnership) -> (tempfile::TempDir, Session, String) {
+    setup_samples(ownership, vec![1.; 1024])
+}
+fn setup_samples(
+    ownership: TerrainSourceOwnership,
+    samples: Vec<f32>,
+) -> (tempfile::TempDir, Session, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dem.tif");
+    let mut ds = DriverManager::get_driver_by_name("GTiff")
+        .unwrap()
+        .create_with_band_type::<f32, _>(&path, 32, 32, 1)
+        .unwrap();
+    ds.set_spatial_ref(&SpatialRef::from_epsg(3857).unwrap())
+        .unwrap();
+    ds.set_geo_transform(&[0., 1., 0., 32., 0., -1.]).unwrap();
+    ds.rasterband(1)
+        .unwrap()
+        .set_no_data_value(Some(f64::NAN))
+        .unwrap();
+    ds.rasterband(1)
+        .unwrap()
+        .write((0, 0), (32, 32), &mut Buffer::new((32, 32), samples))
+        .unwrap();
+    ds.close().unwrap();
+    let mut session = Session::new("export fixture");
+    session.project.crs = Crs::Epsg { code: 3857 };
+    session.project.view.extent = Bbox::new(0., 0., 32., 32.);
+    let mut source = TerrainSourceRequest::linked(path.to_str().unwrap());
+    source.vertical_unit = Some(VerticalUnit::Metres);
+    let prepared = session
+        .snapshot_terrain_import(
+            TerrainImportSpec {
+                sources: vec![source],
+                ownership,
+                processing: TerrainGridRequest::SourceExtent {
+                    crs: Crs::Epsg { code: 3857 },
+                    resolution_m: 1.,
+                },
+                preprocessing: initial_preprocessing(),
+                map_scale_denominator: 25_000.,
+                pipeline: None,
+                parent: None,
+                index: None,
+            },
+            control().terrain().clone(),
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let id = session
+        .commit_terrain_import(prepared, "Relief")
+        .unwrap()
+        .id;
+    (dir, session, id)
+}
+fn job(session: &Session, control: &MapExportControl) -> MapExportJob {
+    session
+        .finish_map_export(
+            session
+                .capture_map_export(options(), control)
+                .unwrap()
+                .prepare()
+                .unwrap(),
+        )
+        .unwrap()
+}
+fn png(path: &std::path::Path) -> Vec<u8> {
+    let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()))
+        .read_info()
+        .unwrap();
+    let mut output = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut output).unwrap();
+    output.truncate(info.buffer_size());
+    output
+}
+
+#[test]
+fn map_export_uses_durable_final_and_transient_gesture_does_not_invalidate_capture() {
+    let (_dir, mut session, id) = setup(TerrainSourceOwnership::ManagedCopy);
+    let token = session.begin_terrain_edit(&id).unwrap();
+    session
+        .preview_terrain_settings(
+            token,
+            TerrainSettings {
+                map_scale_denominator: 50_000.,
+            },
+        )
+        .unwrap();
+    let before = session.project_json().unwrap();
+    let undo = session.undo_label().map(str::to_owned);
+    let c = control();
+    let prepared = session
+        .capture_map_export(options(), &c)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    session
+        .preview_terrain_settings(
+            token,
+            TerrainSettings {
+                map_scale_denominator: 75_000.,
+            },
+        )
+        .unwrap();
+    let exported = session.finish_map_export(prepared).unwrap();
+    assert_eq!(
+        exported.terrain[0].1.document().map_scale_denominator,
+        Some(25_000.)
+    );
+    assert_eq!(exported.terrain[0].1.quality(), TerrainQuality::Final);
+    assert_eq!(
+        session
+            .terrain_preview(token)
+            .unwrap()
+            .map_scale_denominator,
+        Some(75_000.)
+    );
+    assert_eq!(session.project_json().unwrap(), before);
+    assert_eq!(session.undo_label(), undo.as_deref());
+    drop(exported);
+    assert_eq!(c.terrain().used_bytes(), 0);
+}
+
+#[test]
+fn map_export_publication_refuses_durable_view_and_overlay_epoch_changes() {
+    for mode in 0..3 {
+        let (_dir, mut session, id) = setup(TerrainSourceOwnership::ManagedCopy);
+        if mode == 2 {
+            let db = carto_data::Database::open_in_memory().unwrap();
+            db.execute_batch(
+                "CREATE TABLE unrelated(value INTEGER); INSERT INTO unrelated VALUES(1)",
+            )
+            .unwrap();
+            session.data.set(db.try_clone().unwrap());
+            session.db = Some(db);
+        }
+        let c = control();
+        let prepared = session
+            .capture_map_export(options(), &c)
+            .unwrap()
+            .prepare()
+            .unwrap();
+        match mode {
+            0 => {
+                session
+                    .set_terrain_settings(
+                        &id,
+                        TerrainSettings {
+                            map_scale_denominator: 50_000.,
+                        },
+                    )
+                    .unwrap();
+            }
+            1 => session.project.view.extent = Bbox::new(0., 0., 16., 16.),
+            _ => {
+                session
+                    .db
+                    .as_ref()
+                    .unwrap()
+                    .execute_batch("UPDATE unrelated SET value=2")
+                    .unwrap();
+                session.invalidate_data();
+            }
+        }
+        let before = session.project_json().unwrap();
+        let undo = session.undo_label().map(str::to_owned);
+        assert!(session.finish_map_export(prepared).is_err());
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.undo_label(), undo.as_deref());
+        assert_eq!(c.terrain().used_bytes(), 0);
+    }
+}
+
+#[test]
+fn map_export_is_immutable_after_close_and_refuses_changed_linked_source() {
+    let (dir, mut session, id) = setup(TerrainSourceOwnership::ManagedCopy);
+    let c = control();
+    let exported = job(&session, &c);
+    session
+        .set_terrain_settings(
+            &id,
+            TerrainSettings {
+                map_scale_denominator: 50_000.,
+            },
+        )
+        .unwrap();
+    session.close_terrain_authoring();
+    std::fs::remove_file(dir.path().join("dem.tif")).unwrap();
+    drop(session);
+    let path = dir.path().join("relief.png");
+    let result = exported.run(&path, &mut |_| true);
+    assert_eq!(result.publication.state, ExportCommitState::Committed);
+    let pixels = png(&path);
+    assert!(
+        pixels
+            .chunks_exact(4)
+            .any(|p| p[3] > 0 && p[0] > 0 && p[0] < 255)
+    );
+    drop(result);
+    assert_eq!(c.terrain().used_bytes(), 0);
+    let (dir, session, _) = setup(TerrainSourceOwnership::Linked);
+    let c = control();
+    let exported = job(&session, &c);
+    std::fs::write(dir.path().join("dem.tif"), b"source changed").unwrap();
+    let path = dir.path().join("old.png");
+    std::fs::write(&path, b"existing").unwrap();
+    let result = exported.run(&path, &mut |_| true);
+    assert_eq!(result.publication.state, ExportCommitState::Uncommitted);
+    assert_eq!(std::fs::read(path).unwrap(), b"existing");
+    drop(result);
+    assert_eq!(c.terrain().used_bytes(), 0);
+}
+
+#[test]
+fn map_export_cancelled_rows_preserve_target_and_history_and_release_leases() {
+    let (dir, session, _) = setup(TerrainSourceOwnership::ManagedCopy);
+    let c = control();
+    let exported = job(&session, &c);
+    let before = session.project_json().unwrap();
+    let undo = session.undo_label().map(str::to_owned);
+    let path = dir.path().join("old.png");
+    std::fs::write(&path, b"existing").unwrap();
+    let result = exported.run(&path, &mut |_| false);
+    assert_eq!(result.publication.state, ExportCommitState::Uncommitted);
+    assert!(result.cancelled);
+    assert_eq!(std::fs::read(path).unwrap(), b"existing");
+    assert_eq!(session.project_json().unwrap(), before);
+    assert_eq!(session.undo_label(), undo.as_deref());
+    drop(result);
+    assert_eq!(c.terrain().used_bytes(), 0);
+}
+
+#[test]
+fn map_export_preparation_refuses_cancel_rotation_and_insufficient_budget_without_outputs() {
+    let (_dir, mut session, _) = setup(TerrainSourceOwnership::ManagedCopy);
+    let c = control();
+    c.cancel();
+    assert!(session.capture_map_export(options(), &c).is_err());
+    session.project.view.rotation_deg = 1.;
+    assert!(session.capture_map_export(options(), &control()).is_err());
+    session.project.view.rotation_deg = 0.;
+    let c = MapExportControl::from_terrain(TerrainReadControl::new(1).unwrap());
+    assert!(session.capture_map_export(options(), &c).is_err());
+    assert_eq!(c.terrain().used_bytes(), 0);
+}
+
+#[test]
+fn map_export_svg_stream_retains_vector_order_and_embeds_relief() {
+    let (dir, mut session, _) = setup(TerrainSourceOwnership::ManagedCopy);
+    let db = carto_data::Database::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE lakes(rowid BIGINT,geom GEOMETRY('EPSG:3857')); INSERT INTO lakes VALUES(1,ST_GeomFromText('POLYGON((5 5,20 5,20 20,5 20,5 5))'))").unwrap();
+    session.data.set(db.try_clone().unwrap());
+    session.db = Some(db);
+    session.project.layers.push(Layer::new(
+        "lake overlay",
+        LayerKind::Vector {
+            source: VectorSource::Table {
+                table: "lakes".into(),
+                geometry_column: "geom".into(),
+                crs: Crs::Epsg { code: 3857 },
+                derived: None,
+            },
+            style: VectorStyle::default(),
+            label_overrides: Default::default(),
+        },
+    ));
+    let mut o = options();
+    o.format = MapExportFormat::Svg(crate::SvgExportOptions {
+        precision: 3,
+        unit: crate::SvgUnit::Mm,
+        illustrator: true,
+        ..Default::default()
+    });
+    let c = control();
+    let prepared = session
+        .capture_map_export(o, &c)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let exported = session.finish_map_export(prepared).unwrap();
+    let path = dir.path().join("map.svg");
+    let result = exported.run(&path, &mut |_| true);
+    assert_eq!(
+        result.publication.state,
+        ExportCommitState::Committed,
+        "{:?}",
+        result.publication.diagnostic
+    );
+    let xml = std::fs::read_to_string(path).unwrap();
+    let parsed = roxmltree::Document::parse(&xml).unwrap();
+    assert!(parsed.descendants().any(|n| {
+        n.has_tag_name("image")
+            && n.attributes()
+                .any(|a| a.name() == "href" && a.value().starts_with("data:image/png;base64,"))
+    }));
+    assert!(parsed.descendants().any(|n| n.has_tag_name("path")));
+    assert!(
+        xml.find("Relief").unwrap()
+            < xml
+                .find("lake overlay")
+                .or_else(|| xml.find("lake-overlay"))
+                .unwrap()
+    );
+    drop(result);
+    assert_eq!(c.terrain().used_bytes(), 0);
+}
+
+fn constant_tint(session: &mut Session, id: &str) {
+    let node = TerrainNode {
+        id: TerrainNodeId::new(),
+        enabled: true,
+        bypass: None,
+        operation: TerrainOperation::TintV1 {
+            elevation: TerrainInput::OriginalElevation,
+            reference_m: 0.,
+            stepped: false,
+            stops: vec![
+                TerrainTintStop {
+                    elevation_m: 0.,
+                    srgb: [1., 0., 0., 0.5],
+                },
+                TerrainTintStop {
+                    elevation_m: 2.,
+                    srgb: [1., 0., 0., 0.5],
+                },
+            ],
+        },
+    };
+    session
+        .set_terrain_pipeline(
+            id,
+            TerrainPipeline {
+                version: PIPELINE_VERSION,
+                output: TerrainInput::Node { id: node.id },
+                nodes: vec![node],
+            },
+        )
+        .unwrap();
+    session.set_layer_opacity(id, 0.5).unwrap();
+}
+fn fill_image(
+    group: &mut carto_core::display_list::Group,
+    id: &str,
+    image: &carto_core::display_list::ImageItem,
+) {
+    if group.id.as_deref() == Some(id) {
+        group.items = vec![carto_core::display_list::Item::Image(image.clone())];
+        return;
+    }
+    for item in &mut group.items {
+        if let carto_core::display_list::Item::Group(g) = item {
+            fill_image(g, id, image);
+        }
+    }
+}
+fn svg_rgba(path: &std::path::Path, width: u32, height: u32) -> Vec<u8> {
+    let bytes = std::fs::read(path).unwrap();
+    let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default()).unwrap();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height).unwrap();
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(
+            width as f32 / tree.size().width(),
+            height as f32 / tree.size().height(),
+        ),
+        &mut pixmap.as_mut(),
+    );
+    pixmap
+        .data()
+        .chunks_exact(4)
+        .flat_map(|p| {
+            let a = u32::from(p[3]);
+            if a == 0 {
+                [0; 4]
+            } else {
+                [
+                    (u32::from(p[0]) * 255 + a / 2)
+                        .checked_div(a)
+                        .unwrap()
+                        .min(255) as u8,
+                    (u32::from(p[1]) * 255 + a / 2)
+                        .checked_div(a)
+                        .unwrap()
+                        .min(255) as u8,
+                    (u32::from(p[2]) * 255 + a / 2)
+                        .checked_div(a)
+                        .unwrap()
+                        .min(255) as u8,
+                    p[3],
+                ]
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn map_export_streamed_tiles_match_full_ir_and_independent_svg_without_alpha_seams() {
+    use carto_terrain::executor::{Backend, TerrainExecutor};
+    let mut samples = vec![1.; 1024];
+    // A real source-nodata hole, off the literal centre control, exercises
+    // transparent coverage independently of image/tile edge admission.
+    for y in 8..12 {
+        for x in 8..12 {
+            samples[y * 32 + x] = f32::NAN;
+        }
+    }
+    let (directory, mut session, id) = setup_samples(TerrainSourceOwnership::ManagedCopy, samples);
+    constant_tint(&mut session, &id);
+    let before = session.project_json().unwrap();
+    let undo = session.undo_label().map(str::to_owned);
+    let c = MapExportControl::from_terrain(TerrainReadControl::new(512 << 20).unwrap());
+    let mut options = options();
+    options.size = crate::ExportSize::Pixels {
+        width: 513,
+        height: 517,
+        dpi: 72.,
+    };
+    let mut job = session
+        .finish_map_export(
+            session
+                .capture_map_export(options, &c)
+                .unwrap()
+                .prepare()
+                .unwrap(),
+        )
+        .unwrap();
+    let grid = job.layout.grid(0, 0, 513, 517).unwrap();
+    let mut executor = TerrainExecutor::new(Backend::Cpu, 0);
+    let full = job.terrain[0]
+        .1
+        .render(&mut executor, grid, c.terrain())
+        .unwrap();
+    let mut reference = job.scene.clone();
+    fill_image(
+        &mut reference.root,
+        &id,
+        &carto_core::display_list::ImageItem {
+            width: 513,
+            height: 517,
+            rgba: full.pixels,
+            dest: grid.dest.map(|v| v as f32),
+        },
+    );
+    let expected = carto_render::render_rgba(&reference, 513, 517, None).unwrap();
+    drop(full.stats);
+    drop(reference);
+    drop(executor);
+    let path = directory.path().join("tiles.png");
+    let result = job.run(&path, &mut |_| true);
+    assert_eq!(
+        result.publication.state,
+        ExportCommitState::Committed,
+        "{:?}",
+        result.publication.diagnostic
+    );
+    drop(result);
+    let raster = png(&path);
+    assert_eq!(
+        raster, expected,
+        "same IR backend, absolute lattice and disjoint clips must be bit identical"
+    );
+    for x in [254, 255, 256, 257, 510, 511, 512] {
+        for y in [255, 256, 257, 510, 511, 512] {
+            let at = (y * 513 + x) * 4;
+            assert_eq!(
+                &raster[at..at + 4],
+                &expected[at..at + 4],
+                "tile seam {x},{y}"
+            );
+        }
+    }
+    assert_eq!(
+        &raster[(258 * 513 + 256) * 4..(258 * 513 + 256) * 4 + 4],
+        &[255, 0, 0, 64],
+        "tint alpha and layer alpha each applied once"
+    );
+    assert!(raster.chunks_exact(4).any(|p| p[3] == 0));
+    assert!(
+        raster
+            .chunks_exact(4)
+            .filter(|p| p[3] > 0)
+            .all(|p| p[0] == 255 && p[1] == 0 && p[2] == 0),
+        "transparent edges never introduce dark color fringes"
+    );
+    options.format = MapExportFormat::Svg(crate::SvgExportOptions {
+        precision: 6,
+        unit: crate::SvgUnit::Pt,
+        ..Default::default()
+    });
+    let job = session
+        .finish_map_export(
+            session
+                .capture_map_export(options, &c)
+                .unwrap()
+                .prepare()
+                .unwrap(),
+        )
+        .unwrap();
+    let svg = directory.path().join("tiles.svg");
+    let result = job.run(&svg, &mut |_| true);
+    assert_eq!(
+        result.publication.state,
+        ExportCommitState::Committed,
+        "{:?}",
+        result.publication.diagnostic
+    );
+    drop(result);
+    let independent = svg_rgba(&svg, 513, 517);
+    let premultiplied = |p: &[u8]| {
+        let alpha = u16::from(p[3]);
+        [
+            (u16::from(p[0]) * alpha + 127) / 255,
+            (u16::from(p[1]) * alpha + 127) / 255,
+            (u16::from(p[2]) * alpha + 127) / 255,
+            alpha,
+        ]
+    };
+    // Two independent 8-bit compositors may round alpha by one code. Compare
+    // the contribution to a background: unpremultiplied RGB is undefined at
+    // alpha zero and can jump from 0 to255 when alpha rounds from0 to1.
+    // The tolerance remains one code in each premultiplied channel and alpha;
+    // the literal interior alpha and same-backend seam gates remain exact.
+    for (i, (a, b)) in raster
+        .chunks_exact(4)
+        .zip(independent.chunks_exact(4))
+        .enumerate()
+    {
+        assert!(
+            premultiplied(a)
+                .iter()
+                .zip(premultiplied(b))
+                .all(|(a, b)| a.abs_diff(b) <= 1),
+            "independent SVG premultiplied pixel {},{}: {a:?} vs {b:?}",
+            i % 513,
+            i / 513
+        );
+    }
+    assert_eq!(session.project_json().unwrap(), before);
+    assert_eq!(session.undo_label(), undo.as_deref());
+    assert_eq!(c.terrain().used_bytes(), 0);
+}

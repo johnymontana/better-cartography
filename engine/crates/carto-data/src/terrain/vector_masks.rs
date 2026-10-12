@@ -1,6 +1,6 @@
 //! Immutable, bounded vector-mask snapshots. No display-style/visibility input.
 use super::{Result, invalid, projection};
-use crate::{Database, quote_ident};
+use crate::{Database, DatabaseReadSnapshot, quote_ident};
 use carto_core::terrain::*;
 use carto_core::{Crs, LayerId};
 use carto_terrain::masks::VectorMaskProvider;
@@ -132,6 +132,35 @@ pub fn prepare_vector_masks(
     }
     db.conn().execute_batch("BEGIN TRANSACTION").map_err(io)?;
     let _transaction = Transaction(db);
+    prepare_in_transaction(db, requests, grid, control)
+}
+
+/// Stage mask inputs in the caller's retained read snapshot. This never begins,
+/// commits or rolls back that transaction, so subsequent overlay queries observe
+/// the same database generation. The typed owner is checked before and after I/O.
+pub fn prepare_vector_masks_in_snapshot(
+    snapshot: &DatabaseReadSnapshot,
+    requests: Vec<VectorMaskRequest>,
+    grid: ProcessingGrid,
+    control: &TerrainReadControl,
+) -> Result<PreparedVectorMasks> {
+    control.check_cancelled()?;
+    snapshot.validate().map_err(io)?;
+    let masks = prepare_in_transaction(snapshot.database(), requests, grid, control)?;
+    snapshot.validate().map_err(io)?;
+    Ok(masks)
+}
+
+fn prepare_in_transaction(
+    db: &Database,
+    requests: Vec<VectorMaskRequest>,
+    grid: ProcessingGrid,
+    control: &TerrainReadControl,
+) -> Result<PreparedVectorMasks> {
+    control.check_cancelled()?;
+    if requests.len() > 4096 {
+        return Err(invalid("too many vector mask dependencies"));
+    }
     let _cancel = QueryCancellation::new(db, control)?;
     let result = (|| {
         let mut masks = Vec::new();

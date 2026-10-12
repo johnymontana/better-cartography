@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 mod data_commands;
 pub mod derived_terrain;
+pub mod map_export;
 mod pmtiles;
 pub mod terrain;
 mod terrain_assets;

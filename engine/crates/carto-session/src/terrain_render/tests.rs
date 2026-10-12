@@ -38,7 +38,8 @@ fn grid() -> TerrainOutputGrid {
         width: 2,
         height: 2,
         origin: [0., 2.],
-        step: 1.,
+        step: [1.; 2],
+        offset: [0, 0],
         dest: [0., 0., 2., 2.],
     }
 }
@@ -780,7 +781,8 @@ fn retained_image_pan_preserves_world_placement_with_offset_destination_and_cull
         width: 2,
         height: 2,
         origin: [-1., 3.],
-        step: 1.,
+        step: [1.; 2],
+        offset: [0, 0],
         dest: [10., 20., 4., 4.],
     };
     // A one-world-unit pan moves the retained 2x2 world image two screen
@@ -933,7 +935,8 @@ fn masked_setup() -> (
         width: 10,
         height: 10,
         origin: [2_600_030., 1_199_970.],
-        step: 10.,
+        step: [10.; 2],
+        offset: [0, 0],
         dest: [10., 20., 10., 10.],
     };
     (directory, session, controller, id, output)

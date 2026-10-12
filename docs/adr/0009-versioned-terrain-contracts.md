@@ -1001,3 +1001,73 @@ mask lifetimes independently of preview closure and executes with its own cancel
 control. Reopened sources and the exact captured display operation verify identities
 again. The seam shares execution and color warping with canvas; output layout,
 DPI/strip policy and file publication remain #315 responsibilities.
+
+## Export layout, immutable jobs and publication (#315)
+
+An export captures durable terrain documents at Final quality. Active gesture and
+comparison presentation state are not export inputs. Native adapters first validate
+and commit accepted drafts through the shared document preflight, both when opening
+the export action and immediately before capture. The shared Session job snapshots
+Project, styles, assets, map extent and every visible terrain layer; preparation uses
+one private database read transaction for vector overlays and selected mask content.
+The combined short publication proof checks document instance, durable Project and
+database epoch. Only then is the job independent of later edits or preview closure.
+Managed source leases survive close. Linked sources and captured projection resources
+are verified on reopen and around cached execution reads; a changed resource errors
+instead of silently refreshing the job. Export does not add a Command/history entry.
+
+Physical page aspect is resolved once, before DPI rounding. For millimetres `W,H`
+and requested density `D`, dimensions are `round(W/25.4*D), round(H/25.4*D)`. The
+fixed outer map extent is unchanged by that rounding. Pixel centres are
+`min_x + (i+0.5)*extent_width/width` and
+`max_y - (j+0.5)*extent_height/height`. The global origin and integer tile offsets
+remain fixed; tiles never rebase the floating-point origin. X and Y spacing may
+therefore differ slightly. World files and GeoTIFF record both spacings, while
+PNG/TIFF density records requested DPI. SVG keeps an exact physical page and point
+viewBox; terrain-image density is a separate raster sampling choice. Processing
+resolution, physical operator parameters, stored terrain scale and Final quality
+schedules do not change with export DPI. Nonzero view rotation remains the explicit
+#171 refusal. A selected-terrain export emits the pipeline's color output with
+opacity one and Normal compositing, without inherited map/group effects. UInt16
+containers do not add precision to the existing RGBA8 terrain IR boundary.
+
+Vector and label layout is built once at physical page scale. Terrain placeholders
+stay at their established display-list group positions. Raster output hydrates
+256-square tiles with one-pixel image gutters and disjoint core clips, replaying the
+same frozen vector IR. SVG streams clipped image fragments into the existing groups,
+retaining editable vectors and group compositing. Image support, projection-domain
+rules, premultiplied linear color sampling and RGBA8 conversion are shared with canvas.
+One job-owned provider/transform/executor is reused across tiles without operation
+reselection. No complete map raster or accumulated SVG image set is retained.
+
+The process terrain ledger is shared by preview, export and native renderer workload
+reservations. Export has its own cancellation token, not another independent memory
+budget. Application rows are admitted before copying query values; scene expansion
+is admitted before smoothing, marker repetition, labels, obstacle/candidate/index
+generation and parsed-asset copies. Exhaustion fails preparation rather than dropping
+features. Export assets use a private cache whose lifetime follows the retained IR.
+SVG parsing admits a bounded plain solid-vector subset and counts inherited dash/style
+replication before native parsing; compressed/reference/text/image/effect constructs
+without a supported expansion bound are refused with an actionable diagnostic. Live
+vector tiles require a fixed imported snapshot rather than mutating the database
+inside export's read transaction. These are explicit admission limits, not promises
+that every finite legacy style can fit. Codec, font and graphics-driver internals
+remain separately qualified native allowances, not a hard total-RSS guarantee.
+
+Raster strips, current terrain windows, PNG/base64 scratch and retained SVG definitions
+have distinct leases. SVG body data is spooled, image scratch releases only after its
+body/linked payload has been flushed, and metadata leases follow publication results.
+Work limits apply across the complete job, not afresh for each tile. Cancellation
+interrupts the private query connection and is polled during preparation, rendering,
+encoding, staged-copy operations and immediately before publication.
+
+Outputs are staged beside their destination in separate payload and backup namespaces.
+A process-wide guard serializes installation/rollback of artifact sets; it does not
+serialize rendering. Companions install first and the main file's rename is the last
+fallible commit operation. Ordinary precommit failures restore previous companions
+and leave the old main file intact. Failed rollback retains recovery files and reports
+only targets still needing recovery. Linked SVG images use unique generation names so
+an older SVG's assets are not overwritten. Results distinguish Uncommitted, Committed
+and RecoveryRequired; cancellation after the commit point cannot claim that nothing
+was written. Multiple renames are not claimed to be crash-atomic or coordinated with
+writers in other processes.
