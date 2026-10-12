@@ -34,6 +34,7 @@ impl From<&str> for ExecutionError {
 }
 #[cfg(target_os = "macos")]
 mod native {
+    mod generalization;
     mod tone;
     use super::super::{ActualBackend, NodeTiming, cpu, ns};
     use super::ExecutionError;
@@ -77,6 +78,7 @@ mod native {
         combine: Pipeline,
         tone_scalar: Pipeline,
         tone_blend: Pipeline,
+        generalization: Pipeline,
         allocation_failure: bool,
         command_failure: bool,
         cancel_after_submit: bool,
@@ -106,6 +108,7 @@ mod native {
             let combine = make("combine_shade")?;
             let tone_scalar = make("tone_scalar")?;
             let tone_blend = make("tone_blend")?;
+            let generalization = make("elevation_generalization")?;
             let queue = device
                 .newCommandQueueWithMaxCommandBufferCount(1)
                 .ok_or("Metal queue allocation failed")?;
@@ -119,6 +122,7 @@ mod native {
                 combine,
                 tone_scalar,
                 tone_blend,
+                generalization,
                 allocation_failure: false,
                 command_failure: false,
                 cancel_after_submit: false,
@@ -149,6 +153,14 @@ mod native {
                 return self.execute_combine(weights, inputs, window, control, timing);
             }
             let input = inputs.first().ok_or("missing Metal input")?;
+            if matches!(
+                op,
+                TerrainOperation::GaussianV1 { .. }
+                    | TerrainOperation::BilateralV1 { .. }
+                    | TerrainOperation::PeronaMalikV1 { .. }
+            ) {
+                return self.execute_generalization(op, input, window, grid, control, timing);
+            }
             let checked = || control.check_cancelled();
             checked()?;
             let scalar = match &input.values {

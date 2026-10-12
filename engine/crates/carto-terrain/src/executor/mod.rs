@@ -277,7 +277,7 @@ impl TerrainExecutor {
                     } else {
                         Some(if let Some(metal) = self.metal.as_mut() {
                             metal.execute(
-                                &step.node.operation,
+                                &step.operation,
                                 &tiles,
                                 w,
                                 &plan.grid,
@@ -321,7 +321,7 @@ impl TerrainExecutor {
                             timing.fallback = Some(reason.chars().take(1024).collect());
                             timing.backend = ActualBackend::Cpu;
                             Arc::new(cpu::execute(
-                                &step.node.operation,
+                                &step.operation,
                                 &tiles,
                                 w,
                                 &plan.grid,
@@ -330,7 +330,7 @@ impl TerrainExecutor {
                             )?)
                         }
                         None => Arc::new(cpu::execute(
-                            &step.node.operation,
+                            &step.operation,
                             &tiles,
                             w,
                             &plan.grid,

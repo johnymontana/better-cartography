@@ -106,14 +106,59 @@ pub fn execute_prepared_pipeline(
     tile_size: u32,
     backend: Backend,
     control: &TerrainReadControl,
+    sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
+) -> Result<(), TerrainReadError> {
+    execute_prepared_pipeline_with_options(
+        prepared,
+        pipeline,
+        tile_size,
+        backend,
+        TerrainExecutionOptions::default(),
+        control,
+        sink,
+    )
+}
+
+/// Cartographic semantics shared by CLI and future canvas/export adapters.
+/// DPI and viewport zoom are intentionally absent.
+#[derive(Debug, Clone, Copy)]
+pub struct TerrainExecutionOptions {
+    pub map_scale_denominator: f64,
+    pub quality: TerrainQuality,
+}
+impl Default for TerrainExecutionOptions {
+    fn default() -> Self {
+        Self {
+            map_scale_denominator: 25000.0,
+            quality: TerrainQuality::Final,
+        }
+    }
+}
+pub fn execute_prepared_pipeline_with_options(
+    prepared: &PreparedElevationSources,
+    pipeline: TerrainPipeline,
+    tile_size: u32,
+    backend: Backend,
+    options: TerrainExecutionOptions,
+    control: &TerrainReadControl,
     mut sink: impl FnMut(TerrainExecution) -> Result<(), TerrainReadError>,
 ) -> Result<(), TerrainReadError> {
+    if !options.map_scale_denominator.is_finite() || options.map_scale_denominator <= 0.0 {
+        return Err(TerrainReadError::InvalidConfiguration(
+            "map scale must be positive and finite".into(),
+        ));
+    }
     if tile_size == 0 || tile_size > 1024 {
         return Err(TerrainReadError::InvalidConfiguration(
             "tile size must be 1..1024".into(),
         ));
     }
-    let plan = compile_prepared(prepared, pipeline, 25000.0, TerrainQuality::Final)?;
+    let plan = compile_prepared(
+        prepared,
+        pipeline,
+        options.map_scale_denominator,
+        options.quality,
+    )?;
     let mut provider = NativeElevationProvider::open(prepared, control)?;
     let mut executor = TerrainExecutor::new(backend, 0);
     for y in (0..prepared.grid().height).step_by(tile_size as usize) {

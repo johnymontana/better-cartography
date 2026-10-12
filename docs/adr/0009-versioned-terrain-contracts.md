@@ -557,3 +557,68 @@ window that fits cold or force an avoidable Auto fallback. RequireMetal preserve
 kernel if native buffers still cannot fit. Actual native allocation/command
 failures retain their separate backend diagnostics. No retry publishes a partial
 result or releases buffers before submitted work completes.
+
+## Generalization V1 extension (#32)
+
+Generalization operates on physical metre elevation and writes a derived
+Elevation branch. The original provider/source, vertical units, processing grid
+and analytical contour branch are unchanged. Ground parameters do not depend on
+viewport zoom or output DPI. Existing legacy `radius_px` remains unresolved:
+neither its original cell size nor a historical radius-to-sigma convention may
+be guessed from the current grid. An explicit replacement with a physical V1
+node is required before that legacy operation can execute.
+
+`GaussianV1` shares `GaussianSupportV1` and `GaussianKernelV1` with shade blur,
+without adopting normalized-shade clamping. Radius is
+`ceil(truncate_sigma * sigma_m / resolution_m)`, limited to 256 cells. The
+normalized symmetric one-dimensional table is generated in f64; horizontal then
+vertical passes accumulate differences from a valid centre and round each
+intermediate elevation to f32. Support is the full square, even if a tap weight
+underflows. `BilateralV1` uses a spatial sigma in metres, a height-range sigma in
+metres and the same truncation convention, with an explicit 64-cell radius cap.
+Its finite square traverses rows then columns with weight
+`exp(-.5*((dx/r_sigma)^2+(dy/r_sigma)^2+(height_delta/range_sigma_m)^2))`, where
+`r_sigma=spatial_sigma_m/resolution_m`. It returns the centre plus the weighted
+mean of height differences.
+
+`PeronaMalikV1` is the named ridge-preserving alternative: four-cardinal-neighbour
+reciprocal-conductivity diffusion, not an unspecified curvature estimator.
+Physical time is `diffusion_sigma_m²/2`; on cell size `r`, let
+`t=.5*(diffusion_sigma_m/r)²`, `N=ceil(t/.2)` and `lambda=t/N`. Each of at most
+256 separately rounded Jacobi stages computes ordered N/E/S/W flux
+`delta/(1+((delta/r)/gradient_threshold)²)`, and adds `lambda*sum(flux)`.
+`gradient_threshold` is a positive dimensionless metre/metre slope. The planner
+requests N cells of halo, covering the exact N-step Manhattan dependency.
+Parameter/grid pairs beyond the declared bounds fail; budget pressure never
+reduces support, stage count or quality. Primary references, finite adaptations
+and independent quality gates are in `testdata/terrain/generalization/README.md`.
+
+All three operators require every declared donor, propagate its filled flag and
+preserve valid zero/negative heights. A true-domain edge or missing support
+invalidates the output, rather than filling holes or using a tile edge as a
+boundary. CPU uses f64 accumulations; Metal uses centred compensated f32 sums
+and explicit parameter/sample admission. Gaussian intermediate and diffusion
+ping-pong storage are leased. GPU commands cap both pixels and neighbourhood
+visits (at most 8,388,608 visits per command); cancellation waits for an already
+submitted bounded command before releasing its storage. Physical elevation and
+downstream normalized shade have separate declared gates, not a universal
+arbitrary-graph error guarantee. Sensitive transfer ancestor policies remain in
+force for composed graphs.
+
+`ScaleBlendShadeV1` stores two typed shade branches and positive increasing map
+scale anchors. Its coarse weight is the clamped fraction of logarithmic scale
+between those anchors, exactly zero/one at the endpoints. It lowers to the same
+ordered `CombineShadeV1` implementation, including positive-weight mask
+intersection, zero-weight scheduling exclusion and filled provenance. Resolved
+weights and stored scale are cache identity inputs. Runtime-only providers must
+supply explicit scale for this operator; the session/CLI options default to the
+existing 1:25,000 only when no caller value is supplied. Native authoring already
+has an explicit saved map-scale setting; view zoom does not rewrite it.
+
+Six frozen revision-1 starter presets expose Classic and Swiss-inspired graphs
+at 1:25,000, 1:100,000 and 1:500,000 through the same shared preset Command.
+Within each family the physical filters/anchors are identical; only stored scale
+changes. Their JSON records live beside the session catalog. They are editable
+starting points, not an official Swiss map reproduction or completed human
+quality acceptance. Algorithm image/CLI evidence is separate from pending canvas,
+final export and UI controls in #35/#315/#36, and from the #40 cartographer gate.

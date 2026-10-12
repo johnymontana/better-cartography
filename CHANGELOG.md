@@ -16,6 +16,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   bounded executor (#31).
 
 ### Added
+- Add ground-unit Gaussian, bilateral and Perona–Malik terrain generalization
+  on CPU and Metal, explicit log-scale shade blending, and six versioned
+  Classic/Swiss-inspired starter presets shared by CLI and native adapters.
+  These edit derived relief; original elevation and contour inputs remain intact (#32).
 - Versioned aerial perspective, curves, levels, clamp, Gaussian blur and unsharp
   shade nodes, plus linear-premultiplied Normal/Multiply/Screen/Overlay composition.
   CPU and Metal use the same typed graph, cumulative support and explicit validity;

@@ -22,6 +22,8 @@ pub enum TerrainAction {
     Benchmark(BenchmarkArgs),
     /// Verify the compiled kernel embedded in this executable (no GPU required).
     KernelInfo,
+    /// Emit the six versioned Classic/Swiss generalization starter presets.
+    Presets,
     /// Edit a terrain document through shared commands; successful edits save once.
     Project(authoring::ProjectArgs),
 }
@@ -166,6 +168,15 @@ pub fn run(action: TerrainAction) -> Result<()> {
                 "{}",
                 serde_json::to_string_pretty(
                     &carto_session::terrain_execution::compiled_kernel_info()
+                )?
+            );
+            return Ok(());
+        }
+        TerrainAction::Presets => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &carto_session::terrain::builtin_generalization_presets()?
                 )?
             );
             return Ok(());
@@ -399,6 +410,9 @@ pub struct RunArgs {
     #[arg(long)]
     pipeline: Option<std::path::PathBuf>,
     source: String,
+    /// Stored cartographic scale denominator; independent of cell size/zoom/DPI.
+    #[arg(long, default_value_t = 25000.0)]
+    map_scale: f64,
     #[arg(long, value_enum)]
     vertical_unit: UnitArg,
     #[arg(long)]
@@ -447,6 +461,9 @@ fn run_classic(a: RunArgs) -> Result<()> {
     use carto_session::terrain::{TerrainPrepareRequest, prepare_elevation_sources};
     // Fail malformed graphs/parameters before source inspection or network I/O.
     let pipeline = a.pipeline.as_deref().map(read_pipeline).transpose()?;
+    if !a.map_scale.is_finite() || a.map_scale <= 0.0 {
+        bail!("map scale must be positive and finite");
+    }
     let mut source = TerrainSourceRequest::linked(a.source.clone());
     if a.source.starts_with("https://") {
         source.location = TerrainLocation::Https { url: a.source };
@@ -512,11 +529,15 @@ fn run_classic(a: RunArgs) -> Result<()> {
         Ok(())
     };
     if let Some(pipeline) = pipeline {
-        carto_session::terrain_execution::execute_prepared_pipeline(
+        carto_session::terrain_execution::execute_prepared_pipeline_with_options(
             &prepared,
             pipeline,
             a.tile_size,
             a.backend.backend(),
+            carto_session::terrain_execution::TerrainExecutionOptions {
+                map_scale_denominator: a.map_scale,
+                quality: carto_core::terrain::TerrainQuality::Final,
+            },
             &control,
             sink,
         )?;
@@ -532,7 +553,7 @@ fn run_classic(a: RunArgs) -> Result<()> {
     println!(
         "{}",
         serde_json::to_string_pretty(
-            &serde_json::json!({"tiles":tiles,"valid_cells":cells,"checksum":checksum,"preparation_ns":preparation_ns,"source_read_warp_ns":source_ns,"gpu_ns":gpu_ns,"peak_terrain_bytes":control.peak_bytes(),"budget_bytes":budget.limit(),"fallbacks":fallbacks,"kernel_identity":carto_session::terrain_execution::compiled_kernel_identity()})
+            &serde_json::json!({"map_scale_denominator":a.map_scale,"quality":"final","tiles":tiles,"valid_cells":cells,"checksum":checksum,"preparation_ns":preparation_ns,"source_read_warp_ns":source_ns,"gpu_ns":gpu_ns,"peak_terrain_bytes":control.peak_bytes(),"budget_bytes":budget.limit(),"fallbacks":fallbacks,"kernel_identity":carto_session::terrain_execution::compiled_kernel_identity()})
         )?
     );
     Ok(())

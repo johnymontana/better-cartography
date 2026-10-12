@@ -24,7 +24,8 @@ Dependencies must merge before implementation of dependent features begins.
 | #30 | Bounded CPU/Metal executor | Merged in [#337](https://github.com/johnymontana/better-cartography/pull/337) |
 | #311 | Session commands, transactions and persistence | Merged in [#364](https://github.com/johnymontana/better-cartography/pull/364) |
 | #31 | Shading primitives and weighted shade combination | Merged in [#392](https://github.com/johnymontana/better-cartography/pull/392) |
-| #32, #312 | Generalization, local light and horizon AO | Foundations merged; implementation follows each listed dependency |
+| #32 | Ground-unit generalization and map-scale blend | CPU/Metal implementation and pre-integration checks passed; CLI/native and exact merge gates pending |
+| #312 | Local light and horizon AO | Source-only implementation plan prepared; not implemented |
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
 | #313, #314 | Masks and tint | Masks in progress; tone foundation merged for tint |
 | #34, #316 | Contours and slope/aspect class polygons | Contours in progress; classes follow each listed dependency |
@@ -250,3 +251,20 @@ lost edits, stale commits, seams or wrong georeferencing as performance limitati
 Implementation, qualification and human results remain pending unless explicitly
 linked to actual issue/PR evidence above. The historical Save hang #293, broader performance
 #286, rotation #171 and other approved M1 deferrals are not resolved by M2 planning.
+
+### Generalization work in progress (#32)
+
+The #32 branch on the merged #34 base passes 981 required-GPU/terrain-fixture engine
+tests (eight existing ignored), strict workspace lint, formatting and regenerated
+schemas. Gaussian, bilateral and bounded Perona–Malik use ground-unit settings;
+six versioned Classic/Swiss-inspired presets select two shaded branches using
+stored log map scale. Pinned Mattertal filters and preset graphs passed actual
+Metal; coastal filter outputs passed Metal and coastal presets exercised explicit
+CPU fallback for tiny elevations outside the existing Horn shader's precision
+admission. All retain the declared 1e-4 shade gate and exact masks.
+
+Repeatable inputs, equations, image-generation instructions and pending native
+steps are in `testdata/terrain/generalization/README.md`. The 150/300/600 dpi
+experiment resamples a fixed physical terrain result; scene/export integration
+remains #35/#315. These checks precede integration with #313 and exact-merge CI;
+this paragraph does not claim a merge, native acceptance or cartographer approval.

@@ -1246,9 +1246,10 @@ source, execution and editor issues. This foundation does not yet render terrain
 ## Tiled terrain execution
 
 The shared executor supports physical Horn classic, Mark multidirectional,
-physical slope/aspect fields, weighted scalar-shade combination, and the preserved
-legacy classic/equal-four algorithms. Color output uses linear grayscale conversion.
-It does not yet add terrain to the canvas or implement later M2 composition. `auto` uses Metal where admitted
+physical slope/aspect fields, weighted scalar-shade combination, Gaussian/bilateral/
+Perona–Malik elevation generalization, and the preserved legacy classic/equal-four
+algorithms. Tone and linear-premultiplied color composition operate on typed graph
+outputs. It does not yet add terrain to the canvas. `auto` uses Metal where admitted
 and records equivalent CPU fallback reasons; `metal` requires actual GPU execution.
 
 ```sh
@@ -1286,6 +1287,22 @@ undefined; degrees cannot enter shade Combine. These physical fields ignore
 lighting exaggeration. The CPU/Metal numeric range, masks and equations are
 specified in ADR 0009; see also
 [shading reference methods](crates/carto-terrain/tests/shading-reference.md).
+
+Generalization lengths are ground metres resolved against the selected processing
+grid. `scale_blend_shade_v1` uses the explicit stored map-scale denominator, with a
+clamped log interpolation between its two anchors. For standalone `terrain run`,
+`--map-scale` is explicit (default25,000) and included in the timing report; it is
+not derived from output DPI, viewport zoom or cell size. Runtime procedural graphs
+containing a scale node require `CompiledTerrainPlan::procedural_with_scale`.
+
+`carto terrain presets` emits six versioned Classic/Swiss-inspired starter records.
+`carto terrain project <package> preset-builtin <layer> <preset-id>` applies one
+through the existing undoable session command without changing source metadata,
+managed assets or the project preset library. The exact defaults, support limits,
+analytical/pinned comparison recipe and unresolved legacy policy are documented in
+[generalization references](../testdata/terrain/generalization/README.md). Coastal
+zeroes can smooth to heights below Horn's existing Metal precision admission;
+Auto reports CPU fallback for that shade stage, while Metal mode explicitly fails.
 
 The same implementation is exposed by `carto_session::terrain_execution`.
 `TerrainScheduler` supplies bounded preview coalescing, independent export
