@@ -121,13 +121,18 @@ struct TerrainSettingsSheet: View {
     }
 
     private var scale: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        let field = model.draft.fieldCallbacks()
+        return VStack(alignment: .leading, spacing: 5) {
             TerrainNumberControl(title: "Map scale 1 :", unit: "", text: Binding(
-                get: { model.draft.numberText("map-scale", value: model.scale) }, set: model.scaleText),
+                get: { model.draft.numberText("map-scale", value: model.scale) },
+                set: { text in field.perform { model.scaleText(text) } }),
                 value: model.scale, slider: 1_000...1_000_000,
-                valueChanged: { model.scaleText(String($0)) }, editingChanged: model.gesture,
-                accept: { _ = model.flush() }, cancel: model.cancelDraft,
+                valueChanged: { value in field.perform { model.scaleText(String(value)) } },
+                editingChanged: { editing in field.perform { model.gesture(editing) } },
+                accept: { field.perform { _ = model.flush() } },
+                cancel: { field.perform { model.cancelDraft() } },
                 requestFocus: model.draft.focusRequest == "map-scale", focusSerial: model.draft.focusSerial)
+                .id(field.nativeRevision)
             Text("Ground-scale generalization is independent of canvas zoom and export DPI. Numeric entry accepts the full engine-supported range.")
                 .font(.caption).foregroundStyle(.secondary)
         }.disabled(!model.editable)

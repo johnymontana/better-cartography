@@ -5,6 +5,100 @@ import Testing
 
 @MainActor
 struct TerrainEditDraftTests {
+    @Test func retiredNativeFieldCannotRestoreInvalidTextOrAcceptNewDraft() throws {
+        var registered = 0
+        var candidate = 300.0
+        var saved: [Double] = []
+        let draft = TerrainEditDraft(register: { registered += 1 }, validate: {}, preview: {},
+                                     commit: { saved.append(candidate) }, cancel: { candidate = 300 })
+        let oldField = draft.fieldCallbacks()
+        // These closures use the same captured-lifetime guard as the actual
+        // SwiftUI binding setter and focus-loss callback, not a fresh lease at
+        // delivery time. AppKit may deliver them after Escape/Cancel Edit.
+        let oldText: (String) -> Void = { text in
+            oldField.perform { draft.number("radius", title: "radius m", text: text) { candidate = $0 } }
+        }
+        oldText("-")
+        #expect(draft.isDirty && registered == 1)
+        draft.discard()
+        #expect(draft.numberText("radius", value: candidate) == "300.0")
+        #expect(!draft.isDirty && draft.errors.isEmpty)
+        let afterCancel = registered
+        oldText("-")
+        try oldField.perform { try draft.accept() }
+        #expect(registered == afterCancel && !draft.isDirty && draft.errors.isEmpty)
+        #expect(saved.isEmpty)
+        try draft.accept() // Done after cancellation is a clean no-op.
+
+        let newField = draft.fieldCallbacks()
+        #expect(newField.revision != oldField.revision)
+        newField.perform { draft.number("radius", title: "radius m", text: "320") { candidate = $0 } }
+        try oldField.perform { try draft.accept() }
+        #expect(saved.isEmpty && draft.isDirty, "Old blur must not accept a newer edit")
+        try newField.perform { try draft.accept() }
+        #expect(saved == [320] && !draft.isDirty)
+        oldText("-")
+        newField.perform { draft.number("radius", title: "radius m", text: "-") { candidate = $0 } }
+        #expect(!draft.isDirty && draft.errors.isEmpty, "Successful acceptance retires its fields too")
+
+        let nextField = draft.fieldCallbacks()
+        nextField.perform { draft.number("radius", title: "radius m", text: "-") { candidate = $0 } }
+        #expect(draft.isDirty, "A genuinely new invalid keystroke must still register")
+        #expect(throws: (any Error).self) { try draft.accept() }
+        #expect(saved == [320])
+    }
+
+    @Test func acceptanceRetiresCallbacksWithoutReplacingNativeField() throws {
+        var candidate = 300.0
+        var saved: [Double] = []
+        let draft = TerrainEditDraft(register: {}, validate: {}, preview: {},
+                                     commit: { saved.append(candidate) }, cancel: {})
+        let first = draft.fieldCallbacks()
+        first.perform { draft.number("radius", title: "Radius", text: "320") { candidate = $0 } }
+        try first.perform { try draft.accept() }
+        let refreshed = draft.fieldCallbacks()
+        #expect(refreshed.revision != first.revision)
+        #expect(refreshed.nativeRevision == first.nativeRevision,
+                "Accept must not replace the field that just received Tab/Return focus")
+        first.perform { draft.number("radius", title: "Radius", text: "-") { candidate = $0 } }
+        #expect(!draft.isDirty && draft.errors.isEmpty)
+        // SwiftUI refreshes the callbacks of the existing native field. That
+        // binding can begin a new edit without replacing the focused control.
+        refreshed.perform { draft.number("radius", title: "Radius", text: "340") { candidate = $0 } }
+        try first.perform { try draft.accept() }
+        #expect(draft.isDirty && saved == [320])
+        try refreshed.perform { try draft.accept() }
+        #expect(saved == [320, 340])
+        let accepted = draft.fieldCallbacks()
+        #expect(accepted.nativeRevision == first.nativeRevision)
+
+        accepted.perform { draft.number("radius", title: "Radius", text: "-") { candidate = $0 } }
+        draft.discard()
+        let cancelled = draft.fieldCallbacks()
+        #expect(cancelled.revision != accepted.revision)
+        #expect(cancelled.nativeRevision != accepted.nativeRevision,
+                "Cancel must discard the native editor's obsolete buffered text")
+        #expect(!draft.isDirty && draft.errors.isEmpty)
+        draft.clear() // The explicit reload/reset path has the same guarantee.
+        #expect(draft.fieldCallbacks().nativeRevision != cancelled.nativeRevision)
+    }
+
+    @Test func discardRetiresFieldBeforeRestorationCallbacks() {
+        var lateRestore: (() -> Void)?
+        var registrations = 0
+        let draft = TerrainEditDraft(register: { registrations += 1 }, validate: {}, preview: {},
+                                     commit: {}, cancel: { lateRestore?() })
+        let field = draft.fieldCallbacks()
+        lateRestore = {
+            field.perform { draft.number("scale", title: "Map scale", text: "-") { _ in } }
+        }
+        draft.number("scale", title: "Map scale", text: "-") { _ in }
+        draft.discard()
+        #expect(registrations == 1, "Restoring the view must not revive a retired field")
+        #expect(!draft.isDirty && draft.errors.isEmpty)
+        lateRestore = nil
+    }
+
     @Test func invalidFirstKeystrokeRegistersBeforeSaveAndRemainsCorrectable() throws {
         var registered = false
         var candidate = 25_000.0
