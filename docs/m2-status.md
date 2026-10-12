@@ -418,8 +418,8 @@ above/below the exact Natural Earth Switzerland feature in EPSG:2056/3857, plus
 terrain-only and generalized relief. Images were inspected; ordinary vector/CRS
 commands preserved the complete terrain documents and managed hashes. These are
 functional readbacks, not timing, native UI or cartographer acceptance.
-Exact-current-base CI and native Natural Earth
-ordering/continuity/persistence acceptance remain pending; #35 is not accepted.
+At this checkpoint, exact-current-base CI and native Natural Earth
+ordering/continuity/persistence acceptance remained pending; #35 was not yet accepted.
 
 Initial native #35 QA observed one transient white terrain-only canvas after Zoom
 to All with Final-ready status; it later recovered, and a fresh unique-layer
@@ -430,7 +430,7 @@ correction uses actual post-build immutable image identity/dimensions/destinatio
 for picture keys, and exact submitted-image identity for fallback status. Three
 SkPicture readback regressions plus the gated status case pass in the 1,190-test
 required-GPU/fixture run. The original native timing is not conclusively attributed;
-corrected native acceptance and exact-merge CI are still pending.
+corrected native acceptance and exact-merge CI were still pending at that checkpoint.
 [Initial blocker and regression evidence](https://github.com/johnymontana/better-cartography/issues/35#issuecomment-6119515071).
 
 ### Scene integration accepted (#35)
@@ -462,3 +462,40 @@ tracing was removed; the verified clean native app retained its 121,752-byte ter
 Metal payload. #35 is closed. Final export, broader node editing, physical-DPI
 qualification and the cartographers' visual review remain separate gates.
 [Final native and CI evidence](https://github.com/johnymontana/better-cartography/issues/35#issuecomment-6120386913).
+
+### Terrain editor implementation and local qualification (#36)
+
+The typed modeless terrain editor now exposes named inputs, algorithm-specific
+controls, composition, presets, comparison and render cancellation. The engine
+candidate passed formatting, strict workspace Clippy and 1,207 Rust tests with
+the GPU and pinned fixtures required (eight existing ignores). The integrated
+Debug app and 90 hostless tests across 15 suites pass. These are development
+checks; exact-current-base merge CI and the full native authoring matrix remain
+pending.
+
+Native checking reproduced two document-boundary failures and supplied focused
+regressions. AppKit's delayed change-count update could omit a just-accepted
+terrain edit from immediate autosave/close; acceptance now uses explicit engine
+Undo groups and an asynchronous document-activity barrier. AppKit's timer-based
+delegate autosave starts another activity before calling completion-based
+autosave; queueing the latter behind that parent stalled subsequent Save and
+Quit. The delegate entry now accepts and tracks its parent first. The timer
+regression failed before this correction and passes for clean maps, accepted
+commands and pending drafts afterward, with one callback and preserved context.
+Invalid drafts retain text and veto writes, duplication and close review.
+
+The native app subsequently passed document Undo/Redo from the terrain tool,
+Save after the timer interval, invalid Save As/Duplicate/Quit, draft cancellation,
+Save As to a new package, and ordinary Quit after Save As. The saved copy's
+parsed project and managed asset hashes equal the original. A separate selected-
+node accessibility correction keeps Classic and Mark algorithm descriptions
+consistent with their visible controls. Panel actions preserve the first
+responder's text Undo manager before falling back to document history; actual
+typing Undo and post-sheet error focus still need the final native rerun.
+
+These newly reproduced lifecycle paths are not evidence that the older,
+unreproduced M1 Save hang (#293, retained open in M6) has been fixed. #36 remains
+open: composition/preset/lock/cancellation native checks, the unaided cartographer
+walkthrough under 300 seconds, and final export equivalence through #315 are
+separate outstanding gates. No human M2 approval is inferred from automated
+or computer-use results.

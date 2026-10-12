@@ -137,6 +137,264 @@ struct DocumentPackageIOTests {
         #expect(terrainCommits == 1)
     }
 
+    @Test(arguments: [false, true])
+    func terrainUndoRegistrationIsVisibleToImmediateWrite(closeApproval: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("undo-registration.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        document.updateChangeCount(.changeDone)
+        try await save(document, to: package, operation: .saveOperation)
+        let undo = try #require(document.undoManager)
+        #expect(undo.groupingLevel == 0)
+        let draft = PendingTerrainEdit()
+        var commits = 0
+        draft.set(in: document.terrainEdits, validate: {}, commit: {
+            commits += 1
+            // Use the production registration boundary, with no explicit
+            // change-count call and no test-owned group hiding its timing.
+            document.setUndoableProjectName("Terrain registered with Undo")
+        }, discard: {})
+        if closeApproval {
+            let delegate = CloseApprovalProbe()
+            let shouldClose = await withCheckedContinuation { continuation in
+                delegate.completion = { continuation.resume(returning: $0) }
+                document.canClose(withDelegate: delegate,
+                                  shouldClose: #selector(CloseApprovalProbe.document(_:shouldClose:contextInfo:)),
+                                  contextInfo: nil)
+            }
+            #expect(shouldClose)
+            #expect(delegate.callbacks == 1)
+        } else {
+            try await autosave(document)
+        }
+        #expect(commits == 1)
+        #expect(document.probe.writeCount == 2)
+        #expect(try String(contentsOf: package.appendingPathComponent("project.json"), encoding: .utf8)
+            .contains("Terrain registered with Undo"))
+        #expect(!document.hasUnautosavedChanges)
+        #expect(!document.isDocumentEdited)
+        #expect(undo.groupingLevel == 0)
+        #expect(undo.groupsByEvent)
+
+        undo.undo()
+        #expect(try document.engine.projectJson().contains("Package probe"))
+        #expect(document.hasUnautosavedChanges)
+        try await autosave(document)
+        #expect(!document.hasUnautosavedChanges)
+        undo.redo()
+        #expect(try document.engine.projectJson().contains("Terrain registered with Undo"))
+        #expect(document.hasUnautosavedChanges)
+        try await autosave(document)
+        #expect(!document.hasUnautosavedChanges)
+        #expect(!document.isDocumentEdited)
+        #expect(document.probe.writeCount == 4)
+
+        // Two accepted gestures in the same event must stay two Undo steps.
+        document.setUndoableProjectName("First gesture")
+        document.setUndoableProjectName("Second gesture")
+        undo.undo()
+        #expect(try document.engine.projectJson().contains("First gesture"))
+        undo.undo()
+        #expect(try document.engine.projectJson().contains("Terrain registered with Undo"))
+        #expect(!document.isDocumentEdited)
+    }
+
+    @Test(arguments: ["terrain", "legacy"])
+    func queuedAutosaveRejectsInterveningEditsAndCanBeRetried(kind: String) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("queued-save.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        document.updateChangeCount(.changeDone)
+        try await save(document, to: package, operation: .saveOperation)
+        let original = try Data(contentsOf: package.appendingPathComponent("project.json"))
+        let first = PendingTerrainEdit()
+        first.set(in: document.terrainEdits, validate: {}, commit: {
+            document.setUndoableProjectName("First accepted draft")
+        }, discard: {})
+        try document.flushPendingDocumentEdits()
+        // Establish the gate only after command acceptance: AppKit itself
+        // synchronously waits when a new Undo group closes during an activity.
+        var releaseActivity: (() -> Void)?
+        await withCheckedContinuation { continuation in
+            document.performActivity(withSynchronousWaiting: false) {
+                releaseActivity = $0
+                continuation.resume()
+            }
+        }
+        let release = try #require(releaseActivity)
+        let laterTerrain = PendingTerrainEdit()
+        let laterLegacy = PendingDocumentEdit()
+        var callbacks = 0
+        let failure: Error? = await withCheckedContinuation { continuation in
+            document.autosave(withImplicitCancellability: false) { error in
+                callbacks += 1
+                continuation.resume(returning: error)
+            }
+            // The acceptance barrier is queued behind the held activity.
+            // Mutate before releasing it, without timing sleeps or polling.
+            switch kind {
+            case "terrain":
+                laterTerrain.set(in: document.terrainEdits, validate: {}, commit: {
+                    document.setUndoableProjectName("Later edit")
+                }, discard: {})
+            default:
+                laterLegacy.set(in: document.pendingEdits, phase: .text) {
+                    document.setUndoableProjectName("Later edit")
+                }
+            }
+            release()
+        }
+        #expect(failure as? PendingTerrainEditError == .changedDuringFlush)
+        #expect(callbacks == 1)
+        #expect(document.probe.writeCount == 1)
+        #expect(try Data(contentsOf: package.appendingPathComponent("project.json")) == original)
+        #expect(!first.isPending)
+        if kind == "terrain" { #expect(laterTerrain.isPending) }
+        if kind == "legacy" { #expect(document.pendingEdits.hasPendingEdits) }
+        try await autosave(document)
+        #expect(document.probe.writeCount == 2)
+        #expect(!document.hasUnautosavedChanges)
+        #expect(try String(contentsOf: package.appendingPathComponent("project.json"), encoding: .utf8)
+            .contains("Later edit"))
+    }
+
+    @Test(arguments: ["clean", "accepted", "pending"])
+    func timerStyleAutosaveDoesNotQueueBehindItsAppKitActivity(state: String) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("timer-save.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        document.updateChangeCount(.changeDone)
+        try await save(document, to: package, operation: .saveOperation)
+        let draft = PendingTerrainEdit()
+        if state == "accepted" {
+            document.setUndoableProjectName("Timer accepted edit")
+        } else if state == "pending" {
+            draft.set(in: document.terrainEdits, validate: {}, commit: {
+                document.setUndoableProjectName("Timer pending edit")
+            }, discard: {})
+        }
+        let delegate = CloseApprovalProbe()
+        var result: Bool?
+        delegate.completion = { result = $0 }
+        let context = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
+        defer { context.deallocate() }
+        document.autosave(withDelegate: delegate,
+                          didAutosave: #selector(CloseApprovalProbe.document(_:shouldClose:contextInfo:)),
+                          contextInfo: context)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while result == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(result != nil, "AppKit's timer delegate entry must finish even on a clean map")
+        #expect(result == true)
+        #expect(delegate.callbacks == 1)
+        #expect(delegate.lastDocument === document)
+        #expect(delegate.lastContext == context)
+        #expect(!document.hasUnautosavedChanges)
+        #expect(!draft.isPending)
+        if state != "clean" {
+            #expect(try String(contentsOf: package.appendingPathComponent("project.json"), encoding: .utf8)
+                .contains("Timer \(state) edit"))
+        }
+        try await autosave(document)
+        #expect(document.probe.writeCount == (state == "clean" ? 1 : 2))
+    }
+
+    @Test func repeatedSaveActionsReleaseTheirDocumentActivity() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("save-action.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        document.updateChangeCount(.changeDone)
+        try await save(document, to: package, operation: .saveOperation)
+        for name in ["First accepted Save", "Second accepted Save"] {
+            let draft = PendingTerrainEdit()
+            var valid = false
+            draft.set(in: document.terrainEdits, validate: {
+                if !valid { throw CocoaError(.validationMissingMandatoryProperty) }
+            }, commit: {
+                document.setUndoableProjectName(name)
+            }, discard: {})
+            let previousErrors = document.presentedErrors
+            document.save(nil)
+            #expect(document.presentedErrors == previousErrors + 1)
+            #expect(draft.isPending)
+            valid = true
+            document.save(nil)
+            var activityReleased = false
+            document.performActivity(withSynchronousWaiting: false) { done in
+                done()
+                activityReleased = true
+            }
+            // save(_:) has no public completion. Check its real AppKit queue
+            // with a bounded deadline so a retained activity fails, not hangs.
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !activityReleased && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(activityReleased, "Save action must release its activity after the delegate callback")
+            #expect(document.presentedErrors == previousErrors + 1)
+            #expect(!document.isDocumentEdited)
+            #expect(try String(contentsOf: package.appendingPathComponent("project.json"), encoding: .utf8)
+                .contains(name))
+            document.undoManager?.undo()
+            #expect(document.isDocumentEdited)
+            document.save(nil)
+            activityReleased = false
+            document.performActivity(withSynchronousWaiting: false) { done in
+                done()
+                activityReleased = true
+            }
+            let undoDeadline = ContinuousClock.now + .seconds(3)
+            while !activityReleased && ContinuousClock.now < undoDeadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(activityReleased, "Save following Undo must also release its activity")
+            #expect(!document.isDocumentEdited)
+            #expect(try String(contentsOf: package.appendingPathComponent("project.json"), encoding: .utf8)
+                .contains("Package probe"))
+        }
+        #expect(document.probe.writeCount == 5)
+    }
+
+    @Test func commandRegistrationPreservesCallerOwnedUndoGroup() async throws {
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        let undo = try #require(document.undoManager)
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        document.setUndoableProjectName("First grouped command")
+        document.setUndoableProjectName("Second grouped command")
+        #expect(undo.groupingLevel == 1)
+        #expect(!undo.groupsByEvent)
+        undo.endUndoGrouping()
+        await withCheckedContinuation { continuation in
+            document.performActivity(withSynchronousWaiting: false) { finish in
+                finish()
+                continuation.resume()
+            }
+        }
+        #expect(document.isDocumentEdited)
+        undo.undo()
+        #expect(try document.engine.projectJson().contains("Package probe"))
+        #expect(!document.isDocumentEdited)
+    }
+
     @Test func closeApprovalFlushesACleanDraftBeforeAppKitDecidesWhetherToAutosave() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -252,7 +510,7 @@ struct DocumentPackageIOTests {
         #expect(try String(contentsOf: package.appendingPathComponent("project.json"), encoding: .utf8) == original)
     }
 
-    @Test(arguments: ["Save", "Save As", "save callback", "Save As callback", "autosave", "Duplicate", "close", "Quit review"])
+    @Test(arguments: ["Save", "Save As", "save callback", "Save As callback", "autosave", "timer autosave", "Duplicate", "close", "Quit review"])
     func invalidTerrainDraftVetoesDocumentOperationsAndCanBeCorrected(route: String) async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -288,6 +546,16 @@ struct DocumentPackageIOTests {
         case "Save As": document.saveAs(nil)
         case "Duplicate":
             #expect(throws: CocoaError.self) { _ = try document.duplicate() }
+        case "timer autosave":
+            let delegate = CloseApprovalProbe()
+            let saved = await withCheckedContinuation { continuation in
+                delegate.completion = { continuation.resume(returning: $0) }
+                document.autosave(withDelegate: delegate,
+                                  didAutosave: #selector(CloseApprovalProbe.document(_:shouldClose:contextInfo:)),
+                                  contextInfo: nil)
+            }
+            #expect(!saved)
+            #expect(delegate.callbacks == 1)
         case "Quit review":
             let controller = NSDocumentController.shared
             controller.addDocument(document)
@@ -340,7 +608,7 @@ struct DocumentPackageIOTests {
         #expect(try document.engine.projectJson() == original)
         #expect(try Data(contentsOf: package.appendingPathComponent("project.json")) == originalFile)
         #expect(!FileManager.default.fileExists(atPath: copy.path))
-        #expect(document.presentedErrors == (["Save", "Save As", "close", "Quit review"].contains(route) ? 1 : 0))
+        #expect(document.presentedErrors == (["Save", "Save As", "timer autosave", "close", "Quit review"].contains(route) ? 1 : 0))
 
         validation.valid = true
         try await save(document, to: copy, operation: .saveAsOperation)
@@ -384,6 +652,15 @@ struct DocumentPackageIOTests {
         #expect(discarded == 2)
         #expect(committed == 0)
         #expect(document.probe.writeCount == 1)
+    }
+
+    private func autosave(_ document: PackageProbeDocument) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            document.autosave(withImplicitCancellability: false) { error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume() }
+            }
+        }
     }
 
     private func save(_ document: NSDocument, to url: URL,
@@ -463,6 +740,17 @@ private final class PackageProbeDocument: DraftAwareDocument {
     let probe = PackageWriteProbe()
     private(set) var saveCallbacks = 0
     private(set) var presentedErrors = 0
+    private var undoProjectName = "Package probe"
+    func setUndoableProjectName(_ name: String) {
+        let previous = undoProjectName
+        undoProjectName = name
+        engine.newProject(name: name)
+        registerDocumentUndo(actionName: "Edit terrain") { manager in
+            manager.registerUndo(withTarget: self) { target in
+                target.setUndoableProjectName(previous)
+            }
+        }
+    }
     override class var autosavesInPlace: Bool { true }
     override func save(to url: URL, ofType typeName: String,
                        for saveOperation: NSDocument.SaveOperationType,

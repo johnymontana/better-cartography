@@ -14,6 +14,8 @@ final class PendingDocumentEdits {
     private var entries: [UUID: Entry] = [:]
     private var flushing = false
 
+    var hasPendingEdits: Bool { entries.values.contains { $0.edit != nil } }
+
     fileprivate func add(_ edit: PendingDocumentEdit) { entries[edit.id] = Entry(edit: edit) }
     fileprivate func remove(_ id: UUID) { entries.removeValue(forKey: id) }
 

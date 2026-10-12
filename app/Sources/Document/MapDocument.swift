@@ -160,29 +160,31 @@ final class MapDocument: DraftAwareDocument {
     /// Mirror one engine history step into `NSUndoManager`, so Edit › Undo,
     /// the dirty dot and autosave all work.
     func registerEngineUndo(actionName: String, changesSchema: Bool = false) {
-        undoManager?.registerUndo(withTarget: self) { doc in
-            do {
-                try doc.engine.setTerrainWritable(writable: !doc.isLocked)
-                guard try doc.engine.undo() != nil else { return }
-                doc.registerEngineRedo(actionName: actionName, changesSchema: changesSchema)
-                if changesSchema { doc.state.schemas.reset() }
-                doc.changed()
-            } catch { doc.presentEngineError(error, title: "The edit couldn’t be undone.") }
+        registerDocumentUndo(actionName: actionName) { manager in
+            manager.registerUndo(withTarget: self) { doc in
+                do {
+                    try doc.engine.setTerrainWritable(writable: !doc.isLocked)
+                    guard try doc.engine.undo() != nil else { return }
+                    doc.registerEngineRedo(actionName: actionName, changesSchema: changesSchema)
+                    if changesSchema { doc.state.schemas.reset() }
+                    doc.changed()
+                } catch { doc.presentEngineError(error, title: "The edit couldn’t be undone.") }
+            }
         }
-        undoManager?.setActionName(actionName)
     }
 
     private func registerEngineRedo(actionName: String, changesSchema: Bool) {
-        undoManager?.registerUndo(withTarget: self) { doc in
-            do {
-                try doc.engine.setTerrainWritable(writable: !doc.isLocked)
-                guard try doc.engine.redo() != nil else { return }
-                doc.registerEngineUndo(actionName: actionName, changesSchema: changesSchema)
-                if changesSchema { doc.state.schemas.reset() }
-                doc.changed()
-            } catch { doc.presentEngineError(error, title: "The edit couldn’t be redone.") }
+        registerDocumentUndo(actionName: actionName) { manager in
+            manager.registerUndo(withTarget: self) { doc in
+                do {
+                    try doc.engine.setTerrainWritable(writable: !doc.isLocked)
+                    guard try doc.engine.redo() != nil else { return }
+                    doc.registerEngineUndo(actionName: actionName, changesSchema: changesSchema)
+                    if changesSchema { doc.state.schemas.reset() }
+                    doc.changed()
+                } catch { doc.presentEngineError(error, title: "The edit couldn’t be redone.") }
+            }
         }
-        undoManager?.setActionName(actionName)
     }
 
     /// Call after any engine mutation.
