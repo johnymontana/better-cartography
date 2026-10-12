@@ -309,6 +309,7 @@ mod tests {
                 table: "countries".into(),
                 geometry_column: "geom".into(),
                 crs: Crs::WGS84,
+                derived: None,
             },
             full_style(),
         );

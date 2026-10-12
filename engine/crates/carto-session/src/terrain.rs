@@ -390,7 +390,10 @@ impl Session {
     pub(crate) fn terrain_writable(&self) -> Result<(), SessionError> {
         self.terrain_authoring.lifecycle.check()
     }
-    fn terrain_destination(&self, parent: Option<LayerId>) -> Result<Vec<LayerId>, SessionError> {
+    pub(crate) fn terrain_destination(
+        &self,
+        parent: Option<LayerId>,
+    ) -> Result<Vec<LayerId>, SessionError> {
         if let Some(parent) = parent {
             let layer = self
                 .project
@@ -921,5 +924,52 @@ mod modulation_remap_tests {
                 strength: 0.,
             }
         );
+    }
+}
+
+/// Shared lifecycle lease for derived work. Cancel/Close/read-only transitions
+/// use the same registry as prepared terrain imports.
+pub(crate) struct TerrainJobLease {
+    instance: u64,
+    lifecycle: Arc<Lifecycle>,
+    pub(crate) control: Arc<TerrainReadControl>,
+}
+impl TerrainJobLease {
+    pub(crate) fn check(&self) -> Result<(), SessionError> {
+        self.lifecycle.check()?;
+        self.control.check_cancelled()?;
+        Ok(())
+    }
+    pub(crate) fn check_session(&self, session: &Session) -> Result<(), SessionError> {
+        self.check()?;
+        if self.instance != session.terrain_authoring.instance
+            || !Arc::ptr_eq(&self.lifecycle, &session.terrain_authoring.lifecycle)
+        {
+            return Err(error("prepared terrain belongs to a different document"));
+        }
+        Ok(())
+    }
+}
+impl Session {
+    pub(crate) fn terrain_job(
+        &self,
+        control: TerrainReadControl,
+    ) -> Result<TerrainJobLease, SessionError> {
+        self.terrain_writable()?;
+        control.check_cancelled()?;
+        let control = Arc::new(control);
+        let mut jobs = self
+            .terrain_authoring
+            .lifecycle
+            .jobs
+            .lock()
+            .map_err(|_| error("terrain job registry unavailable"))?;
+        jobs.retain(|job| job.strong_count() > 0);
+        jobs.push(Arc::downgrade(&control));
+        Ok(TerrainJobLease {
+            instance: self.terrain_authoring.instance,
+            lifecycle: self.terrain_authoring.lifecycle.clone(),
+            control,
+        })
     }
 }

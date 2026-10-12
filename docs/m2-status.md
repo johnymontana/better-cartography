@@ -3,9 +3,9 @@
 M2 is in progress. This record begins on 2026-10-11 from main
 `dd1fc4bc696118928e220c0ab2aed22f2e58a675`, the published M1 internal preview.
 The contract, fixture, DEM provider and tiled executor foundations are merged.
-Terrain authoring and shading primitives are merged; tone, masks and contours
-are in progress. Integrated
-rendering and customer acceptance remain pending.
+Terrain authoring, shading primitives and tone/blends are merged; masks and
+contours are in progress. Integrated rendering and customer acceptance remain
+pending.
 [Issue #40](https://github.com/johnymontana/better-cartography/issues/40) is the
 authoritative execution and acceptance index. Read `AGENTS.md` and
 [the M1 handoff](m1-status.md) before changing code.
@@ -25,7 +25,8 @@ Dependencies must merge before implementation of dependent features begins.
 | #311 | Session commands, transactions and persistence | Merged in [#364](https://github.com/johnymontana/better-cartography/pull/364) |
 | #31 | Shading primitives and weighted shade combination | Merged in [#392](https://github.com/johnymontana/better-cartography/pull/392) |
 | #32, #312 | Generalization, local light and horizon AO | Foundations merged; implementation follows each listed dependency |
-| #33, #313, #314 | Tone/blends, masks and tint | Tone/blends and masks in progress; tint waits for #33 |
+| #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
+| #313, #314 | Masks and tint | Masks in progress; tone foundation merged for tint |
 | #34, #316 | Contours and slope/aspect class polygons | Contours in progress; classes follow each listed dependency |
 | #35, #315 | Scene integration and georeferenced raster/SVG export | Waiting for their listed dependencies |
 | #36, #317, #318 | Native authoring, retouch, source refresh and offline integrity | Waiting for their listed dependencies |
@@ -176,6 +177,24 @@ identical. Terrain appearance still awaits #35/#36 integration. The Mark V1
 algorithm follows the original USGS sin-squared directional weights; GDAL 3.13.1
 uses complementary weights and is recorded as a diagnostic, not a parity oracle.
 [CI and native evidence](https://github.com/johnymontana/better-cartography/pull/392#issuecomment-6115404907).
+
+The tone and blend foundation [#406](https://github.com/johnymontana/better-cartography/pull/406)
+merged as `dfb14bb61a7b667205a91ccee4877135e958ddf0`. Full local CI passed merge
+`e52e9f24be665bca51d00843b785962131489436`, base
+`0cc9819b95a37eb394a0058fbf169b5b7f26c643`, head
+`0c047ff8b08f1fbcbe6de11232f2012181fb0d11`: 938 engine tests (eight existing
+ignored), 67 app tests and 21 Python tests, plus lint/schema, smoke and performance
+gates. The largest interleaved scene regression was +1.6%, within +10%. Independent
+synthetic and pinned Mattertal/Somme tests retain the normalized 1e-4 CPU/Metal
+contract and exact same-backend tiled results. Sensitive creative graphs use
+reported canonical CPU ancestors in Auto; strict Metal refuses those graphs
+before reading sources. A nonamplifying companion graph exercises complete GPU
+execution without fallback. Native preset apply, Undo/Redo, Save As and reopen
+preserved the complete 12-node graph, destination IDs and exact managed source
+hashes. The linked final app retained the verified terrain Metal payload. These
+checks establish computation and native persistence; integrated canvas appearance,
+export, performance qualification and human quality remain with their later issues.
+[Exact CI and native evidence](https://github.com/johnymontana/better-cartography/pull/406#issuecomment-6115933511).
 
 ## Required native and human gates
 

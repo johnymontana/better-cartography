@@ -8,11 +8,14 @@ use carto_session::terrain::{
 };
 use clap::{Args, Subcommand, ValueEnum};
 mod authoring;
+mod contours;
 
 #[derive(Subcommand)]
 pub enum TerrainAction {
     /// Read elevation metadata and sampled heights; full statistics are opt-in.
     Info(InfoArgs),
+    /// Generate ordinary contour vectors from a prepared terrain layer.
+    Contours(contours::ContourArgs),
     /// Stream a typed terrain graph from a prepared DEM, without document edits.
     Run(RunArgs),
     /// Stream a procedural 100M-cell classic workload and report stage timings.
@@ -155,6 +158,7 @@ impl InfoArgs {
 pub fn run(action: TerrainAction) -> Result<()> {
     let args = match action {
         TerrainAction::Info(args) => args,
+        TerrainAction::Contours(args) => return contours::run(args),
         TerrainAction::Run(args) => return run_classic(args),
         TerrainAction::Benchmark(args) => return run_benchmark(args),
         TerrainAction::KernelInfo => {

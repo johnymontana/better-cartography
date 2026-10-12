@@ -13,7 +13,7 @@ use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument, 
 
 /// Bumped whenever `project.json` changes shape; `package::load` refuses
 /// newer versions and migrates older ones.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
@@ -46,7 +46,7 @@ impl FromStr for LayerId {
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 pub struct Project {
-    #[schemars(range(min = 3, max = 3))]
+    #[schemars(range(min = 4, max = 4))]
     pub schema_version: u32,
     pub name: String,
     /// Map CRS. Every layer is reprojected into it on the fly.
@@ -128,6 +128,31 @@ impl<'de> Deserialize<'de> for Project {
                 }
             }
             Ok(())
+        }
+        if version < 4 {
+            fn reject_new_lineage(layers: &serde_json::Value, depth: usize) -> Result<(), String> {
+                if depth > 128 {
+                    return Err("layer nesting exceeds 128".into());
+                }
+                for layer in layers.as_array().ok_or("layers/children must be arrays")? {
+                    if layer.get("source").and_then(|s| s.get("derived")).is_some() {
+                        return Err(
+                            "project schema before 4 cannot contain derived terrain lineage".into(),
+                        );
+                    }
+                    if let Some(children) = layer.get("children") {
+                        reject_new_lineage(children, depth + 1)?;
+                    }
+                }
+                Ok(())
+            }
+            reject_new_lineage(
+                value
+                    .get("layers")
+                    .ok_or_else(|| serde::de::Error::custom("missing layers"))?,
+                0,
+            )
+            .map_err(serde::de::Error::custom)?;
         }
         if version < 3 && value.get("terrain_presets").is_some() {
             return Err(serde::de::Error::custom(
@@ -468,6 +493,25 @@ impl Layer {
                         )
                     })
             }
+            LayerKind::Vector {
+                source:
+                    VectorSource::Table {
+                        table,
+                        geometry_column,
+                        crs,
+                        derived: Some(derived),
+                    },
+                ..
+            } => {
+                derived.validate()?;
+                if !table.starts_with("__carto_derived_") || geometry_column != "geom" {
+                    return Err("derived vectors require an immutable internal generation table and geom column".into());
+                }
+                if *crs != derived.input.grid.crs {
+                    return Err("derived vector CRS differs from its processing grid".into());
+                }
+                Ok(())
+            }
             LayerKind::Group { children } => {
                 for child in children {
                     child.validate_terrain_storage()?;
@@ -621,6 +665,8 @@ pub enum VectorSource {
         table: String,
         geometry_column: String,
         crs: Crs,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        derived: Option<Box<crate::derived_terrain::DerivedTerrainVector>>,
     },
     /// Vector tiles cached in the project database in Web Mercator.
     Tiles {
@@ -723,6 +769,7 @@ mod tests {
                 table: "countries".into(),
                 geometry_column: "geom".into(),
                 crs: Crs::WGS84,
+                derived: None,
             },
             VectorStyle::default_polygon(),
         ));
@@ -859,7 +906,7 @@ mod tests {
         let back = Project::from_json(&json).unwrap();
         assert_eq!(back, p);
         assert_eq!(back.schema_version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 3);
+        assert_eq!(SCHEMA_VERSION, 4);
     }
 
     /// Label overrides round-trip with only the fields set; a project

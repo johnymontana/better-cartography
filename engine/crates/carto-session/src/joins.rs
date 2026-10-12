@@ -29,7 +29,7 @@ impl Session {
         columns: Option<&[String]>,
         prefix: Option<&str>,
     ) -> Result<JoinSummary, SessionError> {
-        self.require_imported_attributes(id)?;
+        self.require_mutable_vector_data(id)?;
         let (table, _, _) = self.layer_table(id)?;
         let table = table.to_owned();
         self.check_unlocked(Self::parse_id(id)?)?;

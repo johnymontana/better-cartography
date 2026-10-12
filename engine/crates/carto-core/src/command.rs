@@ -1014,6 +1014,7 @@ mod tests {
                 table: name.to_lowercase(),
                 geometry_column: "geom".into(),
                 crs: Crs::WGS84,
+                derived: None,
             },
             VectorStyle::default_polygon(),
         )

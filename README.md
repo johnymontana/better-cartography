@@ -154,6 +154,32 @@ For a remote source, use `"location": {"type": "https", "url": "https://…/dem.
 `show`, `validate` and `presets` do not save the package. `validate` checks document
 structure, not current source availability. Successful mutations save the package once.
 
+### Contours
+
+Select a prepared terrain layer and choose **Generate Contours…** in its inspector
+or the File menu. Choose an interval/base in metres or international feet, index
+frequency/offset, an optional simplification tolerance in ground metres, and the
+entire processing grid or an explicit sample rectangle. Generation reads original
+physical elevation, retains nodata gaps, and commits as one undoable vector layer.
+The default style distinguishes index contours. Use the ordinary line-label
+inspector with `display_elevation` for labels in the chosen unit (`elevation_m`
+always stores metres).
+
+```sh
+carto terrain contours /tmp/terrain.bcarto "$layer" --interval 100 --index-every 5 --name "100 m contours"
+# A fixed sample rectangle; the canvas view never controls generation:
+carto terrain contours /tmp/terrain.bcarto "$layer" --interval 100 --units feet --aoi 0,0,512,512
+```
+
+Select a generated layer and choose **Generate Contours…** to regenerate from its
+retained input. The current layer name and appearance are preserved when replacing
+its data. A changed generation with manual label overrides requires the explicit
+source-refresh review workflow; it is refused rather than silently reassigned.
+Managed elevation remains available after deleting the original terrain layer and
+through Save As. Generated data columns are immutable; styles, filters and labels
+remain editable. [The derived-vector contract](docs/adr/0010-derived-terrain-vectors.md)
+documents topology, displacement bounds, quotas and history ownership.
+
 ## Tile layers
 
 File › Add Tile Layer… adds an XYZ or TMS raster basemap below the data, without moving
