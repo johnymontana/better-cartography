@@ -1,0 +1,145 @@
+{
+  "raw_dem_hash_unchanged_since_preflight": true,
+  "all_helper_bundle_payloads_unchanged_since_preflight": true,
+  "source_package_before_after_current_and_prepare_receipt_exact": true,
+  "source_inventory": {
+    "assets/terrain/0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0.bin": {
+      "bytes": 729,
+      "sha256": "0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0"
+    },
+    "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+      "bytes": 1049710,
+      "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+    },
+    "manifest.json": {
+      "bytes": 105,
+      "sha256": "147358edbadd79d6dd22efb326266e1d384c7430a9794f1888a5fdfea7fec7cc"
+    },
+    "project.json": {
+      "bytes": 13536,
+      "sha256": "22c31392aa0a50c0cf035a22e591d118ad3ba4769d7e5784d536f94b98217047"
+    }
+  },
+  "cases": {
+    "local": {
+      "package_inventory_before_after_current_exact": true,
+      "all_source_grid_preprocessing_managed_fields_exact": true,
+      "managed_asset_bytes_exact": true,
+      "stored_scale": 25000,
+      "inventory": {
+        "assets/terrain/0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0.bin": {
+          "bytes": 729,
+          "sha256": "0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0"
+        },
+        "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+          "bytes": 1049710,
+          "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+        },
+        "manifest.json": {
+          "bytes": 105,
+          "sha256": "5207872208b8fb4ba9f573194ebca71e31503eaa95209b979a8b4fca4d452efd"
+        },
+        "project.json": {
+          "bytes": 13508,
+          "sha256": "648c34fcba785b8013d640746ed0a9fde6af6dfaaafe6d80a38dbbd67d564b31"
+        }
+      }
+    },
+    "sky": {
+      "package_inventory_before_after_current_exact": true,
+      "all_source_grid_preprocessing_managed_fields_exact": true,
+      "managed_asset_bytes_exact": true,
+      "stored_scale": 25000,
+      "inventory": {
+        "assets/terrain/0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0.bin": {
+          "bytes": 729,
+          "sha256": "0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0"
+        },
+        "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+          "bytes": 1049710,
+          "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+        },
+        "manifest.json": {
+          "bytes": 105,
+          "sha256": "147358edbadd79d6dd22efb326266e1d384c7430a9794f1888a5fdfea7fec7cc"
+        },
+        "project.json": {
+          "bytes": 13536,
+          "sha256": "22c31392aa0a50c0cf035a22e591d118ad3ba4769d7e5784d536f94b98217047"
+        }
+      }
+    },
+    "combined": {
+      "package_inventory_before_after_current_exact": true,
+      "all_source_grid_preprocessing_managed_fields_exact": true,
+      "managed_asset_bytes_exact": true,
+      "stored_scale": 25000,
+      "inventory": {
+        "assets/terrain/0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0.bin": {
+          "bytes": 729,
+          "sha256": "0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0"
+        },
+        "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+          "bytes": 1049710,
+          "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+        },
+        "manifest.json": {
+          "bytes": 105,
+          "sha256": "2d628d5eb0c7653c42932b0e75333b13e7ed13dc06d12f106005146f556fd834"
+        },
+        "project.json": {
+          "bytes": 14896,
+          "sha256": "a45605b06768c66e1b863a757455bfdc3a8d4333afb8af5757df07bf0ed8dc22"
+        }
+      }
+    },
+    "sky-preview16": {
+      "package_inventory_before_after_current_exact": true,
+      "all_source_grid_preprocessing_managed_fields_exact": true,
+      "managed_asset_bytes_exact": true,
+      "stored_scale": 25000,
+      "inventory": {
+        "assets/terrain/0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0.bin": {
+          "bytes": 729,
+          "sha256": "0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0"
+        },
+        "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+          "bytes": 1049710,
+          "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+        },
+        "manifest.json": {
+          "bytes": 105,
+          "sha256": "4e19611257755ee9b2c9832fc5dfc09f5eaef0ea743caddabe5b3059db931e67"
+        },
+        "project.json": {
+          "bytes": 13537,
+          "sha256": "73911b356aa3f2fd8c7fddc93141fc06aa9c912ad85501b577be9c505e5eb707"
+        }
+      }
+    },
+    "sky-final8": {
+      "package_inventory_before_after_current_exact": true,
+      "all_source_grid_preprocessing_managed_fields_exact": true,
+      "managed_asset_bytes_exact": true,
+      "stored_scale": 25000,
+      "inventory": {
+        "assets/terrain/0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0.bin": {
+          "bytes": 729,
+          "sha256": "0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0"
+        },
+        "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+          "bytes": 1049710,
+          "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+        },
+        "manifest.json": {
+          "bytes": 105,
+          "sha256": "e14aab4ba4be43d815e2f223fcac0f9b8342ebc4cb05776b35d7d1bf0363fa1c"
+        },
+        "project.json": {
+          "bytes": 13535,
+          "sha256": "e526135da1f106e968d54ae77a8e234d3f2429e2682cda00cdca9a97ae8cc97b"
+        }
+      }
+    }
+  }
+}

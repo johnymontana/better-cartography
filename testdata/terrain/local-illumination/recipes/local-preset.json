@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "id": "QA 312 \u00b7 Local",
+  "revision": 1,
+  "pipeline": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "31200000-0000-4000-8000-000000000001",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "elevation": {
+            "input": "original_elevation"
+          },
+          "type": "local_curvature_light_v1",
+          "radius_m": 90.0,
+          "curvature_scale_per_m": 0.001,
+          "azimuth_deg": 315.0,
+          "altitude_deg": 45.0,
+          "z_factor": 1.0,
+          "max_turn_deg": 30.0,
+          "strength": 1.0
+        }
+      },
+      {
+        "id": "31200000-0000-4000-8000-000000000004",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "shade_to_color_v1",
+          "shade": {
+            "input": "node",
+            "id": "31200000-0000-4000-8000-000000000001"
+          }
+        }
+      }
+    ],
+    "output": {
+      "input": "node",
+      "id": "31200000-0000-4000-8000-000000000004"
+    }
+  },
+  "map_scale_denominator": 25000.0
+}

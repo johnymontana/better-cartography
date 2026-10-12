@@ -1,0 +1,20 @@
+{
+  "binary": "${CLI}",
+  "binary_sha256": "40735306a2ea099767dc2d659bae7d9b610b635e34547287e86aea3c86bce394",
+  "source_commit": "cd6496ac254fdb0a2ed7108165407174ee045351",
+  "source_package": "${RUN}/fixture/fixture.bcarto",
+  "layer": "7feb7663-0f03-4101-8760-9802969e6fac",
+  "physical_page_mm": [
+    120,
+    120
+  ],
+  "dpi": 300,
+  "extent": [
+    2608731.6749807,
+    1111122.39397941,
+    2611731.6749807,
+    1114122.39397941
+  ],
+  "stored_scale": 25000,
+  "scope": "Functional schedule selection; no GPU/performance or independent numerical-reference claim"
+}

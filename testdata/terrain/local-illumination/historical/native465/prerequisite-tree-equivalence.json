@@ -1,0 +1,16 @@
+{
+  "candidate": "a0d4a51d6682fbebfaeeb4e2d217bebc0e34e585",
+  "stable_test_checkout": "<repository>/.claude/worktrees/localci",
+  "trees": {
+    "engine": "760ae14c6a17a60a2924b94a2cff95cd8e6855d1",
+    "vendor": "58de738beeb44d1b288c2bd25c0657bb15c427a8",
+    "schemas": "f5585ce7a4b0f6440235b5e737398da854eafb74",
+    "testdata": "92cb1e9559480cea91dc2eacb060c75160251b68"
+  },
+  "test_environment": {
+    "CARGO_BUILD_JOBS": "1",
+    "CARGO_INCREMENTAL": "0",
+    "CARTO_REQUIRE_GPU": "1"
+  },
+  "scope": "Prerequisite engine rerun from stable CI path; all engine inputs have exact identical Git trees to app-only candidate. Exact current merge CI still follows PR467."
+}

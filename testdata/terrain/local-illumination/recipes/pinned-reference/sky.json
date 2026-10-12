@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "00000000-0000-4000-8000-000000000312",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "elevation": {
+          "input": "original_elevation"
+        },
+        "type": "horizon_sky_view_v1",
+        "radius_m": 300.0,
+        "preview": {
+          "directions": 8,
+          "sample_spacing_m": 60.0
+        },
+        "final_sampling": {
+          "directions": 32,
+          "sample_spacing_m": 30.0
+        }
+      }
+    }
+  ],
+  "output": {
+    "input": "node",
+    "id": "00000000-0000-4000-8000-000000000312"
+  }
+}

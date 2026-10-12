@@ -1,0 +1,242 @@
+{
+  "local-final-300.png": {
+    "new": {
+      "bytes": 463436,
+      "sha256": "165e80d63e7297af3a42f36059ed55cb9a9e2452f2d234daf203b02737e6630d"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/local-final-300.png",
+      "bytes": 463452,
+      "sha256": "62adc4f679e5d66aefddc6a28757adeb62d42efcd01eb77764b68501d46d5819"
+    },
+    "historical_byte_equal": false,
+    "storage": {
+      "kind": "retained_new_payload",
+      "path": "images/local-final-300.png"
+    }
+  },
+  "local-final-300.pgw": {
+    "new": {
+      "bytes": 77,
+      "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/local-final-300.pgw",
+      "bytes": 77,
+      "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+    },
+    "historical_byte_equal": true,
+    "storage": {
+      "kind": "existing_repository_artifact",
+      "path": "testdata/terrain/local-illumination/historical/final-export/local-final-300.pgw"
+    }
+  },
+  "local-final-300.prj": {
+    "new": {
+      "bytes": 470,
+      "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/local-final-300.prj",
+      "bytes": 470,
+      "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+    },
+    "historical_byte_equal": true,
+    "storage": {
+      "kind": "existing_repository_artifact",
+      "path": "testdata/terrain/local-illumination/historical/final-export/local-final-300.prj"
+    }
+  },
+  "sky-final-300.png": {
+    "new": {
+      "bytes": 313615,
+      "sha256": "f9b52e5a6f80a4436edf3e970e6995d3af4992f7a7680117e7ca6dbd06dc7836"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-final-300.png",
+      "bytes": 313617,
+      "sha256": "fd7fcd637394f00a97b683bf3f367023ee9aa4ac8bb1c7525ac880bc067268f6"
+    },
+    "historical_byte_equal": false,
+    "storage": {
+      "kind": "retained_new_payload",
+      "path": "images/sky-final-300.png"
+    }
+  },
+  "sky-final-300.pgw": {
+    "new": {
+      "bytes": 77,
+      "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-final-300.pgw",
+      "bytes": 77,
+      "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+    },
+    "historical_byte_equal": true,
+    "storage": {
+      "kind": "existing_repository_artifact",
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-final-300.pgw"
+    }
+  },
+  "sky-final-300.prj": {
+    "new": {
+      "bytes": 470,
+      "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-final-300.prj",
+      "bytes": 470,
+      "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+    },
+    "historical_byte_equal": true,
+    "storage": {
+      "kind": "existing_repository_artifact",
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-final-300.prj"
+    }
+  },
+  "combined-final-300.png": {
+    "new": {
+      "bytes": 411398,
+      "sha256": "c8c78eb48e5d1a2155285f1bedb888ce0bfe0ef560f01bdf69c834ca22d0caf5"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/combined-final-300.png",
+      "bytes": 411401,
+      "sha256": "bb28ccca228cc00266dfc180a5f6f12614d972da5a51fc396e9e9ee356f9b3b7"
+    },
+    "historical_byte_equal": false,
+    "storage": {
+      "kind": "retained_new_payload",
+      "path": "images/combined-final-300.png"
+    }
+  },
+  "combined-final-300.pgw": {
+    "new": {
+      "bytes": 77,
+      "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/combined-final-300.pgw",
+      "bytes": 77,
+      "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+    },
+    "historical_byte_equal": true,
+    "storage": {
+      "kind": "existing_repository_artifact",
+      "path": "testdata/terrain/local-illumination/historical/final-export/combined-final-300.pgw"
+    }
+  },
+  "combined-final-300.prj": {
+    "new": {
+      "bytes": 470,
+      "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/combined-final-300.prj",
+      "bytes": 470,
+      "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+    },
+    "historical_byte_equal": true,
+    "storage": {
+      "kind": "existing_repository_artifact",
+      "path": "testdata/terrain/local-illumination/historical/final-export/combined-final-300.prj"
+    }
+  },
+  "sky-preview16-final-300.png": {
+    "new": {
+      "bytes": 313615,
+      "sha256": "f9b52e5a6f80a4436edf3e970e6995d3af4992f7a7680117e7ca6dbd06dc7836"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-preview16-final-300.png",
+      "bytes": 313617,
+      "sha256": "fd7fcd637394f00a97b683bf3f367023ee9aa4ac8bb1c7525ac880bc067268f6"
+    },
+    "historical_byte_equal": false,
+    "storage": {
+      "kind": "retained_new_payload",
+      "path": "images/sky-final-300.png"
+    }
+  },
+  "sky-preview16-final-300.pgw": {
+    "new": {
+      "bytes": 77,
+      "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-preview16-final-300.pgw",
+      "bytes": 77,
+      "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+    },
+    "historical_byte_equal": true,
+    "storage": {
+      "kind": "existing_repository_artifact",
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-preview16-final-300.pgw"
+    }
+  },
+  "sky-preview16-final-300.prj": {
+    "new": {
+      "bytes": 470,
+      "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-preview16-final-300.prj",
+      "bytes": 470,
+      "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+    },
+    "historical_byte_equal": true,
+    "storage": {
+      "kind": "existing_repository_artifact",
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-preview16-final-300.prj"
+    }
+  },
+  "sky-final8-final-300.png": {
+    "new": {
+      "bytes": 295316,
+      "sha256": "3f9a35b128080d6249a9af20f405135938f8c6abdea1249c169e6ea17808f83c"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-final8-final-300.png",
+      "bytes": 295314,
+      "sha256": "5b77f27bf330be555bd3b669d2537fd05e988ee17c7ece9a4c2a171dda77ac4a"
+    },
+    "historical_byte_equal": false,
+    "storage": {
+      "kind": "retained_new_payload",
+      "path": "images/sky-final8-final-300.png"
+    }
+  },
+  "sky-final8-final-300.pgw": {
+    "new": {
+      "bytes": 77,
+      "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-final8-final-300.pgw",
+      "bytes": 77,
+      "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+    },
+    "historical_byte_equal": true,
+    "storage": {
+      "kind": "existing_repository_artifact",
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-final8-final-300.pgw"
+    }
+  },
+  "sky-final8-final-300.prj": {
+    "new": {
+      "bytes": 470,
+      "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+    },
+    "historical": {
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-final8-final-300.prj",
+      "bytes": 470,
+      "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+    },
+    "historical_byte_equal": true,
+    "storage": {
+      "kind": "existing_repository_artifact",
+      "path": "testdata/terrain/local-illumination/historical/final-export/sky-final8-final-300.prj"
+    }
+  }
+}

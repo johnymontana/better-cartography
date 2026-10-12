@@ -1,0 +1,295 @@
+[
+  {
+    "label": "local-preset",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-312-final-export/local.bcarto",
+      "preset-apply",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "QA 312 · Local"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-312-final-export/local.bcarto preset-apply c90d7e7e-d31e-4f25-8cab-db4eda18f056 'QA 312 · Local'",
+    "exit": 0
+  },
+  {
+    "label": "local-validate",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-312-final-export/local.bcarto",
+      "validate",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-312-final-export/local.bcarto validate c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+    "exit": 0
+  },
+  {
+    "label": "local-export",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "export",
+      "/tmp/m2-312-final-export/local.bcarto",
+      "--out",
+      "/tmp/m2-312-final-export/local-final-300.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "120x120",
+      "--dpi",
+      "300",
+      "--terrain-layer",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a export /tmp/m2-312-final-export/local.bcarto --out /tmp/m2-312-final-export/local-final-300.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 120x120 --dpi 300 --terrain-layer c90d7e7e-d31e-4f25-8cab-db4eda18f056 --transparent --world-file",
+    "exit": 0
+  },
+  {
+    "label": "sky-preset",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-312-final-export/sky.bcarto",
+      "preset-apply",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "QA 312 · Sky"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-312-final-export/sky.bcarto preset-apply c90d7e7e-d31e-4f25-8cab-db4eda18f056 'QA 312 · Sky'",
+    "exit": 0
+  },
+  {
+    "label": "sky-validate",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-312-final-export/sky.bcarto",
+      "validate",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-312-final-export/sky.bcarto validate c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+    "exit": 0
+  },
+  {
+    "label": "sky-export",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "export",
+      "/tmp/m2-312-final-export/sky.bcarto",
+      "--out",
+      "/tmp/m2-312-final-export/sky-final-300.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "120x120",
+      "--dpi",
+      "300",
+      "--terrain-layer",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a export /tmp/m2-312-final-export/sky.bcarto --out /tmp/m2-312-final-export/sky-final-300.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 120x120 --dpi 300 --terrain-layer c90d7e7e-d31e-4f25-8cab-db4eda18f056 --transparent --world-file",
+    "exit": 0
+  },
+  {
+    "label": "combined-preset",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-312-final-export/combined.bcarto",
+      "preset-apply",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "QA 312 · Combined"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-312-final-export/combined.bcarto preset-apply c90d7e7e-d31e-4f25-8cab-db4eda18f056 'QA 312 · Combined'",
+    "exit": 0
+  },
+  {
+    "label": "combined-validate",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-312-final-export/combined.bcarto",
+      "validate",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-312-final-export/combined.bcarto validate c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+    "exit": 0
+  },
+  {
+    "label": "combined-export",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "export",
+      "/tmp/m2-312-final-export/combined.bcarto",
+      "--out",
+      "/tmp/m2-312-final-export/combined-final-300.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "120x120",
+      "--dpi",
+      "300",
+      "--terrain-layer",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a export /tmp/m2-312-final-export/combined.bcarto --out /tmp/m2-312-final-export/combined-final-300.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 120x120 --dpi 300 --terrain-layer c90d7e7e-d31e-4f25-8cab-db4eda18f056 --transparent --world-file",
+    "exit": 0
+  },
+  {
+    "label": "sky-preview16-preset",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-312-final-export/sky-preview16.bcarto",
+      "preset-apply",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "QA 312 · Sky"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-312-final-export/sky-preview16.bcarto preset-apply c90d7e7e-d31e-4f25-8cab-db4eda18f056 'QA 312 · Sky'",
+    "exit": 0
+  },
+  {
+    "label": "sky-preview16-preview.directions",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-312-final-export/sky-preview16.bcarto",
+      "parameter",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "31200000-0000-4000-8000-000000000001",
+      "preview.directions",
+      "/tmp/m2-312-final-export/number-16.json"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-312-final-export/sky-preview16.bcarto parameter c90d7e7e-d31e-4f25-8cab-db4eda18f056 31200000-0000-4000-8000-000000000001 preview.directions /tmp/m2-312-final-export/number-16.json",
+    "exit": 0
+  },
+  {
+    "label": "sky-preview16-validate",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-312-final-export/sky-preview16.bcarto",
+      "validate",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-312-final-export/sky-preview16.bcarto validate c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+    "exit": 0
+  },
+  {
+    "label": "sky-preview16-export",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "export",
+      "/tmp/m2-312-final-export/sky-preview16.bcarto",
+      "--out",
+      "/tmp/m2-312-final-export/sky-preview16-final-300.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "120x120",
+      "--dpi",
+      "300",
+      "--terrain-layer",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a export /tmp/m2-312-final-export/sky-preview16.bcarto --out /tmp/m2-312-final-export/sky-preview16-final-300.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 120x120 --dpi 300 --terrain-layer c90d7e7e-d31e-4f25-8cab-db4eda18f056 --transparent --world-file",
+    "exit": 0
+  },
+  {
+    "label": "sky-final8-preset",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-312-final-export/sky-final8.bcarto",
+      "preset-apply",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "QA 312 · Sky"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-312-final-export/sky-final8.bcarto preset-apply c90d7e7e-d31e-4f25-8cab-db4eda18f056 'QA 312 · Sky'",
+    "exit": 0
+  },
+  {
+    "label": "sky-final8-final_sampling.directions",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-312-final-export/sky-final8.bcarto",
+      "parameter",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "31200000-0000-4000-8000-000000000001",
+      "final_sampling.directions",
+      "/tmp/m2-312-final-export/number-8.json"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-312-final-export/sky-final8.bcarto parameter c90d7e7e-d31e-4f25-8cab-db4eda18f056 31200000-0000-4000-8000-000000000001 final_sampling.directions /tmp/m2-312-final-export/number-8.json",
+    "exit": 0
+  },
+  {
+    "label": "sky-final8-final_sampling.sample_spacing_m",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-312-final-export/sky-final8.bcarto",
+      "parameter",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "31200000-0000-4000-8000-000000000001",
+      "final_sampling.sample_spacing_m",
+      "/tmp/m2-312-final-export/number-60.json"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-312-final-export/sky-final8.bcarto parameter c90d7e7e-d31e-4f25-8cab-db4eda18f056 31200000-0000-4000-8000-000000000001 final_sampling.sample_spacing_m /tmp/m2-312-final-export/number-60.json",
+    "exit": 0
+  },
+  {
+    "label": "sky-final8-validate",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "terrain",
+      "project",
+      "/tmp/m2-312-final-export/sky-final8.bcarto",
+      "validate",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a terrain project /tmp/m2-312-final-export/sky-final8.bcarto validate c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+    "exit": 0
+  },
+  {
+    "label": "sky-final8-export",
+    "argv": [
+      "/tmp/m2-315-native/bin/carto-cd6496a",
+      "export",
+      "/tmp/m2-312-final-export/sky-final8.bcarto",
+      "--out",
+      "/tmp/m2-312-final-export/sky-final8-final-300.png",
+      "--extent",
+      "2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941",
+      "--page",
+      "120x120",
+      "--dpi",
+      "300",
+      "--terrain-layer",
+      "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "--transparent",
+      "--world-file"
+    ],
+    "shell": "/tmp/m2-315-native/bin/carto-cd6496a export /tmp/m2-312-final-export/sky-final8.bcarto --out /tmp/m2-312-final-export/sky-final8-final-300.png --extent 2608731.6749807,1111122.39397941,2611731.6749807,1114122.39397941 --page 120x120 --dpi 300 --terrain-layer c90d7e7e-d31e-4f25-8cab-db4eda18f056 --transparent --world-file",
+    "exit": 0
+  }
+]

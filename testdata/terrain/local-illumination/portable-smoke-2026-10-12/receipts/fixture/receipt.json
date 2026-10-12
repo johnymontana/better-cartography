@@ -1,0 +1,203 @@
+{
+  "status": "PASS",
+  "source_recipe": {
+    "id": "alps-mattertal",
+    "region": "Swiss Alps: Mattertal and surrounding relief",
+    "source_url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N46_00_E007_00_DEM/Copernicus_DSM_COG_10_N46_00_E007_00_DEM.tif",
+    "source_filename": "N46_00_E007_00.tif",
+    "source_bytes": 41776750,
+    "source_sha256": "426e3d1492d94e4f23d444843f852ff5be675da5c4c14e661b5642006864047d",
+    "source_crs": "EPSG:4326",
+    "source_affine": [
+      6.9998611111111115,
+      0.0002777777777778,
+      0.0,
+      47.00013888888889,
+      0.0,
+      -0.0002777777777778
+    ],
+    "source_dimensions": [
+      3600,
+      3600
+    ],
+    "srcwin": [
+      1800,
+      2750,
+      512,
+      512
+    ],
+    "window_filename": "alps-mattertal.tif",
+    "window_sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+    "window_bytes": 1049710,
+    "window_affine": [
+      7.4998611111111115,
+      0.0002777777777778,
+      0.0,
+      46.23625,
+      0.0,
+      -0.0002777777777778
+    ],
+    "bbox_wgs84_pixel_edges": [
+      7.4998611111111115,
+      46.09402777777777,
+      7.642083333333345,
+      46.23625
+    ],
+    "vertical_unit": "metres",
+    "vertical_reference": "EGM2008 orthometric heights; preserved, not transformed",
+    "surface_kind": "DSM including buildings and vegetation; not a bare-earth DTM",
+    "nodata": null,
+    "zero_is_valid": true,
+    "reference_processing_crs": "EPSG:2056",
+    "reference_resolution_m": 30,
+    "reference_resampling": "cubic",
+    "license_review": {
+      "status": "reviewed_for_test_fixture_use",
+      "reviewed_date": "2026-10-11",
+      "basis": "GLO-30 Public license permits use/reproduction/adaptation; record attribution for source and adapted products. No dataset-training or human-review approval is inferred.",
+      "source_registry": "https://registry.opendata.aws/copernicus-dem/",
+      "license_url": "https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf",
+      "product_description": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM",
+      "source_release": "AWS GLO-30 Public, Copernicus DEM 2021 release; S3 Last-Modified2022-05-09; identity enforced by SHA256",
+      "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved"
+    },
+    "reference_extent": [
+      2604720.0,
+      1104720.0,
+      2615730.0,
+      1120560.0
+    ],
+    "reference_dimensions": [
+      367,
+      528
+    ]
+  },
+  "dem_sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+  "commands": [
+    {
+      "label": "new",
+      "argv": [
+        "${CLI}",
+        "new",
+        "${RUN}/fixture/fixture.bcarto",
+        "--name",
+        "Local and Sky export reference",
+        "--crs",
+        "EPSG:2056"
+      ],
+      "shell": "${CLI} new ${RUN}/fixture/fixture.bcarto --name 'Local and Sky export reference' --crs EPSG:2056",
+      "exit": 0
+    },
+    {
+      "label": "add",
+      "argv": [
+        "${CLI}",
+        "terrain",
+        "project",
+        "${RUN}/fixture/fixture.bcarto",
+        "add",
+        "--spec",
+        "${RUN}/fixture/import-spec.json",
+        "--name",
+        "Pinned Mattertal Local and Sky"
+      ],
+      "shell": "${CLI} terrain project ${RUN}/fixture/fixture.bcarto add --spec ${RUN}/fixture/import-spec.json --name 'Pinned Mattertal Local and Sky'",
+      "exit": 0
+    },
+    {
+      "label": "preset-local",
+      "argv": [
+        "${CLI}",
+        "terrain",
+        "project",
+        "${RUN}/fixture/fixture.bcarto",
+        "preset-put",
+        "${REPOSITORY}/testdata/terrain/local-illumination/recipes/local-preset.json"
+      ],
+      "shell": "${CLI} terrain project ${RUN}/fixture/fixture.bcarto preset-put ${REPOSITORY}/testdata/terrain/local-illumination/recipes/local-preset.json",
+      "exit": 0
+    },
+    {
+      "label": "preset-sky",
+      "argv": [
+        "${CLI}",
+        "terrain",
+        "project",
+        "${RUN}/fixture/fixture.bcarto",
+        "preset-put",
+        "${REPOSITORY}/testdata/terrain/local-illumination/recipes/sky-preset.json"
+      ],
+      "shell": "${CLI} terrain project ${RUN}/fixture/fixture.bcarto preset-put ${REPOSITORY}/testdata/terrain/local-illumination/recipes/sky-preset.json",
+      "exit": 0
+    },
+    {
+      "label": "preset-combined",
+      "argv": [
+        "${CLI}",
+        "terrain",
+        "project",
+        "${RUN}/fixture/fixture.bcarto",
+        "preset-put",
+        "${REPOSITORY}/testdata/terrain/local-illumination/recipes/combined-preset.json"
+      ],
+      "shell": "${CLI} terrain project ${RUN}/fixture/fixture.bcarto preset-put ${REPOSITORY}/testdata/terrain/local-illumination/recipes/combined-preset.json",
+      "exit": 0
+    },
+    {
+      "label": "validate",
+      "argv": [
+        "${CLI}",
+        "terrain",
+        "project",
+        "${RUN}/fixture/fixture.bcarto",
+        "validate",
+        "7feb7663-0f03-4101-8760-9802969e6fac"
+      ],
+      "shell": "${CLI} terrain project ${RUN}/fixture/fixture.bcarto validate 7feb7663-0f03-4101-8760-9802969e6fac",
+      "exit": 0
+    }
+  ],
+  "scope": "Fixed source/grid/graph semantics; regenerated UUIDs, manifests, timestamps and absence of unrelated vectors/presets are not historical package byte identity.",
+  "layer": "7feb7663-0f03-4101-8760-9802969e6fac",
+  "package_inventory": {
+    "assets/terrain/0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0.bin": {
+      "bytes": 729,
+      "sha256": "0df9aa6095e73958ee138f81d3ab4621f12425b8117fe7dfd21b2a678f7235f0"
+    },
+    "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+      "bytes": 1049710,
+      "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+    },
+    "manifest.json": {
+      "bytes": 105,
+      "sha256": "147358edbadd79d6dd22efb326266e1d384c7430a9794f1888a5fdfea7fec7cc"
+    },
+    "project.json": {
+      "bytes": 13536,
+      "sha256": "22c31392aa0a50c0cf035a22e591d118ad3ba4769d7e5784d536f94b98217047"
+    }
+  },
+  "cli_sha256": "40735306a2ea099767dc2d659bae7d9b610b635e34547287e86aea3c86bce394",
+  "projection_receipt": {
+    "source_crs": {
+      "kind": "proj",
+      "definition": "GEOGCRS[\"WGS 84\",ENSEMBLE[\"World Geodetic System 1984 ensemble\",MEMBER[\"World Geodetic System 1984 (Transit)\"],MEMBER[\"World Geodetic System 1984 (G730)\"],MEMBER[\"World Geodetic System 1984 (G873)\"],MEMBER[\"World Geodetic System 1984 (G1150)\"],MEMBER[\"World Geodetic System 1984 (G1674)\"],MEMBER[\"World Geodetic System 1984 (G1762)\"],MEMBER[\"World Geodetic System 1984 (G2139)\"],MEMBER[\"World Geodetic System 1984 (G2296)\"],ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]],ENSEMBLEACCURACY[2.0]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],CS[ellipsoidal,2],AXIS[\"geodetic latitude (Lat)\",north,ORDER[1],ANGLEUNIT[\"degree\",0.0174532925199433]],AXIS[\"geodetic longitude (Lon)\",east,ORDER[2],ANGLEUNIT[\"degree\",0.0174532925199433]],USAGE[SCOPE[\"Horizontal component of 3D system.\"],AREA[\"World.\"],BBOX[-90,-180,90,180]],ID[\"EPSG\",4326]]"
+    },
+    "processing_crs": {
+      "kind": "epsg",
+      "code": 2056
+    },
+    "pipeline": "+proj=pipeline +step +inv +proj=somerc +lat_0=46.9524055555556 +lon_0=7.43958333333333 +k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel +step +proj=push +v_3 +step +proj=cart +ellps=bessel +step +proj=helmert +x=674.374 +y=15.056 +z=405.346 +step +inv +proj=cart +ellps=WGS84 +step +proj=pop +v_3 +step +proj=unitconvert +xy_in=rad +xy_out=deg",
+    "area_of_interest_wgs84": {
+      "min_x": 7.546025000620871,
+      "min_y": 46.14729177898397,
+      "max_x": 7.596213496675223,
+      "max_y": 46.18270271700959
+    },
+    "source_epoch": null,
+    "processing_epoch": null,
+    "proj_version": "9.8.1",
+    "proj_db_sha256": "ba59d662d0e3e4d46b3b43e72dba5d25b8bbd1e1441c80f03cb70572aa8862b4",
+    "grids": []
+  }
+}

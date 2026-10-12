@@ -1,0 +1,129 @@
+{
+  "images": {
+    "local": {
+      "width": 1417,
+      "height": 1417,
+      "decoded_rgba_sha256": "c0c12d57ba023e41b1da13f607237f5ef00d18804ae56c367df69ede0b06528c",
+      "pHYs": [
+        11811,
+        11811,
+        1
+      ],
+      "opaque_pixels": 2007889,
+      "transparent_pixels": 0,
+      "non_gray_pixels": 0
+    },
+    "sky": {
+      "width": 1417,
+      "height": 1417,
+      "decoded_rgba_sha256": "75036fe41f7ce326cf0192eddc22b11911cfd1ae303f837e6b96d1083c3d33d0",
+      "pHYs": [
+        11811,
+        11811,
+        1
+      ],
+      "opaque_pixels": 2007889,
+      "transparent_pixels": 0,
+      "non_gray_pixels": 0
+    },
+    "combined": {
+      "width": 1417,
+      "height": 1417,
+      "decoded_rgba_sha256": "0a532bc4a681bcef1128e889bb5911001143a2336b5adc9d0b5d177c826c6856",
+      "pHYs": [
+        11811,
+        11811,
+        1
+      ],
+      "opaque_pixels": 2007889,
+      "transparent_pixels": 0,
+      "non_gray_pixels": 0
+    },
+    "sky-preview16": {
+      "width": 1417,
+      "height": 1417,
+      "decoded_rgba_sha256": "75036fe41f7ce326cf0192eddc22b11911cfd1ae303f837e6b96d1083c3d33d0",
+      "pHYs": [
+        11811,
+        11811,
+        1
+      ],
+      "opaque_pixels": 2007889,
+      "transparent_pixels": 0,
+      "non_gray_pixels": 0
+    },
+    "sky-final8": {
+      "width": 1417,
+      "height": 1417,
+      "decoded_rgba_sha256": "e632fd56d8598772711b2cefeb5d20e7c9379b817488aa872350fdb7e83a0d4e",
+      "pHYs": [
+        11811,
+        11811,
+        1
+      ],
+      "opaque_pixels": 2007889,
+      "transparent_pixels": 0,
+      "non_gray_pixels": 0
+    }
+  },
+  "comparisons": {
+    "preview_only_decoded_exact": true,
+    "preview_only_file_exact": true,
+    "final_changed_pixel_count": 1498103,
+    "total_pixels": 2007889,
+    "final_changed_pixel_fraction": 0.7461084751198896,
+    "max_rgb_code_difference": 11,
+    "mean_absolute_rgb_code_difference": 1.3589660583827095,
+    "linear_max_absolute_difference": 0.09181249694802995,
+    "linear_rmse": 0.01452297383971329,
+    "alpha_exact": true,
+    "largest_difference_control": {
+      "pixel_xy": [
+        1119,
+        977
+      ],
+      "world_xy": [
+        2611101.8231811235,
+        1112052.8809236584
+      ],
+      "sky32_code": 237,
+      "sky8_code": 248
+    },
+    "world_files_exact": true,
+    "world_file_coefficients": [
+      2.117148906139732,
+      0.0,
+      0.0,
+      -2.117148906139732,
+      2608732.733555153,
+      1114121.335404957
+    ],
+    "world_file_literal_max_error_m": 0.0,
+    "projection_files_exact": true,
+    "reference_limit": "No independent same-grid numerical8/60 export reference was available; this is an actual schedule discriminator, not an independent numerical oracle.",
+    "local_differs_from_sky": true,
+    "combined_differs_from_sky": true,
+    "normalized_document_diffs": {
+      "sky-preview16": [
+        [
+          "/pipeline/nodes/0/operation/preview/directions",
+          8,
+          16
+        ]
+      ],
+      "sky-final8": [
+        [
+          "/pipeline/nodes/0/operation/final_sampling/directions",
+          32,
+          8
+        ],
+        [
+          "/pipeline/nodes/0/operation/final_sampling/sample_spacing_m",
+          30.0,
+          60.0
+        ]
+      ]
+    }
+  },
+  "checks": "asserted all five images1417\u00b2,allopaque,grayscale,world/PRJidentical,Preview exact,Final distinct; raw metrics have no fitted pass tolerance"
+}

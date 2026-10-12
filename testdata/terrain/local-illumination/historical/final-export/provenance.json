@@ -1,0 +1,22 @@
+{
+  "binary": "/tmp/m2-315-native/bin/carto-cd6496a",
+  "binary_bytes": 98121208,
+  "binary_sha256": "40735306a2ea099767dc2d659bae7d9b610b635e34547287e86aea3c86bce394",
+  "source_commit": "cd6496ac254fdb0a2ed7108165407174ee045351",
+  "merged_export": "a98be4e6d5aef806aeba04ad9a9265a6b1023048",
+  "source_package": "/tmp/m2-312-native/local-sky-saveas.bcarto",
+  "mode": "functional checks, not timings",
+  "physical_page_mm": [
+    120,
+    120
+  ],
+  "dpi": 300,
+  "extent": [
+    2608731.6749807,
+    1111122.39397941,
+    2611731.6749807,
+    1114122.39397941
+  ],
+  "stored_scale": 25000,
+  "read_only_export": true
+}

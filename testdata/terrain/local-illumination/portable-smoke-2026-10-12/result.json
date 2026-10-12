@@ -1,0 +1,47 @@
+{
+  "status": "PASS",
+  "prepare_commands": 6,
+  "export_commands": 18,
+  "all_24_exit_zero": true,
+  "outputs": 5,
+  "unique_new_png_payloads": 4,
+  "existing_historical_sidecars_reused": 10,
+  "source_and_each_export_package_unchanged": true,
+  "actual_artifact_hashes_verified": 15,
+  "world_files_six_finite_coefficients": 5,
+  "preview_png_and_decoded_exact": true,
+  "final_changed_pixels": 1498102,
+  "total_pixels": 2007889,
+  "final_changed_fraction": 0.7461079770843906,
+  "max_final_difference_code": 11,
+  "alpha_georeferencing_exact": true,
+  "historical_png_byte_or_decoded_identity": false,
+  "historical_pixel_differences": {
+    "local": {
+      "changed_pixels": 18,
+      "max_absolute_rgba_code_difference": 1,
+      "alpha_changed_pixels": 0
+    },
+    "sky": {
+      "changed_pixels": 1,
+      "max_absolute_rgba_code_difference": 1,
+      "alpha_changed_pixels": 0
+    },
+    "combined": {
+      "changed_pixels": 10,
+      "max_absolute_rgba_code_difference": 1,
+      "alpha_changed_pixels": 0
+    },
+    "sky-preview16": {
+      "changed_pixels": 1,
+      "max_absolute_rgba_code_difference": 1,
+      "alpha_changed_pixels": 0
+    },
+    "sky-final8": {
+      "changed_pixels": 3,
+      "max_absolute_rgba_code_difference": 1,
+      "alpha_changed_pixels": 0
+    }
+  },
+  "historical_difference_policy": "Descriptive comparison only. No acceptance tolerance or backend explanation is assigned. The helper gate is within-run Preview invariance and Final sensitivity."
+}

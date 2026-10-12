@@ -1,0 +1,254 @@
+[
+  {
+    "file": "alps-mattertal-classic-final.json",
+    "png": {
+      "bytes": 8260,
+      "sha256": "1caa28791ede24edd65f5c7e894231c269435c5828b396d0072336b4adc26ba5"
+    },
+    "quality": "final",
+    "rendered_backend": "cpu",
+    "parity": null
+  },
+  {
+    "file": "alps-mattertal-local-final.json",
+    "png": {
+      "bytes": 8017,
+      "sha256": "89b13f7ead76dcdc95a94145b1ea5d03f2ce7e2ac447fc6227341e5d69d607f2"
+    },
+    "quality": "final",
+    "rendered_backend": "cpu",
+    "parity": {
+      "max_error": [
+        2.384185791015625e-07,
+        2.384185791015625e-07,
+        0.0
+      ],
+      "valid": [
+        29243,
+        1697,
+        0
+      ],
+      "invalid": [
+        2006,
+        874,
+        1488
+      ],
+      "metal_windows": 18,
+      "cpu_fallback_windows": 0,
+      "reasons": []
+    }
+  },
+  {
+    "file": "alps-mattertal-local-preview.json",
+    "png": {
+      "bytes": 8017,
+      "sha256": "89b13f7ead76dcdc95a94145b1ea5d03f2ce7e2ac447fc6227341e5d69d607f2"
+    },
+    "quality": "preview",
+    "rendered_backend": "cpu",
+    "parity": {
+      "max_error": [
+        2.384185791015625e-07,
+        2.384185791015625e-07,
+        0.0
+      ],
+      "valid": [
+        29243,
+        1697,
+        0
+      ],
+      "invalid": [
+        2006,
+        874,
+        1488
+      ],
+      "metal_windows": 18,
+      "cpu_fallback_windows": 0,
+      "reasons": []
+    }
+  },
+  {
+    "file": "alps-mattertal-sky-final.json",
+    "png": {
+      "bytes": 4456,
+      "sha256": "8f166f90838298252be3859041b707cb10d38b3c7a99f2178929a95d3f8cba61"
+    },
+    "quality": "final",
+    "rendered_backend": "cpu",
+    "parity": {
+      "max_error": [
+        5.960464477539063e-08,
+        5.960464477539063e-08,
+        0.0
+      ],
+      "valid": [
+        20011,
+        1269,
+        0
+      ],
+      "invalid": [
+        11238,
+        1302,
+        1488
+      ],
+      "metal_windows": 18,
+      "cpu_fallback_windows": 0,
+      "reasons": []
+    }
+  },
+  {
+    "file": "alps-mattertal-sky-preview.json",
+    "png": {
+      "bytes": 4226,
+      "sha256": "dafd8f45570253933bf18f94f5ae9bdb2a09dd360f0eff314ba08b0716891802"
+    },
+    "quality": "preview",
+    "rendered_backend": "cpu",
+    "parity": {
+      "max_error": [
+        5.960464477539063e-08,
+        5.960464477539063e-08,
+        0.0
+      ],
+      "valid": [
+        20011,
+        1269,
+        0
+      ],
+      "invalid": [
+        11238,
+        1302,
+        1488
+      ],
+      "metal_windows": 18,
+      "cpu_fallback_windows": 0,
+      "reasons": []
+    }
+  },
+  {
+    "file": "coast-somme-classic-final.json",
+    "png": {
+      "bytes": 4464,
+      "sha256": "d5944f7def3fcebc0bcb3105243f8864082665591defe3532d0eb63db1a80498"
+    },
+    "quality": "final",
+    "rendered_backend": "cpu",
+    "parity": null
+  },
+  {
+    "file": "coast-somme-local-final.json",
+    "png": {
+      "bytes": 4156,
+      "sha256": "677ff0a3e967608dea198108b5136a8f66f7a57b7d8af5716eae0f3bc261f10e"
+    },
+    "quality": "final",
+    "rendered_backend": "cpu",
+    "parity": {
+      "max_error": [
+        1.7881393432617188e-07,
+        1.1920928955078125e-07,
+        0.0
+      ],
+      "valid": [
+        29243,
+        1697,
+        0
+      ],
+      "invalid": [
+        2006,
+        874,
+        1488
+      ],
+      "metal_windows": 18,
+      "cpu_fallback_windows": 0,
+      "reasons": []
+    }
+  },
+  {
+    "file": "coast-somme-local-preview.json",
+    "png": {
+      "bytes": 4156,
+      "sha256": "677ff0a3e967608dea198108b5136a8f66f7a57b7d8af5716eae0f3bc261f10e"
+    },
+    "quality": "preview",
+    "rendered_backend": "cpu",
+    "parity": {
+      "max_error": [
+        1.7881393432617188e-07,
+        1.1920928955078125e-07,
+        0.0
+      ],
+      "valid": [
+        29243,
+        1697,
+        0
+      ],
+      "invalid": [
+        2006,
+        874,
+        1488
+      ],
+      "metal_windows": 18,
+      "cpu_fallback_windows": 0,
+      "reasons": []
+    }
+  },
+  {
+    "file": "coast-somme-sky-final.json",
+    "png": {
+      "bytes": 2738,
+      "sha256": "eaaa955870fa8ebad63ab43ffb3dd68c4987f995614aeb9d041cb078d9feb735"
+    },
+    "quality": "final",
+    "rendered_backend": "cpu",
+    "parity": {
+      "max_error": [
+        1.1920928955078125e-07,
+        1.1920928955078125e-07,
+        0.0
+      ],
+      "valid": [
+        20011,
+        1269,
+        0
+      ],
+      "invalid": [
+        11238,
+        1302,
+        1488
+      ],
+      "metal_windows": 18,
+      "cpu_fallback_windows": 0,
+      "reasons": []
+    }
+  },
+  {
+    "file": "coast-somme-sky-preview.json",
+    "png": {
+      "bytes": 2424,
+      "sha256": "8aeb13aae97b2af2c514aa5bfcb5358de40c071c50604c62fa5811a8768d3fdb"
+    },
+    "quality": "preview",
+    "rendered_backend": "cpu",
+    "parity": {
+      "max_error": [
+        1.1920928955078125e-07,
+        1.1920928955078125e-07,
+        0.0
+      ],
+      "valid": [
+        20011,
+        1269,
+        0
+      ],
+      "invalid": [
+        11238,
+        1302,
+        1488
+      ],
+      "metal_windows": 18,
+      "cpu_fallback_windows": 0,
+      "reasons": []
+    }
+  }
+]

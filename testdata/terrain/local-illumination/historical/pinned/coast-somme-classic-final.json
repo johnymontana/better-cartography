@@ -1,0 +1,69 @@
+{
+  "source_fixture": "coast-somme.tif",
+  "source_sha256": "543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24",
+  "source_attribution_manifest": "testdata/terrain/sources.json",
+  "processing_grid": {
+    "crs": {
+      "kind": "epsg",
+      "code": 32631
+    },
+    "origin": [
+      399061.64057758,
+      5560814.833407
+    ],
+    "resolution_m": 30.0,
+    "width": 97,
+    "height": 91
+  },
+  "pipeline": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "00000000-0000-4000-8000-000000000312",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "classic",
+          "elevation": {
+            "input": "original_elevation"
+          },
+          "algorithm": "horn_lambert_v1",
+          "azimuth_deg": 315.0,
+          "altitude_deg": 45.0,
+          "z_factor": 1.0
+        }
+      }
+    ],
+    "output": {
+      "input": "node",
+      "id": "00000000-0000-4000-8000-000000000312"
+    }
+  },
+  "quality": "final",
+  "rendered_backend": "cpu",
+  "execution_stats": {
+    "source_ns": 26619542,
+    "crop_ns": 41,
+    "nodes": [
+      {
+        "node": "00000000-0000-4000-8000-000000000312",
+        "backend": "Cpu",
+        "fallback": null,
+        "wall_ns": 7534542,
+        "cpu_ns": 7274416,
+        "upload_ns": 0,
+        "gpu_ns": 0,
+        "readback_ns": 0,
+        "output_bytes": 52962
+      }
+    ],
+    "peak_terrain_bytes": 235006,
+    "cache_hits": 0
+  },
+  "parity_evidence": null,
+  "parity_tolerance": 0.0001,
+  "float_and_valid_sha256": "cc953ea4cf64317e85d3545df4f886462fae48feeb7a04117d20bdf139e3619d",
+  "png_sha256": "d5944f7def3fcebc0bcb3105243f8864082665591defe3532d0eb63db1a80498",
+  "display_transfer": "linear grayscale to sRGB; invalid pixels canonical transparent black",
+  "purpose": "algorithm comparison only; not map canvas/export or cartographer acceptance"
+}

@@ -1,0 +1,4322 @@
+{
+  "scope": "Independent read-only decoding and byte comparison; descriptive differences, no tolerance or backend inference",
+  "cases": {
+    "local": {
+      "new": {
+        "file_sha256": "165e80d63e7297af3a42f36059ed55cb9a9e2452f2d234daf203b02737e6630d",
+        "file_bytes": 463436,
+        "width": 1417,
+        "height": 1417,
+        "pHYs": [
+          11811,
+          11811,
+          1
+        ],
+        "chunks": [
+          {
+            "type": "IHDR",
+            "bytes": 13
+          },
+          {
+            "type": "pHYs",
+            "bytes": 9
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 3244
+          },
+          {
+            "type": "IDAT",
+            "bytes": 6
+          },
+          {
+            "type": "IEND",
+            "bytes": 0
+          }
+        ],
+        "filters": {
+          "4": 1417
+        },
+        "decoded_rgba_sha256": "051673db8f788c50b1bb52e7dcceec0eaa7339a6c15375e60a168d8c2f8b2866"
+      },
+      "historical": {
+        "file_sha256": "62adc4f679e5d66aefddc6a28757adeb62d42efcd01eb77764b68501d46d5819",
+        "file_bytes": 463452,
+        "width": 1417,
+        "height": 1417,
+        "pHYs": [
+          11811,
+          11811,
+          1
+        ],
+        "chunks": [
+          {
+            "type": "IHDR",
+            "bytes": 13
+          },
+          {
+            "type": "pHYs",
+            "bytes": 9
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 3260
+          },
+          {
+            "type": "IDAT",
+            "bytes": 6
+          },
+          {
+            "type": "IEND",
+            "bytes": 0
+          }
+        ],
+        "filters": {
+          "4": 1417
+        },
+        "decoded_rgba_sha256": "c0c12d57ba023e41b1da13f607237f5ef00d18804ae56c367df69ede0b06528c"
+      },
+      "byte_equal": false,
+      "decoded_equal": false,
+      "changed_pixels": 18,
+      "total_pixels": 2007889,
+      "rgb_changed_pixels": 18,
+      "alpha_changed_pixels": 0,
+      "max_absolute_rgba_code_difference": 1,
+      "per_pixel_max_difference_histogram": {
+        "0": 2007871,
+        "1": 18
+      },
+      "first_changed_examples": [
+        {
+          "pixel_xy": [
+            630,
+            149
+          ],
+          "historical_rgba": [
+            175,
+            175,
+            175,
+            255
+          ],
+          "new_rgba": [
+            174,
+            174,
+            174,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            1391,
+            153
+          ],
+          "historical_rgba": [
+            229,
+            229,
+            229,
+            255
+          ],
+          "new_rgba": [
+            228,
+            228,
+            228,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            968,
+            195
+          ],
+          "historical_rgba": [
+            253,
+            253,
+            253,
+            255
+          ],
+          "new_rgba": [
+            252,
+            252,
+            252,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            411,
+            412
+          ],
+          "historical_rgba": [
+            187,
+            187,
+            187,
+            255
+          ],
+          "new_rgba": [
+            186,
+            186,
+            186,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            961,
+            449
+          ],
+          "historical_rgba": [
+            248,
+            248,
+            248,
+            255
+          ],
+          "new_rgba": [
+            249,
+            249,
+            249,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            1287,
+            457
+          ],
+          "historical_rgba": [
+            215,
+            215,
+            215,
+            255
+          ],
+          "new_rgba": [
+            214,
+            214,
+            214,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            331,
+            516
+          ],
+          "historical_rgba": [
+            174,
+            174,
+            174,
+            255
+          ],
+          "new_rgba": [
+            173,
+            173,
+            173,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            465,
+            536
+          ],
+          "historical_rgba": [
+            128,
+            128,
+            128,
+            255
+          ],
+          "new_rgba": [
+            127,
+            127,
+            127,
+            255
+          ]
+        }
+      ]
+    },
+    "sky": {
+      "new": {
+        "file_sha256": "f9b52e5a6f80a4436edf3e970e6995d3af4992f7a7680117e7ca6dbd06dc7836",
+        "file_bytes": 313615,
+        "width": 1417,
+        "height": 1417,
+        "pHYs": [
+          11811,
+          11811,
+          1
+        ],
+        "chunks": [
+          {
+            "type": "IHDR",
+            "bytes": 13
+          },
+          {
+            "type": "pHYs",
+            "bytes": 9
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 1311
+          },
+          {
+            "type": "IDAT",
+            "bytes": 6
+          },
+          {
+            "type": "IEND",
+            "bytes": 0
+          }
+        ],
+        "filters": {
+          "4": 1299,
+          "2": 117,
+          "1": 1
+        },
+        "decoded_rgba_sha256": "3a91a075e74fb4303cea852b9bf0de49c4ed1c3ac524c6e5bf51d57355eb8d53"
+      },
+      "historical": {
+        "file_sha256": "fd7fcd637394f00a97b683bf3f367023ee9aa4ac8bb1c7525ac880bc067268f6",
+        "file_bytes": 313617,
+        "width": 1417,
+        "height": 1417,
+        "pHYs": [
+          11811,
+          11811,
+          1
+        ],
+        "chunks": [
+          {
+            "type": "IHDR",
+            "bytes": 13
+          },
+          {
+            "type": "pHYs",
+            "bytes": 9
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 1313
+          },
+          {
+            "type": "IDAT",
+            "bytes": 6
+          },
+          {
+            "type": "IEND",
+            "bytes": 0
+          }
+        ],
+        "filters": {
+          "4": 1299,
+          "2": 117,
+          "1": 1
+        },
+        "decoded_rgba_sha256": "75036fe41f7ce326cf0192eddc22b11911cfd1ae303f837e6b96d1083c3d33d0"
+      },
+      "byte_equal": false,
+      "decoded_equal": false,
+      "changed_pixels": 1,
+      "total_pixels": 2007889,
+      "rgb_changed_pixels": 1,
+      "alpha_changed_pixels": 0,
+      "max_absolute_rgba_code_difference": 1,
+      "per_pixel_max_difference_histogram": {
+        "0": 2007888,
+        "1": 1
+      },
+      "first_changed_examples": [
+        {
+          "pixel_xy": [
+            165,
+            510
+          ],
+          "historical_rgba": [
+            239,
+            239,
+            239,
+            255
+          ],
+          "new_rgba": [
+            238,
+            238,
+            238,
+            255
+          ]
+        }
+      ]
+    },
+    "combined": {
+      "new": {
+        "file_sha256": "c8c78eb48e5d1a2155285f1bedb888ce0bfe0ef560f01bdf69c834ca22d0caf5",
+        "file_bytes": 411398,
+        "width": 1417,
+        "height": 1417,
+        "pHYs": [
+          11811,
+          11811,
+          1
+        ],
+        "chunks": [
+          {
+            "type": "IHDR",
+            "bytes": 13
+          },
+          {
+            "type": "pHYs",
+            "bytes": 9
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 502
+          },
+          {
+            "type": "IDAT",
+            "bytes": 6
+          },
+          {
+            "type": "IEND",
+            "bytes": 0
+          }
+        ],
+        "filters": {
+          "4": 1416,
+          "2": 1
+        },
+        "decoded_rgba_sha256": "3dfdf47e64a91da313e8f1a5e0fb505dd378ef83adf69a1055524e09ebb60d5a"
+      },
+      "historical": {
+        "file_sha256": "bb28ccca228cc00266dfc180a5f6f12614d972da5a51fc396e9e9ee356f9b3b7",
+        "file_bytes": 411401,
+        "width": 1417,
+        "height": 1417,
+        "pHYs": [
+          11811,
+          11811,
+          1
+        ],
+        "chunks": [
+          {
+            "type": "IHDR",
+            "bytes": 13
+          },
+          {
+            "type": "pHYs",
+            "bytes": 9
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 505
+          },
+          {
+            "type": "IDAT",
+            "bytes": 6
+          },
+          {
+            "type": "IEND",
+            "bytes": 0
+          }
+        ],
+        "filters": {
+          "4": 1416,
+          "2": 1
+        },
+        "decoded_rgba_sha256": "0a532bc4a681bcef1128e889bb5911001143a2336b5adc9d0b5d177c826c6856"
+      },
+      "byte_equal": false,
+      "decoded_equal": false,
+      "changed_pixels": 10,
+      "total_pixels": 2007889,
+      "rgb_changed_pixels": 10,
+      "alpha_changed_pixels": 0,
+      "max_absolute_rgba_code_difference": 1,
+      "per_pixel_max_difference_histogram": {
+        "0": 2007879,
+        "1": 10
+      },
+      "first_changed_examples": [
+        {
+          "pixel_xy": [
+            1160,
+            43
+          ],
+          "historical_rgba": [
+            246,
+            246,
+            246,
+            255
+          ],
+          "new_rgba": [
+            245,
+            245,
+            245,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            1302,
+            100
+          ],
+          "historical_rgba": [
+            227,
+            227,
+            227,
+            255
+          ],
+          "new_rgba": [
+            226,
+            226,
+            226,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            727,
+            243
+          ],
+          "historical_rgba": [
+            194,
+            194,
+            194,
+            255
+          ],
+          "new_rgba": [
+            193,
+            193,
+            193,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            809,
+            293
+          ],
+          "historical_rgba": [
+            246,
+            246,
+            246,
+            255
+          ],
+          "new_rgba": [
+            245,
+            245,
+            245,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            1398,
+            440
+          ],
+          "historical_rgba": [
+            221,
+            221,
+            221,
+            255
+          ],
+          "new_rgba": [
+            220,
+            220,
+            220,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            413,
+            532
+          ],
+          "historical_rgba": [
+            167,
+            167,
+            167,
+            255
+          ],
+          "new_rgba": [
+            166,
+            166,
+            166,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            282,
+            775
+          ],
+          "historical_rgba": [
+            164,
+            164,
+            164,
+            255
+          ],
+          "new_rgba": [
+            163,
+            163,
+            163,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            41,
+            1051
+          ],
+          "historical_rgba": [
+            151,
+            151,
+            151,
+            255
+          ],
+          "new_rgba": [
+            150,
+            150,
+            150,
+            255
+          ]
+        }
+      ]
+    },
+    "sky-preview16": {
+      "new": {
+        "file_sha256": "f9b52e5a6f80a4436edf3e970e6995d3af4992f7a7680117e7ca6dbd06dc7836",
+        "file_bytes": 313615,
+        "width": 1417,
+        "height": 1417,
+        "pHYs": [
+          11811,
+          11811,
+          1
+        ],
+        "chunks": [
+          {
+            "type": "IHDR",
+            "bytes": 13
+          },
+          {
+            "type": "pHYs",
+            "bytes": 9
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 1311
+          },
+          {
+            "type": "IDAT",
+            "bytes": 6
+          },
+          {
+            "type": "IEND",
+            "bytes": 0
+          }
+        ],
+        "filters": {
+          "4": 1299,
+          "2": 117,
+          "1": 1
+        },
+        "decoded_rgba_sha256": "3a91a075e74fb4303cea852b9bf0de49c4ed1c3ac524c6e5bf51d57355eb8d53"
+      },
+      "historical": {
+        "file_sha256": "fd7fcd637394f00a97b683bf3f367023ee9aa4ac8bb1c7525ac880bc067268f6",
+        "file_bytes": 313617,
+        "width": 1417,
+        "height": 1417,
+        "pHYs": [
+          11811,
+          11811,
+          1
+        ],
+        "chunks": [
+          {
+            "type": "IHDR",
+            "bytes": 13
+          },
+          {
+            "type": "pHYs",
+            "bytes": 9
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 1313
+          },
+          {
+            "type": "IDAT",
+            "bytes": 6
+          },
+          {
+            "type": "IEND",
+            "bytes": 0
+          }
+        ],
+        "filters": {
+          "4": 1299,
+          "2": 117,
+          "1": 1
+        },
+        "decoded_rgba_sha256": "75036fe41f7ce326cf0192eddc22b11911cfd1ae303f837e6b96d1083c3d33d0"
+      },
+      "byte_equal": false,
+      "decoded_equal": false,
+      "changed_pixels": 1,
+      "total_pixels": 2007889,
+      "rgb_changed_pixels": 1,
+      "alpha_changed_pixels": 0,
+      "max_absolute_rgba_code_difference": 1,
+      "per_pixel_max_difference_histogram": {
+        "0": 2007888,
+        "1": 1
+      },
+      "first_changed_examples": [
+        {
+          "pixel_xy": [
+            165,
+            510
+          ],
+          "historical_rgba": [
+            239,
+            239,
+            239,
+            255
+          ],
+          "new_rgba": [
+            238,
+            238,
+            238,
+            255
+          ]
+        }
+      ]
+    },
+    "sky-final8": {
+      "new": {
+        "file_sha256": "3f9a35b128080d6249a9af20f405135938f8c6abdea1249c169e6ea17808f83c",
+        "file_bytes": 295316,
+        "width": 1417,
+        "height": 1417,
+        "pHYs": [
+          11811,
+          11811,
+          1
+        ],
+        "chunks": [
+          {
+            "type": "IHDR",
+            "bytes": 13
+          },
+          {
+            "type": "pHYs",
+            "bytes": 9
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 3552
+          },
+          {
+            "type": "IDAT",
+            "bytes": 6
+          },
+          {
+            "type": "IEND",
+            "bytes": 0
+          }
+        ],
+        "filters": {
+          "4": 1235,
+          "2": 158,
+          "1": 24
+        },
+        "decoded_rgba_sha256": "0e6fb8fa59e126a4087beeb797a6f2c0a0376feb724ebbb0253cfa83872f1d30"
+      },
+      "historical": {
+        "file_sha256": "5b77f27bf330be555bd3b669d2537fd05e988ee17c7ece9a4c2a171dda77ac4a",
+        "file_bytes": 295314,
+        "width": 1417,
+        "height": 1417,
+        "pHYs": [
+          11811,
+          11811,
+          1
+        ],
+        "chunks": [
+          {
+            "type": "IHDR",
+            "bytes": 13
+          },
+          {
+            "type": "pHYs",
+            "bytes": 9
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 4096
+          },
+          {
+            "type": "IDAT",
+            "bytes": 3550
+          },
+          {
+            "type": "IDAT",
+            "bytes": 6
+          },
+          {
+            "type": "IEND",
+            "bytes": 0
+          }
+        ],
+        "filters": {
+          "4": 1235,
+          "2": 158,
+          "1": 24
+        },
+        "decoded_rgba_sha256": "e632fd56d8598772711b2cefeb5d20e7c9379b817488aa872350fdb7e83a0d4e"
+      },
+      "byte_equal": false,
+      "decoded_equal": false,
+      "changed_pixels": 3,
+      "total_pixels": 2007889,
+      "rgb_changed_pixels": 3,
+      "alpha_changed_pixels": 0,
+      "max_absolute_rgba_code_difference": 1,
+      "per_pixel_max_difference_histogram": {
+        "0": 2007886,
+        "1": 3
+      },
+      "first_changed_examples": [
+        {
+          "pixel_xy": [
+            557,
+            609
+          ],
+          "historical_rgba": [
+            220,
+            220,
+            220,
+            255
+          ],
+          "new_rgba": [
+            219,
+            219,
+            219,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            1065,
+            621
+          ],
+          "historical_rgba": [
+            224,
+            224,
+            224,
+            255
+          ],
+          "new_rgba": [
+            223,
+            223,
+            223,
+            255
+          ]
+        },
+        {
+          "pixel_xy": [
+            553,
+            635
+          ],
+          "historical_rgba": [
+            221,
+            221,
+            221,
+            255
+          ],
+          "new_rgba": [
+            222,
+            222,
+            222,
+            255
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "snapshot_date": "2026-10-12",
+  "status": "PASS source/settings/syntax/hash checks only",
+  "historical_export_files_unchanged": 79,
+  "historical_export_artifact_hashes": 15,
+  "pinned_images_verified": 10,
+  "pinned_png_bytes": 50914,
+  "parity_case_records_actual_metal": 8,
+  "portable_analyzer": "only argument/root and basename resolution differ from exact historical code",
+  "portable_fixture_and_export_scripts": "authored and source checked; NOT executed",
+  "new_builds_cli_renders_gui": "none",
+  "closure_condition": "Issue465 exact-current-base CI/merge remains the candidate acceptance gate; no new independent numerical-reference gate"
+}

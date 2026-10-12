@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "00000000-0000-4000-8000-000000000312",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "elevation": {
+          "input": "original_elevation"
+        },
+        "type": "local_curvature_light_v1",
+        "radius_m": 90.0,
+        "curvature_scale_per_m": 0.001,
+        "azimuth_deg": 315.0,
+        "altitude_deg": 45.0,
+        "z_factor": 1.0,
+        "max_turn_deg": 30.0,
+        "strength": 1.0
+      }
+    }
+  ],
+  "output": {
+    "input": "node",
+    "id": "00000000-0000-4000-8000-000000000312"
+  }
+}

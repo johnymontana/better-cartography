@@ -1,0 +1,18 @@
+{
+  "historical": {
+    "bytes": 5388,
+    "sha256": "a51e8148f3a9ae8a5ad94d528db97f3ef20de4e0d760b7019915cfdf4c6b15fd"
+  },
+  "portable": {
+    "bytes": 7494,
+    "sha256": "fd01d2f210a4077bc4c2c9a9823c4624256e41657ae8632681629d8e4c024a2c"
+  },
+  "only_changes": [
+    "argument-parsed output directory",
+    "PNG/PGW/PRJ paths resolved by original basename under selected run directory",
+    "reject optimized Python to preserve assertions",
+    "verify actual PNG/PGW/PRJ bytes and SHA against case receipts before decoding or metadata/equality claims",
+    "assert normalized document changes equal the exact permitted Preview/Final schedule fields and values"
+  ],
+  "numerical_checks_and_metrics": "Original decoder, pixel statistics and numeric bounds unchanged; additional artifact/graph admission assertions are unexecuted source changes"
+}

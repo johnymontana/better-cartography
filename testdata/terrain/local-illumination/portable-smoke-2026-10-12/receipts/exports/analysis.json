@@ -1,0 +1,201 @@
+{
+  "images": {
+    "local": {
+      "width": 1417,
+      "height": 1417,
+      "decoded_rgba_sha256": "051673db8f788c50b1bb52e7dcceec0eaa7339a6c15375e60a168d8c2f8b2866",
+      "pHYs": [
+        11811,
+        11811,
+        1
+      ],
+      "opaque_pixels": 2007889,
+      "transparent_pixels": 0,
+      "non_gray_pixels": 0
+    },
+    "sky": {
+      "width": 1417,
+      "height": 1417,
+      "decoded_rgba_sha256": "3a91a075e74fb4303cea852b9bf0de49c4ed1c3ac524c6e5bf51d57355eb8d53",
+      "pHYs": [
+        11811,
+        11811,
+        1
+      ],
+      "opaque_pixels": 2007889,
+      "transparent_pixels": 0,
+      "non_gray_pixels": 0
+    },
+    "combined": {
+      "width": 1417,
+      "height": 1417,
+      "decoded_rgba_sha256": "3dfdf47e64a91da313e8f1a5e0fb505dd378ef83adf69a1055524e09ebb60d5a",
+      "pHYs": [
+        11811,
+        11811,
+        1
+      ],
+      "opaque_pixels": 2007889,
+      "transparent_pixels": 0,
+      "non_gray_pixels": 0
+    },
+    "sky-preview16": {
+      "width": 1417,
+      "height": 1417,
+      "decoded_rgba_sha256": "3a91a075e74fb4303cea852b9bf0de49c4ed1c3ac524c6e5bf51d57355eb8d53",
+      "pHYs": [
+        11811,
+        11811,
+        1
+      ],
+      "opaque_pixels": 2007889,
+      "transparent_pixels": 0,
+      "non_gray_pixels": 0
+    },
+    "sky-final8": {
+      "width": 1417,
+      "height": 1417,
+      "decoded_rgba_sha256": "0e6fb8fa59e126a4087beeb797a6f2c0a0376feb724ebbb0253cfa83872f1d30",
+      "pHYs": [
+        11811,
+        11811,
+        1
+      ],
+      "opaque_pixels": 2007889,
+      "transparent_pixels": 0,
+      "non_gray_pixels": 0
+    }
+  },
+  "comparisons": {
+    "preview_only_decoded_exact": true,
+    "preview_only_file_exact": true,
+    "final_changed_pixel_count": 1498102,
+    "total_pixels": 2007889,
+    "final_changed_pixel_fraction": 0.7461079770843906,
+    "max_rgb_code_difference": 11,
+    "mean_absolute_rgb_code_difference": 1.3589660583827095,
+    "linear_max_absolute_difference": 0.09181249694802995,
+    "linear_rmse": 0.014522983313013335,
+    "alpha_exact": true,
+    "largest_difference_control": {
+      "pixel_xy": [
+        1119,
+        977
+      ],
+      "world_xy": [
+        2611101.8231811235,
+        1112052.8809236584
+      ],
+      "sky32_code": 237,
+      "sky8_code": 248
+    },
+    "world_files_exact": true,
+    "world_file_coefficients": [
+      2.117148906139732,
+      0.0,
+      0.0,
+      -2.117148906139732,
+      2608732.733555153,
+      1114121.335404957
+    ],
+    "world_file_literal_max_error_m": 0.0,
+    "projection_files_exact": true,
+    "reference_limit": "No independent same-grid numerical8/60 export reference was available; this is an actual schedule discriminator, not an independent numerical oracle.",
+    "local_differs_from_sky": true,
+    "combined_differs_from_sky": true,
+    "normalized_document_diffs": {
+      "sky-preview16": [
+        [
+          "/pipeline/nodes/0/operation/preview/directions",
+          8,
+          16
+        ]
+      ],
+      "sky-final8": [
+        [
+          "/pipeline/nodes/0/operation/final_sampling/directions",
+          32,
+          8
+        ],
+        [
+          "/pipeline/nodes/0/operation/final_sampling/sample_spacing_m",
+          30.0,
+          60.0
+        ]
+      ]
+    }
+  },
+  "verified_artifacts": {
+    "local": {
+      "local-final-300.pgw": {
+        "bytes": 77,
+        "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+      },
+      "local-final-300.png": {
+        "bytes": 463436,
+        "sha256": "165e80d63e7297af3a42f36059ed55cb9a9e2452f2d234daf203b02737e6630d"
+      },
+      "local-final-300.prj": {
+        "bytes": 470,
+        "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+      }
+    },
+    "sky": {
+      "sky-final-300.pgw": {
+        "bytes": 77,
+        "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+      },
+      "sky-final-300.png": {
+        "bytes": 313615,
+        "sha256": "f9b52e5a6f80a4436edf3e970e6995d3af4992f7a7680117e7ca6dbd06dc7836"
+      },
+      "sky-final-300.prj": {
+        "bytes": 470,
+        "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+      }
+    },
+    "combined": {
+      "combined-final-300.pgw": {
+        "bytes": 77,
+        "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+      },
+      "combined-final-300.png": {
+        "bytes": 411398,
+        "sha256": "c8c78eb48e5d1a2155285f1bedb888ce0bfe0ef560f01bdf69c834ca22d0caf5"
+      },
+      "combined-final-300.prj": {
+        "bytes": 470,
+        "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+      }
+    },
+    "sky-preview16": {
+      "sky-preview16-final-300.pgw": {
+        "bytes": 77,
+        "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+      },
+      "sky-preview16-final-300.png": {
+        "bytes": 313615,
+        "sha256": "f9b52e5a6f80a4436edf3e970e6995d3af4992f7a7680117e7ca6dbd06dc7836"
+      },
+      "sky-preview16-final-300.prj": {
+        "bytes": 470,
+        "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+      }
+    },
+    "sky-final8": {
+      "sky-final8-final-300.pgw": {
+        "bytes": 77,
+        "sha256": "8dc101af35971bdb0dac864b0f9d58f887d8d7eb33d024d5daeee7f08d8b434d"
+      },
+      "sky-final8-final-300.png": {
+        "bytes": 295316,
+        "sha256": "3f9a35b128080d6249a9af20f405135938f8c6abdea1249c169e6ea17808f83c"
+      },
+      "sky-final8-final-300.prj": {
+        "bytes": 470,
+        "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+      }
+    }
+  },
+  "checks": "asserted actual PNG/PGW/PRJ hashes and exact permitted schedule changes; all five images1417\u00b2,allopaque,grayscale,world/PRJidentical,Preview exact,Final distinct; raw metrics have no fitted pass tolerance"
+}
