@@ -68,13 +68,13 @@ struct TerrainSettingsSheet: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Terrain · \(model.title)").font(.headline)
+                Text("Terrain · \(model.title)").font(.headline).lineLimit(1)
                 Spacer()
                 if model.locked { Label("Locked — read only", systemImage: "lock") }
                 Picker("Comparison", selection: Binding(get: { model.comparing }, set: model.compare)) {
                     Text("Current").tag(false)
                     Text("Original at editor open").tag(true)
-                }.pickerStyle(.segmented).frame(width: 330).disabled(model.locked || model.unavailable)
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 330).disabled(model.locked || model.unavailable)
                 Button("Reset to Original", action: model.reset).disabled(!model.editable)
             }
             if let status = document.state.terrainRenderStatus.first(where: { $0.layerId == model.layerID }) {
@@ -147,9 +147,13 @@ struct TerrainSettingsSheet: View {
                         else if let preset = selectedUser { model.applyPreset(preset, builtin: false) }
                     }.disabled(selectedBuiltin == nil && selectedUser == nil)
                     if let preset = selectedUser {
-                        Button("Rename") { model.renamePreset(preset, name: presetName, duplicate: false) }.disabled(presetName.isEmpty)
-                        Button("Duplicate") { model.renamePreset(preset, name: presetName, duplicate: true) }.disabled(presetName.isEmpty)
-                        Button("Remove") { model.removePreset(preset) }
+                        Button("Rename") {
+                            if model.renamePreset(preset, name: presetName, duplicate: false) { selectNamedPreset() }
+                        }.disabled(presetName.isEmpty)
+                        Button("Duplicate") {
+                            if model.renamePreset(preset, name: presetName, duplicate: true) { selectNamedPreset() }
+                        }.disabled(presetName.isEmpty)
+                        Button("Remove") { if model.removePreset(preset) { selectedPreset = "" } }
                     }
                 }
                 if let preset = selectedUser {
@@ -157,12 +161,20 @@ struct TerrainSettingsSheet: View {
                 }
                 HStack {
                     TextField("Preset name", text: $presetName)
-                    Button("Save Current As…") { model.savePreset(presetName) }.disabled(presetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Save Current As…") {
+                        if model.savePreset(presetName) { selectNamedPreset() }
+                    }.disabled(presetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 Text("User presets belong to this map. Names must be unique; built-ins remain unchanged. Apply, rename and reset each have one Undo step.")
                     .font(.caption).foregroundStyle(.secondary)
             }.disabled(!model.editable)
+                .onChange(of: model.presets.map(\.name)) {
+                    if selectedPreset.hasPrefix("user:"), selectedUser == nil { selectedPreset = "" }
+                }
         }
+    }
+    private func selectNamedPreset() {
+        selectedPreset = "user:" + presetName
     }
     private var selectedBuiltin: TerrainPresetSpec? { model.builtins.first { "builtin:" + $0.name == selectedPreset } }
     private var selectedUser: TerrainPresetSpec? { model.presets.first { "user:" + $0.name == selectedPreset } }

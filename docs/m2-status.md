@@ -470,8 +470,13 @@ controls, composition, presets, comparison and render cancellation. Its engine
 candidate passed formatting, strict workspace Clippy and 1,207 Rust tests with
 the GPU and pinned fixtures required (eight existing ignores). The integrated
 Debug app and 99 hostless tests across 15 suites pass with the document
-checkpoint correction below. Exact-current-base merge CI and the full native
-authoring matrix remain pending.
+checkpoint correction below. Exact local merge CI passed on head `97cb8d3`,
+base `2ceaf6c`, merge `570247fd148b282a83e983c0512e934e7aff848e`
+(tree `c592c8bea5f8680f0b1db9be949b9645dc7bf0b8`): all workflow run
+steps, 21 cache-helper tests, the Rust/app suites, smoke renders/export and
+interleaved scene comparisons. The largest scene regression was 0.7% against
+the 10% gate. Native inspection subsequently prompted small header/preset
+selection corrections; their final-head CI is separate.
 
 Native checking reproduced two document-boundary failures: AppKit's delayed
 change-count notification could omit a just-accepted terrain edit from immediate
@@ -509,7 +514,7 @@ Save As/Duplicate/actual Quit, draft cancellation and saved-package/asset equali
 in the short sequence. Panel actions preserve focused text Undo before document
 history; actual typing Undo/Redo and focus restoration after an invalid Duplicate
 or Quit alert pass. A same-node-ID preset replacement exposed a stale algorithm
-accessibility label; its narrow operation-identity correction awaits native
+accessibility label; its narrow operation-identity correction passed native
 verification. On the final lifecycle candidate, immediate Cmd-S without Return persisted a
 curve midpoint from 0.60 to 0.65, and immediate Quit with another pending draft
 persisted 0.70 and exited. Native reopen displayed 0.70. Invalid Quit retained
@@ -521,8 +526,31 @@ and invalid-draft vetoes. Artificial writer gates have independent deadlines;
 concurrent-write setup settles its prior event before holding I/O, while the
 decisive immediate-draft Save/Close regression has no intervening yield.
 
+Further native checks passed numeric altitude editing and a complete slider
+drag, each restored with one document Undo; Save, Save As and Duplicate retained
+an invalid numeric draft with a finite-number diagnostic, and Escape restored
+the accepted value. Removing a referenced operation without a replacement was
+refused. Explicit compatible replacement, bypass assignment, disabling and
+typed-node addition remained undoable. A missing required input stayed
+correctable, and reordering changed only list order, not the saved node inputs.
+Saving while comparing Original left comparison and saved Current. Reset to
+Original was one Undo. Preset collisions refused silent replacement; rename,
+duplicate and explicit replacement persisted, and each tested Undo restored
+only that command. Replacement Undo preserved the independent terrain edit.
+Preset selection now follows successful save/rename/duplicate and clears when
+Undo removes its selected entry; failed commands retain the selection.
+
+Locked settings remained readable with mutation controls disabled. Verify
+Sources reported matching saved revisions. A cancelled render stayed cancelled
+after a canvas pan and editor reopen; explicit Retry started work again. Closing
+the parent during that work returned to the other open document. These are
+functional Debug checks, not Release latency/RSS qualification. Remaining
+composition, diagnostic and quality checks continue with the integrated export
+build; opaque request identity and draft/history races are covered separately
+by engine and hostless tests.
+
 These newly reproduced paths do not establish a fix for the older, unreproduced
 M1 Save hang (#293, open in M6). #36 remains open for remaining native composition,
-preset, lock and cancellation checks, the unaided cartographer walkthrough under
+diagnostic and quality checks, the unaided cartographer walkthrough under
 300 seconds, and Final export equivalence through #315. No human M2 approval is
 inferred from automated or computer-use results.

@@ -486,20 +486,20 @@ final class TerrainEditorController {
             return try engine.applyTerrainPreset(layerId: layerID, name: preset.name)
         }
     }
-    func savePreset(_ name: String) { command("Save terrain preset") { try $0.saveNewTerrainPreset(layerId: layerID, name: name) } }
+    func savePreset(_ name: String) -> Bool { command("Save terrain preset") { try $0.saveNewTerrainPreset(layerId: layerID, name: name) } }
     func replacePreset(_ preset: TerrainPresetSpec) {
         command("Replace terrain preset") { try $0.replaceTerrainPreset(layerId: layerID, name: preset.name, expectedRevision: preset.revision) }
     }
-    func removePreset(_ preset: TerrainPresetSpec) { command("Remove terrain preset") { try $0.removeTerrainPreset(name: preset.name) } }
-    func renamePreset(_ preset: TerrainPresetSpec, name: String, duplicate: Bool) {
+    func removePreset(_ preset: TerrainPresetSpec) -> Bool { command("Remove terrain preset") { try $0.removeTerrainPreset(name: preset.name) } }
+    func renamePreset(_ preset: TerrainPresetSpec, name: String, duplicate: Bool) -> Bool {
         command(duplicate ? "Duplicate terrain preset" : "Rename terrain preset") {
             if duplicate { return try $0.duplicateTerrainPreset(name: preset.name, expectedRevision: preset.revision, newName: name) }
             return try $0.renameTerrainPreset(name: preset.name, expectedRevision: preset.revision, newName: name)
         }
     }
 
-    private func command(_ title: String, _ action: (Engine) throws -> Bool) {
-        guard flush() else { return }
+    @discardableResult private func command(_ title: String, _ action: (Engine) throws -> Bool) -> Bool {
+        guard flush() else { return false }
         do {
             let document = try permission()
             if try action(document.engine) {
@@ -508,7 +508,11 @@ final class TerrainEditorController {
             }
             error = nil
             reload()
-        } catch { self.error = TerrainEditorError.message(error) }
+            return true
+        } catch {
+            self.error = TerrainEditorError.message(error)
+            return false
+        }
     }
 
     func verifySources() {
