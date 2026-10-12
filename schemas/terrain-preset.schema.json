@@ -341,6 +341,133 @@
           ]
         },
         {
+          "description": "Endpoint-clamped input normalization, pow(x, 1/gamma), output remapping.",
+          "type": "object",
+          "properties": {
+            "shade": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "input_range": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "gamma": {
+              "type": "number",
+              "format": "double"
+            },
+            "output_range": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "type": {
+              "type": "string",
+              "const": "levels_v1"
+            }
+          },
+          "required": [
+            "type",
+            "shade",
+            "input_range",
+            "gamma",
+            "output_range"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "shade": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "range": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "type": {
+              "type": "string",
+              "const": "clamp_shade_v1"
+            }
+          },
+          "required": [
+            "type",
+            "shade",
+            "range"
+          ]
+        },
+        {
+          "description": "Separable square Gaussian; complete support, physical ground metres.",
+          "type": "object",
+          "properties": {
+            "shade": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "sigma_m": {
+              "type": "number",
+              "format": "double"
+            },
+            "truncate_sigma": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "blur_shade_v1"
+            }
+          },
+          "required": [
+            "type",
+            "shade",
+            "sigma_m",
+            "truncate_sigma"
+          ]
+        },
+        {
+          "description": "clamp(shade + amount * (shade - Gaussian(shade)), 0, 1).",
+          "type": "object",
+          "properties": {
+            "shade": {
+              "$ref": "#/$defs/TerrainInput"
+            },
+            "sigma_m": {
+              "type": "number",
+              "format": "double"
+            },
+            "truncate_sigma": {
+              "type": "number",
+              "format": "double"
+            },
+            "amount": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "unsharp_shade_v1"
+            }
+          },
+          "required": [
+            "type",
+            "shade",
+            "sigma_m",
+            "truncate_sigma",
+            "amount"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "elevation": {

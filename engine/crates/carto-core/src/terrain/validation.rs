@@ -298,7 +298,11 @@ impl TerrainOperation {
             | Self::Multidirectional { .. }
             | Self::CombineShadeV1 { .. }
             | Self::AerialPerspectiveV1 { .. }
-            | Self::CurveV1 { .. } => ScalarShade,
+            | Self::CurveV1 { .. }
+            | Self::LevelsV1 { .. }
+            | Self::ClampShadeV1 { .. }
+            | Self::BlurShadeV1 { .. }
+            | Self::UnsharpShadeV1 { .. } => ScalarShade,
             Self::ElevationMaskV1 { .. } => Mask,
             Self::TintV1 { .. } | Self::ShadeToColorV1 { .. } | Self::BlendV1 { .. } => Color,
             Self::LegacyUnresolvedPipeline { .. } => Color,
@@ -324,7 +328,12 @@ impl TerrainOperation {
             Self::AerialPerspectiveV1 {
                 shade, elevation, ..
             } => vec![(*shade, ScalarShade), (*elevation, Elevation)],
-            Self::CurveV1 { shade, .. } | Self::ShadeToColorV1 { shade } => {
+            Self::CurveV1 { shade, .. }
+            | Self::LevelsV1 { shade, .. }
+            | Self::ClampShadeV1 { shade, .. }
+            | Self::BlurShadeV1 { shade, .. }
+            | Self::UnsharpShadeV1 { shade, .. }
+            | Self::ShadeToColorV1 { shade } => {
                 vec![(*shade, ScalarShade)]
             }
             Self::BlendV1 {
@@ -366,6 +375,10 @@ impl TerrainOperation {
             Self::CombineShadeV1 { .. } => "weighted-shade/1",
             Self::AerialPerspectiveV1 { .. } => "aerial-perspective/1",
             Self::CurveV1 { .. } => "linear-curve/1",
+            Self::LevelsV1 { .. } => "scalar-levels/1",
+            Self::ClampShadeV1 { .. } => "scalar-clamp/1",
+            Self::BlurShadeV1 { .. } => "scalar-gaussian-blur/1",
+            Self::UnsharpShadeV1 { .. } => "scalar-unsharp/1",
             Self::ElevationMaskV1 { .. } => "elevation-mask/1",
             Self::TintV1 { .. } => "linear-srgb-tint/1",
             Self::ShadeToColorV1 { .. } => "linear-grey/1",
@@ -412,6 +425,37 @@ impl TerrainOperation {
                 ..
             } => range(*range_m) && normalized(*strength) && normalized(*brightness),
             Self::CurveV1 { points, .. } => curve(points),
+            Self::LevelsV1 {
+                input_range,
+                gamma,
+                output_range,
+                ..
+            } => {
+                range(*input_range)
+                    && input_range.iter().all(|v| normalized(*v))
+                    && (0.1..=10.0).contains(gamma)
+                    && output_range.iter().all(|v| normalized(*v))
+                    && output_range[0] <= output_range[1]
+            }
+            Self::ClampShadeV1 { range, .. } => {
+                range.iter().all(|v| normalized(*v)) && range[0] <= range[1]
+            }
+            Self::BlurShadeV1 {
+                sigma_m,
+                truncate_sigma,
+                ..
+            } => positive(*sigma_m) && positive(*truncate_sigma) && *truncate_sigma <= 8.0,
+            Self::UnsharpShadeV1 {
+                sigma_m,
+                truncate_sigma,
+                amount,
+                ..
+            } => {
+                positive(*sigma_m)
+                    && positive(*truncate_sigma)
+                    && *truncate_sigma <= 8.0
+                    && (0.0..=8.0).contains(amount)
+            }
             Self::ElevationMaskV1 { range_m, .. } => range(*range_m),
             Self::TintV1 {
                 stops, reference_m, ..
