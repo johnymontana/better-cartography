@@ -429,3 +429,59 @@ fn pinned_alps_slope_and_aspect_keep_identical_geometry_across_processing_tiles(
         }
     }
 }
+
+#[test]
+fn flat_aspect_is_a_real_class_while_all_nodata_is_an_empty_generation() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = TerrainReadControl::new(64 * 1024 * 1024).unwrap();
+    let db = Database::open_in_memory().unwrap();
+    for missing in [false, true] {
+        let path = directory
+            .path()
+            .join(if missing { "missing.tif" } else { "flat.tif" });
+        write_raster(
+            &path,
+            7,
+            7,
+            vec![if missing { -9999. } else { 0. }; 49],
+            Some(-9999.),
+        );
+        let prepared = prepare_elevation_sources(
+            &prepare(&[&path], 7, 7),
+            &TerrainResolver::default(),
+            &control,
+        )
+        .unwrap();
+        let mut provider = NativeElevationProvider::open(&prepared, &control).unwrap();
+        let mut output = prepare_classes(
+            db.try_clone().unwrap(),
+            "__carto_derived_flat".into(),
+            input(&prepared),
+            GridWindow {
+                x: 0,
+                y: 0,
+                width: 7,
+                height: 7,
+            },
+            ClassSettings::aspect(),
+            &mut provider,
+            &control,
+            limits(2),
+        )
+        .unwrap();
+        assert_eq!(output.descriptor().feature_count, u64::from(!missing));
+        output.commit().unwrap();
+        let actual = rows(&db, "__carto_derived_flat");
+        if missing {
+            assert!(actual.is_empty());
+        } else {
+            assert_eq!(actual.len(), 1);
+            assert_eq!(actual[0].3, 8);
+            assert_eq!(actual[0].4, "flat");
+            assert_eq!((actual[0].6, actual[0].7), (None, None));
+            assert_eq!(actual[0].9, 25);
+        }
+        drop(output);
+        assert!(db.list_tables().unwrap().is_empty());
+    }
+}

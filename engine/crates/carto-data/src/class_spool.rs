@@ -570,12 +570,10 @@ impl ClassSpool {
                 total_area = total_area
                     .checked_add(area)
                     .ok_or_else(|| fail("class area overflow"))?;
-                if area > 0 {
-                    if exterior.replace(ring as usize).is_some() {
-                        return Err(fail(
-                            "four-connected class component has multiple exteriors",
-                        ));
-                    }
+                if area > 0 && exterior.replace(ring as usize).is_some() {
+                    return Err(fail(
+                        "four-connected class component has multiple exteriors",
+                    ));
                 }
                 rings.push(coordinates);
                 offset = next;
@@ -674,7 +672,7 @@ mod tests {
         }
         inside
     }
-    fn assert_coverage(fixture: &str, polygons: &[Captured]) {
+    pub(super) fn assert_coverage(fixture: &str, polygons: &[Captured]) {
         let rows: Vec<_> = fixture.split_whitespace().map(str::as_bytes).collect();
         let mut edges = BTreeMap::new();
         for (class, count, rings) in polygons {
@@ -808,7 +806,7 @@ mod tests {
 
 #[cfg(test)]
 mod native_topology_tests {
-    use super::tests::collect;
+    use super::tests::{assert_coverage, collect};
     use crate::Database;
 
     fn wkb(rings: &[Vec<[i64; 2]>]) -> Vec<u8> {
@@ -883,6 +881,33 @@ mod native_topology_tests {
             assert_eq!(differences, 0., "literal coverage: {fixture}");
             let overlaps: f64 = db.conn().query_row("SELECT coalesce(sum(ST_Area(ST_Intersection(a.geom,b.geom))),0) FROM actual a JOIN actual b ON a.rowid<b.rowid",[],|row| row.get(0)).unwrap();
             assert_eq!(overlaps, 0., "no inter-feature area overlap: {fixture}");
+        }
+    }
+    #[test]
+    fn all_three_by_three_binary_neighborhoods_have_valid_exact_coverage() {
+        let db = Database::open_in_memory().unwrap();
+        let mut validate = db
+            .conn()
+            .prepare("SELECT ST_IsValid(ST_GeomFromWKB(?))")
+            .unwrap();
+        for bits in 0_u16..512 {
+            let mut fixture = String::new();
+            for i in 0..9 {
+                if i > 0 && i % 3 == 0 {
+                    fixture.push(' ');
+                }
+                fixture.push(if bits & (1 << i) != 0 { 'A' } else { '.' });
+            }
+            let polygons = collect(&fixture, false);
+            assert_coverage(&fixture, &polygons);
+            assert_eq!(
+                polygons.iter().map(|p| p.1).sum::<u64>(),
+                u64::from(bits.count_ones())
+            );
+            for (_, _, rings) in polygons {
+                let valid: bool = validate.query_row([wkb(&rings)], |r| r.get(0)).unwrap();
+                assert!(valid, "binary neighborhood {fixture}");
+            }
         }
     }
 }

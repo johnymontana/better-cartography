@@ -403,7 +403,7 @@
       ]
     },
     "DerivedTerrainVector": {
-      "description": "Versioned lineage shared by contour generation and future class polygons.",
+      "description": "Versioned lineage shared by contour generation and physical class polygons.",
       "type": "object",
       "properties": {
         "version": {
@@ -416,7 +416,7 @@
           "$ref": "#/$defs/DerivedTerrainInput"
         },
         "aoi": {
-          "description": "Complete sample-centre AOI. Cells connect adjacent samples inside it.",
+          "description": "Complete sample AOI. Contours connect adjacent sample centres; class\npolygons cover whole classified cell footprints, using source halo outside the AOI.",
           "$ref": "#/$defs/GridWindow"
         },
         "product": {
@@ -1387,6 +1387,23 @@
             "product",
             "settings"
           ]
+        },
+        {
+          "description": "Horn V1 physical degrees, strict original 3×3 support, four-connected cells.",
+          "type": "object",
+          "properties": {
+            "product": {
+              "type": "string",
+              "const": "class_polygons"
+            },
+            "settings": {
+              "$ref": "#/$defs/ClassSettings"
+            }
+          },
+          "required": [
+            "product",
+            "settings"
+          ]
         }
       ]
     },
@@ -1469,6 +1486,56 @@
             "method",
             "tolerance_m"
           ]
+        }
+      ]
+    },
+    "ClassSettings": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ClassKind"
+        },
+        "boundaries_deg": {
+          "description": "Slope: 0 through 90 inclusive. Aspect: ordered starts in [0,360),\nincluding the final-to-first wrap interval. No tolerance at boundaries.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "simplification": {
+          "$ref": "#/$defs/ClassSimplification"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "boundaries_deg",
+        "simplification"
+      ]
+    },
+    "ClassKind": {
+      "type": "string",
+      "enum": [
+        "slope",
+        "aspect"
+      ]
+    },
+    "ClassSimplification": {
+      "description": "Raw boundaries are the only v1 option. Independent polygon simplification\nwould change shared coverage and is deliberately not offered as a tolerance.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
         }
       ]
     },

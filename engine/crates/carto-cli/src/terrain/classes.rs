@@ -17,8 +17,8 @@ pub struct ClassArgs {
     source: String,
     #[arg(long, value_enum, default_value = "slope")]
     kind: Kind,
-    /// Comma-separated ordered degree boundaries. Slope includes 0 and90;
-    /// aspect lists circular range starts in[0,360), with a separate flat class.
+    /// Comma-separated ordered degree boundaries. Slope includes 0 and 90;
+    /// aspect lists circular range starts in [0,360), with a separate flat class.
     #[arg(long, value_delimiter = ',', num_args = 1)]
     boundaries: Option<Vec<f64>>,
     /// Processing-grid cells column,row,width,height; default is the whole grid.

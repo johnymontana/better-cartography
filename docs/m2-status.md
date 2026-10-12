@@ -3,9 +3,9 @@
 M2 is in progress. This record begins on 2026-10-11 from main
 `dd1fc4bc696118928e220c0ab2aed22f2e58a675`, the published M1 internal preview.
 The contract, fixture, DEM provider and tiled executor foundations are merged.
-Terrain authoring, shading primitives, tone/blends and contours are merged; masks
-and class polygons are in progress. Integrated rendering and customer acceptance remain
-pending.
+Terrain authoring, shading primitives, tone/blends, contours and masks are merged.
+Tint and class polygons are in progress. Integrated rendering and customer acceptance
+remain pending.
 [Issue #40](https://github.com/johnymontana/better-cartography/issues/40) is the
 authoritative execution and acceptance index. Read `AGENTS.md` and
 [the M1 handoff](m1-status.md) before changing code.
@@ -26,7 +26,8 @@ Dependencies must merge before implementation of dependent features begins.
 | #31 | Shading primitives and weighted shade combination | Merged in [#392](https://github.com/johnymontana/better-cartography/pull/392) |
 | #32, #312 | Generalization, local light and horizon AO | Foundations merged; implementation follows each listed dependency |
 | #33 | Tone and blends | Merged in [#406](https://github.com/johnymontana/better-cartography/pull/406) |
-| #313, #314 | Masks and tint | Masks in progress; tone foundation merged for tint |
+| #313 | Physical/vector masks | Merged in [#419](https://github.com/johnymontana/better-cartography/pull/419) |
+| #314 | Tint | Implementation and acceptance in progress |
 | #34 | Reproducible contours | Merged in [#418](https://github.com/johnymontana/better-cartography/pull/418) |
 | #316 | Slope/aspect class polygons | In progress on the accepted contour lineage/publication foundation |
 | #35, #315 | Scene integration and georeferenced raster/SVG export | Waiting for their listed dependencies |
@@ -209,6 +210,20 @@ bytes and durable lineage remained intact. This accepts physical contours and th
 shared derived-vector publication contract; class polygons and the broader M2
 qualification remain separate work.
 [Native acceptance](https://github.com/johnymontana/better-cartography/pull/418#issuecomment-6116159085).
+
+The class-polygon implementation (#316) has passed its engine preparation gates
+on the #419 main foundation; it is not yet accepted or merged. The required fixture
+preflight verified Mattertal and Somme, and the workspace suite passed 1,012 tests
+(eight existing ignored) with `CARTO_REQUIRE_GPU=1` and
+`CARTO_REQUIRE_TERRAIN_FIXTURES=1`, with no device or fixture skips. Schema
+generation, formatting and strict all-target Clippy passed. Twenty-nine distinct
+focused tests cover every binary 3×3 neighborhood, native polygon validity and
+literal-cell coverage, physical f64 class boundaries, flat versus missing aspect,
+real Mattertal full/tiled identity, unit conversion, cancellation, shared
+publication/Undo/Save As/retained-source behavior, and contour regressions. V1
+retains exact cell boundaries and offers no simplification. CLI smoke, app
+compilation/tests, native acceptance and exact-current-main local CI remain
+pending; these engine results do not close #316 or the broader M2 gates.
 
 ## Required native and human gates
 
