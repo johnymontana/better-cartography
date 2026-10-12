@@ -491,3 +491,117 @@ fn degree_preset_branches_remap_elevation_ids_and_undo_exactly() {
     session.redo().unwrap();
     assert_eq!(session.terrain_document(&layer).unwrap(), applied);
 }
+
+#[test]
+fn tone_preset_remaps_all_edges_and_bypass_without_changing_source() {
+    let (_dir, mut session, layer) = session();
+    let before = session.terrain_document(&layer).unwrap();
+    let ids: Vec<_> = (0..8).map(|_| TerrainNodeId::new()).collect();
+    let input = |i: usize| TerrainInput::Node { id: ids[i] };
+    let operations = [
+        TerrainOperation::Classic {
+            elevation: TerrainInput::OriginalElevation,
+            algorithm: ClassicAlgorithm::HornLambertV1,
+            azimuth_deg: 315.,
+            altitude_deg: 45.,
+            z_factor: 1.,
+        },
+        TerrainOperation::AerialPerspectiveV1 {
+            shade: input(0),
+            elevation: TerrainInput::OriginalElevation,
+            range_m: [-100., 4000.],
+            strength: 0.4,
+            brightness: 0.9,
+        },
+        TerrainOperation::CurveV1 {
+            shade: input(1),
+            points: vec![[0., 0.1], [0.6, 0.8], [1., 1.]],
+        },
+        TerrainOperation::LevelsV1 {
+            shade: input(2),
+            input_range: [0.1, 0.9],
+            gamma: 1.8,
+            output_range: [0.05, 0.95],
+        },
+        TerrainOperation::ClampShadeV1 {
+            shade: input(3),
+            range: [0.2, 0.8],
+        },
+        TerrainOperation::BlurShadeV1 {
+            shade: input(4),
+            sigma_m: 20.,
+            truncate_sigma: 3.,
+        },
+        TerrainOperation::UnsharpShadeV1 {
+            shade: input(5),
+            sigma_m: 10.,
+            truncate_sigma: 3.,
+            amount: 1.5,
+        },
+        TerrainOperation::ShadeToColorV1 { shade: input(6) },
+    ];
+    let mut preset = TerrainPreset {
+        version: PRESET_VERSION,
+        id: "Tone".into(),
+        revision: 1,
+        map_scale_denominator: 50000.,
+        pipeline: TerrainPipeline {
+            version: PIPELINE_VERSION,
+            nodes: operations
+                .into_iter()
+                .zip(&ids)
+                .map(|(operation, id)| TerrainNode {
+                    id: *id,
+                    enabled: true,
+                    bypass: None,
+                    operation,
+                })
+                .collect(),
+            output: input(7),
+        },
+    };
+    // A stored but bypassed stage remains durable and its bypass must be remapped.
+    preset.pipeline.nodes[4].enabled = false;
+    preset.pipeline.nodes[4].bypass = Some(input(3));
+    preset.validate().unwrap();
+    session.apply_terrain_preset(&layer, &preset).unwrap();
+    let applied = session.terrain_document(&layer).unwrap();
+    applied.validate_storage().unwrap();
+    let mapping: BTreeMap<_, _> = ids
+        .iter()
+        .copied()
+        .zip(applied.pipeline.nodes.iter().map(|n| n.id))
+        .collect();
+    for (original, actual) in preset.pipeline.nodes.iter().zip(&applied.pipeline.nodes) {
+        let expected: Vec<_> = original
+            .operation
+            .typed_inputs()
+            .into_iter()
+            .map(|(edge, ty)| {
+                let edge = match edge {
+                    TerrainInput::Node { id } => TerrainInput::Node { id: mapping[&id] },
+                    other => other,
+                };
+                (edge, ty)
+            })
+            .collect();
+        assert_eq!(actual.operation.typed_inputs(), expected);
+    }
+    assert_eq!(
+        applied.pipeline.nodes[4].bypass,
+        Some(TerrainInput::Node {
+            id: mapping[&ids[3]]
+        })
+    );
+    assert!(!applied.pipeline.nodes[4].enabled);
+    assert_eq!(applied.sources, before.sources);
+    assert_eq!(applied.managed_files, before.managed_files);
+    assert_eq!(applied.preprocessing, before.preprocessing);
+    let decoded: TerrainDocument =
+        serde_json::from_str(&serde_json::to_string(&applied).unwrap()).unwrap();
+    assert_eq!(decoded, applied);
+    session.undo().unwrap();
+    assert_eq!(session.terrain_document(&layer).unwrap(), before);
+    session.redo().unwrap();
+    assert_eq!(session.terrain_document(&layer).unwrap(), applied);
+}

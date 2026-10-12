@@ -263,6 +263,88 @@ fn require_device(executor: &TerrainExecutor) -> bool {
         false
     }
 }
+
+#[test]
+fn tone_precision_cone_changes_numeric_producers_without_discarding_vector_masks() {
+    let mut auto = TerrainExecutor::new(Backend::Auto, 16 * 1024 * 1024);
+    if !require_device(&auto) {
+        return;
+    }
+    let mut p = pipeline();
+    p.nodes.push(node(
+        7,
+        TerrainOperation::LevelsV1 {
+            shade: input(1),
+            input_range: [0., 1.],
+            gamma: 1.,
+            output_range: [0., 1.],
+        },
+    ));
+    p.nodes[4].operation = TerrainOperation::FlattenShadeV1 {
+        shade: input(7),
+        mask: input(4),
+    };
+    let c = TerrainReadControl::new(32 * 1024 * 1024).unwrap();
+    let mut dem = Dem::new();
+    let mut masks = Polygons::new();
+    let initial = auto
+        .execute_window_with_masks(&plan(&p, "dem-1"), &mut dem, &mut masks, whole(), &c)
+        .unwrap();
+    assert_eq!(
+        backends(&initial)[&id(1).0.to_string()],
+        ActualBackend::Metal
+    );
+    let initial_values = initial.tile.values.clone();
+    drop(initial);
+
+    let TerrainOperation::LevelsV1 { gamma, .. } = &mut p.nodes[6].operation else {
+        panic!()
+    };
+    *gamma = 10.;
+    let sensitive = plan(&p, "dem-1");
+    let expected = TerrainExecutor::new(Backend::Cpu, 0)
+        .execute_window_with_masks(&sensitive, &mut dem, &mut masks, whole(), &c)
+        .unwrap();
+    let reads_before = masks.calls;
+    let actual = auto
+        .execute_window_with_masks(&sensitive, &mut dem, &mut masks, whole(), &c)
+        .unwrap();
+    let b = backends(&actual);
+    assert_eq!(b[&id(1).0.to_string()], ActualBackend::Cpu);
+    for n in [2, 3, 4] {
+        assert_eq!(b[&id(n).0.to_string()], ActualBackend::Cache);
+    }
+    assert_eq!(b[&id(7).0.to_string()], ActualBackend::Metal);
+    assert_eq!(masks.calls, reads_before);
+    assert_eq!(actual.tile.valid, expected.tile.valid);
+    assert_eq!(actual.tile.filled, expected.tile.filled);
+    let (TerrainValues::Color(a), TerrainValues::Color(e)) =
+        (&actual.tile.values, &expected.tile.values)
+    else {
+        panic!()
+    };
+    for (a, e) in a.iter().zip(e) {
+        for (a, e) in a.iter().zip(e) {
+            assert!((a - e).abs() <= 1e-4);
+        }
+    }
+    drop(actual);
+    drop(expected);
+
+    let TerrainOperation::LevelsV1 { gamma, .. } = &mut p.nodes[6].operation else {
+        panic!()
+    };
+    *gamma = 1.;
+    let restored = auto
+        .execute_window_with_masks(&plan(&p, "dem-1"), &mut dem, &mut masks, whole(), &c)
+        .unwrap();
+    assert_eq!(restored.stats.cache_hits, 7);
+    assert_eq!(restored.tile.values, initial_values);
+    drop(restored);
+    auto.clear_cache();
+    assert_eq!(c.used_bytes(), 0);
+}
+
 #[test]
 fn feathered_vector_mask_is_partition_stable_and_actual_metal_matches_cpu() {
     let mut p = pipeline();

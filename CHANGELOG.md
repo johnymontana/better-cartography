@@ -14,6 +14,10 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 - Editable typed terrain masks for physical ranges and polygon coverage, with ground-unit
   feathering, relief flattening, bounded preparation and selective dependency caching.
   Broken references remain repairable; canvas/export integration remains pending (#313).
+- Versioned aerial perspective, curves, levels, clamp, Gaussian blur and unsharp
+  shade nodes, plus linear-premultiplied Normal/Multiply/Screen/Overlay composition.
+  CPU and Metal use the same typed graph, cumulative support and explicit validity;
+  presets retain editable parameters and bypass connections (#33).
 - Bounded tiled terrain execution for legacy classic hillshade and grayscale color,
   with CPU/Metal parity, cumulative support planning, cancelable preview scheduling,
   retained memory accounting, compiled kernels and CLI timing reports (#30).

@@ -37,6 +37,7 @@ impl From<&str> for ExecutionError {
 }
 #[cfg(target_os = "macos")]
 mod native {
+    mod tone;
     use super::super::{ActualBackend, NodeTiming, cpu, ns};
     use super::ExecutionError;
     use crate::{BudgetedTerrainTile, TerrainReadControl};
@@ -80,6 +81,8 @@ mod native {
         pub(super) mask_point: Pipeline,
         pub(super) mask_horizontal: Pipeline,
         pub(super) mask_vertical: Pipeline,
+        tone_scalar: Pipeline,
+        tone_blend: Pipeline,
         pub(super) allocation_failure: bool,
         pub(super) command_failure: bool,
         pub(super) cancel_after_submit: bool,
@@ -110,6 +113,8 @@ mod native {
             let mask_point = make("mask_point")?;
             let mask_horizontal = make("mask_feather_horizontal")?;
             let mask_vertical = make("mask_feather_vertical")?;
+            let tone_scalar = make("tone_scalar")?;
+            let tone_blend = make("tone_blend")?;
             let queue = device
                 .newCommandQueueWithMaxCommandBufferCount(1)
                 .ok_or("Metal queue allocation failed")?;
@@ -124,6 +129,8 @@ mod native {
                 mask_point,
                 mask_horizontal,
                 mask_vertical,
+                tone_scalar,
+                tone_blend,
                 allocation_failure: false,
                 command_failure: false,
                 cancel_after_submit: false,
@@ -149,6 +156,9 @@ mod native {
         ) -> Result<BudgetedTerrainTile, ExecutionError> {
             if super::masks::supports(op) {
                 return super::masks::execute(self, op, inputs, window, grid, control, timing);
+            }
+            if super::super::tone_cpu::owns(op) {
+                return self.execute_tone(op, inputs, window, grid, control, timing);
             }
             if let TerrainOperation::CombineShadeV1 { inputs: weights } = op {
                 return self.execute_combine(weights, inputs, window, control, timing);

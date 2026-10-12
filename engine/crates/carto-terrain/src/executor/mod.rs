@@ -4,6 +4,7 @@ mod cpu;
 mod metal;
 mod plan;
 pub mod scheduler;
+mod tone_cpu;
 use crate::{BudgetedTerrainTile, ElevationProvider, TerrainReadControl, TerrainReadError};
 use carto_core::terrain::*;
 pub use plan::{CellInsets, CompiledTerrainPlan, required_windows};
@@ -162,7 +163,7 @@ impl TerrainExecutor {
         control.check_cancelled()?;
         if self.backend == Backend::RequireMetal && plan.requires_canonical_cpu_preparation() {
             return Err(invalid(
-                "this hard-threshold graph requires canonical CPU preparation; RequireMetal cannot execute it; choose CPU or Auto",
+                "this sensitive transfer or hard-threshold graph requires canonical CPU preparation; RequireMetal cannot execute it; choose CPU or Auto",
             ));
         }
         masks.validate_grid(plan.grid())?;
@@ -310,8 +311,7 @@ impl TerrainExecutor {
                 } else {
                     if step.canonical_cpu && self.backend != Backend::Cpu {
                         timing.fallback = Some(
-                            "canonical CPU preparation for exact hard-threshold classification"
-                                .into(),
+                            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification".into(),
                         );
                     }
                     let gpu = if self.backend == Backend::Cpu || step.canonical_cpu {
