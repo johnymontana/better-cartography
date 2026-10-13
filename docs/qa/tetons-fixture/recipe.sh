@@ -119,8 +119,10 @@ receipt = {
 }
 for kind in ("png", "svg"):
     lines = (out / f"{kind}-export.stderr").read_text().splitlines()
-    receipt[f"{kind}_export_warnings"] = [l for l in lines if not l.startswith("{")]
-    receipt[f"{kind}_export_timings"] = [json.loads(l) for l in lines if l.startswith("{")]
+    prefix = "terrain-export-timings "
+    receipt[f"{kind}_export_warnings"] = [l for l in lines if not l.startswith(prefix)]
+    receipt[f"{kind}_export_timings"] = [json.loads(l[len(prefix):])
+                                         for l in lines if l.startswith(prefix)]
 (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
 PY
 echo "tetons recipe: $OUT (package, PNG, SVG, receipt.json)"
