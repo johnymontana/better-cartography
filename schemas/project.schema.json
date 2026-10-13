@@ -6,8 +6,29 @@
     "schema_version": {
       "type": "integer",
       "format": "uint32",
-      "minimum": 4,
-      "maximum": 4
+      "minimum": 5,
+      "maximum": 5
+    },
+    "document_id": {
+      "description": "Stable document identity (schema 5).",
+      "$ref": "#/$defs/DocumentId"
+    },
+    "parent_document_id": {
+      "description": "The document this one was copied from by Save As, if any.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DocumentId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "revision": {
+      "description": "Project revision: +1 on every committed change, undo and redo\n(`command::History`). Never bumped by a no-op or a read.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
     },
     "name": {
       "type": "string"
@@ -35,6 +56,8 @@
   },
   "required": [
     "schema_version",
+    "document_id",
+    "revision",
     "name",
     "crs",
     "view",
@@ -42,6 +65,11 @@
     "terrain_presets"
   ],
   "$defs": {
+    "DocumentId": {
+      "description": "A document's stable identity. Assigned when a project is created (or\nwhen a package from before schema 5 is first opened) and kept across\nsaves; Save As forks it, recording the old id as the parent, so\nconversation history keyed by it is never silently shared (#496, #324).",
+      "type": "string",
+      "format": "uuid"
+    },
     "Crs": {
       "description": "Coordinate reference system: an EPSG code, or a PROJ string / WKT definition.",
       "oneOf": [

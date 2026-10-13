@@ -565,7 +565,10 @@ mod tests {
                 std::fs::read(expected.with_extension(extension)).unwrap()
             );
         }
-        assert_eq!(engine.project_json().unwrap(), before);
+        assert_eq!(
+            crate::content_json(&engine.project_json().unwrap()),
+            crate::content_json(&before)
+        );
         assert_eq!(
             engine
                 .with(|s| Ok((
@@ -608,7 +611,10 @@ mod tests {
             .unwrap();
         engine.set_terrain_compare_original(baseline, true).unwrap();
         assert!(engine.terrain_comparing_original(id.clone()).unwrap());
-        assert_eq!(engine.project_json().unwrap(), original);
+        assert_eq!(
+            crate::content_json(&engine.project_json().unwrap()),
+            crate::content_json(&original)
+        );
         // The native document preflight accepts Current, then exits Original.
         // These are the actual merged editor/capture adapters, with no await.
         assert!(engine.commit_terrain_edit(edit).unwrap());
@@ -667,7 +673,10 @@ mod tests {
             visible += 1;
         }
         assert!(visible > 100);
-        assert_eq!(engine.project_json().unwrap(), accepted);
+        assert_eq!(
+            crate::content_json(&engine.project_json().unwrap()),
+            crate::content_json(&accepted)
+        );
         assert_eq!(
             engine
                 .with(|s| Ok((
@@ -684,8 +693,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            engine.project_json().unwrap(),
-            original,
+            crate::content_json(&engine.project_json().unwrap()),
+            crate::content_json(&original),
             "One Undo restores the complete accepted gesture"
         );
     }

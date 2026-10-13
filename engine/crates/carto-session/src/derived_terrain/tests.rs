@@ -103,7 +103,10 @@ fn classes_share_one_step_publication_and_keep_style_labels_and_retained_assets(
         session.undo().unwrap().as_deref(),
         Some("Generate class polygons")
     );
-    assert_eq!(session.project_json().unwrap(), before);
+    assert_eq!(
+        crate::revision::content_json(&session.project_json().unwrap()),
+        crate::revision::content_json(&before)
+    );
     session.redo().unwrap();
     assert_eq!(source(&session, &layer.id), first);
     session
@@ -289,7 +292,10 @@ fn contour_command_is_one_step_and_regeneration_preserves_current_style_and_labe
         );
     }
     assert_eq!(s.undo().unwrap().as_deref(), Some("Generate contours"));
-    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(
+        crate::revision::content_json(&s.project_json().unwrap()),
+        crate::revision::content_json(&before)
+    );
     s.redo().unwrap();
     assert_eq!(source(&s, &layer.id), first);
     s.set_label_override(

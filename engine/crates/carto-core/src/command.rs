@@ -1,9 +1,28 @@
 //! Command/undo system. Every mutation of a [`Project`] goes through a
 //! [`Command`] so the UI, the agent and the CLI share one undo stack.
-//! Commands are grouped into transactions; an agent turn is one transaction.
+//!
+//! Grouping is closure-scoped: [`History::transaction`] records the commands
+//! its closure executes as one undo step, or reverts them all when it
+//! fails, and never joins another transaction (one cannot be open: the
+//! closure gets the history and the project, never the session, and
+//! nothing else opens one). The callers that rely on that grouping, and
+//! whose single step the app mirrors with one `registerEngineUndo` per
+//! engine call, are `Session::set_crs` (CRS and view), the imports
+//! (`import_vector`, `import_prepared_raster`, terrain and tile layers:
+//! the layer and its first view), `Session::remove_layers`, terrain edits
+//! and preset renames, and derived-terrain publication (`PublishDerived`).
+//! An agent's commits are short revision-checked change-sets (#44), not one
+//! transaction held open across a turn.
+//!
+//! Every commit point (a non-empty transaction, a command executed on its
+//! own, an undo, a redo) bumps [`Project::revision`] by one, records which
+//! layers and document facets it changed ([`Command::changes`]) and logs a
+//! [`Committed`] entry the session turns into change events (#496). A no-op,
+//! a read, a failed transaction and a rejected command change nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::display_list::BlendMode;
@@ -18,6 +37,108 @@ pub enum CommandError {
     Other(String),
 }
 
+/// What part of a layer or of the document a commit changed.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum ChangeFacet {
+    /// The layer tree: a layer's existence, position, name, visibility,
+    /// opacity, blend mode, lock or scale range.
+    Tree,
+    Style,
+    /// Label overrides.
+    Labels,
+    /// A terrain layer's document.
+    Terrain,
+    /// The rows or columns a layer reads from the database.
+    Data,
+    /// The committed view.
+    View,
+    /// Document-wide state: the CRS, terrain presets, the identity.
+    Document,
+}
+
+impl ChangeFacet {
+    pub const ALL: [ChangeFacet; 7] = [
+        ChangeFacet::Tree,
+        ChangeFacet::Style,
+        ChangeFacet::Labels,
+        ChangeFacet::Terrain,
+        ChangeFacet::Data,
+        ChangeFacet::View,
+        ChangeFacet::Document,
+    ];
+}
+
+/// The layers and document facets a command (or a commit) changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeSet {
+    pub layers: BTreeMap<LayerId, BTreeSet<ChangeFacet>>,
+    pub document: BTreeSet<ChangeFacet>,
+}
+
+impl ChangeSet {
+    /// One facet of one layer.
+    pub fn layer(id: LayerId, facet: ChangeFacet) -> Self {
+        let mut set = Self::default();
+        set.add_layer(id, facet);
+        set
+    }
+
+    /// One document facet.
+    pub fn document(facet: ChangeFacet) -> Self {
+        let mut set = Self::default();
+        set.document.insert(facet);
+        set
+    }
+
+    /// Every document facet: the conservative answer of a command that
+    /// does not say what it changed. Consumers treat it as "anything may
+    /// have changed".
+    pub fn whole_document() -> Self {
+        ChangeSet {
+            layers: BTreeMap::new(),
+            document: ChangeFacet::ALL.into_iter().collect(),
+        }
+    }
+
+    pub fn add_layer(&mut self, id: LayerId, facet: ChangeFacet) {
+        self.layers.entry(id).or_default().insert(facet);
+    }
+
+    /// `layer` and every layer inside it.
+    pub fn add_layer_tree(&mut self, layer: &Layer, facet: ChangeFacet) {
+        self.add_layer(layer.id, facet);
+        if let Some(children) = layer.children() {
+            for child in children {
+                self.add_layer_tree(child, facet);
+            }
+        }
+    }
+
+    pub fn merge(&mut self, other: ChangeSet) {
+        for (id, facets) in other.layers {
+            self.layers.entry(id).or_default().extend(facets);
+        }
+        self.document.extend(other.document);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.layers.is_empty() && self.document.is_empty()
+    }
+}
+
 pub trait Command: std::fmt::Debug + Send {
     fn label(&self) -> String;
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError>;
@@ -29,12 +150,54 @@ pub trait Command: std::fmt::Debug + Send {
     fn touches_data(&self) -> bool {
         false
     }
+    /// What the command changed, asked once right after a successful
+    /// [`apply`](Self::apply); undo and redo of it report the same set. The
+    /// default is the whole document, a conservative fallback for commands
+    /// that do not say.
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::whole_document()
+    }
+}
+
+/// How a commit came about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CommitKind {
+    Apply,
+    Undo,
+    Redo,
+}
+
+/// One commit: the project revision it produced and what it changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Committed {
+    pub kind: CommitKind,
+    pub label: String,
+    pub revision: u64,
+    pub changes: ChangeSet,
 }
 
 #[derive(Debug)]
 struct Transaction {
     label: String,
     commands: Vec<Box<dyn Command>>,
+    /// The union of the commands' [`Command::changes`].
+    changes: ChangeSet,
+}
+
+impl Transaction {
+    fn new(label: String) -> Self {
+        Transaction {
+            label,
+            commands: Vec::new(),
+            changes: ChangeSet::default(),
+        }
+    }
+
+    fn push(&mut self, cmd: Box<dyn Command>) {
+        self.changes.merge(cmd.changes());
+        self.commands.push(cmd);
+    }
 }
 
 #[derive(Debug, Default)]
@@ -44,37 +207,77 @@ pub struct History {
     open: Option<Transaction>,
     /// See [`last_touched_data`](Self::last_touched_data).
     touched_data: bool,
+    /// The project revision when this history started: what an untouched
+    /// layer reports.
+    revision_baseline: u64,
+    /// The revision of the last commit that touched each layer.
+    layer_revisions: BTreeMap<LayerId, u64>,
+    /// Commits not yet taken by [`take_committed`](Self::take_committed).
+    committed: Vec<Committed>,
 }
 
 impl History {
     pub fn new() -> Self {
-        Self::default()
+        Self::new_at(0)
     }
 
-    /// Start grouping subsequent commands into one undo step.
-    pub fn begin(&mut self, label: impl Into<String>) {
-        if self.open.is_none() {
-            self.open = Some(Transaction {
-                label: label.into(),
-                commands: Vec::new(),
-            });
+    /// A history for a project at `revision` (an opened document): its
+    /// layers report that revision until a commit touches them.
+    pub fn new_at(revision: u64) -> Self {
+        History {
+            revision_baseline: revision,
+            ..Self::default()
         }
     }
 
-    /// Close the open transaction, if any. Empty transactions are dropped.
-    pub fn end(&mut self) {
+    /// Start grouping subsequent commands into one undo step.
+    fn begin(&mut self, label: impl Into<String>) {
+        if self.open.is_none() {
+            self.open = Some(Transaction::new(label.into()));
+        }
+    }
+
+    /// Close the open transaction, if any. Empty transactions are dropped
+    /// and commit nothing.
+    fn end(&mut self, project: &mut Project) {
         if let Some(t) = self.open.take()
             && !t.commands.is_empty()
         {
+            self.commit(project, CommitKind::Apply, &t);
             self.undo.push(t);
             self.redo.clear();
         }
     }
 
+    /// Bump the project revision for one commit of `t`.
+    fn commit(&mut self, project: &mut Project, kind: CommitKind, t: &Transaction) {
+        self.record(project, kind, t.label.clone(), t.changes.clone());
+    }
+
+    fn record(
+        &mut self,
+        project: &mut Project,
+        kind: CommitKind,
+        label: String,
+        changes: ChangeSet,
+    ) {
+        project.revision += 1;
+        let revision = project.revision;
+        for id in changes.layers.keys() {
+            self.layer_revisions.insert(*id, revision);
+        }
+        self.committed.push(Committed {
+            kind,
+            label,
+            revision,
+            changes,
+        });
+    }
+
     /// Revert and drop the commands of the open transaction, if any, so a
-    /// transaction that failed part way leaves neither the project nor the
-    /// undo stack changed.
-    pub fn abort(&mut self, project: &mut Project) -> Result<(), CommandError> {
+    /// transaction that failed part way leaves neither the project, its
+    /// revision nor the undo stack changed.
+    fn abort(&mut self, project: &mut Project) -> Result<(), CommandError> {
         self.touched_data = false;
         if let Some(mut t) = self.open.take() {
             self.touched_data = touches_data(&t);
@@ -85,32 +288,35 @@ impl History {
         Ok(())
     }
 
-    /// Whether a transaction is open.
+    /// Whether a transaction is open. Only ever true inside the closure of
+    /// [`transaction`](Self::transaction); the engine's FFI checks that it
+    /// is false between calls.
     pub fn is_open(&self) -> bool {
         self.open.is_some()
     }
 
     /// Run `f` as one undo step labelled `label`: its commands are recorded
-    /// together when it succeeds, and reverted and dropped when it fails, so
-    /// an error never leaves a transaction open or a half-applied step on the
-    /// undo stack. When a transaction is already open (an agent turn), `f`'s
-    /// commands join it and the error is left to that transaction's owner.
+    /// together, as one commit, when it succeeds, and reverted and dropped
+    /// when it fails, so an error never leaves a transaction open, a
+    /// half-applied step on the undo stack or a bumped revision.
     ///
     /// The error returned is `f`'s; the transaction is closed even when
     /// reverting one of its commands fails.
+    ///
+    /// # Panics
+    ///
+    /// When a transaction is already open: transactions do not nest.
     pub fn transaction<T, E>(
         &mut self,
         project: &mut Project,
         label: impl Into<String>,
         f: impl FnOnce(&mut History, &mut Project) -> Result<T, E>,
     ) -> Result<T, E> {
-        if self.is_open() {
-            return f(self, project);
-        }
+        assert!(!self.is_open(), "History transactions do not nest");
         self.begin(label);
         match f(self, project) {
             Ok(value) => {
-                self.end();
+                self.end(project);
                 Ok(value)
             }
             Err(error) => {
@@ -123,7 +329,7 @@ impl History {
     }
 
     /// Apply a command and record it. Outside a transaction it becomes its
-    /// own undo step.
+    /// own undo step and commit.
     pub fn execute(
         &mut self,
         project: &mut Project,
@@ -131,46 +337,84 @@ impl History {
     ) -> Result<(), CommandError> {
         self.touched_data = cmd.touches_data();
         cmd.apply(project)?;
-        match &mut self.open {
-            Some(t) => t.commands.push(cmd),
-            None => {
-                self.undo.push(Transaction {
-                    label: cmd.label(),
-                    commands: vec![cmd],
-                });
-                self.redo.clear();
-            }
+        if let Some(t) = &mut self.open {
+            t.push(cmd);
+        } else {
+            let mut t = Transaction::new(cmd.label());
+            t.push(cmd);
+            self.commit(project, CommitKind::Apply, &t);
+            self.undo.push(t);
+            self.redo.clear();
         }
         Ok(())
     }
 
     /// Revert the most recent transaction. Returns its label.
+    ///
+    /// The undo is a commit even when one of its commands fails to revert
+    /// (the step is then dropped): the project may have changed part way.
     pub fn undo(&mut self, project: &mut Project) -> Result<Option<String>, CommandError> {
         self.touched_data = false;
         let Some(mut t) = self.undo.pop() else {
             return Ok(None);
         };
         self.touched_data = touches_data(&t);
+        let mut result = Ok(());
         for cmd in t.commands.iter_mut().rev() {
-            cmd.revert(project)?;
+            result = cmd.revert(project);
+            if result.is_err() {
+                break;
+            }
         }
+        self.commit(project, CommitKind::Undo, &t);
+        result?;
         let label = t.label.clone();
         self.redo.push(t);
         Ok(Some(label))
     }
 
+    /// Apply the most recently undone transaction again. Returns its label.
+    /// A commit even when it fails part way, as [`undo`](Self::undo).
     pub fn redo(&mut self, project: &mut Project) -> Result<Option<String>, CommandError> {
         self.touched_data = false;
         let Some(mut t) = self.redo.pop() else {
             return Ok(None);
         };
         self.touched_data = touches_data(&t);
+        let mut result = Ok(());
         for cmd in t.commands.iter_mut() {
-            cmd.apply(project)?;
+            result = cmd.apply(project);
+            if result.is_err() {
+                break;
+            }
         }
+        self.commit(project, CommitKind::Redo, &t);
+        result?;
         let label = t.label.clone();
         self.undo.push(t);
         Ok(Some(label))
+    }
+
+    /// Record a change made outside the undo stack (a new document
+    /// identity on Save As): the revision is bumped and the change logged,
+    /// with no undo step.
+    pub fn note_external_change(&mut self, project: &mut Project, label: &str, changes: ChangeSet) {
+        debug_assert!(!self.is_open());
+        self.record(project, CommitKind::Apply, label.to_string(), changes);
+    }
+
+    /// The commits since the last call, in commit order.
+    pub fn take_committed(&mut self) -> Vec<Committed> {
+        std::mem::take(&mut self.committed)
+    }
+
+    /// The project revision of the last commit that touched layer `id`, or
+    /// the revision this history started at when none has.
+    pub fn layer_revision(&self, id: LayerId) -> u64 {
+        self.layer_revisions
+            .get(&id)
+            .copied()
+            .unwrap_or(self.revision_baseline)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -190,10 +434,11 @@ impl History {
     }
 
     /// Whether the last [`execute`](Self::execute), [`undo`](Self::undo),
-    /// [`redo`](Self::redo) or [`abort`](Self::abort) ran a command that
-    /// [touches data](Command::touches_data), whether or not it succeeded:
-    /// the caller then drops what it cached from the database. `false`
-    /// before any of them, and after one that found nothing to do.
+    /// [`redo`](Self::redo) or failed [`transaction`](Self::transaction)
+    /// ran a command that [touches data](Command::touches_data), whether or
+    /// not it succeeded: the caller then drops what it cached from the
+    /// database. `false` before any of them, and after one that found
+    /// nothing to do.
     pub fn last_touched_data(&self) -> bool {
         self.touched_data
     }
@@ -212,6 +457,12 @@ pub struct AddLayer {
 }
 
 impl Command for AddLayer {
+    fn changes(&self) -> ChangeSet {
+        let mut set = ChangeSet::default();
+        set.add_layer_tree(&self.layer, ChangeFacet::Tree);
+        set
+    }
+
     fn label(&self) -> String {
         format!("Add layer “{}”", self.layer.name)
     }
@@ -252,6 +503,14 @@ impl RemoveLayer {
 }
 
 impl Command for RemoveLayer {
+    fn changes(&self) -> ChangeSet {
+        let mut set = ChangeSet::layer(self.id, ChangeFacet::Tree);
+        if let Some((_, _, layer)) = &self.removed {
+            set.add_layer_tree(layer, ChangeFacet::Tree);
+        }
+        set
+    }
+
     fn label(&self) -> String {
         match &self.removed {
             Some((_, _, layer)) => format!("Remove layer “{}”", layer.name),
@@ -344,6 +603,10 @@ impl SetLayerVisibility {
 }
 
 impl Command for SetLayerVisibility {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.id, ChangeFacet::Tree)
+    }
+
     fn label(&self) -> String {
         if self.visible {
             "Show layer".into()
@@ -388,6 +651,10 @@ impl RenameLayer {
 }
 
 impl Command for RenameLayer {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.id, ChangeFacet::Tree)
+    }
+
     fn label(&self) -> String {
         "Rename layer".into()
     }
@@ -427,6 +694,10 @@ impl SetView {
 }
 
 impl Command for SetView {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::document(ChangeFacet::View)
+    }
+
     fn label(&self) -> String {
         "Change view".into()
     }
@@ -462,6 +733,12 @@ impl SetCrs {
 }
 
 impl Command for SetCrs {
+    fn changes(&self) -> ChangeSet {
+        let mut set = ChangeSet::document(ChangeFacet::Document);
+        set.document.insert(ChangeFacet::View);
+        set
+    }
+
     fn label(&self) -> String {
         "Change projection".into()
     }
@@ -511,6 +788,10 @@ impl SetStyle {
 }
 
 impl Command for SetStyle {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.id, ChangeFacet::Style)
+    }
+
     fn label(&self) -> String {
         "Change style".into()
     }
@@ -563,6 +844,10 @@ impl SetRasterStyle {
 }
 
 impl Command for SetRasterStyle {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.id, ChangeFacet::Style)
+    }
+
     fn label(&self) -> String {
         "Change style".into()
     }
@@ -624,6 +909,10 @@ impl SetLabelOverride {
 }
 
 impl Command for SetLabelOverride {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.layer, ChangeFacet::Labels)
+    }
+
     fn label(&self) -> String {
         match self.label_override {
             Some(_) => "Edit label".into(),
@@ -669,6 +958,10 @@ impl ClearLabelOverrides {
 }
 
 impl Command for ClearLabelOverrides {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.layer, ChangeFacet::Labels)
+    }
+
     fn label(&self) -> String {
         "Reset labels".into()
     }
@@ -709,6 +1002,10 @@ impl MoveLayer {
 }
 
 impl Command for MoveLayer {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.id, ChangeFacet::Tree)
+    }
+
     fn label(&self) -> String {
         "Move layer".into()
     }
@@ -764,6 +1061,14 @@ impl GroupLayers {
 }
 
 impl Command for GroupLayers {
+    fn changes(&self) -> ChangeSet {
+        let mut set = ChangeSet::layer(self.group_id, ChangeFacet::Tree);
+        for (id, ..) in &self.previous {
+            set.add_layer(*id, ChangeFacet::Tree);
+        }
+        set
+    }
+
     fn label(&self) -> String {
         "Group layers".into()
     }
@@ -841,6 +1146,16 @@ impl UngroupLayers {
 }
 
 impl Command for UngroupLayers {
+    fn changes(&self) -> ChangeSet {
+        let mut set = ChangeSet::layer(self.id, ChangeFacet::Tree);
+        if let Some((_, _, _, children)) = &self.removed {
+            for id in children {
+                set.add_layer(*id, ChangeFacet::Tree);
+            }
+        }
+        set
+    }
+
     fn label(&self) -> String {
         "Ungroup layers".into()
     }
@@ -910,6 +1225,10 @@ macro_rules! layer_field_command {
         }
 
         impl Command for $name {
+            fn changes(&self) -> ChangeSet {
+                ChangeSet::layer(self.id, ChangeFacet::Tree)
+            }
+
             fn label(&self) -> String {
                 let $value = &self.$field;
                 $label
@@ -974,6 +1293,10 @@ impl SetLayerScaleRange {
 }
 
 impl Command for SetLayerScaleRange {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.id, ChangeFacet::Tree)
+    }
+
     fn label(&self) -> String {
         "Change scale range".into()
     }
@@ -1006,6 +1329,14 @@ mod tests {
     use crate::geo::Crs;
     use crate::project::VectorSource;
     use crate::style::VectorStyle;
+
+    /// `p` with its revision zeroed, to compare content across commits.
+    fn content(p: &Project) -> Project {
+        Project {
+            revision: 0,
+            ..p.clone()
+        }
+    }
 
     fn layer(name: &str) -> Layer {
         Layer::vector(
@@ -1148,25 +1479,24 @@ mod tests {
     fn transaction_groups_commands() {
         let mut p = Project::new("t");
         let mut h = History::new();
-        h.begin("Agent turn");
         let a = layer("A");
         let a_id = a.id;
-        h.execute(
-            &mut p,
-            Box::new(AddLayer {
-                layer: a,
-                index: None,
-            }),
-        )
+        h.transaction(&mut p, "Several", |h, p| {
+            h.execute(
+                p,
+                Box::new(AddLayer {
+                    layer: a,
+                    index: None,
+                }),
+            )?;
+            h.execute(p, Box::new(RenameLayer::new(a_id, "Renamed")))?;
+            h.execute(p, Box::new(SetLayerVisibility::new(a_id, false)))
+        })
         .unwrap();
-        h.execute(&mut p, Box::new(RenameLayer::new(a_id, "Renamed")))
-            .unwrap();
-        h.execute(&mut p, Box::new(SetLayerVisibility::new(a_id, false)))
-            .unwrap();
-        h.end();
         assert_eq!(p.layers[0].name, "Renamed");
         assert!(!p.layers[0].visible);
-        assert_eq!(h.undo_label(), Some("Agent turn"));
+        assert_eq!(h.undo_label(), Some("Several"));
+        assert_eq!(p.revision, 1, "one transaction, one commit");
         h.undo(&mut p).unwrap();
         assert!(p.layers.is_empty());
         h.redo(&mut p).unwrap();
@@ -1273,35 +1603,318 @@ mod tests {
         assert_eq!(h.undo_label(), Some("Add layer “A”"));
     }
 
+    /// Transactions never join an open one (#496): an agent's commits are
+    /// separate revision-checked steps, not one transaction held open.
     #[test]
-    fn nested_transaction_joins_the_open_one() {
+    #[should_panic(expected = "do not nest")]
+    fn transactions_do_not_nest() {
         let mut p = Project::new("t");
         let mut h = History::new();
-        let a = layer("A");
-        let a_id = a.id;
-        h.begin("Agent turn");
+        let _ = h.transaction(&mut p, "Outer", |h, p| {
+            h.transaction(p, "Inner", |_, _| Ok::<_, CommandError>(()))
+        });
+    }
+
+    fn add(h: &mut History, p: &mut Project, name: &str) -> LayerId {
+        let l = layer(name);
+        let id = l.id;
         h.execute(
-            &mut p,
+            p,
             Box::new(AddLayer {
-                layer: a,
+                layer: l,
                 index: None,
             }),
         )
         .unwrap();
-        h.transaction(&mut p, "Inner", |h, p| {
-            h.execute(p, Box::new(RenameLayer::new(a_id, "B")))
-        })
-        .unwrap();
-        // The inner error is left to the outer transaction's owner.
+        id
+    }
+
+    #[test]
+    fn revision_increases_on_apply_undo_and_redo() {
+        let mut p = Project::new("t");
+        let mut h = History::new();
+        assert_eq!(p.revision, 0);
+        let a = add(&mut h, &mut p, "A");
+        assert_eq!(p.revision, 1);
+        h.execute(&mut p, Box::new(RenameLayer::new(a, "B")))
+            .unwrap();
+        assert_eq!(p.revision, 2);
+        h.undo(&mut p).unwrap();
+        assert_eq!(p.revision, 3, "an undo is a commit, never a rewind");
+        h.redo(&mut p).unwrap();
+        assert_eq!(p.revision, 4);
+        let committed = h.take_committed();
+        assert_eq!(
+            committed
+                .iter()
+                .map(|c| (c.kind, c.revision, c.label.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (CommitKind::Apply, 1, "Add layer “A”"),
+                (CommitKind::Apply, 2, "Rename layer"),
+                (CommitKind::Undo, 3, "Rename layer"),
+                (CommitKind::Redo, 4, "Rename layer"),
+            ]
+        );
+        assert!(committed.iter().all(|c| c.changes.layers.contains_key(&a)));
+        assert!(h.take_committed().is_empty(), "drained");
+        // Nothing to undo or redo: nothing committed.
+        h.undo(&mut p).unwrap();
+        h.undo(&mut p).unwrap();
+        assert_eq!(p.revision, 6);
+        assert!(h.undo(&mut p).unwrap().is_none());
+        h.redo(&mut p).unwrap();
+        h.redo(&mut p).unwrap();
+        assert!(h.redo(&mut p).unwrap().is_none());
+        assert_eq!(p.revision, 8);
+        assert_eq!(h.take_committed().len(), 4);
+    }
+
+    #[test]
+    fn empty_failed_and_rejected_changes_commit_nothing() {
+        let mut p = Project::new("t");
+        let mut h = History::new_at(7);
+        p.revision = 7;
+        let a = add(&mut h, &mut p, "A");
+        h.take_committed();
+        // An empty transaction.
+        h.transaction(&mut p, "Nothing", |_, _| Ok::<_, CommandError>(()))
+            .unwrap();
+        // A failed one, part way.
+        let failed = h.transaction(&mut p, "Half", |h, p| {
+            h.execute(p, Box::new(RenameLayer::new(a, "B")))?;
+            h.execute(p, Box::new(Fails))
+        });
+        assert!(failed.is_err());
+        // A rejected command on its own.
+        assert!(h.execute(&mut p, Box::new(Fails)).is_err());
         assert!(
-            h.transaction(&mut p, "Inner", |h, p| h.execute(p, Box::new(Fails)))
+            h.execute(&mut p, Box::new(RenameLayer::new(LayerId::new(), "X")))
                 .is_err()
         );
-        assert!(h.is_open());
-        h.end();
-        assert_eq!(h.undo_label(), Some("Agent turn"));
+        assert_eq!(p.revision, 8);
+        assert_eq!(p.layers[0].name, "A");
+        assert!(h.take_committed().is_empty());
+        assert!(!h.is_open());
+        assert_eq!(h.layer_revision(a), 8);
+    }
+
+    #[test]
+    fn layer_revisions_change_only_for_touched_layers() {
+        let mut p = Project::new("t");
+        p.revision = 10;
+        let mut h = History::new_at(10);
+        let a = add(&mut h, &mut p, "A");
+        let b = add(&mut h, &mut p, "B");
+        assert_eq!((h.layer_revision(a), h.layer_revision(b)), (11, 12));
+        let untouched = LayerId::new();
+        assert_eq!(h.layer_revision(untouched), 10, "the opened revision");
+        h.execute(
+            &mut p,
+            Box::new(SetStyle::new(a, VectorStyle::default_line())),
+        )
+        .unwrap();
+        assert_eq!((h.layer_revision(a), h.layer_revision(b)), (13, 12));
+        h.execute(&mut p, Box::new(SetView::new(View::default())))
+            .unwrap();
+        assert_eq!((h.layer_revision(a), h.layer_revision(b)), (13, 12));
+        assert_eq!(p.revision, 14);
         h.undo(&mut p).unwrap();
-        assert!(p.layers.is_empty());
+        h.undo(&mut p).unwrap();
+        assert_eq!((h.layer_revision(a), h.layer_revision(b)), (16, 12));
+        h.note_external_change(&mut p, "Fork", ChangeSet::document(ChangeFacet::Document));
+        assert_eq!(p.revision, 17);
+        assert!(h.can_redo(), "an external change is no undo step");
+        let last = h.take_committed().pop().unwrap();
+        assert_eq!(last.label, "Fork");
+        assert!(last.changes.layers.is_empty());
+    }
+
+    #[test]
+    fn commands_report_what_they_change() {
+        use ChangeFacet::*;
+        let mut p = nested();
+        let mut h = History::new();
+        let roads = id(&p, "A");
+        let group = id(&p, "G");
+        let rivers = id(&p, "B");
+        let check = |h: &mut History,
+                     p: &mut Project,
+                     cmd: Box<dyn Command>,
+                     layers: &[(LayerId, ChangeFacet)],
+                     document: &[ChangeFacet]| {
+            h.execute(p, cmd).unwrap();
+            let committed = h.take_committed().pop().unwrap();
+            let mut expected = ChangeSet::default();
+            for (id, facet) in layers {
+                expected.add_layer(*id, *facet);
+            }
+            expected.document = document.iter().copied().collect();
+            assert_eq!(committed.changes, expected, "{}", committed.label);
+            h.undo(p).unwrap();
+            assert_eq!(h.take_committed().pop().unwrap().changes, expected);
+            h.redo(p).unwrap();
+            assert_eq!(h.take_committed().pop().unwrap().changes, expected);
+        };
+        check(
+            &mut h,
+            &mut p,
+            Box::new(SetLayerVisibility::new(roads, false)),
+            &[(roads, Tree)],
+            &[],
+        );
+        check(
+            &mut h,
+            &mut p,
+            Box::new(RenameLayer::new(roads, "R")),
+            &[(roads, Tree)],
+            &[],
+        );
+        check(
+            &mut h,
+            &mut p,
+            Box::new(SetLayerOpacity::new(roads, 0.5)),
+            &[(roads, Tree)],
+            &[],
+        );
+        check(
+            &mut h,
+            &mut p,
+            Box::new(SetLayerBlend::new(roads, BlendMode::Multiply)),
+            &[(roads, Tree)],
+            &[],
+        );
+        check(
+            &mut h,
+            &mut p,
+            Box::new(SetLayerLocked::new(roads, true)),
+            &[(roads, Tree)],
+            &[],
+        );
+        check(
+            &mut h,
+            &mut p,
+            Box::new(SetLayerLocked::new(roads, false)),
+            &[(roads, Tree)],
+            &[],
+        );
+        check(
+            &mut h,
+            &mut p,
+            Box::new(SetLayerScaleRange::new(roads, Some(1e3), None)),
+            &[(roads, Tree)],
+            &[],
+        );
+        check(
+            &mut h,
+            &mut p,
+            Box::new(MoveLayer::new(roads, Some(group), 0)),
+            &[(roads, Tree)],
+            &[],
+        );
+        check(
+            &mut h,
+            &mut p,
+            Box::new(SetStyle::new(roads, VectorStyle::default_line())),
+            &[(roads, Style)],
+            &[],
+        );
+        check(
+            &mut h,
+            &mut p,
+            Box::new(SetLabelOverride::new(
+                roads,
+                1,
+                Some(LabelOverride {
+                    hidden: true,
+                    ..Default::default()
+                }),
+            )),
+            &[(roads, Labels)],
+            &[],
+        );
+        check(
+            &mut h,
+            &mut p,
+            Box::new(ClearLabelOverrides::new(roads)),
+            &[(roads, Labels)],
+            &[],
+        );
+        check(
+            &mut h,
+            &mut p,
+            Box::new(SetView::new(crate::project::View::default())),
+            &[],
+            &[View],
+        );
+        check(
+            &mut h,
+            &mut p,
+            Box::new(SetCrs::new(crate::geo::Crs::Epsg { code: 8857 })),
+            &[],
+            &[Document, View],
+        );
+        let grouped = GroupLayers::new(vec![roads], "New");
+        let new_group = grouped.group_id;
+        check(
+            &mut h,
+            &mut p,
+            Box::new(grouped),
+            &[(new_group, Tree), (roads, Tree)],
+            &[],
+        );
+        check(
+            &mut h,
+            &mut p,
+            Box::new(UngroupLayers::new(new_group)),
+            &[(new_group, Tree), (roads, Tree)],
+            &[],
+        );
+        // A group goes and comes back with everything inside it.
+        let mut inside = ChangeSet::default();
+        inside.add_layer_tree(p.layer(group).unwrap(), Tree);
+        assert_eq!(inside.layers.len(), 6, "G, B, H, C, D and A moved into G");
+        let expected: Vec<_> = inside.layers.keys().map(|id| (*id, Tree)).collect();
+        check(
+            &mut h,
+            &mut p,
+            Box::new(RemoveLayer::new(group)),
+            &expected,
+            &[],
+        );
+        assert!(inside.layers.contains_key(&rivers));
+        // Bring it back, then take it out of the tree by hand to add it.
+        h.undo(&mut p).unwrap();
+        h.take_committed();
+        let removed = p.detach(group).unwrap();
+        let mut set = ChangeSet::default();
+        set.add_layer_tree(&removed, Tree);
+        check(
+            &mut h,
+            &mut p,
+            Box::new(AddLayer {
+                layer: removed,
+                index: None,
+            }),
+            &set.layers.keys().map(|id| (*id, Tree)).collect::<Vec<_>>(),
+            &[],
+        );
+        // A command that does not say reports the whole document.
+        check(&mut h, &mut p, Box::new(DataChange), &[], &ChangeFacet::ALL);
+    }
+
+    #[test]
+    fn change_facets_serialize_lowercase() {
+        assert_eq!(
+            serde_json::to_string(&ChangeFacet::ALL).unwrap(),
+            r#"["tree","style","labels","terrain","data","view","document"]"#
+        );
+        let mut a = ChangeSet::layer(LayerId::new(), ChangeFacet::Style);
+        assert!(!a.is_empty() && ChangeSet::default().is_empty());
+        let b = ChangeSet::document(ChangeFacet::View);
+        a.merge(b);
+        assert_eq!(a.document.len(), 1);
+        assert_eq!(a.layers.len(), 1);
     }
 
     #[test]
@@ -1555,11 +2168,15 @@ mod tests {
         assert_eq!(tree(p), expected);
         let after = p.clone();
         h.undo(p).unwrap();
-        assert_eq!(*p, before, "undo restores the tree");
+        assert_eq!(content(p), content(&before), "undo restores the tree");
         h.redo(p).unwrap();
-        assert_eq!(*p, after, "redo gives the same tree, ids included");
+        assert_eq!(
+            content(p),
+            content(&after),
+            "redo gives the same tree, ids included"
+        );
         h.undo(p).unwrap();
-        assert_eq!(*p, before);
+        assert_eq!(content(p), content(&before));
     }
 
     #[test]
@@ -1736,11 +2353,11 @@ mod tests {
                 "Change opacity"
             ]
         );
-        assert_eq!(p, before);
+        assert_eq!(content(&p), content(&before));
         for _ in 0..4 {
             h.redo(&mut p).unwrap();
         }
-        assert_eq!(p, after);
+        assert_eq!(content(&p), content(&after));
         assert_eq!(SetLayerLocked::new(c, false).label(), "Unlock layer");
         assert!(matches!(
             h.execute(&mut p, Box::new(SetLayerOpacity::new(LayerId::new(), 0.5))),
@@ -1830,13 +2447,13 @@ mod tests {
         let last = states.pop().unwrap();
         while let Some(expected) = states.pop() {
             h.undo(&mut p).unwrap();
-            assert_eq!(p, expected);
+            assert_eq!(content(&p), content(&expected));
         }
         assert!(!h.can_undo());
         while h.can_redo() {
             h.redo(&mut p).unwrap();
         }
-        assert_eq!(p, last);
+        assert_eq!(content(&p), content(&last));
     }
 }
 

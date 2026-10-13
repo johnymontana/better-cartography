@@ -34,7 +34,10 @@ fn import(engine: &Engine, options: TerrainImportOptions) -> String {
     let pending = engine.begin_terrain_import(options, control).unwrap();
     let before = engine.project_json().unwrap();
     let prepared = pending.prepare().unwrap();
-    assert_eq!(engine.project_json().unwrap(), before);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&before)
+    );
     assert!(pending.prepare().is_err());
     let layer = engine
         .commit_prepared_terrain(prepared.clone(), "Relief".into())
@@ -188,7 +191,10 @@ fn native_typed_import_equals_session_contract_and_survives_save_as_without_orig
     reopened
         .open_package(copy.to_str().unwrap().into())
         .unwrap();
-    assert_eq!(reopened.project_json().unwrap(), saved);
+    assert_eq!(
+        crate::content_json(&reopened.project_json().unwrap()),
+        crate::content_json(&saved)
+    );
     assert!(
         reopened
             .verify_terrain_sources(id, TerrainOperationControl::new().unwrap())
@@ -223,7 +229,10 @@ fn native_canceled_closed_and_locked_preparation_cannot_commit_or_register_histo
                     .is_err()
             );
         }
-        assert_eq!(engine.project_json().unwrap(), before);
+        assert_eq!(
+            crate::content_json(&engine.project_json().unwrap()),
+            crate::content_json(&before)
+        );
         assert!(!engine.can_undo());
     }
 }
@@ -240,7 +249,10 @@ fn native_gesture_presets_and_invalid_pipeline_use_one_shared_history() {
             .preview_terrain_map_scale(token.clone(), 30_000. + f64::from(i))
             .unwrap();
     }
-    assert_eq!(engine.project_json().unwrap(), before);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&before)
+    );
     assert!(engine.commit_terrain_edit(token.clone()).unwrap());
     assert!(engine.commit_terrain_edit(token).is_err());
     assert_eq!(
@@ -251,7 +263,10 @@ fn native_gesture_presets_and_invalid_pipeline_use_one_shared_history() {
         Some(30_099.)
     );
     engine.undo().unwrap();
-    assert_eq!(engine.project_json().unwrap(), before);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&before)
+    );
     engine.redo().unwrap();
     assert!(
         engine
@@ -281,7 +296,10 @@ fn native_gesture_presets_and_invalid_pipeline_use_one_shared_history() {
             .is_empty()
     );
     assert!(engine.set_terrain_pipeline(id, bad).is_err());
-    assert_eq!(engine.project_json().unwrap(), good);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&good)
+    );
 }
 
 #[test]
@@ -372,7 +390,10 @@ fn typed_shading_fields_roundtrip_and_invalid_combine_preserves_undo_redo() {
     assert_eq!(roundtrip, pipeline);
     let changed = engine.project_json().unwrap();
     engine.undo().unwrap();
-    assert_eq!(engine.project_json().unwrap(), original);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&original)
+    );
     assert!(engine.can_redo());
     let mut invalid = pipeline;
     let O::CombineShadeV1 { inputs } = &mut invalid.nodes.last_mut().unwrap().operation else {
@@ -387,10 +408,16 @@ fn typed_shading_fields_roundtrip_and_invalid_combine_preserves_undo_redo() {
             .is_empty()
     );
     assert!(engine.set_terrain_pipeline(id, invalid).is_err());
-    assert_eq!(engine.project_json().unwrap(), original);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&original)
+    );
     assert!(engine.can_redo());
     engine.redo().unwrap();
-    assert_eq!(engine.project_json().unwrap(), changed);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&changed)
+    );
 }
 
 #[test]
@@ -473,7 +500,10 @@ fn typed_tone_nodes_preserve_parameters_and_invalid_edit_keeps_redo() {
     assert_eq!(actual, pipeline);
     let after = engine.project_json().unwrap();
     engine.undo().unwrap();
-    assert_eq!(engine.project_json().unwrap(), before);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&before)
+    );
     let mut invalid = pipeline;
     let O::LevelsV1 { gamma, .. } = &mut invalid
         .nodes
@@ -490,10 +520,16 @@ fn typed_tone_nodes_preserve_parameters_and_invalid_edit_keeps_redo() {
             .set_terrain_pipeline(layer, invalid.try_into().unwrap())
             .is_err()
     );
-    assert_eq!(engine.project_json().unwrap(), before);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&before)
+    );
     assert!(engine.can_redo());
     engine.redo().unwrap();
-    assert_eq!(engine.project_json().unwrap(), after);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&after)
+    );
 }
 
 #[test]
@@ -550,7 +586,10 @@ fn typed_tint_stops_roundtrip_and_invalid_edit_preserves_redo() {
     assert_eq!(actual, pipeline);
     let after = engine.project_json().unwrap();
     engine.undo().unwrap();
-    assert_eq!(engine.project_json().unwrap(), before);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&before)
+    );
     let core::TerrainOperation::TintV1 { stops, .. } = &mut pipeline.nodes[0].operation else {
         panic!()
     };
@@ -560,10 +599,16 @@ fn typed_tint_stops_roundtrip_and_invalid_edit_preserves_redo() {
             .set_terrain_pipeline(layer, pipeline.try_into().unwrap())
             .is_err()
     );
-    assert_eq!(engine.project_json().unwrap(), before);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&before)
+    );
     assert!(engine.can_redo());
     engine.redo().unwrap();
-    assert_eq!(engine.project_json().unwrap(), after);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&after)
+    );
 }
 
 #[test]

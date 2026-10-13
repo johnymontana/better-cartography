@@ -38,10 +38,26 @@ fn all_project_deserialization_paths_migrate_nested_legacy_sources_identically()
         let native = Project::from_json(&text).unwrap();
         std::fs::write(temp.path().join("project.json"), &text).unwrap();
         let package = carto_core::package::load(temp.path()).unwrap();
-        assert_eq!(direct, native);
-        assert_eq!(package, native);
+        // Each load of a file from before schema 5 assigns a fresh identity.
+        assert_ne!(direct.document_id, native.document_id);
+        assert_eq!((native.revision, native.parent_document_id), (0, None));
+        let id = native.document_id;
+        assert_eq!(
+            Project {
+                document_id: id,
+                ..direct
+            },
+            native
+        );
+        assert_eq!(
+            Project {
+                document_id: id,
+                ..package
+            },
+            native
+        );
         assert_eq!(native.schema_version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 4);
+        assert_eq!(SCHEMA_VERSION, 5);
         let current = serde_json::to_value(&native).unwrap();
         let layer = &current["layers"][0]["children"][0];
         assert!((layer["opacity"].as_f64().unwrap() - 0.7).abs() < 1e-6);
@@ -152,8 +168,14 @@ fn migration_preserves_nonterrain_defaults_labels_and_source_kinds() {
     let mut old = serde_json::to_value(&p).unwrap();
     old["schema_version"] = json!(1);
     old.as_object_mut().unwrap().remove("terrain_presets");
+    old.as_object_mut().unwrap().remove("document_id");
+    old.as_object_mut().unwrap().remove("revision");
     old["layers"][1].as_object_mut().unwrap().remove("style");
     let back = Project::from_json(&old.to_string()).unwrap();
+    let back = Project {
+        document_id: p.document_id,
+        ..back
+    };
     assert_eq!(back, p);
     let current = serde_json::to_value(back).unwrap();
     assert_eq!(

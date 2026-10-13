@@ -1,5 +1,5 @@
 //! Model-only terrain changes; native I/O and ownership admission happen before these commands.
-use super::{Command, CommandError};
+use super::{ChangeFacet, ChangeSet, Command, CommandError};
 use crate::{
     LayerKind, Project,
     terrain::{TerrainEdit, TerrainPreset},
@@ -8,6 +8,9 @@ use crate::{
 #[derive(Debug)]
 pub struct ApplyTerrainEdit(pub TerrainEdit);
 impl Command for ApplyTerrainEdit {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.0.layer, ChangeFacet::Terrain)
+    }
     fn label(&self) -> String {
         "Edit terrain".into()
     }
@@ -81,6 +84,9 @@ impl SetTerrainPreset {
     }
 }
 impl Command for SetTerrainPreset {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::document(ChangeFacet::Document)
+    }
     fn label(&self) -> String {
         if self.replacement.is_some() {
             "Save terrain preset"
@@ -145,9 +151,27 @@ mod tests {
         .unwrap();
         let applied = project.clone();
         h.undo(&mut project).unwrap();
-        assert_eq!(project, original);
+        assert_eq!(
+            Project {
+                revision: 0,
+                ..project.clone()
+            },
+            Project {
+                revision: 0,
+                ..original.clone()
+            }
+        );
         h.redo(&mut project).unwrap();
-        assert_eq!(project, applied);
+        assert_eq!(
+            Project {
+                revision: 0,
+                ..project.clone()
+            },
+            Project {
+                revision: 0,
+                ..applied.clone()
+            }
+        );
         let before = project.clone();
         assert!(
             h.execute(
@@ -182,6 +206,9 @@ mod tests {
             let mut old = serde_json::to_value(Project::new("old")).unwrap();
             old["schema_version"] = version.into();
             old.as_object_mut().unwrap().remove("terrain_presets");
+            for key in ["document_id", "revision"] {
+                old.as_object_mut().unwrap().remove(key);
+            }
             let migrated: Project = serde_json::from_value(old.clone()).unwrap();
             assert_eq!(migrated.schema_version, crate::project::SCHEMA_VERSION);
             assert!(migrated.terrain_presets.is_empty());

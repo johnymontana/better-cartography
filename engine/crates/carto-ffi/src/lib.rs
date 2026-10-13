@@ -633,6 +633,8 @@ pub struct Engine {
     /// What `set_scene_observer` set, for the sessions of projects opened
     /// later.
     observer: Mutex<Option<carto_session::SceneObserver>>,
+    /// What `set_change_observer` set; kept across sessions like `observer`.
+    change_observer: Mutex<Option<std::sync::Arc<dyn ChangeObserver>>>,
 }
 
 impl Engine {
@@ -642,6 +644,8 @@ impl Engine {
             session.set_scene_observer(observer.clone());
         }
         if let Ok(mut s) = self.session.lock() {
+            // Revert reopens the same document: its revision moves on.
+            session.continue_revision(s.document_id(), s.revision());
             *s = session;
         }
     }
@@ -665,6 +669,11 @@ impl Engine {
         Ok(result?)
     }
 
+    /// Run `f` on the session under the engine lock, then deliver the
+    /// change events of what it committed to the change observer: on this
+    /// thread, in commit order, after the lock is released, so the observer
+    /// may call back into the engine (#496). Only this function drains the
+    /// events; other modules wrap it rather than taking the lock.
     fn with<T>(
         &self,
         f: impl FnOnce(&mut Session) -> Result<T, SessionError>,
@@ -673,7 +682,29 @@ impl Engine {
             .session
             .lock()
             .map_err(|_| EngineError::Failed("engine lock poisoned".into()))?;
-        f(&mut s).map_err(Into::into)
+        let result = f(&mut s);
+        // No history transaction is ever open between two engine calls.
+        debug_assert!(!s.history_is_open(), "a transaction outlived its call");
+        let events = s.take_change_events();
+        drop(s);
+        self.deliver(events);
+        result.map_err(Into::into)
+    }
+
+    fn deliver(&self, events: Vec<carto_session::ChangeEvent>) {
+        if events.is_empty() {
+            return;
+        }
+        let observer = self
+            .change_observer
+            .lock()
+            .ok()
+            .and_then(|observer| observer.clone());
+        if let Some(observer) = observer {
+            for event in events {
+                observer.document_changed(event.into());
+            }
+        }
     }
 }
 
@@ -684,6 +715,7 @@ impl Engine {
         std::sync::Arc::new(Engine {
             session: Mutex::new(Session::new("Untitled Map")),
             observer: Mutex::new(None),
+            change_observer: Mutex::new(None),
         })
     }
 
@@ -1513,6 +1545,369 @@ impl Engine {
             let [x, y] = s.label_anchor_from_canvas(&layer_id, x_pt, y_pt)?;
             Ok(MapPoint { x, y })
         })
+    }
+}
+
+/// Who made a change; see `Engine.set_change_origin`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ChangeOrigin {
+    Manual,
+    Agent,
+    Cli,
+}
+
+impl From<ChangeOrigin> for carto_session::ChangeOrigin {
+    fn from(o: ChangeOrigin) -> Self {
+        match o {
+            ChangeOrigin::Manual => carto_session::ChangeOrigin::Manual,
+            ChangeOrigin::Agent => carto_session::ChangeOrigin::Agent,
+            ChangeOrigin::Cli => carto_session::ChangeOrigin::Cli,
+        }
+    }
+}
+
+impl From<carto_session::ChangeOrigin> for ChangeOrigin {
+    fn from(o: carto_session::ChangeOrigin) -> Self {
+        match o {
+            carto_session::ChangeOrigin::Manual => ChangeOrigin::Manual,
+            carto_session::ChangeOrigin::Agent => ChangeOrigin::Agent,
+            carto_session::ChangeOrigin::Cli => ChangeOrigin::Cli,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ChangeKind {
+    Apply,
+    Undo,
+    Redo,
+}
+
+impl From<carto_session::ChangeKind> for ChangeKind {
+    fn from(k: carto_session::ChangeKind) -> Self {
+        match k {
+            carto_session::ChangeKind::Apply => ChangeKind::Apply,
+            carto_session::ChangeKind::Undo => ChangeKind::Undo,
+            carto_session::ChangeKind::Redo => ChangeKind::Redo,
+        }
+    }
+}
+
+/// What part of a layer or the document a commit changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ChangeFacet {
+    Tree,
+    Style,
+    Labels,
+    Terrain,
+    Data,
+    View,
+    Document,
+}
+
+impl From<carto_session::ChangeFacet> for ChangeFacet {
+    fn from(f: carto_session::ChangeFacet) -> Self {
+        use carto_session::ChangeFacet as F;
+        match f {
+            F::Tree => ChangeFacet::Tree,
+            F::Style => ChangeFacet::Style,
+            F::Labels => ChangeFacet::Labels,
+            F::Terrain => ChangeFacet::Terrain,
+            F::Data => ChangeFacet::Data,
+            F::View => ChangeFacet::View,
+            F::Document => ChangeFacet::Document,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChangedLayer {
+    pub id: String,
+    pub revision: u64,
+    pub facets: Vec<ChangeFacet>,
+}
+
+/// One committed change (apply, undo or redo); see `ChangeObserver`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChangeEvent {
+    pub revision: u64,
+    pub origin: ChangeOrigin,
+    pub kind: ChangeKind,
+    pub label: String,
+    pub document: Vec<ChangeFacet>,
+    pub layers: Vec<ChangedLayer>,
+}
+
+impl From<carto_session::ChangeEvent> for ChangeEvent {
+    fn from(e: carto_session::ChangeEvent) -> Self {
+        ChangeEvent {
+            revision: e.revision,
+            origin: e.origin.into(),
+            kind: e.kind.into(),
+            label: e.label,
+            document: e.document.into_iter().map(Into::into).collect(),
+            layers: e
+                .layers
+                .into_iter()
+                .map(|l| ChangedLayer {
+                    id: l.id.to_string(),
+                    revision: l.revision,
+                    facets: l.facets.into_iter().map(Into::into).collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LayerRevision {
+    pub id: String,
+    pub revision: u64,
+}
+
+/// The document's identity and revisions (`carto describe`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DocumentInfo {
+    pub document_id: String,
+    pub parent_document_id: Option<String>,
+    pub revision: u64,
+    pub schema_version: u32,
+    pub name: String,
+    pub crs: String,
+    pub layers: Vec<LayerRevision>,
+}
+
+impl From<carto_session::DocumentInfo> for DocumentInfo {
+    fn from(i: carto_session::DocumentInfo) -> Self {
+        DocumentInfo {
+            document_id: i.document_id.to_string(),
+            parent_document_id: i.parent_document_id.map(|id| id.to_string()),
+            revision: i.revision,
+            schema_version: i.schema_version,
+            name: i.name,
+            crs: i.crs,
+            layers: i
+                .layers
+                .into_iter()
+                .map(|l| LayerRevision {
+                    id: l.id.to_string(),
+                    revision: l.revision,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Hears about every committed change to the document; see
+/// `Engine.set_change_observer`.
+#[uniffi::export(with_foreign)]
+pub trait ChangeObserver: Send + Sync {
+    /// Called on the thread of the engine call that made the change, after
+    /// the engine lock is released, once per commit in commit order. May
+    /// call back into the engine.
+    fn document_changed(&self, event: ChangeEvent);
+}
+
+#[uniffi::export]
+impl Engine {
+    /// The document's stable identity (a UUID string).
+    pub fn document_id(&self) -> String {
+        self.session
+            .lock()
+            .map(|s| s.document_id().to_string())
+            .unwrap_or_default()
+    }
+
+    /// The document this one was copied from by Save As, if any.
+    pub fn parent_document_id(&self) -> Option<String> {
+        self.session
+            .lock()
+            .ok()
+            .and_then(|s| s.parent_document_id().map(|id| id.to_string()))
+    }
+
+    /// The project revision: +1 on every committed change, undo and redo.
+    pub fn revision(&self) -> u64 {
+        self.session.lock().map(|s| s.revision()).unwrap_or(0)
+    }
+
+    /// The revision of the last commit that touched the layer.
+    pub fn layer_revision(&self, layer_id: String) -> Result<u64, EngineError> {
+        self.with(|s| s.layer_revision(&layer_id))
+    }
+
+    pub fn document_info(&self) -> Result<DocumentInfo, EngineError> {
+        self.with(|s| Ok(s.document_info().into()))
+    }
+
+    /// Declare who makes the changes from now on (`Manual` for a new or
+    /// opened document). The agent sets `Agent` around its commits.
+    pub fn set_change_origin(&self, origin: ChangeOrigin) {
+        if let Ok(mut s) = self.session.lock() {
+            s.set_change_origin(origin.into());
+        }
+    }
+
+    pub fn change_origin(&self) -> ChangeOrigin {
+        self.session
+            .lock()
+            .map(|s| s.change_origin().into())
+            .unwrap_or(ChangeOrigin::Manual)
+    }
+
+    /// Call `observer.document_changed` once per commit; `None` stops it.
+    /// Kept when a new project is opened in this engine. Opening or
+    /// replacing a project is no event: read `document_id` and `revision`
+    /// after it.
+    pub fn set_change_observer(&self, observer: Option<std::sync::Arc<dyn ChangeObserver>>) {
+        if let Ok(mut current) = self.change_observer.lock() {
+            *current = observer;
+        }
+    }
+
+    /// Give the document a new identity, the old one becoming its parent
+    /// (Save As). Bumps the revision; not undoable. Returns the new id.
+    pub fn fork_document_identity(&self) -> Result<String, EngineError> {
+        self.with(|s| Ok(s.fork_document_identity().to_string()))
+    }
+
+    /// Fail with "document changed: …" when `expected` is given and the
+    /// project is at another revision.
+    pub fn check_revision(&self, expected: Option<u64>) -> Result<(), EngineError> {
+        self.with(|s| s.check_revision(expected))
+    }
+}
+
+/// Project JSON without its revision, for tests comparing a document's
+/// content across commits (an undo restores the content, not the revision).
+#[cfg(test)]
+pub(crate) fn content_json(json: &str) -> serde_json::Value {
+    let mut value: serde_json::Value = serde_json::from_str(json).expect("project JSON");
+    value
+        .as_object_mut()
+        .expect("a project object")
+        .remove("revision");
+    value
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex as StdMutex, Weak};
+
+    /// Records each event with the revision it read back from the engine
+    /// inside the callback.
+    struct Recorder {
+        engine: StdMutex<Weak<Engine>>,
+        seen: StdMutex<Vec<(ChangeEvent, u64)>>,
+    }
+
+    impl ChangeObserver for Recorder {
+        fn document_changed(&self, event: ChangeEvent) {
+            let engine = self.engine.lock().unwrap().upgrade().unwrap();
+            // Re-entrant: would deadlock if delivered under the lock.
+            let now = engine.revision();
+            assert!(engine.check_revision(Some(now)).is_ok());
+            self.seen.lock().unwrap().push((event, now));
+        }
+    }
+
+    #[test]
+    fn change_events_reach_the_observer_outside_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("square.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+            "geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}]}"#,
+        )
+        .unwrap();
+        let engine = Engine::new();
+        let recorder = Arc::new(Recorder {
+            engine: StdMutex::new(Arc::downgrade(&engine)),
+            seen: StdMutex::new(Vec::new()),
+        });
+        engine.set_change_observer(Some(recorder.clone()));
+        assert_eq!(engine.revision(), 0);
+        let layer = engine
+            .import_vector(path.to_string_lossy().into(), None)
+            .unwrap();
+        engine.set_change_origin(ChangeOrigin::Agent);
+        engine
+            .set_layer_visibility(layer.id.clone(), false)
+            .unwrap();
+        engine.undo().unwrap();
+        engine.set_change_origin(ChangeOrigin::Manual);
+        assert!(engine.check_revision(Some(0)).is_err());
+        assert_eq!(engine.layer_revision(layer.id.clone()).unwrap(), 3);
+
+        let seen = recorder.seen.lock().unwrap().clone();
+        assert_eq!(
+            seen.iter()
+                .map(|(e, now)| (e.revision, *now, e.origin, e.kind))
+                .collect::<Vec<_>>(),
+            [
+                (1, 1, ChangeOrigin::Manual, ChangeKind::Apply),
+                (2, 2, ChangeOrigin::Agent, ChangeKind::Apply),
+                (3, 3, ChangeOrigin::Agent, ChangeKind::Undo),
+            ]
+        );
+        assert_eq!(
+            seen[1].0.layers,
+            [ChangedLayer {
+                id: layer.id.clone(),
+                revision: 2,
+                facets: vec![ChangeFacet::Tree]
+            }]
+        );
+
+        // The observer survives a new project; the origin starts as Manual.
+        let first = engine.document_id();
+        engine.set_change_origin(ChangeOrigin::Agent);
+        engine.new_project("Next".into());
+        assert_eq!(engine.change_origin(), ChangeOrigin::Manual);
+        assert_ne!(engine.document_id(), first);
+        assert_eq!(engine.revision(), 0);
+        let forked = engine.fork_document_identity().unwrap();
+        assert_eq!(engine.document_id(), forked);
+        assert!(engine.parent_document_id().is_some());
+        let info = engine.document_info().unwrap();
+        assert_eq!((info.revision, info.schema_version), (1, 5));
+        let last = recorder.seen.lock().unwrap().last().unwrap().0.clone();
+        assert_eq!(last.document, [ChangeFacet::Document]);
+        assert_eq!(last.origin, ChangeOrigin::Manual);
+        assert!(engine.session.try_lock().is_ok(), "no lock left held");
+    }
+
+    /// No history transaction is observable open across a call, a failed
+    /// one included, and reopening the same document (Revert) moves the
+    /// revision on rather than back.
+    #[test]
+    fn calls_leave_no_transaction_open_and_revert_continues_the_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("Map.bcarto");
+        let engine = Engine::new();
+        let open = || engine.session.lock().unwrap().history_is_open();
+        assert!(
+            engine
+                .import_vector("/nonexistent.geojson".into(), None)
+                .is_err()
+        );
+        assert!(!open());
+        assert!(engine.set_crs("EPSG:4326".into()).unwrap());
+        engine
+            .save_package(package.to_string_lossy().into())
+            .unwrap();
+        assert!(!open());
+        engine.undo().unwrap();
+        assert_eq!(engine.revision(), 2);
+        let id = engine.document_id();
+        engine
+            .open_package(package.to_string_lossy().into())
+            .unwrap();
+        assert_eq!(engine.document_id(), id);
+        assert_eq!(engine.revision(), 3, "saved at 1, last seen at 2");
+        assert!(!open());
     }
 }
 

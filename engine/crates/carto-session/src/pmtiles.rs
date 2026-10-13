@@ -236,7 +236,10 @@ mod tests {
             assert_eq!(attribution.as_deref(), Some("© Test archive"));
         }
         session.undo().unwrap();
-        assert_eq!(session.project, before);
+        assert_eq!(
+            crate::revision::content(&session.project),
+            crate::revision::content(&before)
+        );
         session.redo().unwrap();
         for tile in [
             TileCoord::new(0, 0, 0).unwrap(),

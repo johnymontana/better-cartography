@@ -176,7 +176,7 @@ fn node_id(text: String) -> Result<TerrainNodeId> {
 }
 
 pub fn run(args: ProjectArgs) -> Result<()> {
-    let mut session = Session::open_package(&args.package).context("opening terrain project")?;
+    let mut session = crate::open_cli_session(&args.package)?;
     let mut added_layer = None;
     let changed = match args.action {
         ProjectAction::Catalog => {
@@ -419,9 +419,7 @@ pub fn run(args: ProjectArgs) -> Result<()> {
         }
     };
     if changed {
-        session
-            .save_package(&args.package)
-            .context("saving terrain project")?;
+        crate::save_cli_session(&mut session, &args.package)?;
     }
     if let Some(id) = added_layer {
         println!("{id}");

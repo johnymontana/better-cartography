@@ -586,6 +586,7 @@ impl PreparedPackageRead {
     }
     pub fn into_session(self) -> Result<Session, SessionError> {
         let mut session = Session::new(self.project.name.clone());
+        session.history = carto_core::command::History::new_at(self.project.revision);
         session.project = self.project;
         session.assets = self.assets;
         session.terrain_assets = self.store;

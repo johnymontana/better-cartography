@@ -199,7 +199,10 @@ fn explicit_failed_verification_retires_final_without_draw_and_exact_restore_rec
     assert!(session.undo().unwrap().is_some());
     assert!(session.terrain_document(&linked.to_string()).is_err());
     assert!(session.redo().unwrap().is_some());
-    assert_eq!(session.project_json().unwrap(), before);
+    assert_eq!(
+        crate::revision::content_json(&session.project_json().unwrap()),
+        crate::revision::content_json(&before)
+    );
 }
 
 #[test]

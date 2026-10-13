@@ -185,4 +185,18 @@ mod tests {
         let text = r#"{"schema_version": 999, "name": "x", "crs": {"kind":"epsg","code":3857}, "view": {"extent": {"min_x":0,"min_y":0,"max_x":1,"max_y":1}, "rotation_deg": 0}, "layers": []}"#;
         assert!(matches!(load_json(text), Err(LoadError::Unsupported(999))));
     }
+
+    #[test]
+    fn save_and_load_keep_identity_and_revision() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Id.bcarto");
+        let mut p = Project::new("Identity");
+        p.revision = 9;
+        save(&p, &dir).unwrap();
+        let back = load(&dir).unwrap();
+        assert_eq!(back.document_id, p.document_id);
+        assert_eq!(back.revision, 9);
+        assert_eq!(back.schema_version, SCHEMA_VERSION);
+        assert_eq!(SCHEMA_VERSION, 5);
+    }
 }

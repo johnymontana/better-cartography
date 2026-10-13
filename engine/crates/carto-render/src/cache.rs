@@ -199,7 +199,7 @@ impl Key {
             && self.raster_version == raster_version
             && self.data_version == data_version
             && self.viewport == *viewport
-            && self.project == *project
+            && same_project(&self.project, project)
     }
 
     /// Whether a scene of `other` shows the map a scene of `self` shows,
@@ -209,6 +209,10 @@ impl Key {
     fn same_map(&self, other: &Key) -> bool {
         let Project {
             schema_version,
+            // A revision bump alone (#496) never makes a different map.
+            document_id: _,
+            parent_document_id: _,
+            revision: _,
             name,
             crs,
             view: _,
@@ -222,6 +226,29 @@ impl Key {
             && *crs == other.project.crs
             && *layers == other.project.layers
     }
+}
+
+/// Whether two projects are equal but for their identity and revision
+/// (#496): a commit that only bumps the revision, such as a document fork,
+/// draws the same scene.
+fn same_project(a: &Project, b: &Project) -> bool {
+    let Project {
+        schema_version,
+        document_id: _,
+        parent_document_id: _,
+        revision: _,
+        name,
+        crs,
+        view,
+        layers,
+        terrain_presets,
+    } = a;
+    *schema_version == b.schema_version
+        && *name == b.name
+        && *crs == b.crs
+        && *view == b.view
+        && *layers == b.layers
+        && *terrain_presets == b.terrain_presets
 }
 
 #[derive(Debug)]
@@ -258,7 +285,7 @@ impl Entry {
         viewport: &Viewport,
         data_version: u64,
     ) -> Option<ViewTransform> {
-        if self.key.data_version != data_version || self.key.project != *project {
+        if self.key.data_version != data_version || !same_project(&self.key.project, project) {
             return None;
         }
         // `transform_to` holds across pixel sizes: its scale is the ratio of

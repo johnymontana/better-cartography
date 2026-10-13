@@ -22,8 +22,8 @@ pub mod terrain;
 pub use assets::{Asset, AssetError, Assets};
 pub use geo::{Bbox, Crs};
 pub use project::{
-    LabelOverride, Layer, LayerId, LayerKind, Project, RasterSource, SCHEMA_VERSION, TileUrl,
-    VectorSource, View,
+    DocumentId, LabelOverride, Layer, LayerId, LayerKind, Project, RasterSource, SCHEMA_VERSION,
+    TileUrl, VectorSource, View,
 };
 pub use raster_style::{BandStyle, Levels, RampSpec, RasterStyle, Resampling};
 pub use style::{

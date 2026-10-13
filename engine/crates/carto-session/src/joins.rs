@@ -117,6 +117,7 @@ impl Session {
                 .join_summary(&table, &key.name, &other_table, &other_key.name)?;
             let command = JoinColumns {
                 link,
+                layer: Self::parse_id(id)?,
                 table,
                 key: key.name,
                 other_table: other_table.clone(),
@@ -318,7 +319,10 @@ mod tests {
                 before
             );
             session.undo().unwrap();
-            assert_eq!(session.project, project);
+            assert_eq!(
+                crate::revision::content(&session.project),
+                crate::revision::content(&project)
+            );
             assert_eq!(session.undo_label(), history.as_deref());
             assert_eq!(
                 session.database().unwrap().query_json(joined()).unwrap(),
