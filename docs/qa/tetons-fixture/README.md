@@ -170,9 +170,10 @@ every node on Metal (`metal_nodes` 990, `cpu_nodes` 0 in the receipt's timings),
 the golden is a Metal rendering. There is no switch that forces the CPU terrain
 backend for an export, so CPU agreement within 0.02 was **not measured** here (#513); a
 Mac without a Metal device would take the CPU path. Repeated Metal runs passed against the golden (the
-Session test twice, the CLI recipe test once). Exact PNG bytes are not a contract:
-three CLI recipe runs from one binary gave two byte-identical PNGs and one that
-differed, all compared perceptually. Debug-build wall time on the M3 Max: 34–54 s
+Session test twice, the CLI recipe test once). On this machine the CLI recipe (four
+runs) and the Session example wrote byte-identical PNGs (SHA-256 `f5f9f12a…8d51`, in
+the receipt); the golden file holds a rendering re-encoded by `carto_testkit`, so its
+bytes differ. Byte identity is not the contract; the DSSIM comparison is. Debug-build wall time on the M3 Max: 34–54 s
 for the PNG export, about 33 s for the SVG, about 47 s for the Session test and
 about 2 min for the CLI recipe test.
 
