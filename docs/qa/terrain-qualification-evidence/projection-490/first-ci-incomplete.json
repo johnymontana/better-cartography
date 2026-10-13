@@ -1,0 +1,99 @@
+{
+  "result": "INCOMPLETE_DISK_GUARD",
+  "pr": 491,
+  "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+  "head": "28c31b26626a89afc62bd1094e43a07d3d10c9ba",
+  "tested_merge": "33c2c3555ee5314e09c3061deee38b349aaab47b",
+  "tree": "05b46d2f78bde8f05b396ad04627576d8344d816",
+  "terminal": {
+    "finished_utc": "2026-10-13T14:03:07.754847+00:00",
+    "exit_code": -15,
+    "stopped_reason": "disk below authorized 4 GiB stop threshold",
+    "elapsed_s": 676.0664856660005,
+    "minimum_free_bytes": 4178132992,
+    "free_after_bytes": 4178055168,
+    "log_sha256": "60eca56aa92ec366c2942044f1699ed179b5e0fc88b327a9a6e02436970fd427",
+    "localci_head": "33c2c3555ee5314e09c3061deee38b349aaab47b",
+    "localci_tree": "05b46d2f78bde8f05b396ad04627576d8344d816",
+    "localci_status": ""
+  },
+  "completed_stages": [
+    {
+      "name": "engine: Deployment targets",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Build cache helper",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Cargo profile key",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Format",
+      "seconds": 1
+    },
+    {
+      "name": "engine: Clippy",
+      "seconds": 29
+    },
+    {
+      "name": "engine: JSON schemas up to date",
+      "seconds": 1
+    },
+    {
+      "name": "engine: Fetch Natural Earth fixtures",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Test",
+      "seconds": 344
+    },
+    {
+      "name": "engine: Label placement budget",
+      "seconds": 11
+    },
+    {
+      "name": "engine: Scene budget",
+      "seconds": 17
+    },
+    {
+      "name": "engine: Scene regression gate",
+      "seconds": 103
+    },
+    {
+      "name": "engine: CLI smoke render",
+      "seconds": 42
+    },
+    {
+      "name": "engine: CLI smoke render, SQL style",
+      "seconds": 1
+    },
+    {
+      "name": "engine: CLI smoke export",
+      "seconds": 4
+    },
+    {
+      "name": "app: Metal toolchain",
+      "seconds": 0
+    },
+    {
+      "name": "app: Cargo profile key",
+      "seconds": 1
+    },
+    {
+      "name": "app: Build engine XCFramework and Swift bindings",
+      "seconds": 72
+    },
+    {
+      "name": "app: Generate and build the app",
+      "seconds": 17
+    }
+  ],
+  "stage_count": 18,
+  "app_tests_observed": "114 passed in16suites, but xcodebuild was terminated before normal completion",
+  "full_ci_pass": false,
+  "cache_publication": false,
+  "final_native_performed": false
+}

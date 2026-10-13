@@ -1,0 +1,279 @@
+{
+  "artifact_sha256": "54a5ae15904a0586e681a4534b203ecd298763d4eeb8d1ab2e0a29b9a76844b5",
+  "calls": [
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/composed-baseline.duckdb",
+        "SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE table_schema NOT IN ('information_schema','pg_catalog') ORDER BY table_schema,table_name"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 98,
+      "stdout_sha256": "0f443d0de010b47106409a85ce6ea5073662aa796803086d4aaf1ad14b67a0b5"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/composed-baseline.duckdb",
+        "SELECT table_schema,table_name,ordinal_position,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema NOT IN ('information_schema','pg_catalog') ORDER BY table_schema,table_name,ordinal_position"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 547,
+      "stdout_sha256": "6253faf6489feb7e3d6b96f634be1c062600cdd5e5f59d2244a4c2bcb0e94723"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/composed-final.duckdb",
+        "SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE table_schema NOT IN ('information_schema','pg_catalog') ORDER BY table_schema,table_name"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 98,
+      "stdout_sha256": "0f443d0de010b47106409a85ce6ea5073662aa796803086d4aaf1ad14b67a0b5"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/composed-final.duckdb",
+        "SELECT table_schema,table_name,ordinal_position,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema NOT IN ('information_schema','pg_catalog') ORDER BY table_schema,table_name,ordinal_position"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 547,
+      "stdout_sha256": "6253faf6489feb7e3d6b96f634be1c062600cdd5e5f59d2244a4c2bcb0e94723"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/autosave-baseline.duckdb",
+        "SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE table_schema NOT IN ('information_schema','pg_catalog') ORDER BY table_schema,table_name"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 507,
+      "stdout_sha256": "c99156b1c34c60e40ee2ab78eca22ed3d60dabeb9263d0f9938bc236c389d066"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/autosave-baseline.duckdb",
+        "SELECT table_schema,table_name,ordinal_position,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema NOT IN ('information_schema','pg_catalog') ORDER BY table_schema,table_name,ordinal_position"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 3273,
+      "stdout_sha256": "61bef50ddd8fc3fe0d18827284ed076fe012470cea8bfb49883da884083eb1dd"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/autosave-final.duckdb",
+        "SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE table_schema NOT IN ('information_schema','pg_catalog') ORDER BY table_schema,table_name"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 507,
+      "stdout_sha256": "c99156b1c34c60e40ee2ab78eca22ed3d60dabeb9263d0f9938bc236c389d066"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/autosave-final.duckdb",
+        "SELECT table_schema,table_name,ordinal_position,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema NOT IN ('information_schema','pg_catalog') ORDER BY table_schema,table_name,ordinal_position"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 3273,
+      "stdout_sha256": "61bef50ddd8fc3fe0d18827284ed076fe012470cea8bfb49883da884083eb1dd"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/composed-baseline.duckdb",
+        "SELECT 'main.coast_somme_swiss_mask_tint_mask' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"fid\" AS \"fid\",\"keep\" AS \"keep\",hex(ST_AsWKB(\"geom\")) AS \"geom\" FROM \"main\".\"coast_somme_swiss_mask_tint_mask\") AS audit_row"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 472,
+      "stdout_sha256": "9865655ff57fa0656bf3e7adc74a0b4b56d9f0e3b7388e62cb144cf2217862b9"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/composed-baseline.duckdb",
+        "SELECT schema_name,table_name,sql FROM duckdb_tables() WHERE NOT internal ORDER BY schema_name,table_name"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 181,
+      "stdout_sha256": "0ccd3c9f3e2c4472aeedfc85fd7830f527c2f8e93d80a9d9210168286129a481"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/composed-final.duckdb",
+        "SELECT 'main.coast_somme_swiss_mask_tint_mask' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"fid\" AS \"fid\",\"keep\" AS \"keep\",hex(ST_AsWKB(\"geom\")) AS \"geom\" FROM \"main\".\"coast_somme_swiss_mask_tint_mask\") AS audit_row"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 472,
+      "stdout_sha256": "9865655ff57fa0656bf3e7adc74a0b4b56d9f0e3b7388e62cb144cf2217862b9"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/composed-final.duckdb",
+        "SELECT schema_name,table_name,sql FROM duckdb_tables() WHERE NOT internal ORDER BY schema_name,table_name"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 181,
+      "stdout_sha256": "0ccd3c9f3e2c4472aeedfc85fd7830f527c2f8e93d80a9d9210168286129a481"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/autosave-baseline.duckdb",
+        "SELECT 'main.__carto_derived_260df32a51f647949039ad0e77f6f15e' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"rowid\" AS \"rowid\",\"feature_key\" AS \"feature_key\",\"geometry_signature\" AS \"geometry_signature\",\"level_index\" AS \"level_index\",\"elevation_m\" AS \"elevation_m\",\"display_elevation\" AS \"display_elevation\",\"is_index\" AS \"is_index\",hex(ST_AsWKB(\"geom\")) AS \"geom\" FROM \"main\".\"__carto_derived_260df32a51f647949039ad0e77f6f15e\") AS audit_row UNION ALL SELECT 'main.__carto_derived_260df32a51f647949039ad0e77f6f15e__gen1' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"rowid\" AS \"rowid\",hex(ST_AsWKB(\"__carto_geom\")) AS \"__carto_geom\" FROM \"main\".\"__carto_derived_260df32a51f647949039ad0e77f6f15e__gen1\") AS audit_row UNION ALL SELECT 'main.__carto_derived_260df32a51f647949039ad0e77f6f15e__gen14' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"rowid\" AS \"rowid\",hex(ST_AsWKB(\"__carto_geom\")) AS \"__carto_geom\" FROM \"main\".\"__carto_derived_260df32a51f647949039ad0e77f6f15e__gen14\") AS audit_row UNION ALL SELECT 'main.qa_lake' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"name\" AS \"name\",\"keep\" AS \"keep\",hex(ST_AsWKB(\"geom\")) AS \"geom\" FROM \"main\".\"qa_lake\") AS audit_row UNION ALL SELECT 'main.qa_lake__gen1' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"rowid\" AS \"rowid\",hex(ST_AsWKB(\"__carto_geom\")) AS \"__carto_geom\" FROM \"main\".\"qa_lake__gen1\") AS audit_row"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 208846,
+      "stdout_sha256": "4d4251a6643f08f3977ae0e4953f2da9001161f2453a0b008379c5b2ad3fb273"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/autosave-baseline.duckdb",
+        "SELECT schema_name,table_name,sql FROM duckdb_tables() WHERE NOT internal ORDER BY schema_name,table_name"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 1068,
+      "stdout_sha256": "5351f1f02cfe9845b8ff02c423b07ce8b0497f634ad1618727985680f47d0102"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/autosave-final.duckdb",
+        "SELECT 'main.__carto_derived_260df32a51f647949039ad0e77f6f15e' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"rowid\" AS \"rowid\",\"feature_key\" AS \"feature_key\",\"geometry_signature\" AS \"geometry_signature\",\"level_index\" AS \"level_index\",\"elevation_m\" AS \"elevation_m\",\"display_elevation\" AS \"display_elevation\",\"is_index\" AS \"is_index\",hex(ST_AsWKB(\"geom\")) AS \"geom\" FROM \"main\".\"__carto_derived_260df32a51f647949039ad0e77f6f15e\") AS audit_row UNION ALL SELECT 'main.__carto_derived_260df32a51f647949039ad0e77f6f15e__gen1' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"rowid\" AS \"rowid\",hex(ST_AsWKB(\"__carto_geom\")) AS \"__carto_geom\" FROM \"main\".\"__carto_derived_260df32a51f647949039ad0e77f6f15e__gen1\") AS audit_row UNION ALL SELECT 'main.__carto_derived_260df32a51f647949039ad0e77f6f15e__gen14' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"rowid\" AS \"rowid\",hex(ST_AsWKB(\"__carto_geom\")) AS \"__carto_geom\" FROM \"main\".\"__carto_derived_260df32a51f647949039ad0e77f6f15e__gen14\") AS audit_row UNION ALL SELECT 'main.qa_lake' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"name\" AS \"name\",\"keep\" AS \"keep\",hex(ST_AsWKB(\"geom\")) AS \"geom\" FROM \"main\".\"qa_lake\") AS audit_row UNION ALL SELECT 'main.qa_lake__gen1' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"rowid\" AS \"rowid\",hex(ST_AsWKB(\"__carto_geom\")) AS \"__carto_geom\" FROM \"main\".\"qa_lake__gen1\") AS audit_row"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 208846,
+      "stdout_sha256": "4d4251a6643f08f3977ae0e4953f2da9001161f2453a0b008379c5b2ad3fb273"
+    },
+    {
+      "argv": [
+        "{source}/engine/target/release/carto",
+        "sql",
+        "--db",
+        "{analysis}/native-db-comparison/autosave-final.duckdb",
+        "SELECT schema_name,table_name,sql FROM duckdb_tables() WHERE NOT internal ORDER BY schema_name,table_name"
+      ],
+      "exit": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_bytes": 1068,
+      "stdout_sha256": "5351f1f02cfe9845b8ff02c423b07ce8b0497f634ad1618727985680f47d0102"
+    }
+  ],
+  "cli": "{source}/engine/target/release/carto",
+  "cli_sha256": "d8b0438a2cb296a599df1b27b46681658e67de4c2d9774126f8400da468a8fd9",
+  "identity_basis": "Frozen artifact provenance; no rebuild or binary mutation.",
+  "original_receipts_preserved": true,
+  "packages": [
+    {
+      "all_rows_attributes_feature_ids_and_geometry_wkb_equal": true,
+      "audit_includes_visible_or_explicit_rowid": true,
+      "baseline_sha256": "b566e6b5f50c47408807fa142629e39bb4c1292b755109844b38f8acd7aa56cc",
+      "columns_and_crs_equal": true,
+      "ddl_equal": true,
+      "final_sha256": "e802e6342c7d89afeb427329c9111b95ff40d69808d2b7e986ecf8034fb29a86",
+      "name": "composed",
+      "original_bytes_equal": false,
+      "source_and_final_database_files_unchanged_by_audit": true,
+      "status": "PASS",
+      "tables": [
+        {
+          "row_count": 1,
+          "row_multiset_sha256": "6e3cc4d3a5ba24fab64e0113126e4c3990498a3f07e3ca6ea61dec569fc463e8",
+          "table": "main.coast_somme_swiss_mask_tint_mask"
+        }
+      ]
+    },
+    {
+      "all_rows_attributes_feature_ids_and_geometry_wkb_equal": true,
+      "audit_includes_visible_or_explicit_rowid": true,
+      "baseline_sha256": "6b64dbf5d42ab730415b293c5d1d15271b8c33ef798e606a07b2db28e2eb581e",
+      "columns_and_crs_equal": true,
+      "ddl_equal": true,
+      "final_sha256": "b0c813cec3b976ee6f8b17d79d4279dda453a51e7b153cf414491760f06eeafe",
+      "name": "autosave",
+      "original_bytes_equal": false,
+      "source_and_final_database_files_unchanged_by_audit": true,
+      "status": "PASS",
+      "tables": [
+        {
+          "row_count": 26,
+          "row_multiset_sha256": "b989966669e0f59983183a17f36ea182a4c3765a81e1e4f77d0be31af7fea2d8",
+          "table": "main.__carto_derived_260df32a51f647949039ad0e77f6f15e"
+        },
+        {
+          "row_count": 26,
+          "row_multiset_sha256": "3fd67b897f7e59d5c7329cce62362c816a2aa48e135113f80704127b3bc48676",
+          "table": "main.__carto_derived_260df32a51f647949039ad0e77f6f15e__gen1"
+        },
+        {
+          "row_count": 26,
+          "row_multiset_sha256": "2a990b27a5c95a0f8dfc8febb098aca49dcb35da05c77217dd68815a5bd0ae6e",
+          "table": "main.__carto_derived_260df32a51f647949039ad0e77f6f15e__gen14"
+        },
+        {
+          "row_count": 2,
+          "row_multiset_sha256": "857ae41bd11761e184d60ce7656ee024202cec91fb02a704e10118404adb03b2",
+          "table": "main.qa_lake"
+        },
+        {
+          "row_count": 2,
+          "row_multiset_sha256": "df9636975cc56bc626d43790cb3ce2421af9e92bfb68c9aab8baf072715a81ef",
+          "table": "main.qa_lake__gen1"
+        }
+      ]
+    }
+  ],
+  "scope": "Existing frozen501f CLI, SELECT-only on four private copied databases; exact table inventory, ordered columns/types/CRS/nullability/defaults, DDL and all-row multisets including rowid, attributes and hex(ST_AsWKB(geometry)). No render/build or original database open by CLI.",
+  "status": "PASS"
+}

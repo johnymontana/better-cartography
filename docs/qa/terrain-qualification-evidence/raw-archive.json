@@ -1,0 +1,31 @@
+{
+  "appendices": [
+    {
+      "file_count": 56,
+      "inventory": "inventory-appendix-01.json",
+      "logical_bytes": 608338,
+      "prior_inventory_preserved": true,
+      "sha256": "8a08b1a31493b956f31ab9c5c87d35e5a9ebff401ded81e372c37574692f211f"
+    }
+  ],
+  "copy_method": "APFS clone per file; original and clone SHA256 equality checked",
+  "file_count": 740,
+  "git_visibility": "Local .git/info/exclude rule /.claude/evidence/; not part of public compact payload",
+  "inventory_sha256": "05d9ffef9551ff1637e86b58d70aadb7a956475c6eb76fa1db9354a495a5ffd0",
+  "limits": [
+    "Local controlled archive, not independently backed-up or public permanent storage.",
+    "Original /tmp files retained.",
+    "No binaries/static archives/SDK/source DEM/database/build caches included.",
+    "Final native analysis, SQL result/output texts and source-review originals are preserved in an additive appendix; the first inventory is unchanged."
+  ],
+  "logical_bytes": 37814269,
+  "logical_roots": {
+    "{analysis}": "appendix",
+    "{native}": "native",
+    "{run}": "qualification"
+  },
+  "root_relative_path": ".claude/evidence/m2-320/501f439",
+  "status": "LOCAL_IGNORED_ARCHIVE_CREATED_ORIGINALS_PRESERVED",
+  "total_files": 796,
+  "total_logical_bytes": 38422607
+}

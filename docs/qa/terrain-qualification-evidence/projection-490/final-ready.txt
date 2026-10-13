@@ -1,0 +1,46 @@
+Window: "alps-classic.bcarto", App: Better Cartography M2 QA.
+0 standard window alps-classic.bcarto, URL: file:///private/tmp/m2-490-native/alps-classic.bcarto/, Secondary Actions: Raise
+	1 split group
+		2 container
+			3 scroll area
+				4 list Sidebar
+					5 row (selected) Description: Show, Value: alps-mattertal-classic
+terrain
+			6 scroll area
+				7 text Layer
+				8 toggle button Description: Lock, Help: Lock the layer: it can then only be shown, hidden and unlocked, Value: off
+				9 text Opacity
+					10 slider (settable, float) 100
+					11 text 100 %
+				12 pop up button Blend, Value: Normal
+				13 text Help: Draw the layer only between these scales (1 : N); leave a field empty for no limit, Value: Hide beyond 1 :
+				14 text field (settable) Description: Hide beyond, zoomed in, Help: Draw the layer only between these scales (1 : N); leave a field empty for no limit, Placeholder: any
+				15 text Help: Draw the layer only between these scales (1 : N); leave a field empty for no limit, Value: – 1 :
+				16 text field (settable) Description: Hide beyond, zoomed out, Help: Draw the layer only between these scales (1 : N); leave a field empty for no limit, Placeholder: any
+				17 text Terrain 1 elevation source(s) 30 m cells Map scale 1 : 100,000 Final relief ready
+				18 button Terrain Settings…
+				19 button Generate Contours…
+				20 button Generate Class Polygons…
+		21 splitter (disabled, settable, float) 220
+		22 splitter (disabled, settable, float) 632
+	23 toolbar
+		24 Canvas tool
+			25 radio button Description: Pan, Help: Pan the map. Press L on the canvas to switch tools., Value: 1
+			26 radio button Description: Labels, Help: Select, move, rotate and edit labels. Press L on the canvas to switch tools., Value: 0
+	27 close button
+	28 full screen button Help: this button also has an action to zoom the window, Secondary Actions: zoom the window
+	29 minimize button
+	30 text alps-classic.bcarto
+31 menu bar
+	32 Better Cartography M2 QA
+	33 File
+	34 Edit
+	35 View
+	36 Map
+	37 Window
+	38 Help
+
+Selected:
+	5 row (selected)
+
+Note: Pay special attention to the content selected by the user. If the user asks a question or refers to the content they are looking at on-screen, they might be referring to the selected content (but they might be referring to something else that's visible, too).

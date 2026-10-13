@@ -1,0 +1,119 @@
+{
+  "status": "PASS",
+  "completed_utc": "2026-10-13T14:29:05.990444+00:00",
+  "issue": 490,
+  "pr": 491,
+  "source_tree": "05b46d2f78bde8f05b396ad04627576d8344d816",
+  "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+  "head": "28c31b26626a89afc62bd1094e43a07d3d10c9ba",
+  "tested_merge": "3537b9dc9c2bccfbb7854565016ec17c344bd570",
+  "scope": "Healthy private projection lookup integration; current Final terrain and fixed-extent native/CLI PNG export",
+  "observations": [
+    "Opened unchanged private Alps Classic45-degree terrain-only project. Sidebar reported Final relief ready.",
+    "Initial screenshot while app was background showed blank canvas despite ready state. Raising the document window exposed the Final grayscale relief without parameter or view changes; both observations retained.",
+    "Native Entire map PNG export100x100mm300DPI transparent with explicit custom extent2597553,1104720,2622897,1120560 completed and named all3files.",
+    "Native and same-source DebugCLI PNG are1181x1181RGBA, all decoded bytes and encoded PNG identical; PGW/PRJ identical. Also byte-identical to historical501f control, without transferring timing claims.",
+    "Original and private package bytes unchanged, no terrain/source edits. Cmd-Q followed by process-list absence; exit code not observed."
+  ],
+  "limits": [
+    "Debug Swift app with Release Rust; CLI Debug. No preview latency, memory or physical-presentation benchmark claim.",
+    "No repeated denied-network/repair or all-format matrix; missing/changed-resource controls are covered by passing targeted/full tests and preserved prior acceptance."
+  ],
+  "ci_receipt": {
+    "path": "/tmp/m2-490-exact-ci-02/ci-receipt.json",
+    "sha256": "5bfc1afd80f8dabd599ebb6f54fa1007b9611be7a3b2404eca5c0d97c73075ec",
+    "bytes": 5277
+  },
+  "evidence": [
+    {
+      "path": "/tmp/m2-490-native/qa-product-receipt.json",
+      "sha256": "11c119eac359bf4c914d9651239c7a1683a5f3498ed303f47f4b5d07a4b66c54",
+      "bytes": 80319
+    },
+    {
+      "path": "/tmp/m2-490-native/runtime-identity.json",
+      "sha256": "7d0cbd6715dca49ddbc4c59de0dcc01c4e7f29185454f187247442eccd1990b8",
+      "bytes": 308
+    },
+    {
+      "path": "/tmp/m2-490-native/input-copy.json",
+      "sha256": "6cc8e2da290789fef499944fa010bae8d33391074816152e3c85fff409d251b4",
+      "bytes": 9745
+    },
+    {
+      "path": "/tmp/m2-490-native/final-ready.txt",
+      "sha256": "f75f1adf193854bcbca2c18a2543ffb14e2eaba01d013192ee5fbfc4d9d30c86",
+      "bytes": 2326
+    },
+    {
+      "path": "/tmp/m2-490-native/final-ready.png",
+      "sha256": "ae3e8bd179fadb9571e191219bb682b376f34b79a0fb047be9987358bd09deaf",
+      "bytes": 122261
+    },
+    {
+      "path": "/tmp/m2-490-native/final-exposed.txt",
+      "sha256": "f75f1adf193854bcbca2c18a2543ffb14e2eaba01d013192ee5fbfc4d9d30c86",
+      "bytes": 2326
+    },
+    {
+      "path": "/tmp/m2-490-native/final-exposed.png",
+      "sha256": "ce044efba17d47080ad00a737ba4d26c21731c6edd583f3b502ede26362ab803",
+      "bytes": 256151
+    },
+    {
+      "path": "/tmp/m2-490-native/export-settings.txt",
+      "sha256": "0f4c52eacd289c70a6125a61f1e9157c975539da0942d82a0f9725b8459fde14",
+      "bytes": 3493
+    },
+    {
+      "path": "/tmp/m2-490-native/export-completed.txt",
+      "sha256": "bbd583ba38aa3067e4dca46d9a6b7c93261a634c4448908857350449f5b63781",
+      "bytes": 431
+    },
+    {
+      "path": "/tmp/m2-490-native/cli-export.json",
+      "sha256": "6a1c60bebacc67935ba2a8bace9e7f919bb53171dd545392150bebdcfa530c6f",
+      "bytes": 954
+    },
+    {
+      "path": "/tmp/m2-490-native/output-comparison.json",
+      "sha256": "59b55aa179cb021698935a0495489b384e3bd449d70c491c3bbf571cd4fe170c",
+      "bytes": 3473
+    },
+    {
+      "path": "/tmp/m2-490-native/input-and-quit.json",
+      "sha256": "0c500bf6902b7eb9d90f53ef98a0842fbf4d1654bfc7c8a4562c22f5de305976",
+      "bytes": 969
+    },
+    {
+      "path": "/tmp/m2-490-native/native-alps.png",
+      "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6",
+      "bytes": 298290
+    },
+    {
+      "path": "/tmp/m2-490-native/native-alps.pgw",
+      "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4",
+      "bytes": 79
+    },
+    {
+      "path": "/tmp/m2-490-native/native-alps.prj",
+      "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+      "bytes": 470
+    },
+    {
+      "path": "/tmp/m2-490-native/cli-alps.png",
+      "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6",
+      "bytes": 298290
+    },
+    {
+      "path": "/tmp/m2-490-native/cli-alps.pgw",
+      "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4",
+      "bytes": 79
+    },
+    {
+      "path": "/tmp/m2-490-native/cli-alps.prj",
+      "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+      "bytes": 470
+    }
+  ]
+}

@@ -1,0 +1,552 @@
+{
+  "app_metrics_condition": "CANVAS_METRICS",
+  "architecture": "arm64",
+  "build_receipts": {
+    "release-app-02": {
+      "receipt": {
+        "bytes": 1414,
+        "sha256": "d33a8fad214e141725252c982123407c9d25b8a7c632920a20b2d82dea7b154a"
+      },
+      "result": {
+        "argv": [
+          "xcodebuild",
+          "-project",
+          "BetterCartography.xcodeproj",
+          "-scheme",
+          "BetterCartography",
+          "-destination",
+          "platform=macOS,arch=arm64",
+          "-configuration",
+          "Release",
+          "-derivedDataPath",
+          "build",
+          "-jobs",
+          "2",
+          "ARCHS=arm64",
+          "ONLY_ACTIVE_ARCH=YES",
+          "CODE_SIGN_IDENTITY=-",
+          "CODE_SIGNING_REQUIRED=YES",
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) CANVAS_METRICS",
+          "build"
+        ],
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0",
+          "CARTO_REQUIRE_GPU": "1",
+          "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+          "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+          "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+        },
+        "exit_code": 0,
+        "head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+        "log_sha256": "7e7139aa9d0650929c3ebfb977e9739154ec7777b9510bdf0e10e66cfc038a13",
+        "source_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stop_reason": null
+      }
+    },
+    "release-app-tests-01": {
+      "receipt": {
+        "bytes": 1412,
+        "sha256": "812706782e4330c9be899e7a71105be917fa6b4d1884abfefb5f4cf6f56e2bd7"
+      },
+      "result": {
+        "argv": [
+          "xcodebuild",
+          "-project",
+          "BetterCartography.xcodeproj",
+          "-scheme",
+          "BetterCartography",
+          "-destination",
+          "platform=macOS,arch=arm64",
+          "-configuration",
+          "Release",
+          "-derivedDataPath",
+          "build",
+          "-jobs",
+          "2",
+          "ARCHS=arm64",
+          "ONLY_ACTIVE_ARCH=YES",
+          "CODE_SIGN_IDENTITY=-",
+          "CODE_SIGNING_REQUIRED=YES",
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) CANVAS_METRICS",
+          "test"
+        ],
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0",
+          "CARTO_REQUIRE_GPU": "1",
+          "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+          "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+          "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+        },
+        "exit_code": 0,
+        "head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+        "log_sha256": "38a4d5a37a39d45cda78ef990baa28f2477a6406e7328e3a6c954c88b531985f",
+        "source_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stop_reason": null
+      }
+    },
+    "release-bindings-02": {
+      "receipt": {
+        "bytes": 1005,
+        "sha256": "5c04ab8aeec95ed1e9aead59112acbbe350a54c3c75707d5ad6b77768d4ddac5"
+      },
+      "result": {
+        "argv": [
+          "scripts/build-engine.sh",
+          "release"
+        ],
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0",
+          "CARTO_REQUIRE_GPU": "1",
+          "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+          "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+          "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+        },
+        "exit_code": 0,
+        "head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+        "log_sha256": "3a713f9d3d81311a2c2f287e4c115134761f68c45ee283d9e60d443fdf7cb4c4",
+        "source_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stop_reason": null
+      }
+    },
+    "release-cancel-helper": {
+      "receipt": {
+        "bytes": 1093,
+        "sha256": "88abb48bbc2599c28f83410421a7399c9ebd067401d4d7b2f59ca94c1a26e04d"
+      },
+      "result": {
+        "argv": [
+          "cargo",
+          "build",
+          "--release",
+          "-p",
+          "carto-session",
+          "--example",
+          "terrain_qualification_cancel"
+        ],
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0",
+          "CARTO_REQUIRE_GPU": "1",
+          "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+          "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+          "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+        },
+        "exit_code": 0,
+        "head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+        "log_sha256": "df0eb27d000b85fd15276bc34eacf71b172f067a9d48a8b6435e3590c9718502",
+        "source_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stop_reason": null
+      }
+    },
+    "release-cli": {
+      "receipt": {
+        "bytes": 1037,
+        "sha256": "65530feecd6aec11803f61ca2526d87b655f6879c6da431c3ada1d2db84dcbd6"
+      },
+      "result": {
+        "argv": [
+          "cargo",
+          "build",
+          "--release",
+          "-p",
+          "carto-cli"
+        ],
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0",
+          "CARTO_REQUIRE_GPU": "1",
+          "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+          "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+          "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+        },
+        "exit_code": 0,
+        "head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+        "log_sha256": "6875434147ba8a6415a79698f31e1b04ac94b946ef4ff6b8a1f1129ae8540560",
+        "source_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stop_reason": null
+      }
+    },
+    "release-swift-helper-01": {
+      "receipt": {
+        "bytes": 1122,
+        "sha256": "2d065701122a3fa284e205e51de3f1f155e85a833146ebac99fcd4e27fd5d3e0"
+      },
+      "result": {
+        "argv": [
+          "swift",
+          "build",
+          "-c",
+          "release",
+          "--package-path",
+          "{run}/helper",
+          "--jobs",
+          "2",
+          "--verbose"
+        ],
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0",
+          "CARTO_REQUIRE_GPU": "1",
+          "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+          "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+          "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+        },
+        "exit_code": 0,
+        "head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+        "log_sha256": "eadd26bc21a1b4c8bacffb9d6f102446939d233a7dc4b84d2a9e82bf0b149cea",
+        "source_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stop_reason": null
+      }
+    }
+  },
+  "dependency_locks": [
+    {
+      "bytes": 108768,
+      "path": "{source}/engine/Cargo.lock",
+      "sha256": "88dd4102be7e67f6a79b83d3b52701049471b1a66e57324ba45b9222115999f9"
+    },
+    {
+      "bytes": 3380,
+      "path": "{source}/app/BetterCartography.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+      "sha256": "1a586ae8aba87c89a311a46992986832cefb8e7c37d8cc5213ee5c78419b7ee9"
+    }
+  ],
+  "generated_interfaces": [
+    {
+      "bytes": 149509,
+      "path": "{source}/app/Packages/CartoEngine/Generated/include/carto_ffiFFI.h",
+      "sha256": "68ffc67e2d4a5095d333fa02ec2705191b7905d5a3b6f6a081c635a24072d88d"
+    },
+    {
+      "bytes": 134,
+      "path": "{source}/app/Packages/CartoEngine/Generated/include/module.modulemap",
+      "sha256": "280b9a4b5e722375e45ae52c606a91513e35c1db995d99435815c7874066ef31"
+    },
+    {
+      "bytes": 0,
+      "path": "{source}/app/Packages/CartoEngine/Sources/CartoEngine/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "bytes": 636764,
+      "path": "{source}/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+      "sha256": "b9dfa2a2da5a83b6e3632e691746c179661f6f87e61e05556ef015dbb04f4321"
+    }
+  ],
+  "hardware": {
+    "chip": "Apple M3 Max",
+    "cpu_cores": 16,
+    "gpu_cores": 40,
+    "model": "Mac15,8",
+    "os": "macOS27.0.1 (26A434)",
+    "power": "AC, charged",
+    "ram_bytes": 68719476736,
+    "thermal": "No thermal or performance warning level recorded; no temperature/thermal grade inferred",
+    "untested": "16-GB hardware"
+  },
+  "kernel": {
+    "bytes": 121752,
+    "payload_source": {
+      "bytes": 121752,
+      "path": "{source}/engine/target/release/build/carto-terrain-b35ac16699801d64/out/terrain.metallib",
+      "sha256": "5ad30d16598af268e1e9e66e28a36a4f7023d5004818e132c621a8ca32435e78"
+    },
+    "products": {
+      "app": {
+        "complete_payload_embedded": true
+      },
+      "cancellation_helper": {
+        "complete_payload_embedded": true
+      },
+      "cli": {
+        "complete_payload_embedded": true
+      },
+      "ffi_dynamic": {
+        "complete_payload_embedded": true
+      },
+      "ffi_static": {
+        "complete_payload_embedded": true
+      },
+      "qualification_helper": {
+        "complete_payload_embedded": true
+      }
+    },
+    "sha256": "5ad30d16598af268e1e9e66e28a36a4f7023d5004818e132c621a8ca32435e78"
+  },
+  "native_pkg_config_versions": {
+    "gdal": {
+      "exit": 0,
+      "stderr": "",
+      "version": "3.13.1"
+    },
+    "libcurl": {
+      "exit": 0,
+      "stderr": "",
+      "version": "8.7.1"
+    },
+    "libtiff-4": {
+      "exit": 0,
+      "stderr": "",
+      "version": "4.7.1"
+    },
+    "proj": {
+      "exit": 0,
+      "stderr": "",
+      "version": "9.8.1"
+    }
+  },
+  "pre_pr_checks": {
+    "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+    "failed_attempts_preserved": [
+      "clippy-01: sandbox DNS blocked pinned Skia download",
+      "clippy-02: old test call missing optional report flag",
+      "clippy-03: UUID newtype parsing and FFI JSON dependency",
+      "release-bindings-01: copied Metal PCH used old absolute path",
+      "release-app-01: stopped own default universal build before unsupported x86_64 link; release-app-02 explicitly arm64 Release succeeded"
+    ],
+    "python_passed": 25,
+    "required_gpu": true,
+    "required_terrain_fixtures": true,
+    "rust_ignored_existing": 8,
+    "rust_passed": 1296,
+    "scope": "pre-PR correctness; no performance, memory, cancellation measurement or GUI acceptance",
+    "source_head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+    "source_proof": {
+      "manifest": "source-freeze.json",
+      "note": "clippy-04, workspace-tests-01 and schema record the same precommit diff6ac60f4481b2cd9c349afc9b1128dc1f73af044089d076542b7ef08e0e043629;501f439 commits exactly it",
+      "sha256": "5b179fb23b50e7666fe53c6eb79d6e8915d7615085424c52f26b672afaddadbd",
+      "tested_diff_equals_committed_change": true
+    },
+    "stages": {
+      "clippy-04": {
+        "log_sha256": "1cb590f37bcee09ce655297265017473de6c2cffea8a598af5b4c9fe3fdd3292",
+        "receipt": "{run}/clippy-04-result.json",
+        "sha256": "59e018be0eb954d3f5131883a3032b58e73b9c62c749ff0eadf240fcffb271bd",
+        "source_diff_sha256": "6ac60f4481b2cd9c349afc9b1128dc1f73af044089d076542b7ef08e0e043629"
+      },
+      "fmt": {
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "receipt": "{run}/fmt-result.json",
+        "sha256": "e7b3e3a3c16f5db8d1b95cd108a57b672225b91a8ef68ca3555c55debdf452fd",
+        "source_diff_sha256": "0aedbebb6270c3d3774d4b2be1e25ba66cb24603f1fb926d1e648dee4a3b5aa0"
+      },
+      "fmt-final": {
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "receipt": "{run}/fmt-final-result.json",
+        "sha256": "e086de063f1b3926932ebcc33aa9454679035b446060d043a8e3a0f8e2e14d2e",
+        "source_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "python-tests": {
+        "log_sha256": "5b0c68bb39a6da23c8e1f60bb133f5412f2fa91bb9c7815d2e577a0c03f9849a",
+        "receipt": "{run}/python-tests-result.json",
+        "sha256": "484809d91dfff27a6a1706000d935a63c340b476e5d1adefc6143398ade1cafd",
+        "source_diff_sha256": "0aedbebb6270c3d3774d4b2be1e25ba66cb24603f1fb926d1e648dee4a3b5aa0"
+      },
+      "release-app-tests-01": {
+        "receipt": "{run}/release-app-tests-01-result.json",
+        "result": {
+          "argv": [
+            "xcodebuild",
+            "-project",
+            "BetterCartography.xcodeproj",
+            "-scheme",
+            "BetterCartography",
+            "-destination",
+            "platform=macOS,arch=arm64",
+            "-configuration",
+            "Release",
+            "-derivedDataPath",
+            "build",
+            "-jobs",
+            "2",
+            "ARCHS=arm64",
+            "ONLY_ACTIVE_ARCH=YES",
+            "CODE_SIGN_IDENTITY=-",
+            "CODE_SIGNING_REQUIRED=YES",
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) CANVAS_METRICS",
+            "test"
+          ],
+          "cwd": "{source}/app",
+          "elapsed_s": 69.19881554201129,
+          "env": {
+            "CARGO_BUILD_JOBS": "2",
+            "CARGO_INCREMENTAL": "0",
+            "CARTO_REQUIRE_GPU": "1",
+            "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+            "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+            "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+          },
+          "exit_code": 0,
+          "free_after_bytes": 4980060160,
+          "head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+          "log_sha256": "38a4d5a37a39d45cda78ef990baa28f2477a6406e7328e3a6c954c88b531985f",
+          "minimum_free_bytes": 5017034752,
+          "pid": 24121,
+          "source_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "started_utc": "2026-10-13T01:25:56.716902+00:00",
+          "stop_reason": null
+        },
+        "sha256": "812706782e4330c9be899e7a71105be917fa6b4d1884abfefb5f4cf6f56e2bd7"
+      },
+      "schema": {
+        "log_sha256": "9a7625998be336b8ff01248411a2932dbf8a0faf3e755ae376a98ffd1b024dfc",
+        "receipt": "{run}/schema-result.json",
+        "sha256": "4a929f27382de31ebe5f31184063f3923e31b03cdc39d27edf83addaf86cfe06",
+        "source_diff_sha256": "6ac60f4481b2cd9c349afc9b1128dc1f73af044089d076542b7ef08e0e043629"
+      },
+      "workspace-tests-01": {
+        "log_sha256": "ede2c42b457ec170d547c0427f331b0646553b2dacff9ffce8d0de8bae17ad38",
+        "receipt": "{run}/workspace-tests-01-result.json",
+        "sha256": "c0594c285770125f183cf707ae487d01d6c5d8277613c1a225695779aa00b76b",
+        "source_diff_sha256": "6ac60f4481b2cd9c349afc9b1128dc1f73af044089d076542b7ef08e0e043629"
+      }
+    },
+    "swift_passed": 116,
+    "swift_profile": "Release",
+    "swift_suites": 17
+  },
+  "products": {
+    "app": {
+      "bytes": 138664016,
+      "sha256": "bda6cbbd2822992faabc3291e296bddd4d5bd2da6e6b5170f5a0a8ac122831b3"
+    },
+    "cancellation_helper": {
+      "bytes": 88468288,
+      "sha256": "e3a048e8e5353f80124d7b69177f9cb492b2a896494a9a347beff0aacf8f80f0"
+    },
+    "cli": {
+      "bytes": 95474872,
+      "sha256": "d8b0438a2cb296a599df1b27b46681658e67de4c2d9774126f8400da468a8fd9"
+    },
+    "ffi_dynamic": {
+      "bytes": 91683312,
+      "sha256": "368d6cf4f91f60f98bebc67fb99f8df2cffb9d9fed495ea2e8912e64c91aed55"
+    },
+    "ffi_static": {
+      "bytes": 2623861464,
+      "sha256": "20459474985407a081d2519ac5796608cd4502e6309c63d2945a1bc232a2cd32"
+    },
+    "qualification_helper": {
+      "bytes": 95657696,
+      "sha256": "6fa2c0f2d73e506cfac5886dae267f8d6838aae00046322bc58c6f88ee82bdd5"
+    },
+    "uniffi_bindgen": {
+      "bytes": 6954880,
+      "sha256": "03f5f187049fb02ea531a6ac102e265bc72ff0ebca08ec21c046a11134c5f266"
+    }
+  },
+  "qa_stage_reference": {
+    "bytes": 10396,
+    "logical_path": "{native}/qa-stage.json",
+    "sha256": "fdd0daa2a6d3e5bf71ee044f65884a578557000f501d6208d543a37ad49b4284"
+  },
+  "rust_profile": "Release",
+  "source": {
+    "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+    "clean": true,
+    "head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+    "manifest": {
+      "bytes": 374756,
+      "path": "{run}/final-source-manifest.json",
+      "sha256": "8c6b63d6fe7999b5cea223895496d602a8a2c0a120696e1e58ce993b5af62d89"
+    },
+    "tree": "c768a3891f42798409c0071602f4a68857f22bc1"
+  },
+  "status": "BUILD_AND_PRE_PR_CHECKS_REVIEWED; EXACT_PR487_CI_AND_FINAL_NATIVE_PENDING",
+  "swift_package_commits": {
+    "EventSource": "86b5096ac59ab46e66bd1f6377c604bc1dab0bc2",
+    "mlx-swift": "19601207e9a0de51e03ee6ec0c3c5f3784275075",
+    "mlx-swift-lm": "3b339ad6e3b3f44c8121ecff5131c7fd55e075e6",
+    "swift-asn1": "3b6410f7dee09eb33cdd26260c5fd47fda19b0e2",
+    "swift-collections": "3b69cedbaa49957e97c092ae400bb57602ef941f",
+    "swift-crypto": "da9d28d69ebe3894b18376c8f2395c2f37b8448f",
+    "swift-huggingface": "f0a0cb43cb1b402d2bbf6fb10d8981328c449c48",
+    "swift-jinja": "4588064a20f3fc093c95f2f7d3359999bf30cae5",
+    "swift-numerics": "0c0290ff6b24942dadb83a929ffaaa1481df04a2",
+    "swift-syntax": "79e4b74a295b6eb74a8b585e3a39d29e70c1dbd1",
+    "swift-transformers": "48473106a93b2d8dfb114b82f0628ebbb71734e7",
+    "yyjson": "8b4a38dc994a110abaec8a400615567bd996105f"
+  },
+  "swift_profile": "Release",
+  "toolchain": {
+    "cargo": {
+      "argv": [
+        "cargo",
+        "--version"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "cargo 1.97.1 (c980f4866 2026-06-30)\n"
+    },
+    "deployment": {
+      "argv": [
+        "bash",
+        "scripts/check-deployment-target.sh"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "app/project.yml                            27.0\nengine/.cargo/config.toml                  27.0\napp/Packages/CartoEngine/Package.swift     27.0\ndeps/triplets/arm64-osx-release.cmake      27.0\n"
+    },
+    "os": {
+      "argv": [
+        "sw_vers"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "ProductName:\t\tmacOS\nProductVersion:\t\t27.0.1\nBuildVersion:\t\t26A434\n"
+    },
+    "rustc": {
+      "argv": [
+        "rustc",
+        "--version",
+        "--verbose"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: aarch64-apple-darwin\nrelease: 1.97.1\nLLVM version: 22.1.6\n"
+    },
+    "sdk": {
+      "argv": [
+        "xcrun",
+        "--sdk",
+        "macosx",
+        "--show-sdk-version"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "27.0\n"
+    },
+    "sdk_path": {
+      "argv": [
+        "xcrun",
+        "--sdk",
+        "macosx",
+        "--show-sdk-path"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk\n"
+    },
+    "swift": {
+      "argv": [
+        "swift",
+        "--version"
+      ],
+      "exit": 0,
+      "stderr": "swift-driver version: 1.168.6 ",
+      "stdout": "Apple Swift version 6.4 (swiftlang-6.4.0.34.1 clang-2100.3.34.1)\nTarget: arm64-apple-macosx27.0.0\n"
+    },
+    "xcode": {
+      "argv": [
+        "xcodebuild",
+        "-version"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "Xcode 27.0\nBuild version 27A266a\n"
+    }
+  }
+}

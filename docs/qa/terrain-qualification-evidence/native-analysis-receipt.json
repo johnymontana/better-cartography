@@ -1,0 +1,871 @@
+{
+  "artifact": {
+    "path": "{run}/artifact.json",
+    "sha256": "54a5ae15904a0586e681a4534b203ecd298763d4eeb8d1ab2e0a29b9a76844b5"
+  },
+  "checks": [
+    {
+      "evidence": [
+        "classic-edited.png",
+        "composed-48.png",
+        "rapid-edit.json",
+        "rapid-edit.txt",
+        "composed-48.txt",
+        "presentations.jsonl"
+      ],
+      "finding": "Saved screenshots show visible Classic relief and composed Somme tint with Final ready. The composed request sequence in frames18-27 changes 0d Final \u2192 0f Preview \u2192 11 Final; only frame27 supplies a fully qualified current Final, image5 matching request11. Text and saved model identify the final altitude48. Intermediate stale/retained/occluded entries remain disqualified.",
+      "limits": "No wall-clock-to-monotonic request pairing is used to claim a native latency sample; no guarantee against every possible supersession race is inferred from this bounded observation.",
+      "name": "Native current image and rapid replacement",
+      "status": "PASS_OBSERVED"
+    },
+    {
+      "evidence": [
+        "filter1000-before-cancel.txt",
+        "filter600-before-cancel.txt",
+        "filter600-after-cancel.txt",
+        "filter600-retry.txt",
+        "close-during-retry.txt",
+        "classic-after-composed-close.txt",
+        "composed-reopened-project.json"
+      ],
+      "finding": "Sigma1000 visibly refuses the >64-cell support. Corrected600 reaches Rendering final, Cancel reports Relief cancelled and Retry, Retry returns Rendering final. Closing that document returns to intact Classic; composed later reopens and is restored to sigma15, altitude48.",
+      "limits": "Native responsiveness/state behavior only; click-to-worker-stop latency and exact in-flight native call are not timed here. The close-during-render observation is separate from the unexercised import-Quit attempt.",
+      "name": "Filter refusal, pending Cancel, Retry, parent close",
+      "status": "PASS_OBSERVED"
+    },
+    {
+      "evidence": [
+        "autosave-3-disk.json",
+        "autosave-focused-3.txt",
+        "autosave-focused-38.txt",
+        "autosave-focused-380.txt",
+        "autosave-390-project.json",
+        "autosave-one-undo-project.json",
+        "autosave-final-reopened.txt"
+      ],
+      "finding": "Disk radius3 was observed after scheduled autosave; the focused field retains raw3, then38, then380. Saved390 differs from380 only at radius; one Undo restores the entire380 snapshot byte-for-byte. Reopen shows scale25000/radius380 and Final ready.",
+      "limits": "Scheduling delay is not a promised threshold.",
+      "name": "Focused radius through actual autosave and one Undo",
+      "status": "PASS_OBSERVED"
+    },
+    {
+      "evidence": [
+        "mapscale-3-disk.json",
+        "mapscale-3-disk-followup.json",
+        "mapscale-3-disk-final-wait.json",
+        "mapscale-route.json"
+      ],
+      "finding": "94.42697286605835s between first/final retained disk observations did not show acceptance of pending3; disk stayed25000. No lost-edit conclusion follows.",
+      "limits": "Preserve timer NOT_OBSERVED; prior471 native scheduled-mapscale result remains separate.",
+      "name": "Map-scale scheduled autosave wait",
+      "status": "NOT_EXERCISED"
+    },
+    {
+      "evidence": [
+        "mapscale-3-explicit-save.txt",
+        "mapscale-3-explicit-project.json",
+        "mapscale-38000.txt",
+        "mapscale-38000-project.json",
+        "autosave-final-reopened.txt"
+      ],
+      "finding": "Explicit Save persists scale3 while field stays focused/raw3. Continued typing reaches38000 and saved snapshot changes only scale. Final restored/reopened25000/radius380.",
+      "limits": "This is explicit-save continuity, not timer-autosave evidence.",
+      "name": "Map-scale explicit Save without blur and continuation",
+      "status": "PASS_OBSERVED"
+    },
+    {
+      "evidence": [
+        "import-prepare-2.txt",
+        "import-cancel-2.txt",
+        "import-cancel-project.json",
+        "import-retry-prepare.txt",
+        "import-retry-ready.txt",
+        "import-added.txt",
+        "import-one-undo.txt",
+        "import-one-undo-project.json",
+        "import-preservation.json"
+      ],
+      "finding": "Large local managed import at1000m shows Preparing; Cancel closes sheet with exact original project. Retry reaches Ready480x480; Add UI shows two terrain rows. One Undo removes new row and saved project is byte-exact original; final package remains exact original project.",
+      "limits": "import-added-project.json was captured early and still has ONE layer. No saved/reopened two-layer import claim. Preparing UI does not identify acquisition subphase; separate sampled-helper proof covers hashing acquisition and measured cancellation.",
+      "name": "Import pending Cancel, retry/Add, one Undo",
+      "status": "PASS_OBSERVED_WITH_SNAPSHOT_LIMIT"
+    },
+    {
+      "evidence": [
+        "import-before-quit.txt",
+        "import-quit-action.json",
+        "import-quit-observation.txt",
+        "import-quit-disposition.json",
+        "import-final-cancel.txt",
+        "terminal.json"
+      ],
+      "finding": "Cmd-Q did not close the app while the import sheet was active; preparation reached Ready without Add. Cancel then ordinary Quit completes exit0; sampler0.",
+      "limits": "No cancellation-on-Quit/import-shutdown claim or latency bound.",
+      "name": "Quit while import preparation modal is active",
+      "status": "NOT_EXERCISED"
+    }
+  ],
+  "database_comparison": {
+    "cli_commands": 16,
+    "packages": [
+      {
+        "all_rows_attributes_feature_ids_and_geometry_wkb_equal": true,
+        "audit_includes_visible_or_explicit_rowid": true,
+        "baseline_sha256": "b566e6b5f50c47408807fa142629e39bb4c1292b755109844b38f8acd7aa56cc",
+        "columns_and_crs_equal": true,
+        "ddl_equal": true,
+        "final_sha256": "e802e6342c7d89afeb427329c9111b95ff40d69808d2b7e986ecf8034fb29a86",
+        "name": "composed",
+        "original_bytes_equal": false,
+        "source_and_final_database_files_unchanged_by_audit": true,
+        "status": "PASS",
+        "tables": [
+          {
+            "row_count": 1,
+            "row_multiset_sha256": "6e3cc4d3a5ba24fab64e0113126e4c3990498a3f07e3ca6ea61dec569fc463e8",
+            "table": "main.coast_somme_swiss_mask_tint_mask"
+          }
+        ]
+      },
+      {
+        "all_rows_attributes_feature_ids_and_geometry_wkb_equal": true,
+        "audit_includes_visible_or_explicit_rowid": true,
+        "baseline_sha256": "6b64dbf5d42ab730415b293c5d1d15271b8c33ef798e606a07b2db28e2eb581e",
+        "columns_and_crs_equal": true,
+        "ddl_equal": true,
+        "final_sha256": "b0c813cec3b976ee6f8b17d79d4279dda453a51e7b153cf414491760f06eeafe",
+        "name": "autosave",
+        "original_bytes_equal": false,
+        "source_and_final_database_files_unchanged_by_audit": true,
+        "status": "PASS",
+        "tables": [
+          {
+            "row_count": 26,
+            "row_multiset_sha256": "b989966669e0f59983183a17f36ea182a4c3765a81e1e4f77d0be31af7fea2d8",
+            "table": "main.__carto_derived_260df32a51f647949039ad0e77f6f15e"
+          },
+          {
+            "row_count": 26,
+            "row_multiset_sha256": "3fd67b897f7e59d5c7329cce62362c816a2aa48e135113f80704127b3bc48676",
+            "table": "main.__carto_derived_260df32a51f647949039ad0e77f6f15e__gen1"
+          },
+          {
+            "row_count": 26,
+            "row_multiset_sha256": "2a990b27a5c95a0f8dfc8febb098aca49dcb35da05c77217dd68815a5bd0ae6e",
+            "table": "main.__carto_derived_260df32a51f647949039ad0e77f6f15e__gen14"
+          },
+          {
+            "row_count": 2,
+            "row_multiset_sha256": "857ae41bd11761e184d60ce7656ee024202cec91fb02a704e10118404adb03b2",
+            "table": "main.qa_lake"
+          },
+          {
+            "row_count": 2,
+            "row_multiset_sha256": "df9636975cc56bc626d43790cb3ce2421af9e92bfb68c9aab8baf072715a81ef",
+            "table": "main.qa_lake__gen1"
+          }
+        ]
+      }
+    ],
+    "path": "{analysis}/native-db-comparison/result.json",
+    "sha256": "fd2e7114e0c326d456eb374731d65a5f3e1366dff5df6c786039e04a81632474",
+    "status": "PASS"
+  },
+  "database_limit": "Composed and Autosave DuckDB file bytes changed during ordinary save, but both full table inventories, columns/types/CRS/nullability/defaults, DDL and every row multiset (feature/row IDs, all attributes and exact geometry WKB) are equal. This establishes semantic preservation for all six tables including three generalized caches; it does not claim serialized-file byte equality. All original and final database files remained unchanged by the audit.",
+  "evidence_files": [
+    {
+      "bytes": 2241158,
+      "path": "{native}/app-rss.jsonl",
+      "sha256": "9ecfbb38530121572ea5b22a4cf116d7df42fb5f2bb036f60beb7be4b0c56f70"
+    },
+    {
+      "bytes": 777,
+      "path": "{native}/app-time.txt",
+      "sha256": "538c7acebe87984ae9071fb0635d457bddb13f03b492c72da35ff8d9603b261c"
+    },
+    {
+      "bytes": 140,
+      "path": "{native}/app.stderr",
+      "sha256": "f54b1b8c5e51e5fe364758b7acfcc07f0cbc489694d34c41366b89f52a340a4e"
+    },
+    {
+      "bytes": 0,
+      "path": "{native}/app.stdout",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "bytes": 151,
+      "path": "{native}/autosave-3-disk.json",
+      "sha256": "87c17611383b6ff4a5a254983a961235587cc42b56cdb92b85e32d2facf3ebd1"
+    },
+    {
+      "bytes": 59214,
+      "path": "{native}/autosave-380-project.json",
+      "sha256": "b1865e82a03e6b5d3c7f305a230bb9bd13b101ea1b2c18b52ed2bab67cd64bf9"
+    },
+    {
+      "bytes": 2651,
+      "path": "{native}/autosave-390-done.txt",
+      "sha256": "d9a3a7c4515dfeefde1dc14f9cec199bea04e815904df74b4052e1a7ab251ee9"
+    },
+    {
+      "bytes": 59214,
+      "path": "{native}/autosave-390-project.json",
+      "sha256": "9222d09d2fc13fe05ea22d9be18b2919e39854f48d59680f887f75e4abe319e4"
+    },
+    {
+      "bytes": 59214,
+      "path": "{native}/autosave-baseline-project.json",
+      "sha256": "da095233262793bd5e2eebdcfe8f0c9a5a45a8b1576028a2bcb12980419d1316"
+    },
+    {
+      "bytes": 3971,
+      "path": "{native}/autosave-escape-restored.txt",
+      "sha256": "34fa68be1ed077e842220cd2893612b41893a222318091765b83996f3633fc53"
+    },
+    {
+      "bytes": 4113,
+      "path": "{native}/autosave-final-reopened.txt",
+      "sha256": "172298deb68a1be1a67bef20519c052d2d3365963c8bf5079428ef4546d54745"
+    },
+    {
+      "bytes": 856,
+      "path": "{native}/autosave-focused-3.txt",
+      "sha256": "140b4a615053881776ce4f3968c7a6a668ad3070c6598fdeed6825e6ddc56335"
+    },
+    {
+      "bytes": 771,
+      "path": "{native}/autosave-focused-38.txt",
+      "sha256": "c26787548b144b38e37267015b3de712a8941f5397dc31a4f66cb6593accb82c"
+    },
+    {
+      "bytes": 657,
+      "path": "{native}/autosave-focused-380.txt",
+      "sha256": "3c4a714359de1a40ca7e76e274d525c29a259340ea46b839dc7744836d9fada4"
+    },
+    {
+      "bytes": 817,
+      "path": "{native}/autosave-invalid-tab.txt",
+      "sha256": "0a348444c3f2194dc5bb2d421c986f105cdd37e2ffbd4a4023fe8edc3b0b4f16"
+    },
+    {
+      "bytes": 59214,
+      "path": "{native}/autosave-one-undo-project.json",
+      "sha256": "b1865e82a03e6b5d3c7f305a230bb9bd13b101ea1b2c18b52ed2bab67cd64bf9"
+    },
+    {
+      "bytes": 530,
+      "path": "{native}/autosave-one-undo.txt",
+      "sha256": "638ffbc673405101acc0a7896d5b7650a800ae90bcabf602516d78ec6897bfee"
+    },
+    {
+      "bytes": 234,
+      "path": "{native}/autosave-values.json",
+      "sha256": "0d750fb4150f73773ceb69fdc343ffef4cf2dd90ca82f20ac8e6dc704bbbe036"
+    },
+    {
+      "bytes": 946,
+      "path": "{native}/cancel-attempt-pending.txt",
+      "sha256": "168e28a9eaf64b83474d944580761cf788b766e84815848cac05736b3e6479a0"
+    },
+    {
+      "bytes": 3690,
+      "path": "{native}/classic-after-composed-close.txt",
+      "sha256": "ef9a53c2268506ce5334cc026bae4ed296dcfb12a6e6c83c48b7abc89ff19b2e"
+    },
+    {
+      "bytes": 170,
+      "path": "{native}/classic-edit-observation.json",
+      "sha256": "610afb2532c3b533ef4e77805d530b9a070433eb29766264ffe82b78fa88d9e0"
+    },
+    {
+      "bytes": 255525,
+      "path": "{native}/classic-edited.png",
+      "sha256": "838bb8d3deb3d25b3bd722d59be2054d5aa183edc0a01c6f37fa7990b2b59068"
+    },
+    {
+      "bytes": 2463,
+      "path": "{native}/classic-edited.txt",
+      "sha256": "da8e8f16bf8afe403ad27f8935975356fd7ffdae044546efa0c7d540c63d14df"
+    },
+    {
+      "bytes": 256638,
+      "path": "{native}/classic-initial.png",
+      "sha256": "351e2c69356408c3f7b046f3a5d6b8431c1dd9106691fb9500823244d23f449b"
+    },
+    {
+      "bytes": 3671,
+      "path": "{native}/classic-settings-initial.txt",
+      "sha256": "e8b1ae41ed2dadcc68dedeef1a2926941f2f5a28dd406ce9ec119ec661bcadab"
+    },
+    {
+      "bytes": 2472,
+      "path": "{native}/close-during-retry.txt",
+      "sha256": "32dc50ed53c486cddef47644b9ab1306d19ee9a391bfaf308470e627b29e6818"
+    },
+    {
+      "bytes": 179556,
+      "path": "{native}/composed-48.png",
+      "sha256": "71c29a0538f554ab8db2bb984b37eab16c4a0a80eaf26748bd7de3c3fc61d380"
+    },
+    {
+      "bytes": 2673,
+      "path": "{native}/composed-48.txt",
+      "sha256": "d56c1b9f981f404115553de1f60d0f4c908dadf3a3dd9f45d9e198f0c96f6b92"
+    },
+    {
+      "bytes": 178939,
+      "path": "{native}/composed-initial.png",
+      "sha256": "144d8c9337690ccecbd7cc507bf0dee3ea59fbfbfaed78d2e097adf4b54efd88"
+    },
+    {
+      "bytes": 1773,
+      "path": "{native}/composed-initial.txt",
+      "sha256": "4d3197b978854a6618f33e82437e9d437900c14a6cdaf69439086df483609891"
+    },
+    {
+      "bytes": 13464,
+      "path": "{native}/composed-reopened-project.json",
+      "sha256": "253458568516640b60d49a1a01b1c082cce50a5fb6a70f513c9283cc7953eb97"
+    },
+    {
+      "bytes": 4178,
+      "path": "{native}/composed-reopened-settings.txt",
+      "sha256": "4738fa69601df73823dfe29b015c0c6fdf17a0a3438fdfc29582e05a3e638a1b"
+    },
+    {
+      "bytes": 1209,
+      "path": "{native}/composed-reopened.txt",
+      "sha256": "16f7ecdb7eb82c9e5d4613a800ad62bdb96d3eb189d1e12b53805566ae49429f"
+    },
+    {
+      "bytes": 853,
+      "path": "{native}/filter-cancel-pending.txt",
+      "sha256": "c9288c19825c1f9ac260ac5b67aefc52db96de81ad7b546fda3febb33265943b"
+    },
+    {
+      "bytes": 130,
+      "path": "{native}/filter-cancel-variation.json",
+      "sha256": "399eeb5d2494aecbe21c8b99367ed28c2b029d15bf4415666759d8a22e3a7869"
+    },
+    {
+      "bytes": 1309,
+      "path": "{native}/filter1000-before-cancel.txt",
+      "sha256": "5195b067483323599e0f58f52e417ea59c9828e42d2d595ee8a96292cca9f2f1"
+    },
+    {
+      "bytes": 600,
+      "path": "{native}/filter600-after-cancel.txt",
+      "sha256": "e9577fd158526d59dc6819b9328be86a76321609a8c14f8b7d4840e5f0e7ede0"
+    },
+    {
+      "bytes": 849,
+      "path": "{native}/filter600-before-cancel.txt",
+      "sha256": "c166f8733f48958e3e5309eabe212c206a6772f8f7df172346fbfc6adbe0142b"
+    },
+    {
+      "bytes": 603,
+      "path": "{native}/filter600-retry.txt",
+      "sha256": "3b5c3b7f274fc78c0eaef7b0708c1c536349552bac17a3283ee18079cbae93b0"
+    },
+    {
+      "bytes": 8201,
+      "path": "{native}/import-added-project.json",
+      "sha256": "1e151004a4662afa03cad640a16d5c5b161682837911dacc3785143987eb57e4"
+    },
+    {
+      "bytes": 2543,
+      "path": "{native}/import-added.txt",
+      "sha256": "7b0034014e9fe36af4b51f2cbb6279ccb6f8cca483681e6ca515c4cd23f26568"
+    },
+    {
+      "bytes": 8201,
+      "path": "{native}/import-baseline-project.json",
+      "sha256": "1e151004a4662afa03cad640a16d5c5b161682837911dacc3785143987eb57e4"
+    },
+    {
+      "bytes": 1200,
+      "path": "{native}/import-before-quit.txt",
+      "sha256": "2146f613897a2d95c9b02a501e42f9c21e6206af6716dc47c7a4aa44c56ccc9e"
+    },
+    {
+      "bytes": 2469,
+      "path": "{native}/import-cancel-2.txt",
+      "sha256": "45b8dc959b38430f458307db5bc091c8ed392c3b65286e2cc1c1d5ac742925b8"
+    },
+    {
+      "bytes": 8201,
+      "path": "{native}/import-cancel-project.json",
+      "sha256": "1e151004a4662afa03cad640a16d5c5b161682837911dacc3785143987eb57e4"
+    },
+    {
+      "bytes": 1127,
+      "path": "{native}/import-final-cancel.txt",
+      "sha256": "583c88bdd165479e5c95467a9854a48cfce723c18965e0eda61684a9ad8fc42e"
+    },
+    {
+      "bytes": 8201,
+      "path": "{native}/import-one-undo-project.json",
+      "sha256": "1e151004a4662afa03cad640a16d5c5b161682837911dacc3785143987eb57e4"
+    },
+    {
+      "bytes": 278,
+      "path": "{native}/import-one-undo.txt",
+      "sha256": "c47439db5b5402d51e44301117800c00925ee5b2aa8770e697f31ba85fa74774"
+    },
+    {
+      "bytes": 1518,
+      "path": "{native}/import-prepare-2.txt",
+      "sha256": "d9b7b49f82cc5cd8d2c83f99164f17c1ee8c17c93233a48abb501692881ad177"
+    },
+    {
+      "bytes": 330,
+      "path": "{native}/import-prepare-before-cancel.txt",
+      "sha256": "c38a80cfa138334b07ff2205de5d5550e82f870166800da3c745938248567dea"
+    },
+    {
+      "bytes": 126,
+      "path": "{native}/import-preservation.json",
+      "sha256": "7ae8179872582ee661910af593973bae35762060ef15e72079d55e7fe8c14a13"
+    },
+    {
+      "bytes": 79,
+      "path": "{native}/import-quit-action.json",
+      "sha256": "bc8a966af78f0caea3de006fd8de02223888201e1eeca4bfb4957456472105fb"
+    },
+    {
+      "bytes": 240,
+      "path": "{native}/import-quit-disposition.json",
+      "sha256": "dcf630c5b70aa3f05775d764e431da4db8338558ae530fdf6a50ddf164d90d26"
+    },
+    {
+      "bytes": 1286,
+      "path": "{native}/import-quit-observation.txt",
+      "sha256": "61e9539502a4a84b6846fa8b3a7ba3c571f525670d57b415fd5d0cbf7651325d"
+    },
+    {
+      "bytes": 1200,
+      "path": "{native}/import-retry-prepare.txt",
+      "sha256": "2146f613897a2d95c9b02a501e42f9c21e6206af6716dc47c7a4aa44c56ccc9e"
+    },
+    {
+      "bytes": 1286,
+      "path": "{native}/import-retry-ready.txt",
+      "sha256": "61e9539502a4a84b6846fa8b3a7ba3c571f525670d57b415fd5d0cbf7651325d"
+    },
+    {
+      "bytes": 11977,
+      "path": "{native}/input-preflight.json",
+      "sha256": "9661853bb822c326f63f3a98655f2111e150362ebf2908257d7e0408af811c91"
+    },
+    {
+      "bytes": 556,
+      "path": "{native}/launch.json",
+      "sha256": "d2a7e4e2db6f7120e9ce1a8e7c85a62177e31b7d9548fb7a73047c53f247e911"
+    },
+    {
+      "bytes": 2579,
+      "path": "{native}/launch.py",
+      "sha256": "3b89f23032ea1d6520ffa059d621557634c64ad234bd5a2b8750af268795d874"
+    },
+    {
+      "bytes": 78,
+      "path": "{native}/mapscale-3-disk-final-wait.json",
+      "sha256": "1c85796114c61bb5363b5362f4f646048e2a6d70ac105465a07277cbf1c34fe6"
+    },
+    {
+      "bytes": 79,
+      "path": "{native}/mapscale-3-disk-followup.json",
+      "sha256": "57510ce144df8177b35a53b5efa03614d1341803e1c48c618f28b07544bb167d"
+    },
+    {
+      "bytes": 3426,
+      "path": "{native}/mapscale-3-disk.json",
+      "sha256": "9199afc0537046e823838f69a1e97764d5b8fd0a57ac6e6358c8a51250d39dc1"
+    },
+    {
+      "bytes": 59210,
+      "path": "{native}/mapscale-3-explicit-project.json",
+      "sha256": "d6d85c4b5e11793a2338337b8163fc639aeb892e789560cbe8fe2cdca54118f2"
+    },
+    {
+      "bytes": 439,
+      "path": "{native}/mapscale-3-explicit-save.txt",
+      "sha256": "26d0b9033326884cbb5e859f2c2297cc9f52d45619ba560c5bb08eab99037c1b"
+    },
+    {
+      "bytes": 59214,
+      "path": "{native}/mapscale-38000-project.json",
+      "sha256": "c91dc269211a2e49a3ba5dbb5f9b245f718e97cfb1a4f7807b8538da062f9f95"
+    },
+    {
+      "bytes": 606,
+      "path": "{native}/mapscale-38000.txt",
+      "sha256": "03a141a83a246b651f7697062eef0c77f3f50a5c5c6a96aee94938adbe4d177c"
+    },
+    {
+      "bytes": 532,
+      "path": "{native}/mapscale-focused-3.txt",
+      "sha256": "d4e2368486262871e38d92da03d3f8a295059f9706eb316c75aa08f439ae91e9"
+    },
+    {
+      "bytes": 3829,
+      "path": "{native}/mapscale-focused-wait.txt",
+      "sha256": "f087d49e4c97ea859ee037e8b37ed9c8982c934c2002abee6175251f69bdbd8a"
+    },
+    {
+      "bytes": 116,
+      "path": "{native}/mapscale-route.json",
+      "sha256": "482a8855184c1e0f8c2c5e525ea297f456a0de220e3e3fe2d09af39ff19f02d8"
+    },
+    {
+      "bytes": 2952,
+      "path": "{native}/package-preflight.json",
+      "sha256": "ba7d47b2baa70212e7bc4f2c3bf04e9d616a4c3e89d635911420c1fa850ed1f9"
+    },
+    {
+      "bytes": 472288,
+      "path": "{native}/presentations.jsonl",
+      "sha256": "1ba0278c3b710b26cb448592990a4127551b66ef3542a594e6b2bceb212e0e7b"
+    },
+    {
+      "bytes": 10396,
+      "path": "{native}/qa-stage.json",
+      "sha256": "fdd0daa2a6d3e5bf71ee044f65884a578557000f501d6208d543a37ad49b4284"
+    },
+    {
+      "bytes": 249,
+      "path": "{native}/rapid-edit.json",
+      "sha256": "22759c5a5a1915736d07a241f03619abaac73968c1b694463720c4a28c73b18f"
+    },
+    {
+      "bytes": 720,
+      "path": "{native}/rapid-edit.txt",
+      "sha256": "3f876b918caf616a99fee3491445a1806e9b32e7ddec99d6ed58fe2b2556a7aa"
+    },
+    {
+      "bytes": 198,
+      "path": "{native}/supplemental-import-posthash.json",
+      "sha256": "fb3f403ef9c4479ae2701d82ed73e67a94ba92a80b40cf84b51a8abe84d73fae"
+    },
+    {
+      "bytes": 674,
+      "path": "{native}/terminal.json",
+      "sha256": "9aaa13a68e7995348324fa4cff1f06676f36829f59130969e58e00cd317df23d"
+    }
+  ],
+  "large_input_posthash": {
+    "bytes": 1040481654,
+    "sha256": "54b6e2473c3d760da4c6f66f5ded7a726e6360e74e290436ca3dcdaa84ffac08",
+    "source": "{run}/large-dem-import.tif",
+    "unchanged": true
+  },
+  "memory": {
+    "limits": "Actual whole-app multi-document/import session. Sampled RSS is a lower bound; time maximum RSS and peak footprint are distinct OS quantities. The512MiB cap is app-owned terrain admission, not whole-app RSS. No phase-specific high-water or stable-memory plateau proof from this mixed session.",
+    "phases": {
+      "classic_edit": {
+        "first_elapsed_seconds": 82.94765004099463,
+        "last_elapsed_seconds": 159.6285488329886,
+        "sampled_peak_rss_bytes": 370163712,
+        "samples": 673
+      },
+      "composed_edit": {
+        "first_elapsed_seconds": 159.73549591598567,
+        "last_elapsed_seconds": 326.9827072499902,
+        "sampled_peak_rss_bytes": 443367424,
+        "samples": 1461
+      },
+      "focused_autosave": {
+        "first_elapsed_seconds": 952.1693630410009,
+        "last_elapsed_seconds": 1238.401820915984,
+        "sampled_peak_rss_bytes": 702349312,
+        "samples": 2519
+      },
+      "native_cancel": {
+        "first_elapsed_seconds": 327.0931541250029,
+        "last_elapsed_seconds": 952.0598756659892,
+        "sampled_peak_rss_bytes": 578895872,
+        "samples": 5497
+      },
+      "native_import": {
+        "first_elapsed_seconds": 1238.508835457993,
+        "last_elapsed_seconds": 1452.6584812499932,
+        "sampled_peak_rss_bytes": 720437248,
+        "samples": 1894
+      },
+      "process_baseline": {
+        "first_elapsed_seconds": 0.006223790987860411,
+        "last_elapsed_seconds": 82.83819483299158,
+        "sampled_peak_rss_bytes": 243875840,
+        "samples": 727
+      }
+    },
+    "process_pid": 30236,
+    "sample_count": 12771,
+    "sampled_peak_rss_bytes": 720437248,
+    "time_maximum_rss_bytes": 733036544,
+    "time_peak_memory_footprint_bytes": 1062750080
+  },
+  "packages": [
+    {
+      "extra_file_paths": [],
+      "files": [
+        {
+          "bytes": 1049710,
+          "matches_preflight": true,
+          "path": "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif",
+          "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+        },
+        {
+          "bytes": 729,
+          "matches_preflight": true,
+          "path": "assets/terrain/d9db5bd0316df637b533f36391ffc91a3cfb5b968f9c44117ba2abd40b51d99e.bin",
+          "sha256": "d9db5bd0316df637b533f36391ffc91a3cfb5b968f9c44117ba2abd40b51d99e"
+        },
+        {
+          "bytes": 105,
+          "matches_preflight": false,
+          "path": "manifest.json",
+          "sha256": "34063eb2fa618b699e22fa76d06cc8a13a4867707ab96a70223d00bd4adcd4e9"
+        },
+        {
+          "bytes": 8201,
+          "matches_preflight": false,
+          "path": "project.json",
+          "sha256": "1e151004a4662afa03cad640a16d5c5b161682837911dacc3785143987eb57e4"
+        }
+      ],
+      "historical_source": "{run}/setup/alps-mattertal-classic.bcarto",
+      "historical_source_all_preflight_bytes_unchanged": true,
+      "managed_assets_and_dependency_manifests_byte_exact": true,
+      "manifest_delta": [
+        {
+          "after": 1791857754,
+          "before": 1791855402,
+          "path": "/modified"
+        }
+      ],
+      "package": "{native}/Classic native.bcarto",
+      "project_delta": [
+        {
+          "after": 46.0,
+          "before": 45.0,
+          "path": "/layers/0/document/pipeline/nodes/0/operation/altitude_deg"
+        }
+      ]
+    },
+    {
+      "extra_file_paths": [],
+      "files": [
+        {
+          "bytes": 1049710,
+          "matches_preflight": true,
+          "path": "assets/terrain/543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24.tif",
+          "sha256": "543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24"
+        },
+        {
+          "bytes": 729,
+          "matches_preflight": true,
+          "path": "assets/terrain/8a6056d3b7b4bb53ee8d3b5984f56de371ce2a0a047425c895c9ca0ee454d3de.bin",
+          "sha256": "8a6056d3b7b4bb53ee8d3b5984f56de371ce2a0a047425c895c9ca0ee454d3de"
+        },
+        {
+          "bytes": 798720,
+          "matches_preflight": false,
+          "path": "data.duckdb",
+          "sha256": "e802e6342c7d89afeb427329c9111b95ff40d69808d2b7e986ecf8034fb29a86"
+        },
+        {
+          "bytes": 105,
+          "matches_preflight": false,
+          "path": "manifest.json",
+          "sha256": "0b92ae110aeb8e1b3a8098c56153d52f39f26421ecea85b5ade6287ca495adb3"
+        },
+        {
+          "bytes": 13463,
+          "matches_preflight": false,
+          "path": "project.json",
+          "sha256": "c673afdeffb236744f265d112a921629769f4f42a736533edb0cc12117d7cf62"
+        }
+      ],
+      "historical_source": "{run}/setup/coast-somme-swiss-mask-tint.bcarto",
+      "historical_source_all_preflight_bytes_unchanged": true,
+      "managed_assets_and_dependency_manifests_byte_exact": true,
+      "manifest_delta": [
+        {
+          "after": 1791857225,
+          "before": 1791855408,
+          "path": "/modified"
+        }
+      ],
+      "package": "{native}/Composed native.bcarto",
+      "project_delta": [
+        {
+          "after": 48.0,
+          "before": 45.0,
+          "path": "/layers/1/document/pipeline/nodes/2/operation/altitude_deg"
+        }
+      ]
+    },
+    {
+      "extra_file_paths": [],
+      "files": [
+        {
+          "bytes": 1049710,
+          "matches_preflight": true,
+          "path": "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif",
+          "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+        },
+        {
+          "bytes": 1214,
+          "matches_preflight": true,
+          "path": "assets/terrain/fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489.bin",
+          "sha256": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489"
+        },
+        {
+          "bytes": 3420160,
+          "matches_preflight": false,
+          "path": "data.duckdb",
+          "sha256": "b0c813cec3b976ee6f8b17d79d4279dda453a51e7b153cf414491760f06eeafe"
+        },
+        {
+          "bytes": 105,
+          "matches_preflight": false,
+          "path": "manifest.json",
+          "sha256": "6b8ffece6e94c1ba0e4e0c3b7f64889384c682a63d0380d9446fa5f8891be8f4"
+        },
+        {
+          "bytes": 59214,
+          "matches_preflight": true,
+          "path": "project.json",
+          "sha256": "b1865e82a03e6b5d3c7f305a230bb9bd13b101ea1b2c18b52ed2bab67cd64bf9"
+        }
+      ],
+      "historical_source": "/tmp/m2-471-native/focused-autosave.bcarto",
+      "historical_source_all_preflight_bytes_unchanged": true,
+      "managed_assets_and_dependency_manifests_byte_exact": true,
+      "manifest_delta": [
+        {
+          "after": 1791857489,
+          "before": 1791823658,
+          "path": "/modified"
+        }
+      ],
+      "package": "{native}/Autosave native.bcarto",
+      "project_delta": []
+    }
+  ],
+  "presentation": {
+    "events": {
+      "presented": 221,
+      "submitted": 222
+    },
+    "fully_qualified_final_presentations": 15,
+    "ledger_limit_bytes": 536870912,
+    "limits": "Invalid/occluded/zero-presentedTime/stale frames are retained, not silently promoted. These are native behavior/presentation checks, not fixed512/2048 warm-p95 cohorts.",
+    "max_app_owned_ledger_high_water_bytes": 431161352,
+    "rapid_request_order": [
+      "8000000000000000000000000000000d:0000000000000001",
+      "8000000000000000000000000000000f:0000000000000001",
+      "80000000000000000000000000000011:0000000000000001"
+    ],
+    "records": 443,
+    "unique_qualified_final_images": 14
+  },
+  "qa_executable_sha256": "d3b1fce941d66da39976cce6f766f990a693da65d86e6a5955d9e4e9b815ef3e",
+  "scope": "Independent retained native receipts, screenshots, presentation/RSS JSONL, small package inventories and authorized SELECT-only semantic comparison on four private DB copies. No UI replay, renderer, build or full1GB-input hash. Originals retained.",
+  "snapshot_comparisons": [
+    {
+      "after": "autosave-one-undo-project.json",
+      "before": "autosave-380-project.json",
+      "bytes_identical": true,
+      "delta": []
+    },
+    {
+      "after": "autosave-390-project.json",
+      "before": "autosave-380-project.json",
+      "bytes_identical": false,
+      "delta": [
+        {
+          "after": 390.0,
+          "before": 380.0,
+          "path": "/layers/0/document/pipeline/nodes/0/operation/radius_m"
+        }
+      ]
+    },
+    {
+      "after": "mapscale-3-explicit-project.json",
+      "before": "autosave-380-project.json",
+      "bytes_identical": false,
+      "delta": [
+        {
+          "after": 3.0,
+          "before": 25000.0,
+          "path": "/layers/0/document/map_scale_denominator"
+        }
+      ]
+    },
+    {
+      "after": "mapscale-38000-project.json",
+      "before": "autosave-380-project.json",
+      "bytes_identical": false,
+      "delta": [
+        {
+          "after": 38000.0,
+          "before": 25000.0,
+          "path": "/layers/0/document/map_scale_denominator"
+        }
+      ]
+    },
+    {
+      "after": "import-cancel-project.json",
+      "before": "import-baseline-project.json",
+      "bytes_identical": true,
+      "delta": []
+    },
+    {
+      "after": "import-added-project.json",
+      "before": "import-baseline-project.json",
+      "bytes_identical": true,
+      "delta": []
+    },
+    {
+      "after": "import-one-undo-project.json",
+      "before": "import-baseline-project.json",
+      "bytes_identical": true,
+      "delta": []
+    }
+  ],
+  "source": {
+    "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+    "clean": true,
+    "head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+    "manifest": {
+      "bytes": 374756,
+      "path": "{run}/final-source-manifest.json",
+      "sha256": "8c6b63d6fe7999b5cea223895496d602a8a2c0a120696e1e58ce993b5af62d89"
+    },
+    "tree": "c768a3891f42798409c0071602f4a68857f22bc1"
+  },
+  "status": "AUDITED_WITH_EXPLICIT_NOT_EXERCISED_CASES",
+  "terminal": {
+    "argv": [
+      "/usr/bin/time",
+      "-l",
+      "-o",
+      "{native}/app-time.txt",
+      "{qa}/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography"
+    ],
+    "artifact": "{run}/artifact.json",
+    "concurrent_builds_or_renders": false,
+    "ended_utc": "2026-10-13T02:15:55.376192+00:00",
+    "exit": 0,
+    "pid": 30236,
+    "sampler_exit": 0,
+    "scope": "native GUI behavior/presentation and sampled RSS; no timing-cohort claim",
+    "seconds": 1452.9337861250096,
+    "source_commit": "501f43962bac9fad6746940e0a83cd4078d4608c",
+    "started_utc": "2026-10-13T01:51:42.438012+00:00",
+    "time_pid": 30234
+  }
+}

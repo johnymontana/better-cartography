@@ -1,0 +1,26 @@
+{
+  "utc": "2026-10-13T14:28:23.676964+00:00",
+  "original_exact": true,
+  "private_exact": true,
+  "project_changed_keys": [],
+  "private_inventory": {
+    "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+      "bytes": 1049710,
+      "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+    },
+    "assets/terrain/d9db5bd0316df637b533f36391ffc91a3cfb5b968f9c44117ba2abd40b51d99e.bin": {
+      "bytes": 729,
+      "sha256": "d9db5bd0316df637b533f36391ffc91a3cfb5b968f9c44117ba2abd40b51d99e"
+    },
+    "manifest.json": {
+      "bytes": 105,
+      "sha256": "fda2f833e507b984ba8d271dfdb5d59ed48e8487da996a52377884ad667b1639"
+    },
+    "project.json": {
+      "bytes": 8201,
+      "sha256": "3972d994b77969fa9eecf7a9c1966640328f89d9391543e214f3f2f6ba233cb2"
+    }
+  },
+  "quit_observation": "CUA Cmd-Q then procNotFound; process-list confirms stopped; no exit code inferred",
+  "matching_processes": []
+}

@@ -1,0 +1,65 @@
+Window: "Untitled", App: Better Cartography M2 QA.
+0 sheet Secondary Actions: Raise
+	1 container
+		2 text Export Map
+		3 scroll area
+			4 Format
+				5 radio button Description: SVG, Value: 0
+				6 radio button Description: PNG, Value: 1
+				7 radio button Description: GeoTIFF, Value: 0
+				8 radio button Description: JPEG, Value: 0
+			9 pop up button Content, Value: Entire map
+			10 text Relief uses Final quality and the accepted terrain settings, independently of the canvas preview.
+			11 Extent, Help: The part of the map to export; it is widened to the page’s shape, never cropped, and the canvas does not move
+				12 radio button Description: Current view, Value: 0
+				13 radio button Description: All layers, Value: 0
+				14 radio button Description: Custom, Value: 1
+			15 text West, East
+				16 text field (settable) Description: Min X, Min X, map units, Help: Min X, in map units, Value: 2597553, ID: export-extent-Min X
+				17 text field (settable) Description: Max X, Max X, map units, Help: Max X, in map units, Value: 2622897, ID: export-extent-Max X
+			18 text South, North
+				19 text field (settable) Description: Min Y, Min Y, map units, Help: Min Y, in map units, Value: 1104720, ID: export-extent-Min Y
+				20 text field (settable) Description: Max Y, Max Y, map units, Help: Max Y, in map units, Value: 1120560, ID: export-extent-Max Y
+			21 text Pixel size, Help: Map units per pixel once the extent is fitted to the page, Value: 1 px = 21.4598 × 21.4598 map units
+			22 Size
+				23 radio button Description: Pixels, Value: 0
+				24 radio button Description: Page, Value: 1
+			25 pop up button Paper, Description: Paper, Paper preset, Value: Custom
+			26 container
+				27 text Page
+					28 text field (settable) Description: Width, Page width, millimetres, Value: 100, ID: export-page-width
+					29 text ×
+					30 text field (settable) Description: Height, Page height, millimetres, Value: 100, ID: export-page-height
+					31 Unit, Page unit
+						32 radio button Description: mm, Value: 1
+						33 radio button Description: in, Value: 0
+			34 text Resolution
+				35 pop up button Description: Resolution, Resolution preset, dots per inch, Value: 300 dpi, ID: export-resolution-preset
+				36 text field (settable) Description: dpi, Resolution, dots per inch, Help: A custom resolution in dots per inch; it sets the size of text and strokes in pixels, Value: 300, ID: export-resolution-dpi
+				37 text dpi
+			38 text Image, Value: 1,181 × 1,181 px
+			39 Background
+				40 radio button Description: White, Value: 0
+				41 radio button Description: Transparent, Value: 1
+			42 checkbox Description: Write a world file and .prj, Help: Write .pgw and .prj next to the image, Value: 1
+			43 pop up button (disabled) Compression, Help: PNG is always compressed, Value: LZW
+			44 (disabled) Bits, Help: 16 bits a sample are for GeoTIFF only
+				45 radio button (disabled) Description: 8-bit, Value: 1
+				46 radio button (disabled) Description: 16-bit, Value: 0
+		47 button Description: Defaults, Help: Restore the default choices for PNG
+		48 button Cancel
+		49 button Export…
+50 menu bar
+	51 Better Cartography M2 QA
+	52 File
+	53 Edit
+	54 View
+	55 Map
+	56 Window
+	57 Help
+
+Selected text: ```
+100
+```
+
+Note: Pay special attention to the content selected by the user. If the user asks a question or refers to the content they are looking at on-screen, they might be referring to the selected content (but they might be referring to something else that's visible, too).

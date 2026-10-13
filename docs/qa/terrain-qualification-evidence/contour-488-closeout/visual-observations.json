@@ -1,0 +1,35 @@
+{
+  "status": "PASS",
+  "scope": "Visual sanity of declared synthetic-mask Alps and Somme fixtures, not Eduard equivalence or independent human cartographic quality acceptance",
+  "observations": [
+    "Both native canvases show current Final relief with terrain, varying tint, contours and readable white-halo labels.",
+    "Native PNGs inspected at full output: no unintended tiled seams, missing in-coverage terrain, dark halo bands or shifted vector overlays observed.",
+    "Synthetic rectangular flatten mask with central hole produces deliberately bounded relief transitions; it is not real lake hydrography. White side margins and stepped source coverage boundary match the declared transformed source footprint.",
+    "At the chosen scale, Alps hides14/38 and Somme9/41 labels through normal placement; the export explicitly reports these warnings. CPU sensitive-transfer preparation warning is expected.",
+    "Index/intermediate brown contours retain distinct widths; labels remain legible at the declared output size, with ordinary clipping at the explicit page extent."
+  ],
+  "images": [
+    {
+      "path": "/tmp/m2-488-native/native-alps.png",
+      "bytes": 1105432,
+      "sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5"
+    },
+    {
+      "path": "/tmp/m2-488-native/native-somme.png",
+      "bytes": 1131010,
+      "sha256": "40708acd5bf9e13ffa9b2c81353a5387c45d7128bd08aff8a9a10ca0aadd2a4c"
+    }
+  ],
+  "native_screenshots": [
+    {
+      "path": "/tmp/m2-488-native/alps-native-initial.png",
+      "bytes": 365841,
+      "sha256": "cb8aac220b5617e278f35553ecf8bd8425e2acc33f996cae828d33c84cb8b3ba"
+    },
+    {
+      "path": "/tmp/m2-488-native/somme-native-initial.png",
+      "bytes": 358325,
+      "sha256": "9c991d7c81f6c7b19dde21c1bab1c4901af9f086e18ab408d8c77fb25fe5cc2a"
+    }
+  ]
+}

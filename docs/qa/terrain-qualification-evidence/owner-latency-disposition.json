@@ -1,0 +1,56 @@
+{
+  "kind": "additive owner decision; no measurement or raw-report change",
+  "date": "2026-10-13",
+  "quote": "For the 2 second target here, anything under 3 seconds is acceptable.",
+  "authority": "Explicit human decision, recorded in live issues #320 and #40; snapshots retained",
+  "references": [
+    {
+      "path": "owner-disposition/issue-320.json",
+      "url": "https://github.com/johnymontana/better-cartography/issues/320",
+      "updated_at": "2026-10-13T13:46:01Z",
+      "sha256": "ff4074b7e79eedb79c8f63d70b0e1e675d8079646b2b222b4d3679228e8dd5a1"
+    },
+    {
+      "path": "owner-disposition/issue-40.json",
+      "url": "https://github.com/johnymontana/better-cartography/issues/40",
+      "updated_at": "2026-10-13T13:46:07Z",
+      "sha256": "99148e68ec535edd661c8c4ecbaa11e747c3877eb76a64ec85637338520e31e0"
+    }
+  ],
+  "original_reference": {
+    "comparison": "<=",
+    "seconds": 2.0
+  },
+  "accepted_m2_warm_2048_preview_p95": {
+    "comparison": "<",
+    "seconds": 3.0
+  },
+  "source_of_historical_measurements": "501f43962bac9fad6746940e0a83cd4078d4608c",
+  "accepted_historical_misses": [
+    {
+      "cohort": "alps-mattertal-classic-2048",
+      "p95_seconds": 2.100198
+    },
+    {
+      "cohort": "alps-mattertal-swiss-mask-tint-2048",
+      "p95_seconds": 2.313709
+    },
+    {
+      "cohort": "coast-somme-swiss-mask-tint-2048",
+      "p95_seconds": 2.158148
+    }
+  ],
+  "raw_2_second_statuses": "unchanged",
+  "future_final_artifact": "Affected preview/export cohorts require a separate final Release rerun after #490 and #488 merge; report both reference and accepted limit",
+  "unchanged_gates": [
+    "memory",
+    "cancellation",
+    "source/integrity/persistence",
+    "exact current-base CI",
+    "native export verification",
+    "other benchmark budgets",
+    "final #40 owner acceptance"
+  ],
+  "does_not_close_issues": true,
+  "somme_classic_p95_seconds": 1.967518
+}

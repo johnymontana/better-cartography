@@ -1,0 +1,165 @@
+{
+  "app": {
+    "passed": 114,
+    "suites": 16
+  },
+  "base": "43d75897db247b23611f54e049e5f6b70a9a7d9f",
+  "benchmarks": {
+    "AB_percent_changes": [
+      -0.6,
+      0.1,
+      1.5,
+      -0.9
+    ],
+    "AB_rows": [
+      "build_scene natural earth 110m: median 16.932 ms against 16.920 ms, 100 rounds interleaved in 4 s: -0.6 % (median of the rounds; middle half -6.0 to +5.6 %; tolerance +10 %) ok",
+      "render_rgba natural earth 110m: median 3.087 ms against 3.091 ms, 100 rounds interleaved in 3 s: +0.1 % (median of the rounds; middle half -3.4 to +3.7 %; tolerance +10 %) ok",
+      "build_scene 1M lines 1:25k: median 13.460 ms against 13.196 ms, 100 rounds interleaved in 3 s: +1.5 % (median of the rounds; middle half -2.2 to +5.2 %; tolerance +10 %) ok",
+      "first frame 1M points: median 1100.996 ms against 1098.670 ms, 12 rounds interleaved in 29 s: -0.9 % (median of the rounds; middle half -1.9 to +2.2 %; tolerance +10 %) ok"
+    ],
+    "budget_evidence": [
+      "placed 558 of 625 labels (503 greedily) from 5000 candidates in 3.843083ms (budget 100ms)",
+      "Natural Earth 1:110 m, 433 items: build_scene 15.764709ms, render_rgba 2.983958ms (budget 100ms each)",
+      "Natural Earth 1:10 m countries: build_scene 30.600416ms (budget 50ms; the first build, which simplifies them, 346.676209ms)",
+      "1000000 points from GeoParquet: first canvas frame in 1.070010291s, Metal (budget 2s and its 3s ceiling, SCENE_BUDGET_FACTOR=1.5)"
+    ],
+    "gate_limit_percent": 10,
+    "maximum_AB_regression_percent": 1.5
+  },
+  "cache_publication": {
+    "parts": [
+      "app",
+      "engine",
+      "source.txt"
+    ],
+    "publication_line": "build cache: published immutable engine/target, app/build",
+    "snapshot_mtime_ns": 1791852272486376818,
+    "snapshot_path": "{repository}/.claude/cache/worktree-build/current",
+    "source_txt": "{repository}/.claude/worktrees/localci\n",
+    "source_txt_mtime_ns": 1791852272486471360,
+    "source_txt_sha256": "55a9b75df27e9bb8e772942be6bd158dc84f15c845cf930c7d7b11a2200ce812"
+  },
+  "cleanup_receipt": "/tmp/m2-476-exact-ci/inactive476-debug-cleanup.json",
+  "env": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "CARTO_REQUIRE_GPU": "1",
+    "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+    "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+    "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+  },
+  "executed_steps_sha256": "9d60ee3369eadf11d3c1c277e8011516c7e062ceb7c71e558593c1cec93311e7",
+  "head": "3c288c1e23d0f3b7a1fb2b4febd2b96c0ba2f8b8",
+  "log_path": "/tmp/m2-476-exact-ci/local-ci.log",
+  "log_sha256": "dbdb27e80266333b04073e5211784f75b33de4927b6861b825fa7ca3c782058b",
+  "no_merge_performed": true,
+  "parents": [
+    "43d75897db247b23611f54e049e5f6b70a9a7d9f",
+    "3c288c1e23d0f3b7a1fb2b4febd2b96c0ba2f8b8"
+  ],
+  "pr": 486,
+  "python_tests": 21,
+  "result": "PASS",
+  "rust": {
+    "GPU_required": true,
+    "failed": 0,
+    "ignored": 8,
+    "passed": 1287,
+    "suites": 63,
+    "terrain_fixtures_required": true
+  },
+  "stage_count": 19,
+  "stages": [
+    {
+      "name": "engine: Deployment targets",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Build cache helper",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Cargo profile key",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Format",
+      "seconds": 1
+    },
+    {
+      "name": "engine: Clippy",
+      "seconds": 28
+    },
+    {
+      "name": "engine: JSON schemas up to date",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Fetch Natural Earth fixtures",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Test",
+      "seconds": 346
+    },
+    {
+      "name": "engine: Label placement budget",
+      "seconds": 1
+    },
+    {
+      "name": "engine: Scene budget",
+      "seconds": 17
+    },
+    {
+      "name": "engine: Scene regression gate",
+      "seconds": 104
+    },
+    {
+      "name": "engine: CLI smoke render",
+      "seconds": 40
+    },
+    {
+      "name": "engine: CLI smoke render, SQL style",
+      "seconds": 1
+    },
+    {
+      "name": "engine: CLI smoke export",
+      "seconds": 4
+    },
+    {
+      "name": "app: Metal toolchain",
+      "seconds": 1
+    },
+    {
+      "name": "app: Cargo profile key",
+      "seconds": 0
+    },
+    {
+      "name": "app: Build engine XCFramework and Swift bindings",
+      "seconds": 71
+    },
+    {
+      "name": "app: Generate and build the app",
+      "seconds": 18
+    },
+    {
+      "name": "app: App unit tests",
+      "seconds": 31
+    }
+  ],
+  "terminal": {
+    "elapsed_s": 735.8163814999862,
+    "exit_code": 0,
+    "finished_utc": "2026-10-13T00:44:56.366002+00:00",
+    "free_after_bytes": 12759961600,
+    "localci_head": "e4bd05f6353eebcc92f8569c7d36f53961822d95",
+    "localci_status": "",
+    "localci_tree": "424793ed689fac242bded4a5aa84a3d86a6755bc",
+    "log_sha256": "dbdb27e80266333b04073e5211784f75b33de4927b6861b825fa7ca3c782058b",
+    "minimum_free_bytes": 4842455040,
+    "stopped_reason": null
+  },
+  "tested_merge": "e4bd05f6353eebcc92f8569c7d36f53961822d95",
+  "tree": "424793ed689fac242bded4a5aa84a3d86a6755bc",
+  "workflow_unchanged_from_base": true
+}

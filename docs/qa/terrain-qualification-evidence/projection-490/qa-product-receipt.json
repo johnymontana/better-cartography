@@ -1,0 +1,900 @@
+{
+  "created_utc": "2026-10-13T14:22:53.164148+00:00",
+  "stage_script": {
+    "path": "/tmp/m2-490-native/stage_qa.py",
+    "sha256": "c981de480284b62ba06bfcf169070ab0708ac3b6762d118105a33bf9607ce5f8",
+    "bytes": 11722
+  },
+  "ci_receipt": {
+    "path": "/tmp/m2-490-exact-ci-02/ci-receipt.json",
+    "sha256": "5bfc1afd80f8dabd599ebb6f54fa1007b9611be7a3b2404eca5c0d97c73075ec",
+    "bytes": 5277
+  },
+  "ci_terminal": {
+    "path": "/tmp/m2-490-exact-ci-02/terminal.json",
+    "sha256": "ed9d841baf2eda78f772c2c07e8520c17b9bd8a8b2016bc3cff66e5e6e7299e9",
+    "bytes": 437
+  },
+  "ci_log": {
+    "path": "/tmp/m2-490-exact-ci-02/local-ci.log",
+    "sha256": "a2c27a0d2dffb2f56591448ab856f95897b0cdd417d910ed5854e3cc7234c724",
+    "bytes": 409378
+  },
+  "pr": 491,
+  "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+  "head": "28c31b26626a89afc62bd1094e43a07d3d10c9ba",
+  "tested_merge": "3537b9dc9c2bccfbb7854565016ec17c344bd570",
+  "tree": "05b46d2f78bde8f05b396ad04627576d8344d816",
+  "profile": "Debug Swift app with Release Rust engine; CLI smoke product is Debug",
+  "source_app": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app/build/Build/Products/Debug/Better Cartography.app",
+  "target": "/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app",
+  "backup": "/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.pre-490.app",
+  "source_files": {
+    "Contents/Info.plist": {
+      "sha256": "161df451af2411f472cdd6a05e58ebb1fbbbb7c7f9903d6457f1a4e9b0c440f8",
+      "bytes": 2660
+    },
+    "Contents/MacOS/Better Cartography": {
+      "sha256": "6d4cdb24d63720f489f17416019d44682f38e4b8354e3973cadcd0f4226e199a",
+      "bytes": 40224
+    },
+    "Contents/MacOS/Better Cartography.debug.dylib": {
+      "sha256": "09438b48a684351fe0e0a33f41d4801285c73d402ff8daf571b26af4f3e013f2",
+      "bytes": 213326256
+    },
+    "Contents/MacOS/__preview.dylib": {
+      "sha256": "562e498bbcc2efe7c3409c47b549dc3a636d7638b76b9219dc44dea5ff48a9fb",
+      "bytes": 16768
+    },
+    "Contents/PkgInfo": {
+      "sha256": "82502191c9484b04d685374f9879a0066069c49b8acae7a04b01d38d07e8eca0",
+      "bytes": 8
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Info.plist": {
+      "sha256": "f350270dc2dd823663f566f429d8f3bbee12d1bde797915b6fd44d374e66b3bb",
+      "bytes": 1124
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib": {
+      "sha256": "282550b064507602f7da8cfa2dab2ca8f10341c2802191234a1cbf17f892952f",
+      "bytes": 2401016
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "sha256": "e07edb1fc66deb6e4280f2ca83cc805c6835f064c4636b413e7f268d7f6c8a57",
+      "bytes": 201
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986",
+      "bytes": 12
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeResources": {
+      "sha256": "84f62b5e7b6cfcf085e73795043a36435bbaeaea7127fed2aa5f8570cce77646",
+      "bytes": 2454
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeSignature": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Info.plist": {
+      "sha256": "204c658fcf1bb91cb59ff416ea6f7956d05271dc4bbdc3ba6b329413c1324c50",
+      "bytes": 1134
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Resources/PrivacyInfo.xcprivacy": {
+      "sha256": "42fb8a30dd8d7ba0900e1bf17fe64ed8c12cfdb8a9c791ab6b4e1eceb0f299c0",
+      "bytes": 398
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "sha256": "74a785653b862863b0039a2838ed0aa7f86ed7799e10e0d07ee00ef93f7ea649",
+      "bytes": 206
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986",
+      "bytes": 12
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeResources": {
+      "sha256": "ef18096dbff5ed48c3659bec9bdd13f4cbb99b9a32bbef344b28350174a90610",
+      "bytes": 2464
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeSignature": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Info.plist": {
+      "sha256": "5eb5101874edc706fd895dac5872da62ab3a9016c67621fff2b0dc03ba6b57ff",
+      "bytes": 1140
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources/gpt2_tokenizer_config.json": {
+      "sha256": "551e26ec611d8d0c8edc3ef72e518a38418cb71f40de1347dd486a595e1557d7",
+      "bytes": 234
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources/t5_tokenizer_config.json": {
+      "sha256": "e0aff0b1de9071e30d9a60a199303b6abe916a64a19932bd1c46992279b41a1f",
+      "bytes": 20746
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "sha256": "c09e06d58998d264f76fb83415bda98409f926a842c308bd67b0ece278250be3",
+      "bytes": 209
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986",
+      "bytes": 12
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeResources": {
+      "sha256": "ae3880b32a4b58e4636e028cf141099134804da084866b30e86115f17fe99df7",
+      "bytes": 2728
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeSignature": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "Contents/_CodeSignature/CodeResources": {
+      "sha256": "0b3b435b51a86dccf612dadff7453808197ef10dd6edcc38c7d0ab637b9adb83",
+      "bytes": 8949
+    }
+  },
+  "source_mach_o_and_dylibs": {
+    "Contents/MacOS/Better Cartography": {
+      "sha256": "6d4cdb24d63720f489f17416019d44682f38e4b8354e3973cadcd0f4226e199a",
+      "bytes": 40224
+    },
+    "Contents/MacOS/Better Cartography.debug.dylib": {
+      "sha256": "09438b48a684351fe0e0a33f41d4801285c73d402ff8daf571b26af4f3e013f2",
+      "bytes": 213326256
+    },
+    "Contents/MacOS/__preview.dylib": {
+      "sha256": "562e498bbcc2efe7c3409c47b549dc3a636d7638b76b9219dc44dea5ff48a9fb",
+      "bytes": 16768
+    }
+  },
+  "qa_files": {
+    "Contents/Info.plist": {
+      "sha256": "673f71f494383f11bd8d1a46ed99f782faa932be667ab18f073398c0ef9a107f",
+      "bytes": 2686
+    },
+    "Contents/MacOS/Better Cartography": {
+      "sha256": "55c880ee2b1a1599562d9b53ea4e48ff6fd3fedea81aafa26581037d06a1e526",
+      "bytes": 40160
+    },
+    "Contents/MacOS/Better Cartography.debug.dylib": {
+      "sha256": "628f398f9ede828c18e2fcd268f906e6d4782b10a106b3ee0ac8758900886da6",
+      "bytes": 212086112
+    },
+    "Contents/MacOS/__preview.dylib": {
+      "sha256": "df49549a846b2ce71a9c4d0c69774e79eb38bff99c9838a1b3af6ea35b32204d",
+      "bytes": 16800
+    },
+    "Contents/PkgInfo": {
+      "sha256": "82502191c9484b04d685374f9879a0066069c49b8acae7a04b01d38d07e8eca0",
+      "bytes": 8
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Info.plist": {
+      "sha256": "f350270dc2dd823663f566f429d8f3bbee12d1bde797915b6fd44d374e66b3bb",
+      "bytes": 1124
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib": {
+      "sha256": "282550b064507602f7da8cfa2dab2ca8f10341c2802191234a1cbf17f892952f",
+      "bytes": 2401016
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "sha256": "e07edb1fc66deb6e4280f2ca83cc805c6835f064c4636b413e7f268d7f6c8a57",
+      "bytes": 201
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986",
+      "bytes": 12
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeResources": {
+      "sha256": "84f62b5e7b6cfcf085e73795043a36435bbaeaea7127fed2aa5f8570cce77646",
+      "bytes": 2454
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeSignature": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Info.plist": {
+      "sha256": "204c658fcf1bb91cb59ff416ea6f7956d05271dc4bbdc3ba6b329413c1324c50",
+      "bytes": 1134
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Resources/PrivacyInfo.xcprivacy": {
+      "sha256": "42fb8a30dd8d7ba0900e1bf17fe64ed8c12cfdb8a9c791ab6b4e1eceb0f299c0",
+      "bytes": 398
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "sha256": "74a785653b862863b0039a2838ed0aa7f86ed7799e10e0d07ee00ef93f7ea649",
+      "bytes": 206
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986",
+      "bytes": 12
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeResources": {
+      "sha256": "ef18096dbff5ed48c3659bec9bdd13f4cbb99b9a32bbef344b28350174a90610",
+      "bytes": 2464
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeSignature": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Info.plist": {
+      "sha256": "5eb5101874edc706fd895dac5872da62ab3a9016c67621fff2b0dc03ba6b57ff",
+      "bytes": 1140
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources/gpt2_tokenizer_config.json": {
+      "sha256": "551e26ec611d8d0c8edc3ef72e518a38418cb71f40de1347dd486a595e1557d7",
+      "bytes": 234
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources/t5_tokenizer_config.json": {
+      "sha256": "e0aff0b1de9071e30d9a60a199303b6abe916a64a19932bd1c46992279b41a1f",
+      "bytes": 20746
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "sha256": "c09e06d58998d264f76fb83415bda98409f926a842c308bd67b0ece278250be3",
+      "bytes": 209
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986",
+      "bytes": 12
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeResources": {
+      "sha256": "ae3880b32a4b58e4636e028cf141099134804da084866b30e86115f17fe99df7",
+      "bytes": 2728
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeSignature": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "Contents/_CodeSignature/CodeResources": {
+      "sha256": "0423b996290a76b96dc9905a1da447bd18f1bd9f16f17b1bbf575c3b818f02af",
+      "bytes": 8949
+    }
+  },
+  "qa_mach_o_and_dylibs": {
+    "Contents/MacOS/Better Cartography": {
+      "sha256": "55c880ee2b1a1599562d9b53ea4e48ff6fd3fedea81aafa26581037d06a1e526",
+      "bytes": 40160
+    },
+    "Contents/MacOS/Better Cartography.debug.dylib": {
+      "sha256": "628f398f9ede828c18e2fcd268f906e6d4782b10a106b3ee0ac8758900886da6",
+      "bytes": 212086112
+    },
+    "Contents/MacOS/__preview.dylib": {
+      "sha256": "df49549a846b2ce71a9c4d0c69774e79eb38bff99c9838a1b3af6ea35b32204d",
+      "bytes": 16800
+    }
+  },
+  "reviewed_source_manifest": {
+    "path": "/tmp/m2-490-validation/source-before-tests.json",
+    "sha256": "82724089f7cf4e2886edcb32ee2b48275c34fff44ccb1fb0de4a11a50f26f7c0",
+    "bytes": 470
+  },
+  "source_manifest": {
+    "app/Sources/Agent/AgentSpike.swift": "2ccef8ba241726f94a53f4a3679a2ab9866c46e0aba3d1eab8b92a3114de0242",
+    "app/Sources/Agent/HuggingFaceBridge.swift": "7c717471f51ef7d363e55c25096234f9d7deaaf35de7f732233cc3bae4246362",
+    "app/Sources/Agent/ListLayersTool.swift": "a9dfb2b41b4ec34a63d56a92e393d3fad42b1af5a59a41f4e3c5354782fbdaea",
+    "app/Sources/App/AppDelegate.swift": "e40d92e38ca072f2a9625e8c4d2035baee557b6d28be0f2b412556429d8b0109",
+    "app/Sources/App/MainMenu.swift": "cf8701ed7f28f6557d9f6136dd1dd7c30e09dd36f59fb15a9607c653b280aef0",
+    "app/Sources/App/main.swift": "3f198567fbdeab71f25a4bae2e49ea19cad5b9a862d2905f56bd2dc931ae95f7",
+    "app/Sources/Canvas/CanvasLabelEditor.swift": "b43c5761cb16aac2c4f54f9b79203829cfa8c307baa6cf93ca1aa493b3079edd",
+    "app/Sources/Canvas/LabelEditingActions.swift": "66d1a757a9f034036b465bbc69fdce4fe456525057fc74f15461422aff9fa5a8",
+    "app/Sources/Canvas/LabelGeometry.swift": "753f04b970535cd16422c979fcfcfef7bdefbe90c4f59448237d047e45b876c0",
+    "app/Sources/Canvas/LabelOverlayView.swift": "cc0b99a36a7e373aacb84211b460b6b2e16b60a206ae2c2222969d46c0498b35",
+    "app/Sources/Canvas/MapCanvasRenderer.swift": "cbde0e8fe1e8a59e9ae3368f083950966f35b207a859ad232d92bec51a38c3a3",
+    "app/Sources/Canvas/MapCanvasView.swift": "591baec8c19557ed2acb1d06be9c8e76d96f7b24aa107596a7c7e6aa4ce3c92b",
+    "app/Sources/Canvas/MapCanvasViewController.swift": "115ae972e8b32150eb38f85ddcdfdfaed92520b87ad6816bdcf86c7d4c98a541",
+    "app/Sources/Document/ContourSheet.swift": "1e46f26c74e1b241ad4544fdf51e4dc7db1af9a871402370961c653ab3c3e408",
+    "app/Sources/Document/DocumentCloseDecision.h": "49ec399bae705bb453951b458bc5ac8b91b6198f799f369230fb61644eb76ee5",
+    "app/Sources/Document/DocumentCloseDecision.m": "64cf8db9b99f64406bb056294e29adf2810a051f6cea075dd18c709b38f0e5d3",
+    "app/Sources/Document/DocumentPackageIO.swift": "5c3d4b5d158153efbd4b18c695f9a481e48077b7f83e7ea261186ac6b417802d",
+    "app/Sources/Document/DocumentReadError.swift": "ea2cb5041a403afffced5515b4e414cca2cef64d09010f922ebc76bf3b58b3da",
+    "app/Sources/Document/DocumentRequests.swift": "61a7d24cc35f8f806cd2be1255354719dee1046bfda68f14b50e21a94efb77f2",
+    "app/Sources/Document/DocumentState.swift": "c138f109c0b0587f4b95d3c35d2179127a4848111f26f4e8c97c633e81005352",
+    "app/Sources/Document/DocumentToolPanel.swift": "4cc5189bdb99be0713c211059c3a31e52c1989318bb7355096dea4e8b6155860",
+    "app/Sources/Document/DraftAwareDocument.swift": "00c9ced84078e07da9f9d509e8a31f32b9c28b04c9af195e711af88d29d69786",
+    "app/Sources/Document/MapDocument.swift": "e9c6b4b17142860bc1c628c81f4dce13271e1e094e3c2cdcf91a0eba5db4ca40",
+    "app/Sources/Document/MapWindowController.swift": "816bb5bda371566523b72eb1501ebdf7c252807560dce0c74580538222ce9021",
+    "app/Sources/Document/MetadataRequest.swift": "8d21ca5de140d18301e699f62e59dbf2693db852058211fee76e71fde9f48282",
+    "app/Sources/Document/PendingDocumentEdits.swift": "df507c0d547c1858b8123c7b086c13ac313bb25f4991d8e003ffbd832ad41fd9",
+    "app/Sources/Document/PendingTerrainEdits.swift": "570ed8bb293f5c1f811f39573cf2113428797d60d70d6f917610745a00459bfa",
+    "app/Sources/Document/RasterURLSheet.swift": "bd8f45ee4433249c83c14bc05efbd24b12d2724c21847f49406f7b04a3b8a334",
+    "app/Sources/Document/TerrainClassSheet.swift": "010003946c3ed4455ff512506a58e7fb999da455cac9bb9640be982b550497f8",
+    "app/Sources/Document/TerrainImportSheet.swift": "d2cfbed2c3fcb39601c38dea22101429baf43fdcc4a6f9ab989a13cd03d807d3",
+    "app/Sources/Document/TerrainSettingsSheet.swift": "ec94e2100d1f458096fc5f33844bcb3762d568683f42dfe88f8902ddc2c003ea",
+    "app/Sources/Document/TileLayerSheet.swift": "3773cb69a4b2dbe131dc96161229255a94611b62d616e00f61d41ed6d85027c9",
+    "app/Sources/Export/ExportOptions.swift": "c7e2e7edded6c28f9a2d5cad02d710fdd98bc365721fb53dd0482d6842a486fb",
+    "app/Sources/Export/ExportOutcome.swift": "b624aefd63a280d1680efac45826390ae0101498ec982fd075fb12c5f0e128d5",
+    "app/Sources/Export/ExportRunner.swift": "4d46997e96eca1aa1a680406fbafbf580883cf5dac8ab818afb2cf0d6906f7dc",
+    "app/Sources/Export/ExportSheet.swift": "ca65a9e02f98d0d018881aa456fa8665fe6c13ab71c3bcd1450b95793a50b128",
+    "app/Sources/Inspectors/ExpressionField.swift": "6337ae7ff6dad5d54cf2bf02cf5091566b4fb8d8ecdaf04eff78c199772f9642",
+    "app/Sources/Inspectors/LabelLayerEditor.swift": "e741ef6b7ac7f656125f0ca5ffaad4d3d94e97fe7dc482c58b4b1e1cfb2dc9d0",
+    "app/Sources/Inspectors/LabelOptions.swift": "f689bf850b5234073ac5fb501f626b34dc7c1d2ddd53f94e3cb6b0df3652a14b",
+    "app/Sources/Inspectors/LayerInspectorView.swift": "83a294225e3d879e04b0bd777e63b1f8297af69066e645ff05af9bc7c1e61aca",
+    "app/Sources/Inspectors/LayerListView.swift": "d2b9840a44c7426c20e0b71f812a9b5c0e77dcd042c171dcb15e43ba899467b7",
+    "app/Sources/Inspectors/RasterInspectorView.swift": "97ced9bf20cca60b5e56dd01b07e1872c9cb2e45a7611784806284e038e60937",
+    "app/Sources/Inspectors/RasterOptions.swift": "1338952e8426c9211d22d9e717d413668bee39cc9824dca381f6c4adcbc0ec31",
+    "app/Sources/Inspectors/RuleList.swift": "be52838b27f669236c6c010f301cfb933be897f1f84f1b29a64b38d62bd6afa3",
+    "app/Sources/Inspectors/SQLCompletion.swift": "05a9684dfb0dc67f1e2bc681c86c670b75871f857a1a3ae609580663e9a3093c",
+    "app/Sources/Inspectors/StyleEditor.swift": "5f54e61ab7f506018575b63074242a3c0d583e2e7b1bf6bc08a46b5da73f5fb8",
+    "app/Sources/Inspectors/StyleInspectorView.swift": "122a96176f91f3deff2670821fe8925a11632c9e4859c646ef0af3ce2ce4d15f",
+    "app/Sources/Inspectors/SymbolLayerControls.swift": "72374a8853dfd94fb0771cbb0983a0dc426e1393af1bc61d52098bbb03255910",
+    "app/Sources/Inspectors/SymbolLayerStack.swift": "02ae4f31b751a1d10678fd3c3c173be9617fc98fd06c67a4cbe304fd59444c72",
+    "app/Sources/Inspectors/TerrainDiagnosticsView.swift": "f0a45964c3642977f325e676519d71a3563594db4f67654e9e89962c6277e8e3",
+    "app/Sources/Inspectors/TerrainRenderStatusText.swift": "3585e7dc24bbaed3dad369d350cf029c8ccb60276ecf2ad54eb157a01dbe603e",
+    "app/Sources/Inspectors/TerrainSummaryView.swift": "622793227081927aca8f4a87ea1e3dd8d07bd4bdecdd355b18569cf84c28f6ec",
+    "app/Sources/Projection/ProjectionParameters.swift": "6908d181c222dcca7f8e2793285c99039e5520ba05d3d0728db7ac0c6e9658ca",
+    "app/Sources/Projection/ProjectionPicker.swift": "8cf0e9f813fd8fa76606505b216ec085bdff33fa0c1ea025a60a296f9f564e70",
+    "app/Sources/Projection/ProjectionPickerModel.swift": "c1da3670ab963ebd64b323300cd307859ad6c4e4057446a3232fbdc0aae2ba0a",
+    "app/Sources/Table/AttributeTableModel.swift": "a3cd69c8351f5f5feb30c4dd06307296a311848821b99bff6b5a160492b6da47",
+    "app/Sources/Table/AttributeTableValues.swift": "1b09623ab32db154eb4b622d22f8e144846fbc022e07f86b62dca64a6d19d2a3",
+    "app/Sources/Table/AttributeTableView.swift": "a111e6d514c55883d170a0e219a0bb06913cdd79dfe4014ac018ce85ffb77815",
+    "app/Sources/Table/FieldCalculatorSheet.swift": "6971058f71ea6ac75153237f550d9a042cce8ff1848e85a29d9be2a963750124",
+    "app/Sources/Table/JoinTableSheet.swift": "e2cff025236ec5c1b152bde6ddef957ecd0823059183afdbddb35e2db15cb823",
+    "app/Sources/Table/NativeAttributeTable.swift": "1267bc4a0b49b4409ab377c98a5b1da36873476823978a9ec80b76eb0cec751c",
+    "app/Sources/Terrain/TerrainDirectControls.swift": "7c85dab7c30401d23bc1d14f1cf359890d92585bf931d2b5fca9464111c4233e",
+    "app/Sources/Terrain/TerrainEditDraft.swift": "76fc9655dfed3312c00da090ad31e2a2e51e55edf16f6e48a934689eee3ccda5",
+    "app/Sources/Terrain/TerrainEditorController.swift": "e8b34e0d18b776b6c13ec830cc02586fe83b04245dcb95d2704ec73c8b64f576",
+    "app/Sources/Terrain/TerrainEditorError.swift": "c13b826f9a56a3972f67510b744657826350fd8b580fc323df48ca556081215f",
+    "app/Sources/Terrain/TerrainEditorPanel.swift": "d46257b707d72864679c040765564431bd65f34299cbe44a019889e6b9acecba",
+    "app/Sources/Terrain/TerrainParameterControls.swift": "ab0d64d170d93547b0df1b7dd4e426177f953d7e81d9224611c39d9fa39afdc6",
+    "engine/crates/carto-cli/Cargo.toml": "96cab464b2d43f24f82cf3e3d6c7b3cfd1f568c29f5247ca5c3cded6d82c884f",
+    "engine/crates/carto-cli/src/main.rs": "9b9496ad985dc404e45fa462899d92cef6fb852f5f15057190de415f19d778f0",
+    "engine/crates/carto-cli/src/terrain.rs": "c06ed556b4ee1ee3f43c20aa0a123ba813a977bc30a6c60eb608ffff8a1981ec",
+    "engine/crates/carto-cli/src/terrain/authoring.rs": "df65a628c2cfe04aa7398326fc4db3095a891ab1129f78f04752ad4487146b68",
+    "engine/crates/carto-cli/src/terrain/classes.rs": "2bf3ba39d900b5d8e6c904101af236dd473c3bd0a72c152b4822b10035179134",
+    "engine/crates/carto-cli/src/terrain/contours.rs": "b37df533d3f515761a11737aebac1b03c654f28e0b5c17ee3a6e37b7db6d759b",
+    "engine/crates/carto-cli/tests/map_export.rs": "3bb9733b38ac6ceedd49fea41fa1cb7c3bc63ac3f09f69729e47b0ab9202b927",
+    "engine/crates/carto-cli/tests/terrain_authoring.rs": "9f6c7da8989b91d29105a84154ff89c329697626efd1ce4b2ff94113d329d8dc",
+    "engine/crates/carto-core/Cargo.toml": "d3333e349829f09270ffc86aff090029e1a9e3ffaa026e1e50333f8a39d26afd",
+    "engine/crates/carto-core/assets/presets/admin.json": "f0f387e7561a836ca66ac299c9e5369817a543b974c1f6974e2c8c361144c4c1",
+    "engine/crates/carto-core/assets/presets/boundaries.json": "58c78d95beaa40b5374d09789d380e7189520658fd3fc96d3211921cceeb61af",
+    "engine/crates/carto-core/assets/presets/land.json": "90751c7d93289f3c0766194a2eba4e9bf773b3808ca7eef6dd0d6b3c9a179035",
+    "engine/crates/carto-core/assets/presets/line.json": "3fa80749e756d6052f016294efa43b12b272795985561c5f32049cdaecc352cb",
+    "engine/crates/carto-core/assets/presets/places.json": "1179edfa3324a0f7994050495635de7bd33bcaa2cde2ad46e212ffafbd832885",
+    "engine/crates/carto-core/assets/presets/point.json": "d784112faf61ee7c3c06c747592af7b8ff4fb57c8393d4701fa5cd00b8ef76e2",
+    "engine/crates/carto-core/assets/presets/rivers.json": "d49a005f7b6a1feb4ec0d7360225b77b821c6093246dab070fd5d7188fe04470",
+    "engine/crates/carto-core/assets/presets/roads.json": "b6fd674967b6ab1f37974ce2c46aceadff44085385ec761014589d832db23162",
+    "engine/crates/carto-core/assets/presets/water.json": "7130eb36c07c93b16e8e8029af5a73200372682e85a3d86f69ba252aa03feab0",
+    "engine/crates/carto-core/assets/presets/world-regions.json": "1a094b5c9e228d2f081f897444a6bb751e2e634b6ba35fe80abc00cc6e329bfd",
+    "engine/crates/carto-core/assets/ramps.json": "0c4795bf2b605030cbed77da9580ed68deb3da584579113fccb42ec857bd3617",
+    "engine/crates/carto-core/assets/swatches.json": "72993940536a6f68822ab208a7cfea0d0ea6289cb6b8052d374202666a5bb787",
+    "engine/crates/carto-core/examples/schemas.rs": "0a4481408bde6f309eabae18b8ad953968c2aed707c4418eccf0807bb3fad118",
+    "engine/crates/carto-core/src/assets.rs": "16796182003910fc90510eb824e1c0a994d55835dca16bc77009fdce8a21c500",
+    "engine/crates/carto-core/src/command.rs": "151a782c6aa5ec1f3b567c784747fac3cd85b3a54d0cc43ac6919fcd1fcc6cf5",
+    "engine/crates/carto-core/src/command/terrain.rs": "08857bc23bf890ec02ca5ffaaa0dd315dfb20bda39d89aa53347dd1797a99e4d",
+    "engine/crates/carto-core/src/derived_terrain.rs": "839935ca517d38b8512e8662c4643df1cf825c355e9138ce3f11cd83c08acbc8",
+    "engine/crates/carto-core/src/derived_terrain/classes.rs": "aae3dd60e43555b5ee5aeaa627d6e9cad56f2a48e0ba88205ae54b04aaea8fce",
+    "engine/crates/carto-core/src/display_list.rs": "e4abf5846b334aa2c90e3700c65fa1abecaec611fec0ef0dff748bbecd0c486d",
+    "engine/crates/carto-core/src/display_list/image_pixels.rs": "db6eb7e74ffd45a591427483e96481a2f308a1a96f72fde7b694e082d687cf42",
+    "engine/crates/carto-core/src/geo.rs": "772e971cbd991ede02c47474464ebc8475d1710dee4670f802c1cbee5f6d974c",
+    "engine/crates/carto-core/src/lib.rs": "0724cb97b42ca3e3532b2fe669a35521c41094a1b062e4b2bd9846eec6541af8",
+    "engine/crates/carto-core/src/library.rs": "bf1dbbe1c2846c0643827234e3e8ec92ec0d96ac92b1969cd596024067109c22",
+    "engine/crates/carto-core/src/package.rs": "9f3752b414d41bfb6a0b8ef6c8a3f9568de68d8a8e91fe221b1d5b937542a7e6",
+    "engine/crates/carto-core/src/project.rs": "b5c3ea7ec679899fb9232b68c887c08373d4ff38d21608d776c035a1d276d01c",
+    "engine/crates/carto-core/src/raster_source.rs": "d2cb653d32e7a6cd66b5d79392095e9c15813f02607f7a5a123d0985e8ea3c02",
+    "engine/crates/carto-core/src/raster_style.rs": "8f6dbb8bca675b504c774a1051a367718be563349e5967d6697e9cd56aa14b56",
+    "engine/crates/carto-core/src/schema.rs": "efc7a6e43eff84983500cc4f4e3052c3d74085fc65d53341d4abdc2f502c638e",
+    "engine/crates/carto-core/src/style.rs": "ea55026b024216112c4b94887d08d43e4a56161b26a9fdcd1f61c5f2e4dcda09",
+    "engine/crates/carto-core/src/terrain.rs": "a1d1f1e05f661bb3611f56c0eee4dad723019a2a432dfefc7cce39d64946439d",
+    "engine/crates/carto-core/src/terrain/legacy.rs": "e46416de8c5777fd438463274d01c5d3ef581fab834ee6f894632e1e4ced2398",
+    "engine/crates/carto-core/src/terrain/mask_tests.rs": "5ff5457f33cb99022164998d32e47f2a30ba7a3d23058d52a2c3f719efaa0794",
+    "engine/crates/carto-core/src/terrain/model.rs": "cce1e9d06452c976a92701914fa0414d0ed69aad858e51b7f5df1c7330598f76",
+    "engine/crates/carto-core/src/terrain/preparation.rs": "58048cdd926c356133d474f5eedde954dec11c448bcc27e05b53fda5e228d246",
+    "engine/crates/carto-core/src/terrain/tests.rs": "cfdccaf2186e4c9937f43895e04a19f5a9e5b4c458505b68d0d8a5e37b6a63c2",
+    "engine/crates/carto-core/src/terrain/validation.rs": "019d174f3aa04373f78343d66d05bdf25b9ab94cbffed51a4d9f30b88cbe5669",
+    "engine/crates/carto-core/tests/generalization_contract.rs": "171c8f741f49662ff5b38438997b4af13ec3be971b69e38bb7ec4dd6b8492f21",
+    "engine/crates/carto-core/tests/shading_contract.rs": "d59bf1191cd349e5fae3ea62d7b925b85dcc62b6108c5c5ea14acc3995b45ef4",
+    "engine/crates/carto-core/tests/terrain_compatibility.rs": "d52f0309990fae4c26ddf76144a333a42f356d966e90fe3ee1645ddc56f50bd4",
+    "engine/crates/carto-core/tests/tint_contract.rs": "d7b72be19b7c12f33ece41541644cb9e897fa621c22a99b68ea4a03c592d8549",
+    "engine/crates/carto-core/tests/tone_contract.rs": "4774cc52fc6f5be0ee9252f41033de2a3ac1de2b1bc889bdbc3a5050474b80a1",
+    "engine/crates/carto-data/Cargo.toml": "0811bad4890b44eea41eecf0a8316aacd31adb8c7055e579bb03a282d14187a3",
+    "engine/crates/carto-data/build.rs": "d46fe24cf4332b9f9b19ec55b08ed0e16cb239235c7a11756b2fbc9c3bfd54aa",
+    "engine/crates/carto-data/src/class_spool.rs": "5f7aad73bc94a4c734e54c96ea739f2fc701aa7dfc3008af703f7f4b48ed7865",
+    "engine/crates/carto-data/src/class_spool/pages.rs": "2cb01dc633a93c629a3655b6918f915ceccc7636f71dbc8483efc954401b39b8",
+    "engine/crates/carto-data/src/contour_spool.rs": "9ea708c220591e4bbce4fca00c4c9ebb0b023800bd47d7421346bb5518ab422d",
+    "engine/crates/carto-data/src/crs_catalog.rs": "5410563b80d7255a50023e5121ee91e5ccb465c8655186bfa15998610d02ce42",
+    "engine/crates/carto-data/src/db.rs": "dd68fcdfdcf21352f6c8e298ebb89151d920a4eea45988549f65afea4ee778f7",
+    "engine/crates/carto-data/src/db/export_rows.rs": "5e59997c161237db96197efb78dfddcbc975454d55920dad4b151c54533246b9",
+    "engine/crates/carto-data/src/db/read_snapshot.rs": "22198b1af4ee0ce65463f2f9509c1cbaa1ff430a3c76c4611d33d5e0bbed7bea",
+    "engine/crates/carto-data/src/derived_vector.rs": "db67551c4d3b66eb63757f739317283b0986b07c498a7df9f0e20ca3ab6f66e0",
+    "engine/crates/carto-data/src/derived_vector/classes.rs": "f3901086efc72317f9a17a27d5cacb9d0cbf5d8d277a9cdbfd4ed31d0f597174",
+    "engine/crates/carto-data/src/domain.rs": "0f1283203dd786f4fd08d5e38f94fce91ec4c912cfbf86dba65254c64b1d088b",
+    "engine/crates/carto-data/src/generalization.rs": "9c14314a67db0024452017227fee8b3bdabb0da8a8d37b6a493bfbfde959b591",
+    "engine/crates/carto-data/src/join.rs": "ac74cec6f30dbdeaa7377cc9d0ad7e4fcaf57eca9f0e888962a1386cb70e03d5",
+    "engine/crates/carto-data/src/lib.rs": "e91604cf060a9c4f518545d21c93bc5b07e4ee1a6a3dda4bf4e014c2b5525da3",
+    "engine/crates/carto-data/src/pmtiles.rs": "9118828b310c5f6378560773053fff1e12d211207686e58040147d2a8f0efe95",
+    "engine/crates/carto-data/src/raster.rs": "3ded788c82ac80752084e506b751fb8b5074e93eeee8faa3996722e325c0ea21",
+    "engine/crates/carto-data/src/raster_pmtiles.rs": "ddbbd60518ff5572c9530b392b972a857310bd5cb813e9c980a6e1c66a61bde4",
+    "engine/crates/carto-data/src/runtime.rs": "00893bcde400c352bb64063cb65738f84199cdea7bb44d6c6bf52096290ed80e",
+    "engine/crates/carto-data/src/style_query.rs": "a0d27a87025f54ee46c7d2bb21c2aa073f71bbbdf5ed1b8683ed498e6c071f78",
+    "engine/crates/carto-data/src/table.rs": "450afbd12962bb8f4cae82a947ca05098b578018747f1f864dc8aca39fbcee8f",
+    "engine/crates/carto-data/src/terrain/acquire.rs": "f36dc0963ae2912280bbb1bb38d3f24e2da35b01c1d3455ceca143296945be76",
+    "engine/crates/carto-data/src/terrain/bounds.rs": "b06536ccac733db4aa95c1cd87e11d0f1a1a7f1610af0ff2ef45efd804d7c72f",
+    "engine/crates/carto-data/src/terrain/dependency.rs": "15763e27a40df96b2f6d823a66bab08fe4e58b587ae542c12c51980048c78056",
+    "engine/crates/carto-data/src/terrain/display.rs": "687f2aa4e011499b0f8ac91b1e2df7b3be3a52bb4fef9904db4cc980b9d3b53d",
+    "engine/crates/carto-data/src/terrain/grid.rs": "41bf1a451a9acb02d250c6a785c70525c6c6677f626af4eba1c91c72733d8b17",
+    "engine/crates/carto-data/src/terrain/http.rs": "aafd4407bd0faca8f448d3755485805bf8d4cd0db65768d375c93bdbf81b801f",
+    "engine/crates/carto-data/src/terrain/http_shim.c": "c2738d411f30a9184556bf4217d659d847eefc6236a23ba9fbe83d0430aecf6c",
+    "engine/crates/carto-data/src/terrain/inspect.rs": "214d7c214766700b1c92d97dbccd0425f9b59ad3847e15f6df711aad595c8bda",
+    "engine/crates/carto-data/src/terrain/mod.rs": "3055c4f9e0f7c0ff7fe90a921ef4db188ccde907d405b0b7a7992f16da276c41",
+    "engine/crates/carto-data/src/terrain/native.rs": "3b7c2df002f3b421e3939b496ebf45522f42c6dbf46187cc4ce07fe7abb3a7fd",
+    "engine/crates/carto-data/src/terrain/projection.rs": "f6abaa608945d69e90c4957fc245fd6b0d2327fae2dc24f7200b6e2785b864ce",
+    "engine/crates/carto-data/src/terrain/projection_grid.c": "b8f16268371e3d5a4247644e1f2b9be2115fe67a80368086717ce87ac6a11a54",
+    "engine/crates/carto-data/src/terrain/provider.rs": "f25bf3e6486fa49510ba36680ae60d78d98148cf4b0cc3cdf635ae1a3b68df2c",
+    "engine/crates/carto-data/src/terrain/range_vsi.rs": "fd98a1635e4d12e7245b366e331caa2c1c72acc7081107bd401418ce9323f8e7",
+    "engine/crates/carto-data/src/terrain/terrain_png.rs": "797e60d01b72e310730f3f18f3abc35da62dc9b5bfb620cbf17c82417584f9a5",
+    "engine/crates/carto-data/src/terrain/util.rs": "f4ee2eae998e897f85678e8fd8d60b0d9ef317ff13720eae0b06e27ad31cd033",
+    "engine/crates/carto-data/src/terrain/vector_masks.rs": "62ee8e89463a829b0599543be1ddd7c08ca2d1960835097763e86c3d64f5065b",
+    "engine/crates/carto-data/src/tiles.rs": "7df538b1a2ad16792d1ddfc0775e3b16ae8cda8050073d1386900ae6d9a56150",
+    "engine/crates/carto-data/src/vector.rs": "9cfffe58d8202edbc46a1b2597ea79e1b8429be62f123b3cf69fb24457f82af7",
+    "engine/crates/carto-data/src/window.rs": "9be96ba1a9e2ce7a5adfa63ede88e9a882844d0eae136504af529e9b07e60495",
+    "engine/crates/carto-data/src/xyz.rs": "86ef9867f181e7b79f9f256a1353c6cdb42b28d6f739dfaf66e9328d6d6cfa29",
+    "engine/crates/carto-data/tests/contours.rs": "c62de3ac076069f575e26b98100026e0398ee043135422e1d74e3c993c61eb7a",
+    "engine/crates/carto-data/tests/derived_publication.rs": "b020ff6a0f57fda67c5e2c5079822778f68a5b306395c960d67fc9683cf2e112",
+    "engine/crates/carto-data/tests/terrain_classes.rs": "ee6e5c3ac1ca0281c37a61a71966fd13e9b9043f56d07389bda872e037524254",
+    "engine/crates/carto-data/tests/terrain_crs.rs": "bfab87d84815dee8819a2c40152cffa6c2d24ee0ea6d8b5e1434688feecdf11f",
+    "engine/crates/carto-data/tests/terrain_dependencies.rs": "7cc06c1956239a7847241cf297d816fcf945676669abb4221b05e9ca0055af22",
+    "engine/crates/carto-data/tests/terrain_generalization.rs": "4030fdfbd8ca5b8e1b02eb29f9d1e011649feefbf33a8ae1ec41c1f84b21c76f",
+    "engine/crates/carto-data/tests/terrain_http.rs": "b8bae9d5329abb9c9433ce64e3918eb544cef311b11d266eb090f78e18f9bd0a",
+    "engine/crates/carto-data/tests/terrain_illumination.rs": "8ad1db722983427ebda82997d986811666f0316f2abd7070c3574c88904a2e2a",
+    "engine/crates/carto-data/tests/terrain_masks.rs": "d0c0a18c2bc500eb69cf397f66443efab7a5ad52fea82914782119048363f401",
+    "engine/crates/carto-data/tests/terrain_numeric.rs": "9fc02333c7ad09767a376f45ba1718a19c865ca7b58800996b67065ff866cce8",
+    "engine/crates/carto-data/tests/terrain_provider.rs": "631052970343ff5afc8c33ba6770d49e797feaffbd2a9e901b91e7e9a1889824",
+    "engine/crates/carto-data/tests/terrain_real.rs": "188d528a2ea3729185de95d1b3e02ec3181e131e238c03c725a51ddef1afb971",
+    "engine/crates/carto-data/tests/terrain_shading.rs": "e4728fd209eb3259550c1410406a8e08f87bc61eb2edd7f6b287f4258339d2ca",
+    "engine/crates/carto-data/tests/terrain_support/mod.rs": "84816f627560c270560b5459e55bac2d2aba638f795ffa09e5e09bb86ff74f4d",
+    "engine/crates/carto-data/tests/terrain_tiles.rs": "ad79d98185e2c1d566fb8bba18e5500b766002416abfb592e90d5919092f61a4",
+    "engine/crates/carto-data/tests/terrain_tint.rs": "7d514b735bd2bcc87e5eb45702a8aa05b23eea05c8c8655f62894b361d6278a6",
+    "engine/crates/carto-data/tests/terrain_tone.rs": "ae02fa4bafdaa33a66019b69526460d345df1aa0de2c0310af06beea82f18fe4",
+    "engine/crates/carto-ffi/Cargo.toml": "8f0c660f431a9f420bc6691f9d5f98bb34938c54e274f0f8418e283a0f732844",
+    "engine/crates/carto-ffi/src/classes.rs": "13b092a3f7e5f3d80694203bc00e7cfa086c061c507da6b9c66d8211a0a23f3e",
+    "engine/crates/carto-ffi/src/contours.rs": "79a629197e50fb5ad7109033d0c9bf4a9658d43c5d52ead6993f2666697d2de4",
+    "engine/crates/carto-ffi/src/import_tests.rs": "62ef9fe4e17575a0fd4375410941710711481d8f90dbcd4ad80ce7135afba5b4",
+    "engine/crates/carto-ffi/src/lib.rs": "bf96771506c79e8583994127dc365eb6ec1115e0e6c6ed25bfbe03150d038382",
+    "engine/crates/carto-ffi/src/map_export.rs": "6abb9437a4fa9ada26b5794fc69c36245e39ab103794f6f25c14220a03badd55",
+    "engine/crates/carto-ffi/src/package.rs": "f8407408c12049d696f6e69f5565cdf6df82f9a5c6e71c286973d5bfbce48e96",
+    "engine/crates/carto-ffi/src/raster.rs": "1c594fb8b2d39e35482b9e068aeacae8c5ac4c9d3250aab48fff817a9e48daf5",
+    "engine/crates/carto-ffi/src/style.rs": "a034e3962386df9d2d1108559349044fb5098d98f7df9b8e9fe3826cd44385d2",
+    "engine/crates/carto-ffi/src/table.rs": "70721e5702832c7e0bd4a037adc6c87728813002832f30f196eec4ed7eaab958",
+    "engine/crates/carto-ffi/src/terrain.rs": "3d2b6c025f9467d7eb5a0a90914a2bef0a502bfb902a2f46788898586a45c29c",
+    "engine/crates/carto-ffi/src/terrain/editor.rs": "5eff517e395072dd45f23247561ea52ce1894056d83c91a12409c0cb4832c2f5",
+    "engine/crates/carto-ffi/src/terrain/pipeline.rs": "4dca7b5edcc34d18061f73b6435230608359971f8c6bc1c276baa8a0d5449e13",
+    "engine/crates/carto-ffi/src/terrain/render.rs": "0b178caab0de391c24df8710c03ef8add2d4d5f4f874d845efd71837dd55a5c2",
+    "engine/crates/carto-ffi/src/terrain/tests.rs": "345af540da815f271189f857a883df19ff0fed70a4e915343fe605bd8e13b387",
+    "engine/crates/carto-ffi/src/terrain_runtime.rs": "cdb9480ba8e0199f97bb987a6a6f6421cc8ea59a5fc0c5355bfbd8ae748bd707",
+    "engine/crates/carto-ffi/src/tiles.rs": "8d7d28fa87cf3d1ed7172e1f91b2b860d5e4719079079cd247ccbb6e25fc352c",
+    "engine/crates/carto-labels/Cargo.toml": "ab8f588b9691cbbd0fd6a81cd5472e29c1a0d7495da9ef7066c92a5daabec8ca",
+    "engine/crates/carto-labels/benches/place.rs": "b56d1ad228a31e8825013f4b41cdd4e2f0fd91ad134300ccfc8146906d58d128",
+    "engine/crates/carto-labels/src/bounded.rs": "791a821b5d570b2efad117b16805af719ab44b3aa112ff0ed1699d90b1dcd5ba",
+    "engine/crates/carto-labels/src/candidates.rs": "2388520fb39c582348dd6dcb732b8b332d99744883c451411023322e7e5c857c",
+    "engine/crates/carto-labels/src/geom.rs": "2b478d73519f8f6205702b860384f03a2be8db3962cdacac29805ca8748c4f3b",
+    "engine/crates/carto-labels/src/lib.rs": "03cf2a7ae3db4279b734cfe271778fa078944c12e338c9cc9c389db0fc744225",
+    "engine/crates/carto-labels/src/obstacles.rs": "9838f73e8e8ebe02c45e4bf5f4f85474db319e24666b48d9257b1a36af910eb1",
+    "engine/crates/carto-render/Cargo.toml": "f2c67fb153a3e7bb91ad15ac08f3a910544c529f2185fff3c3ed4bd513b75179",
+    "engine/crates/carto-render/benches/scene.rs": "76ce48d91a048b77c1810aa7944518f4979c5f0cb165d4135a824144bcb6bd67",
+    "engine/crates/carto-render/examples/text_sample/main.rs": "64638302399055445505167edc328d60c133d4dac426107d9fddaf23b0e0c5b1",
+    "engine/crates/carto-render/examples/text_sample/sheet.rs": "767c60cb82cccb99f91f1b16325a1a1089c4534c5d4d0a953c51477a7e5c52fe",
+    "engine/crates/carto-render/src/cache.rs": "f1d14408c25150bb8f551528faa0c383cf8be5671ddd66ccf2fb56513a18352d",
+    "engine/crates/carto-render/src/export_admission.rs": "20754ecc9a11fb739111a4df64209a272b515945b3c977f38202e783bf83c5cf",
+    "engine/crates/carto-render/src/geometry.rs": "d65c431f805284cde0cda4a2b7920f59d15da98ebbf02d40dda58d988d21deab",
+    "engine/crates/carto-render/src/hatch.rs": "b71f62706a887b77a677d35b433a7cf02a61d4ff7d7c182c1631f34f9145a0ff",
+    "engine/crates/carto-render/src/image_resource.rs": "f3478b9acc0e879cfd363e05c74e0c2390f217577c86bc586b1f40b75603290c",
+    "engine/crates/carto-render/src/labels.rs": "5fc839ac5da38c1f7ef995b520501905d498b47d2c079a05c6bea99ae725a29d",
+    "engine/crates/carto-render/src/labels_export.rs": "2f17112e76293c260a69d667ec4e2a435e432f0c127c99c5f36b2655551ac0df",
+    "engine/crates/carto-render/src/lib.rs": "d0eb45c4102bc307cd3e1048c763ac7b6e9d7bb8e6f7917c044a15da2ff0ea0b",
+    "engine/crates/carto-render/src/markers.rs": "a781dc169971ce7ba8b7e053bc43d3d2d3131abd9af8a6363087ad594258abb2",
+    "engine/crates/carto-render/src/metal.rs": "daf550abc1f6d616b78763f9d9c40ae90328cb9b4f279648868093165df188e3",
+    "engine/crates/carto-render/src/metal/offscreen.rs": "7c9b1340dde48b7962f1e790327050766a0f2fe2931e9f4d66e9c38caed77b7b",
+    "engine/crates/carto-render/src/metal/submission.rs": "ec738518b0ce8ef1e30281445dfe0d329b08c40830b0809f5a37b34a05382d09",
+    "engine/crates/carto-render/src/pattern.rs": "11eacdeabd2de535963a5d53e40a95b3c71b0703e19c8f47f35800113d6f4320",
+    "engine/crates/carto-render/src/picture.rs": "4a6857a2a524d3be377c0593d2469e90987ca6c1cf5d0bb6e6e25c225ca645e7",
+    "engine/crates/carto-render/src/raster.rs": "ae125fedad187c16251376b34c55e1479873bbf14d0b34071b99a700f19e60a0",
+    "engine/crates/carto-render/src/raster_layer.rs": "dfe275c6826dc972096516c91e1b781c2011662051aa1aefa28203a2f7ede6d9",
+    "engine/crates/carto-render/src/raster_loader.rs": "355c6ce1eb98a20fcab89b13937069b351bdd675dd2347385e6ec2f2107689e4",
+    "engine/crates/carto-render/src/scene.rs": "0bcc3a53fc5388466d8bb6e367ec425ae2d3a57d489ebc15053201e8c3bdefdf",
+    "engine/crates/carto-render/src/scene/export_assets.rs": "a011228ab5f4be2768bce98a7c10c7488b3afd2670d2c676761eb0285c896928",
+    "engine/crates/carto-render/src/scene/export_geometry.rs": "a494c8187dfcba7f2653784ad8437ca077b71989377b27c837112c94cf58331b",
+    "engine/crates/carto-render/src/svg.rs": "6fe12ea37cf3925c878211429440fa5415e4a9cd7ffb853feb9eda265d16a8e3",
+    "engine/crates/carto-render/src/svg_symbol.rs": "e70b2a2fb49706b1dd6bf15260c50b869514ebe03ecfbffab6fef9b3d297832b",
+    "engine/crates/carto-render/src/terrain_picture_tests.rs": "0d6cc9ea1a8a9101eb318426495b982441ffe6388dcb299afc91e21098461360",
+    "engine/crates/carto-render/src/terrain_scene.rs": "ea55e90d0f5cc14b8833cd68a3b66243c3804059d99a2f4411ffafca32394f4d",
+    "engine/crates/carto-render/src/text.rs": "ea80e83666b6ce1e67ead7a6f0070ae54a6ec82424993df3584081d42e31665f",
+    "engine/crates/carto-render/tests/fixtures/terrain_image.rs": "b027bcaf3d818e4d59eeb0677adf3587866352f38885709e3ddb88c3d4f87136",
+    "engine/crates/carto-render/tests/golden.rs": "44932d0f4902341fc25d8870ae922e9ae1551f958f5daf5763352f7cddb14306",
+    "engine/crates/carto-render/tests/golden/all-8857.png": "d58028acbc5fb0b47c0eafd30c345381b9414581bf37fe436f340da0c51107b0",
+    "engine/crates/carto-render/tests/golden/all-8857.svg": "b1c5343f67ef98cec51282478f29aed727865925484e8d780aac0b2044adb7ee",
+    "engine/crates/carto-render/tests/golden/fills-3857.png": "39aed4cd2d8d7844616f52d1a40fe99eaa5f007409a1b598115a3467e886b054",
+    "engine/crates/carto-render/tests/golden/fills-3857.svg": "538f536743729b875d9ad8421c16ed5dcd44c83d26f3dfed1ce376bfaf2e52e9",
+    "engine/crates/carto-render/tests/golden/gradients-8857.png": "0899eb8d014fcc5e7eee21b547b7daaad355667c8d31c71663434a2eadad84d5",
+    "engine/crates/carto-render/tests/golden/gradients-8857.svg": "12d6bb8da2f4b988ce87f09b88e8268c0eaaf174b5a9c5410547350860ffb35b",
+    "engine/crates/carto-render/tests/golden/labels-8857-follow-shape.png": "2d41c5b6bdb42f913fc72289798e0d3b9f72ccffd245418e9b6290878b557760",
+    "engine/crates/carto-render/tests/golden/labels-8857-follow-shape.svg": "83c9c07acfc9ff2c22e7cfb42800871b51813f5825079542080ea9092d81817d",
+    "engine/crates/carto-render/tests/golden/labels-8857-obstacles.png": "2c6bf671522a0dac5919633aa475cf3534f0d8987dbbdaef83619693f67e7ac3",
+    "engine/crates/carto-render/tests/golden/labels-8857-obstacles.svg": "df2f53e4b4d400889e71b9352cedc4e545daa0fe42ae2038e9e0eb93689e6dc8",
+    "engine/crates/carto-render/tests/golden/labels-8857.png": "67b8ce3b9385299771df54a1e747e4e7791d31fe0f1ea25ab7e5d7ca4a790500",
+    "engine/crates/carto-render/tests/golden/labels-8857.svg": "d118b24b853ed18d4194ff7b99afbe597ed4bd9a58aa5a6c240765ae9dcf8af1",
+    "engine/crates/carto-render/tests/golden/lines-3857.png": "3e61db21058df5e10bfa224e020522dab984db4113bf92a334728e925f04fe2a",
+    "engine/crates/carto-render/tests/golden/lines-3857.svg": "7fbf7b4a832a3f182cdc6dd8e01205cc5cb0fce0772e337c478f3d20ea7063fe",
+    "engine/crates/carto-render/tests/golden/markers-3857.png": "8185f9f4f5f3a20aa4ded833e64540f0ba9d1fa01d91c272d46f45d08ffa09e0",
+    "engine/crates/carto-render/tests/golden/markers-3857.svg": "5faf2bb32cf1071322866c8509601051775fa730385573303d140f5193741284",
+    "engine/crates/carto-render/tests/golden/mvt-3857-city.png": "39da7b8ddc470748a02385d94c54a04987266fe79a1a3ea377245693ad2001b8",
+    "engine/crates/carto-render/tests/golden/mvt-3857-city.svg": "3f990343524bdec55ea7610e9a8918f25d027838e8ae2988eef255822cc7111a",
+    "engine/crates/carto-render/tests/golden/mvt-3857.png": "d12757cf6b64d45f18582c08acda0f83b34212b8148fb16f9adee5c40895e00e",
+    "engine/crates/carto-render/tests/golden/mvt-3857.svg": "85c77eb5d21d0b01151a82afa17c8faf4a12ef1a637ccc2dc9c30b8d0f3e772e",
+    "engine/crates/carto-render/tests/golden/mvt-8857.png": "df0d019c3f7bd3922b5f2f53cc5abda006cdad8d0d00bf8b88284bc8b01d4e0b",
+    "engine/crates/carto-render/tests/golden/mvt-8857.svg": "38b0df11cf782559e3c5bd3f75126d15c3b7bb69f5d7ea5559d69a9eb785820d",
+    "engine/crates/carto-render/tests/golden/pmtiles-3857-city.png": "39da7b8ddc470748a02385d94c54a04987266fe79a1a3ea377245693ad2001b8",
+    "engine/crates/carto-render/tests/golden/pmtiles-3857-city.svg": "3f990343524bdec55ea7610e9a8918f25d027838e8ae2988eef255822cc7111a",
+    "engine/crates/carto-render/tests/golden/pmtiles-3857.png": "d12757cf6b64d45f18582c08acda0f83b34212b8148fb16f9adee5c40895e00e",
+    "engine/crates/carto-render/tests/golden/pmtiles-3857.svg": "85c77eb5d21d0b01151a82afa17c8faf4a12ef1a637ccc2dc9c30b8d0f3e772e",
+    "engine/crates/carto-render/tests/golden/pmtiles-8857.png": "df0d019c3f7bd3922b5f2f53cc5abda006cdad8d0d00bf8b88284bc8b01d4e0b",
+    "engine/crates/carto-render/tests/golden/pmtiles-8857.svg": "38b0df11cf782559e3c5bd3f75126d15c3b7bb69f5d7ea5559d69a9eb785820d",
+    "engine/crates/carto-render/tests/golden/pmtiles-raster-3857.png": "eba8413afde214f8542d14a1b1c76cea34bc9c5df86b75756158b8c7082e4026",
+    "engine/crates/carto-render/tests/golden/pmtiles-raster-8857.png": "b617561c7ef64fb0c8a12f7d6c46d290536e4aa0a2f9f0d82997aeaefc9d3f5f",
+    "engine/crates/carto-render/tests/golden/points-3857.png": "3a9f72e0dffebf9b9e1eda8aaac6269aa99d6210d402521aa35e47a43a01445d",
+    "engine/crates/carto-render/tests/golden/points-3857.svg": "2e93f38740f9ba4d92c557a830f619b2f4df4fe75ba72a1fab1096cdec8ffd6f",
+    "engine/crates/carto-render/tests/golden/polygons-3857-144dpi.png": "eab6f639c837ed437f3d40af9445a9781e769346435ea676082506795edad7b2",
+    "engine/crates/carto-render/tests/golden/polygons-3857.png": "38dfcd18971dc74201767f6b3c56b577f475031749030c385776522c419cdee7",
+    "engine/crates/carto-render/tests/golden/polygons-3857.svg": "21f154bed23567dc7c0efc37a9a8e967ec3a9d6107de8c2d72804dc315b08f39",
+    "engine/crates/carto-render/tests/golden/presets-8857.png": "b49db52d6d676ad3251411f75339c1a3db7d0ad15c76e3fb294880f2dd2747c3",
+    "engine/crates/carto-render/tests/golden/ramp-8857.png": "5504492248edae440ce47caccd4606dd28f6a65eb69a2aa92d7285ac8b1c7334",
+    "engine/crates/carto-render/tests/golden/ramp-8857.svg": "588b9c80b5cdfa449084ed6b213802947985b2b62a73e63cbd630274df5ec59f",
+    "engine/crates/carto-render/tests/golden/raster-4326-3857.png": "476dafb7df4a3bc8a5f881f79c0facddaf67bea66eed4ad1aaa044ef22eb9011",
+    "engine/crates/carto-render/tests/golden/raster-4326-3857.svg": "734463a13fbf15e6de07ce7bdd6643c792a974323b5ba7ca4b38dbd33497b392",
+    "engine/crates/carto-render/tests/golden/raster-rgb-8857.png": "ee74cfa4235626df4c35aea12685cc73a5666674be09cd74bfe11cc92a362c60",
+    "engine/crates/carto-render/tests/golden/raster-rgb-8857.svg": "61c38a533b6811351a021b7b9b3ad8e1104b21d160f866c67952f3fa2c5721e6",
+    "engine/crates/carto-render/tests/golden/reference-world.png": "53a40f8f1333503090ea701d222ed9ba756ffe4a38f564ea1cf5f36bb378ba6b",
+    "engine/crates/carto-render/tests/golden/rules-3857-city.png": "553c7dc312f2df4159d7089f3f184e004d2fd054120cf9b0ddb21e451196690e",
+    "engine/crates/carto-render/tests/golden/rules-3857-city.svg": "d7dbba13af6fe082c5d24e60024c10f9531949ff469ebf69c97c43f4f5349716",
+    "engine/crates/carto-render/tests/golden/rules-3857-world.png": "6c775bdb0803672e6dca2d41f965a83767c813d55103933ce6015221d4e3a835",
+    "engine/crates/carto-render/tests/golden/rules-3857-world.svg": "a7c02ed7140f84036b01838d5595d751bc3e3b7c5de3208b25a178e9469caea3",
+    "engine/crates/carto-render/tests/golden/rules-3857.png": "66d668f97f4a01eb2e6d3fabe46ecde45a955ea2f560f68279c747eb6b42d946",
+    "engine/crates/carto-render/tests/golden/rules-3857.svg": "1dca680dac09b110b4cdd06ec95d4dba862bb87f906eec279573892df508136e",
+    "engine/crates/carto-render/tests/golden/strokes-3857.png": "f8129612c11960e6e59843836a36e9f73660c73526ff0b9d0f49d808908e8fb7",
+    "engine/crates/carto-render/tests/golden/strokes-3857.svg": "473525aa8abc4329ae6fef924d109e524a84d9fd94889b32c81325e9777870c2",
+    "engine/crates/carto-render/tests/golden/svg-markers-3857.png": "1392818bb4a8da3e67ab9ea5e32e2afe735938c7040b80ef6329f6c86dbf7e70",
+    "engine/crates/carto-render/tests/golden/svg-markers-3857.svg": "7666c577aff74df0b1caabf545f93299f36e92f6c6aa59178245723e252063aa",
+    "engine/crates/carto-render/tests/golden/world-3035.png": "37ba0402655fb0bee38fcfafbc7a10a247da7229c9ec4f148c1af06599b7101f",
+    "engine/crates/carto-render/tests/golden/world-3413.png": "b482e8dd17c8b8c713ddf0254ac21a0dd994a5ace218f041bd615a4e3905c5c1",
+    "engine/crates/carto-render/tests/golden/world-3857.png": "e3a45d7f9c145a7e2511d5ee7af30f14cf3dc536285326ed412408811b648b42",
+    "engine/crates/carto-render/tests/golden/world-54030.png": "28d41fadb8e449412682d1042cdc3a2b66ee7b21dd476c6bde60ba1ba68815d9",
+    "engine/crates/carto-render/tests/golden/world-8857.png": "01776db267ca17b752562948452ee384c48845d37c6483fc14f09e5392b08d4f",
+    "engine/crates/carto-render/tests/golden/world-robin150.png": "51780c38ac5b0c2ee2232e0a5435f5d1be7d0d09711071e982a97f9949cc8b21",
+    "engine/crates/carto-render/tests/golden/xyz-3857.png": "eba8413afde214f8542d14a1b1c76cea34bc9c5df86b75756158b8c7082e4026",
+    "engine/crates/carto-render/tests/golden/xyz-8857.png": "3208eb0918246d825e04788582df01f4bc85327b50f1c5e79d73e3470775d10d",
+    "engine/crates/carto-render/tests/pmtiles_raster.rs": "c5508220b9b1f2c7e098daa7a0eabe6391902585607d70b04319d723b0eb6961",
+    "engine/crates/carto-render/tests/terrain_image_handoff.rs": "5cfa26bcfda07be33280733d2491cd8d0203795845828ae1e1cdfc259d4abcc7",
+    "engine/crates/carto-render/tests/terrain_scene.rs": "ff403d64ec2306f41f7e35aeeb77f24426717e2a38e4dff3afb47184086887ae",
+    "engine/crates/carto-render/tests/xyz.rs": "5f5f6adcea8a39e217d601143036e36d94f2b939b387154b07b08ed618c79338",
+    "engine/crates/carto-session/Cargo.toml": "1aefd57f31e1d7603b5692a2e15ce6227898f8500ba06919a28cbed7cb5accce",
+    "engine/crates/carto-session/examples/bundled_runtime_smoke.rs": "80387de5cd17d5396085e875a634a23ede260096d30e75df3216ef41c12300fe",
+    "engine/crates/carto-session/examples/canvas_frame_time.rs": "12a3074396241bee4413ed434cbde21bb3cfe1a10a6f5d34a81f0cc7e7581f30",
+    "engine/crates/carto-session/examples/label_pass_time.rs": "9545346b2c25bf0ebefc29555bf070818697a1c11273e1c082066ae7c08562a0",
+    "engine/crates/carto-session/examples/reference_map.rs": "586481f070ceb479b1bbba9ebfa06659b89632494133fc772ab679addce9c9d9",
+    "engine/crates/carto-session/examples/support/reference_map.rs": "f7c0a09b20ac9d73ba32bc54cc4bade94eec2209ac8e6fb9d60f26ba813c9ad9",
+    "engine/crates/carto-session/src/data_commands.rs": "8ac435a174017304a9e651c2aa9bd0856ff54031438e6397b5901433f07d3aba",
+    "engine/crates/carto-session/src/derived_terrain.rs": "36c0180bf5ab5ebf42dffe5a9bd3155baebf192dcf6ba350d04e6837eb2ef27e",
+    "engine/crates/carto-session/src/derived_terrain/tests.rs": "dbeb66644c192a0976c3a8f908b1ea085ec0f71c83340d8539a74f95b591529d",
+    "engine/crates/carto-session/src/joins.rs": "dc12bd3b6fac904b8fdb4159020ad9d3e5d62fe58e774396d97ecd526777d269",
+    "engine/crates/carto-session/src/lib.rs": "9d8d27c4b4e636e9691aa731ca80a11cabcf57f87c7b4ab65687cf15c946c531",
+    "engine/crates/carto-session/src/map_export/capture.rs": "f2f830ad73c3aca99a6ef2d3ca952416196c7aafadcea7c8feefae107bd4b0f6",
+    "engine/crates/carto-session/src/map_export/context.rs": "ddf4c91eff0a255312952d8d159ff08ec0d0737e6ba29d2aece748efa1211408",
+    "engine/crates/carto-session/src/map_export/control.rs": "74c373ab40b0ec07ba7b61a9b5afc44d0b5d8dd9861cf8e4b29af09794c8d281",
+    "engine/crates/carto-session/src/map_export/dpi_tests.rs": "25e94c40427738ee023fbec639ba7b40904cfc832c0e964a6bff459a993e1f4e",
+    "engine/crates/carto-session/src/map_export/layout.rs": "6ff073433c5ed4c0384ce52b4a7f57f79caf3d8af769fac87b871a6fffd6ce83",
+    "engine/crates/carto-session/src/map_export/metadata_tests.rs": "34c9b4022df99908311f80f650c8b56fcad54efd22454af494157c8b25e8569c",
+    "engine/crates/carto-session/src/map_export/mod.rs": "4d7de8d949f726dcc8b721b771b71863f4f41af6531eaaa8811f479932f3e0b7",
+    "engine/crates/carto-session/src/map_export/publication.rs": "102114712266054e03763302887b8fe4242231ad0f5de0d3750d2433f92a93c4",
+    "engine/crates/carto-session/src/map_export/raster.rs": "d48863951c2e50249ae2a268817289ad1d940635cddcc9ec43497c288ff78c2f",
+    "engine/crates/carto-session/src/map_export/shoreline_tests.rs": "299d3030463352e2eb4c002c8ff3225db47fc4d65bd59d0ba017114e9cb69d3b",
+    "engine/crates/carto-session/src/map_export/svg.rs": "f9d7ac781dea8b51f3b41c96749e50fce3f20825a9c712fa6c9f857451c17eca",
+    "engine/crates/carto-session/src/map_export/tests.rs": "54d1ba9e1f08682ca08eff6a386808cd7bff2cbccc2303bce2451201d2e38abf",
+    "engine/crates/carto-session/src/map_export/tint_dpi_tests.rs": "53be3c416d34d092a20b65859b59d7429b9a2a970c80179448bd01460207928b",
+    "engine/crates/carto-session/src/package_io.rs": "d2aa53be45ec8f4c4c1912cde138c427086e0f9fd87fd32b38da70d07205e3ad",
+    "engine/crates/carto-session/src/pmtiles.rs": "a199eb72562619fe03257b045468cb79e0c627cf369c98eeafa2685871b44f1d",
+    "engine/crates/carto-session/src/projection.rs": "e16b0b65a08a2a8cea83a58bdcd35e081d0114bd798ceb4f55a4e6c3866df587",
+    "engine/crates/carto-session/src/terrain.rs": "308dae3a4007b76528f00408eb1d490c30c0a40a91d7a046b42100a801b93ff9",
+    "engine/crates/carto-session/src/terrain/catalog-defaults-v1.json": "7d311e5c7afada15ccefccbd03e3834279ddddb315614467a756668104eff448",
+    "engine/crates/carto-session/src/terrain/catalog.rs": "83804f28f42f33d5006ea9754cf260ef528c682d2bb8a6ab4a6fc5bd0cce3e86",
+    "engine/crates/carto-session/src/terrain/editor.rs": "f4bf99bc873a3222eb0eddc6fcc6433a2c193a79f214f31606d60a11cf69ac69",
+    "engine/crates/carto-session/src/terrain/presets.rs": "54dfd4adbb727d54466b4a82707fd795dd80ff75c358758f154bafd013ef9141",
+    "engine/crates/carto-session/src/terrain/presets/classic-100000-v1.json": "a458355a92b981ed61cf271876956e0727d1ebf7584b3d792028f90e820399fe",
+    "engine/crates/carto-session/src/terrain/presets/classic-25000-v1.json": "34cf59c049fc7a396b685ff090c378d514046291d24ddbba80c1089b37bcc73c",
+    "engine/crates/carto-session/src/terrain/presets/classic-500000-v1.json": "fe4e1d25cf79eba40e942bb4f6a49a2afa535cf3654aa07207ac9fd5f6833c6d",
+    "engine/crates/carto-session/src/terrain/presets/multidirectional-sky-view-25000-v1.json": "617fc89c24f782608928b9bcba36c22de247b8c8f1fbc0bc72be995121bc8aa9",
+    "engine/crates/carto-session/src/terrain/presets/swiss-100000-v1.json": "cdab69377ce4d6c5d973a800e3c7fc6d19156d5825da3a99da198cee354e76f1",
+    "engine/crates/carto-session/src/terrain/presets/swiss-25000-v1.json": "01a6742316a99a5c61c3d657c0238f8e74b64c24294061acb6371a7c86f9897d",
+    "engine/crates/carto-session/src/terrain/presets/swiss-500000-v1.json": "1c0e24dc55904f3fc8ecf2ae45a378916ded0d4651e5c39689af34c97004243d",
+    "engine/crates/carto-session/src/terrain/tests.rs": "ed8264ea255273bb811a36b9a088da5654e65f539dbd8bc4190086ef4c9c9f2c",
+    "engine/crates/carto-session/src/terrain_assets.rs": "842ef218da060164bd0c7191a1d40980e1286908d9aeefbfdfd84befc527a581",
+    "engine/crates/carto-session/src/terrain_execution.rs": "1e815a8aa7df783e5ed91e40adb862a3c934f0a3014893cc56924536d6fce43e",
+    "engine/crates/carto-session/src/terrain_masks.rs": "ca5a02cfb1f8330edff96a6ec46eb9af98dba17d3425227f341656119c7a6070",
+    "engine/crates/carto-session/src/terrain_render/bounds_tests.rs": "8fbf15d3754e2819380ba771720c540cc33fd6a5eb64561ba7b8a7a76b0174c2",
+    "engine/crates/carto-session/src/terrain_render/mod.rs": "4fbccd5cf454b288afe1aaa7866a8882cecfd25944e7f40ddb80a5cd3af081e7",
+    "engine/crates/carto-session/src/terrain_render/quality_tests.rs": "3897d3c6d912e74b64a270e44506e9f7bddb841153e2df076264e726c50b10d0",
+    "engine/crates/carto-session/src/terrain_render/scene_tests.rs": "d258344a4602e645360a066a1cd6dca795691211e0e957e990d274bc2ab7d5aa",
+    "engine/crates/carto-session/src/terrain_render/snapshot.rs": "9cfb602e54ca81a0db5cb55f106207441f3a778e8ae6ea9f0d6bcb697006d3b6",
+    "engine/crates/carto-session/src/terrain_render/source_verification_tests.rs": "7b85c36e6420e1587c53a22b89675ac1690b61a01e3a7bc56b415dd8fbf122d4",
+    "engine/crates/carto-session/src/terrain_render/submitted_quality_tests.rs": "379ab366dc2b63b1ce6b7ba8d4ea8ce180515f7d2cb108fe5a8aa90bc9c00375",
+    "engine/crates/carto-session/src/terrain_render/tests.rs": "3d99055138f6a67809c8270e5adba25fb6d3dcd8426001b78922f27db0631f65",
+    "engine/crates/carto-session/src/terrain_render/warp.rs": "de330f5851eff4be4020deaecf859d4942e964e6471943c3a488f48c6499db24",
+    "engine/crates/carto-session/src/tile_layers.rs": "ea5b4aac9b656bb29d5968d709fd3c196df8974ee7257a176d54060c1e045572",
+    "engine/crates/carto-session/src/vector_tiles.rs": "29f5617f7883135f5fa2c134cb9e31e4a1a4fda17dc4dd187ecd1f5b4693280a",
+    "engine/crates/carto-session/tests/reference_map.rs": "35a8a9162df8e9badf2bee5b4b7c1ff886d0f64d73923a2caed09fdc400757c5",
+    "engine/crates/carto-session/tests/terrain_executor.rs": "00d14df6ecaf0a219024766de467832e600f5d5f0e99f35392e3c11b9ca27e00",
+    "engine/crates/carto-terrain/Cargo.toml": "12adcdc8ecb53231d2457aa9686e3878fd0ea8856568aa1ae6421c70315d2432",
+    "engine/crates/carto-terrain/benches/README.md": "94fccf8a32b73d87b65d5f5481ed62710bad61371a72095d201817688d17970b",
+    "engine/crates/carto-terrain/benches/executor.rs": "888135e4915197e3703edda0082ef5a119aba90b2364a2a6183b16e879815673",
+    "engine/crates/carto-terrain/build.rs": "88fb25b2ad6f66be47b9b366e3f5592b10ed2617c7bbe854b1e86273077cd304",
+    "engine/crates/carto-terrain/shaders/classic.metal": "e97f6bb83e50305ce7297fa5fa7d6774621e0963c70323707669c361cc3bd756",
+    "engine/crates/carto-terrain/shaders/generalization.metal": "36a8cb2dbbc90c3ea92e83665ca90f01b108d5e1121f75c0a42f35b2faae47b6",
+    "engine/crates/carto-terrain/shaders/illumination.metal": "24f21d3e3d5c26e940bbbbd41cbc3f526826130eb8f5ba74de12fc5a72629747",
+    "engine/crates/carto-terrain/shaders/masks.metal": "15c0db39050c9bc8317e53e039ad42fe4f5c6712cfba77597b9aa0805bc8d2d6",
+    "engine/crates/carto-terrain/shaders/tint.metal": "b3ea45c54f08c227d8e6ad6595788708fbf8a373c2910326e22a2ed80cbf6a01",
+    "engine/crates/carto-terrain/shaders/tone.metal": "4b6ee347e4ba8f9d81db47ef8f391c9510621f82e3c2ae50f11fa46610e74a0f",
+    "engine/crates/carto-terrain/src/classes.rs": "28ac4d32ef9bca95720f22aeb0d210b3c5c0b9f363a359bab468902546c8e8e3",
+    "engine/crates/carto-terrain/src/color_sampling.rs": "17ff12718d1888ee8d74029727e34196fed13e2694f743612896a3a83f0a5ca6",
+    "engine/crates/carto-terrain/src/contours.rs": "91b15543059f4a4a779a403e777a694412c5d5529b33a8d2237f24457f952a0c",
+    "engine/crates/carto-terrain/src/executor/benchmark.rs": "99ae3b015fde3865d83133d45b52bc7f8d33a1d95c18fb4971776d6e16ba888d",
+    "engine/crates/carto-terrain/src/executor/cpu.rs": "b7d7590ec6ce57ef9820939bd4296f5d3bbb52903c8a2f3c3ca1a09941f83e57",
+    "engine/crates/carto-terrain/src/executor/cpu/generalization.rs": "f3b2171fd5b23a2f95cfa4f2957d1fedc8ba7a103a9adf9a9033b99675c69f15",
+    "engine/crates/carto-terrain/src/executor/illumination_cpu.rs": "1ea87417e3afd15c55d00d1fa4f12c93365be724b625bd2b30a454987e3fc270",
+    "engine/crates/carto-terrain/src/executor/metal.rs": "8ddacfb8a08b38962fe3a2f0821707806efdcfb8dc80314b444afd75f5d75de3",
+    "engine/crates/carto-terrain/src/executor/metal/native/generalization.rs": "70f81ff321bc7801ec94f9a965ec43b15e7442910aa9a244c6dada48e265c9a0",
+    "engine/crates/carto-terrain/src/executor/metal/native/illumination.rs": "2424b0d16917b130eeba937a40197ffc53ed5e63edd6cb196d8377c1da8f60ff",
+    "engine/crates/carto-terrain/src/executor/metal/native/tint.rs": "cf3697891a0bc9192920515cb7c567548903ff864754b8400c9c5a1c9834d984",
+    "engine/crates/carto-terrain/src/executor/metal/native/tone.rs": "25002dc3051d6c50ee30c5dea0cbb1fa64995a831fc40755b9bebf524f37105c",
+    "engine/crates/carto-terrain/src/executor/metal_masks.rs": "70a7ef94aec06fe16ff984fbd6c768413e8b532e069e865a7ea87078d46f8961",
+    "engine/crates/carto-terrain/src/executor/mod.rs": "446697ba4228f89da75265bbfa5a8227720a47155bde93b76a68f60f903ec49c",
+    "engine/crates/carto-terrain/src/executor/plan.rs": "40982e4fb966984f67f54ec51d54b07fa02a2eb30b4cbb78eecf5915cf069d3e",
+    "engine/crates/carto-terrain/src/executor/scheduler.rs": "7d5b6e73027f1300a0ab1afcd0a10e5096ce8fec9667d539f3ac4d577eb123f3",
+    "engine/crates/carto-terrain/src/executor/tint_cpu.rs": "7ae61958036c456e78bb5302a5db84380a4b4599d7233662377dc88f7dae5d91",
+    "engine/crates/carto-terrain/src/executor/tone_cpu.rs": "5f6190f6328f1d08fb52a5f0971d85389fefd1cde8475824d7d428519c78a7e4",
+    "engine/crates/carto-terrain/src/fill.rs": "e514779ec8e85d967537201b3c4b3f7131d4f9d680d14e9976513d2d5030c23d",
+    "engine/crates/carto-terrain/src/gaussian.rs": "2f7152afcd3cd2e438482715708643146acdee860232446973bd0cebf4ad247f",
+    "engine/crates/carto-terrain/src/generalization/mod.rs": "4ed52d67e1aaeb45a41118767195b8466c5a7f77a17382baecfddf227606e7f9",
+    "engine/crates/carto-terrain/src/hillshade.rs": "c411a96104a09db5b9c23425cabd51fa204403a5d64102735fc21b4e7388f2b6",
+    "engine/crates/carto-terrain/src/illumination/horizon.rs": "e9877cb5da8c31895b308b3ef8f558ac4374ffb6a1907bd8b960018ab00e32a9",
+    "engine/crates/carto-terrain/src/illumination/local.rs": "b8544e25477dab95a85b29740ccccec1b1406177db8320f6720912eaa3894cb0",
+    "engine/crates/carto-terrain/src/illumination/metal_admission.rs": "ffec77bac23c5db5ef2a65497de2ab4db1df3bf6bbb811cf3fbc9988f55db56b",
+    "engine/crates/carto-terrain/src/illumination/mod.rs": "6b182b20f6eef20ed8adb2d14dee1d38a904db7a1edc70c9715cbc4deefddfaf",
+    "engine/crates/carto-terrain/src/lib.rs": "738dbccc63db7d722fc0534d3494f684e4b123c03738a6e55d786034613a8310",
+    "engine/crates/carto-terrain/src/masks.rs": "b0d7273996efac6e80978e122251fe8f08baa95c923e1fca9228a6e674de6a5e",
+    "engine/crates/carto-terrain/src/mosaic.rs": "135baa30762a099a3d939eb65d61b4b8793212a7e4c102e9fac2b6b01a5f37c6",
+    "engine/crates/carto-terrain/src/provider.rs": "aa42f4a83232f0f0f1a0243fd1490f5f419a0a9337c01b1de89b9b3b1df93473",
+    "engine/crates/carto-terrain/src/sampling.rs": "4dc641569311cf7eacc11ed80d2a9190dbbcee3934410edf1c2082ac9da4fab4",
+    "engine/crates/carto-terrain/src/shading.rs": "7ce8e9452e9bdeb92eb18eea7e9af4b7e140a9601dc2901a0b4290475d74334e",
+    "engine/crates/carto-terrain/src/tint.rs": "001889624eaa7c90f9b6b75e279360632f028e3c7f8386c01f36d08aa564d17c",
+    "engine/crates/carto-terrain/src/tone.rs": "863e1f97d75e7695547c4209d2d82b74e995f12ad8b60a5e4731ff3b70f1b038",
+    "engine/crates/carto-terrain/tests/README.md": "a5f183c7b4a580d646743fe963f236523f9084f079132489940c7e8e2d4377a8",
+    "engine/crates/carto-terrain/tests/aggregate_scheduler.rs": "ec065719e3b963f0952054a2004baa5eb081505707686e1a513da703121f9ea7",
+    "engine/crates/carto-terrain/tests/color_sampling.rs": "162283d4dffd88a02dfd4b9945d7a2532c7962fc7c4fbac378db878d2b4ead38",
+    "engine/crates/carto-terrain/tests/executor.rs": "8efa09c373862724ecd9b2a6734eec9714f3bf9b63c3dfe893e57369519e3e5f",
+    "engine/crates/carto-terrain/tests/footprint_quality.rs": "64182d42db114f5a5b6bbd40aa20648e09951ebd2503d76f18196c68022adb59",
+    "engine/crates/carto-terrain/tests/generalization_quality.rs": "24c19b9b93478b687e070bd5a8f7f310cb748abe654f70d869970dc584883b0b",
+    "engine/crates/carto-terrain/tests/illumination_execution.rs": "172ee4379de8a0c61ac93a7cc69cd8540f3c7ac8a107959c7b915d7bb91e3d94",
+    "engine/crates/carto-terrain/tests/illumination_metal.rs": "ce9743b63886c0b63901691c1e8985cc82e5cef596da600ab82ffd3a12065bb4",
+    "engine/crates/carto-terrain/tests/illumination_quality.rs": "0d1864b4dbc164f5269498ee114cac727ffcd5ef1f17021f0131c6135db9108d",
+    "engine/crates/carto-terrain/tests/mask_execution.rs": "8f35c0da716bc1a98d67671267388d3766bbd23cbc4b2a2f054e6c9092f8e5d3",
+    "engine/crates/carto-terrain/tests/masks.rs": "b03b73baefc972334e7302b032be4e4729b78832b8dd1bd7e05902892532d885",
+    "engine/crates/carto-terrain/tests/shading-reference.md": "d9ac2e1cb6c0155fff348eeab6dc9c73704c8aa78e678f15965ab1fb17417857",
+    "engine/crates/carto-terrain/tests/shading_quality.rs": "5d4488ff93ec038873fa9c854eb2af29c749c76ac507e445cf88ab07a3d44003",
+    "engine/crates/carto-terrain/tests/shading_resources.rs": "c4ba0e2d8050b2484bcb3ddc65179da92ebdac092450e4cdfbb69b8ef7666f7d",
+    "engine/crates/carto-terrain/tests/tint_masks.rs": "e9ffc04e61473e43dbc7d23c1133d5141b9703a33b8cb9c8fe5ddc496e001ce7",
+    "engine/crates/carto-terrain/tests/tint_quality.rs": "f10f281fa3df7c7f42ff3b7b21ab299412c13581c85acfd39a8f8f00fcca111b",
+    "engine/crates/carto-terrain/tests/tone_quality.rs": "7c3db46331543f8ead4c324c94a4b0a931b64d04b26fb4116aa52da7108f2abb",
+    "engine/crates/carto-testkit/Cargo.toml": "c52d8e9973b2a1f004518c3892163fc0c6b9ae8dcda4f30760b6eb566eb7be5b",
+    "engine/crates/carto-testkit/src/golden.rs": "574cbc6db8eacb4b0b9e540387f5b980cc97e08cfd5c74e28de0c6a711c02b53",
+    "engine/crates/carto-testkit/src/lib.rs": "156414f92518eb32981f1980ba871fa1bd42f41a2e77ca7b8ebb5d1c6110156b",
+    "engine/crates/carto-testkit/src/svg.rs": "9b10eb4e0999ccdf9f95e212855da501ce4f16868ebf5458d75fd4ae25a77b6c",
+    "engine/crates/carto-testkit/src/terrain/compare.rs": "6954580d215d0b462a5dc6d95711f5b0a8d1afee09e70c74ab8261a386e737c4",
+    "engine/crates/carto-testkit/src/terrain/contours.rs": "a6eae9b1fd53ca0b5843b0ffdb9ec49efefcf484338ae38dd0935877a29d478d",
+    "engine/crates/carto-testkit/src/terrain/encoded.rs": "39fae35e9308d7e35686afb3df0a56d743d23fdb1798981dcf9ee35d469f8069",
+    "engine/crates/carto-testkit/src/terrain/fixtures.rs": "47921af390b737808df2de2780eb758e196b8c1bb6381a52cf661809689f3ae5",
+    "engine/crates/carto-testkit/src/terrain/http.rs": "63ac31ff335f4cf63c7e1bb67d677e7ae9d72838c200c9c61bde1bc317da8a1d",
+    "engine/crates/carto-testkit/src/terrain/mod.rs": "7c65a4e7da16e2640b6bc15ebde995c70089512628501ffc753a88139f981abe",
+    "engine/crates/carto-testkit/src/tiles.rs": "2d8bf90faa0f7cb0052b51a178c615dc021b350ba42c895bd8ee7cbc5128ba32",
+    "engine/crates/uniffi-bindgen/Cargo.toml": "a2f04ff9d41c81177f2a7c200665b13ef0747b8a7067b76d19d68a6511466e47",
+    "engine/crates/uniffi-bindgen/src/main.rs": "55a5501b6239f6f219489db85de7ead6d2bf0c927f4fa1cfd674779e33d59c31",
+    "scripts/bench-scene-ab.sh": "e4be72574286b92f5b2a4c0ef29619cabaf741f1cc8eebfa430d843569c2cf1a",
+    "scripts/build-engine.sh": "c1cb8fccc6e3bc828ca053496589851d1fe67c25c87c2d3ef1a6450c28770fac",
+    "scripts/build-preview.sh": "74a38a1647cf4fda8574411a5d5b697fff69c225029f61172f0564ad25028ffa",
+    "scripts/bundle-preview-native.py": "abd95d4fd8a3d261a2dce90a68b2f224ce75f0b6f18dbb97e028d24be52680d7",
+    "scripts/check-deployment-target.sh": "38e14cd43081d29dee87844492b696a2cf8d6f49a0e95dedb67c45af21e338f6",
+    "scripts/check-terrain-kernel.py": "9ec08c9672184381f1eb2a4a69c2f1adcbdfa08008f08b6c92c10571ad802ae5",
+    "scripts/collect-preview-licenses.py": "ad65708a377807c3ae88f0765c3bb65a328bf7b09883adeffb57434850777aed",
+    "scripts/local-ci.sh": "927bdc3942557a95416067b6de329bb2beb596a64ff690a89595dd4dc0d564bd",
+    "scripts/package-preview.py": "25c56b5778a886980f02707adc39d449f0051b3a0657d9a905b047c870c6d799",
+    "scripts/roadmap/generate_issues.py": "3b7651fdad3a2a949f86a66282be788fa529d6c4a93bb1fdbcf679aa66126f75",
+    "scripts/terrain-offline/README.md": "7a684e04654dc9e8381eb34a912cce37cd3724b66b6bd29fb83931ec7e51da93",
+    "scripts/terrain-offline/launch.py": "42e1531372194bc3839d3dc3fe753347d71e1e2c235f4afbe20268b1689a3455",
+    "scripts/test-preview-native.sh": "5794742e91bbd6a2b649ba65e4e9e312fa4c666d7f3db90c784bcd9106823887",
+    "scripts/tests/test_preview_native_links.py": "ace01a422ce93dab14b5eab10ed530256902664d7d2aa56a5417d62ba447553d",
+    "scripts/tests/test_terrain_fixtures.py": "034c12d3ea046914652e8f7fbf535fbbd30b5fb717b4dbbfcf846311d222e4ff",
+    "scripts/tests/test_terrain_kernel.py": "e1dd03c60042951e0648cf4b30e98fbeca02782a2727d831fb726cf039afbff0",
+    "scripts/tests/test_terrain_tile_fixtures.py": "bae3582e8c4e99b85609010f182caba599c7de76fb3291c1e661d14394037580",
+    "scripts/tests/test_worktree_cache.py": "e14f476311c7252fd5dc3d140bbb0f41c15ba7244f9b972399f082ad356f5388",
+    "scripts/worktree-cache.py": "08ea9d39553232f472cf3343b9401cd9eaaafc2b305fc82e7069754663d617f0"
+  },
+  "policy": {
+    "path": "/tmp/m2-native-qa-policy.json",
+    "sha256": "7022124cdc6ca76a0f5f343e7432a8fbacd2b41c3dcec197464daa07ac2e22b3",
+    "bytes": 859
+  },
+  "previous_product": {
+    "path": "/tmp/m2-490-native/qa-previous-product.json",
+    "sha256": "ab3cf28ae5ac0496f9a1859ff0cd5d8e1e75171c4cdccb4d52be55bb4ffbe483",
+    "bytes": 5213
+  },
+  "generated_bindings": {
+    "CartoEngineFFI.xcframework/Info.plist": {
+      "sha256": "62d521e1679bebc65aa6861180e73db633a558d9c4dd0de4975d19d54fe073a5",
+      "bytes": 755
+    },
+    "CartoEngineFFI.xcframework/macos-arm64/Headers/carto_ffiFFI.h": {
+      "sha256": "70e687602c9486c92ef75885a9a04094ec844b34b466fef56b788037af65312d",
+      "bytes": 147634
+    },
+    "CartoEngineFFI.xcframework/macos-arm64/Headers/module.modulemap": {
+      "sha256": "280b9a4b5e722375e45ae52c606a91513e35c1db995d99435815c7874066ef31",
+      "bytes": 134
+    },
+    "CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a": {
+      "sha256": "d26fa428b2114fb6578c3ec21abdc58486539371fb3a2809719544c3bdd5aef2",
+      "bytes": 2622916960
+    },
+    "Generated/include/carto_ffiFFI.h": {
+      "sha256": "70e687602c9486c92ef75885a9a04094ec844b34b466fef56b788037af65312d",
+      "bytes": 147634
+    },
+    "Generated/include/module.modulemap": {
+      "sha256": "280b9a4b5e722375e45ae52c606a91513e35c1db995d99435815c7874066ef31",
+      "bytes": 134
+    },
+    "Package.swift": {
+      "sha256": "2a96f231229d7d2a5891cf0ec60a8b387f99f70177473a9ba44935e6c840a404",
+      "bytes": 1425
+    },
+    "README.md": {
+      "sha256": "418621d057f58b34bb52166a37e68f011d54a5ba4f9865f04402df2ce5b432ac",
+      "bytes": 258
+    },
+    "Sources/CartoEngine/.gitkeep": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "Sources/CartoEngine/carto_ffi.swift": {
+      "sha256": "8e41384a5b5acfd40fcb0f56d25785c2bf9d5695c921faa5947432305698b4a7",
+      "bytes": 619434
+    }
+  },
+  "engine_libraries": [
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/release/libcarto_ffi.a",
+      "sha256": "d26fa428b2114fb6578c3ec21abdc58486539371fb3a2809719544c3bdd5aef2",
+      "bytes": 2622916960
+    },
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/release/libcarto_ffi.dylib",
+      "sha256": "9aae77035ab65f8194e5258067dd2583c68b844c88bde7b5f51975dc03565599",
+      "bytes": 91632112
+    }
+  ],
+  "cli": {
+    "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/debug/carto",
+    "sha256": "23de0b84c15a74031524c19000eebf4de570df6cec8ef8f32e59fb86af13799e",
+    "bytes": 98258248,
+    "profile": "Debug; exact-CI smoke binary"
+  },
+  "kernel": {
+    "bytes": 121752,
+    "sha256": "5ad30d16598af268e1e9e66e28a36a4f7023d5004818e132c621a8ca32435e78",
+    "app_code_image": "Contents/MacOS/Better Cartography.debug.dylib",
+    "app_offset": 105653129,
+    "audit": {
+      "argv": [
+        "python3",
+        "scripts/check-terrain-kernel.py",
+        "engine/target/release"
+      ],
+      "exit": 0,
+      "stdout": "{\"bytes\": 121752, \"sha256\": \"5ad30d16598af268e1e9e66e28a36a4f7023d5004818e132c621a8ca32435e78\"}\n",
+      "stderr": ""
+    }
+  },
+  "signature": {
+    "argv": [
+      "codesign",
+      "-d",
+      "--verbose=4",
+      "/tmp/m2-311-native/490-projection-lookup.staging.app"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": "Executable=/private/tmp/m2-311-native/490-projection-lookup.staging.app/Contents/MacOS/Better Cartography\nIdentifier=com.bettercartography.m2-authoring-qa-3\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20400 size=320 flags=0x2(adhoc) hashes=3+3 location=embedded\nVersionPlatform=1\nVersionMin=1769472\nVersionSDK=1769472\nHash type=sha256 size=32\nCandidateCDHash sha256=96b963403fb39e1017b05b87ab335d6082035d6a\nCandidateCDHashFull sha256=96b963403fb39e1017b05b87ab335d6082035d6a8be3579cd9a3e36374892099\nHash choices=sha256\nCMSDigest=96b963403fb39e1017b05b87ab335d6082035d6a8be3579cd9a3e36374892099\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=16384\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=96b963403fb39e1017b05b87ab335d6082035d6a\nSignature=adhoc\nInfo.plist entries=25\nTeamIdentifier=not set\nSealed Resources version=2 rules=13 files=21\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+  },
+  "signature_check": {
+    "argv": [
+      "codesign",
+      "--verify",
+      "--deep",
+      "--strict",
+      "/tmp/m2-311-native/490-projection-lookup.staging.app"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "signing": {
+    "argv": [
+      "codesign",
+      "--force",
+      "--deep",
+      "--sign",
+      "-",
+      "/tmp/m2-311-native/490-projection-lookup.staging.app"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": "/tmp/m2-311-native/490-projection-lookup.staging.app: replacing existing signature\n"
+  },
+  "architecture": {
+    "argv": [
+      "lipo",
+      "-archs",
+      "/tmp/m2-311-native/490-projection-lookup.staging.app/Contents/MacOS/Better Cartography.debug.dylib"
+    ],
+    "exit": 0,
+    "stdout": "arm64\n",
+    "stderr": ""
+  },
+  "linked_libraries": {
+    "Contents/MacOS/Better Cartography": {
+      "argv": [
+        "otool",
+        "-L",
+        "/tmp/m2-311-native/490-projection-lookup.staging.app/Contents/MacOS/Better Cartography"
+      ],
+      "exit": 0,
+      "stdout": "/tmp/m2-311-native/490-projection-lookup.staging.app/Contents/MacOS/Better Cartography:\n\t@rpath/Better Cartography.debug.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)\n",
+      "stderr": ""
+    },
+    "Contents/MacOS/Better Cartography.debug.dylib": {
+      "argv": [
+        "otool",
+        "-L",
+        "/tmp/m2-311-native/490-projection-lookup.staging.app/Contents/MacOS/Better Cartography.debug.dylib"
+      ],
+      "exit": 0,
+      "stdout": "/tmp/m2-311-native/490-projection-lookup.staging.app/Contents/MacOS/Better Cartography.debug.dylib:\n\t@rpath/Better Cartography.debug.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/libc++.1.dylib (compatibility version 1.0.0, current version 2200.27.0)\n\t/opt/homebrew/opt/gdal/lib/libgdal.39.dylib (compatibility version 39.0.0, current version 39.3.13)\n\t/opt/homebrew/opt/proj/lib/libproj.25.dylib (compatibility version 25.0.0, current version 25.9.8)\n\t/usr/lib/libcurl.4.dylib (compatibility version 7.0.0, current version 9.0.0)\n\t/opt/homebrew/opt/libtiff/lib/libtiff.6.dylib (compatibility version 9.0.0, current version 9.0.0)\n\t/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation (compatibility version 300.0.0, current version 5027.0.69)\n\t/System/Library/Frameworks/Metal.framework/Versions/A/Metal (compatibility version 1.0.0, current version 382.5.3)\n\t/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate (compatibility version 1.0.0, current version 4.0.0)\n\t/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics (compatibility version 64.0.0, current version 2050.0.0)\n\t/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText (compatibility version 1.0.0, current version 904.0.0)\n\t/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation (compatibility version 150.0.0, current version 5027.0.69)\n\t/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices (compatibility version 1.0.0, current version 66.0.0)\n\t/usr/lib/libobjc.A.dylib (compatibility version 1.0.0, current version 228.0.0)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)\n\t/System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio (compatibility version 1.0.0, current version 1.0.0)\n\t/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation (compatibility version 1.0.0, current version 2.0.0)\n\t/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit (compatibility version 45.0.0, current version 2775.10.103)\n\t/System/Library/Frameworks/CoreImage.framework/Versions/A/CoreImage (compatibility version 1.0.1, current version 7.0.0)\n\t/System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia (compatibility version 1.0.0, current version 3350.77.5)\n\t/System/Library/Frameworks/CryptoKit.framework/Versions/A/CryptoKit (compatibility version 1.0.0, current version 1.0.0)\n\t/System/Library/Frameworks/FoundationModels.framework/Versions/A/FoundationModels (compatibility version 1.0.0, current version 2.0.68)\n\t/System/Library/Frameworks/MetalKit.framework/Versions/A/MetalKit (compatibility version 1.0.0, current version 174.4.0)\n\t/System/Library/Frameworks/Network.framework/Versions/A/Network (compatibility version 1.0.0, current version 6681.1.1)\n\t/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore (compatibility version 1.2.0, current version 1223.2.2)\n\t/System/Library/Frameworks/Security.framework/Versions/A/Security (compatibility version 1.0.0, current version 62460.1.2)\n\t/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI (compatibility version 1.0.0, current version 8.0.84)\n\t/usr/lib/swift/libswiftAVFoundation.dylib (compatibility version 1.0.0, current version 2450.77.5, weak)\n\t/usr/lib/swift/libswiftCore.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/swift/libswiftCoreAudio.dylib (compatibility version 1.0.0, current version 482.102.10, weak)\n\t/usr/lib/swift/libswiftCoreFoundation.dylib (compatibility version 1.0.0, current version 120.100.0)\n\t/usr/lib/swift/libswiftCoreImage.dylib (compatibility version 1.0.0, current version 3.0.0, weak)\n\t/usr/lib/swift/libswiftCoreMIDI.dylib (compatibility version 1.0.0, current version 6.0.0, weak)\n\t/usr/lib/swift/libswiftDarwin.dylib (compatibility version 1.0.0, current version 428.0.10)\n\t/usr/lib/swift/libswiftDispatch.dylib (compatibility version 1.0.0, current version 1605.0.2)\n\t/usr/lib/swift/libswiftIOKit.dylib (compatibility version 1.0.0, current version 1.0.0, weak)\n\t/usr/lib/swift/libswiftMetal.dylib (compatibility version 1.0.0, current version 382.5.3, weak)\n\t/usr/lib/swift/libswiftMetalKit.dylib (compatibility version 1.0.0, current version 1.2.0, weak)\n\t/usr/lib/swift/libswiftModelIO.dylib (compatibility version 1.0.0, current version 1.0.0, weak)\n\t/usr/lib/swift/libswiftOSLog.dylib (compatibility version 1.0.0, current version 10.0.0, weak)\n\t/usr/lib/swift/libswiftObjectiveC.dylib (compatibility version 1.0.0, current version 973.1.0)\n\t/usr/lib/swift/libswiftObservation.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/swift/libswiftQuartzCore.dylib (compatibility version 1.0.0, current version 5.0.0, weak)\n\t/usr/lib/swift/libswiftRegexBuilder.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/swift/libswiftSpatial.dylib (compatibility version 1.0.0, current version 1.0.0, weak)\n\t/usr/lib/swift/libswiftSynchronization.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib (compatibility version 1.0.0, current version 917.0.1)\n\t/usr/lib/swift/libswiftXPC.dylib (compatibility version 1.0.0, current version 167.0.2, weak)\n\t/usr/lib/swift/libswift_Builtin_float.dylib (compatibility version 0.0.0, current version 0.0.0, weak)\n\t/usr/lib/swift/libswift_Concurrency.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/swift/libswift_DarwinFoundation1.dylib (compatibility version 1.0.0, current version 428.0.10)\n\t/usr/lib/swift/libswift_StringProcessing.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/swift/libswiftos.dylib (compatibility version 1.0.0, current version 1090.0.0)\n\t/usr/lib/swift/libswiftsimd.dylib (compatibility version 1.0.0, current version 25.0.0, weak)\n",
+      "stderr": ""
+    },
+    "Contents/MacOS/__preview.dylib": {
+      "argv": [
+        "otool",
+        "-L",
+        "/tmp/m2-311-native/490-projection-lookup.staging.app/Contents/MacOS/__preview.dylib"
+      ],
+      "exit": 0,
+      "stdout": "/tmp/m2-311-native/490-projection-lookup.staging.app/Contents/MacOS/__preview.dylib:\n\t@rpath/Better Cartography.debug.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)\n",
+      "stderr": ""
+    }
+  },
+  "process_check_before_replacement": {
+    "checked_utc": "2026-10-13T14:22:53.164111+00:00",
+    "command": "ps -axo pid=,comm=",
+    "matching_processes": []
+  },
+  "qa_only_changes": "Existing bundle ID/display names and ad-hoc signing, after clone byte equality; no copied old log key or trace edits",
+  "launched": false,
+  "old_product_preserved_exact": true,
+  "installed_signature_check": {
+    "argv": [
+      "codesign",
+      "--verify",
+      "--deep",
+      "--strict",
+      "/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  }
+}

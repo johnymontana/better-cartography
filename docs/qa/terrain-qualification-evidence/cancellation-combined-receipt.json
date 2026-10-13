@@ -1,0 +1,334 @@
+{
+  "artifact_sha256": "54a5ae15904a0586e681a4534b203ecd298763d4eeb8d1ab2e0a29b9a76844b5",
+  "helper_macho_uuid": "7A59D14F-85E6-3DC6-8EA0-8543D17A31C4",
+  "helper_sha256": "e3a048e8e5353f80124d7b69177f9cb492b2a896494a9a347beff0aacf8f80f0",
+  "limits": [
+    "Original three import NOT_EXERCISED rows remain unchanged; supplemental evidence is one additional run, not three replacement trials.",
+    "The sample proves source acquisition hashing, not GDAL blocking I/O or managed-copy write phase.",
+    "710000ns measures control.cancel through owned worker join, including cleanup and any intervening I/O without subtraction; excludes operator sampling and command polling and is not UI-click latency.",
+    "Queued/CPU ledger snapshots retain scheduler metadata; export retains its control/cache lifetime. Zero-owned-lease statement applies to supplemental import and Metal receipts only.",
+    "Native Cancel/close/retry and source post-hash are separate root-owned evidence."
+  ],
+  "original_matrix": {
+    "counts": {
+      "NOT_EXERCISED": 3,
+      "PASS": 15
+    },
+    "original_report_unchanged": true,
+    "rows": [
+      {
+        "bound_field": "owned_terminal_upper_ns",
+        "case": "queued",
+        "original_status": "PASS",
+        "trial": 1,
+        "upper_ns": 29875
+      },
+      {
+        "bound_field": "owned_terminal_upper_ns",
+        "case": "queued",
+        "original_status": "PASS",
+        "trial": 2,
+        "upper_ns": 12209
+      },
+      {
+        "bound_field": "owned_terminal_upper_ns",
+        "case": "queued",
+        "original_status": "PASS",
+        "trial": 3,
+        "upper_ns": 11708
+      },
+      {
+        "bound_field": "publication_refusal_upper_ns",
+        "case": "delivered",
+        "original_status": "PASS",
+        "trial": 1,
+        "upper_ns": 1709
+      },
+      {
+        "bound_field": "publication_refusal_upper_ns",
+        "case": "delivered",
+        "original_status": "PASS",
+        "trial": 2,
+        "upper_ns": 1750
+      },
+      {
+        "bound_field": "publication_refusal_upper_ns",
+        "case": "delivered",
+        "original_status": "PASS",
+        "trial": 3,
+        "upper_ns": 1834
+      },
+      {
+        "bound_field": "owned_terminal_upper_ns",
+        "case": "cpu",
+        "original_status": "PASS",
+        "trial": 1,
+        "upper_ns": 7292
+      },
+      {
+        "bound_field": "owned_terminal_upper_ns",
+        "case": "cpu",
+        "original_status": "PASS",
+        "trial": 2,
+        "upper_ns": 10917
+      },
+      {
+        "bound_field": "owned_terminal_upper_ns",
+        "case": "cpu",
+        "original_status": "PASS",
+        "trial": 3,
+        "upper_ns": 8709
+      },
+      {
+        "bound_field": "whole_execute_call_upper_ns",
+        "case": "metal",
+        "original_status": "PASS",
+        "trial": 1,
+        "upper_ns": 4855583
+      },
+      {
+        "bound_field": "whole_execute_call_upper_ns",
+        "case": "metal",
+        "original_status": "PASS",
+        "trial": 2,
+        "upper_ns": 4679709
+      },
+      {
+        "bound_field": "whole_execute_call_upper_ns",
+        "case": "metal",
+        "original_status": "PASS",
+        "trial": 3,
+        "upper_ns": 4532709
+      },
+      {
+        "bound_field": "owned_run_return_upper_ns",
+        "case": "export",
+        "original_status": "PASS",
+        "trial": 1,
+        "upper_ns": 3484417
+      },
+      {
+        "bound_field": "owned_run_return_upper_ns",
+        "case": "export",
+        "original_status": "PASS",
+        "trial": 2,
+        "upper_ns": 3487541
+      },
+      {
+        "bound_field": "owned_run_return_upper_ns",
+        "case": "export",
+        "original_status": "PASS",
+        "trial": 3,
+        "upper_ns": 3385792
+      },
+      {
+        "bound_field": "owned_worker_return_upper_ns",
+        "case": "import",
+        "original_status": "NOT_EXERCISED",
+        "trial": 1,
+        "upper_ns": 5545083
+      },
+      {
+        "bound_field": "owned_worker_return_upper_ns",
+        "case": "import",
+        "original_status": "NOT_EXERCISED",
+        "trial": 2,
+        "upper_ns": 5311166
+      },
+      {
+        "bound_field": "owned_worker_return_upper_ns",
+        "case": "import",
+        "original_status": "NOT_EXERCISED",
+        "trial": 3,
+        "upper_ns": 5484959
+      }
+    ],
+    "status": "RECEIPTS_WITH_UNMET_GATES"
+  },
+  "raw_trial_receipts": [
+    {
+      "bytes": 695,
+      "path": "{run}/cancel/queued-1/receipt/result.json",
+      "sha256": "b73a13a5427dddfab0f1130d40378a3c638899421bc046b8fab6a99dee082765"
+    },
+    {
+      "bytes": 695,
+      "path": "{run}/cancel/queued-2/receipt/result.json",
+      "sha256": "e77cc9c4a08c4f39bd247187454f819611c541c0ec67803b0985178a3841f6c8"
+    },
+    {
+      "bytes": 695,
+      "path": "{run}/cancel/queued-3/receipt/result.json",
+      "sha256": "24b362faa2752df6dca54fee4db70fbbcde52123d0051972f5a2e6b81d754844"
+    },
+    {
+      "bytes": 559,
+      "path": "{run}/cancel/delivered-1/receipt/result.json",
+      "sha256": "82faaf55888a97f4e52f19479bd0fc989d723445c6bb4e955e0cfaccfd986152"
+    },
+    {
+      "bytes": 559,
+      "path": "{run}/cancel/delivered-2/receipt/result.json",
+      "sha256": "70afd3394999633f0e0012cd49e511904bebadb64eb1f73d3cb99f52c8cc519d"
+    },
+    {
+      "bytes": 559,
+      "path": "{run}/cancel/delivered-3/receipt/result.json",
+      "sha256": "94334ca20a2890a51490ae2edb9fcc07a7186aa2b6461a41c06541b7260d67ab"
+    },
+    {
+      "bytes": 919,
+      "path": "{run}/cancel/cpu-1/receipt/result.json",
+      "sha256": "66f391174f8906a85a0eedea50fcada15cf3f88844bcd29fee1480a44f4b330e"
+    },
+    {
+      "bytes": 920,
+      "path": "{run}/cancel/cpu-2/receipt/result.json",
+      "sha256": "9a249a91322768073d2b1f1d8a19d34e5f799dd0092a49b4d2def06c10fc8aee"
+    },
+    {
+      "bytes": 919,
+      "path": "{run}/cancel/cpu-3/receipt/result.json",
+      "sha256": "f222fe79a2c132c6c6bf41e9dda96653cddbe4aebf260492df50fe6450126141"
+    },
+    {
+      "bytes": 779,
+      "path": "{run}/cancel/metal-1/receipt/result.json",
+      "sha256": "6f9434eb25d74084b0a7f4a0e064b1ef57a4d8e2cdfe6c5ede09ee3a646e150e"
+    },
+    {
+      "bytes": 779,
+      "path": "{run}/cancel/metal-2/receipt/result.json",
+      "sha256": "b8e4aa677e7fafaf674d83c29beded1ebf138f03f64d5ef1daf0a5d449acc5b9"
+    },
+    {
+      "bytes": 779,
+      "path": "{run}/cancel/metal-3/receipt/result.json",
+      "sha256": "4485a1c9d1c8d5ba66b31cb05180617a0b162620cda3ffbbf11176880f362565"
+    },
+    {
+      "bytes": 1889,
+      "path": "{run}/cancel/export-1/receipt/result.json",
+      "sha256": "0b966373ab059bc21018a71dad66144b85aaac443c9c481eafb246fd5123a2a8"
+    },
+    {
+      "bytes": 1889,
+      "path": "{run}/cancel/export-2/receipt/result.json",
+      "sha256": "7332f4bc052374059a0ede6074c8c0f58592b46f5e94830b288f99a36ad9d7dc"
+    },
+    {
+      "bytes": 1889,
+      "path": "{run}/cancel/export-3/receipt/result.json",
+      "sha256": "2a02e416dfe41e9ef7e18642516241e9dc25f6db88d38bcd95bdbaa63beb0e42"
+    },
+    {
+      "bytes": 874,
+      "path": "{run}/cancel/import-1/receipt/result.json",
+      "sha256": "08dd0a787de333fdd568b98ef90950928cec2484bf83bf459e10019fae682ae8"
+    },
+    {
+      "bytes": 875,
+      "path": "{run}/cancel/import-2/receipt/result.json",
+      "sha256": "52d09db9c36b49acd14d7988ae6c82e804cee21388f94b820a1ec0562dac4dfa"
+    },
+    {
+      "bytes": 874,
+      "path": "{run}/cancel/import-3/receipt/result.json",
+      "sha256": "a26904b98076c9523ed6ee15b28eee7c9acd69bc5721ebb8db0a61140f74fe07"
+    }
+  ],
+  "references": [
+    {
+      "bytes": 416558,
+      "path": "{run}/cancel/report.json",
+      "sha256": "f451ff631ff41c60356c5686bac8e0c5ab98e30a1b894a54a26e6ee3aafa5e9a"
+    },
+    {
+      "bytes": 354262,
+      "path": "{run}/artifact.json",
+      "sha256": "54a5ae15904a0586e681a4534b203ecd298763d4eeb8d1ab2e0a29b9a76844b5"
+    },
+    {
+      "bytes": 1788,
+      "path": "{run}/import-observed-controller-01/receipt.json",
+      "sha256": "f70ef6f9e8b673a36e2519e1b51bd7dc946e10e24af3a1c08abb95532b6ff637"
+    },
+    {
+      "bytes": 120693,
+      "path": "{run}/import-observed-controller-01/sample.txt",
+      "sha256": "ed669ad4189ecf80bfd4e51b61bddd2bf08bb16e017ff3972b70ae6cb235f401"
+    },
+    {
+      "bytes": 1153,
+      "path": "{run}/import-observed-01/result.json",
+      "sha256": "19841cd2c63824cf55bea65c7a4ff0785ac700a5bfe9ca9f0d94aa722250bdb9"
+    },
+    {
+      "bytes": 490,
+      "path": "{run}/import-observed-01/cancellation-return.json",
+      "sha256": "7bef2c75b6f78f882eb26e56836a8d1c640f2de1d4f5e5536b794a6c3121991c"
+    },
+    {
+      "bytes": 464,
+      "path": "{run}/import-observed-01/import-observation.json",
+      "sha256": "7861ed49d694a69c9c6d369a4ecdcf9edb479cbe4723173abe6e5a0501d2cc17"
+    },
+    {
+      "bytes": 71,
+      "path": "{run}/import-observed-01/cancel-command.txt",
+      "sha256": "600c7cfef9f8dc7f4760f9a7c6d006c7f5dbca17b0641473aa4a4c8b34ddfa0a"
+    },
+    {
+      "bytes": 942,
+      "path": "{run}/import-observed-spec.json",
+      "sha256": "28c31b31eb7e2cdf6a5c935b8d7aa0977e563aea18af543464a49690019f11ae"
+    },
+    {
+      "bytes": 4034,
+      "path": "{run}/import-observed-run.py",
+      "sha256": "95e8c222b106ee77f35363989dba72372d8f454f142c597192d3cdb914f3a6e3"
+    }
+  ],
+  "review_status": "VALIDATED_SHARED_CANCELLATION_EVIDENCE",
+  "scope": "Independent read-only receipt/source/stack correlation; no workload, GUI, build or full-fixture hash executed. Not overall issue acceptance.",
+  "source": {
+    "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+    "clean": true,
+    "head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+    "manifest": {
+      "bytes": 374756,
+      "path": "{run}/final-source-manifest.json",
+      "sha256": "8c6b63d6fe7999b5cea223895496d602a8a2c0a120696e1e58ce993b5af62d89"
+    },
+    "tree": "c768a3891f42798409c0071602f4a68857f22bc1"
+  },
+  "supplemental_import": {
+    "blocking_gdal_io_phase_observed": false,
+    "cancel_call_return_ns": 42,
+    "closure_cancelled": true,
+    "combined_review_status": "PASS_FOR_SAMPLED_SOURCE_ACQUISITION_HASH_PHASE",
+    "command_written_after_sample": true,
+    "command_written_monotonic": 224528.050003208,
+    "gate_ns": 1000000000,
+    "model_history_unchanged": true,
+    "native_ui_measured": false,
+    "observed_stack": "TerrainImportSnapshot::prepare -> prepare_elevation_sources -> acquire/acquire_detailed/acquire_one -> SHA256::compress256",
+    "original_controller_status_preserved": "EXTERNAL_STACK_REVIEW_PENDING",
+    "original_helper_status_preserved": "NOT_EXERCISED",
+    "owned_lease_live_after_cancel": 0,
+    "owned_worker_join_upper_ns": 710000,
+    "pid": 29812,
+    "publication_refused": true,
+    "retry_commit_undo_project_exact": true,
+    "sample_end_monotonic": 224528.049667333,
+    "sample_lines": [
+      45,
+      57
+    ],
+    "sample_perturbs_operation": true,
+    "sample_start_monotonic": 224526.477351291,
+    "source_post_hash": "pending separate root receipt; expected source revision checked from spec only, no full TIFF rehash in this audit",
+    "spec_sha256": "28c31b31eb7e2cdf6a5c935b8d7aa0977e563aea18af543464a49690019f11ae",
+    "worker": "qualification-import"
+  }
+}

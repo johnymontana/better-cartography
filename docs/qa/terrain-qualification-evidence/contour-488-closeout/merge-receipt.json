@@ -1,0 +1,16 @@
+{
+  "pr": {
+    "mergeCommit": {
+      "oid": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9"
+    },
+    "mergedAt": "2026-10-13T15:26:10Z",
+    "state": "MERGED",
+    "url": "https://github.com/johnymontana/better-cartography/pull/489"
+  },
+  "actual_tree": "871eb23b35a115c04b1cfe47a3276e6f6e3b6a35",
+  "tested_merge": "beea2e6aa9a4cc82ce7c2b66947ad7c00ead577a",
+  "base": "da2810de9c12875bf9cf7a6059f2d47b856dbe16",
+  "head": "54036f436fc88d2a559ae8b47c4530332fe2bca8",
+  "root_head": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+  "root_status": ""
+}

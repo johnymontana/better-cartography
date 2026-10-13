@@ -1,0 +1,128 @@
+{
+  "status": "PASS",
+  "scope": "functional healthy-projection native/CLI full-map export comparison; not performance qualification",
+  "native": {
+    "path": "/tmp/m2-490-native/native-alps.png",
+    "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6",
+    "bytes": 298290,
+    "size": [
+      1181,
+      1181
+    ],
+    "mode": "RGBA",
+    "dpi": [
+      299.9994,
+      299.9994
+    ],
+    "decoded_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+    "rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+    "alpha_extrema": [
+      0,
+      255
+    ],
+    "nontransparent_pixels": 370215,
+    "grayscale": true,
+    "gray_extrema": [
+      0,
+      255
+    ]
+  },
+  "cli": {
+    "path": "/tmp/m2-490-native/cli-alps.png",
+    "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6",
+    "bytes": 298290,
+    "size": [
+      1181,
+      1181
+    ],
+    "mode": "RGBA",
+    "dpi": [
+      299.9994,
+      299.9994
+    ],
+    "decoded_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+    "rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+    "alpha_extrema": [
+      0,
+      255
+    ],
+    "nontransparent_pixels": 370215,
+    "grayscale": true,
+    "gray_extrema": [
+      0,
+      255
+    ]
+  },
+  "historical_501f": {
+    "path": "/tmp/m2-320-final-qualification-01/exports/alps-mattertal-classic/job/sample-00.png",
+    "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6",
+    "bytes": 298290,
+    "size": [
+      1181,
+      1181
+    ],
+    "mode": "RGBA",
+    "dpi": [
+      299.9994,
+      299.9994
+    ],
+    "decoded_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+    "rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+    "alpha_extrema": [
+      0,
+      255
+    ],
+    "nontransparent_pixels": 370215,
+    "grayscale": true,
+    "gray_extrema": [
+      0,
+      255
+    ]
+  },
+  "checks": {
+    "expected_rgba_dimensions": true,
+    "native_cli_all_rgba_equal": true,
+    "native_cli_sidecars_equal": true,
+    "geotransform_expected": true,
+    "density_300dpi": true,
+    "nonblank_grayscale_with_alpha": true
+  },
+  "sidecars": {
+    "pgw": {
+      "native_sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4",
+      "cli_sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4",
+      "historical_501f_sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4",
+      "native_cli_equal": true,
+      "native_historical_equal": true
+    },
+    "prj": {
+      "native_sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+      "cli_sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+      "historical_501f_sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+      "native_cli_equal": true,
+      "native_historical_equal": true
+    }
+  },
+  "world_file": [
+    21.45977984758679,
+    0.0,
+    0.0,
+    -21.45977984758679,
+    2597563.7298899237,
+    1125301.2701100763
+  ],
+  "expected_world_file": [
+    21.45977984758679,
+    0,
+    0,
+    -21.45977984758679,
+    2597563.7298899237,
+    1125301.2701100763
+  ],
+  "comparison": {
+    "encoded_equal": true,
+    "different_rgba_bytes": 0,
+    "max_rgba_difference": 0,
+    "native_historical_rgba_equal": true
+  }
+}

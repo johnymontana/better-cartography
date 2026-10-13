@@ -1,0 +1,164 @@
+{
+  "pr": 489,
+  "result": "PASS",
+  "tested_merge": "beea2e6aa9a4cc82ce7c2b66947ad7c00ead577a",
+  "base": "da2810de9c12875bf9cf7a6059f2d47b856dbe16",
+  "head": "54036f436fc88d2a559ae8b47c4530332fe2bca8",
+  "tree": "871eb23b35a115c04b1cfe47a3276e6f6e3b6a35",
+  "parents": [
+    "da2810de9c12875bf9cf7a6059f2d47b856dbe16",
+    "54036f436fc88d2a559ae8b47c4530332fe2bca8"
+  ],
+  "workflow_unchanged_from_base": true,
+  "env": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "CARTO_REQUIRE_GPU": "1",
+    "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+    "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+    "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+  },
+  "stage_count": 19,
+  "stages": [
+    {
+      "name": "engine: Deployment targets",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Build cache helper",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Cargo profile key",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Format",
+      "seconds": 2
+    },
+    {
+      "name": "engine: Clippy",
+      "seconds": 28
+    },
+    {
+      "name": "engine: JSON schemas up to date",
+      "seconds": 1
+    },
+    {
+      "name": "engine: Fetch Natural Earth fixtures",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Test",
+      "seconds": 420
+    },
+    {
+      "name": "engine: Label placement budget",
+      "seconds": 11
+    },
+    {
+      "name": "engine: Scene budget",
+      "seconds": 17
+    },
+    {
+      "name": "engine: Scene regression gate",
+      "seconds": 108
+    },
+    {
+      "name": "engine: CLI smoke render",
+      "seconds": 42
+    },
+    {
+      "name": "engine: CLI smoke render, SQL style",
+      "seconds": 1
+    },
+    {
+      "name": "engine: CLI smoke export",
+      "seconds": 4
+    },
+    {
+      "name": "app: Metal toolchain",
+      "seconds": 1
+    },
+    {
+      "name": "app: Cargo profile key",
+      "seconds": 0
+    },
+    {
+      "name": "app: Build engine XCFramework and Swift bindings",
+      "seconds": 67
+    },
+    {
+      "name": "app: Generate and build the app",
+      "seconds": 15
+    },
+    {
+      "name": "app: App unit tests",
+      "seconds": 29
+    }
+  ],
+  "rust": {
+    "passed": 1313,
+    "failed": 0,
+    "ignored": 8,
+    "suites": 63,
+    "GPU_required": true,
+    "terrain_fixtures_required": true
+  },
+  "app": {
+    "passed": 114,
+    "suites": 16
+  },
+  "python_tests": 21,
+  "benchmarks": {
+    "budget_evidence": [
+      "placed 558 of 625 labels (503 greedily) from 5000 candidates in 4.768958ms (budget 100ms)",
+      "Natural Earth 1:110 m, 433 items: build_scene 15.504583ms, render_rgba 3.008ms (budget 100ms each)",
+      "Natural Earth 1:10 m countries: build_scene 30.153292ms (budget 50ms; the first build, which simplifies them, 344.846334ms)",
+      "1000000 points from GeoParquet: first canvas frame in 1.072094416s, Metal (budget 2s and its 3s ceiling, SCENE_BUDGET_FACTOR=1.5)"
+    ],
+    "AB_rows": [
+      "build_scene natural earth 110m: median 16.919 ms against 16.839 ms, 100 rounds interleaved in 4 s: +0.1 % (median of the rounds; middle half -3.0 to +5.4 %; tolerance +10 %) ok",
+      "render_rgba natural earth 110m: median 3.090 ms against 3.087 ms, 100 rounds interleaved in 3 s: +0.4 % (median of the rounds; middle half -3.1 to +3.1 %; tolerance +10 %) ok",
+      "build_scene 1M lines 1:25k: median 13.171 ms against 13.295 ms, 100 rounds interleaved in 3 s: -1.0 % (median of the rounds; middle half -5.0 to +3.8 %; tolerance +10 %) ok",
+      "first frame 1M points: median 1090.225 ms against 1083.575 ms, 12 rounds interleaved in 29 s: +0.7 % (median of the rounds; middle half -0.7 to +1.4 %; tolerance +10 %) ok"
+    ],
+    "AB_percent_changes": [
+      0.1,
+      0.4,
+      -1.0,
+      0.7
+    ],
+    "maximum_AB_regression_percent": 0.7,
+    "gate_limit_percent": 10
+  },
+  "cache_publication": {
+    "publication_line": "build cache: published immutable engine/target, app/build",
+    "source_txt": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci\n",
+    "source_txt_sha256": "55a9b75df27e9bb8e772942be6bd158dc84f15c845cf930c7d7b11a2200ce812",
+    "snapshot_path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/cache/worktree-build/current",
+    "parts": [
+      "app",
+      "engine",
+      "source.txt"
+    ],
+    "snapshot_mtime_ns": 1791904417814834676,
+    "source_txt_mtime_ns": 1791904417814915385
+  },
+  "log_path": "/tmp/m2-488-exact-ci-03/local-ci.log",
+  "log_sha256": "44be83b79a84a10fb566e828fc5a20e053e2806ff32d1fef08f0300898781b3d",
+  "executed_steps_sha256": "9d60ee3369eadf11d3c1c277e8011516c7e062ceb7c71e558593c1cec93311e7",
+  "terminal": {
+    "finished_utc": "2026-10-13T15:13:42.819681+00:00",
+    "exit_code": 0,
+    "stopped_reason": null,
+    "elapsed_s": 801.3906126249931,
+    "minimum_free_bytes": 14007816192,
+    "free_after_bytes": 18338205696,
+    "log_sha256": "44be83b79a84a10fb566e828fc5a20e053e2806ff32d1fef08f0300898781b3d",
+    "localci_head": "beea2e6aa9a4cc82ce7c2b66947ad7c00ead577a",
+    "localci_tree": "871eb23b35a115c04b1cfe47a3276e6f6e3b6a35",
+    "localci_status": ""
+  },
+  "no_merge_performed": true
+}

@@ -1,0 +1,170 @@
+{
+  "result": "INCOMPLETE_DISK_GUARD",
+  "pr": 489,
+  "base": "da2810de9c12875bf9cf7a6059f2d47b856dbe16",
+  "head": "54036f436fc88d2a559ae8b47c4530332fe2bca8",
+  "tested_merge": "378ddb4574605c0eb08c429df4d460b6862af4c1",
+  "tree": "871eb23b35a115c04b1cfe47a3276e6f6e3b6a35",
+  "parents": [
+    "da2810de9c12875bf9cf7a6059f2d47b856dbe16",
+    "54036f436fc88d2a559ae8b47c4530332fe2bca8"
+  ],
+  "terminal": {
+    "finished_utc": "2026-10-13T14:46:08.158228+00:00",
+    "exit_code": -15,
+    "stopped_reason": "disk below authorized 4 GiB stop threshold",
+    "elapsed_s": 691.1923660419998,
+    "minimum_free_bytes": 3928317952,
+    "free_after_bytes": 3928313856,
+    "log_sha256": "44991f489cb07c94a2be07d857f9b74610aab6df5517897f55ee907340647742",
+    "localci_head": "378ddb4574605c0eb08c429df4d460b6862af4c1",
+    "localci_tree": "871eb23b35a115c04b1cfe47a3276e6f6e3b6a35",
+    "localci_status": ""
+  },
+  "wrapper_exit_code": 98,
+  "wrapper_exit_evidence": "runner.py exits98 when stopped_reason is set; also reported by root",
+  "completed_stage_count": 16,
+  "completed_stages": [
+    {
+      "name": "engine: Deployment targets",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Build cache helper",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Cargo profile key",
+      "seconds": 1
+    },
+    {
+      "name": "engine: Format",
+      "seconds": 1
+    },
+    {
+      "name": "engine: Clippy",
+      "seconds": 29
+    },
+    {
+      "name": "engine: JSON schemas up to date",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Fetch Natural Earth fixtures",
+      "seconds": 0
+    },
+    {
+      "name": "engine: Test",
+      "seconds": 412
+    },
+    {
+      "name": "engine: Label placement budget",
+      "seconds": 11
+    },
+    {
+      "name": "engine: Scene budget",
+      "seconds": 17
+    },
+    {
+      "name": "engine: Scene regression gate",
+      "seconds": 108
+    },
+    {
+      "name": "engine: CLI smoke render",
+      "seconds": 42
+    },
+    {
+      "name": "engine: CLI smoke render, SQL style",
+      "seconds": 1
+    },
+    {
+      "name": "engine: CLI smoke export",
+      "seconds": 4
+    },
+    {
+      "name": "app: Metal toolchain",
+      "seconds": 0
+    },
+    {
+      "name": "app: Cargo profile key",
+      "seconds": 1
+    }
+  ],
+  "rust": {
+    "passed": 1313,
+    "failed": 0,
+    "ignored": 8,
+    "suites": 63,
+    "GPU_required": true,
+    "terrain_fixtures_required": true
+  },
+  "python_tests": 21,
+  "benchmarks": {
+    "budget_stage_results": "All three engine label/scene/A-B stages completed successfully",
+    "budget_evidence": [
+      "placed 558 of 625 labels (503 greedily) from 5000 candidates in 4.308542ms (budget 100ms)",
+      "Natural Earth 1:110 m, 433 items: build_scene 16.104667ms, render_rgba 3.016167ms (budget 100ms each)",
+      "Natural Earth 1:10 m countries: build_scene 30.88025ms (budget 50ms; the first build, which simplifies them, 366.705334ms)",
+      "1000000 points from GeoParquet: first canvas frame in 1.084641958s, Metal (budget 2s and its 3s ceiling, SCENE_BUDGET_FACTOR=1.5)"
+    ],
+    "AB_rows": [
+      "build_scene natural earth 110m: median 16.490 ms against 16.460 ms, 100 rounds interleaved in 4 s: -0.4 % (median of the rounds; middle half -4.1 to +4.3 %; tolerance +10 %) ok",
+      "render_rgba natural earth 110m: median 3.081 ms against 3.082 ms, 100 rounds interleaved in 3 s: -0.1 % (median of the rounds; middle half -2.9 to +2.9 %; tolerance +10 %) ok",
+      "build_scene 1M lines 1:25k: median 13.299 ms against 13.297 ms, 100 rounds interleaved in 3 s: +0.7 % (median of the rounds; middle half -4.4 to +4.9 %; tolerance +10 %) ok",
+      "first frame 1M points: median 1099.227 ms against 1081.784 ms, 12 rounds interleaved in 29 s: +2.8 % (median of the rounds; middle half +0.1 to +3.4 %; tolerance +10 %) ok"
+    ],
+    "AB_percent_changes": [
+      -0.4,
+      -0.1,
+      0.7,
+      2.8
+    ],
+    "maximum_AB_regression_percent": 2.8,
+    "gate_limit_percent": 10
+  },
+  "incomplete_stage": "app: Build engine XCFramework and Swift bindings",
+  "incomplete_stage_detail": "Rust release compilation printed Finished, but the encompassing XCFramework/bindings step did not complete normally.",
+  "unstarted_stages": [
+    "app: Generate and build the app",
+    "app: App unit tests"
+  ],
+  "app_tests": {
+    "executed": false,
+    "passed": null
+  },
+  "full_ci_pass": false,
+  "cache_publication": false,
+  "final_native_performed": false,
+  "preserved_generated_workflow_files": [
+    {
+      "source": "/var/folders/68/q8nb1bjn0rg5psdzxn3mgcyc0000gn/T/localci-489-AgF6/steps.sh",
+      "path": "/tmp/m2-488-exact-ci-02/executed-steps.sh",
+      "sha256": "9d60ee3369eadf11d3c1c277e8011516c7e062ceb7c71e558593c1cec93311e7",
+      "bytes": 12360
+    },
+    {
+      "source": "/var/folders/68/q8nb1bjn0rg5psdzxn3mgcyc0000gn/T/localci-489-AgF6/github_output",
+      "path": "/tmp/m2-488-exact-ci-02/executed-github_output",
+      "sha256": "2745e41481ac4f045db79ce76f6acf4fb7446d2372cc77c13c1dcc88273d0d15",
+      "bytes": 88
+    }
+  ],
+  "env": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "CARTO_REQUIRE_GPU": "1",
+    "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+    "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+    "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+  },
+  "log_sha256": "0bf52b48f4f0531fd1ae267f7c2ed8d1574a563bce5e5b33f95cf41cd9e87f35",
+  "post_terminal_log_append": {
+    "terminal_prefix_bytes": 146590,
+    "terminal_prefix_sha256": "44991f489cb07c94a2be07d857f9b74610aab6df5517897f55ee907340647742",
+    "final_log_bytes": 146665,
+    "final_log_sha256": "0bf52b48f4f0531fd1ae267f7c2ed8d1574a563bce5e5b33f95cf41cd9e87f35",
+    "appended_bytes": 75,
+    "exact_appended_text": "scripts/local-ci.sh: line 73: 79467 Terminated: 15          bash \"$script\"\n"
+  },
+  "note": "Unit cache-helper tests print their own fixture publication messages; these are not final CI cache publication."
+}

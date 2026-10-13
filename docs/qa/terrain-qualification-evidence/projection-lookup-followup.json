@@ -1,0 +1,177 @@
+{
+  "schema": "carto320-projection-closeout-v1",
+  "status": "ACCEPTED_DEPENDENCY_NOT_FINAL_320_QUALIFICATION",
+  "date": "2026-10-13",
+  "issue": 490,
+  "pr": 491,
+  "published_evidence": "https://github.com/johnymontana/better-cartography/pull/491#issuecomment-6147900856",
+  "source": {
+    "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+    "head": "28c31b26626a89afc62bd1094e43a07d3d10c9ba",
+    "tested_merge": "3537b9dc9c2bccfbb7854565016ec17c344bd570",
+    "actual_merge": "da2810de9c12875bf9cf7a6059f2d47b856dbe16",
+    "tested_and_merged_tree": "05b46d2f78bde8f05b396ad04627576d8344d816",
+    "merge_parents_verified_from_local_git": true
+  },
+  "prior_failure": {
+    "scope": "Original PR489 exact CI projection lookup failure remains preserved in the committed #490 report. The standalone native race reproducer establishes the unsafe mechanism, not the exact unlogged historical interleaving.",
+    "report": "https://github.com/johnymontana/better-cartography/blob/28c31b26626a89afc62bd1094e43a07d3d10c9ba/docs/qa/terrain-projection-lookup.md"
+  },
+  "first_ci_attempt": {
+    "receipt": "projection-490/first-ci-incomplete.json",
+    "result": "INCOMPLETE_DISK_GUARD",
+    "completed_stages": 18,
+    "observed_app_tests": 114,
+    "normal_app_test_command_exit": false,
+    "full_ci_pass": false,
+    "cache_published": false
+  },
+  "completed_ci": {
+    "receipt": "projection-490/ci-receipt.json",
+    "result": "PASS",
+    "stages": 19,
+    "rust": {
+      "passed": 1289,
+      "failed": 0,
+      "ignored": 8,
+      "suites": 63,
+      "GPU_required": true,
+      "terrain_fixtures_required": true
+    },
+    "app": {
+      "passed": 114,
+      "suites": 16
+    },
+    "python": 21,
+    "max_scene_ab_regression_percent": 0.6,
+    "immutable_cache_publication_observed": true,
+    "cache_retention_not_asserted": true
+  },
+  "native": {
+    "receipt": "projection-490/acceptance.json",
+    "result": "PASS",
+    "scope": "Healthy startup, visible current Final and one fixed-extent native PNG compared to same-source CLI and historical501f control.",
+    "profiles": {
+      "swift_app": "Debug",
+      "rust_ffi": "Release",
+      "cli": "Debug"
+    },
+    "output": [
+      1181,
+      1181,
+      "RGBA"
+    ],
+    "all_encoded_and_decoded_png_bytes_and_pgw_prj_equal": true,
+    "input_packages_unchanged": true,
+    "presentation_observations": [
+      "Background screenshot blank despite Final-ready state.",
+      "Raising the same document window exposed Final relief without parameter/view changes. Both screenshots retained."
+    ],
+    "quit": "Process absence after Cmd-Q; exit code not observed.",
+    "performance_claim": false,
+    "repeat_offline_repair_or_all_formats_claim": false
+  },
+  "retention": {
+    "copied": [
+      {
+        "path": "projection-490/ci-receipt.json",
+        "source": "/tmp/m2-490-exact-ci-02/ci-receipt.json",
+        "bytes": 5277,
+        "sha256": "5bfc1afd80f8dabd599ebb6f54fa1007b9611be7a3b2404eca5c0d97c73075ec"
+      },
+      {
+        "path": "projection-490/first-ci-incomplete.json",
+        "source": "/tmp/m2-490-exact-ci/interrupted-receipt.json",
+        "bytes": 2414,
+        "sha256": "3194fcf05d3442f1ecdfaf416045825db52963a131828c41a8d5954d55954dae"
+      },
+      {
+        "path": "projection-490/acceptance.json",
+        "source": "/tmp/m2-490-native/acceptance.json",
+        "bytes": 4898,
+        "sha256": "f46252e63ab6c8684141b1e51d792e99af36df2cb95d33c4c2bf8d91c44967b9"
+      },
+      {
+        "path": "projection-490/qa-product-receipt.json",
+        "source": "/tmp/m2-490-native/qa-product-receipt.json",
+        "bytes": 80319,
+        "sha256": "11c119eac359bf4c914d9651239c7a1683a5f3498ed303f47f4b5d07a4b66c54"
+      },
+      {
+        "path": "projection-490/runtime-identity.json",
+        "source": "/tmp/m2-490-native/runtime-identity.json",
+        "bytes": 308,
+        "sha256": "7d0cbd6715dca49ddbc4c59de0dcc01c4e7f29185454f187247442eccd1990b8"
+      },
+      {
+        "path": "projection-490/input-copy.json",
+        "source": "/tmp/m2-490-native/input-copy.json",
+        "bytes": 9745,
+        "sha256": "6cc8e2da290789fef499944fa010bae8d33391074816152e3c85fff409d251b4"
+      },
+      {
+        "path": "projection-490/input-and-quit.json",
+        "source": "/tmp/m2-490-native/input-and-quit.json",
+        "bytes": 969,
+        "sha256": "0c500bf6902b7eb9d90f53ef98a0842fbf4d1654bfc7c8a4562c22f5de305976"
+      },
+      {
+        "path": "projection-490/output-comparison.json",
+        "source": "/tmp/m2-490-native/output-comparison.json",
+        "bytes": 3473,
+        "sha256": "59b55aa179cb021698935a0495489b384e3bd449d70c491c3bbf571cd4fe170c"
+      },
+      {
+        "path": "projection-490/cli-export.json",
+        "source": "/tmp/m2-490-native/cli-export.json",
+        "bytes": 954,
+        "sha256": "6a1c60bebacc67935ba2a8bace9e7f919bb53171dd545392150bebdcfa530c6f"
+      },
+      {
+        "path": "projection-490/final-ready.txt",
+        "source": "/tmp/m2-490-native/final-ready.txt",
+        "bytes": 2326,
+        "sha256": "f75f1adf193854bcbca2c18a2543ffb14e2eaba01d013192ee5fbfc4d9d30c86"
+      },
+      {
+        "path": "projection-490/final-exposed.txt",
+        "source": "/tmp/m2-490-native/final-exposed.txt",
+        "bytes": 2326,
+        "sha256": "f75f1adf193854bcbca2c18a2543ffb14e2eaba01d013192ee5fbfc4d9d30c86"
+      },
+      {
+        "path": "projection-490/final-ready.png",
+        "source": "/tmp/m2-490-native/final-ready.png",
+        "bytes": 122261,
+        "sha256": "ae3e8bd179fadb9571e191219bb682b376f34b79a0fb047be9987358bd09deaf"
+      },
+      {
+        "path": "projection-490/final-exposed.png",
+        "source": "/tmp/m2-490-native/final-exposed.png",
+        "bytes": 256151,
+        "sha256": "ce044efba17d47080ad00a737ba4d26c21731c6edd583f3b502ede26362ab803"
+      },
+      {
+        "path": "projection-490/export-settings.txt",
+        "source": "/tmp/m2-490-native/export-settings.txt",
+        "bytes": 3493,
+        "sha256": "0f4c52eacd289c70a6125a61f1e9157c975539da0942d82a0f9725b8459fde14"
+      },
+      {
+        "path": "projection-490/export-completed.txt",
+        "source": "/tmp/m2-490-native/export-completed.txt",
+        "bytes": 431,
+        "sha256": "bbd583ba38aa3067e4dca46d9a6b7c93261a634c4448908857350449f5b63781"
+      }
+    ],
+    "copied_bytes": 495345,
+    "omitted": "No binaries, DEMs, full duplicate CI log or duplicate exported PNG files. Exact output hashes/comparison retained; referenced /tmp originals remain local historical paths, not public permanent storage."
+  },
+  "final_320_boundary": {
+    "measured_source_unchanged": "501f43962bac9fad6746940e0a83cd4078d4608c",
+    "historical_payloads_unchanged": 24,
+    "measurements_rerun": false,
+    "owner_warm_2048_p95_limit_seconds": "strictly <3.0; original <=2.0 reference/misses retained",
+    "remaining": "PR489 current-base CI/native/merge, final combined Release88preview/44export + scoped memory/export-cancel followups, PR487 exact CI and final40owner acceptance."
+  }
+}

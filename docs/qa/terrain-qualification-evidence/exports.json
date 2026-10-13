@@ -1,0 +1,3930 @@
+{
+  "cohorts": [
+    {
+      "baseline_sampled_peaks_bytes": {
+        "loaded_baseline": 35946496,
+        "process_baseline": 31080448,
+        "settled_baseline": 143671296
+      },
+      "exit": 0,
+      "limitations": "Export timings, not a native preview qualification. Shared ledger high-water is process cumulative. ps sampled maximum is a lower bound; time -l is separate absolute process peak. Fresh immutable job/executor each iteration, one process/Engine for all eleven. No outlier deletion.",
+      "outputs": {
+        "attempts.jsonl": {
+          "bytes": 13154,
+          "sha256": "d7a7f47940e084a4f9113dd5e5929d0ccd01943aa7e63c35f949e8905b1305c3"
+        },
+        "phase": {
+          "bytes": 16,
+          "sha256": "529f4c0a0a84d2ebe674101b2aee5b0c19eef7bf71f55533737703708b5c0bd2"
+        },
+        "pid": {
+          "bytes": 5,
+          "sha256": "c45e10b20a09a7ee060b4f5d453af8f69e55f5a4ac97acd5f51f8ffafbe10b96"
+        },
+        "sample-00.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-00.png": {
+          "bytes": 298290,
+          "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+        },
+        "sample-00.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-01.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-01.png": {
+          "bytes": 298290,
+          "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+        },
+        "sample-01.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-02.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-02.png": {
+          "bytes": 298290,
+          "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+        },
+        "sample-02.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-03.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-03.png": {
+          "bytes": 298290,
+          "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+        },
+        "sample-03.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-04.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-04.png": {
+          "bytes": 298290,
+          "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+        },
+        "sample-04.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-05.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-05.png": {
+          "bytes": 298290,
+          "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+        },
+        "sample-05.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-06.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-06.png": {
+          "bytes": 298290,
+          "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+        },
+        "sample-06.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-07.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-07.png": {
+          "bytes": 298290,
+          "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+        },
+        "sample-07.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-08.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-08.png": {
+          "bytes": 298290,
+          "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+        },
+        "sample-08.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-09.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-09.png": {
+          "bytes": 298290,
+          "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+        },
+        "sample-09.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-10.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-10.png": {
+          "bytes": 298290,
+          "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+        },
+        "sample-10.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        }
+      },
+      "policy_memory_cap_bytes": 2147483648,
+      "ps_sampled_peak_bytes": 143671296,
+      "records": [
+        {
+          "event": "opened",
+          "open_seconds": 0.027266917
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.233823875,
+          "event": "export",
+          "height": 1181,
+          "index": 0,
+          "kind": "cold",
+          "output": "{run}/exports/alps-mattertal-classic/job/sample-00.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 66,
+            "capture_attempts": 1,
+            "capture_ns": 9241250,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 6269210,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 823958,
+            "encoder_write_ns": 58601251,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 94017380,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 30,
+            "prepare_attempts": 1,
+            "prepare_ns": 101506208,
+            "publication_ns": 7741916,
+            "run_attempts": 1,
+            "run_ns": 3122617583,
+            "saturated": false,
+            "scene_build_ns": 41625,
+            "sidecars_ns": 938750,
+            "snapshot_finish_ns": 10167,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 101460458,
+            "terrain_render_ns": 2969582793,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 1831,
+              "gpu_ns": 1225193,
+              "node_wall_ns": 27026962,
+              "readback_ns": 964289,
+              "saturated": false,
+              "source_ns": 2228032377,
+              "upload_ns": 460962,
+              "warp_ns": 2968700415
+            },
+            "worker_open_ns": 75674416
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.165447416,
+          "event": "export",
+          "height": 1181,
+          "index": 1,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-classic/job/sample-01.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 66,
+            "capture_attempts": 1,
+            "capture_ns": 60292,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 6000622,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 623916,
+            "encoder_write_ns": 59231709,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 94017380,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 30,
+            "prepare_attempts": 1,
+            "prepare_ns": 79993458,
+            "publication_ns": 6748541,
+            "run_attempts": 1,
+            "run_ns": 3085341584,
+            "saturated": false,
+            "scene_build_ns": 6958,
+            "sidecars_ns": 735583,
+            "snapshot_finish_ns": 9292,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 79984250,
+            "terrain_render_ns": 2955079250,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 1833,
+              "gpu_ns": 1102646,
+              "node_wall_ns": 27365959,
+              "readback_ns": 896289,
+              "saturated": false,
+              "source_ns": 2214612873,
+              "upload_ns": 467086,
+              "warp_ns": 2954155290
+            },
+            "worker_open_ns": 53882333
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.170929292,
+          "event": "export",
+          "height": 1181,
+          "index": 2,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-classic/job/sample-02.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 66,
+            "capture_attempts": 1,
+            "capture_ns": 74167,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5772418,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 317292,
+            "encoder_write_ns": 59168332,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 94017380,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 30,
+            "prepare_attempts": 1,
+            "prepare_ns": 80485750,
+            "publication_ns": 10166541,
+            "run_attempts": 1,
+            "run_ns": 3090317458,
+            "saturated": false,
+            "scene_build_ns": 10000,
+            "sidecars_ns": 681584,
+            "snapshot_finish_ns": 8542,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 80473166,
+            "terrain_render_ns": 2957208421,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 1292,
+              "gpu_ns": 1118025,
+              "node_wall_ns": 27274796,
+              "readback_ns": 788499,
+              "saturated": false,
+              "source_ns": 2216688206,
+              "upload_ns": 471168,
+              "warp_ns": 2956273835
+            },
+            "worker_open_ns": 54501500
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.183606375,
+          "event": "export",
+          "height": 1181,
+          "index": 3,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-classic/job/sample-03.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 66,
+            "capture_attempts": 1,
+            "capture_ns": 59208,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5892084,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 734250,
+            "encoder_write_ns": 59138708,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 94017380,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 30,
+            "prepare_attempts": 1,
+            "prepare_ns": 78547125,
+            "publication_ns": 7771500,
+            "run_attempts": 1,
+            "run_ns": 3104950500,
+            "saturated": false,
+            "scene_build_ns": 6500,
+            "sidecars_ns": 706417,
+            "snapshot_finish_ns": 8875,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 78538292,
+            "terrain_render_ns": 2975741665,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 1751,
+              "gpu_ns": 1479403,
+              "node_wall_ns": 27325121,
+              "readback_ns": 879377,
+              "saturated": false,
+              "source_ns": 2232507374,
+              "upload_ns": 488747,
+              "warp_ns": 2974760460
+            },
+            "worker_open_ns": 52170333
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.180930125,
+          "event": "export",
+          "height": 1181,
+          "index": 4,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-classic/job/sample-04.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 66,
+            "capture_attempts": 1,
+            "capture_ns": 60917,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5806670,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 654375,
+            "encoder_write_ns": 58901667,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 94017380,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 30,
+            "prepare_attempts": 1,
+            "prepare_ns": 79932834,
+            "publication_ns": 17552958,
+            "run_attempts": 1,
+            "run_ns": 3100884167,
+            "saturated": false,
+            "scene_build_ns": 6833,
+            "sidecars_ns": 711333,
+            "snapshot_finish_ns": 8125,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 79923459,
+            "terrain_render_ns": 2962353751,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 2253,
+              "gpu_ns": 1666067,
+              "node_wall_ns": 25272338,
+              "readback_ns": 681540,
+              "saturated": false,
+              "source_ns": 2222574629,
+              "upload_ns": 493415,
+              "warp_ns": 2961378331
+            },
+            "worker_open_ns": 51784500
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.185387583,
+          "event": "export",
+          "height": 1181,
+          "index": 5,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-classic/job/sample-05.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 66,
+            "capture_attempts": 1,
+            "capture_ns": 76875,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5907336,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 581875,
+            "encoder_write_ns": 58824667,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 94017380,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 30,
+            "prepare_attempts": 1,
+            "prepare_ns": 81499500,
+            "publication_ns": 5080292,
+            "run_attempts": 1,
+            "run_ns": 3103758417,
+            "saturated": false,
+            "scene_build_ns": 7792,
+            "sidecars_ns": 644708,
+            "snapshot_finish_ns": 10083,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 81488958,
+            "terrain_render_ns": 2973236540,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 1878,
+              "gpu_ns": 2313817,
+              "node_wall_ns": 27408831,
+              "readback_ns": 863705,
+              "saturated": false,
+              "source_ns": 2229695913,
+              "upload_ns": 465084,
+              "warp_ns": 2972314583
+            },
+            "worker_open_ns": 56790083
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.172185917,
+          "event": "export",
+          "height": 1181,
+          "index": 6,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-classic/job/sample-06.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 66,
+            "capture_attempts": 1,
+            "capture_ns": 62417,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5901917,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 241625,
+            "encoder_write_ns": 58439293,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 94017380,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 30,
+            "prepare_attempts": 1,
+            "prepare_ns": 79024375,
+            "publication_ns": 6282583,
+            "run_attempts": 1,
+            "run_ns": 3093048208,
+            "saturated": false,
+            "scene_build_ns": 6708,
+            "sidecars_ns": 724709,
+            "snapshot_finish_ns": 8375,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 79015042,
+            "terrain_render_ns": 2963483085,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 1791,
+              "gpu_ns": 1324275,
+              "node_wall_ns": 26907993,
+              "readback_ns": 829041,
+              "saturated": false,
+              "source_ns": 2224283165,
+              "upload_ns": 460834,
+              "warp_ns": 2962613874
+            },
+            "worker_open_ns": 55417000
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.187296666,
+          "event": "export",
+          "height": 1181,
+          "index": 7,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-classic/job/sample-07.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 66,
+            "capture_attempts": 1,
+            "capture_ns": 61500,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5667921,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 255000,
+            "encoder_write_ns": 58927543,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 94017380,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 30,
+            "prepare_attempts": 1,
+            "prepare_ns": 78842000,
+            "publication_ns": 14861792,
+            "run_attempts": 1,
+            "run_ns": 3108350667,
+            "saturated": false,
+            "scene_build_ns": 6584,
+            "sidecars_ns": 710083,
+            "snapshot_finish_ns": 8084,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 78832750,
+            "terrain_render_ns": 2973181252,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 2416,
+              "gpu_ns": 1764988,
+              "node_wall_ns": 28685796,
+              "readback_ns": 732831,
+              "saturated": false,
+              "source_ns": 2229799873,
+              "upload_ns": 474624,
+              "warp_ns": 2972230922
+            },
+            "worker_open_ns": 52405833
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.163948167,
+          "event": "export",
+          "height": 1181,
+          "index": 8,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-classic/job/sample-08.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 66,
+            "capture_attempts": 1,
+            "capture_ns": 77000,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5808457,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 670542,
+            "encoder_write_ns": 58634583,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 94017380,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 30,
+            "prepare_attempts": 1,
+            "prepare_ns": 81386584,
+            "publication_ns": 8962000,
+            "run_attempts": 1,
+            "run_ns": 3082432750,
+            "saturated": false,
+            "scene_build_ns": 6916,
+            "sidecars_ns": 699041,
+            "snapshot_finish_ns": 8750,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 81377000,
+            "terrain_render_ns": 2952916873,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 1792,
+              "gpu_ns": 1848277,
+              "node_wall_ns": 26706211,
+              "readback_ns": 752873,
+              "saturated": false,
+              "source_ns": 2215410287,
+              "upload_ns": 456328,
+              "warp_ns": 2952112377
+            },
+            "worker_open_ns": 52028167
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.165168042,
+          "event": "export",
+          "height": 1181,
+          "index": 9,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-classic/job/sample-09.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 66,
+            "capture_attempts": 1,
+            "capture_ns": 59833,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5609709,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 268250,
+            "encoder_write_ns": 61057167,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 94017380,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 30,
+            "prepare_attempts": 1,
+            "prepare_ns": 78428791,
+            "publication_ns": 6181542,
+            "run_attempts": 1,
+            "run_ns": 3086629750,
+            "saturated": false,
+            "scene_build_ns": 7125,
+            "sidecars_ns": 706250,
+            "snapshot_finish_ns": 8625,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 78419666,
+            "terrain_render_ns": 2954786001,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 2037,
+              "gpu_ns": 1846355,
+              "node_wall_ns": 27334295,
+              "readback_ns": 715746,
+              "saturated": false,
+              "source_ns": 2215735913,
+              "upload_ns": 490416,
+              "warp_ns": 2953955752
+            },
+            "worker_open_ns": 55143333
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.166659875,
+          "event": "export",
+          "height": 1181,
+          "index": 10,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-classic/job/sample-10.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 66,
+            "capture_attempts": 1,
+            "capture_ns": 62583,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5836668,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 176083,
+            "encoder_write_ns": 58415125,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 94017380,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 30,
+            "prepare_attempts": 1,
+            "prepare_ns": 80039458,
+            "publication_ns": 6415500,
+            "run_attempts": 1,
+            "run_ns": 3086505375,
+            "saturated": false,
+            "scene_build_ns": 7209,
+            "sidecars_ns": 677500,
+            "snapshot_finish_ns": 8667,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 80030833,
+            "terrain_render_ns": 2958020459,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 1493,
+              "gpu_ns": 2253443,
+              "node_wall_ns": 25905417,
+              "readback_ns": 743833,
+              "saturated": false,
+              "source_ns": 2220248625,
+              "upload_ns": 462378,
+              "warp_ns": 2957200456
+            },
+            "worker_open_ns": 53723666
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "attempts": 11,
+          "event": "finished",
+          "failures": 0
+        }
+      ],
+      "rss_samples": 343,
+      "status": "RECORDED",
+      "time_maximum_rss_bytes": 143720448,
+      "timeout": false,
+      "unmet": [],
+      "warm_inclusive": {
+        "count": 10,
+        "max_seconds": 3.187296666,
+        "p50_seconds": 3.1715576045000002,
+        "p95_seconds": 3.187296666
+      },
+      "workload": "alps-mattertal-classic"
+    },
+    {
+      "baseline_sampled_peaks_bytes": {
+        "loaded_baseline": 71909376,
+        "process_baseline": 31129600,
+        "settled_baseline": 208617472
+      },
+      "exit": 0,
+      "limitations": "Export timings, not a native preview qualification. Shared ledger high-water is process cumulative. ps sampled maximum is a lower bound; time -l is separate absolute process peak. Fresh immutable job/executor each iteration, one process/Engine for all eleven. No outlier deletion.",
+      "outputs": {
+        "attempts.jsonl": {
+          "bytes": 14502,
+          "sha256": "4c8fc3633e4b015e7b6f24b83703204c6d5722595f1cacaa18ca6547eb3968d8"
+        },
+        "phase": {
+          "bytes": 16,
+          "sha256": "529f4c0a0a84d2ebe674101b2aee5b0c19eef7bf71f55533737703708b5c0bd2"
+        },
+        "pid": {
+          "bytes": 5,
+          "sha256": "5b5843bcde279bbe21f4165e970e255032c5fd2846525cfa7f35ffb5d0b21b57"
+        },
+        "sample-00.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-00.png": {
+          "bytes": 362199,
+          "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+        },
+        "sample-00.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-01.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-01.png": {
+          "bytes": 362199,
+          "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+        },
+        "sample-01.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-02.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-02.png": {
+          "bytes": 362199,
+          "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+        },
+        "sample-02.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-03.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-03.png": {
+          "bytes": 362199,
+          "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+        },
+        "sample-03.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-04.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-04.png": {
+          "bytes": 362199,
+          "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+        },
+        "sample-04.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-05.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-05.png": {
+          "bytes": 362199,
+          "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+        },
+        "sample-05.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-06.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-06.png": {
+          "bytes": 362199,
+          "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+        },
+        "sample-06.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-07.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-07.png": {
+          "bytes": 362199,
+          "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+        },
+        "sample-07.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-08.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-08.png": {
+          "bytes": 362199,
+          "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+        },
+        "sample-08.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-09.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-09.png": {
+          "bytes": 362199,
+          "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+        },
+        "sample-09.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "sample-10.pgw": {
+          "bytes": 79,
+          "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+        },
+        "sample-10.png": {
+          "bytes": 362199,
+          "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+        },
+        "sample-10.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        }
+      },
+      "policy_memory_cap_bytes": 2147483648,
+      "ps_sampled_peak_bytes": 209387520,
+      "records": [
+        {
+          "event": "opened",
+          "open_seconds": 0.087893334
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 4.0557395,
+          "event": "export",
+          "height": 1181,
+          "index": 0,
+          "kind": "cold",
+          "output": "{run}/exports/alps-mattertal-swiss-mask-tint/job/sample-00.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 330,
+            "capture_attempts": 1,
+            "capture_ns": 7024167,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 6157000,
+            "cpu_nodes": 135,
+            "encoder_finish_ns": 274000,
+            "encoder_write_ns": 77174499,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 8,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 139057704,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 15,
+            "prepare_attempts": 1,
+            "prepare_ns": 171256542,
+            "publication_ns": 10060416,
+            "run_attempts": 1,
+            "run_ns": 3877260875,
+            "saturated": false,
+            "scene_build_ns": 21916,
+            "sidecars_ns": 998000,
+            "snapshot_finish_ns": 14208,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 155584917,
+            "terrain_render_ns": 3702918047,
+            "warp": {
+              "cpu_ns": 135683588,
+              "crop_ns": 1750,
+              "gpu_ns": 577493,
+              "node_wall_ns": 155437167,
+              "readback_ns": 775582,
+              "saturated": false,
+              "source_ns": 2830802416,
+              "upload_ns": 623375,
+              "warp_ns": 3701806749
+            },
+            "worker_open_ns": 76737375
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.9677356660000003,
+          "event": "export",
+          "height": 1181,
+          "index": 1,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-swiss-mask-tint/job/sample-01.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 330,
+            "capture_attempts": 1,
+            "capture_ns": 111708,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5852001,
+            "cpu_nodes": 135,
+            "encoder_finish_ns": 642958,
+            "encoder_write_ns": 77131876,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 8,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 139057704,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 15,
+            "prepare_attempts": 1,
+            "prepare_ns": 141562625,
+            "publication_ns": 9773791,
+            "run_attempts": 1,
+            "run_ns": 3826001875,
+            "saturated": false,
+            "scene_build_ns": 7000,
+            "sidecars_ns": 688750,
+            "snapshot_finish_ns": 17750,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 132430875,
+            "terrain_render_ns": 3675810708,
+            "warp": {
+              "cpu_ns": 133929510,
+              "crop_ns": 1456,
+              "gpu_ns": 715785,
+              "node_wall_ns": 154452167,
+              "readback_ns": 749749,
+              "saturated": false,
+              "source_ns": 2809933793,
+              "upload_ns": 593750,
+              "warp_ns": 3674862126
+            },
+            "worker_open_ns": 53042250
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.950124625,
+          "event": "export",
+          "height": 1181,
+          "index": 2,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-swiss-mask-tint/job/sample-02.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 330,
+            "capture_attempts": 1,
+            "capture_ns": 114500,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5648207,
+            "cpu_nodes": 135,
+            "encoder_finish_ns": 755084,
+            "encoder_write_ns": 75928042,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 8,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 139057704,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 15,
+            "prepare_attempts": 1,
+            "prepare_ns": 140879042,
+            "publication_ns": 8196708,
+            "run_attempts": 1,
+            "run_ns": 3809072667,
+            "saturated": false,
+            "scene_build_ns": 7167,
+            "sidecars_ns": 702958,
+            "snapshot_finish_ns": 14375,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 132136709,
+            "terrain_render_ns": 3660622082,
+            "warp": {
+              "cpu_ns": 133857883,
+              "crop_ns": 1085,
+              "gpu_ns": 609034,
+              "node_wall_ns": 154741371,
+              "readback_ns": 699373,
+              "saturated": false,
+              "source_ns": 2797828170,
+              "upload_ns": 604208,
+              "warp_ns": 3659784921
+            },
+            "worker_open_ns": 53755792
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.960377208,
+          "event": "export",
+          "height": 1181,
+          "index": 3,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-swiss-mask-tint/job/sample-03.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 330,
+            "capture_attempts": 1,
+            "capture_ns": 124083,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5919917,
+            "cpu_nodes": 135,
+            "encoder_finish_ns": 845291,
+            "encoder_write_ns": 76414459,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 8,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 139057704,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 15,
+            "prepare_attempts": 1,
+            "prepare_ns": 142548667,
+            "publication_ns": 7088625,
+            "run_attempts": 1,
+            "run_ns": 3817645250,
+            "saturated": false,
+            "scene_build_ns": 7167,
+            "sidecars_ns": 705875,
+            "snapshot_finish_ns": 16708,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 133654750,
+            "terrain_render_ns": 3667802165,
+            "warp": {
+              "cpu_ns": 135076867,
+              "crop_ns": 1290,
+              "gpu_ns": 638203,
+              "node_wall_ns": 153831035,
+              "readback_ns": 745666,
+              "saturated": false,
+              "source_ns": 2803283126,
+              "upload_ns": 605836,
+              "warp_ns": 3666905334
+            },
+            "worker_open_ns": 55446584
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.958370958,
+          "event": "export",
+          "height": 1181,
+          "index": 4,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-swiss-mask-tint/job/sample-04.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 330,
+            "capture_attempts": 1,
+            "capture_ns": 123709,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5467127,
+            "cpu_nodes": 135,
+            "encoder_finish_ns": 811917,
+            "encoder_write_ns": 76294248,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 8,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 139057704,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 15,
+            "prepare_attempts": 1,
+            "prepare_ns": 140297583,
+            "publication_ns": 10081375,
+            "run_attempts": 1,
+            "run_ns": 3817894333,
+            "saturated": false,
+            "scene_build_ns": 6583,
+            "sidecars_ns": 695291,
+            "snapshot_finish_ns": 15000,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 131458000,
+            "terrain_render_ns": 3669312123,
+            "warp": {
+              "cpu_ns": 135020088,
+              "crop_ns": 1376,
+              "gpu_ns": 1405451,
+              "node_wall_ns": 154698154,
+              "readback_ns": 679459,
+              "saturated": false,
+              "source_ns": 2805623835,
+              "upload_ns": 639793,
+              "warp_ns": 3668480167
+            },
+            "worker_open_ns": 52457750
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.94928825,
+          "event": "export",
+          "height": 1181,
+          "index": 5,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-swiss-mask-tint/job/sample-05.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 330,
+            "capture_attempts": 1,
+            "capture_ns": 118625,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5539625,
+            "cpu_nodes": 135,
+            "encoder_finish_ns": 704666,
+            "encoder_write_ns": 76565333,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 8,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 139057704,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 15,
+            "prepare_attempts": 1,
+            "prepare_ns": 139640459,
+            "publication_ns": 9502042,
+            "run_attempts": 1,
+            "run_ns": 3809476125,
+            "saturated": false,
+            "scene_build_ns": 6500,
+            "sidecars_ns": 779792,
+            "snapshot_finish_ns": 13292,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 130940459,
+            "terrain_render_ns": 3660398000,
+            "warp": {
+              "cpu_ns": 134349373,
+              "crop_ns": 1540,
+              "gpu_ns": 944369,
+              "node_wall_ns": 154670847,
+              "readback_ns": 706082,
+              "saturated": false,
+              "source_ns": 2796673540,
+              "upload_ns": 605752,
+              "warp_ns": 3659562623
+            },
+            "worker_open_ns": 52888791
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.948668167,
+          "event": "export",
+          "height": 1181,
+          "index": 6,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-swiss-mask-tint/job/sample-06.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 330,
+            "capture_attempts": 1,
+            "capture_ns": 131583,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5719957,
+            "cpu_nodes": 135,
+            "encoder_finish_ns": 222083,
+            "encoder_write_ns": 76128542,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 8,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 139057704,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 15,
+            "prepare_attempts": 1,
+            "prepare_ns": 141011208,
+            "publication_ns": 7092750,
+            "run_attempts": 1,
+            "run_ns": 3807463750,
+            "saturated": false,
+            "scene_build_ns": 7417,
+            "sidecars_ns": 698584,
+            "snapshot_finish_ns": 14875,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 132210041,
+            "terrain_render_ns": 3661878208,
+            "warp": {
+              "cpu_ns": 134703123,
+              "crop_ns": 1167,
+              "gpu_ns": 516284,
+              "node_wall_ns": 154502789,
+              "readback_ns": 706710,
+              "saturated": false,
+              "source_ns": 2798906665,
+              "upload_ns": 584915,
+              "warp_ns": 3660989292
+            },
+            "worker_open_ns": 52701041
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.9414816249999998,
+          "event": "export",
+          "height": 1181,
+          "index": 7,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-swiss-mask-tint/job/sample-07.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 330,
+            "capture_attempts": 1,
+            "capture_ns": 126875,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5489663,
+            "cpu_nodes": 135,
+            "encoder_finish_ns": 289958,
+            "encoder_write_ns": 76055127,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 8,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 139057704,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 15,
+            "prepare_attempts": 1,
+            "prepare_ns": 140234000,
+            "publication_ns": 8401708,
+            "run_attempts": 1,
+            "run_ns": 3801063375,
+            "saturated": false,
+            "scene_build_ns": 6208,
+            "sidecars_ns": 683291,
+            "snapshot_finish_ns": 14542,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 131323000,
+            "terrain_render_ns": 3655435709,
+            "warp": {
+              "cpu_ns": 133466497,
+              "crop_ns": 1376,
+              "gpu_ns": 466495,
+              "node_wall_ns": 152685829,
+              "readback_ns": 604085,
+              "saturated": false,
+              "source_ns": 2796053874,
+              "upload_ns": 630001,
+              "warp_ns": 3654674751
+            },
+            "worker_open_ns": 51718458
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.993159833,
+          "event": "export",
+          "height": 1181,
+          "index": 8,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-swiss-mask-tint/job/sample-08.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 330,
+            "capture_attempts": 1,
+            "capture_ns": 112667,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5687833,
+            "cpu_nodes": 135,
+            "encoder_finish_ns": 625541,
+            "encoder_write_ns": 76727000,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 8,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 139057704,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 15,
+            "prepare_attempts": 1,
+            "prepare_ns": 140062500,
+            "publication_ns": 6055125,
+            "run_attempts": 1,
+            "run_ns": 3852922125,
+            "saturated": false,
+            "scene_build_ns": 6834,
+            "sidecars_ns": 706750,
+            "snapshot_finish_ns": 13750,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 131431083,
+            "terrain_render_ns": 3707352377,
+            "warp": {
+              "cpu_ns": 136010963,
+              "crop_ns": 1294,
+              "gpu_ns": 1088494,
+              "node_wall_ns": 155773197,
+              "readback_ns": 688251,
+              "saturated": false,
+              "source_ns": 2837555458,
+              "upload_ns": 597002,
+              "warp_ns": 3706413707
+            },
+            "worker_open_ns": 52268584
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.95894975,
+          "event": "export",
+          "height": 1181,
+          "index": 9,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-swiss-mask-tint/job/sample-09.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 330,
+            "capture_attempts": 1,
+            "capture_ns": 117042,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5748167,
+            "cpu_nodes": 135,
+            "encoder_finish_ns": 681916,
+            "encoder_write_ns": 76162376,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 8,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 139057704,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 15,
+            "prepare_attempts": 1,
+            "prepare_ns": 141633833,
+            "publication_ns": 6833375,
+            "run_attempts": 1,
+            "run_ns": 3817138375,
+            "saturated": false,
+            "scene_build_ns": 7125,
+            "sidecars_ns": 728333,
+            "snapshot_finish_ns": 18250,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 132803541,
+            "terrain_render_ns": 3671402710,
+            "warp": {
+              "cpu_ns": 134555619,
+              "crop_ns": 1077,
+              "gpu_ns": 348617,
+              "node_wall_ns": 155272177,
+              "readback_ns": 694916,
+              "saturated": false,
+              "source_ns": 2806322374,
+              "upload_ns": 589123,
+              "warp_ns": 3670495210
+            },
+            "worker_open_ns": 52138833
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 3.952410917,
+          "event": "export",
+          "height": 1181,
+          "index": 10,
+          "kind": "warm",
+          "output": "{run}/exports/alps-mattertal-swiss-mask-tint/job/sample-10.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 330,
+            "capture_attempts": 1,
+            "capture_ns": 114750,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5443915,
+            "cpu_nodes": 135,
+            "encoder_finish_ns": 230750,
+            "encoder_write_ns": 76393833,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 8,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 139057704,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 15,
+            "prepare_attempts": 1,
+            "prepare_ns": 141274708,
+            "publication_ns": 9216958,
+            "run_attempts": 1,
+            "run_ns": 3810957625,
+            "saturated": false,
+            "scene_build_ns": 6833,
+            "sidecars_ns": 737250,
+            "snapshot_finish_ns": 18041,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 132480875,
+            "terrain_render_ns": 3663236914,
+            "warp": {
+              "cpu_ns": 133659877,
+              "crop_ns": 1084,
+              "gpu_ns": 661367,
+              "node_wall_ns": 155267461,
+              "readback_ns": 720668,
+              "saturated": false,
+              "source_ns": 2798524586,
+              "upload_ns": 609876,
+              "warp_ns": 3662373542
+            },
+            "worker_open_ns": 52776667
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "attempts": 11,
+          "event": "finished",
+          "failures": 0
+        }
+      ],
+      "rss_samples": 421,
+      "status": "RECORDED",
+      "time_maximum_rss_bytes": 209780736,
+      "timeout": false,
+      "unmet": [],
+      "warm_inclusive": {
+        "count": 10,
+        "max_seconds": 3.993159833,
+        "p50_seconds": 3.9553909375,
+        "p95_seconds": 3.993159833
+      },
+      "workload": "alps-mattertal-swiss-mask-tint"
+    },
+    {
+      "baseline_sampled_peaks_bytes": {
+        "loaded_baseline": 35815424,
+        "process_baseline": 31064064,
+        "settled_baseline": 146964480
+      },
+      "exit": 0,
+      "limitations": "Export timings, not a native preview qualification. Shared ledger high-water is process cumulative. ps sampled maximum is a lower bound; time -l is separate absolute process peak. Fresh immutable job/executor each iteration, one process/Engine for all eleven. No outlier deletion.",
+      "outputs": {
+        "attempts.jsonl": {
+          "bytes": 13117,
+          "sha256": "64cc0e99191e654a74bd71b3a88f78ec414cf15927a0a4f896d8ce50a52f411e"
+        },
+        "phase": {
+          "bytes": 16,
+          "sha256": "529f4c0a0a84d2ebe674101b2aee5b0c19eef7bf71f55533737703708b5c0bd2"
+        },
+        "pid": {
+          "bytes": 5,
+          "sha256": "f36b9f995925d4e335975be391abc6f1d00e95fd749f4862f39756f62b7e2a47"
+        },
+        "sample-00.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-00.png": {
+          "bytes": 169208,
+          "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+        },
+        "sample-00.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-01.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-01.png": {
+          "bytes": 169208,
+          "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+        },
+        "sample-01.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-02.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-02.png": {
+          "bytes": 169208,
+          "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+        },
+        "sample-02.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-03.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-03.png": {
+          "bytes": 169208,
+          "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+        },
+        "sample-03.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-04.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-04.png": {
+          "bytes": 169208,
+          "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+        },
+        "sample-04.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-05.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-05.png": {
+          "bytes": 169208,
+          "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+        },
+        "sample-05.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-06.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-06.png": {
+          "bytes": 169208,
+          "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+        },
+        "sample-06.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-07.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-07.png": {
+          "bytes": 169208,
+          "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+        },
+        "sample-07.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-08.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-08.png": {
+          "bytes": 169208,
+          "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+        },
+        "sample-08.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-09.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-09.png": {
+          "bytes": 169208,
+          "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+        },
+        "sample-09.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-10.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-10.png": {
+          "bytes": 169208,
+          "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+        },
+        "sample-10.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        }
+      },
+      "policy_memory_cap_bytes": 2147483648,
+      "ps_sampled_peak_bytes": 146964480,
+      "records": [
+        {
+          "event": "opened",
+          "open_seconds": 0.018631875
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.181725542,
+          "event": "export",
+          "height": 1181,
+          "index": 0,
+          "kind": "cold",
+          "output": "{run}/exports/coast-somme-classic/job/sample-00.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 78,
+            "capture_attempts": 1,
+            "capture_ns": 8193084,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 6089914,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 186750,
+            "encoder_write_ns": 38316332,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 95985404,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 50,
+            "prepare_attempts": 1,
+            "prepare_ns": 98148625,
+            "publication_ns": 8138875,
+            "run_attempts": 1,
+            "run_ns": 2075124750,
+            "saturated": false,
+            "scene_build_ns": 22958,
+            "sidecars_ns": 838708,
+            "snapshot_finish_ns": 10167,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 98123584,
+            "terrain_render_ns": 1937354794,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 1961,
+              "gpu_ns": 3478722,
+              "node_wall_ns": 42700623,
+              "readback_ns": 1426425,
+              "saturated": false,
+              "source_ns": 1173561291,
+              "upload_ns": 725791,
+              "warp_ns": 1936385873
+            },
+            "worker_open_ns": 81075042
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.122029875,
+          "event": "export",
+          "height": 1181,
+          "index": 1,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-classic/job/sample-01.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 78,
+            "capture_attempts": 1,
+            "capture_ns": 62584,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5950334,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 216709,
+            "encoder_write_ns": 38824834,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 95985404,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 50,
+            "prepare_attempts": 1,
+            "prepare_ns": 80220625,
+            "publication_ns": 8461292,
+            "run_attempts": 1,
+            "run_ns": 2041697834,
+            "saturated": false,
+            "scene_build_ns": 7500,
+            "sidecars_ns": 679792,
+            "snapshot_finish_ns": 9125,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 80210209,
+            "terrain_render_ns": 1931671873,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 2335,
+              "gpu_ns": 4282849,
+              "node_wall_ns": 38227001,
+              "readback_ns": 968127,
+              "saturated": false,
+              "source_ns": 1173589456,
+              "upload_ns": 719079,
+              "warp_ns": 1930688165
+            },
+            "worker_open_ns": 53204417
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.129185667,
+          "event": "export",
+          "height": 1181,
+          "index": 2,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-classic/job/sample-02.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 78,
+            "capture_attempts": 1,
+            "capture_ns": 61667,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 6164294,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 226750,
+            "encoder_write_ns": 38550001,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 95985404,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 50,
+            "prepare_attempts": 1,
+            "prepare_ns": 81078000,
+            "publication_ns": 6659250,
+            "run_attempts": 1,
+            "run_ns": 2047983709,
+            "saturated": false,
+            "scene_build_ns": 7459,
+            "sidecars_ns": 662792,
+            "snapshot_finish_ns": 9542,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 81068041,
+            "terrain_render_ns": 1939444878,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 2753,
+              "gpu_ns": 4378432,
+              "node_wall_ns": 42192038,
+              "readback_ns": 1250253,
+              "saturated": false,
+              "source_ns": 1175470422,
+              "upload_ns": 718789,
+              "warp_ns": 1938427751
+            },
+            "worker_open_ns": 53190875
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.1047782919999998,
+          "event": "export",
+          "height": 1181,
+          "index": 3,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-classic/job/sample-03.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 78,
+            "capture_attempts": 1,
+            "capture_ns": 61709,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5787376,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 217666,
+            "encoder_write_ns": 38493624,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 95985404,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 50,
+            "prepare_attempts": 1,
+            "prepare_ns": 81075041,
+            "publication_ns": 5448209,
+            "run_attempts": 1,
+            "run_ns": 2023584417,
+            "saturated": false,
+            "scene_build_ns": 7541,
+            "sidecars_ns": 633917,
+            "snapshot_finish_ns": 9458,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 81065125,
+            "terrain_render_ns": 1917629665,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 1794,
+              "gpu_ns": 2708513,
+              "node_wall_ns": 36209710,
+              "readback_ns": 1054997,
+              "saturated": false,
+              "source_ns": 1166233293,
+              "upload_ns": 709457,
+              "warp_ns": 1916764166
+            },
+            "worker_open_ns": 52145334
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.10527275,
+          "event": "export",
+          "height": 1181,
+          "index": 4,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-classic/job/sample-04.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 78,
+            "capture_attempts": 1,
+            "capture_ns": 68542,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5582415,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 172833,
+            "encoder_write_ns": 38142790,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 95985404,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 50,
+            "prepare_attempts": 1,
+            "prepare_ns": 81367458,
+            "publication_ns": 5579792,
+            "run_attempts": 1,
+            "run_ns": 2023780208,
+            "saturated": false,
+            "scene_build_ns": 7625,
+            "sidecars_ns": 579333,
+            "snapshot_finish_ns": 9458,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 81357583,
+            "terrain_render_ns": 1918016542,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 1875,
+              "gpu_ns": 2315597,
+              "node_wall_ns": 40891413,
+              "readback_ns": 1079127,
+              "saturated": false,
+              "source_ns": 1163269125,
+              "upload_ns": 714913,
+              "warp_ns": 1917233333
+            },
+            "worker_open_ns": 52922000
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.113173625,
+          "event": "export",
+          "height": 1181,
+          "index": 5,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-classic/job/sample-05.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 78,
+            "capture_attempts": 1,
+            "capture_ns": 61292,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5805876,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 169750,
+            "encoder_write_ns": 38468873,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 95985404,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 50,
+            "prepare_attempts": 1,
+            "prepare_ns": 79651084,
+            "publication_ns": 7418084,
+            "run_attempts": 1,
+            "run_ns": 2033410375,
+            "saturated": false,
+            "scene_build_ns": 7084,
+            "sidecars_ns": 649583,
+            "snapshot_finish_ns": 8542,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 79641458,
+            "terrain_render_ns": 1924772000,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 2036,
+              "gpu_ns": 2446393,
+              "node_wall_ns": 41613168,
+              "readback_ns": 1150923,
+              "saturated": false,
+              "source_ns": 1168111207,
+              "upload_ns": 657327,
+              "warp_ns": 1923940252
+            },
+            "worker_open_ns": 53444708
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.104976209,
+          "event": "export",
+          "height": 1181,
+          "index": 6,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-classic/job/sample-06.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 78,
+            "capture_attempts": 1,
+            "capture_ns": 59041,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5682001,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 199292,
+            "encoder_write_ns": 38253625,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 95985404,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 50,
+            "prepare_attempts": 1,
+            "prepare_ns": 80312833,
+            "publication_ns": 8331875,
+            "run_attempts": 1,
+            "run_ns": 2024553042,
+            "saturated": false,
+            "scene_build_ns": 6708,
+            "sidecars_ns": 600667,
+            "snapshot_finish_ns": 9000,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 80303625,
+            "terrain_render_ns": 1916230665,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 2084,
+              "gpu_ns": 1910431,
+              "node_wall_ns": 38937170,
+              "readback_ns": 1048998,
+              "saturated": false,
+              "source_ns": 1162828665,
+              "upload_ns": 743917,
+              "warp_ns": 1915388334
+            },
+            "worker_open_ns": 52447250
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.130834375,
+          "event": "export",
+          "height": 1181,
+          "index": 7,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-classic/job/sample-07.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 78,
+            "capture_attempts": 1,
+            "capture_ns": 59875,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5698795,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 244583,
+            "encoder_write_ns": 38674041,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 95985404,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 50,
+            "prepare_attempts": 1,
+            "prepare_ns": 82672000,
+            "publication_ns": 9166750,
+            "run_attempts": 1,
+            "run_ns": 2048052458,
+            "saturated": false,
+            "scene_build_ns": 7458,
+            "sidecars_ns": 646250,
+            "snapshot_finish_ns": 9208,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 82661917,
+            "terrain_render_ns": 1936949710,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 2294,
+              "gpu_ns": 2719810,
+              "node_wall_ns": 41035795,
+              "readback_ns": 984544,
+              "saturated": false,
+              "source_ns": 1177628876,
+              "upload_ns": 708042,
+              "warp_ns": 1935995499
+            },
+            "worker_open_ns": 53785041
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.116323375,
+          "event": "export",
+          "height": 1181,
+          "index": 8,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-classic/job/sample-08.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 78,
+            "capture_attempts": 1,
+            "capture_ns": 70541,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5828999,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 208834,
+            "encoder_write_ns": 38518792,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 95985404,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 50,
+            "prepare_attempts": 1,
+            "prepare_ns": 82216166,
+            "publication_ns": 7462042,
+            "run_attempts": 1,
+            "run_ns": 2033983042,
+            "saturated": false,
+            "scene_build_ns": 8166,
+            "sidecars_ns": 585459,
+            "snapshot_finish_ns": 10000,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 82205792,
+            "terrain_render_ns": 1925626002,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 2332,
+              "gpu_ns": 3789015,
+              "node_wall_ns": 40060425,
+              "readback_ns": 1089171,
+              "saturated": false,
+              "source_ns": 1169645418,
+              "upload_ns": 692581,
+              "warp_ns": 1924763332
+            },
+            "worker_open_ns": 52850208
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.105205042,
+          "event": "export",
+          "height": 1181,
+          "index": 9,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-classic/job/sample-09.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 78,
+            "capture_attempts": 1,
+            "capture_ns": 60125,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5726040,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 207500,
+            "encoder_write_ns": 38356833,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 95985404,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 50,
+            "prepare_attempts": 1,
+            "prepare_ns": 80323959,
+            "publication_ns": 7640750,
+            "run_attempts": 1,
+            "run_ns": 2024767625,
+            "saturated": false,
+            "scene_build_ns": 7375,
+            "sidecars_ns": 592625,
+            "snapshot_finish_ns": 9625,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 80314125,
+            "terrain_render_ns": 1916967622,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 1829,
+              "gpu_ns": 3075599,
+              "node_wall_ns": 41492992,
+              "readback_ns": 1100504,
+              "saturated": false,
+              "source_ns": 1161881498,
+              "upload_ns": 685876,
+              "warp_ns": 1916180374
+            },
+            "worker_open_ns": 52645459
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.118742417,
+          "event": "export",
+          "height": 1181,
+          "index": 10,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-classic/job/sample-10.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 78,
+            "capture_attempts": 1,
+            "capture_ns": 68792,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5783420,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 201792,
+            "encoder_write_ns": 38538543,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 95985404,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 50,
+            "prepare_attempts": 1,
+            "prepare_ns": 84430542,
+            "publication_ns": 9365958,
+            "run_attempts": 1,
+            "run_ns": 2034189000,
+            "saturated": false,
+            "scene_build_ns": 7792,
+            "sidecars_ns": 621291,
+            "snapshot_finish_ns": 8750,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 84420167,
+            "terrain_render_ns": 1923491584,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 1628,
+              "gpu_ns": 2623638,
+              "node_wall_ns": 38557217,
+              "readback_ns": 1118165,
+              "saturated": false,
+              "source_ns": 1169308711,
+              "upload_ns": 734041,
+              "warp_ns": 1922656709
+            },
+            "worker_open_ns": 53386917
+          },
+          "unmet": [],
+          "warnings": [],
+          "width": 1181
+        },
+        {
+          "attempts": 11,
+          "event": "finished",
+          "failures": 0
+        }
+      ],
+      "rss_samples": 237,
+      "status": "RECORDED",
+      "time_maximum_rss_bytes": 147046400,
+      "timeout": false,
+      "unmet": [],
+      "warm_inclusive": {
+        "count": 10,
+        "max_seconds": 2.130834375,
+        "p50_seconds": 2.1147485,
+        "p95_seconds": 2.130834375
+      },
+      "workload": "coast-somme-classic"
+    },
+    {
+      "baseline_sampled_peaks_bytes": {
+        "loaded_baseline": 72056832,
+        "process_baseline": 31064064,
+        "settled_baseline": 220676096
+      },
+      "exit": 0,
+      "limitations": "Export timings, not a native preview qualification. Shared ledger high-water is process cumulative. ps sampled maximum is a lower bound; time -l is separate absolute process peak. Fresh immutable job/executor each iteration, one process/Engine for all eleven. No outlier deletion.",
+      "outputs": {
+        "attempts.jsonl": {
+          "bytes": 14464,
+          "sha256": "6cca9afee9f46d2ff40001b445baddd5b0d16fe91bc16458b53ee1f985b3f72e"
+        },
+        "phase": {
+          "bytes": 16,
+          "sha256": "529f4c0a0a84d2ebe674101b2aee5b0c19eef7bf71f55533737703708b5c0bd2"
+        },
+        "pid": {
+          "bytes": 5,
+          "sha256": "ecac2109c30269388112bb183481f4445a07ea53a791616f6d9bb4e5aa916b64"
+        },
+        "sample-00.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-00.png": {
+          "bytes": 357031,
+          "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+        },
+        "sample-00.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-01.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-01.png": {
+          "bytes": 357031,
+          "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+        },
+        "sample-01.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-02.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-02.png": {
+          "bytes": 357031,
+          "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+        },
+        "sample-02.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-03.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-03.png": {
+          "bytes": 357031,
+          "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+        },
+        "sample-03.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-04.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-04.png": {
+          "bytes": 357031,
+          "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+        },
+        "sample-04.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-05.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-05.png": {
+          "bytes": 357031,
+          "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+        },
+        "sample-05.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-06.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-06.png": {
+          "bytes": 357031,
+          "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+        },
+        "sample-06.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-07.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-07.png": {
+          "bytes": 357031,
+          "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+        },
+        "sample-07.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-08.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-08.png": {
+          "bytes": 357031,
+          "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+        },
+        "sample-08.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-09.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-09.png": {
+          "bytes": 357031,
+          "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+        },
+        "sample-09.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        },
+        "sample-10.pgw": {
+          "bytes": 79,
+          "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+        },
+        "sample-10.png": {
+          "bytes": 357031,
+          "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+        },
+        "sample-10.prj": {
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        }
+      },
+      "policy_memory_cap_bytes": 2147483648,
+      "ps_sampled_peak_bytes": 221478912,
+      "records": [
+        {
+          "event": "opened",
+          "open_seconds": 0.091440667
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.765069708,
+          "event": "export",
+          "height": 1181,
+          "index": 0,
+          "kind": "cold",
+          "output": "{run}/exports/coast-somme-swiss-mask-tint/job/sample-00.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 390,
+            "capture_attempts": 1,
+            "capture_ns": 8228958,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 6018087,
+            "cpu_nodes": 225,
+            "encoder_finish_ns": 768084,
+            "encoder_write_ns": 63174916,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 146386196,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 25,
+            "prepare_attempts": 1,
+            "prepare_ns": 170829542,
+            "publication_ns": 7507250,
+            "run_attempts": 1,
+            "run_ns": 2585787458,
+            "saturated": false,
+            "scene_build_ns": 20500,
+            "sidecars_ns": 828583,
+            "snapshot_finish_ns": 14167,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 156544541,
+            "terrain_render_ns": 2426848169,
+            "warp": {
+              "cpu_ns": 184355164,
+              "crop_ns": 1916,
+              "gpu_ns": 1231659,
+              "node_wall_ns": 213425167,
+              "readback_ns": 1104960,
+              "saturated": false,
+              "source_ns": 1496085457,
+              "upload_ns": 897793,
+              "warp_ns": 2425923624
+            },
+            "worker_open_ns": 77784291
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.720744458,
+          "event": "export",
+          "height": 1181,
+          "index": 1,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-swiss-mask-tint/job/sample-01.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 390,
+            "capture_attempts": 1,
+            "capture_ns": 115542,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5927954,
+            "cpu_nodes": 225,
+            "encoder_finish_ns": 960917,
+            "encoder_write_ns": 63490875,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 146386196,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 25,
+            "prepare_attempts": 1,
+            "prepare_ns": 145561000,
+            "publication_ns": 12006125,
+            "run_attempts": 1,
+            "run_ns": 2575010917,
+            "saturated": false,
+            "scene_build_ns": 7209,
+            "sidecars_ns": 616208,
+            "snapshot_finish_ns": 12709,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 136744084,
+            "terrain_render_ns": 2434732877,
+            "warp": {
+              "cpu_ns": 185147501,
+              "crop_ns": 1708,
+              "gpu_ns": 881819,
+              "node_wall_ns": 214262010,
+              "readback_ns": 1112752,
+              "saturated": false,
+              "source_ns": 1499332794,
+              "upload_ns": 948706,
+              "warp_ns": 2433790166
+            },
+            "worker_open_ns": 53943125
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.714935167,
+          "event": "export",
+          "height": 1181,
+          "index": 2,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-swiss-mask-tint/job/sample-02.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 390,
+            "capture_attempts": 1,
+            "capture_ns": 127667,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 6036333,
+            "cpu_nodes": 225,
+            "encoder_finish_ns": 1208541,
+            "encoder_write_ns": 64185126,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 146386196,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 25,
+            "prepare_attempts": 1,
+            "prepare_ns": 145059125,
+            "publication_ns": 7694333,
+            "run_attempts": 1,
+            "run_ns": 2569688416,
+            "saturated": false,
+            "scene_build_ns": 6250,
+            "sidecars_ns": 641375,
+            "snapshot_finish_ns": 13750,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 136199083,
+            "terrain_render_ns": 2430772628,
+            "warp": {
+              "cpu_ns": 185691991,
+              "crop_ns": 2086,
+              "gpu_ns": 2158611,
+              "node_wall_ns": 214056064,
+              "readback_ns": 1061166,
+              "saturated": false,
+              "source_ns": 1498084751,
+              "upload_ns": 899122,
+              "warp_ns": 2429776749
+            },
+            "worker_open_ns": 55282208
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.710206417,
+          "event": "export",
+          "height": 1181,
+          "index": 3,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-swiss-mask-tint/job/sample-03.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 390,
+            "capture_attempts": 1,
+            "capture_ns": 113333,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5536419,
+            "cpu_nodes": 225,
+            "encoder_finish_ns": 858625,
+            "encoder_write_ns": 63024665,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 146386196,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 25,
+            "prepare_attempts": 1,
+            "prepare_ns": 144927291,
+            "publication_ns": 7616500,
+            "run_attempts": 1,
+            "run_ns": 2565107583,
+            "saturated": false,
+            "scene_build_ns": 6708,
+            "sidecars_ns": 594084,
+            "snapshot_finish_ns": 16291,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 135962833,
+            "terrain_render_ns": 2429515707,
+            "warp": {
+              "cpu_ns": 184021869,
+              "crop_ns": 1837,
+              "gpu_ns": 1339446,
+              "node_wall_ns": 213502140,
+              "readback_ns": 1001123,
+              "saturated": false,
+              "source_ns": 1499066291,
+              "upload_ns": 911582,
+              "warp_ns": 2428561714
+            },
+            "worker_open_ns": 54059792
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.698085583,
+          "event": "export",
+          "height": 1181,
+          "index": 4,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-swiss-mask-tint/job/sample-04.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 390,
+            "capture_attempts": 1,
+            "capture_ns": 129875,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5795586,
+            "cpu_nodes": 225,
+            "encoder_finish_ns": 740375,
+            "encoder_write_ns": 62835625,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 146386196,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 25,
+            "prepare_attempts": 1,
+            "prepare_ns": 144255167,
+            "publication_ns": 7922375,
+            "run_attempts": 1,
+            "run_ns": 2553643125,
+            "saturated": false,
+            "scene_build_ns": 7625,
+            "sidecars_ns": 574416,
+            "snapshot_finish_ns": 13792,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 135186667,
+            "terrain_render_ns": 2419358874,
+            "warp": {
+              "cpu_ns": 182470792,
+              "crop_ns": 1666,
+              "gpu_ns": 1010195,
+              "node_wall_ns": 211414138,
+              "readback_ns": 1004711,
+              "saturated": false,
+              "source_ns": 1493425703,
+              "upload_ns": 936833,
+              "warp_ns": 2418476124
+            },
+            "worker_open_ns": 53358042
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.706523291,
+          "event": "export",
+          "height": 1181,
+          "index": 5,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-swiss-mask-tint/job/sample-05.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 390,
+            "capture_attempts": 1,
+            "capture_ns": 112167,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5557918,
+            "cpu_nodes": 225,
+            "encoder_finish_ns": 827958,
+            "encoder_write_ns": 63138084,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 146386196,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 25,
+            "prepare_attempts": 1,
+            "prepare_ns": 143085875,
+            "publication_ns": 6351292,
+            "run_attempts": 1,
+            "run_ns": 2563269292,
+            "saturated": false,
+            "scene_build_ns": 6916,
+            "sidecars_ns": 592291,
+            "snapshot_finish_ns": 13792,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 134410750,
+            "terrain_render_ns": 2427170667,
+            "warp": {
+              "cpu_ns": 183545796,
+              "crop_ns": 4292,
+              "gpu_ns": 948696,
+              "node_wall_ns": 211812623,
+              "readback_ns": 937831,
+              "saturated": false,
+              "source_ns": 1499081455,
+              "upload_ns": 935166,
+              "warp_ns": 2426247330
+            },
+            "worker_open_ns": 55724250
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.699478,
+          "event": "export",
+          "height": 1181,
+          "index": 6,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-swiss-mask-tint/job/sample-06.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 390,
+            "capture_attempts": 1,
+            "capture_ns": 111041,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5796877,
+            "cpu_nodes": 225,
+            "encoder_finish_ns": 1086750,
+            "encoder_write_ns": 63109209,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 146386196,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 25,
+            "prepare_attempts": 1,
+            "prepare_ns": 144662542,
+            "publication_ns": 7785875,
+            "run_attempts": 1,
+            "run_ns": 2554643792,
+            "saturated": false,
+            "scene_build_ns": 6708,
+            "sidecars_ns": 653084,
+            "snapshot_finish_ns": 17166,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 135851375,
+            "terrain_render_ns": 2419377873,
+            "warp": {
+              "cpu_ns": 182754128,
+              "crop_ns": 2167,
+              "gpu_ns": 1271656,
+              "node_wall_ns": 211849244,
+              "readback_ns": 968916,
+              "saturated": false,
+              "source_ns": 1491575374,
+              "upload_ns": 846709,
+              "warp_ns": 2418483377
+            },
+            "worker_open_ns": 53209875
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.704436459,
+          "event": "export",
+          "height": 1181,
+          "index": 7,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-swiss-mask-tint/job/sample-07.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 390,
+            "capture_attempts": 1,
+            "capture_ns": 118541,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5758668,
+            "cpu_nodes": 225,
+            "encoder_finish_ns": 958333,
+            "encoder_write_ns": 62785000,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 146386196,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 25,
+            "prepare_attempts": 1,
+            "prepare_ns": 144088292,
+            "publication_ns": 6718291,
+            "run_attempts": 1,
+            "run_ns": 2560170834,
+            "saturated": false,
+            "scene_build_ns": 6541,
+            "sidecars_ns": 667541,
+            "snapshot_finish_ns": 13292,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 135202209,
+            "terrain_render_ns": 2423269044,
+            "warp": {
+              "cpu_ns": 182618401,
+              "crop_ns": 1583,
+              "gpu_ns": 2108530,
+              "node_wall_ns": 213581749,
+              "readback_ns": 940083,
+              "saturated": false,
+              "source_ns": 1497070798,
+              "upload_ns": 952664,
+              "warp_ns": 2422409832
+            },
+            "worker_open_ns": 56147917
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.702470958,
+          "event": "export",
+          "height": 1181,
+          "index": 8,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-swiss-mask-tint/job/sample-08.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 390,
+            "capture_attempts": 1,
+            "capture_ns": 123041,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5759542,
+            "cpu_nodes": 225,
+            "encoder_finish_ns": 958208,
+            "encoder_write_ns": 63014999,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 146386196,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 25,
+            "prepare_attempts": 1,
+            "prepare_ns": 144176917,
+            "publication_ns": 10740542,
+            "run_attempts": 1,
+            "run_ns": 2558105875,
+            "saturated": false,
+            "scene_build_ns": 6667,
+            "sidecars_ns": 609292,
+            "snapshot_finish_ns": 18250,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 135309833,
+            "terrain_render_ns": 2419625499,
+            "warp": {
+              "cpu_ns": 182851340,
+              "crop_ns": 2124,
+              "gpu_ns": 1400572,
+              "node_wall_ns": 210606587,
+              "readback_ns": 915126,
+              "saturated": false,
+              "source_ns": 1493690250,
+              "upload_ns": 893955,
+              "warp_ns": 2418734167
+            },
+            "worker_open_ns": 54414000
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.711284875,
+          "event": "export",
+          "height": 1181,
+          "index": 9,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-swiss-mask-tint/job/sample-09.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 390,
+            "capture_attempts": 1,
+            "capture_ns": 118625,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5732624,
+            "cpu_nodes": 225,
+            "encoder_finish_ns": 860292,
+            "encoder_write_ns": 63294749,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 146386196,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 25,
+            "prepare_attempts": 1,
+            "prepare_ns": 143932041,
+            "publication_ns": 14611792,
+            "run_attempts": 1,
+            "run_ns": 2567176042,
+            "saturated": false,
+            "scene_build_ns": 6750,
+            "sidecars_ns": 623958,
+            "snapshot_finish_ns": 13333,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 135148292,
+            "terrain_render_ns": 2419432710,
+            "warp": {
+              "cpu_ns": 183585907,
+              "crop_ns": 1710,
+              "gpu_ns": 914194,
+              "node_wall_ns": 211942248,
+              "readback_ns": 1026045,
+              "saturated": false,
+              "source_ns": 1493116996,
+              "upload_ns": 901540,
+              "warp_ns": 2418572249
+            },
+            "worker_open_ns": 58289083
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "elapsed_seconds": 2.708887625,
+          "event": "export",
+          "height": 1181,
+          "index": 10,
+          "kind": "warm",
+          "output": "{run}/exports/coast-somme-swiss-mask-tint/job/sample-10.png",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 390,
+            "capture_attempts": 1,
+            "capture_ns": 109375,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 25,
+            "composition_ns": 5517665,
+            "cpu_nodes": 225,
+            "encoder_finish_ns": 763792,
+            "encoder_write_ns": 62990167,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 146386196,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 25,
+            "prepare_attempts": 1,
+            "prepare_ns": 145941750,
+            "publication_ns": 11356458,
+            "run_attempts": 1,
+            "run_ns": 2562780083,
+            "saturated": false,
+            "scene_build_ns": 6541,
+            "sidecars_ns": 602000,
+            "snapshot_finish_ns": 13500,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 137172334,
+            "terrain_render_ns": 2418010669,
+            "warp": {
+              "cpu_ns": 182156256,
+              "crop_ns": 2042,
+              "gpu_ns": 879864,
+              "node_wall_ns": 212167716,
+              "readback_ns": 945582,
+              "saturated": false,
+              "source_ns": 1491639749,
+              "upload_ns": 928210,
+              "warp_ns": 2417147998
+            },
+            "worker_open_ns": 59141417
+          },
+          "unmet": [],
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 1181
+        },
+        {
+          "attempts": 11,
+          "event": "finished",
+          "failures": 0
+        }
+      ],
+      "rss_samples": 295,
+      "status": "RECORDED",
+      "time_maximum_rss_bytes": 221872128,
+      "timeout": false,
+      "unmet": [],
+      "warm_inclusive": {
+        "count": 10,
+        "max_seconds": 2.720744458,
+        "p50_seconds": 2.707705458,
+        "p95_seconds": 2.720744458
+      },
+      "workload": "coast-somme-swiss-mask-tint"
+    }
+  ],
+  "independent_analysis": {
+    "attempts": 44,
+    "cohorts": [
+      {
+        "attempts": 11,
+        "committed_attempts": 11,
+        "ending_live_bytes": 472,
+        "first_process_attempts": 1,
+        "ledger_high_water_bytes_minmax": [
+          94017380,
+          94017380
+        ],
+        "ledger_limit_bytes": 536870912,
+        "numeric_counts_each": [
+          [
+            0,
+            30,
+            66,
+            0
+          ]
+        ],
+        "png_world_crs_files": 33,
+        "process": {
+          "baseline_peaks_bytes": {
+            "loaded_baseline": 35946496,
+            "process_baseline": 31080448,
+            "settled_baseline": 143671296
+          },
+          "phase_transition_samples": 1,
+          "raw_attempt_receipt": {
+            "bytes": 13154,
+            "path": "{run}/exports/alps-mattertal-classic/job/attempts.jsonl",
+            "sha256": "d7a7f47940e084a4f9113dd5e5929d0ccd01943aa7e63c35f949e8905b1305c3"
+          },
+          "rss_receipt": {
+            "bytes": 53242,
+            "path": "{run}/exports/alps-mattertal-classic/rss.jsonl",
+            "sha256": "6d14fc5c18d0f4178b32de777e60ab047505f8e7c95c7acce4f98610f90a5274"
+          },
+          "rss_samples": 343,
+          "rusage_peak_bytes": 143720448,
+          "sampled_peak_bytes": 143671296,
+          "time_receipt": {
+            "bytes": 777,
+            "path": "{run}/exports/alps-mattertal-classic/time.txt",
+            "sha256": "f632b0314dd7d82ea2a2c3cb2534cc4f84b899bdc6b16f1c112d5e327ba89216"
+          }
+        },
+        "unique_png_hashes": 1,
+        "warm_attempts": 10,
+        "warm_inclusive": {
+          "count": 10,
+          "max_seconds": 3.187296666,
+          "p50_seconds": 3.1715576045000002,
+          "p95_seconds": 3.187296666
+        },
+        "warm_spans_ns": [
+          {
+            "capture_ns": 60292,
+            "composition_ns": 6000622,
+            "encoder_finish_ns": 623916,
+            "encoder_write_ns": 59231709,
+            "prepare_ns": 79993458,
+            "publication_ns": 6748541,
+            "run_ns": 3085341584,
+            "terrain_render_ns": 2955079250
+          },
+          {
+            "capture_ns": 74167,
+            "composition_ns": 5772418,
+            "encoder_finish_ns": 317292,
+            "encoder_write_ns": 59168332,
+            "prepare_ns": 80485750,
+            "publication_ns": 10166541,
+            "run_ns": 3090317458,
+            "terrain_render_ns": 2957208421
+          },
+          {
+            "capture_ns": 59208,
+            "composition_ns": 5892084,
+            "encoder_finish_ns": 734250,
+            "encoder_write_ns": 59138708,
+            "prepare_ns": 78547125,
+            "publication_ns": 7771500,
+            "run_ns": 3104950500,
+            "terrain_render_ns": 2975741665
+          },
+          {
+            "capture_ns": 60917,
+            "composition_ns": 5806670,
+            "encoder_finish_ns": 654375,
+            "encoder_write_ns": 58901667,
+            "prepare_ns": 79932834,
+            "publication_ns": 17552958,
+            "run_ns": 3100884167,
+            "terrain_render_ns": 2962353751
+          },
+          {
+            "capture_ns": 76875,
+            "composition_ns": 5907336,
+            "encoder_finish_ns": 581875,
+            "encoder_write_ns": 58824667,
+            "prepare_ns": 81499500,
+            "publication_ns": 5080292,
+            "run_ns": 3103758417,
+            "terrain_render_ns": 2973236540
+          },
+          {
+            "capture_ns": 62417,
+            "composition_ns": 5901917,
+            "encoder_finish_ns": 241625,
+            "encoder_write_ns": 58439293,
+            "prepare_ns": 79024375,
+            "publication_ns": 6282583,
+            "run_ns": 3093048208,
+            "terrain_render_ns": 2963483085
+          },
+          {
+            "capture_ns": 61500,
+            "composition_ns": 5667921,
+            "encoder_finish_ns": 255000,
+            "encoder_write_ns": 58927543,
+            "prepare_ns": 78842000,
+            "publication_ns": 14861792,
+            "run_ns": 3108350667,
+            "terrain_render_ns": 2973181252
+          },
+          {
+            "capture_ns": 77000,
+            "composition_ns": 5808457,
+            "encoder_finish_ns": 670542,
+            "encoder_write_ns": 58634583,
+            "prepare_ns": 81386584,
+            "publication_ns": 8962000,
+            "run_ns": 3082432750,
+            "terrain_render_ns": 2952916873
+          },
+          {
+            "capture_ns": 59833,
+            "composition_ns": 5609709,
+            "encoder_finish_ns": 268250,
+            "encoder_write_ns": 61057167,
+            "prepare_ns": 78428791,
+            "publication_ns": 6181542,
+            "run_ns": 3086629750,
+            "terrain_render_ns": 2954786001
+          },
+          {
+            "capture_ns": 62583,
+            "composition_ns": 5836668,
+            "encoder_finish_ns": 176083,
+            "encoder_write_ns": 58415125,
+            "prepare_ns": 80039458,
+            "publication_ns": 6415500,
+            "run_ns": 3086505375,
+            "terrain_render_ns": 2958020459
+          }
+        ],
+        "warnings": [],
+        "workload": "alps-mattertal-classic"
+      },
+      {
+        "attempts": 11,
+        "committed_attempts": 11,
+        "ending_live_bytes": 472,
+        "first_process_attempts": 1,
+        "ledger_high_water_bytes_minmax": [
+          139057704,
+          139057704
+        ],
+        "ledger_limit_bytes": 536870912,
+        "numeric_counts_each": [
+          [
+            135,
+            15,
+            330,
+            8
+          ]
+        ],
+        "png_world_crs_files": 33,
+        "process": {
+          "baseline_peaks_bytes": {
+            "loaded_baseline": 71909376,
+            "process_baseline": 31129600,
+            "settled_baseline": 208617472
+          },
+          "phase_transition_samples": 0,
+          "raw_attempt_receipt": {
+            "bytes": 14502,
+            "path": "{run}/exports/alps-mattertal-swiss-mask-tint/job/attempts.jsonl",
+            "sha256": "4c8fc3633e4b015e7b6f24b83703204c6d5722595f1cacaa18ca6547eb3968d8"
+          },
+          "rss_receipt": {
+            "bytes": 65293,
+            "path": "{run}/exports/alps-mattertal-swiss-mask-tint/rss.jsonl",
+            "sha256": "be54a013aabd355b8bb9b691717597eef09ce6038cd99cc49aa25d63683ecc3f"
+          },
+          "rss_samples": 421,
+          "rusage_peak_bytes": 209780736,
+          "sampled_peak_bytes": 209387520,
+          "time_receipt": {
+            "bytes": 777,
+            "path": "{run}/exports/alps-mattertal-swiss-mask-tint/time.txt",
+            "sha256": "293543bfe04f0a63aa11890314ae4ba219b944ef9eceb71e3256856dbff2fb36"
+          }
+        },
+        "unique_png_hashes": 1,
+        "warm_attempts": 10,
+        "warm_inclusive": {
+          "count": 10,
+          "max_seconds": 3.993159833,
+          "p50_seconds": 3.9553909375,
+          "p95_seconds": 3.993159833
+        },
+        "warm_spans_ns": [
+          {
+            "capture_ns": 111708,
+            "composition_ns": 5852001,
+            "encoder_finish_ns": 642958,
+            "encoder_write_ns": 77131876,
+            "prepare_ns": 141562625,
+            "publication_ns": 9773791,
+            "run_ns": 3826001875,
+            "terrain_render_ns": 3675810708
+          },
+          {
+            "capture_ns": 114500,
+            "composition_ns": 5648207,
+            "encoder_finish_ns": 755084,
+            "encoder_write_ns": 75928042,
+            "prepare_ns": 140879042,
+            "publication_ns": 8196708,
+            "run_ns": 3809072667,
+            "terrain_render_ns": 3660622082
+          },
+          {
+            "capture_ns": 124083,
+            "composition_ns": 5919917,
+            "encoder_finish_ns": 845291,
+            "encoder_write_ns": 76414459,
+            "prepare_ns": 142548667,
+            "publication_ns": 7088625,
+            "run_ns": 3817645250,
+            "terrain_render_ns": 3667802165
+          },
+          {
+            "capture_ns": 123709,
+            "composition_ns": 5467127,
+            "encoder_finish_ns": 811917,
+            "encoder_write_ns": 76294248,
+            "prepare_ns": 140297583,
+            "publication_ns": 10081375,
+            "run_ns": 3817894333,
+            "terrain_render_ns": 3669312123
+          },
+          {
+            "capture_ns": 118625,
+            "composition_ns": 5539625,
+            "encoder_finish_ns": 704666,
+            "encoder_write_ns": 76565333,
+            "prepare_ns": 139640459,
+            "publication_ns": 9502042,
+            "run_ns": 3809476125,
+            "terrain_render_ns": 3660398000
+          },
+          {
+            "capture_ns": 131583,
+            "composition_ns": 5719957,
+            "encoder_finish_ns": 222083,
+            "encoder_write_ns": 76128542,
+            "prepare_ns": 141011208,
+            "publication_ns": 7092750,
+            "run_ns": 3807463750,
+            "terrain_render_ns": 3661878208
+          },
+          {
+            "capture_ns": 126875,
+            "composition_ns": 5489663,
+            "encoder_finish_ns": 289958,
+            "encoder_write_ns": 76055127,
+            "prepare_ns": 140234000,
+            "publication_ns": 8401708,
+            "run_ns": 3801063375,
+            "terrain_render_ns": 3655435709
+          },
+          {
+            "capture_ns": 112667,
+            "composition_ns": 5687833,
+            "encoder_finish_ns": 625541,
+            "encoder_write_ns": 76727000,
+            "prepare_ns": 140062500,
+            "publication_ns": 6055125,
+            "run_ns": 3852922125,
+            "terrain_render_ns": 3707352377
+          },
+          {
+            "capture_ns": 117042,
+            "composition_ns": 5748167,
+            "encoder_finish_ns": 681916,
+            "encoder_write_ns": 76162376,
+            "prepare_ns": 141633833,
+            "publication_ns": 6833375,
+            "run_ns": 3817138375,
+            "terrain_render_ns": 3671402710
+          },
+          {
+            "capture_ns": 114750,
+            "composition_ns": 5443915,
+            "encoder_finish_ns": 230750,
+            "encoder_write_ns": 76393833,
+            "prepare_ns": 141274708,
+            "publication_ns": 9216958,
+            "run_ns": 3810957625,
+            "terrain_render_ns": 3663236914
+          }
+        ],
+        "warnings": [
+          "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+        ],
+        "workload": "alps-mattertal-swiss-mask-tint"
+      },
+      {
+        "attempts": 11,
+        "committed_attempts": 11,
+        "ending_live_bytes": 472,
+        "first_process_attempts": 1,
+        "ledger_high_water_bytes_minmax": [
+          95985404,
+          95985404
+        ],
+        "ledger_limit_bytes": 536870912,
+        "numeric_counts_each": [
+          [
+            0,
+            50,
+            78,
+            0
+          ]
+        ],
+        "png_world_crs_files": 33,
+        "process": {
+          "baseline_peaks_bytes": {
+            "loaded_baseline": 35815424,
+            "process_baseline": 31064064,
+            "settled_baseline": 146964480
+          },
+          "phase_transition_samples": 0,
+          "raw_attempt_receipt": {
+            "bytes": 13117,
+            "path": "{run}/exports/coast-somme-classic/job/attempts.jsonl",
+            "sha256": "64cc0e99191e654a74bd71b3a88f78ec414cf15927a0a4f896d8ce50a52f411e"
+          },
+          "rss_receipt": {
+            "bytes": 36942,
+            "path": "{run}/exports/coast-somme-classic/rss.jsonl",
+            "sha256": "d0e15277c4e686f0d15ee8147de2cfbc48081c286fadb1827b172e888fce32b3"
+          },
+          "rss_samples": 237,
+          "rusage_peak_bytes": 147046400,
+          "sampled_peak_bytes": 146964480,
+          "time_receipt": {
+            "bytes": 777,
+            "path": "{run}/exports/coast-somme-classic/time.txt",
+            "sha256": "11fbba12992ef506be1681912c44df34e18b96c60428c8ed082550463c94a22a"
+          }
+        },
+        "unique_png_hashes": 1,
+        "warm_attempts": 10,
+        "warm_inclusive": {
+          "count": 10,
+          "max_seconds": 2.130834375,
+          "p50_seconds": 2.1147485,
+          "p95_seconds": 2.130834375
+        },
+        "warm_spans_ns": [
+          {
+            "capture_ns": 62584,
+            "composition_ns": 5950334,
+            "encoder_finish_ns": 216709,
+            "encoder_write_ns": 38824834,
+            "prepare_ns": 80220625,
+            "publication_ns": 8461292,
+            "run_ns": 2041697834,
+            "terrain_render_ns": 1931671873
+          },
+          {
+            "capture_ns": 61667,
+            "composition_ns": 6164294,
+            "encoder_finish_ns": 226750,
+            "encoder_write_ns": 38550001,
+            "prepare_ns": 81078000,
+            "publication_ns": 6659250,
+            "run_ns": 2047983709,
+            "terrain_render_ns": 1939444878
+          },
+          {
+            "capture_ns": 61709,
+            "composition_ns": 5787376,
+            "encoder_finish_ns": 217666,
+            "encoder_write_ns": 38493624,
+            "prepare_ns": 81075041,
+            "publication_ns": 5448209,
+            "run_ns": 2023584417,
+            "terrain_render_ns": 1917629665
+          },
+          {
+            "capture_ns": 68542,
+            "composition_ns": 5582415,
+            "encoder_finish_ns": 172833,
+            "encoder_write_ns": 38142790,
+            "prepare_ns": 81367458,
+            "publication_ns": 5579792,
+            "run_ns": 2023780208,
+            "terrain_render_ns": 1918016542
+          },
+          {
+            "capture_ns": 61292,
+            "composition_ns": 5805876,
+            "encoder_finish_ns": 169750,
+            "encoder_write_ns": 38468873,
+            "prepare_ns": 79651084,
+            "publication_ns": 7418084,
+            "run_ns": 2033410375,
+            "terrain_render_ns": 1924772000
+          },
+          {
+            "capture_ns": 59041,
+            "composition_ns": 5682001,
+            "encoder_finish_ns": 199292,
+            "encoder_write_ns": 38253625,
+            "prepare_ns": 80312833,
+            "publication_ns": 8331875,
+            "run_ns": 2024553042,
+            "terrain_render_ns": 1916230665
+          },
+          {
+            "capture_ns": 59875,
+            "composition_ns": 5698795,
+            "encoder_finish_ns": 244583,
+            "encoder_write_ns": 38674041,
+            "prepare_ns": 82672000,
+            "publication_ns": 9166750,
+            "run_ns": 2048052458,
+            "terrain_render_ns": 1936949710
+          },
+          {
+            "capture_ns": 70541,
+            "composition_ns": 5828999,
+            "encoder_finish_ns": 208834,
+            "encoder_write_ns": 38518792,
+            "prepare_ns": 82216166,
+            "publication_ns": 7462042,
+            "run_ns": 2033983042,
+            "terrain_render_ns": 1925626002
+          },
+          {
+            "capture_ns": 60125,
+            "composition_ns": 5726040,
+            "encoder_finish_ns": 207500,
+            "encoder_write_ns": 38356833,
+            "prepare_ns": 80323959,
+            "publication_ns": 7640750,
+            "run_ns": 2024767625,
+            "terrain_render_ns": 1916967622
+          },
+          {
+            "capture_ns": 68792,
+            "composition_ns": 5783420,
+            "encoder_finish_ns": 201792,
+            "encoder_write_ns": 38538543,
+            "prepare_ns": 84430542,
+            "publication_ns": 9365958,
+            "run_ns": 2034189000,
+            "terrain_render_ns": 1923491584
+          }
+        ],
+        "warnings": [],
+        "workload": "coast-somme-classic"
+      },
+      {
+        "attempts": 11,
+        "committed_attempts": 11,
+        "ending_live_bytes": 472,
+        "first_process_attempts": 1,
+        "ledger_high_water_bytes_minmax": [
+          146386196,
+          146386196
+        ],
+        "ledger_limit_bytes": 536870912,
+        "numeric_counts_each": [
+          [
+            225,
+            25,
+            390,
+            16
+          ]
+        ],
+        "png_world_crs_files": 33,
+        "process": {
+          "baseline_peaks_bytes": {
+            "loaded_baseline": 72056832,
+            "process_baseline": 31064064,
+            "settled_baseline": 220676096
+          },
+          "phase_transition_samples": 1,
+          "raw_attempt_receipt": {
+            "bytes": 14464,
+            "path": "{run}/exports/coast-somme-swiss-mask-tint/job/attempts.jsonl",
+            "sha256": "6cca9afee9f46d2ff40001b445baddd5b0d16fe91bc16458b53ee1f985b3f72e"
+          },
+          "rss_receipt": {
+            "bytes": 45911,
+            "path": "{run}/exports/coast-somme-swiss-mask-tint/rss.jsonl",
+            "sha256": "820b84691ed91be3c825dba4b367e09031414adae56761149f890a666533d646"
+          },
+          "rss_samples": 295,
+          "rusage_peak_bytes": 221872128,
+          "sampled_peak_bytes": 221478912,
+          "time_receipt": {
+            "bytes": 777,
+            "path": "{run}/exports/coast-somme-swiss-mask-tint/time.txt",
+            "sha256": "ee2978a59d0f485529c7459aa02fbe201fdabe64283ab9e9ac8ee1bdd32b1442"
+          }
+        },
+        "unique_png_hashes": 1,
+        "warm_attempts": 10,
+        "warm_inclusive": {
+          "count": 10,
+          "max_seconds": 2.720744458,
+          "p50_seconds": 2.707705458,
+          "p95_seconds": 2.720744458
+        },
+        "warm_spans_ns": [
+          {
+            "capture_ns": 115542,
+            "composition_ns": 5927954,
+            "encoder_finish_ns": 960917,
+            "encoder_write_ns": 63490875,
+            "prepare_ns": 145561000,
+            "publication_ns": 12006125,
+            "run_ns": 2575010917,
+            "terrain_render_ns": 2434732877
+          },
+          {
+            "capture_ns": 127667,
+            "composition_ns": 6036333,
+            "encoder_finish_ns": 1208541,
+            "encoder_write_ns": 64185126,
+            "prepare_ns": 145059125,
+            "publication_ns": 7694333,
+            "run_ns": 2569688416,
+            "terrain_render_ns": 2430772628
+          },
+          {
+            "capture_ns": 113333,
+            "composition_ns": 5536419,
+            "encoder_finish_ns": 858625,
+            "encoder_write_ns": 63024665,
+            "prepare_ns": 144927291,
+            "publication_ns": 7616500,
+            "run_ns": 2565107583,
+            "terrain_render_ns": 2429515707
+          },
+          {
+            "capture_ns": 129875,
+            "composition_ns": 5795586,
+            "encoder_finish_ns": 740375,
+            "encoder_write_ns": 62835625,
+            "prepare_ns": 144255167,
+            "publication_ns": 7922375,
+            "run_ns": 2553643125,
+            "terrain_render_ns": 2419358874
+          },
+          {
+            "capture_ns": 112167,
+            "composition_ns": 5557918,
+            "encoder_finish_ns": 827958,
+            "encoder_write_ns": 63138084,
+            "prepare_ns": 143085875,
+            "publication_ns": 6351292,
+            "run_ns": 2563269292,
+            "terrain_render_ns": 2427170667
+          },
+          {
+            "capture_ns": 111041,
+            "composition_ns": 5796877,
+            "encoder_finish_ns": 1086750,
+            "encoder_write_ns": 63109209,
+            "prepare_ns": 144662542,
+            "publication_ns": 7785875,
+            "run_ns": 2554643792,
+            "terrain_render_ns": 2419377873
+          },
+          {
+            "capture_ns": 118541,
+            "composition_ns": 5758668,
+            "encoder_finish_ns": 958333,
+            "encoder_write_ns": 62785000,
+            "prepare_ns": 144088292,
+            "publication_ns": 6718291,
+            "run_ns": 2560170834,
+            "terrain_render_ns": 2423269044
+          },
+          {
+            "capture_ns": 123041,
+            "composition_ns": 5759542,
+            "encoder_finish_ns": 958208,
+            "encoder_write_ns": 63014999,
+            "prepare_ns": 144176917,
+            "publication_ns": 10740542,
+            "run_ns": 2558105875,
+            "terrain_render_ns": 2419625499
+          },
+          {
+            "capture_ns": 118625,
+            "composition_ns": 5732624,
+            "encoder_finish_ns": 860292,
+            "encoder_write_ns": 63294749,
+            "prepare_ns": 143932041,
+            "publication_ns": 14611792,
+            "run_ns": 2567176042,
+            "terrain_render_ns": 2419432710
+          },
+          {
+            "capture_ns": 109375,
+            "composition_ns": 5517665,
+            "encoder_finish_ns": 763792,
+            "encoder_write_ns": 62990167,
+            "prepare_ns": 145941750,
+            "publication_ns": 11356458,
+            "run_ns": 2562780083,
+            "terrain_render_ns": 2418010669
+          }
+        ],
+        "warnings": [
+          "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+        ],
+        "workload": "coast-somme-swiss-mask-tint"
+      }
+    ],
+    "compressed_output_bytes_hashed": 13076624,
+    "status": "COMPLETE_44_OF_44",
+    "triplet_files_verified": 132
+  },
+  "limits": [
+    "No 2s target is applied to these export timings.",
+    "Spans are nested/inclusive, not exclusive additive stages.",
+    "All 132 output file hashes were audited; no new full decode or visual oracle is claimed."
+  ],
+  "raw_report": {
+    "bytes": 729842,
+    "sha256": "6bd75617f1fe9f471b47100a6154aed90779f69efc841a393d8c4b2ee4b35e10"
+  },
+  "raw_status": "EXPORT_RECEIPTS_ONLY"
+}

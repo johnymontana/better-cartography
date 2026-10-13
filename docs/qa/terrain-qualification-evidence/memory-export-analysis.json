@@ -1,0 +1,1099 @@
+{
+  "actionable_discrepancies": [],
+  "all_checks_passed": true,
+  "checks_count": 2389,
+  "created_utc": "2026-10-13T01:49:46.645911+00:00",
+  "export_receipts": {
+    "attempts": 44,
+    "cohorts": [
+      {
+        "attempts": 11,
+        "committed_attempts": 11,
+        "ending_live_bytes": 472,
+        "first_process_attempts": 1,
+        "ledger_high_water_bytes_minmax": [
+          94017380,
+          94017380
+        ],
+        "ledger_limit_bytes": 536870912,
+        "numeric_counts_each": [
+          [
+            0,
+            30,
+            66,
+            0
+          ]
+        ],
+        "png_world_crs_files": 33,
+        "process": {
+          "baseline_peaks_bytes": {
+            "loaded_baseline": 35946496,
+            "process_baseline": 31080448,
+            "settled_baseline": 143671296
+          },
+          "phase_transition_samples": 1,
+          "raw_attempt_receipt": {
+            "bytes": 13154,
+            "path": "{run}/exports/alps-mattertal-classic/job/attempts.jsonl",
+            "sha256": "d7a7f47940e084a4f9113dd5e5929d0ccd01943aa7e63c35f949e8905b1305c3"
+          },
+          "rss_receipt": {
+            "bytes": 53242,
+            "path": "{run}/exports/alps-mattertal-classic/rss.jsonl",
+            "sha256": "6d14fc5c18d0f4178b32de777e60ab047505f8e7c95c7acce4f98610f90a5274"
+          },
+          "rss_samples": 343,
+          "rusage_peak_bytes": 143720448,
+          "sampled_peak_bytes": 143671296,
+          "time_receipt": {
+            "bytes": 777,
+            "path": "{run}/exports/alps-mattertal-classic/time.txt",
+            "sha256": "f632b0314dd7d82ea2a2c3cb2534cc4f84b899bdc6b16f1c112d5e327ba89216"
+          }
+        },
+        "unique_png_hashes": 1,
+        "warm_attempts": 10,
+        "warm_inclusive": {
+          "count": 10,
+          "max_seconds": 3.187296666,
+          "p50_seconds": 3.1715576045000002,
+          "p95_seconds": 3.187296666
+        },
+        "warm_spans_ns": [
+          {
+            "capture_ns": 60292,
+            "composition_ns": 6000622,
+            "encoder_finish_ns": 623916,
+            "encoder_write_ns": 59231709,
+            "prepare_ns": 79993458,
+            "publication_ns": 6748541,
+            "run_ns": 3085341584,
+            "terrain_render_ns": 2955079250
+          },
+          {
+            "capture_ns": 74167,
+            "composition_ns": 5772418,
+            "encoder_finish_ns": 317292,
+            "encoder_write_ns": 59168332,
+            "prepare_ns": 80485750,
+            "publication_ns": 10166541,
+            "run_ns": 3090317458,
+            "terrain_render_ns": 2957208421
+          },
+          {
+            "capture_ns": 59208,
+            "composition_ns": 5892084,
+            "encoder_finish_ns": 734250,
+            "encoder_write_ns": 59138708,
+            "prepare_ns": 78547125,
+            "publication_ns": 7771500,
+            "run_ns": 3104950500,
+            "terrain_render_ns": 2975741665
+          },
+          {
+            "capture_ns": 60917,
+            "composition_ns": 5806670,
+            "encoder_finish_ns": 654375,
+            "encoder_write_ns": 58901667,
+            "prepare_ns": 79932834,
+            "publication_ns": 17552958,
+            "run_ns": 3100884167,
+            "terrain_render_ns": 2962353751
+          },
+          {
+            "capture_ns": 76875,
+            "composition_ns": 5907336,
+            "encoder_finish_ns": 581875,
+            "encoder_write_ns": 58824667,
+            "prepare_ns": 81499500,
+            "publication_ns": 5080292,
+            "run_ns": 3103758417,
+            "terrain_render_ns": 2973236540
+          },
+          {
+            "capture_ns": 62417,
+            "composition_ns": 5901917,
+            "encoder_finish_ns": 241625,
+            "encoder_write_ns": 58439293,
+            "prepare_ns": 79024375,
+            "publication_ns": 6282583,
+            "run_ns": 3093048208,
+            "terrain_render_ns": 2963483085
+          },
+          {
+            "capture_ns": 61500,
+            "composition_ns": 5667921,
+            "encoder_finish_ns": 255000,
+            "encoder_write_ns": 58927543,
+            "prepare_ns": 78842000,
+            "publication_ns": 14861792,
+            "run_ns": 3108350667,
+            "terrain_render_ns": 2973181252
+          },
+          {
+            "capture_ns": 77000,
+            "composition_ns": 5808457,
+            "encoder_finish_ns": 670542,
+            "encoder_write_ns": 58634583,
+            "prepare_ns": 81386584,
+            "publication_ns": 8962000,
+            "run_ns": 3082432750,
+            "terrain_render_ns": 2952916873
+          },
+          {
+            "capture_ns": 59833,
+            "composition_ns": 5609709,
+            "encoder_finish_ns": 268250,
+            "encoder_write_ns": 61057167,
+            "prepare_ns": 78428791,
+            "publication_ns": 6181542,
+            "run_ns": 3086629750,
+            "terrain_render_ns": 2954786001
+          },
+          {
+            "capture_ns": 62583,
+            "composition_ns": 5836668,
+            "encoder_finish_ns": 176083,
+            "encoder_write_ns": 58415125,
+            "prepare_ns": 80039458,
+            "publication_ns": 6415500,
+            "run_ns": 3086505375,
+            "terrain_render_ns": 2958020459
+          }
+        ],
+        "warnings": [],
+        "workload": "alps-mattertal-classic"
+      },
+      {
+        "attempts": 11,
+        "committed_attempts": 11,
+        "ending_live_bytes": 472,
+        "first_process_attempts": 1,
+        "ledger_high_water_bytes_minmax": [
+          139057704,
+          139057704
+        ],
+        "ledger_limit_bytes": 536870912,
+        "numeric_counts_each": [
+          [
+            135,
+            15,
+            330,
+            8
+          ]
+        ],
+        "png_world_crs_files": 33,
+        "process": {
+          "baseline_peaks_bytes": {
+            "loaded_baseline": 71909376,
+            "process_baseline": 31129600,
+            "settled_baseline": 208617472
+          },
+          "phase_transition_samples": 0,
+          "raw_attempt_receipt": {
+            "bytes": 14502,
+            "path": "{run}/exports/alps-mattertal-swiss-mask-tint/job/attempts.jsonl",
+            "sha256": "4c8fc3633e4b015e7b6f24b83703204c6d5722595f1cacaa18ca6547eb3968d8"
+          },
+          "rss_receipt": {
+            "bytes": 65293,
+            "path": "{run}/exports/alps-mattertal-swiss-mask-tint/rss.jsonl",
+            "sha256": "be54a013aabd355b8bb9b691717597eef09ce6038cd99cc49aa25d63683ecc3f"
+          },
+          "rss_samples": 421,
+          "rusage_peak_bytes": 209780736,
+          "sampled_peak_bytes": 209387520,
+          "time_receipt": {
+            "bytes": 777,
+            "path": "{run}/exports/alps-mattertal-swiss-mask-tint/time.txt",
+            "sha256": "293543bfe04f0a63aa11890314ae4ba219b944ef9eceb71e3256856dbff2fb36"
+          }
+        },
+        "unique_png_hashes": 1,
+        "warm_attempts": 10,
+        "warm_inclusive": {
+          "count": 10,
+          "max_seconds": 3.993159833,
+          "p50_seconds": 3.9553909375,
+          "p95_seconds": 3.993159833
+        },
+        "warm_spans_ns": [
+          {
+            "capture_ns": 111708,
+            "composition_ns": 5852001,
+            "encoder_finish_ns": 642958,
+            "encoder_write_ns": 77131876,
+            "prepare_ns": 141562625,
+            "publication_ns": 9773791,
+            "run_ns": 3826001875,
+            "terrain_render_ns": 3675810708
+          },
+          {
+            "capture_ns": 114500,
+            "composition_ns": 5648207,
+            "encoder_finish_ns": 755084,
+            "encoder_write_ns": 75928042,
+            "prepare_ns": 140879042,
+            "publication_ns": 8196708,
+            "run_ns": 3809072667,
+            "terrain_render_ns": 3660622082
+          },
+          {
+            "capture_ns": 124083,
+            "composition_ns": 5919917,
+            "encoder_finish_ns": 845291,
+            "encoder_write_ns": 76414459,
+            "prepare_ns": 142548667,
+            "publication_ns": 7088625,
+            "run_ns": 3817645250,
+            "terrain_render_ns": 3667802165
+          },
+          {
+            "capture_ns": 123709,
+            "composition_ns": 5467127,
+            "encoder_finish_ns": 811917,
+            "encoder_write_ns": 76294248,
+            "prepare_ns": 140297583,
+            "publication_ns": 10081375,
+            "run_ns": 3817894333,
+            "terrain_render_ns": 3669312123
+          },
+          {
+            "capture_ns": 118625,
+            "composition_ns": 5539625,
+            "encoder_finish_ns": 704666,
+            "encoder_write_ns": 76565333,
+            "prepare_ns": 139640459,
+            "publication_ns": 9502042,
+            "run_ns": 3809476125,
+            "terrain_render_ns": 3660398000
+          },
+          {
+            "capture_ns": 131583,
+            "composition_ns": 5719957,
+            "encoder_finish_ns": 222083,
+            "encoder_write_ns": 76128542,
+            "prepare_ns": 141011208,
+            "publication_ns": 7092750,
+            "run_ns": 3807463750,
+            "terrain_render_ns": 3661878208
+          },
+          {
+            "capture_ns": 126875,
+            "composition_ns": 5489663,
+            "encoder_finish_ns": 289958,
+            "encoder_write_ns": 76055127,
+            "prepare_ns": 140234000,
+            "publication_ns": 8401708,
+            "run_ns": 3801063375,
+            "terrain_render_ns": 3655435709
+          },
+          {
+            "capture_ns": 112667,
+            "composition_ns": 5687833,
+            "encoder_finish_ns": 625541,
+            "encoder_write_ns": 76727000,
+            "prepare_ns": 140062500,
+            "publication_ns": 6055125,
+            "run_ns": 3852922125,
+            "terrain_render_ns": 3707352377
+          },
+          {
+            "capture_ns": 117042,
+            "composition_ns": 5748167,
+            "encoder_finish_ns": 681916,
+            "encoder_write_ns": 76162376,
+            "prepare_ns": 141633833,
+            "publication_ns": 6833375,
+            "run_ns": 3817138375,
+            "terrain_render_ns": 3671402710
+          },
+          {
+            "capture_ns": 114750,
+            "composition_ns": 5443915,
+            "encoder_finish_ns": 230750,
+            "encoder_write_ns": 76393833,
+            "prepare_ns": 141274708,
+            "publication_ns": 9216958,
+            "run_ns": 3810957625,
+            "terrain_render_ns": 3663236914
+          }
+        ],
+        "warnings": [
+          "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+        ],
+        "workload": "alps-mattertal-swiss-mask-tint"
+      },
+      {
+        "attempts": 11,
+        "committed_attempts": 11,
+        "ending_live_bytes": 472,
+        "first_process_attempts": 1,
+        "ledger_high_water_bytes_minmax": [
+          95985404,
+          95985404
+        ],
+        "ledger_limit_bytes": 536870912,
+        "numeric_counts_each": [
+          [
+            0,
+            50,
+            78,
+            0
+          ]
+        ],
+        "png_world_crs_files": 33,
+        "process": {
+          "baseline_peaks_bytes": {
+            "loaded_baseline": 35815424,
+            "process_baseline": 31064064,
+            "settled_baseline": 146964480
+          },
+          "phase_transition_samples": 0,
+          "raw_attempt_receipt": {
+            "bytes": 13117,
+            "path": "{run}/exports/coast-somme-classic/job/attempts.jsonl",
+            "sha256": "64cc0e99191e654a74bd71b3a88f78ec414cf15927a0a4f896d8ce50a52f411e"
+          },
+          "rss_receipt": {
+            "bytes": 36942,
+            "path": "{run}/exports/coast-somme-classic/rss.jsonl",
+            "sha256": "d0e15277c4e686f0d15ee8147de2cfbc48081c286fadb1827b172e888fce32b3"
+          },
+          "rss_samples": 237,
+          "rusage_peak_bytes": 147046400,
+          "sampled_peak_bytes": 146964480,
+          "time_receipt": {
+            "bytes": 777,
+            "path": "{run}/exports/coast-somme-classic/time.txt",
+            "sha256": "11fbba12992ef506be1681912c44df34e18b96c60428c8ed082550463c94a22a"
+          }
+        },
+        "unique_png_hashes": 1,
+        "warm_attempts": 10,
+        "warm_inclusive": {
+          "count": 10,
+          "max_seconds": 2.130834375,
+          "p50_seconds": 2.1147485,
+          "p95_seconds": 2.130834375
+        },
+        "warm_spans_ns": [
+          {
+            "capture_ns": 62584,
+            "composition_ns": 5950334,
+            "encoder_finish_ns": 216709,
+            "encoder_write_ns": 38824834,
+            "prepare_ns": 80220625,
+            "publication_ns": 8461292,
+            "run_ns": 2041697834,
+            "terrain_render_ns": 1931671873
+          },
+          {
+            "capture_ns": 61667,
+            "composition_ns": 6164294,
+            "encoder_finish_ns": 226750,
+            "encoder_write_ns": 38550001,
+            "prepare_ns": 81078000,
+            "publication_ns": 6659250,
+            "run_ns": 2047983709,
+            "terrain_render_ns": 1939444878
+          },
+          {
+            "capture_ns": 61709,
+            "composition_ns": 5787376,
+            "encoder_finish_ns": 217666,
+            "encoder_write_ns": 38493624,
+            "prepare_ns": 81075041,
+            "publication_ns": 5448209,
+            "run_ns": 2023584417,
+            "terrain_render_ns": 1917629665
+          },
+          {
+            "capture_ns": 68542,
+            "composition_ns": 5582415,
+            "encoder_finish_ns": 172833,
+            "encoder_write_ns": 38142790,
+            "prepare_ns": 81367458,
+            "publication_ns": 5579792,
+            "run_ns": 2023780208,
+            "terrain_render_ns": 1918016542
+          },
+          {
+            "capture_ns": 61292,
+            "composition_ns": 5805876,
+            "encoder_finish_ns": 169750,
+            "encoder_write_ns": 38468873,
+            "prepare_ns": 79651084,
+            "publication_ns": 7418084,
+            "run_ns": 2033410375,
+            "terrain_render_ns": 1924772000
+          },
+          {
+            "capture_ns": 59041,
+            "composition_ns": 5682001,
+            "encoder_finish_ns": 199292,
+            "encoder_write_ns": 38253625,
+            "prepare_ns": 80312833,
+            "publication_ns": 8331875,
+            "run_ns": 2024553042,
+            "terrain_render_ns": 1916230665
+          },
+          {
+            "capture_ns": 59875,
+            "composition_ns": 5698795,
+            "encoder_finish_ns": 244583,
+            "encoder_write_ns": 38674041,
+            "prepare_ns": 82672000,
+            "publication_ns": 9166750,
+            "run_ns": 2048052458,
+            "terrain_render_ns": 1936949710
+          },
+          {
+            "capture_ns": 70541,
+            "composition_ns": 5828999,
+            "encoder_finish_ns": 208834,
+            "encoder_write_ns": 38518792,
+            "prepare_ns": 82216166,
+            "publication_ns": 7462042,
+            "run_ns": 2033983042,
+            "terrain_render_ns": 1925626002
+          },
+          {
+            "capture_ns": 60125,
+            "composition_ns": 5726040,
+            "encoder_finish_ns": 207500,
+            "encoder_write_ns": 38356833,
+            "prepare_ns": 80323959,
+            "publication_ns": 7640750,
+            "run_ns": 2024767625,
+            "terrain_render_ns": 1916967622
+          },
+          {
+            "capture_ns": 68792,
+            "composition_ns": 5783420,
+            "encoder_finish_ns": 201792,
+            "encoder_write_ns": 38538543,
+            "prepare_ns": 84430542,
+            "publication_ns": 9365958,
+            "run_ns": 2034189000,
+            "terrain_render_ns": 1923491584
+          }
+        ],
+        "warnings": [],
+        "workload": "coast-somme-classic"
+      },
+      {
+        "attempts": 11,
+        "committed_attempts": 11,
+        "ending_live_bytes": 472,
+        "first_process_attempts": 1,
+        "ledger_high_water_bytes_minmax": [
+          146386196,
+          146386196
+        ],
+        "ledger_limit_bytes": 536870912,
+        "numeric_counts_each": [
+          [
+            225,
+            25,
+            390,
+            16
+          ]
+        ],
+        "png_world_crs_files": 33,
+        "process": {
+          "baseline_peaks_bytes": {
+            "loaded_baseline": 72056832,
+            "process_baseline": 31064064,
+            "settled_baseline": 220676096
+          },
+          "phase_transition_samples": 1,
+          "raw_attempt_receipt": {
+            "bytes": 14464,
+            "path": "{run}/exports/coast-somme-swiss-mask-tint/job/attempts.jsonl",
+            "sha256": "6cca9afee9f46d2ff40001b445baddd5b0d16fe91bc16458b53ee1f985b3f72e"
+          },
+          "rss_receipt": {
+            "bytes": 45911,
+            "path": "{run}/exports/coast-somme-swiss-mask-tint/rss.jsonl",
+            "sha256": "820b84691ed91be3c825dba4b367e09031414adae56761149f890a666533d646"
+          },
+          "rss_samples": 295,
+          "rusage_peak_bytes": 221872128,
+          "sampled_peak_bytes": 221478912,
+          "time_receipt": {
+            "bytes": 777,
+            "path": "{run}/exports/coast-somme-swiss-mask-tint/time.txt",
+            "sha256": "ee2978a59d0f485529c7459aa02fbe201fdabe64283ab9e9ac8ee1bdd32b1442"
+          }
+        },
+        "unique_png_hashes": 1,
+        "warm_attempts": 10,
+        "warm_inclusive": {
+          "count": 10,
+          "max_seconds": 2.720744458,
+          "p50_seconds": 2.707705458,
+          "p95_seconds": 2.720744458
+        },
+        "warm_spans_ns": [
+          {
+            "capture_ns": 115542,
+            "composition_ns": 5927954,
+            "encoder_finish_ns": 960917,
+            "encoder_write_ns": 63490875,
+            "prepare_ns": 145561000,
+            "publication_ns": 12006125,
+            "run_ns": 2575010917,
+            "terrain_render_ns": 2434732877
+          },
+          {
+            "capture_ns": 127667,
+            "composition_ns": 6036333,
+            "encoder_finish_ns": 1208541,
+            "encoder_write_ns": 64185126,
+            "prepare_ns": 145059125,
+            "publication_ns": 7694333,
+            "run_ns": 2569688416,
+            "terrain_render_ns": 2430772628
+          },
+          {
+            "capture_ns": 113333,
+            "composition_ns": 5536419,
+            "encoder_finish_ns": 858625,
+            "encoder_write_ns": 63024665,
+            "prepare_ns": 144927291,
+            "publication_ns": 7616500,
+            "run_ns": 2565107583,
+            "terrain_render_ns": 2429515707
+          },
+          {
+            "capture_ns": 129875,
+            "composition_ns": 5795586,
+            "encoder_finish_ns": 740375,
+            "encoder_write_ns": 62835625,
+            "prepare_ns": 144255167,
+            "publication_ns": 7922375,
+            "run_ns": 2553643125,
+            "terrain_render_ns": 2419358874
+          },
+          {
+            "capture_ns": 112167,
+            "composition_ns": 5557918,
+            "encoder_finish_ns": 827958,
+            "encoder_write_ns": 63138084,
+            "prepare_ns": 143085875,
+            "publication_ns": 6351292,
+            "run_ns": 2563269292,
+            "terrain_render_ns": 2427170667
+          },
+          {
+            "capture_ns": 111041,
+            "composition_ns": 5796877,
+            "encoder_finish_ns": 1086750,
+            "encoder_write_ns": 63109209,
+            "prepare_ns": 144662542,
+            "publication_ns": 7785875,
+            "run_ns": 2554643792,
+            "terrain_render_ns": 2419377873
+          },
+          {
+            "capture_ns": 118541,
+            "composition_ns": 5758668,
+            "encoder_finish_ns": 958333,
+            "encoder_write_ns": 62785000,
+            "prepare_ns": 144088292,
+            "publication_ns": 6718291,
+            "run_ns": 2560170834,
+            "terrain_render_ns": 2423269044
+          },
+          {
+            "capture_ns": 123041,
+            "composition_ns": 5759542,
+            "encoder_finish_ns": 958208,
+            "encoder_write_ns": 63014999,
+            "prepare_ns": 144176917,
+            "publication_ns": 10740542,
+            "run_ns": 2558105875,
+            "terrain_render_ns": 2419625499
+          },
+          {
+            "capture_ns": 118625,
+            "composition_ns": 5732624,
+            "encoder_finish_ns": 860292,
+            "encoder_write_ns": 63294749,
+            "prepare_ns": 143932041,
+            "publication_ns": 14611792,
+            "run_ns": 2567176042,
+            "terrain_render_ns": 2419432710
+          },
+          {
+            "capture_ns": 109375,
+            "composition_ns": 5517665,
+            "encoder_finish_ns": 763792,
+            "encoder_write_ns": 62990167,
+            "prepare_ns": 145941750,
+            "publication_ns": 11356458,
+            "run_ns": 2562780083,
+            "terrain_render_ns": 2418010669
+          }
+        ],
+        "warnings": [
+          "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+        ],
+        "workload": "coast-somme-swiss-mask-tint"
+      }
+    ],
+    "compressed_output_bytes_hashed": 13076624,
+    "status": "COMPLETE_44_OF_44",
+    "triplet_files_verified": 132
+  },
+  "input_receipts": [
+    {
+      "bytes": 722395,
+      "path": "{run}/memory/report.json",
+      "sha256": "b6935be0b2a980162c9f94efe65200bc500d43fe02a1528bad4d20de8d09d8ca"
+    },
+    {
+      "bytes": 4927,
+      "path": "{run}/memory-output-validation.json",
+      "sha256": "07b5874bf38623faec93d84c94d7c97de8ef33df2c97af4710cd54cd427a2059"
+    },
+    {
+      "bytes": 729842,
+      "path": "{run}/exports/report.json",
+      "sha256": "6bd75617f1fe9f471b47100a6154aed90779f69efc841a393d8c4b2ee4b35e10"
+    },
+    {
+      "bytes": 354262,
+      "path": "{run}/artifact.json",
+      "sha256": "54a5ae15904a0586e681a4534b203ecd298763d4eeb8d1ab2e0a29b9a76844b5"
+    }
+  ],
+  "limits": [
+    "One fresh process per extent; no asymptotic proof or repeated extent estimate.",
+    "Normal512MiB admission never overridden; observed RSS is separate from policy, not a total-RSS hardcap.",
+    "ps sampled peaks and phase baselines do not measure total GPU-driver residency or isolate native metadata.",
+    "Settled RSS remains elevated despite472 live ledger bytes; no allocator-return/leak-growth proof.",
+    "64GiB Apple M3Max only; no16GiB hardware qualification.",
+    "Synthetic compressed Float32 sources at30m, one fixed Swiss/mask/tint graph, full-source fixed2048x1280 output; physical export pitch changes12/48/96m.",
+    "Export rows cover100x100mm/300DPI1181square; not native2048preview timing and no2second export hardgate.",
+    "44 output headers/triplet hashes audited; no fresh full pixel decode/parity/golden/QGIS claim.",
+    "Nested timing spans are inclusive and cannot be summed as exclusive stages.",
+    "Supplemental import cancellation, final CI, native/visual acceptance and final owner decision are separate."
+  ],
+  "memory": {
+    "RSS_peak_ratio": 1.7410743004181408,
+    "additive_output_validation": "PASS on retained outputs; original missing-PIL error remains",
+    "cohorts": [
+      {
+        "cached_nodes": 640,
+        "completed_strips": 5,
+        "completed_warps": 40,
+        "cpu_nodes": 144,
+        "fallback_reason_observations": 16,
+        "id": "memory-512",
+        "ledger_high_water_MiB": 144.87381744384766,
+        "ledger_high_water_bytes": 151911208,
+        "metal_nodes": 16,
+        "output_validation": {
+          "alpha_bbox": [
+            383,
+            0,
+            1665,
+            1280
+          ],
+          "artifacts": {
+            "sample-00.pgw": {
+              "bytes": 27,
+              "sha256": "e76394e2fd422ff892b0f237040a17539c99399f955f82d1b9f0434cc68331f8"
+            },
+            "sample-00.png": {
+              "bytes": 31802,
+              "sha256": "c410c9f0dc6f9935edb744a3d4c94a53898cf4100fa6648580b60b4af6ffdf9e"
+            },
+            "sample-00.prj": {
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          },
+          "crs": "EPSG:2056",
+          "decoded_rgba_sha256": "0b480002fe7fbbcc5c91bf803ceaa411deb09b1d4a0b1caf560535407a6ca6c5",
+          "expected_worldfile": [
+            12.0,
+            0.0,
+            0.0,
+            -12.0,
+            2595398.0,
+            1199994.0
+          ],
+          "extent": [
+            2595392.0,
+            1184640.0,
+            2619968.0,
+            1200000.0
+          ],
+          "height": 1280,
+          "width": 2048,
+          "worldfile": [
+            12.0,
+            0.0,
+            0.0,
+            -12.0,
+            2595398.0,
+            1199994.0
+          ]
+        },
+        "phase_ledgers": {
+          "capturing": {
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472
+          },
+          "loaded_baseline": {
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472
+          },
+          "opening_package": {
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472
+          },
+          "prepared_baseline": {
+            "ledger_high_water_bytes": 72765574,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 70511506
+          },
+          "preparing": {
+            "ledger_high_water_bytes": 3359152,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 3359152
+          },
+          "rendering": {
+            "ledger_high_water_bytes": 72765574,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 70511506
+          },
+          "settled_baseline": {
+            "ledger_high_water_bytes": 151911208,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472
+          }
+        },
+        "process": {
+          "baseline_peaks_bytes": {
+            "loaded_baseline": 72466432,
+            "prepared_baseline": 106446848,
+            "process_baseline": 33046528,
+            "settled_baseline": 152535040
+          },
+          "phase_transition_samples": 0,
+          "raw_attempt_receipt": {
+            "bytes": 8766,
+            "path": "{run}/memory/memory-512/job/attempts.jsonl",
+            "sha256": "0c73a158cf657a227853c2d23dc868db00dc029985c9b633921cee3bd226935d"
+          },
+          "rss_receipt": {
+            "bytes": 9972,
+            "path": "{run}/memory/memory-512/rss.jsonl",
+            "sha256": "86abafb208f7228069f8f137c6518a0b150bbbe2ce9515eb2af58632ca24b37f"
+          },
+          "rss_samples": 59,
+          "rusage_peak_bytes": 152813568,
+          "sampled_peak_bytes": 152535040,
+          "time_receipt": {
+            "bytes": 777,
+            "path": "{run}/memory/memory-512/time.txt",
+            "sha256": "704e3e32e14d236ddbb6d3c6d02ca2052fa91767e27effec6cd903c3fb8c763e"
+          }
+        },
+        "rss_peak_MiB": 145.734375,
+        "rss_peak_bytes": 152813568,
+        "settled_live_bytes": 472,
+        "source_cells": 262144,
+        "source_compressed_bytes": 22803,
+        "source_float32_bytes": 1048576,
+        "source_tiff_blocks": 4,
+        "warnings": [
+          "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+        ]
+      },
+      {
+        "cached_nodes": 1790,
+        "completed_strips": 5,
+        "completed_warps": 40,
+        "cpu_nodes": 2781,
+        "fallback_reason_observations": 30,
+        "id": "memory-2048",
+        "ledger_high_water_MiB": 190.6894874572754,
+        "ledger_high_water_bytes": 199952420,
+        "metal_nodes": 309,
+        "output_validation": {
+          "alpha_bbox": [
+            384,
+            0,
+            1664,
+            1280
+          ],
+          "artifacts": {
+            "sample-00.pgw": {
+              "bytes": 27,
+              "sha256": "ac3eccd67fc749a2ddacdc3859333df8ee5a9e3b0adeb45cfbf709f1158c873f"
+            },
+            "sample-00.png": {
+              "bytes": 52100,
+              "sha256": "cc575dda02547714d7807b6a0b04437f0e172ff87037ae8506906994753cf586"
+            },
+            "sample-00.prj": {
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          },
+          "crs": "EPSG:2056",
+          "decoded_rgba_sha256": "b4f492a2542a444b71e1ed3b53523d8db3804b0eb39fda2ad3c6152288fc7e75",
+          "expected_worldfile": [
+            48.0,
+            0.0,
+            0.0,
+            -48.0,
+            2581592.0,
+            1199976.0
+          ],
+          "extent": [
+            2581568.0,
+            1138560.0,
+            2679872.0,
+            1200000.0
+          ],
+          "height": 1280,
+          "width": 2048,
+          "worldfile": [
+            48.0,
+            0.0,
+            0.0,
+            -48.0,
+            2581592.0,
+            1199976.0
+          ]
+        },
+        "phase_ledgers": {
+          "capturing": {
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472
+          },
+          "loaded_baseline": {
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472
+          },
+          "opening_package": {
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472
+          },
+          "prepared_baseline": {
+            "ledger_high_water_bytes": 72765984,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 70511772
+          },
+          "preparing": {
+            "ledger_high_water_bytes": 3359376,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 3359376
+          },
+          "rendering": {
+            "ledger_high_water_bytes": 72765984,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 70511772
+          },
+          "settled_baseline": {
+            "ledger_high_water_bytes": 199952420,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472
+          }
+        },
+        "process": {
+          "baseline_peaks_bytes": {
+            "loaded_baseline": 72400896,
+            "prepared_baseline": 108396544,
+            "process_baseline": 32997376,
+            "settled_baseline": 265175040
+          },
+          "phase_transition_samples": 0,
+          "raw_attempt_receipt": {
+            "bytes": 8812,
+            "path": "{run}/memory/memory-2048/job/attempts.jsonl",
+            "sha256": "020ed8a91ab4d3f4b28f9ac5c17fdbfbe85a93634c9cb41c1090044e913d7e34"
+          },
+          "rss_receipt": {
+            "bytes": 21038,
+            "path": "{run}/memory/memory-2048/rss.jsonl",
+            "sha256": "1124c5925f7ea6c8c792a6b4710026932676ff00281d5fe697f7ca20e540f1af"
+          },
+          "rss_samples": 130,
+          "rusage_peak_bytes": 266108928,
+          "sampled_peak_bytes": 265322496,
+          "time_receipt": {
+            "bytes": 777,
+            "path": "{run}/memory/memory-2048/time.txt",
+            "sha256": "1c89605f1e65df712e01faab73a596012a4fe098b34ac68c8e393093f5b07a5b"
+          }
+        },
+        "rss_peak_MiB": 253.78125,
+        "rss_peak_bytes": 266108928,
+        "settled_live_bytes": 472,
+        "source_cells": 4194304,
+        "source_compressed_bytes": 354371,
+        "source_float32_bytes": 16777216,
+        "source_tiff_blocks": 64,
+        "warnings": [
+          "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+        ]
+      },
+      {
+        "cached_nodes": 13720,
+        "completed_strips": 5,
+        "completed_warps": 40,
+        "cpu_nodes": 11349,
+        "fallback_reason_observations": 30,
+        "id": "memory-4096",
+        "ledger_high_water_MiB": 190.6894760131836,
+        "ledger_high_water_bytes": 199952408,
+        "metal_nodes": 1261,
+        "output_validation": {
+          "alpha_bbox": [
+            384,
+            0,
+            1664,
+            1280
+          ],
+          "artifacts": {
+            "sample-00.pgw": {
+              "bytes": 27,
+              "sha256": "1b9a48fc3213200128fd3c1670737892acefa0cdfac648a2959c94e3924992c4"
+            },
+            "sample-00.png": {
+              "bytes": 66390,
+              "sha256": "ed546abca6d89b1c42964e1a15dce224e1ae80e9716fc3f072868d4c83c96958"
+            },
+            "sample-00.prj": {
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          },
+          "crs": "EPSG:2056",
+          "decoded_rgba_sha256": "ca6c18b164b9f0591f34ea888249159483bfa3bb90dd2625f9e2345f5908dd06",
+          "expected_worldfile": [
+            96.0,
+            0.0,
+            0.0,
+            -96.0,
+            2563184.0,
+            1199952.0
+          ],
+          "extent": [
+            2563136.0,
+            1077120.0,
+            2759744.0,
+            1200000.0
+          ],
+          "height": 1280,
+          "width": 2048,
+          "worldfile": [
+            96.0,
+            0.0,
+            0.0,
+            -96.0,
+            2563184.0,
+            1199952.0
+          ]
+        },
+        "phase_ledgers": {
+          "capturing": {
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472
+          },
+          "loaded_baseline": {
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472
+          },
+          "opening_package": {
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472
+          },
+          "prepared_baseline": {
+            "ledger_high_water_bytes": 72765980,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 70511776
+          },
+          "preparing": {
+            "ledger_high_water_bytes": 3359376,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 3359376
+          },
+          "rendering": {
+            "ledger_high_water_bytes": 72765980,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 70511776
+          },
+          "settled_baseline": {
+            "ledger_high_water_bytes": 199952408,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472
+          }
+        },
+        "process": {
+          "baseline_peaks_bytes": {
+            "loaded_baseline": 72826880,
+            "prepared_baseline": 107102208,
+            "process_baseline": 33079296,
+            "settled_baseline": 265256960
+          },
+          "phase_transition_samples": 0,
+          "raw_attempt_receipt": {
+            "bytes": 8833,
+            "path": "{run}/memory/memory-4096/job/attempts.jsonl",
+            "sha256": "02baa8a564b60b8ca4f15c5da387a26b2d8ee29c110df2aa942c1b3263126a21"
+          },
+          "rss_receipt": {
+            "bytes": 64668,
+            "path": "{run}/memory/memory-4096/rss.jsonl",
+            "sha256": "288253508c2aa2862a5b31dc106d92df033a2cb1f44f910cefbdea17d24d322b"
+          },
+          "rss_samples": 409,
+          "rusage_peak_bytes": 266059776,
+          "sampled_peak_bytes": 265945088,
+          "time_receipt": {
+            "bytes": 777,
+            "path": "{run}/memory/memory-4096/time.txt",
+            "sha256": "e123c7cb95e03611b88ed0834d18b6bcebc6fd80053a0aa06ec07d60bd7fc67b"
+          }
+        },
+        "rss_peak_MiB": 253.734375,
+        "rss_peak_bytes": 266059776,
+        "settled_live_bytes": 472,
+        "source_cells": 16777216,
+        "source_compressed_bytes": 1433151,
+        "source_float32_bytes": 67108864,
+        "source_tiff_blocks": 256,
+        "warnings": [
+          "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+        ]
+      }
+    ],
+    "engineering_disposition": "SUPPORTS_BOUNDED_WORKING_SETS_FOR_DECLARED_THREE_SIZE_SERIES",
+    "hardware_RAM_bytes": 68719476736,
+    "issue_ledger_cap_bytes": 2147483648,
+    "ledger_high_water_ratio": 1.3162452634831263,
+    "ordinary_ledger_limit_bytes": 536870912,
+    "original_report_status_preserved": "UNMET",
+    "source_area_ratio": 64.0
+  },
+  "scope": "Read-only existing receipts, raw RSS/attempt rows, small compressed output hashes/PNG headers/sidecars. No workload, image decode, build, test, GUI or large product hashing.",
+  "source_head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+  "status": "REVIEW_COMPLETE"
+}

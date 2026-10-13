@@ -1,0 +1,64 @@
+{
+  "gaps": [
+    {
+      "detail": "Owner explicitly accepted warm preview p95 strictly below 3 s on 2026-10-13. All three original 501f two-second misses remain exact and satisfy that disposition. Changed #490 context setup requires the same affected final-Release cohorts rerun; report both thresholds.",
+      "id": "latency",
+      "status": "HISTORICAL_RESULTS_ACCEPTED_UNDER_OWNER_LT3S_FINAL_ARTIFACT_RERUN_PENDING"
+    },
+    {
+      "detail": "PR489 merged033e6cc2 after19-stage1313Rust/114app/21Python CI and bounded corrected nativeAlps/Somme output/visual checks. Historical fa805replay and incompleteCI02 remain unchanged; no timing transfer.",
+      "id": "labels-488",
+      "status": "CLOSED_EXACT_CI_NATIVE_MERGE_ACCEPTED"
+    },
+    {
+      "detail": "Source2ebdda88 integrates accepted033e6cc2 plus qualification; exact additive union preserves12#488 and2#490 sourcefiles and all50 dirtydocs. Final artifact/build/measurements remain pending;501f stays historical measured identity.",
+      "id": "final-source",
+      "status": "INTEGRATED_FINAL_RELEASE_QUALIFICATION_PENDING"
+    },
+    {
+      "detail": "Pre-PR checks passed; exact-current-base CI for PR487 and guarded merge remain pending.",
+      "id": "exact-ci",
+      "status": "PENDING"
+    },
+    {
+      "detail": "Localdocs retain historical501f measurements and owner<3s disposition;490/488 acceptedandintegrated. FinalReleasecohorts,487exactCI/guardedmerge and40owneracceptance remain pending.",
+      "id": "publication",
+      "status": "DRAFT_LOCAL_ONLY"
+    },
+    {
+      "detail": "Final bounded-v1 owner acceptance is separate from #36 historical walkthrough and any permitted preview-latency disposition.",
+      "id": "owner-40",
+      "status": "PENDING"
+    }
+  ],
+  "measurements_rerun": false,
+  "native_limits_retained": [
+    "Map-scale timer autosave NOT_EXERCISED; explicit Save continuity PASS.",
+    "Modal import-Quit cancellation NOT_EXERCISED; separate parent render-close PASS.",
+    "Post-Add disk snapshot too early; two layers observed in UI and Undo restoration proven."
+  ],
+  "native_process": "TERMINAL_EXIT_0_SAMPLER_EXIT_0_BOUNDED_AUDIT_COMPLETE",
+  "native_receipts_included": true,
+  "original_statuses_retained": {
+    "cancel": "15 PASS + 3 import NOT_EXERCISED; one additional correlated hash-phase run",
+    "memory": "UNMET (three Pillow reporting failures); additive validation passes the saved outputs"
+  },
+  "raw_reports_modified": false,
+  "schema": "carto320-publication-draft-v1",
+  "source": {
+    "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+    "clean": true,
+    "head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+    "manifest": {
+      "bytes": 374756,
+      "path": "{run}/final-source-manifest.json",
+      "sha256": "8c6b63d6fe7999b5cea223895496d602a8a2c0a120696e1e58ce993b5af62d89"
+    },
+    "tree": "c768a3891f42798409c0071602f4a68857f22bc1"
+  },
+  "status": "NOT_QUALIFIED_NOT_CLOSED",
+  "contour_followup": "contour-export-followup.json",
+  "owner_latency_disposition": "owner-latency-disposition.json",
+  "projection_followup": "projection-lookup-followup.json",
+  "contour_closeout": "contour-export-closeout.json"
+}

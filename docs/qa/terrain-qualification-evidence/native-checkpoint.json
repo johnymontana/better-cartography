@@ -1,0 +1,31 @@
+{
+  "audit": "native-analysis-receipt.json",
+  "limits": [
+    "15 qualified Final presentations/14 unique images support observed current presentation, not a native timing cohort.",
+    "Map-scale scheduled autosave remained NOT_EXERCISED; explicit Save continuity passed.",
+    "Import-sheet Quit cancellation remained NOT_EXERCISED; Cancel then Quit exited0, while separate parent-close-during-render passed.",
+    "Add appeared as two UI layers; the early disk snapshot does not prove a saved two-layer package."
+  ],
+  "status": "BOUNDED_NATIVE_AUDIT_COMPLETE_LIMITS_RETAINED",
+  "terminal": {
+    "argv": [
+      "/usr/bin/time",
+      "-l",
+      "-o",
+      "{native}/app-time.txt",
+      "{qa}/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography"
+    ],
+    "artifact": "{run}/artifact.json",
+    "concurrent_builds_or_renders": false,
+    "ended_utc": "2026-10-13T02:15:55.376192+00:00",
+    "exit": 0,
+    "pid": 30236,
+    "sampler_exit": 0,
+    "scope": "native GUI behavior/presentation and sampled RSS; no timing-cohort claim",
+    "seconds": 1452.9337861250096,
+    "source_commit": "501f43962bac9fad6746940e0a83cd4078d4608c",
+    "started_utc": "2026-10-13T01:51:42.438012+00:00",
+    "time_pid": 30234
+  },
+  "terminal_sha256": "9aaa13a68e7995348324fa4cff1f06676f36829f59130969e58e00cd317df23d"
+}

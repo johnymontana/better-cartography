@@ -1,0 +1,280 @@
+{
+  "status": "PASS",
+  "scope": "Unchanged Alps/Somme full labelled-contour workloads; functional native/CLI comparison, no performance claim",
+  "maps": [
+    {
+      "map": "Alps visual",
+      "status": "PASS",
+      "checks": {
+        "dimensions_and_RGB": true,
+        "full_native_cli_RGBA_equal": true,
+        "sidecars_exact": true,
+        "native_prior_RGBA_equal": true,
+        "native_prior_sidecars_equal": true,
+        "density300dpi": true,
+        "geotransform_expected": true,
+        "nonblank": true
+      },
+      "native": {
+        "path": "/tmp/m2-488-native/native-alps.png",
+        "sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5",
+        "bytes": 1105432,
+        "size": [
+          1890,
+          1181
+        ],
+        "mode": "RGB",
+        "dpi": [
+          299.9994,
+          299.9994
+        ],
+        "rgba_sha256": "a86ffe341ebd39abcf18fde4ea90deae0475e3a25202d96260063874372524bf",
+        "extrema": [
+          [
+            95,
+            255
+          ],
+          [
+            75,
+            255
+          ],
+          [
+            59,
+            255
+          ]
+        ]
+      },
+      "cli": {
+        "path": "/tmp/m2-488-native/cli-alps.png",
+        "sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5",
+        "bytes": 1105432,
+        "size": [
+          1890,
+          1181
+        ],
+        "mode": "RGB",
+        "dpi": [
+          299.9994,
+          299.9994
+        ],
+        "rgba_sha256": "a86ffe341ebd39abcf18fde4ea90deae0475e3a25202d96260063874372524bf",
+        "extrema": [
+          [
+            95,
+            255
+          ],
+          [
+            75,
+            255
+          ],
+          [
+            59,
+            255
+          ]
+        ]
+      },
+      "prior": {
+        "path": "/tmp/m2-488-visual-replay-05/Alps visual.png",
+        "sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5",
+        "bytes": 1105432,
+        "size": [
+          1890,
+          1181
+        ],
+        "mode": "RGB",
+        "dpi": [
+          299.9994,
+          299.9994
+        ],
+        "rgba_sha256": "a86ffe341ebd39abcf18fde4ea90deae0475e3a25202d96260063874372524bf",
+        "extrema": [
+          [
+            95,
+            255
+          ],
+          [
+            75,
+            255
+          ],
+          [
+            59,
+            255
+          ]
+        ]
+      },
+      "sidecars": {
+        "pgw": {
+          "native_sha256": "96bb09beb5aed682d57a4f0b8a4433b76d7bec7070411f791180d48d2171f2a7",
+          "cli_sha256": "96bb09beb5aed682d57a4f0b8a4433b76d7bec7070411f791180d48d2171f2a7",
+          "prior_sha256": "96bb09beb5aed682d57a4f0b8a4433b76d7bec7070411f791180d48d2171f2a7",
+          "native_cli_equal": true,
+          "native_prior_equal": true
+        },
+        "prj": {
+          "native_sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+          "cli_sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+          "prior_sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+          "native_cli_equal": true,
+          "native_prior_equal": true
+        }
+      },
+      "world_file": [
+        13.40952380952381,
+        0.0,
+        0.0,
+        -13.412362404741744,
+        2597559.7047619047,
+        1120553.2938187977
+      ],
+      "expected_world_file": [
+        13.40952380952381,
+        0,
+        0,
+        -13.412362404741744,
+        2597559.7047619047,
+        1120553.2938187977
+      ],
+      "encoded_native_cli_equal": true,
+      "encoded_native_prior_equal": true,
+      "different_RGBA_bytes": 0,
+      "maximum_RGBA_difference": 0
+    },
+    {
+      "map": "Somme visual",
+      "status": "PASS",
+      "checks": {
+        "dimensions_and_RGB": true,
+        "full_native_cli_RGBA_equal": true,
+        "sidecars_exact": true,
+        "native_prior_RGBA_equal": true,
+        "native_prior_sidecars_equal": true,
+        "density300dpi": true,
+        "geotransform_expected": true,
+        "nonblank": true
+      },
+      "native": {
+        "path": "/tmp/m2-488-native/native-somme.png",
+        "sha256": "40708acd5bf9e13ffa9b2c81353a5387c45d7128bd08aff8a9a10ca0aadd2a4c",
+        "bytes": 1131010,
+        "size": [
+          1890,
+          1181
+        ],
+        "mode": "RGB",
+        "dpi": [
+          299.9994,
+          299.9994
+        ],
+        "rgba_sha256": "4c1994f854a4fcfd4fb961091c54fff709f1713e2f8a982fac8e2b4c5aeed807",
+        "extrema": [
+          [
+            90,
+            255
+          ],
+          [
+            75,
+            255
+          ],
+          [
+            58,
+            255
+          ]
+        ]
+      },
+      "cli": {
+        "path": "/tmp/m2-488-native/cli-somme.png",
+        "sha256": "40708acd5bf9e13ffa9b2c81353a5387c45d7128bd08aff8a9a10ca0aadd2a4c",
+        "bytes": 1131010,
+        "size": [
+          1890,
+          1181
+        ],
+        "mode": "RGB",
+        "dpi": [
+          299.9994,
+          299.9994
+        ],
+        "rgba_sha256": "4c1994f854a4fcfd4fb961091c54fff709f1713e2f8a982fac8e2b4c5aeed807",
+        "extrema": [
+          [
+            90,
+            255
+          ],
+          [
+            75,
+            255
+          ],
+          [
+            58,
+            255
+          ]
+        ]
+      },
+      "prior": {
+        "path": "/tmp/m2-488-visual-replay-05/Somme visual.png",
+        "sha256": "40708acd5bf9e13ffa9b2c81353a5387c45d7128bd08aff8a9a10ca0aadd2a4c",
+        "bytes": 1131010,
+        "size": [
+          1890,
+          1181
+        ],
+        "mode": "RGB",
+        "dpi": [
+          299.9994,
+          299.9994
+        ],
+        "rgba_sha256": "4c1994f854a4fcfd4fb961091c54fff709f1713e2f8a982fac8e2b4c5aeed807",
+        "extrema": [
+          [
+            90,
+            255
+          ],
+          [
+            75,
+            255
+          ],
+          [
+            58,
+            255
+          ]
+        ]
+      },
+      "sidecars": {
+        "pgw": {
+          "native_sha256": "942b00481e821d812196eb86c72b6ea73bfdeb89043fa6f963c5e7d9d11ef298",
+          "cli_sha256": "942b00481e821d812196eb86c72b6ea73bfdeb89043fa6f963c5e7d9d11ef298",
+          "prior_sha256": "942b00481e821d812196eb86c72b6ea73bfdeb89043fa6f963c5e7d9d11ef298",
+          "native_cli_equal": true,
+          "native_prior_equal": true
+        },
+        "prj": {
+          "native_sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9",
+          "cli_sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9",
+          "prior_sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9",
+          "native_cli_equal": true,
+          "native_prior_equal": true
+        }
+      },
+      "world_file": [
+        13.638095238095238,
+        0.0,
+        0.0,
+        -13.640982218458934,
+        387618.81904761906,
+        5567513.179508891
+      ],
+      "expected_world_file": [
+        13.638095238095238,
+        0,
+        0,
+        -13.640982218458934,
+        387618.81904761906,
+        5567513.179508891
+      ],
+      "encoded_native_cli_equal": true,
+      "encoded_native_prior_equal": true,
+      "different_RGBA_bytes": 0,
+      "maximum_RGBA_difference": 0
+    }
+  ]
+}
