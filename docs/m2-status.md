@@ -16,10 +16,10 @@ Read [AGENTS.md](../AGENTS.md) and
 The record began on 2026-10-11 at main `dd1fc4bc696118928e220c0ab2aed22f2e58a675`.
 The scope reconciliation recorded main `35df1df90edf860ef00613f994caa3cb8f78110d`.
 The current integration baseline, after #480, #471, #32, #312, #313 and #314 closed
-and the #484 editor correction merged, is main
-`cfc7cd2711287730738a9344c373edd31f3b1f7f`.
+and #36 documentation closeout merged in #485, is main
+`43d75897db247b23611f54e049e5f6b70a9a7d9f`.
 Scene integration, native editing and Final export are merged. The owner-reported
-180-second basic workflow is accepted; #36 documentation closeout, local-input
+180-second basic workflow and #36 closeout are accepted; local-input
 integrity and v1 qualification remain distinguished below. Historical test tuples remain evidence for
 those exact artifacts, not new execution on current main.
 
@@ -50,9 +50,9 @@ Dependencies must merge before implementation of dependent features begins.
 | #314 | Tint | Closed by [PR #482](https://github.com/johnymontana/better-cartography/pull/482), merged as `b14fcc21` after exact-current-base CI, varying-ramp 150/300/600-DPI export and actual native RGB edit/Undo/Redo/reopen |
 | #34, #316 | Contours and slope/aspect class polygons | Contours merged in [#418](https://github.com/johnymontana/better-cartography/pull/418); classes merged in [#459](https://github.com/johnymontana/better-cartography/pull/459) after exact CI and final-product native checks |
 | #35, #315 | Scene integration and georeferenced raster/SVG export | Scene #462 accepted; export [#464](https://github.com/johnymontana/better-cartography/pull/464) merged as `a98be4e6` after exact CI/native/QGIS and CLI equivalence; #315 closed |
-| #36 | Native authoring | [#484](https://github.com/johnymontana/better-cartography/pull/484) correction merged as `cfc7cd27`; [owner-reported 180-second walkthrough and native evidence](qa/terrain-authoring-walkthrough.md) complete with recorded variations; documentation closeout PR pending |
+| #36 | Native authoring | Closed following [#485](https://github.com/johnymontana/better-cartography/pull/485), merged as `43d75897`; [owner-reported 180-second walkthrough and native evidence](qa/terrain-authoring-walkthrough.md) retain their recorded variations and exact #484/#485 provenance |
 | #471 | Focused numeric autosave correctness | Closed by [PR #475](https://github.com/johnymontana/better-cartography/pull/475), merged as `7729226a`; exact-current-base CI, six native checks and ordinary valid Tab/Shift-Tab passed |
-| #476 | Local-input integrity | Open; closed prerequisites permit independent start when authorized; managed/linked network-denied cold recomputation and source-specific diagnostics still need qualification |
+| #476 | Local-input integrity | Open; shared verification/invalidation implemented locally. Earlier `d2e8237` managed/linked denied-network exports and negative-source tests are recorded; corrected `235b0e8` projection restart and managed three-format recovery passed; linked denied cold reopen passed too; final review, publication and exact-current-base CI remain pending |
 | #320, #40 | V1 qualification and owner acceptance | Open; memory/cancel/integrity, measured latency, visual sanity and final owner handoff remain; basic human workflow accepted by report |
 | #317, #318, #477, #478, #479 | Required Terrain v2 | Open in milestone 12; execute after accepted M3, before M4; frozen development branches are not shipped v1 capabilities |
 | #37, #319, #38, #39 | Optional dataset/neural research | Owner deferred to [separate follow-up](https://github.com/johnymontana/better-cartography/milestone/10); remains open |
@@ -79,9 +79,9 @@ local illumination, #313 masks and #314 tint are closed after their exact-curren
 gates. #471's final native Tab/Shift-Tab and #314's actual RGB persistence checks
 also passed.
 
-1. Publish #36 documentation closeout for the accepted 180-second owner report,
-   recorded variations and consolidated native evidence on #484. #476 can proceed independently from its closed
-   #29/#311/#35/#315 prerequisites; it need not wait for retouch or the human walkthrough.
+1. Complete #476 local-input integrity and its exact-current-base merge gate.
+   #36 is closed with the accepted 180-second owner report and consolidated
+   native evidence in #485; no repeated human attempt or retouch dependency is added.
 2. Qualify #320 on the accepted v1 artifact; reconcile #40's remaining native and
    visual sanity evidence, then obtain final owner handoff acceptance. Reuse the
    recorded one-cartographer result without requiring another attempt.
@@ -173,7 +173,13 @@ has not edited #328, #50, #321, #41 or any other-milestone issue.**
   maximum scene A/B +2.7%. Native lifecycle/editor evidence is linked in
   [the handoff](https://github.com/johnymontana/better-cartography/issues/36#issuecomment-6123843989).
   This implementation receipt predates the later #484 correction and accepted
-  180-second owner report; #36 documentation closeout remains pending.
+  180-second owner report. Documentation closeout [#485](https://github.com/johnymontana/better-cartography/pull/485)
+  merged as `43d75897db247b23611f54e049e5f6b70a9a7d9f` after exact merge
+  `ebd4f8178a8a778a4a3cb3e091ecfcd5c469f166`, tree
+  `d70c6779c38a62ae571f5584167ae0ca0421df22`, passed all 19 stages:
+  1,271 Rust tests (eight existing ignored), 114 Swift tests in 16 suites and
+  21 Python checks. The log SHA-256 is
+  `9d8330cbf92786fac5618d3de0ae803afb1a94bf561fb00653c955d7d4b1c729`.
 - **#315 export:** [#464](https://github.com/johnymontana/better-cartography/pull/464)
   merged as `a98be4e6d5aef806aeba04ad9a9265a6b1023048`, exact tested tree
   `5132ec36dfebeef5c6e927288ab8a6d4a870b44c`: merge
@@ -645,8 +651,9 @@ record the verified graph/preset/source integrity and the curve-value, view and
 save-location variations. Separate technical replay supplies Save As/reopen
 coverage. Accepted editor keyboard/diagnostic/export receipts and the
 [final native receipt](qa/terrain-authoring-evidence/final-native-checks.json)
-support #36 closeout; this documentation branch's review and exact CI remain
-pending. #476 owns the new local-input integrity matrix, and #40's remaining
+support the #36 closeout merged in #485 after exact-current-base CI. The owner
+report and recorded variations remain unchanged. #476 owns the new local-input
+integrity matrix, and #40's remaining
 visual/qualification/owner gates stay separate.
 
 Declared Alps and non-Alpine output must also pass visual sanity for seams/halos,
@@ -659,10 +666,18 @@ restart, recompute Final and export. Managed assets are durable inputs, never ca
 Linked-file portability limits must be visible. Missing/changed files and projection
 resources must refuse with source-specific/path-specific recovery guidance while
 preserving project/history; restoring the exact input/resource or importing a new
-terrain layer is an acceptable v1 recovery path. The observed #36 missing-linked
-message was generic (“linked elevation file is unavailable”), so source identity/path
-and actionable recovery remain a concrete #476 gap. No complete cold/network-denied
-managed-and-linked result is claimed by existing cache/source-deletion tests.
+terrain layer is an acceptable v1 recovery path. A missing/changed projection resource
+requires exact restoration and app restart before retry; same-process recovery is
+not promised. Local candidate `235b0e8` preserves that full-path diagnostic without
+alternate transforms or global cache resets. Earlier `d2e8237` evidence records
+actual process-scoped denial, managed Save As/cold reopen, linked portability, six
+exact PNG/GeoTIFF/SVG comparisons and missing/changed-source refusal/preservation.
+Its same-process projection-restoration failure remains recorded. Corrected
+`235b0e8` native restart recovery, all three managed exports and denied-process
+linked saved-copy cold reopen passed. Final review, publication approval and
+exact-current-base CI are pending.
+The [compact local-input record](qa/terrain-local-input-evidence/README.md) keeps
+actual product boundaries explicit; no overall #476 or #320 pass follows.
 
 ### Retained full-human-review history, now owned by #479
 

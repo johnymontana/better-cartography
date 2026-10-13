@@ -1,0 +1,46 @@
+{
+  "schema": "carto476-local-evidence-manifest-v1",
+  "status": "FUNCTIONAL_NATIVE_COMPLETE_REVIEW_AND_EXACT_CI_PENDING",
+  "files": {
+    "README.md": {
+      "bytes": 1699,
+      "sha256": "8d548f63947cdb81d62d26167bd441163ad993eccf8682abdc4fd4de879ae535"
+    },
+    "artifacts.json": {
+      "bytes": 11172,
+      "sha256": "7a18df0a6f0a8103b3592036568ce3c9542eaae0ddea3392f9260f11157ab5ec"
+    },
+    "commands.json": {
+      "bytes": 12574,
+      "sha256": "12b13b695300a1d48094b6509b246b0a06266b1950408b7fb0e46ceff5b4376d"
+    },
+    "confinement.json": {
+      "bytes": 14775,
+      "sha256": "714371321e8fb152f569fd2d7b53822204091de20f3eacdf76f4fc2c200c1a74"
+    },
+    "export-comparisons.json": {
+      "bytes": 42611,
+      "sha256": "9c0948d3e26f25f3e050a283a80f9e65521fa3b3769dbc9deb620120bdf7f52c"
+    },
+    "fixture.json": {
+      "bytes": 16403,
+      "sha256": "084cffb0566bd82b691b4186ef598865d3b53c01c3d1c66bcd600a710e0bb273"
+    },
+    "native-summary.json": {
+      "bytes": 2073,
+      "sha256": "261b8f53faa9464718bdada9423132a6daf8f4434dfa6da8aa29de85d129f6e5"
+    },
+    "native-text-excerpts.json": {
+      "bytes": 4932,
+      "sha256": "27b375b519310f1a196067648943832e918473924c8a2ad4287b3cd2344f8e79"
+    },
+    "negative-and-recovery.json": {
+      "bytes": 28611,
+      "sha256": "6b5254ddddc5d98517485941dc5f1291d180ec5f99daf1790d833217990e8c6a"
+    },
+    "source-receipts.json": {
+      "bytes": 12073,
+      "sha256": "f49349edf9a0d9491c656dd4db71691a6285f7e4b50b54320fce60a48624d6b8"
+    }
+  }
+}

@@ -1,0 +1,509 @@
+{
+  "schema": "carto476-local-fixture-v1",
+  "location": "Mattertal, bounded accepted #315 reference",
+  "map_crs": {
+    "kind": "epsg",
+    "code": 3857
+  },
+  "view": {
+    "extent": {
+      "min_x": 838181.4208531048,
+      "min_y": 5804136.745652109,
+      "max_x": 846813.899142841,
+      "max_y": 5810198.663740013
+    },
+    "rotation_deg": 0.0
+  },
+  "processing": {
+    "grid": {
+      "crs": {
+        "kind": "epsg",
+        "code": 2056
+      },
+      "origin": [
+        2608296.6749807,
+        1114587.39397941
+      ],
+      "resolution_m": 30.0,
+      "width": 129,
+      "height": 131
+    },
+    "selection": {
+      "mode": "explicit"
+    }
+  },
+  "preprocessing": {
+    "resampling": {
+      "algorithm": "footprint_cubic_v1",
+      "parameters": {
+        "max_axis_samples": 256,
+        "max_contributors": 65536,
+        "max_stencil_residual_px": 0.01
+      }
+    },
+    "void_fill": null
+  },
+  "stored_map_scale_denominator": 25000.0,
+  "pipeline": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "classic",
+          "elevation": {
+            "input": "original_elevation"
+          },
+          "algorithm": "horn_lambert_v1",
+          "azimuth_deg": 315.0,
+          "altitude_deg": 45.0,
+          "z_factor": 1.0
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "multidirectional",
+          "elevation": {
+            "input": "original_elevation"
+          },
+          "algorithm": "mark_v1",
+          "altitude_deg": 45.0,
+          "z_factor": 1.0
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "combine_shade_v1",
+          "inputs": [
+            {
+              "input": {
+                "input": "node",
+                "id": "00000000-0000-4000-8000-000000000001"
+              },
+              "weight": 1.0
+            },
+            {
+              "input": {
+                "input": "node",
+                "id": "00000000-0000-4000-8000-000000000002"
+              },
+              "weight": 3.0
+            }
+          ]
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "shade_to_color_v1",
+          "shade": {
+            "input": "node",
+            "id": "7b508d50-ea2b-4743-adc5-66df6c21192a"
+          }
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "slope_degrees_v1",
+          "elevation": {
+            "input": "original_elevation"
+          }
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "aspect_degrees_v1",
+          "elevation": {
+            "input": "original_elevation"
+          }
+        }
+      },
+      {
+        "id": "16c0b117-a6a8-4581-8e07-8c7a43c433be",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "vector_mask_v1",
+          "layer": "762c7cfd-2cd3-4943-b50a-2d6e737b6a36",
+          "filter": "\"keep\" = true"
+        }
+      },
+      {
+        "id": "982ea3cf-5948-4fe0-b6d7-9e712766c033",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "feather_mask_v1",
+          "mask": {
+            "input": "node",
+            "id": "16c0b117-a6a8-4581-8e07-8c7a43c433be"
+          },
+          "sigma_m": 60.0
+        }
+      },
+      {
+        "id": "7b508d50-ea2b-4743-adc5-66df6c21192a",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "flatten_shade_v1",
+          "shade": {
+            "input": "node",
+            "id": "00000000-0000-4000-8000-000000000003"
+          },
+          "mask": {
+            "input": "node",
+            "id": "982ea3cf-5948-4fe0-b6d7-9e712766c033"
+          }
+        }
+      },
+      {
+        "id": "33a899ad-625e-45c6-8479-cea0bfc2d962",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "tint_v1",
+          "elevation": {
+            "input": "original_elevation"
+          },
+          "stops": [
+            {
+              "elevation_m": -1000.0,
+              "srgb": [
+                0.02,
+                0.08,
+                0.3,
+                0.25
+              ]
+            },
+            {
+              "elevation_m": -100.0,
+              "srgb": [
+                0.08,
+                0.35,
+                0.65,
+                0.4
+              ]
+            },
+            {
+              "elevation_m": 0.0,
+              "srgb": [
+                0.5,
+                0.7,
+                0.45,
+                0.5
+              ]
+            },
+            {
+              "elevation_m": 500.0,
+              "srgb": [
+                0.25,
+                0.5,
+                0.18,
+                0.6
+              ]
+            },
+            {
+              "elevation_m": 2000.0,
+              "srgb": [
+                0.65,
+                0.5,
+                0.3,
+                0.75
+              ]
+            },
+            {
+              "elevation_m": 4500.0,
+              "srgb": [
+                1.0,
+                1.0,
+                1.0,
+                0.9
+              ]
+            }
+          ],
+          "stepped": false,
+          "reference_m": 0.0
+        }
+      },
+      {
+        "id": "a864bb2d-70f7-4c77-bdb0-8011a44d5def",
+        "enabled": true,
+        "bypass": null,
+        "operation": {
+          "type": "modulate_color_v1",
+          "color": {
+            "input": "node",
+            "id": "33a899ad-625e-45c6-8479-cea0bfc2d962"
+          },
+          "shade": {
+            "input": "node",
+            "id": "7b508d50-ea2b-4743-adc5-66df6c21192a"
+          },
+          "strength": 0.8
+        }
+      }
+    ],
+    "output": {
+      "input": "node",
+      "id": "a864bb2d-70f7-4c77-bdb0-8011a44d5def"
+    }
+  },
+  "display_layers": [
+    {
+      "id": "df959270-68cd-4a89-bc0e-acd86df007cf",
+      "name": "Natural Earth \u2014 Switzerland",
+      "type": "vector",
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "name": "Mattertal \u2014 tint + masked relief",
+      "type": "terrain",
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "id": "af956ec4-3aee-490f-8e90-c99f964f2686",
+      "name": "Contours",
+      "type": "vector",
+      "visible": false,
+      "opacity": 1.0
+    },
+    {
+      "id": "762c7cfd-2cd3-4943-b50a-2d6e737b6a36",
+      "name": "QA lake polygons",
+      "type": "vector",
+      "visible": false,
+      "opacity": 1.0
+    }
+  ],
+  "source": {
+    "revision": {
+      "type": "sha256",
+      "value": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+    },
+    "horizontal_crs": {
+      "kind": "proj",
+      "definition": "GEOGCRS[\"WGS 84\",ENSEMBLE[\"World Geodetic System 1984 ensemble\",MEMBER[\"World Geodetic System 1984 (Transit)\"],MEMBER[\"World Geodetic System 1984 (G730)\"],MEMBER[\"World Geodetic System 1984 (G873)\"],MEMBER[\"World Geodetic System 1984 (G1150)\"],MEMBER[\"World Geodetic System 1984 (G1674)\"],MEMBER[\"World Geodetic System 1984 (G1762)\"],MEMBER[\"World Geodetic System 1984 (G2139)\"],MEMBER[\"World Geodetic System 1984 (G2296)\"],ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]],ENSEMBLEACCURACY[2.0]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],CS[ellipsoidal,2],AXIS[\"geodetic latitude (Lat)\",north,ORDER[1],ANGLEUNIT[\"degree\",0.0174532925199433]],AXIS[\"geodetic longitude (Lon)\",east,ORDER[2],ANGLEUNIT[\"degree\",0.0174532925199433]],USAGE[SCOPE[\"Horizontal component of 3D system.\"],AREA[\"World.\"],BBOX[-90,-180,90,180]],ID[\"EPSG\",4326]]"
+    },
+    "geo_transform": [
+      7.4998611111111115,
+      0.0002777777777777778,
+      0.0,
+      46.236250000000005,
+      0.0,
+      -0.0002777777777777778
+    ],
+    "size": [
+      512,
+      512
+    ],
+    "band": {
+      "band": 1,
+      "sample_type": "float32",
+      "scale": 1.0,
+      "offset": 0.0,
+      "nodata": {
+        "type": "none"
+      },
+      "vertical_unit": "metres",
+      "vertical_reference": {
+        "status": "unknown"
+      }
+    },
+    "provenance": {
+      "dataset": "Copernicus GLO-30 Mattertal test window",
+      "provider": "Copernicus / DLR / Airbus",
+      "license": "https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf",
+      "attribution": "produced using Copernicus WorldDEM-30 \u00a9 DLR e.V. 2010-2014 and \u00a9 Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+      "source_url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N46_00_E007_00_DEM/Copernicus_DSM_COG_10_N46_00_E007_00_DEM.tif",
+      "acquired_at": null,
+      "assumptions": [
+        {
+          "field": "vertical_unit",
+          "value": "Metres",
+          "reason": "explicit caller-approved unit override"
+        }
+      ]
+    }
+  },
+  "controlled_managed": {
+    "package": "/private/tmp/m2-476-native/fixtures/controlled-managed/managed.bcarto",
+    "original_input": "/private/tmp/m2-476-native/fixtures/controlled-managed/inputs/mattertal-original-glo30-epsg4326.tif",
+    "original_input_exists": false,
+    "renamed_original": {
+      "path": "/private/tmp/m2-476-native/fixtures/controlled-managed/unavailable/mattertal-original-glo30-epsg4326.tif.retained",
+      "bytes": 1049710,
+      "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+    },
+    "terrain_layer_ids": {
+      "historical": "c90d7e7e-d31e-4f25-8cab-db4eda18f056",
+      "controlled_managed": "ed322aa2-fc65-4a79-a6ee-e14ec39a4ea0"
+    },
+    "source_ids": {
+      "historical": "85eed52b-8d86-480f-a4f5-03f0253342f5",
+      "controlled_managed": "960796b1-5c45-41bc-a3c0-7ff3700a0d6b"
+    },
+    "package_inventory": {
+      "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+        "bytes": 1049710,
+        "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+      },
+      "assets/terrain/82ba7917ad6a41c35580a508d8ae83813e0992c2f575e70897a432f9d8e55a66.bin": {
+        "bytes": 1214,
+        "sha256": "82ba7917ad6a41c35580a508d8ae83813e0992c2f575e70897a432f9d8e55a66"
+      },
+      "assets/terrain/fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489.bin": {
+        "bytes": 1214,
+        "sha256": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489"
+      },
+      "data.duckdb": {
+        "bytes": 10760192,
+        "sha256": "f050d4f64e5839cf7f0922862dd166da4c115f270f42eba604b9617cdc7ec008"
+      },
+      "manifest.json": {
+        "bytes": 105,
+        "sha256": "da30008a42b94eca2d4bd8e2b28f3dbb5d9072d1e94a290cc797a14c87454f61"
+      },
+      "project.json": {
+        "bytes": 59097,
+        "sha256": "b6101a9afe7695af0f40b7501e26a0d2b69478e8b78b5bf7709d1b73182304ea"
+      }
+    },
+    "vector_checks": [
+      {
+        "layer": "df959270-68cd-4a89-bc0e-acd86df007cf",
+        "rows": 1,
+        "oracle_sha256": "7c3eeecff40d86290557ca1d1974f188b3be9f6260d9d02281c63f0ac16cc8cd",
+        "fid_attributes_wkb_exact": true
+      },
+      {
+        "layer": "af956ec4-3aee-490f-8e90-c99f964f2686",
+        "rows": 26,
+        "oracle_sha256": "949c57f38530ed23ce0b9fba702e2124e5ac70a404611f76f5c98ab185bb3fd5",
+        "fid_attributes_wkb_exact": true
+      },
+      {
+        "layer": "762c7cfd-2cd3-4943-b50a-2d6e737b6a36",
+        "rows": 2,
+        "oracle_sha256": "ba1dbda6416dde0bee3c0e6d578500a86cb859497f37ca2bb8c6b21f1325a97a",
+        "fid_attributes_wkb_exact": true
+      }
+    ],
+    "protected_existing_preparation_unchanged": true,
+    "historical_reference_unchanged": true
+  },
+  "run02_packages": {
+    "utc": "2026-10-12T23:47:22.455132+00:00",
+    "status": "PREPARED_NOT_RUN",
+    "packages": [
+      {
+        "from": "/tmp/m2-476-native/run-01/managed saved offline.bcarto",
+        "to": "/tmp/m2-476-native/run-02/managed recovery.bcarto",
+        "inventory": {
+          "data.duckdb": {
+            "bytes": 10760192,
+            "sha256": "87f4cebc41931b5ceb9ecdfafdfc565e1d3963f76572a29d6646d0c5b48c6731"
+          },
+          "project.json": {
+            "bytes": 59097,
+            "sha256": "b6101a9afe7695af0f40b7501e26a0d2b69478e8b78b5bf7709d1b73182304ea"
+          },
+          "manifest.json": {
+            "bytes": 105,
+            "sha256": "156c7ecfed7fa938946458c43bc0a63c86acf62e843dfdd11a449f136b1ec554"
+          },
+          "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+            "bytes": 1049710,
+            "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+          },
+          "assets/terrain/82ba7917ad6a41c35580a508d8ae83813e0992c2f575e70897a432f9d8e55a66.bin": {
+            "bytes": 1214,
+            "sha256": "82ba7917ad6a41c35580a508d8ae83813e0992c2f575e70897a432f9d8e55a66"
+          },
+          "assets/terrain/fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489.bin": {
+            "bytes": 1214,
+            "sha256": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489"
+          }
+        },
+        "removed_empty_cache": true,
+        "cache_files_before": {}
+      },
+      {
+        "from": "/tmp/m2-476-native/run-01/linked offline.bcarto",
+        "to": "/tmp/m2-476-native/run-02/linked saved reopen.bcarto",
+        "inventory": {
+          "data.duckdb": {
+            "bytes": 10760192,
+            "sha256": "45eeec71b50ef5a6f510aa3febcea36905cf689ee271f5e2810b75adf232786b"
+          },
+          "project.json": {
+            "bytes": 58686,
+            "sha256": "04159bad6328186fe04209d642dff1f161349bbb836be9f7e9bdf5038472d6e8"
+          },
+          "manifest.json": {
+            "bytes": 105,
+            "sha256": "d1e17e23892d92ae3b0e20c0598b87872de081f228cf0f2c6fb906d05a161287"
+          },
+          "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+            "bytes": 1049710,
+            "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+          },
+          "assets/terrain/b289505e6acd0cf8d80645206aa25f0f76bbc5ce3d9c3d9d5fe53f9e120ad3f6.bin": {
+            "bytes": 1123,
+            "sha256": "b289505e6acd0cf8d80645206aa25f0f76bbc5ce3d9c3d9d5fe53f9e120ad3f6"
+          },
+          "assets/terrain/fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489.bin": {
+            "bytes": 1214,
+            "sha256": "fea8307c00752b6fd4c7f129832a003c7f6367673be55280f2d114de5f755489"
+          }
+        },
+        "removed_empty_cache": true,
+        "cache_files_before": {}
+      }
+    ],
+    "proj_db_sha256": "ba59d662d0e3e4d46b3b43e72dba5d25b8bbd1e1441c80f03cb70572aa8862b4"
+  },
+  "exports": {
+    "page_mm": [
+      100,
+      50
+    ],
+    "dpi": 300,
+    "pixels": [
+      1181,
+      591
+    ],
+    "formats": [
+      "PNG with PGW/PRJ",
+      "Byte LZW GeoTIFF",
+      "embedded SVG with editable vector overlays"
+    ],
+    "other_formats": "Not newly qualified in476; unchanged accepted315 evidence remains separate."
+  },
+  "limits": [
+    "Import necessarily creates a new terrain layer/source ID; no source replacement API or manual project edits used.",
+    "Contour derived input retains its original managed source and original source-layer ID; linked package is not asset-free.",
+    "Normal package save rewrites database bytes and manifest modified time; all vector FIDs, attributes and WKB are compared exactly to frozen #315 records.",
+    "Linked manifest changes only source ID and root ownership/path; all physical source, projection, processing and pipeline fields are exact.",
+    "CLI mask verification is functional fixture preparation, not a render, GPU, timing, OS-network-denied, or #476 implementation test."
+  ]
+}

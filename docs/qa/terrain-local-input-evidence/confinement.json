@@ -1,0 +1,328 @@
+{
+  "schema": "carto476-confinement-v1",
+  "scope": "Successful numeric loopback nonce control, EPERM in sandbox profile, same-PID exec and live executable-path verification; not a render pass by itself.",
+  "launches": {
+    "denied-launch-01": {
+      "positive-control": {
+        "connected": true,
+        "qualified": true,
+        "reply": "eec595473a97ff1a03d1acddc1e25f81"
+      },
+      "confined-probe": {
+        "connected": false,
+        "errno": 1,
+        "error": "[Errno 1] Operation not permitted",
+        "monotonic_ns": 215431228751458,
+        "pid": 7446,
+        "ppid": 7442,
+        "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+        "qualified": true
+      },
+      "app-confinement": {
+        "actual_executable": "/private/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography",
+        "confined_probe": {
+          "connected": false,
+          "errno": 1,
+          "error": "[Errno 1] Operation not permitted",
+          "monotonic_ns": 215431228751458,
+          "pid": 7446,
+          "ppid": 7442,
+          "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+          "qualified": true
+        },
+        "monotonic_ns": 215431296384458,
+        "pid": 7446,
+        "qualified": true,
+        "scope": "Same-PID denied socket probe followed by verified QA exec; no offline/render pass."
+      },
+      "launch-plan": {
+        "artifact_receipt": "/private/tmp/m2-476-resume-20261012/qa-product-receipt.json",
+        "artifact_receipt_sha256": "0737d88f9d23b74c891ff99ddd069e0ac7adaa57b66e789cc419555a64ad638a",
+        "binary": "/private/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography",
+        "binary_sha256": "56c19bdc3b476cb021d6d8a8bf5cc4c6372832f1ed4ffe1deb0f92ed535cb5ad",
+        "bundle_id": "com.bettercartography.m2-authoring-qa-3",
+        "launcher_sha256": "42e1531372194bc3839d3dc3fe753347d71e1e2c235f4afbe20268b1689a3455",
+        "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+        "port": 56186,
+        "profile": "/private/tmp/m2-476-native/denied-launch-01/deny-network.sb",
+        "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+        "proj_data": "/private/tmp/m2-476-native/run-01/proj",
+        "python": "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/bin/python3.14"
+      },
+      "terminal": {
+        "exit": 0,
+        "monotonic_ns": 215692778678041,
+        "pid": 7446
+      }
+    },
+    "denied-launch-02": {
+      "positive-control": {
+        "connected": true,
+        "qualified": true,
+        "reply": "286c399e68337956ae7999c1996a89e7"
+      },
+      "confined-probe": {
+        "connected": false,
+        "errno": 1,
+        "error": "[Errno 1] Operation not permitted",
+        "monotonic_ns": 215771512217166,
+        "pid": 7879,
+        "ppid": 7875,
+        "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+        "qualified": true
+      },
+      "app-confinement": {
+        "actual_executable": "/private/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography",
+        "confined_probe": {
+          "connected": false,
+          "errno": 1,
+          "error": "[Errno 1] Operation not permitted",
+          "monotonic_ns": 215771512217166,
+          "pid": 7879,
+          "ppid": 7875,
+          "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+          "qualified": true
+        },
+        "monotonic_ns": 215771575189291,
+        "pid": 7879,
+        "qualified": true,
+        "scope": "Same-PID denied socket probe followed by verified QA exec; no offline/render pass."
+      },
+      "launch-plan": {
+        "artifact_receipt": "/private/tmp/m2-476-resume-20261012/qa-product-receipt.json",
+        "artifact_receipt_sha256": "0737d88f9d23b74c891ff99ddd069e0ac7adaa57b66e789cc419555a64ad638a",
+        "binary": "/private/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography",
+        "binary_sha256": "56c19bdc3b476cb021d6d8a8bf5cc4c6372832f1ed4ffe1deb0f92ed535cb5ad",
+        "bundle_id": "com.bettercartography.m2-authoring-qa-3",
+        "launcher_sha256": "42e1531372194bc3839d3dc3fe753347d71e1e2c235f4afbe20268b1689a3455",
+        "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+        "port": 56411,
+        "profile": "/private/tmp/m2-476-native/denied-launch-02/deny-network.sb",
+        "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+        "proj_data": "/private/tmp/m2-476-native/run-01/proj",
+        "python": "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/bin/python3.14"
+      },
+      "terminal": {
+        "exit": 0,
+        "monotonic_ns": 216506957380666,
+        "pid": 7879
+      }
+    },
+    "denied-launch-03": {
+      "positive-control": {
+        "connected": true,
+        "qualified": true,
+        "reply": "f7fed2bcea04cc470131bfff886a379e"
+      },
+      "confined-probe": {
+        "connected": false,
+        "errno": 1,
+        "error": "[Errno 1] Operation not permitted",
+        "monotonic_ns": 216516017052833,
+        "pid": 8825,
+        "ppid": 8821,
+        "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+        "qualified": true
+      },
+      "app-confinement": {
+        "actual_executable": "/private/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography",
+        "confined_probe": {
+          "connected": false,
+          "errno": 1,
+          "error": "[Errno 1] Operation not permitted",
+          "monotonic_ns": 216516017052833,
+          "pid": 8825,
+          "ppid": 8821,
+          "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+          "qualified": true
+        },
+        "monotonic_ns": 216516077222541,
+        "pid": 8825,
+        "qualified": true,
+        "scope": "Same-PID denied socket probe followed by verified QA exec; no offline/render pass."
+      },
+      "launch-plan": {
+        "artifact_receipt": "/private/tmp/m2-476-resume-20261012/qa-product-receipt.json",
+        "artifact_receipt_sha256": "0737d88f9d23b74c891ff99ddd069e0ac7adaa57b66e789cc419555a64ad638a",
+        "binary": "/private/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography",
+        "binary_sha256": "56c19bdc3b476cb021d6d8a8bf5cc4c6372832f1ed4ffe1deb0f92ed535cb5ad",
+        "bundle_id": "com.bettercartography.m2-authoring-qa-3",
+        "launcher_sha256": "42e1531372194bc3839d3dc3fe753347d71e1e2c235f4afbe20268b1689a3455",
+        "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+        "port": 56774,
+        "profile": "/private/tmp/m2-476-native/denied-launch-03/deny-network.sb",
+        "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+        "proj_data": "/private/tmp/m2-476-native/run-01/proj",
+        "python": "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/bin/python3.14"
+      },
+      "terminal": {
+        "exit": 0,
+        "monotonic_ns": 217104468567000,
+        "pid": 8825
+      }
+    },
+    "denied-launch-04": {
+      "positive-control": {
+        "connected": true,
+        "qualified": true,
+        "reply": "d77fc751856baf2f249d1abe17a76da3"
+      },
+      "confined-probe": {
+        "connected": false,
+        "errno": 1,
+        "error": "[Errno 1] Operation not permitted",
+        "monotonic_ns": 218731241932041,
+        "pid": 12672,
+        "ppid": 12661,
+        "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+        "qualified": true
+      },
+      "app-confinement": {
+        "actual_executable": "/private/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography",
+        "confined_probe": {
+          "connected": false,
+          "errno": 1,
+          "error": "[Errno 1] Operation not permitted",
+          "monotonic_ns": 218731241932041,
+          "pid": 12672,
+          "ppid": 12661,
+          "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+          "qualified": true
+        },
+        "monotonic_ns": 218731304952458,
+        "pid": 12672,
+        "qualified": true,
+        "scope": "Same-PID denied socket probe followed by verified QA exec; no offline/render pass."
+      },
+      "launch-plan": {
+        "artifact_receipt": "/private/tmp/m2-476-proj-recovery/qa-product-receipt.json",
+        "artifact_receipt_sha256": "2b2aa51ce6b253327d8a6dbeffb07be8cf9d30017dde3d2565f6a02bc33a5e40",
+        "binary": "/private/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography",
+        "binary_sha256": "91002602668fe94e2abded0636708de46b9e00455756b787eab3b6c9cea0b331",
+        "bundle_id": "com.bettercartography.m2-authoring-qa-3",
+        "launcher_sha256": "42e1531372194bc3839d3dc3fe753347d71e1e2c235f4afbe20268b1689a3455",
+        "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+        "port": 57865,
+        "profile": "/private/tmp/m2-476-native/denied-launch-04/deny-network.sb",
+        "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+        "proj_data": "/private/tmp/m2-476-native/run-02/proj",
+        "python": "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/bin/python3.14"
+      },
+      "terminal": {
+        "exit": 0,
+        "monotonic_ns": 218918663063208,
+        "pid": 12672
+      }
+    },
+    "denied-launch-05": {
+      "positive-control": {
+        "connected": true,
+        "qualified": true,
+        "reply": "84a4de62503c411175f899628c9fba6c"
+      },
+      "confined-probe": {
+        "connected": false,
+        "errno": 1,
+        "error": "[Errno 1] Operation not permitted",
+        "monotonic_ns": 218944196574625,
+        "pid": 12897,
+        "ppid": 12886,
+        "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+        "qualified": true
+      },
+      "app-confinement": {
+        "actual_executable": "/private/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography",
+        "confined_probe": {
+          "connected": false,
+          "errno": 1,
+          "error": "[Errno 1] Operation not permitted",
+          "monotonic_ns": 218944196574625,
+          "pid": 12897,
+          "ppid": 12886,
+          "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+          "qualified": true
+        },
+        "monotonic_ns": 218944254049958,
+        "pid": 12897,
+        "qualified": true,
+        "scope": "Same-PID denied socket probe followed by verified QA exec; no offline/render pass."
+      },
+      "launch-plan": {
+        "artifact_receipt": "/private/tmp/m2-476-proj-recovery/qa-product-receipt.json",
+        "artifact_receipt_sha256": "2b2aa51ce6b253327d8a6dbeffb07be8cf9d30017dde3d2565f6a02bc33a5e40",
+        "binary": "/private/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography",
+        "binary_sha256": "91002602668fe94e2abded0636708de46b9e00455756b787eab3b6c9cea0b331",
+        "bundle_id": "com.bettercartography.m2-authoring-qa-3",
+        "launcher_sha256": "42e1531372194bc3839d3dc3fe753347d71e1e2c235f4afbe20268b1689a3455",
+        "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+        "port": 58039,
+        "profile": "/private/tmp/m2-476-native/denied-launch-05/deny-network.sb",
+        "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+        "proj_data": "/private/tmp/m2-476-native/run-02/proj",
+        "python": "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/bin/python3.14"
+      },
+      "terminal": {
+        "exit": 0,
+        "monotonic_ns": 219202601526791,
+        "pid": 12897
+      }
+    },
+    "denied-launch-06": {
+      "positive-control": {
+        "connected": true,
+        "qualified": true,
+        "reply": "d07bf31ede350d69747f7f2705a787eb"
+      },
+      "confined-probe": {
+        "connected": false,
+        "errno": 1,
+        "error": "[Errno 1] Operation not permitted",
+        "monotonic_ns": 219236499803875,
+        "pid": 13285,
+        "ppid": 13274,
+        "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+        "qualified": true
+      },
+      "app-confinement": {
+        "actual_executable": "/private/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography",
+        "confined_probe": {
+          "connected": false,
+          "errno": 1,
+          "error": "[Errno 1] Operation not permitted",
+          "monotonic_ns": 219236499803875,
+          "pid": 13285,
+          "ppid": 13274,
+          "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+          "qualified": true
+        },
+        "monotonic_ns": 219236562354791,
+        "pid": 13285,
+        "qualified": true,
+        "scope": "Same-PID denied socket probe followed by verified QA exec; no offline/render pass."
+      },
+      "launch-plan": {
+        "artifact_receipt": "/private/tmp/m2-476-proj-recovery/qa-product-receipt.json",
+        "artifact_receipt_sha256": "2b2aa51ce6b253327d8a6dbeffb07be8cf9d30017dde3d2565f6a02bc33a5e40",
+        "binary": "/private/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography",
+        "binary_sha256": "91002602668fe94e2abded0636708de46b9e00455756b787eab3b6c9cea0b331",
+        "bundle_id": "com.bettercartography.m2-authoring-qa-3",
+        "launcher_sha256": "42e1531372194bc3839d3dc3fe753347d71e1e2c235f4afbe20268b1689a3455",
+        "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+        "port": 58228,
+        "profile": "/private/tmp/m2-476-native/denied-launch-06/deny-network.sb",
+        "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+        "proj_data": "/private/tmp/m2-476-native/run-02/proj",
+        "python": "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/bin/python3.14"
+      },
+      "terminal": {
+        "exit": 0,
+        "monotonic_ns": 219358665632625,
+        "pid": 13285
+      }
+    }
+  },
+  "limits": [
+    "PROJ_NETWORK=OFF alone is not counted as OS denial.",
+    "Cold means fresh application process/native handles and cleared empty/absent disposable package cache; no OS page-cache eviction claim."
+  ]
+}

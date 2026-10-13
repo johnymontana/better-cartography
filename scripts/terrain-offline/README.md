@@ -1,6 +1,9 @@
 # Process-scoped offline QA launcher
 
-Source prepared for #476; **not executed or accepted yet**. Run only in the
+The launcher was executed for #476 with successful loopback controls, explicit
+EPERM and same-PID verified QA launches; see the
+[artifact-scoped receipts](../../docs/qa/terrain-local-input-evidence/confinement.json).
+That is confinement evidence, not whole-issue acceptance. Run only in the
 root-owned native QA slot, after the current QA app has been closed normally.
 It never edits map packages, clears caches, drives the GUI or changes global
 network/PROJ settings.

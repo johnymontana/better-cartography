@@ -1,0 +1,41 @@
+{
+  "schema": "carto476-native-text-v1",
+  "status": "Derived exact-line excerpts from recorded native accessibility output; full raw text hashes in source-receipts.json.",
+  "head": "235b0e839f5e2c7bf4ec5ea13086c1ea943007c3",
+  "excerpts": {
+    "missing-projection.txt": [
+      "9 text invalid elevation source: Required local projection resource proj.db is unavailable (lookup: /private/tmp/m2-476-native/run-02/proj/proj.db). Restore the recorded PROJ installation and restart the app before retrying; no alternate transform is selected. Operations",
+      "Source ID: 960796b1-5c45-41bc-a3c0-7ff3700a0d6b Band 1 \u00b7 metres \u00b7 scale 1 \u00b7 offset 0 Recorded source SHA-256: 0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e Dependency manifest: assets/terrain/82ba7917ad6a41c35580a508d8ae83813e0992c2f575e70897a432f9d8e55a66.bin \u00b7 SHA-256 82ba7917ad6a41c35580a508d8ae83813e0992c2f575e70897a432f9d8e55a66 Recorded PROJ 9.8.1 \u00b7 proj.db SHA-256 ba59d662d0e3e4d46b3b43e72dba5d25b8bbd1e1441c80f03cb70572aa8862b4 \u00b7 0 required grid(s)",
+      "47 text Verification checks saved revisions; it never refreshes or replaces a source. invalid elevation source: Required local projection resource proj.db is unavailable (lookup: /private/tmp/m2-476-native/run-02/proj/proj.db). Restore the recorded PROJ installation and restart the app before retrying; no alternate transform is selected. Map scale 1 :",
+      "75 button Description: Cancel Edit, Help: Escape discards only the current uncommitted gesture or text; accepted changes remain undoable."
+    ],
+    "restored-restart-required.txt": [
+      "9 text invalid elevation source: Projection resource /private/tmp/m2-476-native/run-02/proj/proj.db now matches its recorded hash. Restart the app before retrying because this resource was missing or changed earlier in this session. No alternate transform is selected. Operations",
+      "Source ID: 960796b1-5c45-41bc-a3c0-7ff3700a0d6b Band 1 \u00b7 metres \u00b7 scale 1 \u00b7 offset 0 Recorded source SHA-256: 0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e Dependency manifest: assets/terrain/82ba7917ad6a41c35580a508d8ae83813e0992c2f575e70897a432f9d8e55a66.bin \u00b7 SHA-256 82ba7917ad6a41c35580a508d8ae83813e0992c2f575e70897a432f9d8e55a66 Recorded PROJ 9.8.1 \u00b7 proj.db SHA-256 ba59d662d0e3e4d46b3b43e72dba5d25b8bbd1e1441c80f03cb70572aa8862b4 \u00b7 0 required grid(s)",
+      "47 text Verification checks saved revisions; it never refreshes or replaces a source. invalid elevation source: Projection resource /private/tmp/m2-476-native/run-02/proj/proj.db now matches its recorded hash. Restart the app before retrying because this resource was missing or changed earlier in this session. No alternate transform is selected. Map scale 1 :",
+      "75 button Description: Cancel Edit, Help: Escape discards only the current uncommitted gesture or text; accepted changes remain undoable."
+    ],
+    "restarted-final.txt": [
+      "7 text Final relief ready canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification Available image: 3 windows \u00b7 7 CPU nodes \u00b7 1 Metal nodes \u00b7 5,369,100 cache hits Operations",
+      "63 button Description: Cancel Edit, Help: Escape discards only the current uncommitted gesture or text; accepted changes remain undoable."
+    ],
+    "restarted-verify.txt": [
+      "7 text Rendering final relief",
+      "Source ID: 960796b1-5c45-41bc-a3c0-7ff3700a0d6b Band 1 \u00b7 metres \u00b7 scale 1 \u00b7 offset 0 Recorded source SHA-256: 0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e Dependency manifest: assets/terrain/82ba7917ad6a41c35580a508d8ae83813e0992c2f575e70897a432f9d8e55a66.bin \u00b7 SHA-256 82ba7917ad6a41c35580a508d8ae83813e0992c2f575e70897a432f9d8e55a66 Recorded PROJ 9.8.1 \u00b7 proj.db SHA-256 ba59d662d0e3e4d46b3b43e72dba5d25b8bbd1e1441c80f03cb70572aa8862b4 \u00b7 0 required grid(s)",
+      "48 text Verification checks saved revisions; it never refreshes or replaces a source. Sources match their saved revisions. Map scale 1 :",
+      "76 button Description: Cancel Edit, Help: Escape discards only the current uncommitted gesture or text; accepted changes remain undoable."
+    ],
+    "history-after-repair.txt": [
+      "3 (disabled) Undo, ID: undo:",
+      "4 (disabled) Redo, ID: redo:"
+    ],
+    "history-after-exports.txt": [
+      "3 (disabled) Undo, ID: undo:",
+      "4 (disabled) Redo, ID: redo:"
+    ],
+    "linked-reopened-final.txt": [
+      "7 text Final relief ready canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification Available image: 3 windows \u00b7 7 CPU nodes \u00b7 1 Metal nodes \u00b7 5,369,100 cache hits Operations",
+      "63 button Description: Cancel Edit, Help: Escape discards only the current uncommitted gesture or text; accepted changes remain undoable."
+    ]
+  }
+}
