@@ -1,0 +1,58 @@
+{
+  "status": "pre-PR checks passed; exact CI and native artifact remain pending",
+  "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+  "source_files": [
+    {
+      "path": "engine/crates/carto-data/src/runtime.rs",
+      "sha256": "00893bcde400c352bb64063cb65738f84199cdea7bb44d6c6bf52096290ed80e"
+    },
+    {
+      "path": "engine/crates/carto-data/src/terrain/projection.rs",
+      "sha256": "f6abaa608945d69e90c4957fc245fd6b0d2327fae2dc24f7200b6e2785b864ce"
+    }
+  ],
+  "source_unchanged_since_focused_tests": true,
+  "counts": {
+    "passed": 1289,
+    "failed": 0,
+    "ignored": 8
+  },
+  "required_gpu": true,
+  "required_terrain_fixtures": true,
+  "steps": {
+    "focused-projection": {
+      "exit_code": 0,
+      "receipt": "/tmp/m2-490-validation/focused-projection.json",
+      "receipt_sha256": "49117b1e81a1cea36f1935befba55bea22d39b147d2b2ca08dfdc1fcdd6dd2c1",
+      "log_sha256": "1754985f475ed5b7f805f152b80d2f66c15aadd04db28dd3635b7bd2dc1de79d"
+    },
+    "format": {
+      "exit_code": 0,
+      "receipt": "/tmp/m2-490-validation/format.json",
+      "receipt_sha256": "97f203cd87d566f88d0533d42db94ea0c625e0ef20ad148c719a2c1c74c589e6",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "clippy": {
+      "exit_code": 0,
+      "receipt": "/tmp/m2-490-validation/clippy.json",
+      "receipt_sha256": "1f89c0df08173f588dec296fcf71bb5fd73c07f6239aa8ebeb001b28a7a44610",
+      "log_sha256": "020519dce8eac42238d9093dd0b72acd49151ec8ebf35ed15d2a6fafb7ce446a"
+    },
+    "workspace": {
+      "exit_code": 101,
+      "receipt": "/tmp/m2-490-validation/workspace.json",
+      "receipt_sha256": "828a4e9eaf5e1eddb742a3eba63ac8515f1da6cad32776a2a439c3fb01f7b813",
+      "log_sha256": "d4cc1eaceaf20828e88e4eb59c6dc27ef02e60d4ee7f57442f89d6db4e8a3065"
+    },
+    "workspace-2": {
+      "exit_code": 0,
+      "receipt": "/tmp/m2-490-validation/workspace-2.json",
+      "receipt_sha256": "9ca6e243d4e8b4e5da9a9be2cd162cf96114a923de632743b32b3e58b030ee14",
+      "log_sha256": "88371f2f771cbb7d38ef82a324978ee500dc8a01f5cbf7af25ca13aee1f081d5"
+    }
+  },
+  "failed_setup_run": "workspace: required Alps fixture absent; unchanged code rerun after verified clone",
+  "fixture_clone_receipt": "/tmp/m2-490-validation/terrain-fixture-clone.json",
+  "independent_review": "/tmp/m2-490-source-review/final-independent-review.json",
+  "free_after_bytes": 5200035840
+}

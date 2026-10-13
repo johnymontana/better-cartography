@@ -1,0 +1,72 @@
+   Compiling carto-terrain v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-terrain)
+   Compiling carto-core v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-core)
+   Compiling skia-bindings v0.153.3 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/vendor/skia-bindings)
+   Compiling carto-data v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-data)
+   Compiling skia-safe v0.153.3
+   Compiling carto-labels v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-labels)
+   Compiling carto-testkit v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-testkit)
+   Compiling carto-render v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-render)
+   Compiling uniffi_bindgen v0.32.2
+   Compiling carto-session v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-session)
+   Compiling uniffi v0.32.2
+   Compiling carto-ffi v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-ffi)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 16s
+     Running unittests src/lib.rs (target/debug/deps/carto_core-ac3578108d25ce3a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/carto_data-d7dfbf64ce6092b0)
+
+running 11 tests
+test terrain::projection::tests::failed_projection_identities_are_isolated_and_never_evicted ... ok
+test terrain::projection::tests::recorded_operation_admission_precedes_validation_and_native_resource_lookup ... ok
+test terrain::projection::tests::resource_copies_bind_hashes_to_bytes_and_deny_unlisted_lazy_reads ... ok
+test terrain::projection::tests::missing_and_changed_projection_diagnostics_name_the_exact_local_resource ... ok
+test terrain::projection::tests::projection_requires_metric_static_crs_and_explicit_static_operation ... ok
+test terrain::projection::tests::projection_grid_inspection_bounds_decode_cache_and_rejects_unsupported_layouts ... ok
+test terrain::projection::tests::fixed_operation_maps_absolute_centres_and_rejects_version_and_domain_changes ... ok
+test terrain::projection::tests::grid_resolution_uses_the_context_search_path_and_pinned_copy_survives_source_changes ... ok
+test terrain::projection::tests::private_database_missing_precedes_crs_parsing ... ok
+test terrain::projection::tests::default_context_lookup_survives_concurrent_native_version_queries ... ok
+test terrain::projection::tests::startup_projection_paths_preserve_precedence_and_refuse_fallback ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 175 filtered out; finished in 1.31s
+
+     Running unittests src/lib.rs (target/debug/deps/carto_ffi-9b0ae56796bddace)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/carto_labels-6810e9a73c289daa)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/carto_render-9863859b67a940fe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 202 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/carto_session-b89ba05ccd98b3a8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 282 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/carto_terrain-60c82b88d82d9c29)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/carto_testkit-8a4218db9ca92c7c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s
+

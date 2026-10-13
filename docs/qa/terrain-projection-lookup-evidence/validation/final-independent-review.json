@@ -1,0 +1,38 @@
+{
+  "status": "CLEAN_BOUNDED_SOURCE_REVIEW",
+  "at": "2026-10-13T04:12:48.494504+00:00",
+  "worktree": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata",
+  "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+  "files": [
+    {
+      "path": "engine/crates/carto-data/src/runtime.rs",
+      "sha256": "00893bcde400c352bb64063cb65738f84199cdea7bb44d6c6bf52096290ed80e"
+    },
+    {
+      "path": "engine/crates/carto-data/src/terrain/projection.rs",
+      "sha256": "f6abaa608945d69e90c4957fc245fd6b0d2327fae2dc24f7200b6e2785b864ce"
+    }
+  ],
+  "findings": [],
+  "reviewed": [
+    "Both borrowed native path getters removed; numeric version calls preserved",
+    "Bundled Resources.proj wins over ambient overrides; owned copied CPL PROJ_DATA takes priority, LIB only when absent",
+    "Native colon/zero-flags tokenization retains ordered nonempty tokens; explicit empty and over128 configurations refuse without silent fallback",
+    "Unset configuration leaves fresh native defaults; context keeps copied diagnostics and disables network",
+    "No new global native cleanup/cache-reset/searchpath mutation in product path",
+    "Context ownership, native pointer lifetime and runtime lock ordering",
+    "Default concurrency child removes both overrides, avoids GDAL setters and exercises actual Context lookup beside native version calls",
+    "Bundled invalid-ambient, DATA/LIB/CPL ordering and missing/empty/oversize tests",
+    "Existing missing/restore/restart child changes only startup configuration and asserts exact private DB path; cold same-operation reopen preserved"
+  ],
+  "exact_unchanged_regions": [
+    "FailedResources/resource_identity/require_restart_if_failed",
+    "PinnedResources copy_verified/prepare/prepare_observed (integrity/error classification and identity attribution)"
+  ],
+  "limits": [
+    "Source review only; no build, test, probe, GUI, or filesystem mutation outside this review receipt",
+    "The concurrency regression is bounded by loop counts, not a guaranteed old-source scheduling interleaving; separate native red probe is retained",
+    "Existing generic native/operational failure classification is unchanged; the earlier EMFILE proposal remains deferred",
+    "No whole CI acceptance or native output result asserted"
+  ]
+}

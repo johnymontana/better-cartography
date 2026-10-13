@@ -1,0 +1,482 @@
+   Compiling carto-ffi v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-ffi)
+   Compiling uniffi-bindgen v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/uniffi-bindgen)
+   Compiling carto-cli v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-cli)
+   Compiling carto-session v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-session)
+   Compiling carto-core v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-core)
+   Compiling carto-render v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-render)
+   Compiling carto-data v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-data)
+   Compiling carto-terrain v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-terrain)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 45.76s
+     Running unittests src/main.rs (target/debug/deps/carto-be63be65167446d3)
+
+running 34 tests
+test tests::describe_lines_align_names_and_mark_the_geometry ... ok
+test tests::add_accepts_remote_raster_urls_without_rewriting_them ... ok
+test tests::export_format_comes_from_the_flag_or_the_extension ... ok
+test terrain::tests::default_inspection_does_not_assume_units_or_request_a_full_scan ... ok
+test terrain::tests::assumptions_and_explicit_full_scan_reach_the_shared_provider ... ok
+test terrain::pipeline_run_tests::run_accepts_an_explicit_typed_graph_without_changing_legacy_default ... ok
+test tests::extents_parse_from_four_numbers ... ok
+test tests::export_leaves_page_size_and_precision_to_the_engine ... ok
+test tests::add_xyz_parses_options_and_refuses_ambiguous_file_inputs ... ok
+test tests::layer_lines_show_what_is_not_the_default ... ok
+test tests::asset_commands_parse ... ok
+test terrain::tests::packed_sources_require_explicit_coverage_and_cannot_select_a_color_band ... ok
+test tests::render_takes_a_negative_extent_without_an_equals_sign ... ok
+test tests::column_commands_parse ... ok
+test tests::scales_parse_with_or_without_the_ratio ... ok
+test tests::join_command_parses_key_mapping_columns_and_prefix ... ok
+test tests::describe_and_style_check_parse ... ok
+test mvt_cli_tests::mvt_requires_source_layer_and_conflicts_with_other_sources ... ok
+test tests::table_json_lines_keep_column_order ... ok
+test tests::table_lines_align_columns_and_count_rows ... ok
+test pmtiles_cli_tests::pmtiles_parses_vector_raster_info_and_rejects_ambiguous_sources ... ok
+test tests::svg_export_defaults_to_two_decimals_in_pixels ... ok
+test tests::crs_commands_parse ... ok
+test tests::outline_text_is_an_export_flag ... ok
+test tests::bits_quality_and_tfw_parse ... ok
+test tests::raster_export_flags_parse ... ok
+test tests::layer_edits_and_subcommands_parse ... ok
+test tests::export_extent_parses_all_or_four_numbers ... ok
+test tests::style_library_commands_parse ... ok
+test tests::table_command_parses ... ok
+test tests::raster_export_refuses_svg_only_flags ... ok
+test tests::label_commands_parse ... ok
+test tests::add_detects_rasters ... ok
+test tests::crs_search_lines ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/map_export.rs (target/debug/deps/map_export-51ad792967e21ebe)
+
+running 3 tests
+test terrain_free_m1_svg_assets_and_css_pixel_size_retain_the_legacy_contract ... ok
+test actual_cli_relief_export_matches_session_pixels_georeferencing_and_preserves_package ... ok
+test terrain_svg_css_size_is_fixed_while_embedded_dpi_changes_sampling ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.57s
+
+     Running tests/terrain_authoring.rs (target/debug/deps/terrain_authoring-c811858de758fea2)
+
+running 6 tests
+test verify_sources_cli_checks_local_identity_without_saving_or_repairing ... ok
+test linked_verify_cli_refuses_same_path_changed_bytes_and_keeps_the_package_exact ... ok
+test actual_mask_inspection_verifies_hidden_dependencies_and_never_rewrites_the_package ... ok
+test editor_cli_parameter_and_revision_checked_presets_match_exact_session_state ... ok
+test actual_readonly_invalid_and_noop_commands_leave_every_package_byte_unchanged ... ok
+test actual_cli_add_and_edits_equal_shared_commands_with_exact_durable_ids ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.48s
+
+     Running unittests src/lib.rs (target/debug/deps/carto_core-ac3578108d25ce3a)
+
+running 129 tests
+test assets::tests::names_are_plain_file_names ... ok
+test command::tests::set_crs_undo_redo ... ok
+test command::tests::set_raster_style_apply_and_revert ... ok
+test command::tests::set_style_undo_redo ... ok
+test command::tests::nested_transaction_joins_the_open_one ... ok
+test command::tests::add_undo_redo ... ok
+test command::tests::abort_reverts_the_open_transaction ... ok
+test command::tests::remove_restores_position ... ok
+test command::tests::history_reports_whether_data_was_touched ... ok
+test command::tests::transaction_groups_commands ... ok
+test command::tests::transaction_records_one_step_on_success ... ok
+test command::tests::transaction_reverts_and_closes_on_error ... ok
+test derived_terrain::tests::invalid_levels_are_refused_before_work ... ok
+test derived_terrain::tests::physical_levels_units_and_negative_index_offset ... ok
+test command::tests::move_layer_refuses_impossible_moves ... ok
+test derived_terrain::classes::tests::invalid_boundaries_fail_before_generation ... ok
+test command::tests::layer_properties_undo_redo ... ok
+test display_list::image_pixels::tests::last_pixel_clone_releases_owner_and_equality_only_compares_pixels ... ok
+test command::tests::remove_nested_layer_restores_position ... ok
+test command::tests::ungroup_layers_in_place ... ok
+test display_list::tests::circle_bounds ... ok
+test command::tests::move_layer_within_and_across_groups ... ok
+test display_list::tests::leaf_count_recurses ... ok
+test display_list::image_pixels::tests::terrain_quality_belongs_to_each_retained_immutable_image ... ok
+test display_list::tests::gradients_apply_to_boxes_with_area ... ok
+test command::tests::group_layers_at_the_first_in_drawing_order ... ok
+test display_list::tests::linear_angles_run_across_the_box ... ok
+test display_list::tests::blend_mode_names_are_the_serde_names ... ok
+test display_list::tests::new_text_is_plain_and_anchored_at_its_start ... ok
+test geo::tests::fit_aspect_grows_to_match ... ok
+test geo::tests::crs_strings ... ok
+test library::tests::identifiers_are_quoted_when_needed ... ok
+test library::tests::new_symbol_layers_have_the_defaults ... ok
+test library::tests::of_type_reads_the_ogc_names ... ok
+test display_list::tests::paints_hash_with_their_gradient ... ok
+test command::tests::label_override_commands_apply_and_revert ... ok
+test command::terrain::tests::exact_terrain_edit_history_restores_ids_and_rejects_stale_or_invalid_replacement ... ok
+test package::tests::rejects_newer_schema ... ok
+test assets::tests::added_names_are_made_unique ... ok
+test library::tests::swatches_parse_and_are_unique ... ok
+test library::tests::the_original_ramps_are_unchanged ... ok
+test library::tests::ramps_parse_and_are_valid ... ok
+test assets::tests::assets_round_trip_through_a_directory ... ok
+test project::tests::find_nested_layer ... ok
+test project::tests::a_locked_group_locks_what_is_in_it ... ok
+test project::tests::locate_detach_and_attach_at_any_depth ... ok
+test project::tests::pmtiles_vector_sources_keep_local_paths_and_remote_urls ... ok
+test project::tests::scale_range_is_inclusive_and_open_ended ... ok
+test derived_terrain::classes::tests::defaults_cover_the_domain_and_flat_is_separate ... ok
+test project::tests::vector_tile_sources_validate_and_round_trip ... ok
+test command::terrain::tests::project_v1_v2_migration_empty_presets_and_future_mixed_payload_rejection ... ok
+test raster_source::tests::pmtiles_file_and_url_sources_round_trip_with_attribution ... ok
+test raster_source::tests::old_files_and_defaulted_tiles_round_trip ... ok
+test raster_source::tests::tile_validation_refuses_invalid_templates_and_dimensions ... ok
+test project::tests::raster_layers_read_without_a_style ... ok
+test raster_style::tests::defaults_and_round_trip ... ok
+test raster_style::tests::partial_json_reads_with_defaults ... ok
+test raster_style::tests::validation ... ok
+test package::tests::save_and_load_round_trip ... ok
+test library::tests::the_geometry_defaults_are_the_built_in_defaults ... ok
+test library::tests::of_type_reads_the_library_names ... ok
+test library::tests::default_style_for_mixed_kinds_draws_each_kind ... ok
+test library::tests::preset_for_matches_names_within_the_geometry ... ok
+test library::tests::default_style_for_fits_places_to_their_columns ... ok
+test library::tests::default_style_for_one_kind_is_the_preset ... ok
+test style::tests::color_hex_round_trip ... ok
+test style::tests::expr_untagged_json ... ok
+test library::tests::presets_parse_validate_and_are_canonical ... ok
+test style::tests::generalization_is_on_by_default_and_written_only_when_off ... ok
+test style::tests::from_json_round_trips_and_validates ... ok
+test style::tests::halos_take_sql_and_leaders_a_style ... ok
+test style::tests::gradients_parse_validate_and_round_trip ... ok
+test style::tests::invalid_gradients_are_rejected ... ok
+test style::tests::invalid_labels_are_rejected ... ok
+test style::tests::label_defaults_are_left_out_of_the_json ... ok
+test style::tests::hatch_pattern_validation_and_round_trip ... ok
+test style::tests::malformed_colors_are_errors ... ok
+test style::tests::label_layers_parse_validate_and_round_trip ... ok
+test style::tests::rules_apply_inside_their_scale_range ... ok
+test style::tests::set_simple_style_adds_missing_layers ... ok
+test style::tests::set_simple_style_rewrites_constants ... ok
+test style::tests::obstacles_block_fills_or_only_outlines ... ok
+test style::tests::simple_style_reads_constants_of_the_first_rule ... ok
+test style::tests::markers_take_shapes_rotation_and_placement ... ok
+test style::tests::style_round_trip ... ok
+test style::tests::stroke_shapes_parse_validate_and_round_trip ... ok
+test style::tests::marker_reshaping_defaults_round_trip_and_validate ... ok
+test style::tests::symbol_levels_default_off_and_round_trip ... ok
+test style::tests::svg_markers_parse_round_trip_and_validate ... ok
+test terrain::mask_tests::masks_reject_wrong_types_cycles_bad_references_and_nonfinite_feather ... ok
+test terrain::tests::acquisition_and_document_share_location_and_prepared_source_guards ... ok
+test terrain::tests::automatic_crs_is_bounded_and_explicit_crs_uses_native_facts ... ok
+test project::tests::layer_tree_properties_default_and_round_trip ... ok
+test project::tests::json_round_trip ... ok
+test terrain::tests::grid_corner_centres_halo_and_extent_are_unambiguous ... ok
+test terrain::tests::disabled_nodes_need_an_explicit_type_correct_acyclic_bypass ... ok
+test terrain::tests::cyclic_dangling_duplicate_and_mistyped_inputs_are_distinct_errors ... ok
+test terrain::tests::dependency_manifest_preserves_order_missing_members_and_exact_revisions ... ok
+test terrain::tests::invalid_or_unrepresentable_grids_are_rejected_without_allocation ... ok
+test terrain::tests::known_legacy_shades_keep_their_algorithm_identity ... ok
+test terrain::tests::legacy_exception_cannot_admit_partly_edited_or_forged_incomplete_metadata ... ok
+test terrain::tests::illumination_parameters_and_nested_quality_are_durable_and_strict ... ok
+test terrain::tests::integer_nodata_roundtrips_without_a_floating_point_intermediate ... ok
+test terrain::mask_tests::physical_masks_keep_degree_contracts_explicit_and_reject_ambiguous_sectors ... ok
+test project::tests::label_overrides_default_and_round_trip ... ok
+test terrain::tests::managed_references_are_relative_durable_and_content_addressed ... ok
+test terrain::tests::preparation_rejects_unbounded_numbers_and_unsafe_operation_resources ... ok
+test terrain::tests::runtime_validity_distinguishes_zero_negative_elevation_black_and_filled_cells ... ok
+test terrain::tests::managed_source_inventory_and_revision_must_agree ... ok
+test terrain::tests::new_documents_cannot_omit_required_metadata_or_claim_unknown_units ... ok
+test terrain::tests::legacy_lists_are_preserved_and_migration_is_deterministic_without_io ... ok
+test terrain::tests::unchecked_grid_queries_cannot_overflow_or_lose_cell_identity ... ok
+test terrain::tests::typed_nonfinite_and_invalid_node_parameters_fail_before_serialization ... ok
+test terrain::tests::prepared_identity_changes_cache_and_must_match_inventory_and_crs ... ok
+test terrain::tests::terrain_v1_migration_preserves_data_but_requires_explicit_preparation ... ok
+test terrain::tests::cache_material_tracks_content_scale_window_quality_and_producer ... ok
+test terrain::tests::sources_reject_credentials_and_nonphysical_metadata ... ok
+test terrain::tests::unit_conversion_does_not_guess_datum_or_conflate_zero_with_nodata ... ok
+test terrain::tests::unknown_versions_and_rotation_are_not_silently_accepted ... ok
+test command::tests::twenty_layer_reorder_round_trip ... ok
+test terrain::tests::prepared_terrain_float_bits_survive_json_and_repeated_package_roundtrips ... ok
+test terrain::mask_tests::versioned_masks_roundtrip_and_schema_keep_typed_edges_and_unresolved_layer_ids ... ok
+test schema::tests::every_style_shape_validates ... ok
+test schema::tests::bundled_preset_files_validate_as_written ... ok
+test schema::tests::bundled_presets_validate ... ok
+test schema::tests::every_project_shape_validates ... ok
+test terrain::tests::branches_original_elevation_mask_and_color_have_stable_typed_order ... ok
+test schema::tests::committed_schemas_are_up_to_date ... ok
+test schema::tests::schemas_reject_what_serde_rejects ... ok
+
+test result: ok. 129 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/generalization_contract.rs (target/debug/deps/generalization_contract-062eb9b122771bf0)
+
+running 3 tests
+test all_invalid_physical_parameters_and_wrong_typed_filter_edges_are_rejected ... ok
+test scale_blend_is_a_versioned_two_shade_input_operation_with_ordered_positive_anchors ... ok
+test physical_filter_parameters_roundtrip_without_pixel_radius_or_display_context ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/shading_contract.rs (target/debug/deps/shading_contract-923f164f24645a2d)
+
+running 2 tests
+test degree_runtime_ranges_are_not_normalized_shades_and_invalid_fill_is_rejected ... ok
+test degree_operations_roundtrip_with_explicit_units_and_unknown_versions_fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/terrain_compatibility.rs (target/debug/deps/terrain_compatibility-7dcc9a6b019027c4)
+
+running 6 tests
+test invalid_typed_terrain_cannot_be_added_or_written_over_a_valid_package ... ok
+test migration_preserves_nonterrain_defaults_labels_and_source_kinds ... ok
+test current_project_refuses_an_incomplete_new_document_and_future_inner_version ... ok
+test typed_nonfinite_parameters_cannot_turn_into_json_null_or_touch_a_package ... ok
+test future_zero_and_malformed_versions_fail_every_project_entry ... ok
+test all_project_deserialization_paths_migrate_nested_legacy_sources_identically ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/tint_contract.rs (target/debug/deps/tint_contract-fdbe6128bb5b0086)
+
+running 4 tests
+test tint_contract_rejects_duplicate_nonfinite_unordered_and_invalid_colors ... ok
+test modulation_contract_rejects_invalid_strength_and_swapped_types ... ok
+test tint_contract_preserves_physical_stops_reference_and_working_color_version ... ok
+test modulation_contract_preserves_typed_branches_even_at_zero_strength ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/tone_contract.rs (target/debug/deps/tone_contract-9e9a1edca7d89de9)
+
+running 2 tests
+test invalid_ranges_and_wrong_input_types_are_rejected_before_execution ... ok
+test tone_settings_are_versioned_typed_and_roundtrip ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/debug/deps/carto_data-d7dfbf64ce6092b0)
+
+running 186 tests
+test crs_catalog::tests::bounds_across_the_antimeridian ... ok
+test contour_spool::tests::contour_spool_limits_and_cancel_release_every_reservation ... ok
+test class_spool::pages::tests::cross_page_eviction_preserves_bytes_and_releases_all_reservations ... ok
+test class_spool::tests::incomplete_duplicate_and_quota_cases_fail_without_retaining_memory ... ok
+test contour_spool::exact_vertex_regression::isolated_exact_level_extrema_at_decimal_resolution_emit_no_microscopic_ring ... ok
+test contour_spool::tests::contour_spool_exact_vertices_saddles_rings_and_nodata_ignore_cell_order ... ok
+test class_spool::tests::literal_cells_dissolve_preserve_holes_and_never_join_diagonal_components ... ok
+test crs_catalog::tests::the_catalog_lists_projected_and_geographic_crss ... ok
+test crs_catalog::tests::deprecated_entries_rank_after_current_ones ... ok
+test crs_catalog::tests::method_search_prefers_world_projections_to_local_namesakes ... ok
+test crs_catalog::tests::search_ranks_codes_then_name_prefixes_then_matches ... ok
+test db::read_snapshot::tests::accidental_transaction_end_is_refused_instead_of_mixing_queries ... ok
+test db::tests::column_update_checks_resolve_aliases_without_running_values ... ok
+test db::read_snapshot::tests::overlays_and_masks_observe_one_generation_across_concurrent_commits ... ok
+test db::tests::copy_to_file_persists_tables ... ok
+test db::tests::column_expressions_are_checked_without_running ... ok
+test db::tests::geographic_crss_in_grads_know_their_unit ... ok
+test db::tests::altering_a_table_keeps_its_rows_and_rtree_index ... ok
+test class_spool::native_topology_tests::native_validity_and_literal_unit_square_union_match_at_critical_contacts ... ok
+test db::tests::geographic_crss_are_known_by_their_definition ... ok
+test db::tests::geometry_type_parsing ... ok
+test db::tests::geographic_sources_are_clipped ... ok
+test db::tests::geometry_types_lists_every_type ... ok
+test db::tests::generalization_is_skipped_where_it_cannot_help ... ok
+test db::tests::clones_read_the_same_database_on_another_thread ... ok
+test db::tests::json_queries_cannot_create_reserved_objects_with_injected_statements ... ok
+test db::tests::datum_slits_follow_projs_datum_shift ... ok
+test db::tests::generalized_copies_are_made_once_and_stay_within_the_tolerance ... ok
+test db::tests::geoparquet_imports ... ok
+test db::tests::bad_style_sql_is_a_database_error_and_runs_one_statement ... ok
+test db::tests::database_files_keep_the_geometry_crs ... ok
+test db::tests::check_style_sql_binds_without_running ... ok
+test class_spool::native_topology_tests::all_three_by_three_binary_neighborhoods_have_valid_exact_coverage ... ok
+test db::tests::label_slots_read_text_and_numbers ... ok
+test db::tests::import_geojson_and_query ... ok
+test db::tests::made_up_feature_ids_are_dropped ... ok
+test db::tests::clones_check_style_queries_on_their_own_threads ... ok
+test db::tests::a_table_named_params_renders ... ok
+test db::tests::single_statement_verdicts_let_through_only_serialization ... ok
+test db::tests::layers_on_another_prime_meridian_are_cut_where_the_map_is ... ok
+test db::tests::layers_on_another_datum_are_cut_where_the_map_is ... ok
+test db::tests::smuggled_statements_are_refused_before_anything_runs ... ok
+test db::tests::check_crs_uses_duckdbs_proj ... ok
+test db::tests::style_macros_evaluate ... ok
+test db::tests::reimports_drop_the_generalized_copies ... ok
+test db::tests::polygons_in_grads_on_a_shifted_datum_are_cut_where_the_map_is ... ok
+test db::tests::generalized_queries_read_the_copy_through_its_rtree_index ... ok
+test db::tests::layers_in_grads_are_cut_where_the_map_is ... ok
+test db::tests::style_query_refusals_name_their_cause ... ok
+test db::tests::windowed_rows_come_in_table_order ... ok
+test domain::tests::caps_and_their_boundaries ... ok
+test db::tests::layers_on_another_prime_meridian_are_read_in_their_own_longitudes ... ok
+test domain::tests::coordinates_and_longitudes ... ok
+test domain::tests::clip_sql_per_crs ... ok
+test domain::tests::datum_slits_widen_towards_the_poles ... ok
+test domain::tests::edges_are_judged_where_proj_wraps ... ok
+test db::tests::layers_on_another_prime_meridian_are_safe_on_greenwichs_antimeridian ... ok
+test domain::tests::methods_and_parameters_come_from_proj ... ok
+test db::tests::style_sql_query_parameters_are_refused_by_the_render ... ok
+test domain::tests::sampled_navigation_uses_shifted_seams_interrupted_half_sheets_and_caps ... ok
+test db::tests::unserializable_style_sql_with_a_parameter_is_refused ... ok
+test domain::tests::the_area_of_use_only_stands_in_for_a_missing_centre ... ok
+test generalization::tests::buckets_follow_the_scale ... ok
+test generalization::tests::derived_names ... ok
+test generalization::tests::tolerances_are_in_the_layers_units ... ok
+test db::tests::world_extent_is_the_globe_as_the_map_shows_it ... ok
+test db::tests::styled_queries_evaluate_properties_per_feature ... ok
+test domain::tests::prime_meridians_come_from_the_proj_string ... ok
+test domain::tests::domains_move_to_the_sources_prime_meridian ... ok
+test domain::tests::named_prime_meridians_are_projs ... ok
+test join::tests::duplicate_layer_keys_match_independently_and_null_file_keys_never_match ... ok
+test join::tests::join_snapshot_import_is_narrow_and_never_replaces_existing_data ... ok
+test pmtiles::tests::hilbert_ids_match_the_format_and_cover_each_zoom ... ok
+test pmtiles::tests::leaf_directory_cache_keeps_the_most_recent_sixty_four ... ok
+test pmtiles::tests::malformed_archives_and_directory_overflows_are_errors ... ok
+test pmtiles::tests::pmtiles_remote_reads_a_public_archive_by_range ... ignored, requires public Protomaps archive network access
+test pmtiles::tests::run_lengths_leaves_and_zstd_are_read_with_an_lru ... ok
+test raster::tests::a_downsampled_read_is_the_overview ... ok
+test raster::tests::a_missing_raster_is_the_gdal_message ... ok
+test pmtiles::tests::gzip_mvt_archive_reads_info_tiles_and_missing_entries ... ok
+test raster::tests::a_window_partly_outside_is_nan_there ... ok
+test pmtiles::tests::local_and_http_range_sources_return_the_same_archive ... ok
+test raster::tests::a_zoomed_in_read_is_aligned_to_source_pixels ... ok
+test db::tests::vector_import_refuses_reserved_tables_and_columns_without_replacing_data ... ok
+test raster::tests::extent_and_statistics ... ok
+test raster::tests::http_defaults_do_not_hide_local_world_files ... ok
+test raster::tests::remote_cog_reads_an_overview_window ... ignored, requires public Sentinel COG network access
+test raster::tests::a_warped_read_puts_cells_where_they_belong ... ok
+test join::tests::reserved_import_names_are_refused_before_mutation ... ok
+test join::tests::imports_csv_tsv_and_parquet_with_inferred_types ... ok
+test db::tests::natural_earth_imports_with_the_declared_schema ... ok
+test raster::tests::rgb_bands_read_together ... ok
+test join::tests::imports_a_geopackage_attribute_table ... ok
+test runtime::tests::bundle_layout_requires_the_linked_engine_version_and_complete_resources ... ok
+test runtime::tests::bundle_resources_cannot_escape_through_a_symlink ... ok
+test runtime::tests::bundled_runtime_subprocess ... ok
+test raster::tests::projected_world_uses_overviews_but_close_views_keep_base_pixels ... ok
+test runtime::tests::missing_bundle_extension_does_not_fall_back_to_a_user_install ... ok
+test raster::tests::sixteen_bit_geotiffs_keep_every_level ... ok
+test style_query::tests::constants_compile_to_a_geometry_only_query ... ok
+test join::tests::nested_columns_are_refused_without_rewriting_feature_rowids ... ok
+test style_query::tests::generalized_copies_change_only_the_geometry_read ... ok
+test style_query::tests::gradient_stops_compile_to_colour_columns ... ok
+test style_query::tests::helper_names_list_every_public_macro_and_parameter ... ok
+test raster::tests::geotiffs_carry_size_bands_geotransform_and_crs ... ok
+test style_query::tests::label_text_compiles_to_text_and_constants_to_nothing ... ok
+test style_query::tests::probe_rules_carry_one_expression ... ok
+test style_query::tests::ramps_have_valid_stops ... ok
+test style_query::tests::same_crs_skips_the_transform_and_blank_filters_are_ignored ... ok
+test db::tests::polygons_across_the_cut_come_back_in_two_pieces ... ok
+test style_query::tests::sql_properties_become_columns_in_symbol_order ... ok
+test style_query::tests::the_parameter_alias_is_not_an_importable_table_name ... ok
+test style_query::tests::render_parameters_are_bound ... ok
+test style_query::tests::tile_selection_keeps_fids_and_cannot_be_bypassed_by_a_rule_or ... ok
+test raster_pmtiles::tests::missing_raster_tiles_are_transparent_and_cache_is_bounded ... ok
+test style_query::tests::windows_are_literal_rectangles ... ok
+test raster_pmtiles::tests::raster_windows_warp_and_reuse_decoded_tiles ... ok
+test style_query::tests::connections_open_quickly ... ok
+test style_query::tests::helper_macros_expand_to_a_small_multiple_of_their_sql ... ok
+test table::tests::page_sizes_are_one_to_a_thousand ... ok
+test db::tests::view_bbox_is_in_the_layers_crs ... ok
+test style_query::tests::ramps_of_any_length_interpolate ... ok
+test terrain::acquire::integrity_tests::private_vrt_output_failures_are_io_without_invalid_dependency_evidence ... ok
+test terrain::bounds::tests::non_greenwich_sheet_cut_is_refused_and_identity_keeps_domain_limits ... ok
+ERROR 1: PROJ: proj_create_from_database: crs not found: EPSG:99999999
+test terrain::bounds::tests::same_crs_is_exact_and_bad_grid_or_crs_never_becomes_identity ... ok
+test terrain::bounds::tests::seam_and_pole_are_refusals_instead_of_partial_or_wrapped_fits ... ok
+test table::tests::features_extent_covers_the_chosen_features ... ok
+test table::tests::every_cell_kind_is_read_by_type ... ok
+test table::tests::filters_count_and_refuse_like_style_filters ... ok
+test table::tests::smuggled_statements_run_nothing ... ok
+test terrain::grid::tests::fitting_refuses_unknown_units_unbounded_extents_and_cancelled_work ... ok
+test terrain::grid::tests::outward_snapping_contains_rotated_perimeters_and_ordered_mosaic ... ok
+test terrain::http::tests::validators_are_one_strong_opaque_tag_not_if_match_lists ... ok
+test raster::tests::remote_gdal_configuration_preserves_environment_overrides ... ok
+test terrain::display::tests::cancellation_and_nonfinite_addresses_do_not_become_transparent_success ... ok
+test terrain::projection::tests::failed_projection_identities_are_isolated_and_never_evicted ... ok
+test table::tests::sorts_put_nulls_last_both_ways ... ok
+test table::tests::pages_hold_every_column_but_the_geometry ... ok
+test terrain::projection::tests::missing_and_changed_projection_diagnostics_name_the_exact_local_resource ... ok
+test terrain::projection::tests::projection_grid_inspection_bounds_decode_cache_and_rejects_unsupported_layouts ... ok
+test terrain::display::tests::refinement_stays_near_its_seed_and_refuses_clamped_equal_earth_rims ... ok
+test terrain::projection::tests::recorded_operation_admission_precedes_validation_and_native_resource_lookup ... ok
+test terrain::projection::tests::resource_copies_bind_hashes_to_bytes_and_deny_unlisted_lazy_reads ... ok
+test terrain::projection::tests::projection_requires_metric_static_crs_and_explicit_static_operation ... ok
+test terrain::terrain_png::tests::packed_staging_accounts_decoder_and_native_blocks_without_changing_boundary_heights ... ok
+test tests::engine_identifier_namespace_is_reserved_case_insensitively ... ok
+test tests::quoting ... ok
+test tests::table_names ... ok
+test style_query::tests::the_original_ramps_interpolate_as_before ... ok
+test table::tests::natural_earth_countries_page_sort_and_filter ... ok
+test tiles::tests::openfreemap_water_network_smoke ... ignored, uses the public OpenFreeMap service; set CARTO_MVT_URL to override its current template
+test tiles::tests::mvt_decodes_winding_properties_and_mercator_coordinates ... ok
+test tiles::tests::tile_ids_are_stable_and_distinct ... ok
+test tiles::tests::tile_zoom_coverage_and_url_substitution_are_bounded ... ok
+test tiles::tests::old_tile_cache_geometry_is_upgraded_offline_without_changing_features ... ok
+test db::tests::layers_on_another_prime_meridian_are_read_past_their_own_180 ... ok
+test tiles::tests::xyz_reads_without_content_length_and_accepts_no_content ... ok
+test db::tests::windows_read_through_the_rtree_index ... ok
+test db::tests::layers_in_grads_are_read_in_their_own_units ... ok
+test tiles::tests::rejected_geometry_rolls_back_tile_and_keeps_connection_usable ... ok
+ERROR 1: PROJ: proj_create: Error 1027 (Invalid value for an argument): aea: Invalid value for lat_1 and lat_2: |lat_1 + lat_2| should be > 0
+test vector::tests::reports_invalid_projection_parameters_and_clears_stale_errors ... ok
+ERROR 1: PROJ: proj_create_from_database: crs not found: EPSG:999999
+ERROR 1: Cannot import /var/folders/68/q8nb1bjn0rg5psdzxn3mgcyc0000gn/T/.tmpUoJK73/crs.prj due to ALLOW_FILE_ACCESS=NO
+ERROR 1: Cannot import /var/folders/68/q8nb1bjn0rg5psdzxn3mgcyc0000gn/T/.tmpUoJK73/crs.prj due to ALLOW_FILE_ACCESS=NO
+ERROR 1: Cannot import ../../../../../../../../../../../var/folders/68/q8nb1bjn0rg5psdzxn3mgcyc0000gn/T/.tmpUoJK73/crs.prj due to ALLOW_FILE_ACCESS=NO
+ERROR 1: Cannot import ../../../../../../../../../../../var/folders/68/q8nb1bjn0rg5psdzxn3mgcyc0000gn/T/.tmpUoJK73/crs.prj due to ALLOW_FILE_ACCESS=NO
+test vector::tests::never_reads_a_crs_from_a_file ... ok
+ERROR 1: HTTP error code : 404
+test tiles::tests::vector_import_cannot_replace_reserved_tile_cache_tables ... ok
+test vector::tests::accepts_map_projections ... ok
+ERROR 1: Cannot import /etc/hosts due to ALLOW_FILE_ACCESS=NO
+ERROR 1: Cannot import https://example.com/crs.prj due to ALLOW_NETWORK_ACCESS=NO
+ERROR 1: Cannot import /etc/hosts due to ALLOW_FILE_ACCESS=NO
+ERROR 1: Cannot import https://example.com/x due to ALLOW_NETWORK_ACCESS=NO
+ERROR 1: Cannot import /vsicurl/https://example.com/x.prj due to ALLOW_FILE_ACCESS=NO
+ERROR 1: PROJ: proj_create: Error 1027 (Invalid value for an argument): Unknown projection
+test vector::tests::rejects_unusable_definitions ... ok
+test terrain::projection::tests::fixed_operation_maps_absolute_centres_and_rejects_version_and_domain_changes ... ok
+test window::tests::one_crs_is_the_rectangle_itself ... ok
+test window::tests::beyond_the_projection_edge_reads_everything ... ok
+test tiles::tests::xyz_gzip_missing_tiles_and_persistent_cache ... ok
+test xyz::tests::templates_are_escaped_and_tms_and_cache_are_explicit ... ok
+test window::tests::points_map_between_crss ... ok
+test window::tests::unusable_crss_read_everything ... ok
+test xyz::tests::xyz_windows_choose_zoom_cache_on_disk_and_keep_black_opaque ... ok
+test xyz::tests::missing_tiles_are_transparent_and_minimum_zoom_is_respected ... ok
+test terrain::projection::tests::grid_resolution_uses_the_context_search_path_and_pinned_copy_survives_source_changes ... ok
+test terrain::display::tests::swiss_datum_display_keeps_valid_centres_inside_the_projection_domain ... ok
+test window::tests::a_view_maps_into_the_layers_crs ... ok
+test window::tests::geographic_windows_are_clamped_to_the_world ... ok
+test window::tests::a_pole_in_view_takes_every_longitude ... ok
+test terrain::display::tests::identity_and_two_map_crs_roundtrip_keep_absolute_cell_centres ... ok
+test db::tests::natural_earth_projects_to_finite_coordinates ... ok
+test db::tests::geographic_layers_read_alike_whatever_their_crs_string ... ok
+test terrain::projection::tests::private_database_missing_precedes_crs_parsing ... ok
+test terrain::projection::tests::default_context_lookup_survives_concurrent_native_version_queries ... ok
+test runtime::tests::bundled_runtime_loads_without_a_user_extension_cache ... ok
+test terrain::projection::tests::startup_projection_paths_preserve_precedence_and_refuse_fallback ... ok
+
+test result: ok. 183 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 3.51s
+
+     Running tests/contours.rs (target/debug/deps/contours-1041886f8f47f045)
+
+running 5 tests
+test pinned_alps_100m_contours_have_identical_global_geometry_across_native_tile_sizes ... FAILED
+test nodata_gap_cancellation_and_disk_limit_never_publish_partial_tables ... ok
+test empty_result_is_valid_and_invalid_interval_never_opens_publication ... ok
+test exact_level_ridge_has_one_open_geometry_and_stable_ids_across_partitions ... ok
+test native_contours_full_and_tiled_are_identical_in_metres_and_feet ... ok
+
+failures:
+
+---- pinned_alps_100m_contours_have_identical_global_geometry_across_native_tile_sizes stdout ----
+
+thread 'pinned_alps_100m_contours_have_identical_global_geometry_across_native_tile_sizes' (17288820) panicked at crates/carto-data/tests/contours.rs:288:9:
+required pinned Alps fixture missing; run testdata/terrain/fetch.py --fetch alps-mattertal
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    pinned_alps_100m_contours_have_identical_global_geometry_across_native_tile_sizes
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s
+
+error: test failed, to rerun pass `-p carto-data --test contours`

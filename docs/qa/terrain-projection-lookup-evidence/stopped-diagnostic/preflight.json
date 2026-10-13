@@ -1,0 +1,33 @@
+{
+  "utc": "2026-10-13T03:47:31.901148+00:00",
+  "head": "313e864306fe55d533fe07d03cc3664b499a2950",
+  "tree": "fbd2f083bd23d8cfdbb7bcd77d9b9052277bfef5",
+  "source_sha256": "6799e9c6fc96069d538f09d50ab1eee9c71c7556b57469e6ef001677b0dab677",
+  "diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "nofile": [
+    1048575,
+    9223372036854775807
+  ],
+  "free_bytes": 9167745024,
+  "command": [
+    "cargo",
+    "test",
+    "-p",
+    "carto-session",
+    "--lib",
+    "--features",
+    "offscreen",
+    "--",
+    "--nocapture"
+  ],
+  "env": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "CARTO_REQUIRE_GPU": "1",
+    "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+    "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+    "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+  },
+  "diagnostic_only": true,
+  "normal_test_parallelism": true
+}

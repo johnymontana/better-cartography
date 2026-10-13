@@ -1,0 +1,22 @@
+{
+  "exit_code": 0,
+  "elapsed_seconds": 0.6529913749836851,
+  "binary_sha256": "8633f43bb7b2228cc5fad75c35da108df0717187b4b9a93e18b939491b0e0644",
+  "stdout_sha256": "cb9dd8ca55b2dc33a06e412bd2f3197c9ef2b28663ada7764a82db9286337901",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "database_after_sha256": "ba59d662d0e3e4d46b3b43e72dba5d25b8bbd1e1441c80f03cb70572aa8862b4",
+  "database_after_inode": 26043850,
+  "database_exact": true,
+  "probe": {
+    "baseline_valid": true,
+    "required_contexts": 2000,
+    "completed_contexts": 2000,
+    "version_calls": 119083,
+    "elapsed_seconds": 0.0625924,
+    "mismatch": false,
+    "pass": true,
+    "baseline_database_hex": "2f6f70742f686f6d65627265772f43656c6c61722f70726f6a2f392e382e312f73686172652f70726f6a2f70726f6a2e6462",
+    "last_database_hex": "2f6f70742f686f6d65627265772f43656c6c61722f70726f6a2f392e382e312f73686172652f70726f6a2f70726f6a2e6462",
+    "last_context_errno": 0
+  }
+}

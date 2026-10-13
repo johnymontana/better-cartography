@@ -1,0 +1,12 @@
+{
+  "exit_code": -15,
+  "stop_reason": null,
+  "elapsed_s": 117.40297616700991,
+  "source_restored": true,
+  "source_sha256": "6799e9c6fc96069d538f09d50ab1eee9c71c7556b57469e6ef001677b0dab677",
+  "diff_unchanged": true,
+  "git_status": "",
+  "log_sha256": "66afbd483dfc70a08cd29948a352ad2f74215a1072695c8632c0e0868da943c1",
+  "free_bytes": 8767619072,
+  "diagnostic_only_not_acceptance": true
+}

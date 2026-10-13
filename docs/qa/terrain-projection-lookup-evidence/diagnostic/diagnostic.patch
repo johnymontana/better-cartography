@@ -1,0 +1,60 @@
+diff --git a/engine/crates/carto-data/src/terrain/projection.rs b/engine/crates/carto-data/src/terrain/projection.rs
+index ae064fb..9a88f77 100644
+--- a/engine/crates/carto-data/src/terrain/projection.rs
++++ b/engine/crates/carto-data/src/terrain/projection.rs
+@@ -45,6 +45,7 @@ unsafe extern "C" {
+         available: *mut c_int,
+     ) -> c_int;
+     fn proj_context_get_database_path(context: *mut c_void) -> *const c_char;
++    fn proj_context_errno(context: *mut c_void) -> c_int;
+     fn proj_log_func(
+         context: *mut c_void,
+         data: *mut c_void,
+@@ -109,7 +110,15 @@ unsafe extern "C" {
+         available: *mut c_int,
+     ) -> c_int;
+ }
+-unsafe extern "C" fn quiet(_: *mut c_void, _: c_int, _: *const c_char) {}
++unsafe extern "C" fn quiet(context: *mut c_void, level: c_int, text: *const c_char) {
++    let saved_errno = unsafe { *libc::__error() };
++    if !text.is_null() {
++        let bytes = unsafe { CStr::from_ptr(text) }.to_bytes();
++        let bytes = &bytes[..bytes.len().min(4096)];
++        let _ = writeln!(std::io::stderr().lock(), "CARTO490_PROJ context={context:p} thread={:?} level={level} os_errno={saved_errno} message={}", std::thread::current().id(), String::from_utf8_lossy(bytes));
++    }
++    unsafe { *libc::__error() = saved_errno };
++}
+ struct Context(*mut c_void);
+ impl Context {
+     fn new() -> Result<Self> {
+@@ -120,7 +129,7 @@ impl Context {
+         let result = Self(context);
+         unsafe {
+             proj_context_set_enable_network(context, 0);
+-            proj_log_func(context, std::ptr::null_mut(), Some(quiet));
++            proj_log_func(context, context, Some(quiet));
+             let paths = gdal_sys::OSRGetPROJSearchPaths();
+             if !paths.is_null() {
+                 let mut n = 0;
+@@ -164,6 +173,12 @@ impl Context {
+     fn database(&self) -> Result<PathBuf> {
+         let path = unsafe { proj_context_get_database_path(self.0) };
+         if path.is_null() {
++            let saved_errno = unsafe { *libc::__error() };
++            let context_errno = unsafe { proj_context_errno(self.0) };
++            let open_fds = std::fs::read_dir("/dev/fd").map(|v| v.count());
++            let mut nofile = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
++            let nofile_status = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut nofile) };
++            let _ = writeln!(std::io::stderr().lock(), "CARTO490_DATABASE_NULL context={:p} thread={:?} os_errno={saved_errno} context_errno={context_errno} open_fds={open_fds:?} nofile_status={nofile_status} soft={} hard={}", self.0, std::thread::current().id(), nofile.rlim_cur, nofile.rlim_max);
+             let paths = unsafe { gdal_sys::OSRGetPROJSearchPaths() };
+             let mut locations = Vec::new();
+             if !paths.is_null() {
+@@ -185,6 +200,8 @@ impl Context {
+                 }
+                 unsafe { gdal_sys::CSLDestroy(paths) };
+             }
++            let _ = writeln!(std::io::stderr().lock(), "CARTO490_DATABASE_PATHS context={:p} paths={locations:?}", self.0);
++            unsafe { *libc::__error() = saved_errno };
+             return Err(invalid(format!(
+                 "Required local projection resource proj.db is unavailable (lookup: {}). Restore the recorded PROJ installation and restart the app before retrying; no alternate transform is selected.",
+                 locations.join(", ")

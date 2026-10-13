@@ -1,0 +1,7 @@
+{
+  "source_sha256": "927e0edf7b9a165d87114b06c79462086ff3740e82e3fbf5e07bdaca19dcfacd",
+  "patch_sha256": "d469feef88c1ad2cbdf38a45a65b4de6afe5bb1c177a0a7bf0b91b7bbe31d163",
+  "changed_paths": [
+    "engine/crates/carto-data/src/terrain/projection.rs"
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "scope": "Frozen correction; focused/fmt/Clippy/full workspace pass, preserved first failed fixture setup; exact CI/native artifact pending",
+  "files": [
+    {
+      "path": "validation/source-before-tests.json",
+      "source": "/tmp/m2-490-validation/source-before-tests.json",
+      "bytes": 470,
+      "sha256": "82724089f7cf4e2886edcb32ee2b48275c34fff44ccb1fb0de4a11a50f26f7c0"
+    },
+    {
+      "path": "validation/focused-projection.json",
+      "source": "/tmp/m2-490-validation/focused-projection.json",
+      "bytes": 1045,
+      "sha256": "49117b1e81a1cea36f1935befba55bea22d39b147d2b2ca08dfdc1fcdd6dd2c1"
+    },
+    {
+      "path": "validation/focused-projection.log",
+      "source": "/tmp/m2-490-validation/focused-projection.log",
+      "bytes": 4350,
+      "sha256": "1754985f475ed5b7f805f152b80d2f66c15aadd04db28dd3635b7bd2dc1de79d"
+    },
+    {
+      "path": "validation/format.json",
+      "source": "/tmp/m2-490-validation/format.json",
+      "bytes": 966,
+      "sha256": "97f203cd87d566f88d0533d42db94ea0c625e0ef20ad148c719a2c1c74c589e6"
+    },
+    {
+      "path": "validation/format.log",
+      "source": "/tmp/m2-490-validation/format.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "validation/clippy.json",
+      "source": "/tmp/m2-490-validation/clippy.json",
+      "bytes": 1015,
+      "sha256": "1f89c0df08173f588dec296fcf71bb5fd73c07f6239aa8ebeb001b28a7a44610"
+    },
+    {
+      "path": "validation/clippy.log",
+      "source": "/tmp/m2-490-validation/clippy.log",
+      "bytes": 1872,
+      "sha256": "020519dce8eac42238d9093dd0b72acd49151ec8ebf35ed15d2a6fafb7ce446a"
+    },
+    {
+      "path": "validation/workspace.json",
+      "source": "/tmp/m2-490-validation/workspace.json",
+      "bytes": 963,
+      "sha256": "828a4e9eaf5e1eddb742a3eba63ac8515f1da6cad32776a2a439c3fb01f7b813"
+    },
+    {
+      "path": "validation/workspace.log",
+      "source": "/tmp/m2-490-validation/workspace.log",
+      "bytes": 33872,
+      "sha256": "d4cc1eaceaf20828e88e4eb59c6dc27ef02e60d4ee7f57442f89d6db4e8a3065"
+    },
+    {
+      "path": "validation/terrain-fixture-clone.json",
+      "source": "/tmp/m2-490-validation/terrain-fixture-clone.json",
+      "bytes": 2062,
+      "sha256": "026f80fdfb1fb5836d388c6ee6198cb63b45dd12160d75054918190c54347dd7"
+    },
+    {
+      "path": "validation/pre-pr-result.json",
+      "source": "/tmp/m2-490-validation/pre-pr-result.json",
+      "bytes": 2420,
+      "sha256": "c73c4d5e19465dbafa5f974ff61b176f3c7cea6e5155eaccbfd0fb4c225b8142"
+    },
+    {
+      "path": "validation/workspace-2.json",
+      "source": "/tmp/m2-490-validation/workspace-2.json",
+      "bytes": 962,
+      "sha256": "9ca6e243d4e8b4e5da9a9be2cd162cf96114a923de632743b32b3e58b030ee14"
+    },
+    {
+      "path": "validation/workspace-2.log",
+      "source": "/tmp/m2-490-validation/workspace-2.log",
+      "bytes": 116388,
+      "sha256": "88371f2f771cbb7d38ef82a324978ee500dc8a01f5cbf7af25ca13aee1f081d5"
+    },
+    {
+      "path": "validation/final-independent-review.json",
+      "source": "/tmp/m2-490-source-review/final-independent-review.json",
+      "bytes": 2320,
+      "sha256": "7686d26e3b0129eca6cc3c34b81707905ce1cf05cb75d7e9f931ef551db98185"
+    }
+  ]
+}

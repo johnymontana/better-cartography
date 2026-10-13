@@ -1,0 +1,1 @@
+PROJ_DIAGNOSTIC level=1 message=proj_context_get_database_path: Cannot find proj.db

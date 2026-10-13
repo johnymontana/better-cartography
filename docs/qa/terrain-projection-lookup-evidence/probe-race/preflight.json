@@ -1,0 +1,31 @@
+{
+  "source_sha256": "3d59dc51a6ad944c0759b09020e5c15b46415e2ee5168e57f789e2ea897d26e6",
+  "compile_command": [
+    "clang++",
+    "-std=c++20",
+    "-O0",
+    "-g",
+    "/tmp/m2-490-path-race-01/probe.cpp",
+    "-o",
+    "/tmp/m2-490-path-race-01/probe",
+    "-I/opt/homebrew/Cellar/gdal/3.13.1_1/include",
+    "-I/opt/homebrew/Cellar/proj/9.8.1/include",
+    "-I/opt/homebrew/opt/libtiff/include",
+    "-I/opt/homebrew/opt/zstd/include",
+    "-I/opt/homebrew/Cellar/xz/5.8.3/include",
+    "-I/opt/homebrew/opt/jpeg-turbo/include",
+    "-L/opt/homebrew/Cellar/gdal/3.13.1_1/lib",
+    "-lgdal",
+    "-L/opt/homebrew/Cellar/proj/9.8.1/lib",
+    "-lproj"
+  ],
+  "gdal_version": "3.13.1",
+  "proj_version": "9.8.1",
+  "database": "/opt/homebrew/Cellar/proj/9.8.1/share/proj/proj.db",
+  "database_before_sha256": "ba59d662d0e3e4d46b3b43e72dba5d25b8bbd1e1441c80f03cb70572aa8862b4",
+  "database_before_inode": 26043850,
+  "limit_seconds": 10,
+  "global_configuration_changes": false,
+  "database_mutations": false,
+  "free_before_bytes": 8720945152
+}
