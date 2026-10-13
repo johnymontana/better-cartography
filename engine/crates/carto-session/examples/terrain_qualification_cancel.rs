@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use std::{
     error::Error,
     fs,
+    io::Read,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -201,7 +202,7 @@ fn plan(provider: &Plane, cpu: bool) -> Result<(CompiledTerrainPlan, String)> {
         "../../../../scripts/terrain-qualification/workloads/alps-mattertal-classic.json"
     ))?;
     if cpu {
-        let id: TerrainNodeId = "00000000-0000-4000-8000-000000000003".parse()?;
+        let id = TerrainNodeId("00000000-0000-4000-8000-000000000003".parse()?);
         graph.nodes.insert(
             0,
             TerrainNode {
@@ -503,6 +504,142 @@ fn import(spec_path: &Path) -> Result<Value> {
         "limit":"public prepare has no acquisition progress seam: entry/owned return prove a barrier bound, not running native import or a blocking-I/O phase. Overall remains NOT_EXERCISED; native evidence is required."}),
     )
 }
+// Supplemental controlled observation only. The ordinary import cohort above
+// deliberately remains NOT_EXERCISED. No worker gate or artificial delay exists:
+// the operator samples the named freely running worker, then atomically publishes
+// a small command. The command is NOT trusted as evidence of acquisition entry.
+fn import_observed(spec_path: &Path, out: &Path) -> Result<Value> {
+    if fs::metadata(spec_path)?.len() > 1 << 20 {
+        return Err("import spec exceeds 1MiB".into());
+    }
+    let bytes = fs::read(spec_path)?;
+    let spec: TerrainImportSpec = serde_json::from_slice(&bytes)?;
+    if spec.sources.is_empty()
+        || spec.sources.len() > 64
+        || spec.sources.iter().any(|s| {
+            !matches!(&s.location, TerrainLocation::LinkedFile { .. })
+                || !matches!(&s.expected_revision, Some(SourceRevision::Sha256 { .. }))
+        })
+    {
+        return Err("observed import accepts 1..=64 SHA-pinned local inputs only".into());
+    }
+    let mut session = Session::new("observed cancellation receipt");
+    let before = model(&session)?;
+    let control = TerrainReadControl::new(128 << 20)?;
+    let snapshot = session.snapshot_terrain_import(spec.clone(), control.clone())?;
+    let command = format!("{}\n{}\n", std::process::id(), sha(&bytes));
+    let command_path = out.join("cancel-command.txt");
+    // Written before worker launch, so finding this file alone proves no phase.
+    fs::write(
+        out.join("import-observation.json"),
+        serde_json::to_vec_pretty(&json!({
+            "pid": std::process::id(), "worker_name": "qualification-import",
+            "spec_sha256": sha(&bytes), "command_path": command_path,
+            "command_contents": command, "command_wait_seconds": START_WAIT.as_secs(),
+            "phase_evidence": "external stack sample required; this metadata is not acquisition evidence"
+        }))?,
+    )?;
+    let worker = std::thread::Builder::new()
+        .name("qualification-import".into())
+        .spawn(move || snapshot.prepare())?;
+    let waiting = Instant::now();
+    let mut command_received = false;
+    let mut command_error = None;
+    while !worker.is_finished() && waiting.elapsed() < START_WAIT {
+        match fs::File::open(&command_path) {
+            Ok(file) => {
+                let mut contents = String::new();
+                match file.take(129).read_to_string(&mut contents) {
+                    Ok(_) if contents == command => command_received = true,
+                    Ok(_) => {
+                        command_error = Some("invalid or oversized cancellation command".into())
+                    }
+                    Err(error) => command_error = Some(error.to_string()),
+                }
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                command_error = Some(error.to_string());
+                break;
+            }
+        }
+        // Poll only the operator command. The import worker is never paused.
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let finished_before_cancel = worker.is_finished();
+    let cancel = Instant::now();
+    control.cancel();
+    let cancel_return_ns = ns(cancel.elapsed());
+    let prepared = worker
+        .join()
+        .map_err(|_| "observed import worker panicked")?;
+    let returned_ns = ns(cancel.elapsed());
+    // Keep all receipt work, retry and hashing outside this conservative bound.
+    let (closure_cancelled, prepared_before_or_during_cancel, refused, worker_error) =
+        match prepared {
+            Ok(value) => (
+                false,
+                true,
+                session.commit_terrain_import(value, "must refuse").is_err(),
+                None,
+            ),
+            Err(SessionError::Cancelled | SessionError::Terrain(TerrainReadError::Cancelled)) => {
+                (true, false, true, None)
+            }
+            Err(error) => (false, false, false, Some(error.to_string())),
+        };
+    let unchanged = model(&session)? == before;
+    let live_after = control.used_bytes();
+    // Preserve cancellation evidence even if the separate fresh retry times out.
+    fs::write(
+        out.join("cancellation-return.json"),
+        serde_json::to_vec_pretty(&json!({
+            "case": "import-observed", "pid": std::process::id(), "spec_sha256": sha(&bytes),
+            "status": "INCOMPLETE_RETRY_AND_PHASE_REVIEW_PENDING",
+            "command_received": command_received, "command_error": command_error,
+            "finished_before_cancel": finished_before_cancel, "closure_cancelled": closure_cancelled,
+            "worker_error": worker_error, "cancel_return_ns": cancel_return_ns,
+            "owned_worker_return_upper_ns": returned_ns, "publication_refused": refused,
+            "model_history_unchanged": unchanged, "live_after_cancel": live_after
+        }))?,
+    )?;
+    let retry_result = (|| -> Result<bool> {
+        let retry_control = TerrainReadControl::new(128 << 20)?;
+        let retry = session
+            .snapshot_terrain_import(spec, retry_control)?
+            .prepare()?;
+        session.commit_terrain_import(retry, "retry")?;
+        session.undo()?;
+        Ok(session.project_json().map(|s| sha(s.as_bytes()))?
+            == before["project_sha256"].as_str().unwrap_or(""))
+    })();
+    let retry_restored = matches!(&retry_result, Ok(true));
+    let retry_error = retry_result.err().map(|error| error.to_string());
+    let invariant = refused
+        && unchanged
+        && live_after == 0
+        && retry_restored
+        && command_error.is_none()
+        && worker_error.is_none();
+    let exercised = command_received && !finished_before_cancel && closure_cancelled;
+    let bound_status = verdict(exercised, invariant, returned_ns);
+    Ok(json!({
+        "status": if bound_status == "FAIL" { "FAIL" } else { "NOT_EXERCISED" },
+        "supplemental": true, "spec_sha256": sha(&bytes), "command_received": command_received,
+        "command_error": command_error, "finished_before_cancel": finished_before_cancel,
+        "closure_cancelled": closure_cancelled, "worker_error": worker_error,
+        "native_acquisition_phase_observed": false,
+        "phase_evidence_status": "EXTERNAL_STACK_REVIEW_REQUIRED",
+        "cancel_return_ns": cancel_return_ns, "owned_worker_return_upper_ns": returned_ns,
+        "owned_worker_return_bound_status": bound_status, "publication_refused": refused,
+        "prepared_before_or_during_cancel": prepared_before_or_during_cancel,
+        "model_history_unchanged": unchanged, "live_after_cancel": live_after,
+        "limit_bytes": control.max_bytes(), "peak_bytes": control.peak_bytes(),
+        "retry_commit_undo_project_exact": retry_restored, "retry_error": retry_error,
+        "limit": "A signal does not prove acquisition. Independently review the retained sample for this PID/named worker/spec and link it to this bound; preserve original import rows. Bound includes cleanup and any blocking I/O without subtraction."
+    }))
+}
 fn execute(case: &str, input: Option<&Path>, out: &Path) -> Result<Value> {
     match case {
         "queued" => queued(),
@@ -511,6 +648,10 @@ fn execute(case: &str, input: Option<&Path>, out: &Path) -> Result<Value> {
         "metal" => metal(),
         "export" => export(input.ok_or("export needs a package path")?, out),
         "import" => import(input.ok_or("import needs its preparation spec JSON")?),
+        "import-observed" => import_observed(
+            input.ok_or("import-observed needs a SHA-pinned spec JSON")?,
+            out,
+        ),
         _ => Err("unknown case".into()),
     }
 }

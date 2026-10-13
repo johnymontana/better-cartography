@@ -700,7 +700,8 @@ fn actual_metal_consumes_the_same_prepared_scene_as_cpu_and_session_canvas() {
         // Also exercise the real Session draw_canvas entry, including optional
         // database state, Final synchronization, target scale and cached IR.
         let canvas = gpu.texture(SIDE, SIDE);
-        unsafe { session.draw_canvas(&gpu.target(&canvas), 1., viewport.extent, None) }.unwrap();
+        unsafe { session.draw_canvas(&gpu.target(&canvas), 1., viewport.extent, None, false) }
+            .unwrap();
         assert!(session.terrain_render_status().iter().all(|status| {
             status.available_quality == Some(TerrainQuality::Final)
                 && status.displayed_quality == Some(TerrainQuality::Final)

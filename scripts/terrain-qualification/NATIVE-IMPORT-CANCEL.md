@@ -18,8 +18,10 @@ needed. The retained #311 receipt `/tmp/m2-311-native/fixtures.json` records:
 | Native metadata | One Float32 band, EPSG:2056, no nodata, 16000 × 16000 |
 | Transform | `[2600000, 30, 0, 1120000, 0, -30]` |
 
-The size was rechecked during source planning; the entire 1 GB content was **not**
-rehashed. Before execution, verify the hash and metadata against the retained
+The original source-only planning rechecked size, not content. Root subsequently
+verified the full hash and metadata in
+`/tmp/m2-320-final-native-01/input-preflight.json` after #476 merged. That receipt
+is input preparation only, not cancellation evidence. Before execution, verify the hash and metadata against the retained
 receipt, then use a fresh task-owned copy (APFS clone is fine). Keep the historical
 input/package untouched. This is a long local-file acquisition fixture with a
 coarse 480 × 480 processing grid, not a 256M-cell compute, memory or throughput
@@ -97,3 +99,63 @@ The source boundaries are `TerrainImportSheet.prepare` / `invalidate`,
 what to observe but supplies no new execution evidence. No instrumentation,
 production cancellation API, fixture generation, render or threshold change is
 introduced by this recipe.
+
+
+## Supplemental same-operation owned-return handshake
+
+The Release cancellation example now also accepts `--execute import-observed
+NEW_OUT SHA_PINNED_SPEC.json`. This is a separate supplementary attempt, **not** a
+replacement for any of the unchanged six-case/three-trial rows. Its ordinary
+`TerrainImportSnapshot::prepare` worker runs freely under the same 128 MiB import
+allowance. It has no artificial worker delay, progress hook or production API.
+The operator must allocate the input/copy/retry disk space before starting it.
+
+Use the large verified local input above, band 1, detected source CRS, metres,
+managed-copy ownership, source-extent EPSG:2056 at 1000 m and scale 25000, with the
+normal default pipeline. Preserve the exact JSON SHA and source pre/post hashes.
+The final-artifact source/CLI/helper hashes and quiet context must accompany this
+supplement; sampling overhead is disclosed rather than subtracted.
+
+The root-owned launcher must create one fresh attempt directory, retain
+stdout/stderr, use a new child process group, and enforce the existing 120-second
+whole-process and 4 MiB log bounds. Stop only this child's group on a watchdog;
+retain the timeout as a failed attempt. Do not use unbounded shell `wait` or retry
+until a phase is captured. Helper commands below are illustrative arguments for
+that bounded launcher, not a new measurement execution:
+
+1. Start `terrain_qualification_cancel --execute import-observed NEW_OUT SPEC`.
+   Its `started.json` records actual PID/profile; `import-observation.json` records
+   the exact spec SHA, named worker `qualification-import`, and command contents.
+   These metadata do not prove acquisition has started.
+2. Take one bounded `/usr/bin/sample PID 1 1 -file SAMPLE.txt` of that known child
+   (bound sample itself to 5 seconds and its output to 4 MiB). Record command,
+   monotonic start/end, exit, PID, raw bytes and SHA. Sampling must show this named
+   worker inside `TerrainImportSnapshot::prepare` with source fingerprint/read or
+   managed-copy work. A prepare frame alone or unrelated worker is insufficient.
+   Hashing is acquisition work; it is not proof of blocking GDAL I/O.
+3. After retaining the sample, atomically rename a temporary command file to
+   `NEW_OUT/cancel-command.txt`. Its exact contents come from
+   `import-observation.json["command_contents"]` (PID, newline, spec SHA, newline).
+   The helper accepts at most 128 bytes, waits at most 30 seconds, and cancels on
+   missing/invalid input as well. Main-thread command polling never gates the
+   import worker. If the worker finishes before the command, retain that outcome.
+4. The helper times `control.cancel()` through its own worker `join()` using one
+   monotonic clock, before serializing evidence or performing the retry. It
+   requires the closure itself to return Cancelled, no publication, exact prior
+   model/history, zero owned import leases, and fresh retry/commit/Undo restoring
+   the original project. Completed-but-refused preparation is NOT_EXERCISED.
+   Timeout or malformed signal cannot produce a qualified bound. Retry errors
+   remain in the receipt alongside the original cancellation outcome.
+5. The helper always leaves the acquisition phase `EXTERNAL_STACK_REVIEW_REQUIRED`
+   and overall NOT_EXERCISED unless an invariant/bound fails. A command is never
+   accepted as proof of the sampled phase. In a separate combined receipt, root
+   must link the raw sample and helper receipt hashes, exact PID/spec/artifact,
+   observed stack frames and command ordering. Only an observed relevant phase
+   **and** `owned_worker_return_bound_status: PASS` can support the supplementary
+   one-second import bound. The bound includes cleanup and any blocking I/O;
+   report misses without subtracting unknown intervals. Preserve every original
+   import NOT_EXERCISED row and any missed supplementary observation.
+
+This combined evidence uses the same shared import API as the native sheet but
+measures the helper's owned worker return, not native sheet dismissal latency.
+The separate native Cancel/close/retry checks above still establish UI behavior.

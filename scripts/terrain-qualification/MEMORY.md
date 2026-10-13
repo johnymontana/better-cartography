@@ -1,6 +1,9 @@
 # Increasing-source-extent memory series
 
-Source-only, uncompiled and unrun. This is the three-size memory preparation from
+The memory helper and actual series remain uncompiled/unrun at this preparation
+checkpoint. The shared Python suite ran 25 tests successfully on `b15a5f3`,
+including the four pure memory tests below; this is source-level runner validation,
+not memory measurements. This is the three-size memory preparation from
 #320, separate from the existing real Alps/Somme preview and eleven-export cohorts.
 It adds no renderer, terrain math, policy override or pass threshold. Integrate
 accepted #476 and record the final exact artifact before execution.
@@ -116,5 +119,6 @@ the separate human walkthrough.
 Four pure tests are authored in `test_memory.py` for literal full-source
 georeferencing, refusal despite old work counters, changed budgets/missing
 prepared evidence, and transition RSS samples excluded from baseline attribution
-while retained in the overall peak. They have not run. Future authorized command:
+while retained in the overall peak. They passed as part of the 25-test Python
+suite on `b15a5f3`. Revalidation command:
 `python3 -m unittest discover -s scripts/terrain-qualification -p test_memory.py`.
