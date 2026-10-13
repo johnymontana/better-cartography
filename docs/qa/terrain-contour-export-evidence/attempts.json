@@ -1,0 +1,1102 @@
+{
+  "scope": "Completed command receipts, including all recorded failures; overlapping focused filters are not a unique full-suite count",
+  "attempts": [
+    {
+      "id": "alps-gpu-control",
+      "receipt": {
+        "raw_path": "m2-488-validation/alps-gpu-control.json",
+        "bytes": 537,
+        "sha256": "1c5016743bcad21279d623ff3814f67601ba775b53b6a08f5cd217e77116de14"
+      },
+      "command": [
+        "python3",
+        "-"
+      ],
+      "started_utc": "2026-10-13T03:07:34.347328+00:00",
+      "finished_utc": "2026-10-13T03:07:40.379848+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/alps-gpu-control.log",
+        "bytes": 1537,
+        "sha256": "be10eb0d35d40417e22cf95531db973270a4ff9da6ee140064590ed6ba37903c"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "combined-clipping",
+      "receipt": {
+        "raw_path": "m2-488-validation/combined-clipping.json",
+        "bytes": 636,
+        "sha256": "4d0a6cd00b8c5d50011228568a599d0eebee1288aaf617330c70cff2e946719a"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "bounded_line_clipping",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T03:00:23.305701+00:00",
+      "finished_utc": "2026-10-13T03:00:49.421888+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/combined-clipping.log",
+        "bytes": 2002,
+        "sha256": "f11f1bc91af7983f32a6784efdfda03c6c75287f32613a550e8b293ee5c68ca7"
+      },
+      "test_result_lines": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 192 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 287 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s"
+      ],
+      "test_case_lines": [
+        "test geom::tests::bounded_line_clipping_keeps_literal_runs_and_degenerate_endpoints ... ok",
+        "test geom::tests::bounded_line_clipping_growth_is_linear_and_refusal_returns_no_partial_runs ... ok"
+      ]
+    },
+    {
+      "id": "combined-data-rows-2",
+      "receipt": {
+        "raw_path": "m2-488-validation/combined-data-rows-2.json",
+        "bytes": 639,
+        "sha256": "1745394867bbcab02ce8666eb9832d9e2ed17a038e6e07ae1d0186c94e306ca8"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "db::export_rows::tests",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T03:01:35.102670+00:00",
+      "finished_utc": "2026-10-13T03:01:37.116239+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/combined-data-rows-2.log",
+        "bytes": 2458,
+        "sha256": "e3e6ef69ed0d1083bc1551d99fa4c44b29a32ed0bbb955a3966e93520e8d71df"
+      },
+      "test_result_lines": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s",
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 184 filtered out; finished in 0.07s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 48 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 287 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s"
+      ],
+      "test_case_lines": [
+        "test db::export_rows::tests::strict_line_shapes_count_short_coordinates_and_empty_parts ... ok",
+        "test db::export_rows::tests::unrecognized_shapes_keep_the_original_cumulative_geometry_allowance ... ok",
+        "test db::export_rows::tests::cancellation_does_not_become_generic_fallback_or_publish_rows ... ok",
+        "test db::export_rows::tests::repair_replacements_preserve_ids_values_and_admit_sql_before_allocation ... ok",
+        "test db::export_rows::tests::backing_storage_and_value_limits_refuse_before_copy ... ok",
+        "test db::export_rows::tests::many_rows_keep_raw_strings_and_prior_rules_but_share_parser_high_water ... ok",
+        "test db::export_rows::tests::internal_duckdb_geojson_order_is_recognized_without_replacing_the_parser ... ok",
+        "test db::export_rows::tests::cumulative_retained_lines_still_hit_the_unchanged_limit ... ok"
+      ]
+    },
+    {
+      "id": "combined-data-rows",
+      "receipt": {
+        "raw_path": "m2-488-validation/combined-data-rows.json",
+        "bytes": 639,
+        "sha256": "edd1bfd1f220db5eb37172905bb066b5f5774f772adce6e44c458ef489b32852"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "db::export_rows::tests",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T02:57:57.371323+00:00",
+      "finished_utc": "2026-10-13T02:59:21.723419+00:00",
+      "exit": 101,
+      "stop_reason": null,
+      "classification": "WKT parameter binding fixture failure; seven data tests passed, literal SQL setup corrected",
+      "log": {
+        "raw_path": "m2-488-validation/combined-data-rows.log",
+        "bytes": 2670,
+        "sha256": "9fff5fbe0f4f6ff9d52ec1921c65317f5f880302504923f0c61854aeed07f689"
+      },
+      "test_result_lines": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s",
+        "test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 184 filtered out; finished in 0.08s"
+      ],
+      "test_case_lines": [
+        "test db::export_rows::tests::strict_line_shapes_count_short_coordinates_and_empty_parts ... ok",
+        "test db::export_rows::tests::unrecognized_shapes_keep_the_original_cumulative_geometry_allowance ... ok",
+        "test db::export_rows::tests::cancellation_does_not_become_generic_fallback_or_publish_rows ... ok",
+        "test db::export_rows::tests::repair_replacements_preserve_ids_values_and_admit_sql_before_allocation ... ok",
+        "test db::export_rows::tests::many_rows_keep_raw_strings_and_prior_rules_but_share_parser_high_water ... ok",
+        "test db::export_rows::tests::backing_storage_and_value_limits_refuse_before_copy ... ok",
+        "test db::export_rows::tests::cumulative_retained_lines_still_hit_the_unchanged_limit ... ok",
+        "test db::export_rows::tests::internal_duckdb_geojson_order_is_recognized_without_replacing_the_parser ... FAILED"
+      ]
+    },
+    {
+      "id": "combined-geometry",
+      "receipt": {
+        "raw_path": "m2-488-validation/combined-geometry.json",
+        "bytes": 643,
+        "sha256": "15f097bd9ea0ad618a8fef7eb7e6f6c018195e8d83f6b5e901c06ff7ab8ff039"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "scene::export_geometry::tests",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T03:00:07.570446+00:00",
+      "finished_utc": "2026-10-13T03:00:11.592183+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/combined-geometry.log",
+        "bytes": 2407,
+        "sha256": "6d8723752874c57839679a3dda3a704c7f7750247ada990ef9ada340809ff9ab"
+      },
+      "test_result_lines": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 192 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 48 filtered out; finished in 0.00s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 201 filtered out; finished in 0.01s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 287 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s"
+      ],
+      "test_case_lines": [
+        "test scene::export_geometry::tests::plain_lines_preserve_literal_parts_stroke_and_canvas_ir ... ok",
+        "test scene::export_geometry::tests::cancelled_or_excessive_smoothing_never_enters_expansion ... ok",
+        "test scene::export_geometry::tests::admitted_export_markers_equal_canvas_and_expansion_refuses_before_publication ... ok",
+        "test scene::export_geometry::tests::heavy_line_styles_keep_generic_refusal_and_cancel_keeps_output_empty ... ok",
+        "test scene::export_geometry::tests::equal_polygon_parts_preserve_canvas_last_maximum_marker ... ok",
+        "test scene::export_geometry::tests::many_plain_features_fit_without_losing_items_or_quadratic_group_charges ... ok",
+        "test scene::export_geometry::tests::plain_replicated_paths_still_exhaust_the_same_scene_allowance ... ok"
+      ]
+    },
+    {
+      "id": "combined-labels",
+      "receipt": {
+        "raw_path": "m2-488-validation/combined-labels.json",
+        "bytes": 634,
+        "sha256": "295d38e23e037f8b5d4638efcb53391d6aebee8a5b58178b3cd6636f400cb57d"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "labels::export::tests",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T03:00:54.201262+00:00",
+      "finished_utc": "2026-10-13T03:01:20.302685+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/combined-labels.log",
+        "bytes": 2261,
+        "sha256": "6d3ececa630d87f0201f7351cfb9a5fa0680c9021461e75ca15abccd4004c166"
+      },
+      "test_result_lines": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 192 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 48 filtered out; finished in 0.00s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 203 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 287 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s"
+      ],
+      "test_case_lines": [
+        "test labels::export::tests::label_pass_observes_cancel_without_publication ... ok",
+        "test labels::export::tests::geometry_admission_precedes_label_clone ... ok",
+        "test labels::export::tests::export_failure_survives_fragment_transfer ... ok",
+        "test labels::export::tests::bounded_line_positions_keep_canvas_candidates_and_fixed_polygon_admission ... ok",
+        "test labels::export::tests::many_clipped_line_parts_use_bounded_storage_without_changing_candidates ... ok"
+      ]
+    },
+    {
+      "id": "combined-release-cli",
+      "receipt": {
+        "raw_path": "m2-488-validation/combined-release-cli.json",
+        "bytes": 593,
+        "sha256": "b21b5b50cc2e12237e69536afc8c37c9f8312f127c5749551d701cc3d4e330da"
+      },
+      "command": [
+        "cargo",
+        "build",
+        "--release",
+        "-p",
+        "carto-cli"
+      ],
+      "started_utc": "2026-10-13T03:02:32.289808+00:00",
+      "finished_utc": "2026-10-13T03:04:10.683152+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/combined-release-cli.log",
+        "bytes": 852,
+        "sha256": "cb5226b0eb866f49dc52257d8335bbb384ac8c4d8ac9e2440eca3de1d6f0820a"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "combined-session",
+      "receipt": {
+        "raw_path": "m2-488-validation/combined-session.json",
+        "bytes": 633,
+        "sha256": "ff76b5a6a9c41dd232c4c9e7d5b24820bab6def9ab0686f96c061d9df0edae50"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "row_admission_tests",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T03:01:55.626053+00:00",
+      "finished_utc": "2026-10-13T03:01:57.639736+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/combined-session.log",
+        "bytes": 2174,
+        "sha256": "3862ebaf131fba485547c1f68783ddcbdd2083d96dbf89a4e9c2996c2408e5d6"
+      },
+      "test_result_lines": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 192 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 48 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 208 filtered out; finished in 0.00s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 282 filtered out; finished in 0.25s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s"
+      ],
+      "test_case_lines": [
+        "test map_export::row_admission_tests::generic_geometry_rows_still_refuse_at_the_original_allowance ... ok",
+        "test map_export::row_admission_tests::many_symbols_refuse_in_the_separate_expansion_allowance ... ok",
+        "test map_export::row_admission_tests::oversized_single_geometry_still_refuses_before_parsing ... ok",
+        "test map_export::row_admission_tests::symbol_count_and_cancelled_capture_remain_guarded ... ok",
+        "test map_export::row_admission_tests::labelled_contours_export_without_charging_symbol_copies_as_query_rows ... ok"
+      ]
+    },
+    {
+      "id": "combined-visual-replay",
+      "receipt": {
+        "raw_path": "m2-488-validation/combined-visual-replay.json",
+        "bytes": 684,
+        "sha256": "97f97441d26b2d0e90888760a9ee312e97ea122b9c37907ee1391c6691a8c0f0"
+      },
+      "command": [
+        "python3",
+        "<local-artifact-root>/m2-488-validation/visual-replay/replay-combined.py",
+        "<local-artifact-root>/m2-488-validation/bin/carto-ff2dc2a75859",
+        "<local-artifact-root>/m2-488-visual-replay-03"
+      ],
+      "started_utc": "2026-10-13T03:04:28.405255+00:00",
+      "finished_utc": "2026-10-13T03:04:38.449934+00:00",
+      "exit": 1,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/combined-visual-replay.log",
+        "bytes": 81,
+        "sha256": "eb9ae6c637e96bada8010523878215ef378472d61a342009e95da7c89a50334e"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "final-bounded-labels",
+      "receipt": {
+        "raw_path": "m2-488-validation/final-bounded-labels.json",
+        "bytes": 630,
+        "sha256": "be3d381f0ee08cdbcecfb3d4867b54e8775dfc14562ad4796aeeed96b6d461b7"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "bounded::tests",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T03:14:20.387635+00:00",
+      "finished_utc": "2026-10-13T03:15:46.772783+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/final-bounded-labels.log",
+        "bytes": 2896,
+        "sha256": "8529b76f4d3765bdc211311a63afcc44bb4499616cb87af6e640bd68f332b3c3"
+      },
+      "test_result_lines": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 192 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 44 filtered out; finished in 0.01s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 209 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 287 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s"
+      ],
+      "test_case_lines": [
+        "test bounded::tests::repeats_and_leaders_refuse_before_expansion ... ok",
+        "test bounded::tests::obstacle_incidence_budget_and_equations ... ok",
+        "test bounded::tests::placement_matches_and_cancels_after_admission ... ok",
+        "test bounded::tests::bounded_candidate_equations_match_canvas ... ok",
+        "test bounded::tests::pole_queue_admission_cancellation_and_holes ... ok",
+        "test bounded::tests::short_candidate_paths_do_not_copy_the_entire_contour_but_repeats_stay_bounded ... ok"
+      ]
+    },
+    {
+      "id": "final-labels",
+      "receipt": {
+        "raw_path": "m2-488-validation/final-labels.json",
+        "bytes": 631,
+        "sha256": "27c262843807517b54a19b7c22cc3034cddf00fd88b27ab6af9512b98e04a3b1"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "labels::export::tests",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T03:15:58.523123+00:00",
+      "finished_utc": "2026-10-13T03:16:00.536265+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/final-labels.log",
+        "bytes": 2209,
+        "sha256": "d108288a978da6c41074ffecbe1a454d5d66d6f5d4ece3fe2c5636baeddc2a81"
+      },
+      "test_result_lines": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 192 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.00s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 203 filtered out; finished in 0.05s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 287 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s"
+      ],
+      "test_case_lines": [
+        "test labels::export::tests::bounded_line_positions_keep_canvas_candidates_and_fixed_polygon_admission ... ok",
+        "test labels::export::tests::geometry_admission_precedes_label_clone ... ok",
+        "test labels::export::tests::export_failure_survives_fragment_transfer ... ok",
+        "test labels::export::tests::label_pass_observes_cancel_without_publication ... ok",
+        "test labels::export::tests::many_clipped_line_parts_use_bounded_storage_without_changing_candidates ... ok",
+        "test labels::export::tests::selected_text_output_is_admitted_before_any_group_can_be_published ... ok"
+      ]
+    },
+    {
+      "id": "final-release-cli",
+      "receipt": {
+        "raw_path": "m2-488-validation/final-release-cli.json",
+        "bytes": 590,
+        "sha256": "0ee94a1995d041ccdcadbce76cea5fb8fc12e356189d137826fa02f311167c87"
+      },
+      "command": [
+        "cargo",
+        "build",
+        "--release",
+        "-p",
+        "carto-cli"
+      ],
+      "started_utc": "2026-10-13T03:16:14.937441+00:00",
+      "finished_utc": "2026-10-13T03:17:45.313549+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/final-release-cli.log",
+        "bytes": 852,
+        "sha256": "f8cf878de4d0ca742d41a4a36d4d3ed0b2cc4d08149c06c360f38b18b0607d97"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "final-session",
+      "receipt": {
+        "raw_path": "m2-488-validation/final-session.json",
+        "bytes": 630,
+        "sha256": "9d17d44dbdf76bc29619b896479a8819fe65fb7527d94a306084bedeec6690a7"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "row_admission_tests",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T03:16:05.845491+00:00",
+      "finished_utc": "2026-10-13T03:16:07.859783+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/final-session.log",
+        "bytes": 2174,
+        "sha256": "36fc249fafadc3647f543bf09b693fcf4ed9075900b45503afa9e37a9729c079"
+      },
+      "test_result_lines": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 192 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 209 filtered out; finished in 0.00s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 282 filtered out; finished in 0.24s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s"
+      ],
+      "test_case_lines": [
+        "test map_export::row_admission_tests::generic_geometry_rows_still_refuse_at_the_original_allowance ... ok",
+        "test map_export::row_admission_tests::many_symbols_refuse_in_the_separate_expansion_allowance ... ok",
+        "test map_export::row_admission_tests::oversized_single_geometry_still_refuses_before_parsing ... ok",
+        "test map_export::row_admission_tests::symbol_count_and_cancelled_capture_remain_guarded ... ok",
+        "test map_export::row_admission_tests::labelled_contours_export_without_charging_symbol_copies_as_query_rows ... ok"
+      ]
+    },
+    {
+      "id": "final-subpoint",
+      "receipt": {
+        "raw_path": "m2-488-validation/final-subpoint.json",
+        "bytes": 628,
+        "sha256": "9ae73613f200583886c0ae5f17f364d5006d43a68c04f370d7d785c8c105e1ca"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "subpoint_admission",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T03:15:52.453359+00:00",
+      "finished_utc": "2026-10-13T03:15:54.467615+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/final-subpoint.log",
+        "bytes": 1751,
+        "sha256": "e2ff9d483ca21c4559776ea94f43ff0833b6094000f5d3270293296f6c9da80d"
+      },
+      "test_result_lines": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 192 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 49 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 209 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 287 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s"
+      ],
+      "test_case_lines": [
+        "test geom::tests::subpoint_admission_counts_only_strict_interior_vertices_and_both_ends ... ok"
+      ]
+    },
+    {
+      "id": "final-visual-replay",
+      "receipt": {
+        "raw_path": "m2-488-validation/final-visual-replay.json",
+        "bytes": 680,
+        "sha256": "76b3454ce519f3e0bdfe4c9fb54ef2c2ab088ab75579dcbd951b539df1b0c7e8"
+      },
+      "command": [
+        "python3",
+        "<local-artifact-root>/m2-488-validation/visual-replay/replay-final.py",
+        "<local-artifact-root>/m2-488-validation/bin/carto-e64b7391bf07",
+        "<local-artifact-root>/m2-488-visual-replay-05"
+      ],
+      "started_utc": "2026-10-13T03:18:23.711783+00:00",
+      "finished_utc": "2026-10-13T03:18:35.767734+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/final-visual-replay.log",
+        "bytes": 87,
+        "sha256": "40b50c3bd08af279681195ce1cc58611ffed188501743c746e243e3250c2805c"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "focused-fixed-2",
+      "receipt": {
+        "raw_path": "m2-488-validation/focused-fixed-2.json",
+        "bytes": 632,
+        "sha256": "540bf16bc1d8cbbb58e6866c00af7861630e94493581969b2e5c21ed945b7123"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "row_admission_tests",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T02:26:18.512906+00:00",
+      "finished_utc": "2026-10-13T02:26:28.559712+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/focused-fixed-2.log",
+        "bytes": 2333,
+        "sha256": "bcdf6595c9c43e580aeda9a4843be235dccbb9d85a5f6ae736be8dadcb407352"
+      },
+      "test_result_lines": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 184 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 202 filtered out; finished in 0.00s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 282 filtered out; finished in 0.26s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s"
+      ],
+      "test_case_lines": [
+        "test map_export::row_admission_tests::cumulative_query_rows_still_refuse_at_the_original_allowance ... ok",
+        "test map_export::row_admission_tests::many_symbols_refuse_in_the_separate_expansion_allowance ... ok",
+        "test map_export::row_admission_tests::oversized_single_geometry_still_refuses_before_parsing ... ok",
+        "test map_export::row_admission_tests::symbol_count_and_cancelled_capture_remain_guarded ... ok",
+        "test map_export::row_admission_tests::labelled_contours_export_without_charging_symbol_copies_as_query_rows ... ok"
+      ]
+    },
+    {
+      "id": "focused-fixed-retry",
+      "receipt": {
+        "raw_path": "m2-488-validation/focused-fixed-retry.json",
+        "bytes": 638,
+        "sha256": "517af7d8dc68f77b96f6a897ce30401191126c7d97d7f547ed95081ebe07cf6b"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "row_admission_tests",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T02:24:24.075694+00:00",
+      "finished_utc": "2026-10-13T02:26:04.527246+00:00",
+      "exit": 101,
+      "stop_reason": null,
+      "classification": "Fixture rule names missing; corrected fixture only",
+      "log": {
+        "raw_path": "m2-488-validation/focused-fixed-retry.log",
+        "bytes": 4886,
+        "sha256": "1a25f6fc444b55f8c510ebccbdfb17588daa9e21f6a38a5e8fdbd9910302f947"
+      },
+      "test_result_lines": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 184 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 202 filtered out; finished in 0.00s",
+        "test result: FAILED. 1 passed; 4 failed; 0 ignored; 0 measured; 282 filtered out; finished in 0.19s"
+      ],
+      "test_case_lines": [
+        "test map_export::row_admission_tests::oversized_single_geometry_still_refuses_before_parsing ... FAILED",
+        "test map_export::row_admission_tests::cumulative_query_rows_still_refuse_at_the_original_allowance ... FAILED",
+        "test map_export::row_admission_tests::many_symbols_refuse_in_the_separate_expansion_allowance ... FAILED",
+        "test map_export::row_admission_tests::symbol_count_and_cancelled_capture_remain_guarded ... FAILED",
+        "test map_export::row_admission_tests::labelled_contours_export_without_charging_symbol_copies_as_query_rows ... ok"
+      ]
+    },
+    {
+      "id": "focused-fixed",
+      "receipt": {
+        "raw_path": "m2-488-validation/focused-fixed.json",
+        "bytes": 610,
+        "sha256": "3362b9df1a3247d017563d560d2f6f918ff3bc300bfbf5703c69b752b2be10e7"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "row_admission_tests",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T02:22:45.176284+00:00",
+      "finished_utc": "2026-10-13T02:23:33.378154+00:00",
+      "exit": -2,
+      "stop_reason": "disk_guard",
+      "classification": "Disk guard stopped attempt; no test pass claimed",
+      "log": {
+        "raw_path": "m2-488-validation/focused-fixed.log",
+        "bytes": 620,
+        "sha256": "b0d3f0e48084643ff99ba77d82cbc44489be9fb1adb31aceb3179c3095c3abd0"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "label-diagnostic-build",
+      "receipt": {
+        "raw_path": "m2-488-validation/label-diagnostic-build.json",
+        "bytes": 595,
+        "sha256": "6c2035f86195c36db58b96bec0a10553ab17e52abf00b472c2c078023db4a91b"
+      },
+      "command": [
+        "cargo",
+        "build",
+        "--release",
+        "-p",
+        "carto-cli"
+      ],
+      "started_utc": "2026-10-13T03:08:43.553702+00:00",
+      "finished_utc": "2026-10-13T03:10:03.894624+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/label-diagnostic-build.log",
+        "bytes": 542,
+        "sha256": "66023283cc7e1267f9a0b210560245dd041d702425c4174667eb55b58710ec78"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "label-diagnostic-export",
+      "receipt": {
+        "raw_path": "m2-488-validation/label-diagnostic-export.json",
+        "bytes": 545,
+        "sha256": "3eb7c65bc37967d7f64284c267c9b4a85fe66d9a9a67fe76fec20b869279f3fa"
+      },
+      "command": [
+        "python3",
+        "-"
+      ],
+      "started_utc": "2026-10-13T03:10:32.181232+00:00",
+      "finished_utc": "2026-10-13T03:10:34.193652+00:00",
+      "exit": 1,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/label-diagnostic-export.log",
+        "bytes": 1115,
+        "sha256": "dff97084d210c8203216aa18111703bb90f7f30176ad03cbad13411d987f303c"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "old-estimator",
+      "receipt": {
+        "raw_path": "m2-488-validation/old-estimator.json",
+        "bytes": 675,
+        "sha256": "861e48277dc431077822057cfacdd92b293aaaeeecfd854ea4ba6528bc3cc4cf"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--lib",
+        "row_admission_tests::labelled_contours_export_without_charging_symbol_copies_as_query_rows",
+        "--",
+        "--nocapture"
+      ],
+      "started_utc": "2026-10-13T02:19:56.173102+00:00",
+      "finished_utc": "2026-10-13T02:22:30.661426+00:00",
+      "exit": 101,
+      "stop_reason": null,
+      "classification": "Expected original production refusal reproduced by positive regression",
+      "log": {
+        "raw_path": "m2-488-validation/old-estimator.log",
+        "bytes": 3488,
+        "sha256": "ff38903cd8f4167ccf4970fff184ec88e78de72c3968b7b79ffba2d17dd1d882"
+      },
+      "test_result_lines": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 129 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 184 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 202 filtered out; finished in 0.00s",
+        "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 286 filtered out; finished in 0.12s"
+      ],
+      "test_case_lines": [
+        "test map_export::row_admission_tests::labelled_contours_export_without_charging_symbol_copies_as_query_rows ... FAILED"
+      ]
+    },
+    {
+      "id": "prepr-clippy-2",
+      "receipt": {
+        "raw_path": "m2-488-validation/prepr-clippy-2.json",
+        "bytes": 621,
+        "sha256": "a84c17fdb6e134b21ddf9490e5ac3b88c75dfd86981af8e6057943a528d0f9e0"
+      },
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "started_utc": "2026-10-13T03:21:36.949485+00:00",
+      "finished_utc": "2026-10-13T03:22:05.070130+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/prepr-clippy-2.log",
+        "bytes": 1697,
+        "sha256": "11eb9e1cd780c50a3fdd0182b4ae7d5f67f0a851560df3f559169c69459262eb"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "prepr-clippy",
+      "receipt": {
+        "raw_path": "m2-488-validation/prepr-clippy.json",
+        "bytes": 620,
+        "sha256": "5f2e8b9e20c33ea91945e2405bfcee66a0ec980a331bfa9dd643c37ad486b113"
+      },
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "started_utc": "2026-10-13T03:19:21.013532+00:00",
+      "finished_utc": "2026-10-13T03:19:27.041914+00:00",
+      "exit": 101,
+      "stop_reason": null,
+      "classification": "Mechanical manual-is-multiple-of lint; equivalent predicate corrected",
+      "log": {
+        "raw_path": "m2-488-validation/prepr-clippy.log",
+        "bytes": 1660,
+        "sha256": "a2fc23348fdb5e70ed454b8692580c90a9c7ac13c5bac9f800b4b8f443f3f93c"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "prepr-fmt-final",
+      "receipt": {
+        "raw_path": "m2-488-validation/prepr-fmt-final.json",
+        "bytes": 570,
+        "sha256": "7cd48b0f38f2ef9e8b3fbcd3ad7c9ec340537f805c5add0c7d9a1894d96fab70"
+      },
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--check"
+      ],
+      "started_utc": "2026-10-13T03:26:34.991824+00:00",
+      "finished_utc": "2026-10-13T03:26:36.999020+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/prepr-fmt-final.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "prepr-fmt",
+      "receipt": {
+        "raw_path": "m2-488-validation/prepr-fmt.json",
+        "bytes": 564,
+        "sha256": "df572ce952001dce4c6c35072d8890846f4f600719750d6b9040289991e6adf6"
+      },
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--check"
+      ],
+      "started_utc": "2026-10-13T03:18:48.577494+00:00",
+      "finished_utc": "2026-10-13T03:18:50.590459+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/prepr-fmt.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "release-cli-retry",
+      "receipt": {
+        "raw_path": "m2-488-validation/release-cli-retry.json",
+        "bytes": 590,
+        "sha256": "e758532d2a223dec922658e93cb434cc396e39495a66aed77c2bab6333e789be"
+      },
+      "command": [
+        "cargo",
+        "build",
+        "--release",
+        "-p",
+        "carto-cli"
+      ],
+      "started_utc": "2026-10-13T02:27:55.668824+00:00",
+      "finished_utc": "2026-10-13T02:29:48.138193+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Completed command; inspect exit and source checkpoint; no inferred acceptance",
+      "log": {
+        "raw_path": "m2-488-validation/release-cli-retry.log",
+        "bytes": 1350,
+        "sha256": "76723f944d53560dd971f516dbffca3edf4d43028b63db1669589eb2ef6c55f8"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "release-cli",
+      "receipt": {
+        "raw_path": "m2-488-validation/release-cli.json",
+        "bytes": 587,
+        "sha256": "2b528d2eca2a4f1f36a8a72e968c556e62be935a982c0db7bff8ba5a47b70768"
+      },
+      "command": [
+        "cargo",
+        "build",
+        "--release",
+        "-p",
+        "carto-cli"
+      ],
+      "started_utc": "2026-10-13T02:27:08.980337+00:00",
+      "finished_utc": "2026-10-13T02:27:10.993961+00:00",
+      "exit": 101,
+      "stop_reason": null,
+      "classification": "Seeded path-bound Metal module-cache compiler failure; retained separately",
+      "log": {
+        "raw_path": "m2-488-validation/release-cli.log",
+        "bytes": 1874,
+        "sha256": "4d37387a0854b1d00c7ae89256906eee97561d81a1883542a61cee1ed6331c1e"
+      },
+      "test_result_lines": [],
+      "test_case_lines": []
+    },
+    {
+      "id": "prepr-workspace",
+      "receipt": {
+        "path": "appendix-prepr/m2-488-validation/prepr-workspace.json",
+        "bytes": 563,
+        "sha256": "b189e70ad7cb02129c0df23ffd5030e1cc2cb73c0c65c48f96e51fe68948213d"
+      },
+      "command": [
+        "cargo",
+        "test",
+        "--workspace"
+      ],
+      "started_utc": "2026-10-13T03:22:14.171983+00:00",
+      "finished_utc": "2026-10-13T03:26:13.195023+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Terminal pre-PR correctness check; exact CI remains separate",
+      "log": {
+        "path": "appendix-prepr/m2-488-validation/prepr-workspace.log",
+        "bytes": 119880,
+        "sha256": "f567783dfa1180bfb8ff2e9ef0255cf265fe55d7c65fc5e80ea6c3843eccc5fe"
+      },
+      "test_result_lines": [
+        "test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.46s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.55s",
+        "test result: ok. 129 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+        "test result: ok. 189 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 3.12s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.04s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s",
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s",
+        "test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.36s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s",
+        "test result: ok. 53 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.45s",
+        "test result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 209 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.17s",
+        "test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.66s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s",
+        "test result: ok. 284 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 36.46s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s",
+        "test result: ok. 69 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s",
+        "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s",
+        "test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s",
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s",
+        "test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.29s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s",
+        "test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ]
+    },
+    {
+      "id": "prepr-fmt-final",
+      "receipt": {
+        "path": "appendix-prepr/m2-488-validation/prepr-fmt-final.json",
+        "bytes": 570,
+        "sha256": "7cd48b0f38f2ef9e8b3fbcd3ad7c9ec340537f805c5add0c7d9a1894d96fab70"
+      },
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--check"
+      ],
+      "started_utc": "2026-10-13T03:26:34.991824+00:00",
+      "finished_utc": "2026-10-13T03:26:36.999020+00:00",
+      "exit": 0,
+      "stop_reason": null,
+      "classification": "Terminal pre-PR correctness check; exact CI remains separate",
+      "log": {
+        "path": "appendix-prepr/m2-488-validation/prepr-fmt-final.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "test_result_lines": []
+    }
+  ],
+  "broad_workspace": {
+    "status": "PASS",
+    "summary": {
+      "status": "PASS",
+      "passed": 1311,
+      "failed": 0,
+      "ignored": 8,
+      "summary_lines": 63,
+      "CARTO_REQUIRE_GPU": 1,
+      "fixture_manifest": "<local-artifact-root>/m2-488-validation/fixtures.json",
+      "log_sha256": "f567783dfa1180bfb8ff2e9ef0255cf265fe55d7c65fc5e80ea6c3843eccc5fe",
+      "receipt": "<local-artifact-root>/m2-488-validation/prepr-workspace.json",
+      "limits": "Pre-PR full workspace; exact-current-base CI and native final app review remain separate"
+    },
+    "summary_original": {
+      "path": "appendix-prepr/m2-488-validation/prepr-workspace-summary.json",
+      "bytes": 431,
+      "sha256": "b56c54066b0460e93df865d20b88f7bba554d1403ab1802f6e9f59d41f71375b"
+    },
+    "command_original": {
+      "path": "appendix-prepr/m2-488-validation/prepr-workspace.json",
+      "bytes": 563,
+      "sha256": "b189e70ad7cb02129c0df23ffd5030e1cc2cb73c0c65c48f96e51fe68948213d"
+    },
+    "log_original": {
+      "path": "appendix-prepr/m2-488-validation/prepr-workspace.log",
+      "bytes": 119880,
+      "sha256": "f567783dfa1180bfb8ff2e9ef0255cf265fe55d7c65fc5e80ea6c3843eccc5fe"
+    }
+  },
+  "exact_ci": "PENDING",
+  "native_and_visual_review": {
+    "native": "PENDING_AFTER_EXACT_CI",
+    "output_visual": "PASS_SCOPED_ENGINEERING_INSPECTION"
+  },
+  "early_helper_setup_failure": {
+    "status": "FAIL_SETUP_BEFORE_EXPORT",
+    "receipt": {
+      "path": "appendix-setup/m2-488-visual-replay-01/setup-failure.json",
+      "bytes": 261,
+      "sha256": "69fdf6ac14addb75d30ca6c5333b15148f0d3938d5084d816007353812dcd045"
+    },
+    "details": {
+      "status": "NOT_STARTED",
+      "utc": "2026-10-13T02:30:18.549423+00:00",
+      "reason": "Invocation used an incorrect CLI copy suffix; path lookup failed before any CLI command or fixture copy.",
+      "correct_cli": "/tmp/m2-488-validation/bin/carto-1540e56963a5"
+    }
+  }
+}

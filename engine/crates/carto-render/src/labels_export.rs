@@ -97,12 +97,12 @@ impl LabelPass {
             for group in positions_export(request, extent, radius, &view, &mut admit)
                 .map_err(RenderError::Build)?
             {
-                // Owner, converted candidates, rotated boxes, and final text/path copies.
+                // Owner, converted candidates, rotated boxes, and final path copies.
+                // Selected text/font output is admitted separately before draw.
                 admission.charge(
                     (group.len() as u64).saturating_mul(1024),
                     "label candidates",
                 )?;
-                admit_text(&admission, request, group.len() as u64)?;
                 let id = owners.len() as u64;
                 let inside: Vec<Position> = group
                     .into_iter()
@@ -154,25 +154,32 @@ impl LabelPass {
             .collect();
         let mut texts: Vec<Vec<Item>> = vec![Vec::new(); self.layers.len()];
         let mut placed_per_layer = vec![0usize; self.layers.len()];
-        let mut draw =
-            |request: &LabelRequest, position: &Position, leader: Option<[[f32; 2]; 2]>| {
-                let stroke = request.leader_stroke();
-                if let Some(leader) = leader
-                    && stroke.is_drawn()
-                {
-                    layer_groups[request.layer].push(Item::Path(PathItem {
-                        path: Path::polyline(&leader),
-                        fill: None,
-                        stroke: Some(stroke),
-                        feature: Some(request.feature),
-                    }));
-                }
-                texts[request.layer].push(Item::Text(TextItem {
-                    origin: position.anchor,
-                    path: position.path.as_deref().map(Path::polyline),
-                    ..text_item(request)
+        let mut draw = |request: &LabelRequest,
+                        position: &Position,
+                        leader: Option<[[f32; 2]; 2]>|
+         -> Result<(), RenderError> {
+            // Candidate alternatives retain geometry, not text/font
+            // copies. Admit the unchanged output/shaping allowance for
+            // each actually selected label, before mutating output IR.
+            admit_text(&admission, request, 1)?;
+            let stroke = request.leader_stroke();
+            if let Some(leader) = leader
+                && stroke.is_drawn()
+            {
+                layer_groups[request.layer].push(Item::Path(PathItem {
+                    path: Path::polyline(&leader),
+                    fill: None,
+                    stroke: Some(stroke),
+                    feature: Some(request.feature),
                 }));
-            };
+            }
+            texts[request.layer].push(Item::Text(TextItem {
+                origin: position.anchor,
+                path: position.path.as_deref().map(Path::polyline),
+                ..text_item(request)
+            }));
+            Ok(())
+        };
         for (r, position) in &fixed {
             let request = &self.requests[*r];
             let leader = match (request.anchor_px, extent_of(request)) {
@@ -184,13 +191,13 @@ impl LabelPass {
                 ),
                 _ => None,
             };
-            draw(request, position, leader);
+            draw(request, position, leader)?;
         }
         for p in &placed {
             let request = &self.requests[owners[p.label_id as usize]];
             placed_per_layer[request.layer] += 1;
             let position = &candidates[p.candidate_index].position;
-            draw(request, position, position.leader);
+            draw(request, position, position.leader)?;
         }
         let mut group = Group::named("labels");
         for (mut layer_group, texts) in layer_groups.into_iter().zip(texts) {
@@ -466,20 +473,23 @@ fn positions_export(
 ) -> Result<Vec<Vec<Position>>, String> {
     admit(0)?;
     let g = &r.geometry;
-    // Clipping: at most 16x growth through four half-planes, including
-    // intermediate vectors, outer ring/run headers and a copied exterior.
-    let points = g
-        .points
-        .len()
-        .checked_add(g.lines.iter().map(Vec::len).sum::<usize>())
-        .and_then(|n| n.checked_add(g.polygons.iter().flatten().map(Vec::len).sum::<usize>()))
-        .ok_or("label clipping count overflow")?;
-    admit(
-        (points as u64)
-            .checked_mul(1024)
-            .and_then(|n| n.checked_add(1024))
-            .ok_or("label clipping allocation overflow")?,
-    )?;
+    // Preserve the existing polygon/point allowance. Polygon-free lines use
+    // the bounded shared Liang–Barsky walk below, whose allocations are
+    // admitted at their actual geometric capacity boundaries instead.
+    if !g.polygons.is_empty() || g.lines.is_empty() {
+        let points = g
+            .points
+            .len()
+            .checked_add(g.lines.iter().map(Vec::len).sum::<usize>())
+            .and_then(|n| n.checked_add(g.polygons.iter().flatten().map(Vec::len).sum::<usize>()))
+            .ok_or("label clipping count overflow")?;
+        admit(
+            (points as u64)
+                .checked_mul(1024)
+                .and_then(|n| n.checked_add(1024))
+                .ok_or("label clipping allocation overflow")?,
+        )?;
+    }
     let point_options = |radius: f32| match r.placement {
         Some(Placement::Point {
             offset,
@@ -562,13 +572,9 @@ fn positions_export(
         };
     }
     if !g.lines.is_empty() {
+        let runs = carto_labels::clip_polylines_bounded(&g.lines, view, admit)?;
         return match r.placement {
             Some(Placement::Point { .. }) => {
-                let runs: Vec<Vec<[f32; 2]>> = g
-                    .lines
-                    .iter()
-                    .flat_map(|l| clip_polyline(l, view))
-                    .collect();
                 let Some(longest) = longest(&runs) else {
                     return Ok(Vec::new());
                 };
@@ -580,7 +586,7 @@ fn positions_export(
                     admit,
                 )?])
             }
-            _ => along_lines_export(&g.lines, extent, line_options, view, admit),
+            _ => along_runs_export(&runs, extent, line_options, admit),
         };
     }
     match g.points.iter().find(|p| inside(p)) {
@@ -604,9 +610,18 @@ fn along_lines_export(
     admit: &mut Admission<'_>,
 ) -> Result<Vec<Vec<Position>>, String> {
     let runs: Vec<Vec<[f32; 2]>> = lines.iter().flat_map(|l| clip_polyline(l, view)).collect();
+    along_runs_export(&runs, extent, options, admit)
+}
+
+fn along_runs_export(
+    runs: &[Vec<[f32; 2]>],
+    extent: [f32; 4],
+    options: LineOptions,
+    admit: &mut Admission<'_>,
+) -> Result<Vec<Vec<Position>>, String> {
     if options.repeat.is_some() {
         let mut result = Vec::new();
-        for run in &runs {
+        for run in runs {
             let groups = line_candidates_bounded(extent, run, options, admit)?;
             admit(
                 (groups.len() as u64)
@@ -620,7 +635,7 @@ fn along_lines_export(
         }
         Ok(result)
     } else {
-        longest(&runs).map_or(Ok(Vec::new()), |run| {
+        longest(runs).map_or(Ok(Vec::new()), |run| {
             line_candidates_bounded(extent, run, options, admit)
         })
     }
@@ -636,6 +651,142 @@ mod tests {
             limit,
         ))
     }
+    fn line_request(lines: Vec<Vec<[f32; 2]>>) -> LabelRequest {
+        LabelRequest {
+            layer: 0,
+            feature: FeatureRef {
+                layer: LayerId::new(),
+                feature_id: 1,
+            },
+            text: "120".into(),
+            size: 9.,
+            color: Color::BLACK,
+            font: FontSpec::default(),
+            halo: None,
+            placement: None,
+            priority: 0.,
+            geometry: LabelGeometry {
+                lines,
+                ..Default::default()
+            },
+            label_override: None,
+            anchor_px: None,
+        }
+    }
+
+    #[test]
+    fn bounded_line_positions_keep_canvas_candidates_and_fixed_polygon_admission() {
+        let view = [0., 0., 100., 100.];
+        let extent = [-5., -3., 5., 3.];
+        let mut request = line_request(vec![
+            vec![
+                [-10., 20.],
+                [50., 20.],
+                [110., 20.],
+                [110., 60.],
+                [20., 60.],
+            ],
+            vec![[10., 80.], [90., 80.]],
+        ]);
+        for placement in [
+            None,
+            Some(Placement::Line {
+                repeat: None,
+                upright: true,
+            }),
+            Some(Placement::Line {
+                repeat: Some(35.),
+                upright: true,
+            }),
+            Some(Placement::point()),
+        ] {
+            request.placement = placement;
+            let ordinary = positions(&request, extent, 0., &view);
+            let a = admission(2 << 20);
+            let bounded = positions_export(&request, extent, 0., &view, &mut |bytes| {
+                a.charge(bytes, "test").map_err(|e| e.to_string())
+            })
+            .unwrap();
+            assert!(!ordinary.is_empty());
+            assert_eq!(bounded, ordinary);
+        }
+        request.geometry.polygons =
+            vec![vec![vec![[10., 10.], [90., 10.], [90., 90.], [10., 90.]]]];
+        let points = request.geometry.lines.iter().map(Vec::len).sum::<usize>() + 4;
+        let mut first_charge = None;
+        let error = positions_export(&request, extent, 0., &view, &mut |bytes| {
+            if bytes > 0 {
+                first_charge = Some(bytes);
+                return Err("polygon precharge retained".into());
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(error, "polygon precharge retained");
+        assert_eq!(first_charge, Some((points as u64 + 1) * 1024));
+    }
+
+    #[test]
+    fn many_clipped_line_parts_use_bounded_storage_without_changing_candidates() {
+        let request = line_request(vec![vec![[10., 50.], [90., 50.]]; 4096]);
+        let view = [0., 0., 100., 100.];
+        let extent = [-5., -3., 5., 3.];
+        let a = admission(2 << 20);
+        let ordinary = positions(&request, extent, 0., &view);
+        assert!(!ordinary.is_empty());
+        let bounded = positions_export(&request, extent, 0., &view, &mut |bytes| {
+            a.charge(bytes, "test").map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!(bounded, ordinary);
+        assert!(a.used() < 2 << 20);
+        assert!((request.geometry.lines.len() * 2 + 1) * 1024 > 2 << 20);
+    }
+
+    #[test]
+    fn selected_text_output_is_admitted_before_any_group_can_be_published() {
+        let layer = Layer::group("Contours", Vec::new());
+        let root = Group::default();
+        let vp = Viewport {
+            extent: carto_core::Bbox::new(0., 0., 400., 200.),
+            width_px: 400,
+            height_px: 200,
+        };
+        for fixed in [false, true] {
+            let mut request = line_request(vec![vec![[10., 100.], [390., 100.]]]);
+            request.feature.layer = layer.id;
+            if fixed {
+                request.anchor_px = Some([200., 100.]);
+            }
+            let make = |a: Option<Arc<ExportSceneAdmission>>| {
+                let mut pass = a.map_or_else(LabelPass::default, LabelPass::for_export);
+                pass.layer(&layer, LabelObstacle::Off);
+                pass.requests.push(request.clone());
+                pass
+            };
+            let mut normal_warnings = Vec::new();
+            let ordinary = make(None).finish(&root, &vp, &mut normal_warnings);
+            assert!(ordinary.is_some());
+            let a = admission(2 << 20);
+            let mut warnings = Vec::new();
+            let output = make(Some(a.clone()))
+                .finish_export(&root, &vp, &mut warnings)
+                .unwrap();
+            assert_eq!(output, ordinary);
+            assert_eq!(warnings, normal_warnings);
+            let full = a.used();
+            // "120" + terminator, unchanged512 bytes each +1024: exactly
+            // one selected output, independent of how many candidates exist.
+            const OUTPUT_CHARGE: u64 = 4 * 512 + 1024;
+            let short = admission(full - 1);
+            let error = make(Some(short.clone()))
+                .finish_export(&root, &vp, &mut Vec::new())
+                .unwrap_err();
+            assert!(error.to_string().contains("label shaping and output"));
+            assert_eq!(short.used() + OUTPUT_CHARGE, full);
+        }
+    }
+
     #[test]
     fn export_failure_survives_fragment_transfer() {
         let mut pass = LabelPass::for_export(admission(0));

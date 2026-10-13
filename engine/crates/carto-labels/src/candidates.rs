@@ -271,10 +271,6 @@ pub fn line_candidates_bounded(
         return Ok(Vec::new());
     };
     admit(crate::bounded::bytes(line.len(), 64)?)?;
-    let point_count = line
-        .len()
-        .checked_add(2)
-        .ok_or("line point count overflow")?;
     let line = Polyline::new(line);
     let total = line.length();
     if total < w {
@@ -308,8 +304,13 @@ pub fn line_candidates_bounded(
         }
         let mut group = crate::bounded::vec(centres.len(), admit)?;
         for c in centres {
-            // Retained path/boxes plus both temporary Polyline arrays. A path
-            // under one label is at most its width, with two interpolated ends.
+            // Retained path/boxes plus both temporary Polyline arrays. Count
+            // the actual subpath with the same strict interior predicate as
+            // `sub`; unrelated vertices along the rest of the run are not
+            // allocated for this candidate. Keep the existing192-byte bound.
+            let point_count = line
+                .sub_point_count(c + extent[0], c + extent[2])
+                .ok_or("line point count overflow")?;
             admit(crate::bounded::bytes(point_count, 192)?)?;
             let path = line.sub(c + extent[0], c + extent[2]);
             let piece = Polyline::new(&path);

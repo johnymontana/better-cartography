@@ -1,0 +1,572 @@
+{
+  "status": "Source reviews; execution claims limited to explicit receipts",
+  "reviews": [
+    {
+      "original": {
+        "raw_path": "m2-488-validation/final-integration-review.json",
+        "bytes": 9888,
+        "sha256": "870bf2c441f42643926c661abc58bcd29b38ef52ecf7b27e59ecd3016c3099c9"
+      },
+      "receipt": {
+        "kind": "Final bounded source and evidence review; no builds/tests/renders/native UI run by reviewer",
+        "head": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+        "state": "Uncommitted integrated #488 source; pre-PR full workspace run in progress at review",
+        "verdict": "No actionable implementation blocker or material evidence overclaim found",
+        "findings": [],
+        "nonblocking_doc_notes": [
+          "Describe the structural clipping bound across S segments (2S endpoints, S runs), not as at most one End event per loop iteration.",
+          "Refresh Clippy/full-suite draft status from final receipts before publication; this review does not infer exact local CI or native acceptance."
+        ],
+        "source_files": [
+          {
+            "path": "docs/qa/terrain-contour-export.md",
+            "sha256": "31698d3089ba51ed1ed719886cce6f1a74229b4848d35810e7df375e76492d13",
+            "bytes": 11464
+          },
+          {
+            "path": "engine/crates/carto-data/src/db.rs",
+            "sha256": "b05057a2fa223dca44b9b49c13b955a1a159a28b00b0884561bf192288d9092f",
+            "bytes": 220925
+          },
+          {
+            "path": "engine/crates/carto-data/src/db/export_rows.rs",
+            "sha256": "f19c22cc643872d90555cf34fd33936956a8f3312ab837873fd38030be22a657",
+            "bytes": 11150
+          },
+          {
+            "path": "engine/crates/carto-data/src/db/export_rows/geometry.rs",
+            "sha256": "b00012763f61bd7543a10dcaf420550142f02de345fe3a27527040199c857d1a",
+            "bytes": 6953
+          },
+          {
+            "path": "engine/crates/carto-data/src/db/export_rows/tests.rs",
+            "sha256": "9c8a9afdddcdfd61535b7afc35f5d65a8080804760510593dcfe74086bd7c6d3",
+            "bytes": 10442
+          },
+          {
+            "path": "engine/crates/carto-labels/src/bounded.rs",
+            "sha256": "eb2c7821f3a13471bbbd6a704026d0dbbb6534d8ade113ac3ac41f0df12a86e0",
+            "bytes": 15313
+          },
+          {
+            "path": "engine/crates/carto-labels/src/candidates.rs",
+            "sha256": "2113e2672e04d59a48d5866985021646b02ba0be802e3d9198596e1c7275da91",
+            "bytes": 65772
+          },
+          {
+            "path": "engine/crates/carto-labels/src/geom.rs",
+            "sha256": "45da1ab9194599cc8f1e1a2f884aed88a57488f165e77f3f3ddd67fe7bb7f959",
+            "bytes": 33039
+          },
+          {
+            "path": "engine/crates/carto-labels/src/lib.rs",
+            "sha256": "9ecbaa2f33e8724b12c5444d71722e65d157adcddbf0b5cfedf1f82c8704a212",
+            "bytes": 29421
+          },
+          {
+            "path": "engine/crates/carto-render/src/labels_export.rs",
+            "sha256": "90ac6a00c788bb1f9717d57825ffa0b9e08a50bd6c08810b68eeb027de595c88",
+            "bytes": 30397
+          },
+          {
+            "path": "engine/crates/carto-render/src/scene.rs",
+            "sha256": "0e8a0ce224d801e3dcf02f24fb71b5523250dd9fdcd6ec33c483b80f6802510a",
+            "bytes": 176474
+          },
+          {
+            "path": "engine/crates/carto-render/src/scene/export_geometry.rs",
+            "sha256": "407311d292d678e231d36ef5a72ddcdf20de217a7d161339bf685d9f60c87c20",
+            "bytes": 27634
+          },
+          {
+            "path": "engine/crates/carto-session/src/map_export/mod.rs",
+            "sha256": "1627e6c9cdd052a70acbf89f99609bd617f743b4831813c8ddde9f44b65b29b4",
+            "bytes": 4058
+          },
+          {
+            "path": "engine/crates/carto-session/src/map_export/row_admission_tests.rs",
+            "sha256": "39198a1c998a851d1147c4fa341fb8c793586789214b942b90bed10fbfaaae37",
+            "bytes": 10561
+          }
+        ],
+        "equivalence_checks": {
+          "clippy_predicate_reconstructs_reviewed_geometry": true,
+          "comment_only_reconstructs_reviewed_export_rows": true,
+          "semantics": "Unsigned u64 nonzero divisor64 preserves exact cancellation poll cadence; no value/order/bound changed."
+        },
+        "integration_review": [
+          "Canonical type-first2D line recognizer is admission-only; final coordinates still come from ordinary serde/geojson conversion. Generic fallback retains original cumulative64x accounting.",
+          "Serial parser workspace high water remains concurrent with cumulatively retained raw/slot/final geometry and explicit row/ReadFeature buffers across rules. Repair SQL/replacement admission and cancellation preserve errors and prior charges.",
+          "Shared ordinary/export plain stroke, clipping and strict-interior subpath semantics have literal and IR/candidate parity coverage. Heap-backed/heavy styles retain generic admission.",
+          "All row32MiB, scene32MiB, shared64MiB and32-symbol limits remain; no terrain algorithm/export sampling changes.",
+          "Focused final source differences since previous independent review are only documented comment and equivalent Clippy predicate plus label contributions reviewed separately by root."
+        ],
+        "reviewer_authored_scope": "Clipping and label lifetime code was authored by this reviewer and independently reviewed by root; this receipt verifies integration and evidence, not self-independent approval of that code.",
+        "independent_root_receipts": [
+          {
+            "path": "<local-artifact-root>/m2-488-source/line-clipping-root-review.json",
+            "sha256": "a6b96ec6cd00bab43afd0b608bd8fdd84d7fdc0c7c95e5215758a6e85d192ae3"
+          }
+        ],
+        "prior_independent_review": {
+          "path": "<local-artifact-root>/m2-488-validation/plain-row-independent-review.json",
+          "sha256": "369c1c15bcaabad6bbbbee8f0627276f839fe7d5b09d302a0fe765c36e5d4845"
+        },
+        "observed_receipts": [
+          {
+            "path": "<local-artifact-root>/m2-488-validation/combined-data-rows-2.json",
+            "sha256": "1745394867bbcab02ce8666eb9832d9e2ed17a038e6e07ae1d0186c94e306ca8",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 8
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/combined-geometry.json",
+            "sha256": "15f097bd9ea0ad618a8fef7eb7e6f6c018195e8d83f6b5e901c06ff7ab8ff039",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 7
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/combined-clipping.json",
+            "sha256": "4d0a6cd00b8c5d50011228568a599d0eebee1288aaf617330c70cff2e946719a",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 2
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/combined-labels.json",
+            "sha256": "295d38e23e037f8b5d4638efcb53391d6aebee8a5b58178b3cd6636f400cb57d",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 5
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/combined-session.json",
+            "sha256": "ff76b5a6a9c41dd232c4c9e7d5b24820bab6def9ab0686f96c061d9df0edae50",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 5
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/final-bounded-labels.json",
+            "sha256": "be3d381f0ee08cdbcecfb3d4867b54e8775dfc14562ad4796aeeed96b6d461b7",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 6
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/final-subpoint.json",
+            "sha256": "9ae73613f200583886c0ae5f17f364d5006d43a68c04f370d7d785c8c105e1ca",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 1
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/final-labels.json",
+            "sha256": "27c262843807517b54a19b7c22cc3034cddf00fd88b27ab6af9512b98e04a3b1",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 6
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/final-session.json",
+            "sha256": "9d17d44dbdf76bc29619b896479a8819fe65fb7527d94a306084bedeec6690a7",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 5
+          }
+        ],
+        "replay": {
+          "receipt": "<local-artifact-root>/m2-488-visual-replay-05/result.json",
+          "sha256": "53475ed2428f4ba57501e17542ba5ce6bfe3e97bc67eadc27665b65826f14e08",
+          "declared_hash_matches": true,
+          "outputs": [
+            {
+              "path": "<local-artifact-root>/m2-488-visual-replay-05/Alps visual.png",
+              "sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5",
+              "declared_hash_matches": true
+            },
+            {
+              "path": "<local-artifact-root>/m2-488-visual-replay-05/Alps visual.pgw",
+              "sha256": "96bb09beb5aed682d57a4f0b8a4433b76d7bec7070411f791180d48d2171f2a7",
+              "declared_hash_matches": true
+            },
+            {
+              "path": "<local-artifact-root>/m2-488-visual-replay-05/Alps visual.prj",
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+              "declared_hash_matches": true
+            },
+            {
+              "path": "<local-artifact-root>/m2-488-visual-replay-05/Somme visual.png",
+              "sha256": "40708acd5bf9e13ffa9b2c81353a5387c45d7128bd08aff8a9a10ca0aadd2a4c",
+              "declared_hash_matches": true
+            },
+            {
+              "path": "<local-artifact-root>/m2-488-visual-replay-05/Somme visual.pgw",
+              "sha256": "942b00481e821d812196eb86c72b6ea73bfdeb89043fa6f963c5e7d9d11ef298",
+              "declared_hash_matches": true
+            },
+            {
+              "path": "<local-artifact-root>/m2-488-visual-replay-05/Somme visual.prj",
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9",
+              "declared_hash_matches": true
+            }
+          ],
+          "scope": "Both recipes encoded successfully. Recorded warnings14/38Alps and9/41Somme labels suppressed by ordinary placement; canonical CPU preparation warning retained. No visual or all-GPU inference.",
+          "alps_comparison": {
+            "path": "<local-artifact-root>/m2-488-visual-replay-05/alps-prior-comparison.json",
+            "sha256": "be917928823337296da4868e89eea5ed88d7f1822d3add69519288c8c238bc52"
+          }
+        },
+        "pending": [
+          "Final full required-GPU/fixture workspace receipt and any resulting source delta",
+          "Declared output visual/native acceptance",
+          "Exact current-base local CI and guarded merge",
+          "Separate #320 owner disposition for three measured p95 misses; no old measurement rewritten"
+        ],
+        "limits": [
+          "Review hashes only current source and small outputs/receipts; no full DEM rehash or measurement performed.",
+          "Native/DuckDB/font/allocator total RSS is outside the Rust row/IR bound; documented as such."
+        ]
+      }
+    },
+    {
+      "original": {
+        "raw_path": "m2-488-validation/plain-row-independent-review.json",
+        "bytes": 4462,
+        "sha256": "369c1c15bcaabad6bbbbee8f0627276f839fe7d5b09d302a0fe765c36e5d4845"
+      },
+      "receipt": {
+        "scope": "Independent source review of frozen plain-stroke and row/parser lifetime slices; clipping slice authored by this reviewer is excluded from independent verdict",
+        "builds_tests_renders_run": false,
+        "verdict": "No actionable blocker found",
+        "source": {
+          "plain-stroke": [
+            {
+              "path": "engine/crates/carto-render/src/scene.rs",
+              "sha256": "0e8a0ce224d801e3dcf02f24fb71b5523250dd9fdcd6ec33c483b80f6802510a",
+              "matches_declared": true
+            },
+            {
+              "path": "engine/crates/carto-render/src/scene/export_geometry.rs",
+              "sha256": "407311d292d678e231d36ef5a72ddcdf20de217a7d161339bf685d9f60c87c20",
+              "matches_declared": true
+            },
+            {
+              "path": "engine/crates/carto-session/src/map_export/row_admission_tests.rs",
+              "sha256": "39198a1c998a851d1147c4fa341fb8c793586789214b942b90bed10fbfaaae37",
+              "matches_declared": true
+            }
+          ],
+          "row-admission": [
+            {
+              "path": "engine/crates/carto-data/src/db.rs",
+              "sha256": "b05057a2fa223dca44b9b49c13b955a1a159a28b00b0884561bf192288d9092f",
+              "matches_declared": true
+            },
+            {
+              "path": "engine/crates/carto-data/src/db/export_rows.rs",
+              "sha256": "a98fadad5e55b546b059c3491ce084ccc212274656c8529e4f0049fa19da0383",
+              "matches_declared": true
+            },
+            {
+              "path": "engine/crates/carto-data/src/db/export_rows/geometry.rs",
+              "sha256": "4ce34cdb9e0586b092b943e0c70b90d1c0d7cf66e7e202814abe43b168db30c4",
+              "matches_declared": true
+            },
+            {
+              "path": "engine/crates/carto-data/src/db/export_rows/tests.rs",
+              "sha256": "fd1ca8cddf4f33c7d41e77e4a091e57b76998d0c6e49179bcee521b5b5a8d3d2",
+              "matches_declared": true
+            }
+          ],
+          "line-clipping": [
+            {
+              "path": "engine/crates/carto-labels/src/geom.rs",
+              "sha256": "93aac331958693b0def8d9e3a77e713c9bddeb1d376b242cdda5ed9c25d1eb73",
+              "matches_declared": true
+            },
+            {
+              "path": "engine/crates/carto-labels/src/lib.rs",
+              "sha256": "9ecbaa2f33e8724b12c5444d71722e65d157adcddbf0b5cfedf1f82c8704a212",
+              "matches_declared": true
+            },
+            {
+              "path": "engine/crates/carto-render/src/labels_export.rs",
+              "sha256": "7589dba74a704bfb1fe80b18fa0753288f2a57e14aef7f2d7977881ca1ae342d",
+              "matches_declared": true
+            }
+          ]
+        },
+        "plain_stroke_findings": [
+          "Strict solid/no-dash/no-transform line predicate excludes heap-backed paint and generic geometry expansions. Ordinary and bounded paths share projection/filter/Path command construction.",
+          "Pre-admitted pass backing has at most one output per resolved layer. Total commands and longest temporary point buffer are pre-counted, checked and reserved before filling.",
+          "Geometric Item targets and cumulative full-new-buffer charges cover growth while old backing remains live. Inline solid paint avoids additional heap clones.",
+          "Per-level inner item reservations plus existing resolved-symbol metadata admission remain conservative for the small moved Group/outer Item headers; paths are moved, not cloned.",
+          "Literal commands, canvas IR equality, many-feature growth, unchanged-cap replication refusal, generic heavy-path and overflow/cancellation cases are meaningful authored tests."
+        ],
+        "row_findings": [
+          "Recognizer is pre-admitted before serde numeric/key/error scratch; exact two-key type-first finite 2D lines only. Other forms retain original cumulative64x fallback rather than being omitted.",
+          "Encoded data, slot strings, fixed row/diagnostic allowance, final geometry and explicit StyledRow/slot/ReadFeature backing stay cumulatively charged across rules.",
+          "Only serial parser/DOM/geojson temporary workspace uses maximum high water; the original64x floor remains in addition to structural Value/Position storage.",
+          "Repair SQL is admitted before construction and uses one reserved string; replacement values are admitted while originals remain charged.",
+          "Cancellation remains an error, never generic fallback. Checked growth/overflow/refusal preserve prior accounting."
+        ],
+        "limits": [
+          "Source-only; no compiler, focused suite or actual Somme replay result inferred.",
+          "Generic parser64x and native/allocator RSS allowances are retained prior policy, not newly proven universal total-RSS bounds.",
+          "Full final current-source integration and exact CI remain separate."
+        ]
+      }
+    },
+    {
+      "original": {
+        "path": "appendix-prepr/m2-488-validation/final-integration-review.json",
+        "bytes": 9888,
+        "sha256": "870bf2c441f42643926c661abc58bcd29b38ef52ecf7b27e59ecd3016c3099c9"
+      },
+      "receipt": {
+        "kind": "Final bounded source and evidence review; no builds/tests/renders/native UI run by reviewer",
+        "head": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+        "state": "Uncommitted integrated #488 source; pre-PR full workspace run in progress at review",
+        "verdict": "No actionable implementation blocker or material evidence overclaim found",
+        "findings": [],
+        "nonblocking_doc_notes": [
+          "Describe the structural clipping bound across S segments (2S endpoints, S runs), not as at most one End event per loop iteration.",
+          "Refresh Clippy/full-suite draft status from final receipts before publication; this review does not infer exact local CI or native acceptance."
+        ],
+        "source_files": [
+          {
+            "path": "docs/qa/terrain-contour-export.md",
+            "sha256": "31698d3089ba51ed1ed719886cce6f1a74229b4848d35810e7df375e76492d13",
+            "bytes": 11464
+          },
+          {
+            "path": "engine/crates/carto-data/src/db.rs",
+            "sha256": "b05057a2fa223dca44b9b49c13b955a1a159a28b00b0884561bf192288d9092f",
+            "bytes": 220925
+          },
+          {
+            "path": "engine/crates/carto-data/src/db/export_rows.rs",
+            "sha256": "f19c22cc643872d90555cf34fd33936956a8f3312ab837873fd38030be22a657",
+            "bytes": 11150
+          },
+          {
+            "path": "engine/crates/carto-data/src/db/export_rows/geometry.rs",
+            "sha256": "b00012763f61bd7543a10dcaf420550142f02de345fe3a27527040199c857d1a",
+            "bytes": 6953
+          },
+          {
+            "path": "engine/crates/carto-data/src/db/export_rows/tests.rs",
+            "sha256": "9c8a9afdddcdfd61535b7afc35f5d65a8080804760510593dcfe74086bd7c6d3",
+            "bytes": 10442
+          },
+          {
+            "path": "engine/crates/carto-labels/src/bounded.rs",
+            "sha256": "eb2c7821f3a13471bbbd6a704026d0dbbb6534d8ade113ac3ac41f0df12a86e0",
+            "bytes": 15313
+          },
+          {
+            "path": "engine/crates/carto-labels/src/candidates.rs",
+            "sha256": "2113e2672e04d59a48d5866985021646b02ba0be802e3d9198596e1c7275da91",
+            "bytes": 65772
+          },
+          {
+            "path": "engine/crates/carto-labels/src/geom.rs",
+            "sha256": "45da1ab9194599cc8f1e1a2f884aed88a57488f165e77f3f3ddd67fe7bb7f959",
+            "bytes": 33039
+          },
+          {
+            "path": "engine/crates/carto-labels/src/lib.rs",
+            "sha256": "9ecbaa2f33e8724b12c5444d71722e65d157adcddbf0b5cfedf1f82c8704a212",
+            "bytes": 29421
+          },
+          {
+            "path": "engine/crates/carto-render/src/labels_export.rs",
+            "sha256": "90ac6a00c788bb1f9717d57825ffa0b9e08a50bd6c08810b68eeb027de595c88",
+            "bytes": 30397
+          },
+          {
+            "path": "engine/crates/carto-render/src/scene.rs",
+            "sha256": "0e8a0ce224d801e3dcf02f24fb71b5523250dd9fdcd6ec33c483b80f6802510a",
+            "bytes": 176474
+          },
+          {
+            "path": "engine/crates/carto-render/src/scene/export_geometry.rs",
+            "sha256": "407311d292d678e231d36ef5a72ddcdf20de217a7d161339bf685d9f60c87c20",
+            "bytes": 27634
+          },
+          {
+            "path": "engine/crates/carto-session/src/map_export/mod.rs",
+            "sha256": "1627e6c9cdd052a70acbf89f99609bd617f743b4831813c8ddde9f44b65b29b4",
+            "bytes": 4058
+          },
+          {
+            "path": "engine/crates/carto-session/src/map_export/row_admission_tests.rs",
+            "sha256": "39198a1c998a851d1147c4fa341fb8c793586789214b942b90bed10fbfaaae37",
+            "bytes": 10561
+          }
+        ],
+        "equivalence_checks": {
+          "clippy_predicate_reconstructs_reviewed_geometry": true,
+          "comment_only_reconstructs_reviewed_export_rows": true,
+          "semantics": "Unsigned u64 nonzero divisor64 preserves exact cancellation poll cadence; no value/order/bound changed."
+        },
+        "integration_review": [
+          "Canonical type-first2D line recognizer is admission-only; final coordinates still come from ordinary serde/geojson conversion. Generic fallback retains original cumulative64x accounting.",
+          "Serial parser workspace high water remains concurrent with cumulatively retained raw/slot/final geometry and explicit row/ReadFeature buffers across rules. Repair SQL/replacement admission and cancellation preserve errors and prior charges.",
+          "Shared ordinary/export plain stroke, clipping and strict-interior subpath semantics have literal and IR/candidate parity coverage. Heap-backed/heavy styles retain generic admission.",
+          "All row32MiB, scene32MiB, shared64MiB and32-symbol limits remain; no terrain algorithm/export sampling changes.",
+          "Focused final source differences since previous independent review are only documented comment and equivalent Clippy predicate plus label contributions reviewed separately by root."
+        ],
+        "reviewer_authored_scope": "Clipping and label lifetime code was authored by this reviewer and independently reviewed by root; this receipt verifies integration and evidence, not self-independent approval of that code.",
+        "independent_root_receipts": [
+          {
+            "path": "<local-artifact-root>/m2-488-source/line-clipping-root-review.json",
+            "sha256": "a6b96ec6cd00bab43afd0b608bd8fdd84d7fdc0c7c95e5215758a6e85d192ae3"
+          }
+        ],
+        "prior_independent_review": {
+          "path": "<local-artifact-root>/m2-488-validation/plain-row-independent-review.json",
+          "sha256": "369c1c15bcaabad6bbbbee8f0627276f839fe7d5b09d302a0fe765c36e5d4845"
+        },
+        "observed_receipts": [
+          {
+            "path": "<local-artifact-root>/m2-488-validation/combined-data-rows-2.json",
+            "sha256": "1745394867bbcab02ce8666eb9832d9e2ed17a038e6e07ae1d0186c94e306ca8",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 8
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/combined-geometry.json",
+            "sha256": "15f097bd9ea0ad618a8fef7eb7e6f6c018195e8d83f6b5e901c06ff7ab8ff039",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 7
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/combined-clipping.json",
+            "sha256": "4d0a6cd00b8c5d50011228568a599d0eebee1288aaf617330c70cff2e946719a",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 2
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/combined-labels.json",
+            "sha256": "295d38e23e037f8b5d4638efcb53391d6aebee8a5b58178b3cd6636f400cb57d",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 5
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/combined-session.json",
+            "sha256": "ff76b5a6a9c41dd232c4c9e7d5b24820bab6def9ab0686f96c061d9df0edae50",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 5
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/final-bounded-labels.json",
+            "sha256": "be3d381f0ee08cdbcecfb3d4867b54e8775dfc14562ad4796aeeed96b6d461b7",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 6
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/final-subpoint.json",
+            "sha256": "9ae73613f200583886c0ae5f17f364d5006d43a68c04f370d7d785c8c105e1ca",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 1
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/final-labels.json",
+            "sha256": "27c262843807517b54a19b7c22cc3034cddf00fd88b27ab6af9512b98e04a3b1",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 6
+          },
+          {
+            "path": "<local-artifact-root>/m2-488-validation/final-session.json",
+            "sha256": "9d17d44dbdf76bc29619b896479a8819fe65fb7527d94a306084bedeec6690a7",
+            "declared_hash_matches": true,
+            "exit": 0,
+            "log_hash_matches": true,
+            "passed": 5
+          }
+        ],
+        "replay": {
+          "receipt": "<local-artifact-root>/m2-488-visual-replay-05/result.json",
+          "sha256": "53475ed2428f4ba57501e17542ba5ce6bfe3e97bc67eadc27665b65826f14e08",
+          "declared_hash_matches": true,
+          "outputs": [
+            {
+              "path": "<local-artifact-root>/m2-488-visual-replay-05/Alps visual.png",
+              "sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5",
+              "declared_hash_matches": true
+            },
+            {
+              "path": "<local-artifact-root>/m2-488-visual-replay-05/Alps visual.pgw",
+              "sha256": "96bb09beb5aed682d57a4f0b8a4433b76d7bec7070411f791180d48d2171f2a7",
+              "declared_hash_matches": true
+            },
+            {
+              "path": "<local-artifact-root>/m2-488-visual-replay-05/Alps visual.prj",
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+              "declared_hash_matches": true
+            },
+            {
+              "path": "<local-artifact-root>/m2-488-visual-replay-05/Somme visual.png",
+              "sha256": "40708acd5bf9e13ffa9b2c81353a5387c45d7128bd08aff8a9a10ca0aadd2a4c",
+              "declared_hash_matches": true
+            },
+            {
+              "path": "<local-artifact-root>/m2-488-visual-replay-05/Somme visual.pgw",
+              "sha256": "942b00481e821d812196eb86c72b6ea73bfdeb89043fa6f963c5e7d9d11ef298",
+              "declared_hash_matches": true
+            },
+            {
+              "path": "<local-artifact-root>/m2-488-visual-replay-05/Somme visual.prj",
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9",
+              "declared_hash_matches": true
+            }
+          ],
+          "scope": "Both recipes encoded successfully. Recorded warnings14/38Alps and9/41Somme labels suppressed by ordinary placement; canonical CPU preparation warning retained. No visual or all-GPU inference.",
+          "alps_comparison": {
+            "path": "<local-artifact-root>/m2-488-visual-replay-05/alps-prior-comparison.json",
+            "sha256": "be917928823337296da4868e89eea5ed88d7f1822d3add69519288c8c238bc52"
+          }
+        },
+        "pending": [
+          "Final full required-GPU/fixture workspace receipt and any resulting source delta",
+          "Declared output visual/native acceptance",
+          "Exact current-base local CI and guarded merge",
+          "Separate #320 owner disposition for three measured p95 misses; no old measurement rewritten"
+        ],
+        "limits": [
+          "Review hashes only current source and small outputs/receipts; no full DEM rehash or measurement performed.",
+          "Native/DuckDB/font/allocator total RSS is outside the Rust row/IR bound; documented as such."
+        ]
+      }
+    }
+  ]
+}

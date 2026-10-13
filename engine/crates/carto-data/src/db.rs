@@ -815,6 +815,9 @@ impl Database {
         query: &CompiledQuery,
         rows: &mut [StyledRow],
     ) -> Result<(), DataError> {
+        if self.export_rows.is_some() {
+            return self.repair_clipped_export(query, rows);
+        }
         let failed: Vec<String> = rows
             .iter()
             .filter(|r| r.repair == ClipRepair::Skipped)
@@ -824,23 +827,6 @@ impl Database {
             return Ok(());
         };
         let sql = format!("{repair_sql}({})", failed.join(", "));
-        if self.export_rows.is_some() {
-            let mut statement = self.conn.prepare(&sql)?;
-            let mut cursor = statement.query([])?;
-            while let Some(value) = cursor.next()? {
-                self.admit_export_row(value, 2)?;
-                let id: i64 = value.get(0)?;
-                if let Some(geometry) = value.get::<_, Option<String>>(1)?
-                    && let Some(row) = rows
-                        .iter_mut()
-                        .find(|row| row.feature_id == id && row.repair == ClipRepair::Skipped)
-                {
-                    row.geojson = geometry;
-                    row.repair = ClipRepair::Repaired;
-                }
-            }
-            return Ok(());
-        }
         let repaired: std::collections::HashMap<i64, String> = self.run(|conn| {
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map([], |r| {

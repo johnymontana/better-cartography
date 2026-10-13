@@ -680,46 +680,52 @@ fn build_fragment_admitted(
     let mut rules = Vec::new();
     let in_range = |rule: &&Rule| rule.applies_at(params.scale_denominator);
     for rule in style.rules.iter().filter(in_range) {
-        db.set_export_symbol_multiplier(rule.symbol.layers.len())?;
+        db.validate_export_symbol_count(rule.symbol.layers.len())?;
         let (rows, slots) = query_rule(db, &layer.name, rule, &source, &params, &mut warnings)?;
-        let features = rows
-            .into_iter()
-            .filter_map(|row| {
-                // An invalid geometry GEOS could not clip as it is was
-                // clipped once made valid, or else comes without one (#178).
-                match row.repair {
-                    ClipRepair::None => {}
-                    ClipRepair::Repaired => {
-                        repaired.insert(row.feature_id);
-                    }
-                    ClipRepair::Skipped => {
-                        unclippable.insert(row.feature_id);
-                        return None;
-                    }
+        let row_count = rows.len();
+        let converted = rows.into_iter().filter_map(|row| {
+            // An invalid geometry GEOS could not clip as it is was
+            // clipped once made valid, or else comes without one (#178).
+            match row.repair {
+                ClipRepair::None => {}
+                ClipRepair::Repaired => {
+                    repaired.insert(row.feature_id);
                 }
-                // Features that do not survive projection come back with
-                // non-finite coordinates; skip them rather than failing
-                // the whole layer. Geographic layers are clipped to the
-                // map projection's domain first (#12), so this is for
-                // projections without a known domain and projected
-                // layers.
-                let geom: Option<Geometry<f64>> =
-                    serde_json::from_str::<geojson::Geometry>(&row.geojson)
-                        .ok()
-                        .and_then(|gj| gj.try_into().ok());
-                let Some(geom) = geom else {
-                    skipped.insert(row.feature_id);
+                ClipRepair::Skipped => {
+                    unclippable.insert(row.feature_id);
                     return None;
-                };
-                Some(ReadFeature {
-                    id: row.feature_id,
-                    values: row.values,
-                    vertices: vertex_count(&geom),
-                    geom,
-                    drawn: true,
-                })
+                }
+            }
+            // Features that do not survive projection come back with
+            // non-finite coordinates; skip them rather than failing
+            // the whole layer. Geographic layers are clipped to the
+            // map projection's domain first (#12), so this is for
+            // projections without a known domain and projected
+            // layers.
+            let geom: Option<Geometry<f64>> =
+                serde_json::from_str::<geojson::Geometry>(&row.geojson)
+                    .ok()
+                    .and_then(|gj| gj.try_into().ok());
+            let Some(geom) = geom else {
+                skipped.insert(row.feature_id);
+                return None;
+            };
+            Some(ReadFeature {
+                id: row.feature_id,
+                values: row.values,
+                vertices: vertex_count(&geom),
+                geom,
+                drawn: true,
             })
-            .collect();
+        });
+        let features = if db.export_row_limit_enabled() {
+            let mut features = Vec::new();
+            db.reserve_export_row_storage(&mut features, row_count)?;
+            features.extend(converted);
+            features
+        } else {
+            converted.collect()
+        };
         rules.push(RuleFeatures {
             rule,
             slots,
@@ -1261,6 +1267,15 @@ impl LineSymbol {
     fn reshapes(&self) -> bool {
         self.offset != 0.0 || self.smooth > 0
     }
+
+    /// No heap-backed paint or geometry transformation accompanies this path.
+    fn is_plain(&self) -> bool {
+        !self.reshapes()
+            && self.arrows.is_none()
+            && self.stroke.dash.is_none()
+            && self.stroke.paint.gradient.is_none()
+            && self.stroke.paint.pattern.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1785,6 +1800,11 @@ impl PassMarker<'_> {
 /// The passes that draw `layers`, bottom to top.
 fn passes(layers: &[ResolvedLayer]) -> Vec<Pass<'_>> {
     let mut out = Vec::with_capacity(layers.len());
+    append_passes(layers, &mut out);
+    out
+}
+
+fn append_passes<'a>(layers: &'a [ResolvedLayer], out: &mut Vec<Pass<'a>>) {
     let mut i = 0;
     while i < layers.len() {
         let pass = match (&layers[i], layers.get(i + 1)) {
@@ -1842,7 +1862,6 @@ fn passes(layers: &[ResolvedLayer]) -> Vec<Pass<'_>> {
         out.push(pass);
         i += 1;
     }
-    out
 }
 
 /// Draw one feature with `layers`, one symbol layer (or merged fill and
@@ -2004,6 +2023,43 @@ fn push_polygons(
     }
 }
 
+/// Storage can be admitted before the shared plain-line builder runs. A path
+/// retains all parts, while projected point storage is reused between parts.
+#[derive(Default)]
+struct PlainLineBuffers {
+    path: Path,
+    points: Vec<[f32; 2]>,
+}
+
+fn plain_line_path(
+    lines: &[LineString<f64>],
+    vp: &Viewport,
+    mut buffers: PlainLineBuffers,
+) -> Path {
+    for part in lines {
+        buffers.points.clear();
+        buffers.points.extend(
+            part.0
+                .iter()
+                .filter(|c| c.x.is_finite() && c.y.is_finite())
+                .map(|c| vp.to_px(c.x, c.y)),
+        );
+        buffers.path.add_polyline(&buffers.points);
+    }
+    buffers.path
+}
+
+fn push_line_path(group: &mut Group, path: Path, stroke: &Stroke, fref: FeatureRef) {
+    if !path.is_empty() {
+        group.push(Item::Path(PathItem {
+            path,
+            fill: None,
+            stroke: Some(stroke.clone()),
+            feature: Some(fref),
+        }));
+    }
+}
+
 fn push_lines(
     group: &mut Group,
     lines: &[LineString<f64>],
@@ -2034,6 +2090,11 @@ fn push_lines(
         return;
     }
     let Some(line) = pass.stroke else { return };
+    if line.is_plain() {
+        let path = plain_line_path(lines, vp, PlainLineBuffers::default());
+        push_line_path(group, path, &line.stroke, fref);
+        return;
+    }
     let mut path = Path::new();
     let mut heads = Vec::new();
     for part in lines {
@@ -2046,14 +2107,7 @@ fn push_lines(
     // A gradient spans the line's bounding box; a head, in a box of its
     // own, takes the line's colour where it sits instead.
     let line_bounds = path.bounds();
-    if !path.is_empty() {
-        group.push(Item::Path(PathItem {
-            path,
-            fill: None,
-            stroke: Some(line.stroke.clone()),
-            feature: Some(fref),
-        }));
-    }
+    push_line_path(group, path, &line.stroke, fref);
     for mut head in heads {
         if line.stroke.paint.gradient.is_some()
             && let Some([x0, y0, x1, y1]) = head.path.bounds()

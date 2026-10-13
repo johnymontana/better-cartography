@@ -1,0 +1,25 @@
+{
+  "source_id": "34b33ab55047e77d61993a5ff0b7fd9d494dd7c9c16dc6eeba50ce7aeb815bca",
+  "archive_relative_path": ".claude/evidence/m2-488/source-34b33ab55047",
+  "inventory_sha256": "1dd4d34388d9050a78565ef8b43d5602354001cbf2564b6471a75a9c95f5a610",
+  "files": 212,
+  "bytes": 10781613,
+  "method": "APFS clone + SHA256 verification",
+  "originals_retained": true,
+  "excludes": "binaries, private databases and source assets; original active log was appended only after terminal",
+  "local_only": true,
+  "appendix": {
+    "inventory": "inventory-prepr.json",
+    "sha256": "c6cec09a65c44633aa36b34e774eacd9bf3cf701c8a43c8bd4cf063d254b7586",
+    "files": 11,
+    "bytes": 880028
+  },
+  "total_files": 224,
+  "total_bytes": 11661902,
+  "setup_appendix": {
+    "inventory": "inventory-setup.json",
+    "sha256": "cb7d863b467d54d62e826bbb1850cbffd63b1b4395bd8b9f2e312529b338ada3",
+    "files": 1,
+    "bytes": 261
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "kind": "#488 compact evidence payload hashes",
+  "files": [
+    {
+      "path": "README.md",
+      "bytes": 3506,
+      "sha256": "121ea341450ac1a601daa4cbf080686f73869e8cd67cf287af04ab537a57329f"
+    },
+    {
+      "path": "archive.json",
+      "bytes": 917,
+      "sha256": "59bcaeccb64ef348309f3be014827f93d8be6df0014b6a0ca4ce234ab192085a"
+    },
+    {
+      "path": "attempts.json",
+      "bytes": 52235,
+      "sha256": "554524eb7b019b0604d8629f5e62e48d2186c3710b9c19fab01f8398a918e930"
+    },
+    {
+      "path": "impact-on-320.json",
+      "bytes": 11739,
+      "sha256": "326e9df7fe4f05dda04ab444eee17570ee797cceee073ec65a1e82cedb405f14"
+    },
+    {
+      "path": "impact-on-320.md",
+      "bytes": 4473,
+      "sha256": "963d896c69a77d6e83121e493b32ae0edc5d0656fe63b728e7530bea149fa16a"
+    },
+    {
+      "path": "inspection.json",
+      "bytes": 3485,
+      "sha256": "a8e09f0e7a73a494f111e5f01f0547fe3bc74353aca78d3a20aec0563cdaf65a"
+    },
+    {
+      "path": "outputs/Alps detail.png",
+      "bytes": 396662,
+      "sha256": "4207e529a9c5acd6a262900ca0d123aebc5fe339ea2467111422ab27e8fc97b8"
+    },
+    {
+      "path": "outputs/Alps visual.pgw",
+      "bytes": 80,
+      "sha256": "96bb09beb5aed682d57a4f0b8a4433b76d7bec7070411f791180d48d2171f2a7"
+    },
+    {
+      "path": "outputs/Alps visual.png",
+      "bytes": 1105432,
+      "sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5"
+    },
+    {
+      "path": "outputs/Alps visual.prj",
+      "bytes": 470,
+      "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+    },
+    {
+      "path": "outputs/Somme detail.png",
+      "bytes": 345414,
+      "sha256": "eabdaecdd15c15ea2679233f0776b23164e0211aed2111c149a727538a5ebfc1"
+    },
+    {
+      "path": "outputs/Somme visual.pgw",
+      "bytes": 80,
+      "sha256": "942b00481e821d812196eb86c72b6ea73bfdeb89043fa6f963c5e7d9d11ef298"
+    },
+    {
+      "path": "outputs/Somme visual.png",
+      "bytes": 1131010,
+      "sha256": "40708acd5bf9e13ffa9b2c81353a5387c45d7128bd08aff8a9a10ca0aadd2a4c"
+    },
+    {
+      "path": "outputs/Somme visual.prj",
+      "bytes": 400,
+      "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+    },
+    {
+      "path": "raw-index.json",
+      "bytes": 40751,
+      "sha256": "fd118e6aa4a4d4956101e03d638ed3422eeb9ae7e5474f10f4cb9fa4450f7dae"
+    },
+    {
+      "path": "replay.json",
+      "bytes": 17346,
+      "sha256": "ed1e09042d27776cd46fc277eb705d2049031628e255e18abd78c4e885b0000a"
+    },
+    {
+      "path": "reviews.json",
+      "bytes": 28970,
+      "sha256": "b9b46673b78436f0f6343599f979337d45df6cb6421473417ccdd852dd39f28a"
+    },
+    {
+      "path": "source.json",
+      "bytes": 7782,
+      "sha256": "023cb4df7c8bc3d40e05ffd4343506c6c142d82934b13793bb8a8d9b0d90fb6f"
+    }
+  ],
+  "payload_bytes": 3150752,
+  "source_id": "34b33ab55047e77d61993a5ff0b7fd9d494dd7c9c16dc6eeba50ce7aeb815bca",
+  "limits": "Pre-PR full correctness and output inspection passed; exact CI and corrected native app remain pending."
+}

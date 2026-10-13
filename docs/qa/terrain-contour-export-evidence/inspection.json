@@ -1,0 +1,74 @@
+{
+  "status": "SCOPED_OUTPUT_VISUAL_REVIEW",
+  "original": {
+    "path": "appendix-prepr/m2-488-output-inspection/visual-observations.json",
+    "bytes": 3009,
+    "sha256": "e45426552559acf7ba9c468bb351cd5e8d1b270bad4270991d261deee91f74aa"
+  },
+  "receipt": {
+    "reviewer": "Codex root, visual inspection of actual exported pixels",
+    "utc": "2026-10-13T03:26:54.766395+00:00",
+    "runtime_receipt": "<local-artifact-root>/m2-488-validation/final-cli-artifact.json",
+    "runtime_receipt_sha256": "db3d190cda6f0e6412b6ce3735f269dd2fc9c786b7e639b344b24b78c8ff4b0e",
+    "method": "Whole-page PNG review followed by unscaled 600x600 central crops; source pixels unchanged. Native canvas/export remains pending.",
+    "maps": {
+      "Alps": {
+        "source": "<local-artifact-root>/m2-488-visual-replay-05/Alps visual.png",
+        "sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5",
+        "size": [
+          1890,
+          1181
+        ],
+        "mode": "RGB",
+        "info": {
+          "dpi": [
+            299.9994,
+            299.9994
+          ]
+        },
+        "crop_box": [
+          650,
+          330,
+          1250,
+          930
+        ],
+        "crop": "<local-artifact-root>/m2-488-output-inspection/Alps detail.png",
+        "crop_transform": "crop only; no resizing or color change"
+      },
+      "Somme": {
+        "source": "<local-artifact-root>/m2-488-visual-replay-05/Somme visual.png",
+        "sha256": "40708acd5bf9e13ffa9b2c81353a5387c45d7128bd08aff8a9a10ca0aadd2a4c",
+        "size": [
+          1890,
+          1181
+        ],
+        "mode": "RGB",
+        "info": {
+          "dpi": [
+            299.9994,
+            299.9994
+          ]
+        },
+        "crop_box": [
+          650,
+          330,
+          1250,
+          930
+        ],
+        "crop": "<local-artifact-root>/m2-488-output-inspection/Somme detail.png",
+        "crop_transform": "crop only; no resizing or color change"
+      }
+    },
+    "observations": {
+      "Alps": "Relief occupies the declared central source footprint with white paper margins. Brown index contours are visibly thicker than intermediate lines. Numeric labels including 1500.0, 2000.0, 2300.0 and 2700.0 are readable with white halos, without gross overlap. Central synthetic flattening boundaries are soft; the hole area retains relief variation. No obvious strip/tile seam or unintended bright/dark fringe in overview or inspected detail.",
+      "Somme": "Green lowland and blue-gray low-elevation tint remain visible through brown contours. Numeric 0.0, 5.0, 10.0, 15.0, 20.0, 25.0 and 40.0 labels are readable. Dense small coastal contour fragments remain present. Central synthetic mask transitions are soft; no obvious seam, color bleed or unintended halo in inspected pixels. Source-grid coverage edge is slightly stepped with white outside margins, matching the declared footprint."
+    },
+    "limits": [
+      "Rendered PNGs are RGB on white paper; white margins alone do not measure alpha. Accepted separate alpha/shoreline regressions remain the numeric gate.",
+      "Central rectangle-with-hole is a synthetic QA mask, not real lake/coastline classification.",
+      "Label suppression warnings retained: Alps14/38, Somme9/41. No claim every feature gets a label.",
+      "No Eduard comparison, human aesthetic approval, survey accuracy or performance inference.",
+      "Native canvas review and exact-current-base CI remain pending."
+    ]
+  }
+}
