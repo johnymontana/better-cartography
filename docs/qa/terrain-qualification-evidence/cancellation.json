@@ -1,0 +1,1076 @@
+{
+  "artifact_sha256": "54a5ae15904a0586e681a4534b203ecd298763d4eeb8d1ab2e0a29b9a76844b5",
+  "helper_macho_uuid": "7A59D14F-85E6-3DC6-8EA0-8543D17A31C4",
+  "helper_sha256": "e3a048e8e5353f80124d7b69177f9cb492b2a896494a9a347beff0aacf8f80f0",
+  "limits": [
+    "Original three import NOT_EXERCISED rows remain unchanged; supplemental evidence is one additional run, not three replacement trials.",
+    "The sample proves source acquisition hashing, not GDAL blocking I/O or managed-copy write phase.",
+    "710000ns measures control.cancel through owned worker join, including cleanup and any intervening I/O without subtraction; excludes operator sampling and command polling and is not UI-click latency.",
+    "Queued/CPU ledger snapshots retain scheduler metadata; export retains its control/cache lifetime. Zero-owned-lease statement applies to supplemental import and Metal receipts only.",
+    "Native Cancel/close/retry and source post-hash are separate root-owned evidence."
+  ],
+  "original_matrix": {
+    "counts": {
+      "NOT_EXERCISED": 3,
+      "PASS": 15
+    },
+    "original_report_unchanged": true,
+    "rows": [
+      {
+        "bound_field": "owned_terminal_upper_ns",
+        "case": "queued",
+        "original_status": "PASS",
+        "trial": 1,
+        "upper_ns": 29875
+      },
+      {
+        "bound_field": "owned_terminal_upper_ns",
+        "case": "queued",
+        "original_status": "PASS",
+        "trial": 2,
+        "upper_ns": 12209
+      },
+      {
+        "bound_field": "owned_terminal_upper_ns",
+        "case": "queued",
+        "original_status": "PASS",
+        "trial": 3,
+        "upper_ns": 11708
+      },
+      {
+        "bound_field": "publication_refusal_upper_ns",
+        "case": "delivered",
+        "original_status": "PASS",
+        "trial": 1,
+        "upper_ns": 1709
+      },
+      {
+        "bound_field": "publication_refusal_upper_ns",
+        "case": "delivered",
+        "original_status": "PASS",
+        "trial": 2,
+        "upper_ns": 1750
+      },
+      {
+        "bound_field": "publication_refusal_upper_ns",
+        "case": "delivered",
+        "original_status": "PASS",
+        "trial": 3,
+        "upper_ns": 1834
+      },
+      {
+        "bound_field": "owned_terminal_upper_ns",
+        "case": "cpu",
+        "original_status": "PASS",
+        "trial": 1,
+        "upper_ns": 7292
+      },
+      {
+        "bound_field": "owned_terminal_upper_ns",
+        "case": "cpu",
+        "original_status": "PASS",
+        "trial": 2,
+        "upper_ns": 10917
+      },
+      {
+        "bound_field": "owned_terminal_upper_ns",
+        "case": "cpu",
+        "original_status": "PASS",
+        "trial": 3,
+        "upper_ns": 8709
+      },
+      {
+        "bound_field": "whole_execute_call_upper_ns",
+        "case": "metal",
+        "original_status": "PASS",
+        "trial": 1,
+        "upper_ns": 4855583
+      },
+      {
+        "bound_field": "whole_execute_call_upper_ns",
+        "case": "metal",
+        "original_status": "PASS",
+        "trial": 2,
+        "upper_ns": 4679709
+      },
+      {
+        "bound_field": "whole_execute_call_upper_ns",
+        "case": "metal",
+        "original_status": "PASS",
+        "trial": 3,
+        "upper_ns": 4532709
+      },
+      {
+        "bound_field": "owned_run_return_upper_ns",
+        "case": "export",
+        "original_status": "PASS",
+        "trial": 1,
+        "upper_ns": 3484417
+      },
+      {
+        "bound_field": "owned_run_return_upper_ns",
+        "case": "export",
+        "original_status": "PASS",
+        "trial": 2,
+        "upper_ns": 3487541
+      },
+      {
+        "bound_field": "owned_run_return_upper_ns",
+        "case": "export",
+        "original_status": "PASS",
+        "trial": 3,
+        "upper_ns": 3385792
+      },
+      {
+        "bound_field": "owned_worker_return_upper_ns",
+        "case": "import",
+        "original_status": "NOT_EXERCISED",
+        "trial": 1,
+        "upper_ns": 5545083
+      },
+      {
+        "bound_field": "owned_worker_return_upper_ns",
+        "case": "import",
+        "original_status": "NOT_EXERCISED",
+        "trial": 2,
+        "upper_ns": 5311166
+      },
+      {
+        "bound_field": "owned_worker_return_upper_ns",
+        "case": "import",
+        "original_status": "NOT_EXERCISED",
+        "trial": 3,
+        "upper_ns": 5484959
+      }
+    ],
+    "status": "RECEIPTS_WITH_UNMET_GATES"
+  },
+  "original_result_receipts": [
+    {
+      "logical_id": "queued-1",
+      "receipt": {
+        "case": "queued",
+        "gate_ns": 1000000000,
+        "pid": 29762,
+        "release": true,
+        "result": {
+          "cancel_return_ns": 250,
+          "executed_target": 0,
+          "ledger": {
+            "high_water_bytes": 266344,
+            "limit_bytes": 536870912,
+            "live_bytes": 266240,
+            "scope": "application admission; not process RSS"
+          },
+          "limit": "scheduler metadata still live here; no zero-live or running arithmetic claim",
+          "owned_terminal_upper_ns": 29875,
+          "phase_evidence": "sole worker blocked; target admitted in its queue before cancel",
+          "publication_accepted": false,
+          "status": "PASS",
+          "terminal": {
+            "cancelled": true,
+            "error": "terrain read cancelled"
+          }
+        }
+      }
+    },
+    {
+      "logical_id": "queued-2",
+      "receipt": {
+        "case": "queued",
+        "gate_ns": 1000000000,
+        "pid": 29764,
+        "release": true,
+        "result": {
+          "cancel_return_ns": 167,
+          "executed_target": 0,
+          "ledger": {
+            "high_water_bytes": 266344,
+            "limit_bytes": 536870912,
+            "live_bytes": 266240,
+            "scope": "application admission; not process RSS"
+          },
+          "limit": "scheduler metadata still live here; no zero-live or running arithmetic claim",
+          "owned_terminal_upper_ns": 12209,
+          "phase_evidence": "sole worker blocked; target admitted in its queue before cancel",
+          "publication_accepted": false,
+          "status": "PASS",
+          "terminal": {
+            "cancelled": true,
+            "error": "terrain read cancelled"
+          }
+        }
+      }
+    },
+    {
+      "logical_id": "queued-3",
+      "receipt": {
+        "case": "queued",
+        "gate_ns": 1000000000,
+        "pid": 29765,
+        "release": true,
+        "result": {
+          "cancel_return_ns": 125,
+          "executed_target": 0,
+          "ledger": {
+            "high_water_bytes": 266344,
+            "limit_bytes": 536870912,
+            "live_bytes": 266240,
+            "scope": "application admission; not process RSS"
+          },
+          "limit": "scheduler metadata still live here; no zero-live or running arithmetic claim",
+          "owned_terminal_upper_ns": 11708,
+          "phase_evidence": "sole worker blocked; target admitted in its queue before cancel",
+          "publication_accepted": false,
+          "status": "PASS",
+          "terminal": {
+            "cancelled": true,
+            "error": "terrain read cancelled"
+          }
+        }
+      }
+    },
+    {
+      "logical_id": "delivered-1",
+      "receipt": {
+        "case": "delivered",
+        "gate_ns": 1000000000,
+        "pid": 29766,
+        "release": true,
+        "result": {
+          "cancel_return_ns": 292,
+          "ledger": {
+            "high_water_bytes": 266280,
+            "limit_bytes": 536870912,
+            "live_bytes": 266240,
+            "scope": "application admission; not process RSS"
+          },
+          "limit": "publication barrier only; worker had already completed",
+          "phase_evidence": "actual delivery obtained before exact-channel invalidation",
+          "publication_accepted": false,
+          "publication_refusal_upper_ns": 1709,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "logical_id": "delivered-2",
+      "receipt": {
+        "case": "delivered",
+        "gate_ns": 1000000000,
+        "pid": 29767,
+        "release": true,
+        "result": {
+          "cancel_return_ns": 333,
+          "ledger": {
+            "high_water_bytes": 266280,
+            "limit_bytes": 536870912,
+            "live_bytes": 266240,
+            "scope": "application admission; not process RSS"
+          },
+          "limit": "publication barrier only; worker had already completed",
+          "phase_evidence": "actual delivery obtained before exact-channel invalidation",
+          "publication_accepted": false,
+          "publication_refusal_upper_ns": 1750,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "logical_id": "delivered-3",
+      "receipt": {
+        "case": "delivered",
+        "gate_ns": 1000000000,
+        "pid": 29768,
+        "release": true,
+        "result": {
+          "cancel_return_ns": 334,
+          "ledger": {
+            "high_water_bytes": 266280,
+            "limit_bytes": 536870912,
+            "live_bytes": 266240,
+            "scope": "application admission; not process RSS"
+          },
+          "limit": "publication barrier only; worker had already completed",
+          "phase_evidence": "actual delivery obtained before exact-channel invalidation",
+          "publication_accepted": false,
+          "publication_refusal_upper_ns": 1834,
+          "status": "PASS"
+        }
+      }
+    },
+    {
+      "logical_id": "cpu-1",
+      "receipt": {
+        "case": "cpu",
+        "gate_ns": 1000000000,
+        "pid": 29769,
+        "release": true,
+        "result": {
+          "actual_cpu_nodes": 3,
+          "blocking_io": "none: in-memory provider",
+          "cancel_return_ns": 250,
+          "closure_terminal_before_scheduler": "cancelled",
+          "completed_at_cancel": 1,
+          "completed_at_return": 1,
+          "graph_sha256": "65110d857e08f6c2c7c6d3df5417abb68f88093de205a23ceb55c40f0f6adeb2",
+          "ledger": {
+            "high_water_bytes": 1855848,
+            "limit_bytes": 536870912,
+            "live_bytes": 266240,
+            "scope": "application admission; not process RSS"
+          },
+          "limit": "running aggregate after first completed numeric window; not instruction-level preemption; scheduler metadata still live",
+          "max_windows": 64,
+          "owned_terminal_upper_ns": 7292,
+          "publication_accepted": false,
+          "status": "PASS",
+          "terminal": {
+            "cancelled": true,
+            "error": "terrain read cancelled"
+          }
+        }
+      }
+    },
+    {
+      "logical_id": "cpu-2",
+      "receipt": {
+        "case": "cpu",
+        "gate_ns": 1000000000,
+        "pid": 29770,
+        "release": true,
+        "result": {
+          "actual_cpu_nodes": 3,
+          "blocking_io": "none: in-memory provider",
+          "cancel_return_ns": 375,
+          "closure_terminal_before_scheduler": "cancelled",
+          "completed_at_cancel": 1,
+          "completed_at_return": 1,
+          "graph_sha256": "65110d857e08f6c2c7c6d3df5417abb68f88093de205a23ceb55c40f0f6adeb2",
+          "ledger": {
+            "high_water_bytes": 1855848,
+            "limit_bytes": 536870912,
+            "live_bytes": 266240,
+            "scope": "application admission; not process RSS"
+          },
+          "limit": "running aggregate after first completed numeric window; not instruction-level preemption; scheduler metadata still live",
+          "max_windows": 64,
+          "owned_terminal_upper_ns": 10917,
+          "publication_accepted": false,
+          "status": "PASS",
+          "terminal": {
+            "cancelled": true,
+            "error": "terrain read cancelled"
+          }
+        }
+      }
+    },
+    {
+      "logical_id": "cpu-3",
+      "receipt": {
+        "case": "cpu",
+        "gate_ns": 1000000000,
+        "pid": 29771,
+        "release": true,
+        "result": {
+          "actual_cpu_nodes": 3,
+          "blocking_io": "none: in-memory provider",
+          "cancel_return_ns": 125,
+          "closure_terminal_before_scheduler": "cancelled",
+          "completed_at_cancel": 1,
+          "completed_at_return": 1,
+          "graph_sha256": "65110d857e08f6c2c7c6d3df5417abb68f88093de205a23ceb55c40f0f6adeb2",
+          "ledger": {
+            "high_water_bytes": 1855848,
+            "limit_bytes": 536870912,
+            "live_bytes": 266240,
+            "scope": "application admission; not process RSS"
+          },
+          "limit": "running aggregate after first completed numeric window; not instruction-level preemption; scheduler metadata still live",
+          "max_windows": 64,
+          "owned_terminal_upper_ns": 8709,
+          "publication_accepted": false,
+          "status": "PASS",
+          "terminal": {
+            "cancelled": true,
+            "error": "terrain read cancelled"
+          }
+        }
+      }
+    },
+    {
+      "logical_id": "metal-1",
+      "receipt": {
+        "case": "metal",
+        "gate_ns": 1000000000,
+        "pid": 29772,
+        "release": true,
+        "result": {
+          "actual_submit_hook_reached": true,
+          "error": "terrain read cancelled",
+          "graph_sha256": "671562770dc553839a10d31d8648d19e3472bb4d23c235e534e29278da8fba7c",
+          "ledger": {
+            "high_water_bytes": 1394712,
+            "limit_bytes": 536870912,
+            "live_bytes": 0,
+            "scope": "application admission; not process RSS"
+          },
+          "limit": "existing hook cancels only after real command commit; waitUntilCompleted precedes return; whole-call time conservatively includes pre-cancel work; no exact cancel timestamp or native click claim",
+          "publication_accepted": false,
+          "status": "PASS",
+          "terminal_cancelled": true,
+          "whole_execute_call_upper_ns": 4855583
+        }
+      }
+    },
+    {
+      "logical_id": "metal-2",
+      "receipt": {
+        "case": "metal",
+        "gate_ns": 1000000000,
+        "pid": 29773,
+        "release": true,
+        "result": {
+          "actual_submit_hook_reached": true,
+          "error": "terrain read cancelled",
+          "graph_sha256": "671562770dc553839a10d31d8648d19e3472bb4d23c235e534e29278da8fba7c",
+          "ledger": {
+            "high_water_bytes": 1394712,
+            "limit_bytes": 536870912,
+            "live_bytes": 0,
+            "scope": "application admission; not process RSS"
+          },
+          "limit": "existing hook cancels only after real command commit; waitUntilCompleted precedes return; whole-call time conservatively includes pre-cancel work; no exact cancel timestamp or native click claim",
+          "publication_accepted": false,
+          "status": "PASS",
+          "terminal_cancelled": true,
+          "whole_execute_call_upper_ns": 4679709
+        }
+      }
+    },
+    {
+      "logical_id": "metal-3",
+      "receipt": {
+        "case": "metal",
+        "gate_ns": 1000000000,
+        "pid": 29774,
+        "release": true,
+        "result": {
+          "actual_submit_hook_reached": true,
+          "error": "terrain read cancelled",
+          "graph_sha256": "671562770dc553839a10d31d8648d19e3472bb4d23c235e534e29278da8fba7c",
+          "ledger": {
+            "high_water_bytes": 1394712,
+            "limit_bytes": 536870912,
+            "live_bytes": 0,
+            "scope": "application admission; not process RSS"
+          },
+          "limit": "existing hook cancels only after real command commit; waitUntilCompleted precedes return; whole-call time conservatively includes pre-cancel work; no exact cancel timestamp or native click claim",
+          "publication_accepted": false,
+          "status": "PASS",
+          "terminal_cancelled": true,
+          "whole_execute_call_upper_ns": 4532709
+        }
+      }
+    },
+    {
+      "logical_id": "export-1",
+      "receipt": {
+        "case": "export",
+        "gate_ns": 1000000000,
+        "pid": 29775,
+        "release": true,
+        "result": {
+          "cancel_return_ns": 208,
+          "cancelled": true,
+          "limit": "cancel after first actual encoded strip; bound includes remaining cleanup/I/O, no subtraction or inside-I/O claim",
+          "live_after_cancel": 100824,
+          "model_history_unchanged": true,
+          "owned_run_return_upper_ns": 3484417,
+          "prior_three_files_unchanged": true,
+          "progress": [
+            1,
+            2
+          ],
+          "publication": "Uncommitted",
+          "retained_control_live_baseline": 472,
+          "retry_committed": true,
+          "status": "PASS",
+          "target_file_count": 3,
+          "timings": {
+            "cached_nodes": 30,
+            "capture_attempts": 1,
+            "capture_ns": 5222583,
+            "committed_runs": 0,
+            "completed_strips": 1,
+            "completed_warps": 2,
+            "composition_ns": 847708,
+            "cpu_nodes": 81,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 8090000,
+            "failed_or_cancelled_runs": 1,
+            "fallback_reason_observations": 2,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 129931136,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 9,
+            "prepare_attempts": 1,
+            "prepare_ns": 151552667,
+            "publication_ns": 0,
+            "run_attempts": 1,
+            "run_ns": 1084900958,
+            "saturated": false,
+            "scene_build_ns": 89416,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 17083,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 142807500,
+            "terrain_render_ns": 989247125,
+            "warp": {
+              "cpu_ns": 100760545,
+              "crop_ns": 460,
+              "gpu_ns": 192952,
+              "node_wall_ns": 114824752,
+              "readback_ns": 607750,
+              "saturated": false,
+              "source_ns": 783189540,
+              "upload_ns": 416416,
+              "warp_ns": 989172750
+            },
+            "worker_open_ns": 83041292
+          }
+        }
+      }
+    },
+    {
+      "logical_id": "export-2",
+      "receipt": {
+        "case": "export",
+        "gate_ns": 1000000000,
+        "pid": 29776,
+        "release": true,
+        "result": {
+          "cancel_return_ns": 208,
+          "cancelled": true,
+          "limit": "cancel after first actual encoded strip; bound includes remaining cleanup/I/O, no subtraction or inside-I/O claim",
+          "live_after_cancel": 100824,
+          "model_history_unchanged": true,
+          "owned_run_return_upper_ns": 3487541,
+          "prior_three_files_unchanged": true,
+          "progress": [
+            1,
+            2
+          ],
+          "publication": "Uncommitted",
+          "retained_control_live_baseline": 472,
+          "retry_committed": true,
+          "status": "PASS",
+          "target_file_count": 3,
+          "timings": {
+            "cached_nodes": 30,
+            "capture_attempts": 1,
+            "capture_ns": 4992458,
+            "committed_runs": 0,
+            "completed_strips": 1,
+            "completed_warps": 2,
+            "composition_ns": 486209,
+            "cpu_nodes": 81,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 8207250,
+            "failed_or_cancelled_runs": 1,
+            "fallback_reason_observations": 2,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 129931136,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 9,
+            "prepare_attempts": 1,
+            "prepare_ns": 159317000,
+            "publication_ns": 0,
+            "run_attempts": 1,
+            "run_ns": 1090818042,
+            "saturated": false,
+            "scene_build_ns": 19958,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 17459,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 150540167,
+            "terrain_render_ns": 996599626,
+            "warp": {
+              "cpu_ns": 100920000,
+              "crop_ns": 250,
+              "gpu_ns": 464660,
+              "node_wall_ns": 115611458,
+              "readback_ns": 566373,
+              "saturated": false,
+              "source_ns": 789625210,
+              "upload_ns": 537331,
+              "warp_ns": 996514209
+            },
+            "worker_open_ns": 81852458
+          }
+        }
+      }
+    },
+    {
+      "logical_id": "export-3",
+      "receipt": {
+        "case": "export",
+        "gate_ns": 1000000000,
+        "pid": 29777,
+        "release": true,
+        "result": {
+          "cancel_return_ns": 375,
+          "cancelled": true,
+          "limit": "cancel after first actual encoded strip; bound includes remaining cleanup/I/O, no subtraction or inside-I/O claim",
+          "live_after_cancel": 100824,
+          "model_history_unchanged": true,
+          "owned_run_return_upper_ns": 3385792,
+          "prior_three_files_unchanged": true,
+          "progress": [
+            1,
+            2
+          ],
+          "publication": "Uncommitted",
+          "retained_control_live_baseline": 472,
+          "retry_committed": true,
+          "status": "PASS",
+          "target_file_count": 3,
+          "timings": {
+            "cached_nodes": 30,
+            "capture_attempts": 1,
+            "capture_ns": 5293125,
+            "committed_runs": 0,
+            "completed_strips": 1,
+            "completed_warps": 2,
+            "composition_ns": 457626,
+            "cpu_nodes": 81,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 8582708,
+            "failed_or_cancelled_runs": 1,
+            "fallback_reason_observations": 2,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 129931136,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 9,
+            "prepare_attempts": 1,
+            "prepare_ns": 150542250,
+            "publication_ns": 0,
+            "run_attempts": 1,
+            "run_ns": 1096540042,
+            "saturated": false,
+            "scene_build_ns": 16584,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 18208,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 141980833,
+            "terrain_render_ns": 996156750,
+            "warp": {
+              "cpu_ns": 100738078,
+              "crop_ns": 668,
+              "gpu_ns": 180536,
+              "node_wall_ns": 114737335,
+              "readback_ns": 487334,
+              "saturated": false,
+              "source_ns": 789901834,
+              "upload_ns": 429999,
+              "warp_ns": 996072250
+            },
+            "worker_open_ns": 87761875
+          }
+        }
+      }
+    },
+    {
+      "logical_id": "import-1",
+      "receipt": {
+        "case": "import",
+        "gate_ns": 1000000000,
+        "pid": 29778,
+        "release": true,
+        "result": {
+          "cancel_return_ns": 0,
+          "limit": "public prepare has no acquisition progress seam: entry/owned return prove a barrier bound, not running native import or a blocking-I/O phase. Overall remains NOT_EXERCISED; native evidence is required.",
+          "limit_bytes": 134217728,
+          "live_after_cancel": 0,
+          "model_history_unchanged": true,
+          "native_acquisition_phase_observed": false,
+          "owned_worker_return_upper_ns": 5545083,
+          "peak_bytes": 0,
+          "prepared_before_or_during_cancel": false,
+          "publication_refused": true,
+          "retry_commit_undo_project_exact": true,
+          "spec_sha256": "cffe1fb4b406b0e2db98dcfc4d58c640417b5951099a7eb6160429036dcfa65f",
+          "status": "NOT_EXERCISED",
+          "worker_entry_observed": true,
+          "worker_return_bound_status": "PASS"
+        }
+      }
+    },
+    {
+      "logical_id": "import-2",
+      "receipt": {
+        "case": "import",
+        "gate_ns": 1000000000,
+        "pid": 29779,
+        "release": true,
+        "result": {
+          "cancel_return_ns": 41,
+          "limit": "public prepare has no acquisition progress seam: entry/owned return prove a barrier bound, not running native import or a blocking-I/O phase. Overall remains NOT_EXERCISED; native evidence is required.",
+          "limit_bytes": 134217728,
+          "live_after_cancel": 0,
+          "model_history_unchanged": true,
+          "native_acquisition_phase_observed": false,
+          "owned_worker_return_upper_ns": 5311166,
+          "peak_bytes": 0,
+          "prepared_before_or_during_cancel": false,
+          "publication_refused": true,
+          "retry_commit_undo_project_exact": true,
+          "spec_sha256": "cffe1fb4b406b0e2db98dcfc4d58c640417b5951099a7eb6160429036dcfa65f",
+          "status": "NOT_EXERCISED",
+          "worker_entry_observed": true,
+          "worker_return_bound_status": "PASS"
+        }
+      }
+    },
+    {
+      "logical_id": "import-3",
+      "receipt": {
+        "case": "import",
+        "gate_ns": 1000000000,
+        "pid": 29780,
+        "release": true,
+        "result": {
+          "cancel_return_ns": 0,
+          "limit": "public prepare has no acquisition progress seam: entry/owned return prove a barrier bound, not running native import or a blocking-I/O phase. Overall remains NOT_EXERCISED; native evidence is required.",
+          "limit_bytes": 134217728,
+          "live_after_cancel": 0,
+          "model_history_unchanged": true,
+          "native_acquisition_phase_observed": false,
+          "owned_worker_return_upper_ns": 5484959,
+          "peak_bytes": 0,
+          "prepared_before_or_during_cancel": false,
+          "publication_refused": true,
+          "retry_commit_undo_project_exact": true,
+          "spec_sha256": "cffe1fb4b406b0e2db98dcfc4d58c640417b5951099a7eb6160429036dcfa65f",
+          "status": "NOT_EXERCISED",
+          "worker_entry_observed": true,
+          "worker_return_bound_status": "PASS"
+        }
+      }
+    }
+  ],
+  "raw_trial_receipts": [
+    {
+      "bytes": 695,
+      "path": "{run}/cancel/queued-1/receipt/result.json",
+      "sha256": "b73a13a5427dddfab0f1130d40378a3c638899421bc046b8fab6a99dee082765"
+    },
+    {
+      "bytes": 695,
+      "path": "{run}/cancel/queued-2/receipt/result.json",
+      "sha256": "e77cc9c4a08c4f39bd247187454f819611c541c0ec67803b0985178a3841f6c8"
+    },
+    {
+      "bytes": 695,
+      "path": "{run}/cancel/queued-3/receipt/result.json",
+      "sha256": "24b362faa2752df6dca54fee4db70fbbcde52123d0051972f5a2e6b81d754844"
+    },
+    {
+      "bytes": 559,
+      "path": "{run}/cancel/delivered-1/receipt/result.json",
+      "sha256": "82faaf55888a97f4e52f19479bd0fc989d723445c6bb4e955e0cfaccfd986152"
+    },
+    {
+      "bytes": 559,
+      "path": "{run}/cancel/delivered-2/receipt/result.json",
+      "sha256": "70afd3394999633f0e0012cd49e511904bebadb64eb1f73d3cb99f52c8cc519d"
+    },
+    {
+      "bytes": 559,
+      "path": "{run}/cancel/delivered-3/receipt/result.json",
+      "sha256": "94334ca20a2890a51490ae2edb9fcc07a7186aa2b6461a41c06541b7260d67ab"
+    },
+    {
+      "bytes": 919,
+      "path": "{run}/cancel/cpu-1/receipt/result.json",
+      "sha256": "66f391174f8906a85a0eedea50fcada15cf3f88844bcd29fee1480a44f4b330e"
+    },
+    {
+      "bytes": 920,
+      "path": "{run}/cancel/cpu-2/receipt/result.json",
+      "sha256": "9a249a91322768073d2b1f1d8a19d34e5f799dd0092a49b4d2def06c10fc8aee"
+    },
+    {
+      "bytes": 919,
+      "path": "{run}/cancel/cpu-3/receipt/result.json",
+      "sha256": "f222fe79a2c132c6c6bf41e9dda96653cddbe4aebf260492df50fe6450126141"
+    },
+    {
+      "bytes": 779,
+      "path": "{run}/cancel/metal-1/receipt/result.json",
+      "sha256": "6f9434eb25d74084b0a7f4a0e064b1ef57a4d8e2cdfe6c5ede09ee3a646e150e"
+    },
+    {
+      "bytes": 779,
+      "path": "{run}/cancel/metal-2/receipt/result.json",
+      "sha256": "b8e4aa677e7fafaf674d83c29beded1ebf138f03f64d5ef1daf0a5d449acc5b9"
+    },
+    {
+      "bytes": 779,
+      "path": "{run}/cancel/metal-3/receipt/result.json",
+      "sha256": "4485a1c9d1c8d5ba66b31cb05180617a0b162620cda3ffbbf11176880f362565"
+    },
+    {
+      "bytes": 1889,
+      "path": "{run}/cancel/export-1/receipt/result.json",
+      "sha256": "0b966373ab059bc21018a71dad66144b85aaac443c9c481eafb246fd5123a2a8"
+    },
+    {
+      "bytes": 1889,
+      "path": "{run}/cancel/export-2/receipt/result.json",
+      "sha256": "7332f4bc052374059a0ede6074c8c0f58592b46f5e94830b288f99a36ad9d7dc"
+    },
+    {
+      "bytes": 1889,
+      "path": "{run}/cancel/export-3/receipt/result.json",
+      "sha256": "2a02e416dfe41e9ef7e18642516241e9dc25f6db88d38bcd95bdbaa63beb0e42"
+    },
+    {
+      "bytes": 874,
+      "path": "{run}/cancel/import-1/receipt/result.json",
+      "sha256": "08dd0a787de333fdd568b98ef90950928cec2484bf83bf459e10019fae682ae8"
+    },
+    {
+      "bytes": 875,
+      "path": "{run}/cancel/import-2/receipt/result.json",
+      "sha256": "52d09db9c36b49acd14d7988ae6c82e804cee21388f94b820a1ec0562dac4dfa"
+    },
+    {
+      "bytes": 874,
+      "path": "{run}/cancel/import-3/receipt/result.json",
+      "sha256": "a26904b98076c9523ed6ee15b28eee7c9acd69bc5721ebb8db0a61140f74fe07"
+    }
+  ],
+  "references": [
+    {
+      "bytes": 416558,
+      "path": "{run}/cancel/report.json",
+      "sha256": "f451ff631ff41c60356c5686bac8e0c5ab98e30a1b894a54a26e6ee3aafa5e9a"
+    },
+    {
+      "bytes": 354262,
+      "path": "{run}/artifact.json",
+      "sha256": "54a5ae15904a0586e681a4534b203ecd298763d4eeb8d1ab2e0a29b9a76844b5"
+    },
+    {
+      "bytes": 1788,
+      "path": "{run}/import-observed-controller-01/receipt.json",
+      "sha256": "f70ef6f9e8b673a36e2519e1b51bd7dc946e10e24af3a1c08abb95532b6ff637"
+    },
+    {
+      "bytes": 120693,
+      "path": "{run}/import-observed-controller-01/sample.txt",
+      "sha256": "ed669ad4189ecf80bfd4e51b61bddd2bf08bb16e017ff3972b70ae6cb235f401"
+    },
+    {
+      "bytes": 1153,
+      "path": "{run}/import-observed-01/result.json",
+      "sha256": "19841cd2c63824cf55bea65c7a4ff0785ac700a5bfe9ca9f0d94aa722250bdb9"
+    },
+    {
+      "bytes": 490,
+      "path": "{run}/import-observed-01/cancellation-return.json",
+      "sha256": "7bef2c75b6f78f882eb26e56836a8d1c640f2de1d4f5e5536b794a6c3121991c"
+    },
+    {
+      "bytes": 464,
+      "path": "{run}/import-observed-01/import-observation.json",
+      "sha256": "7861ed49d694a69c9c6d369a4ecdcf9edb479cbe4723173abe6e5a0501d2cc17"
+    },
+    {
+      "bytes": 71,
+      "path": "{run}/import-observed-01/cancel-command.txt",
+      "sha256": "600c7cfef9f8dc7f4760f9a7c6d006c7f5dbca17b0641473aa4a4c8b34ddfa0a"
+    },
+    {
+      "bytes": 942,
+      "path": "{run}/import-observed-spec.json",
+      "sha256": "28c31b31eb7e2cdf6a5c935b8d7aa0977e563aea18af543464a49690019f11ae"
+    },
+    {
+      "bytes": 4034,
+      "path": "{run}/import-observed-run.py",
+      "sha256": "95e8c222b106ee77f35363989dba72372d8f454f142c597192d3cdb914f3a6e3"
+    }
+  ],
+  "review_status": "VALIDATED_SHARED_CANCELLATION_EVIDENCE",
+  "sample_excerpt": {
+    "first_line_1_based": 45,
+    "last_line_1_based": 57,
+    "raw_sample_sha256": "ed669ad4189ecf80bfd4e51b61bddd2bf08bb16e017ff3972b70ae6cb235f401",
+    "text": "    2 Thread_16553160: qualification-import\n      2 thread_start  (in libsystem_pthread.dylib) + 8  [0x1877b8cec]\n        2 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x1877bdd00]\n          2 _RNvNvMs0_NtNtNtCsa9BKTri5B3M_3std3sys6thread4unixNtB7_6Thread3new12thread_start  (in terrain_qualification_cancel) + 400  [0x102c16bac]\n            2 _RNSNvYNCINvNtNtCsa9BKTri5B3M_3std6thread9lifecycle15spawn_uncheckedNCNvCs5XKH9IRVU9j_28terrain_qualification_cancel15import_observeds_0INtNtCsgtPOCBgevO_4core6result6ResultNtNtCs8S4f2TAx6o4_13carto_session7terrain21PreparedTerrainImportNtB2O_12SessionErrorEEs_0INtNtNtB2e_3ops8function6FnOnceuE9call_once6vtableB17_  (in terrain_qualification_cancel) + 164  [0x102c97500]  function.rs:250\n              2 _RINvNtNtCsa9BKTri5B3M_3std3sys9backtrace28___rust_begin_short_backtraceNCNvCs5XKH9IRVU9j_28terrain_qualification_cancel15import_observeds_0INtNtCsgtPOCBgevO_4core6result6ResultNtNtCs8S4f2TAx6o4_13carto_session7terrain21PreparedTerrainImportNtB2S_12SessionErrorEEB1b_  (in terrain_qualification_cancel) + 44  [0x102c3c608]  backtrace.rs:166\n                2 _RNvMs6_NtCs8S4f2TAx6o4_13carto_session7terrainNtB5_21TerrainImportSnapshot7prepare  (in terrain_qualification_cancel) + 1640  [0x102a1a154]  terrain.rs:362\n                  2 _RNvNtNtCsaJN8VVGA6OA_10carto_data7terrain8provider25prepare_elevation_sources  (in terrain_qualification_cancel) + 1432  [0x1028edcb8]  provider.rs:105\n                    2 _RNvNtNtCsaJN8VVGA6OA_10carto_data7terrain7acquire7acquire  (in terrain_qualification_cancel) + 40  [0x1028ec090]  acquire.rs:245\n                      2 _RNvNtNtCsaJN8VVGA6OA_10carto_data7terrain7acquire16acquire_detailed  (in terrain_qualification_cancel) + 692  [0x1028eaf10]  acquire.rs:255\n                        2 _RNvNtNtCsaJN8VVGA6OA_10carto_data7terrain7acquire11acquire_one  (in terrain_qualification_cancel) + 648  [0x1028e63a4]  acquire.rs:318\n                          2 _RNCNvNtNtCsaJN8VVGA6OA_10carto_data7terrain7acquire11acquire_one0B7_  (in terrain_qualification_cancel) + 328  [0x102894ed8]  acquire.rs:325\n                            2 _RNvNtCsxkRfrTDDXH_4sha26sha25611compress256  (in terrain_qualification_cancel) + 988,1192  [0x102bb5ea0,0x102bb5f6c]  sha256.rs:42"
+  },
+  "scope": "Independent read-only receipt/source/stack correlation; no workload, GUI, build or full-fixture hash executed. Not overall issue acceptance.",
+  "source": {
+    "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+    "clean": true,
+    "head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+    "manifest": {
+      "bytes": 374756,
+      "path": "{run}/final-source-manifest.json",
+      "sha256": "8c6b63d6fe7999b5cea223895496d602a8a2c0a120696e1e58ce993b5af62d89"
+    },
+    "tree": "c768a3891f42798409c0071602f4a68857f22bc1"
+  },
+  "source_post_hash_addendum": {
+    "matches_original_spec_revision": true,
+    "receipt": {
+      "bytes": 198,
+      "sha256": "fb3f403ef9c4479ae2701d82ed73e67a94ba92a80b40cf84b51a8abe84d73fae"
+    },
+    "result": {
+      "bytes": 1040481654,
+      "sha256": "54b6e2473c3d760da4c6f66f5ded7a726e6360e74e290436ca3dcdaa84ffac08",
+      "source": "{run}/large-dem-import.tif",
+      "unchanged": true
+    },
+    "scope": "Existing root full-source hash receipt; draft author did not rehash the 1GiB source."
+  },
+  "supplemental_controller": {
+    "argv": [
+      "{source}/engine/target/release/examples/terrain_qualification_cancel",
+      "--execute",
+      "import-observed",
+      "{run}/import-observed-01",
+      "{run}/import-observed-spec.json"
+    ],
+    "artifact_sha256": "54a5ae15904a0586e681a4534b203ecd298763d4eeb8d1ab2e0a29b9a76844b5",
+    "command_written_monotonic": 224528.050003208,
+    "elapsed_seconds": 7.111894166999264,
+    "ended_utc": "2026-10-13T01:46:18.062113+00:00",
+    "exit": 0,
+    "free_bytes_after": 4933996544,
+    "free_bytes_before": 5024616448,
+    "no_background_builds_or_renders": true,
+    "observations": [],
+    "pid": 29812,
+    "raw_result": {
+      "bytes": 1153,
+      "path": "{run}/import-observed-01/result.json",
+      "sha256": "19841cd2c63824cf55bea65c7a4ff0785ac700a5bfe9ca9f0d94aa722250bdb9"
+    },
+    "sample": {
+      "argv": [
+        "/usr/bin/sample",
+        "29812",
+        "1",
+        "1",
+        "-file",
+        "{run}/import-observed-controller-01/sample.txt"
+      ],
+      "end_monotonic": 224528.049667333,
+      "exit": 0,
+      "raw": {
+        "bytes": 120693,
+        "path": "{run}/import-observed-controller-01/sample.txt",
+        "sha256": "ed669ad4189ecf80bfd4e51b61bddd2bf08bb16e017ff3972b70ae6cb235f401"
+      },
+      "start_monotonic": 224526.477351291
+    },
+    "sample_perturbs_operation": true,
+    "spec": {
+      "bytes": 942,
+      "path": "{run}/import-observed-spec.json",
+      "sha256": "28c31b31eb7e2cdf6a5c935b8d7aa0977e563aea18af543464a49690019f11ae"
+    },
+    "started_utc": "2026-10-13T01:46:10.950232+00:00",
+    "status": "EXTERNAL_STACK_REVIEW_PENDING"
+  },
+  "supplemental_import": {
+    "blocking_gdal_io_phase_observed": false,
+    "cancel_call_return_ns": 42,
+    "closure_cancelled": true,
+    "combined_review_status": "PASS_FOR_SAMPLED_SOURCE_ACQUISITION_HASH_PHASE",
+    "command_written_after_sample": true,
+    "command_written_monotonic": 224528.050003208,
+    "gate_ns": 1000000000,
+    "model_history_unchanged": true,
+    "native_ui_measured": false,
+    "observed_stack": "TerrainImportSnapshot::prepare -> prepare_elevation_sources -> acquire/acquire_detailed/acquire_one -> SHA256::compress256",
+    "original_controller_status_preserved": "EXTERNAL_STACK_REVIEW_PENDING",
+    "original_helper_status_preserved": "NOT_EXERCISED",
+    "owned_lease_live_after_cancel": 0,
+    "owned_worker_join_upper_ns": 710000,
+    "pid": 29812,
+    "publication_refused": true,
+    "retry_commit_undo_project_exact": true,
+    "sample_end_monotonic": 224528.049667333,
+    "sample_lines": [
+      45,
+      57
+    ],
+    "sample_perturbs_operation": true,
+    "sample_start_monotonic": 224526.477351291,
+    "source_post_hash": "pending separate root receipt; expected source revision checked from spec only, no full TIFF rehash in this audit",
+    "spec_sha256": "28c31b31eb7e2cdf6a5c935b8d7aa0977e563aea18af543464a49690019f11ae",
+    "worker": "qualification-import"
+  },
+  "supplemental_observation": {
+    "command_contents": "29812\n28c31b31eb7e2cdf6a5c935b8d7aa0977e563aea18af543464a49690019f11ae\n",
+    "command_path": "{run}/import-observed-01/cancel-command.txt",
+    "command_wait_seconds": 30,
+    "phase_evidence": "external stack sample required; this metadata is not acquisition evidence",
+    "pid": 29812,
+    "spec_sha256": "28c31b31eb7e2cdf6a5c935b8d7aa0977e563aea18af543464a49690019f11ae",
+    "worker_name": "qualification-import"
+  },
+  "supplemental_result": {
+    "case": "import-observed",
+    "gate_ns": 1000000000,
+    "pid": 29812,
+    "release": true,
+    "result": {
+      "cancel_return_ns": 42,
+      "closure_cancelled": true,
+      "command_error": null,
+      "command_received": true,
+      "finished_before_cancel": false,
+      "limit": "A signal does not prove acquisition. Independently review the retained sample for this PID/named worker/spec and link it to this bound; preserve original import rows. Bound includes cleanup and any blocking I/O without subtraction.",
+      "limit_bytes": 134217728,
+      "live_after_cancel": 0,
+      "model_history_unchanged": true,
+      "native_acquisition_phase_observed": false,
+      "owned_worker_return_bound_status": "PASS",
+      "owned_worker_return_upper_ns": 710000,
+      "peak_bytes": 71300,
+      "phase_evidence_status": "EXTERNAL_STACK_REVIEW_REQUIRED",
+      "prepared_before_or_during_cancel": false,
+      "publication_refused": true,
+      "retry_commit_undo_project_exact": true,
+      "retry_error": null,
+      "spec_sha256": "28c31b31eb7e2cdf6a5c935b8d7aa0977e563aea18af543464a49690019f11ae",
+      "status": "NOT_EXERCISED",
+      "supplemental": true,
+      "worker_error": null
+    }
+  },
+  "supplemental_return": {
+    "cancel_return_ns": 42,
+    "case": "import-observed",
+    "closure_cancelled": true,
+    "command_error": null,
+    "command_received": true,
+    "finished_before_cancel": false,
+    "live_after_cancel": 0,
+    "model_history_unchanged": true,
+    "owned_worker_return_upper_ns": 710000,
+    "pid": 29812,
+    "publication_refused": true,
+    "spec_sha256": "28c31b31eb7e2cdf6a5c935b8d7aa0977e563aea18af543464a49690019f11ae",
+    "status": "INCOMPLETE_RETRY_AND_PHASE_REVIEW_PENDING",
+    "worker_error": null
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "status": "SOURCE_ONLY_UNRUN",
+  "sizes": [512, 2048, 4096],
+  "crs": {"kind": "epsg", "code": 2056},
+  "origin": [2600000.0, 1200000.0],
+  "resolution_m": 30.0,
+  "formula": "500 + (column_index mod 127)/8 - (row_index mod 113)/16",
+  "sample_type": "Float32",
+  "nodata": null,
+  "geotiff_options": ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256", "COMPRESS=DEFLATE", "PREDICTOR=3", "NUM_THREADS=1"],
+  "creation_block": [256, 256],
+  "ownership": "managed_copy",
+  "map_scale_denominator": 100000.0,
+  "pipeline_file": "alps-mattertal-swiss-mask-tint.json",
+  "pipeline_sha256": "71511977cf5b2a7cfb8f672116caed4f4a460861da9362a5db903d39f8e6ece6",
+  "preprocessing": {
+    "resampling": {"algorithm": "footprint_cubic_v1", "parameters": {
+      "max_axis_samples": 256, "max_contributors": 65536, "max_stencil_residual_px": 0.01
+    }},
+    "void_fill": null
+  },
+  "mask": {
+    "layer_placeholder": "00000000-0000-4000-8000-000000000032",
+    "name": "Synthetic memory qualification mask",
+    "visible": false,
+    "filter": "keep = true",
+    "outer_fraction": [0.25, 0.25, 0.75, 0.75],
+    "hole_fraction": [0.45, 0.45, 0.55, 0.55]
+  },
+  "output": {"width": 2048, "height": 1280, "dpi": 300, "format": "png", "bits": 8, "world_file": true, "background": null},
+  "coverage": "Full square source bounds, centred aspect expansion to 8:5; no crop or grid coarsening",
+  "quality": "final",
+  "backend": "ordinary Auto; actual CPU/Metal counters recorded, no GPU claim from mode alone",
+  "ordinary_process_requested_bytes": 536870912,
+  "issue_cap_bytes": 2147483648,
+  "ordinary_export_cache_bytes": 67108864,
+  "attempts_per_size": 1,
+  "timeout_seconds_per_size": 1800,
+  "rss_poll_seconds": 0.1,
+  "worldfile_absolute_error_m": 1e-9,
+  "qualification": "No automatic bounded-memory pass from successful exits. Refusals are UNMET; successful series requires interpretation of full-coverage work, process RSS and ordinary ledger trend. No invented RSS ceiling."
+}

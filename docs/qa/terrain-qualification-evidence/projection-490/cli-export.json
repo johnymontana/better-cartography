@@ -1,0 +1,30 @@
+{
+  "utc": "2026-10-13T14:27:56.380442+00:00",
+  "argv": [
+    "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/debug/carto",
+    "export",
+    "/tmp/m2-490-native/alps-classic.bcarto",
+    "--out",
+    "/tmp/m2-490-native/cli-alps.png",
+    "--format",
+    "png",
+    "--page",
+    "100x100",
+    "--dpi",
+    "300",
+    "--transparent",
+    "--world-file",
+    "--extent",
+    "2597553,1104720,2622897,1120560"
+  ],
+  "exit": 0,
+  "source_tree": "05b46d2f78bde8f05b396ad04627576d8344d816",
+  "tested_merge": "3537b9dc9c2bccfbb7854565016ec17c344bd570",
+  "cli": {
+    "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/debug/carto",
+    "sha256": "23de0b84c15a74031524c19000eebf4de570df6cec8ef8f32e59fb86af13799e",
+    "bytes": 98258248,
+    "profile": "Debug; exact-CI smoke binary"
+  },
+  "scope": "functional comparison only, no latency qualification"
+}

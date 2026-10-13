@@ -24,6 +24,20 @@ impl MapExportControl {
             control: shared::MapExportControl::new()?,
         }))
     }
+    /// Opt-in fixed-size telemetry; call before capture. This uses the shared
+    /// export control, including partial timing evidence after an error.
+    pub fn enable_timings(&self) -> Result<(), EngineError> {
+        self.control.enable_timings()?;
+        Ok(())
+    }
+    pub fn timing_report_json(&self) -> Result<Option<String>, EngineError> {
+        self.control
+            .timings()
+            .map(|timing| {
+                serde_json::to_string(&timing).map_err(|e| EngineError::Failed(e.to_string()))
+            })
+            .transpose()
+    }
     pub fn cancel(&self) {
         self.control.cancel();
     }

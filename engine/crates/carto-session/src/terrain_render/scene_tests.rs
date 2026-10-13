@@ -50,8 +50,15 @@ fn node(operation: TerrainOperation) -> TerrainNode {
     }
 }
 fn setup(alpha: f64) -> (Session, LayerId) {
+    setup_with_nodata(alpha, false)
+}
+fn setup_with_nodata(alpha: f64, all_nodata: bool) -> (Session, LayerId) {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("scene-zero-with-hole.tif");
+    let path = directory.path().join(if all_nodata {
+        "scene-all-nodata.tif"
+    } else {
+        "scene-zero-with-hole.tif"
+    });
     let mut dataset = DriverManager::get_driver_by_name("GTiff")
         .unwrap()
         .create_with_band_type::<f32, _>(&path, SIDE as usize, SIDE as usize, 1)
@@ -62,7 +69,7 @@ fn setup(alpha: f64) -> (Session, LayerId) {
     dataset
         .set_geo_transform(&[EAST, CELL, 0., NORTH, 0., -CELL])
         .unwrap();
-    let mut values = vec![0.; (SIDE * SIDE) as usize];
+    let mut values = vec![if all_nodata { -9999. } else { 0. }; (SIDE * SIDE) as usize];
     // A wide hole, well away from the mask and source boundary. The central
     // probe remains invalid under the declared cubic support policy.
     for y in 8..16 {
@@ -376,6 +383,115 @@ fn managed_zero_dem_without_database_reaches_leased_image_and_cpu_pixels() {
 }
 
 #[test]
+fn all_nodata_managed_dem_finishes_ordinary_scene_and_immutable_export_transparently() {
+    // Keep all scheduler/session owners in the watched thread, so a stalled
+    // all-invalid job cannot make timeout unwinding block on their destruction.
+    let (done, received) = std::sync::mpsc::sync_channel(1);
+    let worker = std::thread::spawn(move || {
+        use crate::map_export::{
+            ExportCommitState, MapExportControl, MapExportFormat, MapExportOptions,
+        };
+        for all_nodata in [false, true] {
+            // Valid zero is the positive control: the same graph must produce
+            // red half-alpha terrain. A skipped layer/empty map cannot pass it.
+            let (mut session, _) = setup_with_nodata(0.5, all_nodata);
+            let (list, viewport) = scene(&mut session, 2056);
+            assert_eq!(session.project.layers.len(), 1);
+            assert!(session.db.is_none());
+            assert_eq!(session.terrain_render_status().len(), 1);
+            let drawn = images(&list.root);
+            assert_eq!(drawn.len(), 1, "all-invalid work still finishes an image");
+            let image = drawn[0];
+            assert_eq!((image.width, image.height), (SIDE, SIDE));
+            assert!(image.rgba.has_owner());
+            let canvas = render_rgba(&list, SIDE, SIDE, None).unwrap();
+            if all_nodata {
+                assert!(image.rgba.iter().all(|&v| v == 0));
+                assert!(canvas.iter().all(|&v| v == 0));
+                let white = render_rgba(&list, SIDE, SIDE, Some(Color::WHITE)).unwrap();
+                assert!(white.iter().all(|&v| v == 255));
+            } else {
+                assert_eq!(pixel(&image.rgba, 8, 32), [255, 0, 0, 128]);
+                close(pixel(&canvas, 8, 32), [255, 0, 0, 128], 1);
+            }
+            let before = session.project_json().unwrap();
+            let history = (
+                session.undo_label().map(str::to_owned),
+                session.redo_label().map(str::to_owned),
+            );
+            let control =
+                MapExportControl::from_terrain(TerrainReadControl::new(128 << 20).unwrap());
+            let export = session
+                .finish_map_export(
+                    session
+                        .capture_map_export(
+                            MapExportOptions {
+                                size: crate::ExportSize::Pixels {
+                                    width: SIDE,
+                                    height: SIDE,
+                                    dpi: 72.,
+                                },
+                                extent: Some(viewport.extent),
+                                format: MapExportFormat::Raster {
+                                    format: crate::RasterFormat::Png,
+                                    bits: 8,
+                                    background: None,
+                                    world_file: false,
+                                },
+                                terrain_layer: None,
+                            },
+                            &control,
+                        )
+                        .unwrap()
+                        .prepare()
+                        .unwrap(),
+                )
+                .unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("ordinary-map.png");
+            let result = export.run(&path, &mut |_| true);
+            assert_eq!(
+                result.publication.state,
+                ExportCommitState::Committed,
+                "{:?}",
+                result.publication.diagnostic
+            );
+            assert!(!result.cancelled);
+            let mut reader =
+                png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()))
+                    .read_info()
+                    .unwrap();
+            let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut pixels).unwrap();
+            assert_eq!((info.width, info.height), (SIDE, SIDE));
+            assert_eq!(info.color_type, png::ColorType::Rgba);
+            pixels.truncate(info.buffer_size());
+            assert_eq!(pixels.len(), (SIDE * SIDE * 4) as usize);
+            if all_nodata {
+                assert!(pixels.iter().all(|&v| v == 0));
+            } else {
+                close(pixel(&pixels, 8, 32), [255, 0, 0, 128], 1);
+            }
+            assert_eq!(session.project_json().unwrap(), before);
+            assert_eq!(
+                (
+                    session.undo_label().map(str::to_owned),
+                    session.redo_label().map(str::to_owned)
+                ),
+                history
+            );
+            drop(result);
+            assert_eq!(control.terrain().used_bytes(), 0);
+        }
+        done.send(()).unwrap();
+    });
+    received
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("ordinary all-nodata scene/export must finish without a stuck pending job");
+    worker.join().unwrap();
+}
+
+#[test]
 fn prepared_vector_mask_and_overlay_share_world_alignment_and_layer_opacity_in_two_crs() {
     let (mut session, terrain) = setup(1.);
     let overlay = add_mask_and_overlay(&mut session, terrain);
@@ -584,7 +700,8 @@ fn actual_metal_consumes_the_same_prepared_scene_as_cpu_and_session_canvas() {
         // Also exercise the real Session draw_canvas entry, including optional
         // database state, Final synchronization, target scale and cached IR.
         let canvas = gpu.texture(SIDE, SIDE);
-        unsafe { session.draw_canvas(&gpu.target(&canvas), 1., viewport.extent, None) }.unwrap();
+        unsafe { session.draw_canvas(&gpu.target(&canvas), 1., viewport.extent, None, false) }
+            .unwrap();
         assert!(session.terrain_render_status().iter().all(|status| {
             status.available_quality == Some(TerrainQuality::Final)
                 && status.displayed_quality == Some(TerrainQuality::Final)

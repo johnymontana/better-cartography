@@ -1,0 +1,91 @@
+{
+  "status": "PASS",
+  "finished_utc": "2026-10-13T15:25:49.378867+00:00",
+  "pr": 489,
+  "source_head": "54036f436fc88d2a559ae8b47c4530332fe2bca8",
+  "source_tree": "871eb23b35a115c04b1cfe47a3276e6f6e3b6a35",
+  "tested_merge": "beea2e6aa9a4cc82ce7c2b66947ad7c00ead577a",
+  "ci_receipt": {
+    "path": "/tmp/m2-488-exact-ci-03/ci-receipt.json",
+    "bytes": 5282,
+    "sha256": "473a6193c43b2ad79f20e5a0856d8b80742fda0b3a5fd2e4677c5496a1b779a0"
+  },
+  "profile": "Debug Swift app with Release Rust engine; CLI smoke product is Debug",
+  "native_checks": [
+    "Alps and Somme current Final canvases inspected",
+    "Entire map PNG160x100mm300dpiWhite, explicit custom bounds and world/PRJ enabled",
+    "Both native exports completed; no resource admission failure",
+    "All1890x1181RGB native/CLI RGBA pixels identical, encodedPNG exact, world/CRS exact and expectedtransform verified",
+    "Both native outputs equal the prior corrected visual replay",
+    "All original/private package files remain exact after native and CLI exports",
+    "App quit confirmed by absent process"
+  ],
+  "evidence": [
+    {
+      "path": "/tmp/m2-488-native/qa-product-receipt.json",
+      "bytes": 80677,
+      "sha256": "bb6cac137a0465886c17ad3f7d2c9d283f47f854ca8e3f69fde7dc5767447eaf"
+    },
+    {
+      "path": "/tmp/m2-488-native/input-preparation.json",
+      "bytes": 2458,
+      "sha256": "695ed4bfdd2d76544e8edef3b2ec7a0f1cace6a142cc7cbd335dadb4cbef07d2"
+    },
+    {
+      "path": "/tmp/m2-488-native/input-and-quit.json",
+      "bytes": 2324,
+      "sha256": "5fbb02870e2e529406ebe587f7453ac55946d4afc2be8e67c42bdef139adfe58"
+    },
+    {
+      "path": "/tmp/m2-488-native/cli-control.json",
+      "bytes": 2274,
+      "sha256": "374eb990ecf29fc42bfb88a575f07f710de2c3affac2563d347fe59a41a35d65"
+    },
+    {
+      "path": "/tmp/m2-488-native/output-comparison.json",
+      "bytes": 7318,
+      "sha256": "98539ad38aa5f45795e8008cc06eb24bc8b5ae6d12b99b3d50ed43548b82fa7c"
+    },
+    {
+      "path": "/tmp/m2-488-native/visual-observations.json",
+      "bytes": 1841,
+      "sha256": "75ff72b4a3797ff6e93bc3986ed3ff4495f6aaa41642cd403c1ca008e6e5e518"
+    },
+    {
+      "path": "/tmp/m2-488-native/alps-export-settings.ax.txt",
+      "bytes": 3493,
+      "sha256": "54ff5747c7d2dd7ea9c1b0498df9c85a73b53f3e4cbc61dee89f1e3301b5d397"
+    },
+    {
+      "path": "/tmp/m2-488-native/somme-export-settings.ax.txt",
+      "bytes": 3490,
+      "sha256": "c7171ade88a0b4689846bf7052c72b9b698f14e06b61b2c083703a35de977afb"
+    },
+    {
+      "path": "/tmp/m2-488-native/alps-export-complete.ax.txt",
+      "bytes": 493,
+      "sha256": "899d5011ff86b3951fc501324ce45c704b96800363886511111a9dc3f488281c"
+    },
+    {
+      "path": "/tmp/m2-488-native/somme-export-complete.ax.txt",
+      "bytes": 496,
+      "sha256": "741088d94318ff80ec651c79658987b431218aa4b2647b441f4ce84c4047949e"
+    },
+    {
+      "path": "/tmp/m2-488-native/alps-export-warnings.ax.txt",
+      "bytes": 532,
+      "sha256": "4dd3c2a0a6175c30f191fecbd821b627ddc92441b5fe6ef311537b0efd93bdd9"
+    },
+    {
+      "path": "/tmp/m2-488-native/somme-export-warnings.ax.txt",
+      "bytes": 530,
+      "sha256": "26cc0489138a4ac5f047e6f9e74689355432885c4c6dec5543be0a822c912774"
+    }
+  ],
+  "limits": [
+    "Functional Debug Swift/Release Rust native checks; no new Release latency/RSS or human quality claim",
+    "Original incomplete CI01projection-race and CI02disk-guard attempts remain retained",
+    "A premature comparator invocation occurred before CLI Somme publication and refused missing input; finalcomparison ran only after bothCLI processes exited0 and passed allchecks",
+    "The first CmdQ left the empty Untitled window; secondquit returned Appquit and processabsence verified. No exitcodeorquittiming claim."
+  ]
+}

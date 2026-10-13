@@ -95,6 +95,7 @@ targets:
       - path: Sources/Inspectors/RasterOptions.swift
       - path: Sources/Inspectors/TerrainRenderStatusText.swift
       - path: Sources/Canvas/LabelGeometry.swift
+      - path: Sources/Canvas/TerrainPresentationInterval.swift
       - path: Sources/Table/AttributeTableModel.swift
       - path: Sources/Table/AttributeTableValues.swift
       - path: Sources/Table/NativeAttributeTable.swift

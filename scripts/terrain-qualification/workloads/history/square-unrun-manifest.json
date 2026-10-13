@@ -1,0 +1,332 @@
+{
+  "version": 1,
+  "status": "SOURCE_ONLY_UNRUN",
+  "base": "e220e49e4f5c86442559609d0b4169501546409a",
+  "measurement_scope": "Terrain v1 #320; no retouch, source refresh, 100M throughput or human-acceptance claim",
+  "output_lattices": [
+    [
+      512,
+      512
+    ],
+    [
+      2048,
+      2048
+    ]
+  ],
+  "final_export": {
+    "format": "png",
+    "page_mm": [
+      100,
+      100
+    ],
+    "dpi": 300,
+    "expected_pixels": [
+      1181,
+      1181
+    ],
+    "bits": 8,
+    "transparent": true,
+    "world_file": true
+  },
+  "native_attempts": {
+    "cold": {
+      "altitude_deg": 45,
+      "state": "new process and source/native handles; OS page cache not claimed cold"
+    },
+    "warm": [
+      {
+        "index": 1,
+        "altitude_deg": 46
+      },
+      {
+        "index": 2,
+        "altitude_deg": 47
+      },
+      {
+        "index": 3,
+        "altitude_deg": 48
+      },
+      {
+        "index": 4,
+        "altitude_deg": 49
+      },
+      {
+        "index": 5,
+        "altitude_deg": 50
+      },
+      {
+        "index": 6,
+        "altitude_deg": 51
+      },
+      {
+        "index": 7,
+        "altitude_deg": 52
+      },
+      {
+        "index": 8,
+        "altitude_deg": 53
+      },
+      {
+        "index": 9,
+        "altitude_deg": 54
+      },
+      {
+        "index": 10,
+        "altitude_deg": 55
+      }
+    ],
+    "quality": "final",
+    "cache_limit_bytes": 134217728,
+    "reason": "Ten distinct accepted altitude edits in one process, each must execute at least one numerical CPU/Metal node. Repeated presentation or all-cache image is unqualified.",
+    "cache_note": "Scheduler requests128MiB, capped at shared ledger limit/4; export executors separately request64MiB on the same process ledger."
+  },
+  "export_attempts": {
+    "cold": 1,
+    "warm": 10,
+    "meaning": "First and ten repeated immutable Final export jobs in one Engine process, same fixed graph. Each job uses its normal fresh 64MiB executor; no cross-job numeric cache claimed. Initial package-open time reported separately."
+  },
+  "workloads": [
+    {
+      "id": "alps-mattertal-classic",
+      "fixture_id": "alps-mattertal",
+      "source_sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+      "source_bytes": 1049710,
+      "source_filename": "alps-mattertal.tif",
+      "license_record": "testdata/terrain/sources.json#alps-mattertal",
+      "processing": {
+        "crs": {
+          "kind": "epsg",
+          "code": 2056
+        },
+        "origin": [
+          2604720.0,
+          1120560.0
+        ],
+        "resolution_m": 30.0,
+        "width": 367,
+        "height": 528
+      },
+      "preprocessing": {
+        "resampling": {
+          "algorithm": "footprint_cubic_v1",
+          "parameters": {
+            "max_axis_samples": 256,
+            "max_contributors": 65536,
+            "max_stencil_residual_px": 0.01
+          }
+        },
+        "void_fill": null
+      },
+      "display_crs": "EPSG:2056",
+      "display_extent": [
+        2602305.0,
+        1104720.0,
+        2618145.0,
+        1120560.0
+      ],
+      "rotation_deg": 0,
+      "map_scale_denominator": 100000.0,
+      "ownership": "managed_copy",
+      "pipeline_file": "alps-mattertal-classic.json",
+      "pipeline_sha256": "b733c7ad98a697bc41235630fa5fedf80f2e13148e01d4176ca6b09ab9c13c11",
+      "warm_edit": {
+        "node_ids": [
+          "00000000-0000-4000-8000-000000000001"
+        ],
+        "parameter_key": "altitude_deg"
+      },
+      "mask": null
+    },
+    {
+      "id": "alps-mattertal-swiss-mask-tint",
+      "fixture_id": "alps-mattertal",
+      "source_sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+      "source_bytes": 1049710,
+      "source_filename": "alps-mattertal.tif",
+      "license_record": "testdata/terrain/sources.json#alps-mattertal",
+      "processing": {
+        "crs": {
+          "kind": "epsg",
+          "code": 2056
+        },
+        "origin": [
+          2604720.0,
+          1120560.0
+        ],
+        "resolution_m": 30.0,
+        "width": 367,
+        "height": 528
+      },
+      "preprocessing": {
+        "resampling": {
+          "algorithm": "footprint_cubic_v1",
+          "parameters": {
+            "max_axis_samples": 256,
+            "max_contributors": 65536,
+            "max_stencil_residual_px": 0.01
+          }
+        },
+        "void_fill": null
+      },
+      "display_crs": "EPSG:2056",
+      "display_extent": [
+        2602305.0,
+        1104720.0,
+        2618145.0,
+        1120560.0
+      ],
+      "rotation_deg": 0,
+      "map_scale_denominator": 100000.0,
+      "ownership": "managed_copy",
+      "pipeline_file": "alps-mattertal-swiss-mask-tint.json",
+      "pipeline_sha256": "71511977cf5b2a7cfb8f672116caed4f4a460861da9362a5db903d39f8e6ece6",
+      "warm_edit": {
+        "node_ids": [
+          "bc320000-0000-4000-8000-000200000003"
+        ],
+        "parameter_key": "altitude_deg",
+        "note": "Edit only the fine Mark altitude; coarse Mark remains 45 degrees and all physical filter/mask/tint settings stay fixed."
+      },
+      "mask": {
+        "layer_placeholder": "00000000-0000-4000-8000-000000000032",
+        "name": "Synthetic qualification mask",
+        "visible": false,
+        "filter": "keep = true",
+        "outer_fraction": [
+          0.25,
+          0.25,
+          0.75,
+          0.75
+        ],
+        "hole_fraction": [
+          0.45,
+          0.45,
+          0.55,
+          0.55
+        ],
+        "semantics": "One literal rectangle with central hole in processing CRS, fractions of original grid edge bounds; synthetic support/performance fixture, no claimed real hydrography."
+      }
+    },
+    {
+      "id": "coast-somme-classic",
+      "fixture_id": "coast-somme",
+      "source_sha256": "543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24",
+      "source_bytes": 1049710,
+      "source_filename": "coast-somme.tif",
+      "license_record": "testdata/terrain/sources.json#coast-somme",
+      "processing": {
+        "crs": {
+          "kind": "epsg",
+          "code": 32631
+        },
+        "origin": [
+          392730.0,
+          5567520.0
+        ],
+        "resolution_m": 30.0,
+        "width": 518,
+        "height": 537
+      },
+      "preprocessing": {
+        "resampling": {
+          "algorithm": "footprint_cubic_v1",
+          "parameters": {
+            "max_axis_samples": 256,
+            "max_contributors": 65536,
+            "max_stencil_residual_px": 0.01
+          }
+        },
+        "void_fill": null
+      },
+      "display_crs": "EPSG:32631",
+      "display_extent": [
+        392445.0,
+        5551410.0,
+        408555.0,
+        5567520.0
+      ],
+      "rotation_deg": 0,
+      "map_scale_denominator": 100000.0,
+      "ownership": "managed_copy",
+      "pipeline_file": "coast-somme-classic.json",
+      "pipeline_sha256": "b733c7ad98a697bc41235630fa5fedf80f2e13148e01d4176ca6b09ab9c13c11",
+      "warm_edit": {
+        "node_ids": [
+          "00000000-0000-4000-8000-000000000001"
+        ],
+        "parameter_key": "altitude_deg"
+      },
+      "mask": null
+    },
+    {
+      "id": "coast-somme-swiss-mask-tint",
+      "fixture_id": "coast-somme",
+      "source_sha256": "543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24",
+      "source_bytes": 1049710,
+      "source_filename": "coast-somme.tif",
+      "license_record": "testdata/terrain/sources.json#coast-somme",
+      "processing": {
+        "crs": {
+          "kind": "epsg",
+          "code": 32631
+        },
+        "origin": [
+          392730.0,
+          5567520.0
+        ],
+        "resolution_m": 30.0,
+        "width": 518,
+        "height": 537
+      },
+      "preprocessing": {
+        "resampling": {
+          "algorithm": "footprint_cubic_v1",
+          "parameters": {
+            "max_axis_samples": 256,
+            "max_contributors": 65536,
+            "max_stencil_residual_px": 0.01
+          }
+        },
+        "void_fill": null
+      },
+      "display_crs": "EPSG:32631",
+      "display_extent": [
+        392445.0,
+        5551410.0,
+        408555.0,
+        5567520.0
+      ],
+      "rotation_deg": 0,
+      "map_scale_denominator": 100000.0,
+      "ownership": "managed_copy",
+      "pipeline_file": "coast-somme-swiss-mask-tint.json",
+      "pipeline_sha256": "404d77e6e3ab9a8b526d400e3e2bb6c41261389d0a707a123f17a27c4e931a39",
+      "warm_edit": {
+        "node_ids": [
+          "bc320000-0000-4000-8000-000200000003"
+        ],
+        "parameter_key": "altitude_deg",
+        "note": "Edit only the fine Mark altitude; coarse Mark remains 45 degrees and all physical filter/mask/tint settings stay fixed."
+      },
+      "mask": {
+        "layer_placeholder": "00000000-0000-4000-8000-000000000032",
+        "name": "Synthetic qualification mask",
+        "visible": false,
+        "filter": "keep = true",
+        "outer_fraction": [
+          0.25,
+          0.25,
+          0.75,
+          0.75
+        ],
+        "hole_fraction": [
+          0.45,
+          0.45,
+          0.55,
+          0.55
+        ],
+        "semantics": "One literal rectangle with central hole in processing CRS, fractions of original grid edge bounds; synthetic support/performance fixture, no claimed real hydrography."
+      }
+    }
+  ]
+}

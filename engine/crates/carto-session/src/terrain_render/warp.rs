@@ -6,7 +6,7 @@
 //! of an output pixel. Unsampled valid islands are not guaranteed. Finite folds
 //! and unresolved curvature are errors, never missing coverage. Color weights
 //! always use the complete output-pixel area, including transparent support.
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use carto_core::{
     display_list::ImagePixels,
@@ -94,9 +94,52 @@ impl Serialize for WarpFallbackReasons {
         self.0.reasons.serialize(serializer)
     }
 }
+/// Fixed aggregate timings, not a per-window trace. Source includes native
+/// read + processing-grid warp. Node CPU is elapsed wall time, not OS CPU time.
+/// `warp_ns` includes these nested spans: do not add them into a total.
+#[derive(Debug, Default, Clone, Copy, Serialize)]
+pub struct WarpTimings {
+    pub source_ns: u64,
+    pub crop_ns: u64,
+    pub node_wall_ns: u64,
+    pub cpu_ns: u64,
+    pub upload_ns: u64,
+    pub gpu_ns: u64,
+    pub readback_ns: u64,
+    pub warp_ns: u64,
+    pub saturated: bool,
+}
+impl WarpTimings {
+    fn add(target: &mut u64, value: u64, saturated: &mut bool) {
+        match target.checked_add(value) {
+            Some(sum) => *target = sum,
+            None => {
+                *target = u64::MAX;
+                *saturated = true;
+            }
+        }
+    }
+    fn capture(&mut self, stats: &ExecutionStats) {
+        Self::add(&mut self.source_ns, stats.source_ns, &mut self.saturated);
+        Self::add(&mut self.crop_ns, stats.crop_ns, &mut self.saturated);
+        for node in &stats.nodes {
+            Self::add(&mut self.node_wall_ns, node.wall_ns, &mut self.saturated);
+            Self::add(&mut self.cpu_ns, node.cpu_ns, &mut self.saturated);
+            Self::add(&mut self.upload_ns, node.upload_ns, &mut self.saturated);
+            Self::add(&mut self.gpu_ns, node.gpu_ns, &mut self.saturated);
+            Self::add(&mut self.readback_ns, node.readback_ns, &mut self.saturated);
+        }
+    }
+}
+
+pub(super) fn elapsed_ns(start: Instant) -> u64 {
+    start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct WarpStats {
     pub limits: WarpLimits,
+    pub timings: WarpTimings,
     pub output_pixels: u64,
     pub transform_samples: u64,
     pub candidate_contributions: u64,
@@ -121,6 +164,7 @@ pub struct WarpStats {
 pub(super) fn empty_stats(control: &TerrainReadControl) -> Result<WarpStats> {
     Ok(WarpStats {
         limits: WarpLimits::default(),
+        timings: WarpTimings::default(),
         output_pixels: 0,
         transform_samples: 0,
         candidate_contributions: 0,
@@ -193,6 +237,7 @@ pub(super) fn render_with_limits(
     control: &TerrainReadControl,
     limits: WarpLimits,
 ) -> Result<WarpedTerrainImage> {
+    let warp_started = Instant::now();
     limits.validate()?;
     control.check_cancelled()?;
     output.validate().map_err(|e| invalid(&e.to_string()))?;
@@ -279,7 +324,8 @@ pub(super) fn render_with_limits(
         }
     }
     control.check_cancelled()?;
-    let stats = reader.finish(count, sampler.contributions(), adaptive);
+    let mut stats = reader.finish(count, sampler.contributions(), adaptive);
+    stats.timings.warp_ns = elapsed_ns(warp_started);
     Ok(WarpedTerrainImage {
         pixels: ImagePixels::with_terrain_owner(pixels, owner, plan.quality()),
         stats,
@@ -323,6 +369,7 @@ struct CachedWindow {
 }
 #[derive(Default)]
 struct WindowStats {
+    timings: WarpTimings,
     executed: u64,
     hits: u64,
     executor_hits: u64,
@@ -452,6 +499,7 @@ impl<'a> WindowReader<'a> {
         )
     }
     fn capture_stats(&mut self, stats: &ExecutionStats) -> Result<()> {
+        self.stats.timings.capture(stats);
         self.stats.executor_hits += stats.cache_hits;
         for node in &stats.nodes {
             let i = match node.backend {
@@ -496,6 +544,7 @@ impl<'a> WindowReader<'a> {
     fn finish(self, count: u64, contributions: u64, adaptive: AdaptiveStats) -> WarpStats {
         WarpStats {
             limits: self.limits,
+            timings: self.stats.timings,
             output_pixels: count,
             transform_samples: adaptive.samples,
             candidate_contributions: contributions,
@@ -1229,5 +1278,55 @@ mod tests {
         assert!((0.1..0.9).contains(&color[3]), "rim alpha {}", color[3]);
         assert!(stats.max_discarded <= 1. / 1024.);
         assert!(stats.depth <= DOMAIN_DEPTH);
+    }
+}
+
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+    use carto_terrain::executor::NodeTiming;
+    #[test]
+    fn aggregate_timings_preserve_nested_stages_and_signal_overflow() {
+        let stats = ExecutionStats {
+            source_ns: 2,
+            crop_ns: 3,
+            nodes: vec![NodeTiming {
+                node: "test".into(),
+                backend: ActualBackend::Metal,
+                fallback: None,
+                wall_ns: 101,
+                cpu_ns: 5,
+                upload_ns: 7,
+                gpu_ns: 11,
+                readback_ns: 13,
+                output_bytes: 64,
+            }],
+            ..ExecutionStats::default()
+        };
+        let mut timings = WarpTimings::default();
+        timings.capture(&stats);
+        timings.capture(&stats);
+        assert_eq!(
+            (timings.source_ns, timings.crop_ns, timings.node_wall_ns),
+            (4, 6, 202)
+        );
+        assert_eq!(
+            (
+                timings.cpu_ns,
+                timings.upload_ns,
+                timings.gpu_ns,
+                timings.readback_ns
+            ),
+            (10, 14, 22, 26)
+        );
+        assert_eq!(
+            timings.warp_ns, 0,
+            "inclusive warp span is sampled independently"
+        );
+        assert!(!timings.saturated);
+        timings.source_ns = u64::MAX;
+        timings.capture(&stats);
+        assert_eq!(timings.source_ns, u64::MAX);
+        assert!(timings.saturated);
     }
 }

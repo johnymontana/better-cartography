@@ -1,0 +1,2205 @@
+{
+  "status": "PASS",
+  "scope": "Postmeasurement file/hash/decode/CRS audit only; no jobs rerun",
+  "original_report": {
+    "path": "/tmp/m2-320-final-qualification-02/exports/report.json",
+    "bytes": 759019,
+    "sha256": "1c24e8d05994f6163de3a954fc7fdae49442ac69005b602768c69660b0e65852"
+  },
+  "dependencies": {
+    "python": "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "Pillow": "12.3.0",
+    "Pillow_path": "/tmp/m2-320-final-qualification-01/report-python/PIL/__init__.py",
+    "GDAL": "GDAL 3.13.1 \"Iowa City\", released 2026/06/01"
+  },
+  "cohorts": [
+    {
+      "workload": "alps-mattertal-classic",
+      "all_eleven_decoded_images_equal": true,
+      "attempts": [
+        {
+          "index": 0,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-00.png",
+              "bytes": 298290,
+              "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-00.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-00.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-01.png",
+              "bytes": 298290,
+              "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-01.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-01.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-02.png",
+              "bytes": 298290,
+              "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-02.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-02.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 3,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-03.png",
+              "bytes": 298290,
+              "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-03.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-03.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-04.png",
+              "bytes": 298290,
+              "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-04.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-04.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-05.png",
+              "bytes": 298290,
+              "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-05.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-05.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-06.png",
+              "bytes": 298290,
+              "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-06.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-06.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-07.png",
+              "bytes": 298290,
+              "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-07.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-07.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-08.png",
+              "bytes": 298290,
+              "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-08.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-08.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-09.png",
+              "bytes": 298290,
+              "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-09.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-09.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "3c2efef9a546b7cfe912e50fe924138c49abc637910cc8d6330b93df910a5752",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-10.png",
+              "bytes": 298290,
+              "sha256": "9d013da5e1fb06f87672ff937c997831bb66e9bbfc1de78c737fac54de2654e6"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-10.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-classic/job/sample-10.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "workload": "alps-mattertal-swiss-mask-tint",
+      "all_eleven_decoded_images_equal": true,
+      "attempts": [
+        {
+          "index": 0,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "6e87468ef503ef5148495c93a2475fa2ce1bfb282c1cf7115d99d8a486394d03",
+          "alpha_extrema": [
+            0,
+            243
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-00.png",
+              "bytes": 362199,
+              "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-00.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-00.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "6e87468ef503ef5148495c93a2475fa2ce1bfb282c1cf7115d99d8a486394d03",
+          "alpha_extrema": [
+            0,
+            243
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-01.png",
+              "bytes": 362199,
+              "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-01.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-01.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "6e87468ef503ef5148495c93a2475fa2ce1bfb282c1cf7115d99d8a486394d03",
+          "alpha_extrema": [
+            0,
+            243
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-02.png",
+              "bytes": 362199,
+              "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-02.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-02.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 3,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "6e87468ef503ef5148495c93a2475fa2ce1bfb282c1cf7115d99d8a486394d03",
+          "alpha_extrema": [
+            0,
+            243
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-03.png",
+              "bytes": 362199,
+              "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-03.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-03.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "6e87468ef503ef5148495c93a2475fa2ce1bfb282c1cf7115d99d8a486394d03",
+          "alpha_extrema": [
+            0,
+            243
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-04.png",
+              "bytes": 362199,
+              "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-04.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-04.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "6e87468ef503ef5148495c93a2475fa2ce1bfb282c1cf7115d99d8a486394d03",
+          "alpha_extrema": [
+            0,
+            243
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-05.png",
+              "bytes": 362199,
+              "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-05.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-05.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "6e87468ef503ef5148495c93a2475fa2ce1bfb282c1cf7115d99d8a486394d03",
+          "alpha_extrema": [
+            0,
+            243
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-06.png",
+              "bytes": 362199,
+              "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-06.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-06.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "6e87468ef503ef5148495c93a2475fa2ce1bfb282c1cf7115d99d8a486394d03",
+          "alpha_extrema": [
+            0,
+            243
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-07.png",
+              "bytes": 362199,
+              "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-07.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-07.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "6e87468ef503ef5148495c93a2475fa2ce1bfb282c1cf7115d99d8a486394d03",
+          "alpha_extrema": [
+            0,
+            243
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-08.png",
+              "bytes": 362199,
+              "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-08.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-08.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "6e87468ef503ef5148495c93a2475fa2ce1bfb282c1cf7115d99d8a486394d03",
+          "alpha_extrema": [
+            0,
+            243
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-09.png",
+              "bytes": 362199,
+              "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-09.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-09.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "6e87468ef503ef5148495c93a2475fa2ce1bfb282c1cf7115d99d8a486394d03",
+          "alpha_extrema": [
+            0,
+            243
+          ],
+          "worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "expected_worldfile": [
+            21.45977984758679,
+            0.0,
+            0.0,
+            -21.45977984758679,
+            2597563.7298899237,
+            1125301.2701100763
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:2056",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-10.png",
+              "bytes": 362199,
+              "sha256": "74922df077bd5cdf8f7e3669ca3b3f5fddf1fea5809f7117d2701d5192e86fd2"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-10.pgw",
+              "bytes": 79,
+              "sha256": "5bc574894192e3f8151dfe7a4c4e8137fce550ff5bc580c49205263f07c1fbe4"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/alps-mattertal-swiss-mask-tint/job/sample-10.prj",
+              "bytes": 470,
+              "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "workload": "coast-somme-classic",
+      "all_eleven_decoded_images_equal": true,
+      "attempts": [
+        {
+          "index": 0,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "22fa6d55bfed0fd224028ec88e0346a4fe145e214784a30802a208c106dc3954",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-00.png",
+              "bytes": 169208,
+              "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-00.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-00.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "22fa6d55bfed0fd224028ec88e0346a4fe145e214784a30802a208c106dc3954",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-01.png",
+              "bytes": 169208,
+              "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-01.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-01.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "22fa6d55bfed0fd224028ec88e0346a4fe145e214784a30802a208c106dc3954",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-02.png",
+              "bytes": 169208,
+              "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-02.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-02.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 3,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "22fa6d55bfed0fd224028ec88e0346a4fe145e214784a30802a208c106dc3954",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-03.png",
+              "bytes": 169208,
+              "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-03.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-03.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "22fa6d55bfed0fd224028ec88e0346a4fe145e214784a30802a208c106dc3954",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-04.png",
+              "bytes": 169208,
+              "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-04.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-04.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "22fa6d55bfed0fd224028ec88e0346a4fe145e214784a30802a208c106dc3954",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-05.png",
+              "bytes": 169208,
+              "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-05.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-05.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "22fa6d55bfed0fd224028ec88e0346a4fe145e214784a30802a208c106dc3954",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-06.png",
+              "bytes": 169208,
+              "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-06.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-06.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "22fa6d55bfed0fd224028ec88e0346a4fe145e214784a30802a208c106dc3954",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-07.png",
+              "bytes": 169208,
+              "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-07.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-07.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "22fa6d55bfed0fd224028ec88e0346a4fe145e214784a30802a208c106dc3954",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-08.png",
+              "bytes": 169208,
+              "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-08.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-08.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "22fa6d55bfed0fd224028ec88e0346a4fe145e214784a30802a208c106dc3954",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-09.png",
+              "bytes": 169208,
+              "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-09.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-09.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "22fa6d55bfed0fd224028ec88e0346a4fe145e214784a30802a208c106dc3954",
+          "alpha_extrema": [
+            0,
+            255
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-10.png",
+              "bytes": 169208,
+              "sha256": "0ac4a0c2110223f806b89a256f128186bb5b9e76ac156e9a3116867f52ba928f"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-10.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-classic/job/sample-10.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "workload": "coast-somme-swiss-mask-tint",
+      "all_eleven_decoded_images_equal": true,
+      "attempts": [
+        {
+          "index": 0,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "eadf339709634ad493c6514faf61f1f831beabed56e268ea725c491b36ed7f0b",
+          "alpha_extrema": [
+            0,
+            236
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-00.png",
+              "bytes": 357031,
+              "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-00.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-00.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "eadf339709634ad493c6514faf61f1f831beabed56e268ea725c491b36ed7f0b",
+          "alpha_extrema": [
+            0,
+            236
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-01.png",
+              "bytes": 357031,
+              "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-01.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-01.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "eadf339709634ad493c6514faf61f1f831beabed56e268ea725c491b36ed7f0b",
+          "alpha_extrema": [
+            0,
+            236
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-02.png",
+              "bytes": 357031,
+              "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-02.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-02.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 3,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "eadf339709634ad493c6514faf61f1f831beabed56e268ea725c491b36ed7f0b",
+          "alpha_extrema": [
+            0,
+            236
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-03.png",
+              "bytes": 357031,
+              "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-03.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-03.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "eadf339709634ad493c6514faf61f1f831beabed56e268ea725c491b36ed7f0b",
+          "alpha_extrema": [
+            0,
+            236
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-04.png",
+              "bytes": 357031,
+              "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-04.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-04.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "eadf339709634ad493c6514faf61f1f831beabed56e268ea725c491b36ed7f0b",
+          "alpha_extrema": [
+            0,
+            236
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-05.png",
+              "bytes": 357031,
+              "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-05.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-05.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "eadf339709634ad493c6514faf61f1f831beabed56e268ea725c491b36ed7f0b",
+          "alpha_extrema": [
+            0,
+            236
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-06.png",
+              "bytes": 357031,
+              "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-06.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-06.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "eadf339709634ad493c6514faf61f1f831beabed56e268ea725c491b36ed7f0b",
+          "alpha_extrema": [
+            0,
+            236
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-07.png",
+              "bytes": 357031,
+              "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-07.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-07.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "eadf339709634ad493c6514faf61f1f831beabed56e268ea725c491b36ed7f0b",
+          "alpha_extrema": [
+            0,
+            236
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-08.png",
+              "bytes": 357031,
+              "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-08.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-08.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "eadf339709634ad493c6514faf61f1f831beabed56e268ea725c491b36ed7f0b",
+          "alpha_extrema": [
+            0,
+            236
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-09.png",
+              "bytes": 357031,
+              "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-09.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-09.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "dimensions": [
+            1181,
+            1181
+          ],
+          "mode": "RGBA",
+          "decoded_rgba_sha256": "eadf339709634ad493c6514faf61f1f831beabed56e268ea725c491b36ed7f0b",
+          "alpha_extrema": [
+            0,
+            236
+          ],
+          "worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "expected_worldfile": [
+            21.825571549534292,
+            0.0,
+            0.0,
+            -21.825571549534292,
+            387622.9127857748,
+            5572342.087214225
+          ],
+          "worldfile_exact": true,
+          "display_crs": "EPSG:32631",
+          "gdal_crs_equivalent": true,
+          "files": [
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-10.png",
+              "bytes": 357031,
+              "sha256": "fb08786a0ed0d8b8b319d2f5969a50c16c02a028e8f619010b989da77a095532"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-10.pgw",
+              "bytes": 79,
+              "sha256": "60fe8d1620f1fd2b397f14c214a7c5d9505f072246b8fcf8205fc07579236b83"
+            },
+            {
+              "path": "/tmp/m2-320-final-qualification-02/exports/coast-somme-swiss-mask-tint/job/sample-10.prj",
+              "bytes": 400,
+              "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "pngs_decoded": 44,
+  "files_hash_verified": 132,
+  "sidecars_hash_verified": 88,
+  "original_report_unchanged": true,
+  "limits": [
+    "No new visual cartography or numerical algorithm oracle; exact dimensions/content presence, encoded/decoded within-cohort equality, file integrity and declared georeferencing checked.",
+    "Exact parsed world-file equality uses the declared100mm-square aspect fit; no new numerical tolerance or threshold."
+  ]
+}

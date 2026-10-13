@@ -3221,7 +3221,22 @@ impl Session {
         kind: FrameKind,
     ) -> Result<(), SessionError> {
         // SAFETY: forwarded from the caller.
-        unsafe { self.draw_canvas(target, scale, extent, Some(kind)) }
+        unsafe { self.draw_canvas(target, scale, extent, Some(kind), false) }.map(|_| ())
+    }
+
+    /// Same canvas path with an atomic, bounded submitted-image receipt.
+    /// # Safety
+    /// Identical to [`Self::render_into_texture`]. Reporting performs no extra draw.
+    pub unsafe fn render_into_texture_with_report(
+        &mut self,
+        target: &MetalTarget,
+        scale: f64,
+        extent: Bbox,
+        kind: FrameKind,
+    ) -> Result<terrain_render::TerrainCanvasReport, SessionError> {
+        // SAFETY: forwarded unchanged from the caller.
+        unsafe { self.draw_canvas(target, scale, extent, Some(kind), true) }?
+            .ok_or_else(|| SessionError::Other("canvas report was not captured".into()))
     }
 
     /// Draw a canvas frame; `kind` `None` waits for the scene of exactly
@@ -3236,7 +3251,8 @@ impl Session {
         scale: f64,
         extent: Bbox,
         kind: Option<FrameKind>,
-    ) -> Result<(), SessionError> {
+        capture_report: bool,
+    ) -> Result<Option<terrain_render::TerrainCanvasReport>, SessionError> {
         let scale = if scale.is_finite() && scale > 0.0 {
             scale
         } else {
@@ -3261,6 +3277,7 @@ impl Session {
             .set_terrain_target(Some((target.width, target.height, scale)));
         let cache_dir = self.raster_package_dir().map(Path::to_path_buf);
         self.scene.set_package_dir(cache_dir.as_deref());
+        let scene_query_started = std::time::Instant::now();
         let frame = match kind {
             Some(kind) => self.scene.frame_with_optional_database(
                 self.db.as_ref(),
@@ -3274,6 +3291,10 @@ impl Session {
                 viewport,
             )?,
         };
+        let scene_query_ns = scene_query_started
+            .elapsed()
+            .as_nanos()
+            .min(u128::from(u64::MAX)) as u64;
         if *self.last_warnings.borrow() != frame.list.warnings {
             self.last_warnings.replace(frame.list.warnings.clone());
         }
@@ -3285,6 +3306,7 @@ impl Session {
         self.canvas_labels.transform = Some(frame.transform);
         self.canvas_labels.viewport = Some(viewport);
         let transform = frame.transform.then_scale(scale);
+        let render_submit_started = std::time::Instant::now();
         // SAFETY: forwarded from the caller.
         unsafe {
             with_shared_renderer(target.device, target.queue, |renderer| {
@@ -3297,10 +3319,31 @@ impl Session {
                 )
             })
         }?;
+        let render_submit_ns = render_submit_started
+            .elapsed()
+            .as_nanos()
+            .min(u128::from(u64::MAX)) as u64;
         if let Some(terrain) = &self.terrain_scene {
             terrain.record_submitted(&self.project, frame.list);
         }
-        Ok(())
+        let report = if capture_report {
+            let mut report = match &self.terrain_scene {
+                Some(terrain) => terrain.submitted_report(
+                    &self.project,
+                    frame.list,
+                    target.width,
+                    target.height,
+                )?,
+                None => terrain_render::TerrainCanvasReport::empty(target.width, target.height),
+            };
+            report.stale = frame.stale;
+            report.scene_query_ns = scene_query_ns;
+            report.render_submit_ns = render_submit_ns;
+            Some(report)
+        } else {
+            None
+        };
+        Ok(report)
     }
 
     /// Whether the last [`render_into_texture`](Self::render_into_texture)
@@ -3340,7 +3383,7 @@ impl Session {
         let texture = gpu.texture(width, height);
         let extent = self.project.view.extent;
         // SAFETY: the offscreen device, queue and texture outlive the call.
-        unsafe { self.draw_canvas(&gpu.target(&texture), 1.0, extent, None) }?;
+        unsafe { self.draw_canvas(&gpu.target(&texture), 1.0, extent, None, false) }?;
         Ok(gpu.read_png(&texture)?)
     }
 

@@ -12,7 +12,7 @@ use crate::project::LayerId;
 use crate::style::Color;
 
 mod image_pixels;
-pub use image_pixels::ImagePixels;
+pub use image_pixels::{ImagePixels, TerrainImageOrigin};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DisplayList {

@@ -1,0 +1,61 @@
+{
+  "utc": "2026-10-13T15:22:58.669615+00:00",
+  "qa_process_absent": true,
+  "quit_observation": "First CmdQ returned remaining empty Untitled window; second CmdQ returned Computer Use App quit; process listing confirms absence. No exit code claimed.",
+  "maps": [
+    {
+      "map": "Alps visual",
+      "original_exact": true,
+      "native_exact": true,
+      "native_inventory": {
+        "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+          "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+          "bytes": 1049710
+        },
+        "assets/terrain/8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882.bin": {
+          "sha256": "8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882",
+          "bytes": 729
+        },
+        "data.duckdb": {
+          "sha256": "32011919e70a6c8d61e6828b08201a2d72979f4f44e728f3e45675cd0f6d6658",
+          "bytes": 2371584
+        },
+        "manifest.json": {
+          "sha256": "809deadf38cdb14a71a399c8aaf1a92afd9afa34ebb1932da1b45053900a28fb",
+          "bytes": 105
+        },
+        "project.json": {
+          "sha256": "1f24df92dbec96b9c0ed4aab235ca504276dcd8a0ab0bfad2a52bc97aa5892c6",
+          "bytes": 23602
+        }
+      }
+    },
+    {
+      "map": "Somme visual",
+      "original_exact": true,
+      "native_exact": true,
+      "native_inventory": {
+        "assets/terrain/543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24.tif": {
+          "sha256": "543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24",
+          "bytes": 1049710
+        },
+        "assets/terrain/8a6056d3b7b4bb53ee8d3b5984f56de371ce2a0a047425c895c9ca0ee454d3de.bin": {
+          "sha256": "8a6056d3b7b4bb53ee8d3b5984f56de371ce2a0a047425c895c9ca0ee454d3de",
+          "bytes": 729
+        },
+        "data.duckdb": {
+          "sha256": "b74c0b9929786ad53fc84bfb8aa3e8c99726804d90b5699d0b69a78d5b3476d6",
+          "bytes": 3682304
+        },
+        "manifest.json": {
+          "sha256": "80b40426c4aaac2d6c9905a62c836e2027fa7416e8e61e20b5c3b6c1c198e837",
+          "bytes": 105
+        },
+        "project.json": {
+          "sha256": "6bb29ebfc2abfb651defb433df2f91e2914df0eafa4e8c67d1803a33bb7300bc",
+          "bytes": 23122
+        }
+      }
+    }
+  ]
+}

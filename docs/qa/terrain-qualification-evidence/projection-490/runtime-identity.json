@@ -1,0 +1,6 @@
+{
+  "utc": "2026-10-13T14:26:58.681011+00:00",
+  "process": "78105 /private/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app/Contents/MacOS/Better Cartography",
+  "qa_receipt": "/tmp/m2-490-native/qa-product-receipt.json",
+  "launched_using": "CUA getApp, then native File Open on private input"
+}

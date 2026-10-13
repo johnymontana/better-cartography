@@ -1,5 +1,7 @@
 use super::{
-    ExportLayout, ExportPublication, MapExportFormat, MapExportJob, publication::StagedExport,
+    ExportLayout, ExportPublication, MapExportControl, MapExportFormat, MapExportJob,
+    publication::StagedExport,
+    timing::{Phase, Span, Timings},
 };
 use crate::{ExportProgress, RasterFormat, SessionError, terrain_render::TerrainRenderWorker};
 use carto_core::{
@@ -30,14 +32,22 @@ pub(super) struct ExportWork {
     contributions: u64,
     transforms: u64,
     windows: u64,
+    timing: Option<Timings>,
 }
 impl ExportWork {
+    pub fn new(control: &MapExportControl) -> Self {
+        Self {
+            timing: control.measurement(),
+            ..Self::default()
+        }
+    }
     pub fn render(
         &mut self,
         worker: &mut TerrainRenderWorker,
         executor: &mut TerrainExecutor,
         grid: carto_render::terrain_scene::TerrainOutputGrid,
     ) -> Result<crate::terrain_render::ImmutableTerrainImage, SessionError> {
+        let _span = Span::new(self.timing.clone(), Phase::TerrainRender);
         let mut limits = crate::terrain_render::WarpLimits::default();
         limits.max_total_contributions = limits
             .max_total_contributions
@@ -57,6 +67,9 @@ impl ExportWork {
             ));
         }
         let image = worker.render_with_limits(executor, grid, limits)?;
+        if let Some(timing) = &self.timing {
+            timing.completed_warp(&image.stats);
+        }
         self.contributions += image.stats.candidate_contributions;
         self.transforms += image.stats.transform_samples;
         self.windows += image.stats.executed_windows;
@@ -81,6 +94,7 @@ pub(super) struct ExportStrips {
     pub layout: ExportLayout,
     pub control: TerrainReadControl,
     pub executor: TerrainExecutor,
+    measurement: MapExportControl,
     background: Option<carto_core::style::Color>,
     strip: Strip,
     next_y: u32,
@@ -180,6 +194,7 @@ impl ExportStrips {
         bits: u8,
         background: Option<carto_core::style::Color>,
     ) -> Result<Self, SessionError> {
+        let _span = job.measurement.phase(Phase::WorkerOpen);
         job.control.check_cancelled()?;
         let layout = job.layout;
         if u64::from(layout.width) * u64::from(layout.height) > MAX_PAGE_PIXELS
@@ -231,7 +246,8 @@ impl ExportStrips {
                 rgba: bytes,
             },
             next_y: 0,
-            work: ExportWork::default(),
+            work: ExportWork::new(&job.measurement),
+            measurement: job.measurement,
             _working: working,
             _metadata: job._metadata,
             _scene: job._scene_memory,
@@ -308,6 +324,7 @@ impl StripSource for ExportStrips {
         for x in (0..self.layout.width).step_by(TILE as usize) {
             let width = TILE.min(self.layout.width - x);
             self.hydrate(x, y, width, height).map_err(error)?;
+            let compose_span = self.measurement.phase(Phase::Composition);
             let tile = render_export_tile(
                 &self.scene,
                 [x, y, width, height],
@@ -323,8 +340,12 @@ impl StripSource for ExportStrips {
                         ..(row_index + 1) * width as usize * sample],
                 );
             }
+            drop(compose_span);
         }
         self.next_y += height;
+        if let Some(timing) = self.measurement.measurement() {
+            timing.strip();
+        }
         Ok(Some(&self.strip))
     }
 }
@@ -335,10 +356,12 @@ impl MapExportJob {
         path: &Path,
         progress: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> MapExportResult {
+        let measurement = self.measurement.clone();
+        let run_span = measurement.phase(Phase::Run);
         let layout = self.layout;
         let warnings = self.scene.warnings.clone();
         let control = self.control.clone();
-        match self.run_staged(path, progress) {
+        let result = match self.run_staged(path, progress) {
             Ok(mut result) => {
                 result.cancelled = result.publication.state
                     == super::ExportCommitState::Uncommitted
@@ -362,7 +385,12 @@ impl MapExportJob {
                 cancelled: control.check_cancelled().is_err()
                     || matches!(error, SessionError::Cancelled),
             },
+        };
+        drop(run_span);
+        if let Some(timing) = measurement.measurement() {
+            timing.outcome(result.publication.state == super::ExportCommitState::Committed);
         }
+        result
     }
 
     fn run_staged(
@@ -379,6 +407,7 @@ impl MapExportJob {
         else {
             return self.run_svg(path, progress);
         };
+        let measurement = self.measurement.clone();
         let crs = self.crs.to_auth_string();
         let layout = self.layout;
         let control = self.control.clone();
@@ -398,6 +427,7 @@ impl MapExportJob {
         };
         match format {
             RasterFormat::Png => {
+                let setup_span = measurement.phase(Phase::EncoderWrite);
                 let out = BufWriter::new(png_file(staging.main()).map_err(io)?);
                 let mut png = PngWriter::new(
                     out,
@@ -407,16 +437,22 @@ impl MapExportJob {
                     layout.dpi,
                 )
                 .map_err(io)?;
+                drop(setup_span);
                 while let Some(strip) = strips.next_strip()? {
-                    png.write_strip(strip).map_err(io)?;
+                    {
+                        let _span = measurement.phase(Phase::EncoderWrite);
+                        png.write_strip(strip).map_err(io)?;
+                    }
                     if !step() {
                         return Err(SessionError::Cancelled);
                     }
                 }
+                let _span = measurement.phase(Phase::EncoderFinish);
                 let mut out = png.finish().map_err(io)?;
                 out.flush().map_err(io)?;
             }
             RasterFormat::Tiff { compression } => {
+                let setup_span = measurement.phase(Phase::EncoderWrite);
                 let mut tiff = carto_data::GeoTiffWriter::create(
                     staging.main(),
                     carto_data::GeoTiffLayout {
@@ -430,16 +466,22 @@ impl MapExportJob {
                     &carto_data::crs_wkt(&crs)?,
                     layout.dpi,
                 )?;
+                drop(setup_span);
                 while let Some(strip) = strips.next_strip()? {
                     control.check_cancelled()?;
-                    tiff.write_strip(strip.y, strip.height, &strip.rgba)?;
+                    {
+                        let _span = measurement.phase(Phase::EncoderWrite);
+                        tiff.write_strip(strip.y, strip.height, &strip.rgba)?;
+                    }
                     if !step() {
                         return Err(SessionError::Cancelled);
                     }
                 }
+                let _span = measurement.phase(Phase::EncoderFinish);
                 tiff.finish()?;
             }
             RasterFormat::Jpeg { quality } => {
+                let _span = measurement.phase(Phase::JpegStream);
                 let out = BufWriter::new(std::fs::File::create(staging.main()).map_err(io)?);
                 match carto_render::write_jpeg(&mut strips, out, quality, layout.dpi, &mut |_| {
                     step()
@@ -450,6 +492,7 @@ impl MapExportJob {
                 }
             }
         }
+        let sidecar_span = measurement.phase(Phase::Sidecars);
         if world_file || matches!(format, RasterFormat::Jpeg { .. }) {
             let world = staging
                 .companion(path.with_extension(format.world_file_extension()))
@@ -458,9 +501,12 @@ impl MapExportJob {
             let prj = staging.companion(path.with_extension("prj")).map_err(io)?;
             std::fs::write(prj, carto_data::crs_esri_wkt(&crs)?).map_err(io)?;
         }
+        drop(sidecar_span);
         let warnings = std::mem::take(&mut strips.scene.warnings);
         drop(strips);
+        let publication_span = measurement.phase(Phase::Publication);
         let publication = staging.publish(|| control.check_cancelled().is_err());
+        drop(publication_span);
         Ok(MapExportResult {
             publication,
             layout,

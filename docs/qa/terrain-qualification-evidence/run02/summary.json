@@ -1,0 +1,69 @@
+{
+  "status": "MEASURED_AND_NATIVE_TECHNICAL_CRITERIA_SUPPORTED",
+  "source": {
+    "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+    "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+    "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+    "clean": true,
+    "manifest": {
+      "path": "/private/tmp/m2-320-final-qualification-02/final-source-manifest.json",
+      "bytes": 423833,
+      "sha256": "bcc4372a3eb608a35b5640a500875331987e16f5833a79eebe3447c01d8489b7"
+    }
+  },
+  "artifact_sha256": "fd865bf2227e07f2a3a170d51ff0c9e0f1fc0abf662a8cac967bb6e245931fe8",
+  "counts": {
+    "previews": 88,
+    "exports": 44,
+    "memory": 3,
+    "export_cancel": 3,
+    "export_output_files": 132,
+    "export_pngs": 44,
+    "export_sidecars": 88
+  },
+  "preview": {
+    "complete_valid_cohorts": 8,
+    "original_2048_le2s_unmet": 4,
+    "owner_2048_lt3s_accepted": 4,
+    "owner_quote": "For the 2 second target here, anything under 3 seconds is acceptable"
+  },
+  "exports": {
+    "committed": 44,
+    "actual_hash_decode_crs_validation": "PASS",
+    "file_hashes_verified": 132
+  },
+  "memory": {
+    "engineering_result": "BOUNDED_WORKING_SET_SUPPORTED_FOR_DECLARED_SERIES",
+    "raw_reducer_gate_unchanged": "PENDING_ENGINEERING_INTERPRETATION",
+    "cases": 3,
+    "ratios": {
+      "area_first_to_last": 64,
+      "rss_first_to_last": 1.7663621708758732,
+      "ledger_first_to_last": 1.3162452634831263,
+      "area_middle_to_last": 4,
+      "rss_middle_to_last": 1.0191604142121908,
+      "ledger_middle_to_last": 0.9999999399857226,
+      "prepared_live_spread_bytes": 270
+    },
+    "normal_ledger_bytes": 536870912,
+    "issue_cap_bytes": 2147483648,
+    "scope": "Observed fixed-graph, full-source series only; no 16 GiB hardware, asymptotic bound or total GPU residency claim."
+  },
+  "cancel": {
+    "status": "THREE_EXPORT_CANCEL_TRIALS_PASS",
+    "maximum_owned_return_upper_ns": 3843333,
+    "gate_ns": 1000000000,
+    "scope": "After first encoded strip; lease baseline checked before fresh retry. Historical 18-case matrix and import supplement retained."
+  },
+  "historical": "Original 501f439 measurements, Pillow reporting failures and additive validation, import NOT_EXERCISED rows and supplement, native limits, and accepted #488/#490 remain separate and unchanged.",
+  "native": {
+    "status": "PASS",
+    "receipt": "native/acceptance.json",
+    "receipt_sha256": "3f3d31b5eb93fa6f4c60900a680febc2af9a52675dedf101deceed0d5024e891"
+  },
+  "gate_records": {
+    "exact_current_base_ci_and_merge": "https://github.com/johnymontana/better-cartography/pull/487",
+    "bounded_owner_handoff": "https://github.com/johnymontana/better-cartography/issues/40",
+    "scope": "These live records establish closure; measurements alone do not."
+  }
+}

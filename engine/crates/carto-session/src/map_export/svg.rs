@@ -2,6 +2,7 @@ use super::{
     MapExportFormat, MapExportJob,
     publication::StagedExport,
     raster::{ExportStrips, ExportWork, MapExportResult, TILE},
+    timing::Phase,
 };
 use crate::{ExportProgress, SessionError};
 use carto_core::display_list::{Group, ImageItem, Item, Path as ClipPath};
@@ -30,6 +31,7 @@ impl MapExportJob {
         let MapExportFormat::Svg(options) = self.options.format else {
             unreachable!()
         };
+        let measurement = self.measurement.clone();
         let layout = self.layout;
         let control = self.control.clone();
         let mut staged = StagedExport::new(path, &control).map_err(io)?;
@@ -54,7 +56,7 @@ impl MapExportJob {
             .max(1);
         let mut done_rows = 0;
         let mut warnings = scene.warnings.clone();
-        let mut work = ExportWork::default();
+        let mut work = ExportWork::new(&measurement);
         let mut body = tempfile::tempfile().map_err(io)?;
         let mut image_sink = |image: carto_render::LinkedImage| -> Result<(), RenderError> {
             control.check_cancelled().map_err(failure)?;
@@ -126,6 +128,7 @@ impl MapExportJob {
             Ok(())
         };
         let mut check = || control.check_cancelled().map_err(failure);
+        let stream_span = measurement.phase(Phase::SvgStream);
         let header = write_svg_stream_header(
             &scene,
             layout.page_points,
@@ -157,8 +160,11 @@ impl MapExportJob {
         out.write_all(b"</svg>\n").map_err(io)?;
         out.flush().map_err(io)?;
         drop(out);
+        drop(stream_span);
         drop(worker);
+        let publication_span = measurement.phase(Phase::Publication);
         let publication = staged.publish(|| control.check_cancelled().is_err());
+        drop(publication_span);
         Ok(MapExportResult {
             publication,
             layout,

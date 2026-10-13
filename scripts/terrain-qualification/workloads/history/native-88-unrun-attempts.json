@@ -1,0 +1,598 @@
+{
+  "status": "NOT_RUN",
+  "mapping_rule": "Register each attempt before its edit; fill observed origin ID, never remove failed/missing attempts or replace them with retries. Actual CPU+Metal executed node count must be >0.",
+  "cohorts": [
+    {
+      "name": "alps-mattertal-classic-final-512",
+      "renderer_id": null,
+      "width": 512,
+      "height": 320,
+      "samples": [
+        {
+          "kind": "cold",
+          "index": 0,
+          "altitude_deg": 45,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 1,
+          "altitude_deg": 46,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 2,
+          "altitude_deg": 47,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 3,
+          "altitude_deg": 48,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 4,
+          "altitude_deg": 49,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 5,
+          "altitude_deg": 50,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 6,
+          "altitude_deg": 51,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 7,
+          "altitude_deg": 52,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 8,
+          "altitude_deg": 53,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 9,
+          "altitude_deg": 54,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 10,
+          "altitude_deg": 55,
+          "origin_request_id": null
+        }
+      ]
+    },
+    {
+      "name": "alps-mattertal-classic-final-2048",
+      "renderer_id": null,
+      "width": 2048,
+      "height": 1280,
+      "samples": [
+        {
+          "kind": "cold",
+          "index": 0,
+          "altitude_deg": 45,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 1,
+          "altitude_deg": 46,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 2,
+          "altitude_deg": 47,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 3,
+          "altitude_deg": 48,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 4,
+          "altitude_deg": 49,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 5,
+          "altitude_deg": 50,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 6,
+          "altitude_deg": 51,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 7,
+          "altitude_deg": 52,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 8,
+          "altitude_deg": 53,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 9,
+          "altitude_deg": 54,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 10,
+          "altitude_deg": 55,
+          "origin_request_id": null
+        }
+      ]
+    },
+    {
+      "name": "alps-mattertal-swiss-mask-tint-final-512",
+      "renderer_id": null,
+      "width": 512,
+      "height": 320,
+      "samples": [
+        {
+          "kind": "cold",
+          "index": 0,
+          "altitude_deg": 45,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 1,
+          "altitude_deg": 46,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 2,
+          "altitude_deg": 47,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 3,
+          "altitude_deg": 48,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 4,
+          "altitude_deg": 49,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 5,
+          "altitude_deg": 50,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 6,
+          "altitude_deg": 51,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 7,
+          "altitude_deg": 52,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 8,
+          "altitude_deg": 53,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 9,
+          "altitude_deg": 54,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 10,
+          "altitude_deg": 55,
+          "origin_request_id": null
+        }
+      ]
+    },
+    {
+      "name": "alps-mattertal-swiss-mask-tint-final-2048",
+      "renderer_id": null,
+      "width": 2048,
+      "height": 1280,
+      "samples": [
+        {
+          "kind": "cold",
+          "index": 0,
+          "altitude_deg": 45,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 1,
+          "altitude_deg": 46,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 2,
+          "altitude_deg": 47,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 3,
+          "altitude_deg": 48,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 4,
+          "altitude_deg": 49,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 5,
+          "altitude_deg": 50,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 6,
+          "altitude_deg": 51,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 7,
+          "altitude_deg": 52,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 8,
+          "altitude_deg": 53,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 9,
+          "altitude_deg": 54,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 10,
+          "altitude_deg": 55,
+          "origin_request_id": null
+        }
+      ]
+    },
+    {
+      "name": "coast-somme-classic-final-512",
+      "renderer_id": null,
+      "width": 512,
+      "height": 320,
+      "samples": [
+        {
+          "kind": "cold",
+          "index": 0,
+          "altitude_deg": 45,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 1,
+          "altitude_deg": 46,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 2,
+          "altitude_deg": 47,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 3,
+          "altitude_deg": 48,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 4,
+          "altitude_deg": 49,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 5,
+          "altitude_deg": 50,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 6,
+          "altitude_deg": 51,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 7,
+          "altitude_deg": 52,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 8,
+          "altitude_deg": 53,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 9,
+          "altitude_deg": 54,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 10,
+          "altitude_deg": 55,
+          "origin_request_id": null
+        }
+      ]
+    },
+    {
+      "name": "coast-somme-classic-final-2048",
+      "renderer_id": null,
+      "width": 2048,
+      "height": 1280,
+      "samples": [
+        {
+          "kind": "cold",
+          "index": 0,
+          "altitude_deg": 45,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 1,
+          "altitude_deg": 46,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 2,
+          "altitude_deg": 47,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 3,
+          "altitude_deg": 48,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 4,
+          "altitude_deg": 49,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 5,
+          "altitude_deg": 50,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 6,
+          "altitude_deg": 51,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 7,
+          "altitude_deg": 52,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 8,
+          "altitude_deg": 53,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 9,
+          "altitude_deg": 54,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 10,
+          "altitude_deg": 55,
+          "origin_request_id": null
+        }
+      ]
+    },
+    {
+      "name": "coast-somme-swiss-mask-tint-final-512",
+      "renderer_id": null,
+      "width": 512,
+      "height": 320,
+      "samples": [
+        {
+          "kind": "cold",
+          "index": 0,
+          "altitude_deg": 45,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 1,
+          "altitude_deg": 46,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 2,
+          "altitude_deg": 47,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 3,
+          "altitude_deg": 48,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 4,
+          "altitude_deg": 49,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 5,
+          "altitude_deg": 50,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 6,
+          "altitude_deg": 51,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 7,
+          "altitude_deg": 52,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 8,
+          "altitude_deg": 53,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 9,
+          "altitude_deg": 54,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 10,
+          "altitude_deg": 55,
+          "origin_request_id": null
+        }
+      ]
+    },
+    {
+      "name": "coast-somme-swiss-mask-tint-final-2048",
+      "renderer_id": null,
+      "width": 2048,
+      "height": 1280,
+      "samples": [
+        {
+          "kind": "cold",
+          "index": 0,
+          "altitude_deg": 45,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 1,
+          "altitude_deg": 46,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 2,
+          "altitude_deg": 47,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 3,
+          "altitude_deg": 48,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 4,
+          "altitude_deg": 49,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 5,
+          "altitude_deg": 50,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 6,
+          "altitude_deg": 51,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 7,
+          "altitude_deg": 52,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 8,
+          "altitude_deg": 53,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 9,
+          "altitude_deg": 54,
+          "origin_request_id": null
+        },
+        {
+          "kind": "warm",
+          "index": 10,
+          "altitude_deg": 55,
+          "origin_request_id": null
+        }
+      ]
+    }
+  ]
+}

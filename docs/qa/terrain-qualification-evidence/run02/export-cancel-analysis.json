@@ -1,0 +1,74 @@
+{
+  "status": "THREE_EXPORT_CANCEL_TRIALS_PASS",
+  "raw_report": {
+    "path": "/tmp/m2-320-final-qualification-02/cancel-export/report.json",
+    "bytes": 23361,
+    "sha256": "d60ee933da443731fa4e74676cbc7e0c64bd91cf5298c1dcc0c6acf5f3accc6d"
+  },
+  "artifact": {
+    "path": "/tmp/m2-320-final-qualification-02/artifact.json",
+    "bytes": 380270,
+    "sha256": "fd865bf2227e07f2a3a170d51ff0c9e0f1fc0abf662a8cac967bb6e245931fe8"
+  },
+  "trials": [
+    {
+      "trial": 1,
+      "owned_return_upper_ns": 3843333,
+      "cancel_call_return_ns": 166,
+      "progress": [
+        1,
+        2
+      ],
+      "publication": "Uncommitted",
+      "prior_three_files_unchanged": true,
+      "model_history_unchanged": true,
+      "before_retry_timing_live_bytes": 472,
+      "retained_control_baseline_bytes": 472,
+      "late_live_after_cancel_field_bytes": 100824,
+      "retry_committed": true,
+      "source_inputs_unchanged": true
+    },
+    {
+      "trial": 2,
+      "owned_return_upper_ns": 3382833,
+      "cancel_call_return_ns": 208,
+      "progress": [
+        1,
+        2
+      ],
+      "publication": "Uncommitted",
+      "prior_three_files_unchanged": true,
+      "model_history_unchanged": true,
+      "before_retry_timing_live_bytes": 472,
+      "retained_control_baseline_bytes": 472,
+      "late_live_after_cancel_field_bytes": 100824,
+      "retry_committed": true,
+      "source_inputs_unchanged": true
+    },
+    {
+      "trial": 3,
+      "owned_return_upper_ns": 3250542,
+      "cancel_call_return_ns": 167,
+      "progress": [
+        1,
+        2
+      ],
+      "publication": "Uncommitted",
+      "prior_three_files_unchanged": true,
+      "model_history_unchanged": true,
+      "before_retry_timing_live_bytes": 472,
+      "retained_control_baseline_bytes": 472,
+      "late_live_after_cancel_field_bytes": 100824,
+      "retry_committed": true,
+      "source_inputs_unchanged": true
+    }
+  ],
+  "maximum_owned_return_upper_ns": 3843333,
+  "unchanged_gate_ns": 1000000000,
+  "lease_scope": "Captured timings and helper invariant verify472B retained-control baseline before retry. The raw live_after_cancel field is evaluated after successful retry and reads100824B shared-ledger state; it is not the pre-retry cancellation lease check.",
+  "scope": "Existingpost-first-encoded-strip cancellation; bound includes worker/run cleanup andI/O. No inside-blocking-I/O or context-init timing claim.",
+  "limits": [
+    "All3trials retained; no watchdog/nonexercise row discarded. Full historical18case matrix and independent importhash-phase supplement remain unchanged, not replaced.",
+    "This is helper-owned ordinary export cancellation, not a new nativeclick-to-stop bound. Finalnative/CI/#40acceptance remain separate."
+  ]
+}

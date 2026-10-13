@@ -6,6 +6,7 @@ mod layout;
 mod publication;
 mod raster;
 mod svg;
+mod timing;
 pub use capture::{MapExportCapture, MapExportJob, PreparedMapExport};
 pub use context::{
     MapExportAllLayersBounds, MapExportBoundsCapture, MapExportBoundsVerification,
@@ -15,6 +16,7 @@ pub use control::MapExportControl;
 pub use layout::ExportLayout;
 pub use publication::{ExportCommitState, ExportPublication};
 pub use raster::MapExportResult;
+pub use timing::MapExportTimings;
 
 use crate::{ExportSize, RasterExportOptions, RasterFormat, SessionError, SvgExportOptions};
 pub use carto_core::LayerId;
@@ -128,6 +130,9 @@ mod shoreline_tests;
 
 #[cfg(test)]
 mod tint_dpi_tests;
+
+#[cfg(test)]
+mod timing_tests;
 
 #[cfg(test)]
 mod row_admission_tests;

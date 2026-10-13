@@ -1,0 +1,141 @@
+{
+  "schema": "carto320-contour-closeout-v1",
+  "status": "ACCEPTED_DEPENDENCY_FINAL_320_QUALIFICATION_PENDING",
+  "date": "2026-10-13",
+  "issue": 488,
+  "pr": 489,
+  "pr_url": "https://github.com/johnymontana/better-cartography/pull/489",
+  "source": {
+    "base": "da2810de9c12875bf9cf7a6059f2d47b856dbe16",
+    "head": "54036f436fc88d2a559ae8b47c4530332fe2bca8",
+    "tested_merge": "beea2e6aa9a4cc82ce7c2b66947ad7c00ead577a",
+    "actual_merge": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+    "tree": "871eb23b35a115c04b1cfe47a3276e6f6e3b6a35",
+    "merge_parents_and_tree_verified": true
+  },
+  "exact_ci": {
+    "receipt": "contour-488-closeout/ci-receipt.json",
+    "result": "PASS",
+    "stages": 19,
+    "rust": {
+      "passed": 1313,
+      "failed": 0,
+      "ignored": 8,
+      "suites": 63,
+      "GPU_required": true,
+      "terrain_fixtures_required": true
+    },
+    "app": {
+      "passed": 114,
+      "suites": 16
+    },
+    "python": 21,
+    "maximum_AB_regression_percent": 0.7,
+    "cache_publication_observed": true
+  },
+  "native": {
+    "receipt": "contour-488-closeout/native-acceptance.json",
+    "result": "PASS",
+    "profile": "Debug Swift app with Release Rust engine; CLI smoke product is Debug",
+    "maps": [
+      "Alps",
+      "Somme"
+    ],
+    "output": "1890x1181RGB PNG,160x100mm300dpi,white background",
+    "comparisons": "All native/CLI decoded RGBA bytes, encoded PNG and PGW/PRJ exact; both equal prior corrected replay; expected transforms verified.",
+    "visual_receipt": "contour-488-closeout/visual-observations.json",
+    "limits": [
+      "Functional Debug Swift/Release Rust native checks; no new Release latency/RSS or human quality claim",
+      "Original incomplete CI01projection-race and CI02disk-guard attempts remain retained",
+      "A premature comparator invocation occurred before CLI Somme publication and refused missing input; finalcomparison ran only after bothCLI processes exited0 and passed allchecks",
+      "The first CmdQ left the empty Untitled window; secondquit returned Appquit and processabsence verified. No exitcodeorquittiming claim."
+    ],
+    "performance_claim": false
+  },
+  "earlier_attempts": {
+    "original_projection_lookup_failure": "Retained by immutable490investigation; not relabelled as passed.",
+    "ci02": "contour-488-closeout/ci02-incomplete.json",
+    "ci02_status": "INCOMPLETE_DISK_GUARD;16stages, app bindings incomplete, no app tests/cache/full pass."
+  },
+  "qualification_integration": {
+    "head_before_document_checkpoint": "2ebdda8850402493f333f0d087cfb0dea4af5ac4",
+    "tree": "65783e94fa65e301637fa7f94be1914e0d26d646",
+    "accepted_base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+    "guards": {
+      "entire_tracked_tree_matches_exact_additive_union": true,
+      "unshared_488_files_sha256_preserved": 12,
+      "accepted_490_files_sha256_preserved": 2,
+      "module_timing_and_row_tests_preserved": true
+    },
+    "dirty_docs_restored_exact": 50,
+    "original_rebase_receipt": {
+      "path": "/tmp/m2-487-rebase-after-489/execution/result.json",
+      "sha256": "0d2013ea2b25f3256f3fbb777344be200d87d5efdb542e52ca47e459f26bd8d0"
+    },
+    "scope": "Source integration only; not a new build or runtime qualification."
+  },
+  "retention": {
+    "files": [
+      {
+        "path": "contour-488-closeout/ci-receipt.json",
+        "source": "/tmp/m2-488-exact-ci-03/ci-receipt.json",
+        "bytes": 5282,
+        "sha256": "473a6193c43b2ad79f20e5a0856d8b80742fda0b3a5fd2e4677c5496a1b779a0"
+      },
+      {
+        "path": "contour-488-closeout/native-acceptance.json",
+        "source": "/tmp/m2-488-native/acceptance.json",
+        "bytes": 3789,
+        "sha256": "cbdd44ecc66af1fa31df8d03b9054e5a91f0fd5eaec48c46b00f35a7e421c1b1"
+      },
+      {
+        "path": "contour-488-closeout/merge-receipt.json",
+        "source": "/tmp/m2-488-publication/merge-receipt.json",
+        "bytes": 549,
+        "sha256": "d07bec2af4aabd9b39086fc7608640fcd712c55c36a396b64446cced81a832a7"
+      },
+      {
+        "path": "contour-488-closeout/output-comparison.json",
+        "source": "/tmp/m2-488-native/output-comparison.json",
+        "bytes": 7318,
+        "sha256": "98539ad38aa5f45795e8008cc06eb24bc8b5ae6d12b99b3d50ed43548b82fa7c"
+      },
+      {
+        "path": "contour-488-closeout/qa-product-receipt.json",
+        "source": "/tmp/m2-488-native/qa-product-receipt.json",
+        "bytes": 80677,
+        "sha256": "bb6cac137a0465886c17ad3f7d2c9d283f47f854ca8e3f69fde7dc5767447eaf"
+      },
+      {
+        "path": "contour-488-closeout/visual-observations.json",
+        "source": "/tmp/m2-488-native/visual-observations.json",
+        "bytes": 1841,
+        "sha256": "75ff72b4a3797ff6e93bc3986ed3ff4495f6aaa41642cd403c1ca008e6e5e518"
+      },
+      {
+        "path": "contour-488-closeout/ci02-incomplete.json",
+        "source": "/tmp/m2-488-exact-ci-02/interrupted-receipt.json",
+        "bytes": 6092,
+        "sha256": "e5fbcbfe4b3b41c965d80eea4752ec3f86059c129365a0703a00c068a4fb140a"
+      },
+      {
+        "path": "contour-488-closeout/input-and-quit.json",
+        "source": "/tmp/m2-488-native/input-and-quit.json",
+        "bytes": 2324,
+        "sha256": "5fbb02870e2e529406ebe587f7453ac55946d4afc2be8e67c42bdef139adfe58"
+      }
+    ],
+    "bytes": 107872,
+    "screenshots_copied": 0,
+    "note": "No binaries,DEMs,rawCIlogs or duplicate map rasters. Small visual/acceptance/comparison receipts retain all original image hashes and local references; prior immutable engineering bundle retains corrected output images. Local/tmp references are not permanent public storage claims."
+  },
+  "historical_measured_source": "501f43962bac9fad6746940e0a83cd4078d4608c",
+  "original_measurements_modified": false,
+  "remaining": [
+    "FinalcombinedRelease88preview/44export plus3memory/3exportcancel trials",
+    "FinalPR487exactcurrentbaseCIandguardedmerge",
+    "Final40owneracceptance"
+  ],
+  "owner_latency": "Strictly<3s warm2048p95; original<=2s reference/misses retained.",
+  "published_evidence": "https://github.com/johnymontana/better-cartography/pull/489#issuecomment-6149077724"
+}

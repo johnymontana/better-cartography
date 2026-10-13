@@ -1,0 +1,269 @@
+{
+  "status": "BOUNDED_WORKING_SET_SUPPORTED_FOR_DECLARED_SERIES",
+  "source": {
+    "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+    "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+    "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+    "clean": true,
+    "manifest": {
+      "path": "/private/tmp/m2-320-final-qualification-02/final-source-manifest.json",
+      "bytes": 423833,
+      "sha256": "bcc4372a3eb608a35b5640a500875331987e16f5833a79eebe3447c01d8489b7"
+    }
+  },
+  "raw_report": {
+    "path": "/tmp/m2-320-final-qualification-02/memory/report.json",
+    "bytes": 754641,
+    "sha256": "60ac4c4e16cc3f7334de0f4cb6236ef6430aa02735983c4b5384964dc61f1bfe"
+  },
+  "artifact": {
+    "path": "/tmp/m2-320-final-qualification-02/artifact.json",
+    "bytes": 380270,
+    "sha256": "fd865bf2227e07f2a3a170d51ff0c9e0f1fc0abf662a8cac967bb6e245931fe8"
+  },
+  "raw_status": "SERIES_RECORDED",
+  "raw_gate_unchanged": "PENDING_ENGINEERING_INTERPRETATION",
+  "engineering_interpretation": "All three complete full-source jobs support bounded working sets for this declared graph and size range:64xsourcearea yields1.766xRSS/1.316xledger;last4xarea yields1.019xRSS with unchanged ledger. No cap/refusal/coarsening hid work.",
+  "ordinary_limit_bytes": 536870912,
+  "issue_cap_bytes": 2147483648,
+  "attempts_retained": {
+    "path": "/private/tmp/m2-320-publication/final-results-02/memory-attempts.json",
+    "bytes": 62079,
+    "sha256": "e61d2b2ee61e8b5970efaa8e88fa8d48846911bd88eee014295daf8026c7a69b"
+  },
+  "ratios": {
+    "area_first_to_last": 64,
+    "rss_first_to_last": 1.7663621708758732,
+    "ledger_first_to_last": 1.3162452634831263,
+    "area_middle_to_last": 4,
+    "rss_middle_to_last": 1.0191604142121908,
+    "ledger_middle_to_last": 0.9999999399857226,
+    "prepared_live_spread_bytes": 270
+  },
+  "cases": [
+    {
+      "source_width": 512,
+      "source_height": 512,
+      "source_cells": 262144,
+      "source_file_bytes": 22803,
+      "source_tiff_blocks": 4,
+      "process_peak_rss_bytes": 152453120,
+      "sampled_peak_rss_bytes": 152092672,
+      "phase_sampled_peak_rss_bytes": {
+        "process_baseline": 33013760,
+        "loaded_baseline": 72237056,
+        "prepared_baseline": 106004480,
+        "settled_baseline": 152092672
+      },
+      "ledger_high_water_bytes": 151911208,
+      "ledger_limit_bytes": 536870912,
+      "prepared_live_bytes": 70511506,
+      "settled_live_bytes": 472,
+      "cpu_nodes": 144,
+      "metal_nodes": 16,
+      "cached_nodes": 640,
+      "completed_warps": 40,
+      "completed_strips": 5,
+      "decoded_output": {
+        "width": 2048,
+        "height": 1280,
+        "worldfile": [
+          12.0,
+          0.0,
+          0.0,
+          -12.0,
+          2595398.0,
+          1199994.0
+        ],
+        "expected_worldfile": [
+          12.0,
+          0.0,
+          0.0,
+          -12.0,
+          2595398.0,
+          1199994.0
+        ],
+        "extent": [
+          2595392.0,
+          1184640.0,
+          2619968.0,
+          1200000.0
+        ],
+        "crs": "EPSG:2056",
+        "alpha_bbox": [
+          383,
+          0,
+          1665,
+          1280
+        ],
+        "decoded_rgba_sha256": "0b480002fe7fbbcc5c91bf803ceaa411deb09b1d4a0b1caf560535407a6ca6c5",
+        "artifacts": {
+          "sample-00.png": {
+            "bytes": 31802,
+            "sha256": "c410c9f0dc6f9935edb744a3d4c94a53898cf4100fa6648580b60b4af6ffdf9e"
+          },
+          "sample-00.pgw": {
+            "bytes": 27,
+            "sha256": "e76394e2fd422ff892b0f237040a17539c99399f955f82d1b9f0434cc68331f8"
+          },
+          "sample-00.prj": {
+            "bytes": 470,
+            "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+          }
+        }
+      }
+    },
+    {
+      "source_width": 2048,
+      "source_height": 2048,
+      "source_cells": 4194304,
+      "source_file_bytes": 354371,
+      "source_tiff_blocks": 64,
+      "process_peak_rss_bytes": 264224768,
+      "sampled_peak_rss_bytes": 263700480,
+      "phase_sampled_peak_rss_bytes": {
+        "process_baseline": 33062912,
+        "loaded_baseline": 72171520,
+        "prepared_baseline": 107429888,
+        "settled_baseline": 263389184
+      },
+      "ledger_high_water_bytes": 199952420,
+      "ledger_limit_bytes": 536870912,
+      "prepared_live_bytes": 70511772,
+      "settled_live_bytes": 472,
+      "cpu_nodes": 2781,
+      "metal_nodes": 309,
+      "cached_nodes": 1790,
+      "completed_warps": 40,
+      "completed_strips": 5,
+      "decoded_output": {
+        "width": 2048,
+        "height": 1280,
+        "worldfile": [
+          48.0,
+          0.0,
+          0.0,
+          -48.0,
+          2581592.0,
+          1199976.0
+        ],
+        "expected_worldfile": [
+          48.0,
+          0.0,
+          0.0,
+          -48.0,
+          2581592.0,
+          1199976.0
+        ],
+        "extent": [
+          2581568.0,
+          1138560.0,
+          2679872.0,
+          1200000.0
+        ],
+        "crs": "EPSG:2056",
+        "alpha_bbox": [
+          384,
+          0,
+          1664,
+          1280
+        ],
+        "decoded_rgba_sha256": "b4f492a2542a444b71e1ed3b53523d8db3804b0eb39fda2ad3c6152288fc7e75",
+        "artifacts": {
+          "sample-00.png": {
+            "bytes": 52100,
+            "sha256": "cc575dda02547714d7807b6a0b04437f0e172ff87037ae8506906994753cf586"
+          },
+          "sample-00.pgw": {
+            "bytes": 27,
+            "sha256": "ac3eccd67fc749a2ddacdc3859333df8ee5a9e3b0adeb45cfbf709f1158c873f"
+          },
+          "sample-00.prj": {
+            "bytes": 470,
+            "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+          }
+        }
+      }
+    },
+    {
+      "source_width": 4096,
+      "source_height": 4096,
+      "source_cells": 16777216,
+      "source_file_bytes": 1433151,
+      "source_tiff_blocks": 256,
+      "process_peak_rss_bytes": 269287424,
+      "sampled_peak_rss_bytes": 268599296,
+      "phase_sampled_peak_rss_bytes": {
+        "process_baseline": 32997376,
+        "loaded_baseline": 71925760,
+        "prepared_baseline": 107495424,
+        "settled_baseline": 268271616
+      },
+      "ledger_high_water_bytes": 199952408,
+      "ledger_limit_bytes": 536870912,
+      "prepared_live_bytes": 70511776,
+      "settled_live_bytes": 472,
+      "cpu_nodes": 11349,
+      "metal_nodes": 1261,
+      "cached_nodes": 13720,
+      "completed_warps": 40,
+      "completed_strips": 5,
+      "decoded_output": {
+        "width": 2048,
+        "height": 1280,
+        "worldfile": [
+          96.0,
+          0.0,
+          0.0,
+          -96.0,
+          2563184.0,
+          1199952.0
+        ],
+        "expected_worldfile": [
+          96.0,
+          0.0,
+          0.0,
+          -96.0,
+          2563184.0,
+          1199952.0
+        ],
+        "extent": [
+          2563136.0,
+          1077120.0,
+          2759744.0,
+          1200000.0
+        ],
+        "crs": "EPSG:2056",
+        "alpha_bbox": [
+          384,
+          0,
+          1664,
+          1280
+        ],
+        "decoded_rgba_sha256": "ca6c18b164b9f0591f34ea888249159483bfa3bb90dd2625f9e2345f5908dd06",
+        "artifacts": {
+          "sample-00.png": {
+            "bytes": 66390,
+            "sha256": "ed546abca6d89b1c42964e1a15dce224e1ae80e9716fc3f072868d4c83c96958"
+          },
+          "sample-00.pgw": {
+            "bytes": 27,
+            "sha256": "1b9a48fc3213200128fd3c1670737892acefa0cdfac648a2959c94e3924992c4"
+          },
+          "sample-00.prj": {
+            "bytes": 470,
+            "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+          }
+        }
+      }
+    }
+  ],
+  "actual_saved_output_hash_check": "All9PNG/PGW/PRJ hashes rechecked after timing; existing Pillow/GDAL decode/CRS checks passed during reduction.",
+  "limits": [
+    "A three-size observed series supports this working-set conclusion; it is not a universal/asymptotic allocator proof or a fitted new numerical threshold.",
+    "64GiBmachine only; no16GiB qualification, totalGPUdriver residency measurement, or512MiB totalRSS guarantee.",
+    "time-l process highwater differs from sampled phase RSS; transition samples remain overall but are excluded from named phases. SettledRSS may retain native/allocator caches despite ledger returning472B.",
+    "Sourcecompression/blockmetadata and preparedbaseline growth remain visible; absolute processbaseline is not subtracted to improve the result.",
+    "Original501f three PillowUNMET rows remain immutable with their separate additive validation; these are new complete jobs on the final artifact."
+  ]
+}

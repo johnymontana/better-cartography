@@ -1,0 +1,7 @@
+The following is a diff from the previous accessibility tree for Window: "Untitled" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+~		60 text Export Map Exported native-alps.png native-alps.pgw native-alps.prj
+~		61 button Export Again
+~		62 button Reveal in Finder
+~		63 button Share…
++		64 button Done
+The focused UI element is 58 sheet Secondary Actions: Raise

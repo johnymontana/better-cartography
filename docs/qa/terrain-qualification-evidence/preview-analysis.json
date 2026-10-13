@@ -1,0 +1,587 @@
+{
+  "artifact_receipt_sha256": "54a5ae15904a0586e681a4534b203ecd298763d4eeb8d1ab2e0a29b9a76844b5",
+  "audit": "COMPLETE_IDENTITY_AND_RECORDED_PRESERVATION_CHECKS_PASS_LATENCY_UNMET",
+  "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+  "cohorts": [
+    {
+      "cold_seconds": 0.948352916,
+      "count": 11,
+      "cpu_nodes_range": [
+        0,
+        0
+      ],
+      "dimensions": [
+        512,
+        320
+      ],
+      "fallback_reasons": [],
+      "gpu_completions": 11,
+      "ledger_peak_bytes": 192082292,
+      "metal_nodes_range": [
+        30,
+        30
+      ],
+      "miss_seconds": null,
+      "model_changed_paths": [
+        "/layers/0/document/pipeline/nodes/0/operation/altitude_deg"
+      ],
+      "model_expected_45_to_55_only": true,
+      "name": "alps-mattertal-classic-512",
+      "process_peak_rss_bytes": 144146432,
+      "raw_small_file_hash_checks": 3,
+      "sampled_phase_peaks_bytes": {
+        "loaded_baseline": 40386560,
+        "process_baseline": 31375360,
+        "settled_baseline": 143261696
+      },
+      "target": "NOT_APPLICABLE_512",
+      "unique_current_final_images": 11,
+      "unique_requests": 11,
+      "warm_latency_values_seconds": [
+        0.873797833,
+        0.880903833,
+        0.877985291,
+        0.912241792,
+        0.890233041,
+        0.882686125,
+        0.8836145,
+        0.878765209,
+        0.8867527500000001,
+        0.882301083
+      ],
+      "warm_median_stage_ms": {
+        "cpu": 0.0,
+        "crop": 0.000584,
+        "gpu": 1.610128,
+        "node_wall": 21.6069395,
+        "prepare": 76.144542,
+        "queue": 0.0098755,
+        "readback": 0.9345615,
+        "render_submit_total": 1.120915,
+        "scene_query_total": 0.0701035,
+        "source": 641.648501,
+        "upload": 0.443105,
+        "warp": 801.9596875,
+        "worker": 878.8161665
+      },
+      "warm_over_2_seconds": null,
+      "warm_p50_seconds": 0.882493604,
+      "warm_p95_seconds": 0.912241792
+    },
+    {
+      "cold_seconds": 2.152955,
+      "count": 11,
+      "cpu_nodes_range": [
+        0,
+        0
+      ],
+      "dimensions": [
+        2048,
+        1280
+      ],
+      "fallback_reasons": [],
+      "gpu_completions": 11,
+      "ledger_peak_bytes": 280555892,
+      "metal_nodes_range": [
+        30,
+        30
+      ],
+      "miss_seconds": 0.10019812499999992,
+      "model_changed_paths": [
+        "/layers/0/document/pipeline/nodes/0/operation/altitude_deg"
+      ],
+      "model_expected_45_to_55_only": true,
+      "name": "alps-mattertal-classic-2048",
+      "process_peak_rss_bytes": 262078464,
+      "raw_small_file_hash_checks": 3,
+      "sampled_phase_peaks_bytes": {
+        "loaded_baseline": 40484864,
+        "process_baseline": 31408128,
+        "settled_baseline": 261193728
+      },
+      "target": "UNMET",
+      "unique_current_final_images": 11,
+      "unique_requests": 11,
+      "warm_latency_values_seconds": [
+        2.100198125,
+        2.080856291,
+        2.080104,
+        2.09004775,
+        2.081800042,
+        2.097287334,
+        2.0898842920000003,
+        2.088417875,
+        2.091345208,
+        2.0928753749999998
+      ],
+      "warm_median_stage_ms": {
+        "cpu": 0.0,
+        "crop": 0.0005645,
+        "gpu": 1.5176345,
+        "node_wall": 22.794229,
+        "prepare": 77.7513745,
+        "queue": 0.0105215,
+        "readback": 0.9590825,
+        "render_submit_total": 2.3215825,
+        "scene_query_total": 0.1094805,
+        "source": 642.797394,
+        "upload": 0.463293,
+        "warp": 2004.3371875,
+        "worker": 2084.448125
+      },
+      "warm_over_2_seconds": 10,
+      "warm_p50_seconds": 2.0899660210000004,
+      "warm_p95_seconds": 2.100198125
+    },
+    {
+      "cold_seconds": 1.345592708,
+      "count": 11,
+      "cpu_nodes_range": [
+        45,
+        135
+      ],
+      "dimensions": [
+        512,
+        320
+      ],
+      "fallback_reasons": [
+        "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+      ],
+      "gpu_completions": 11,
+      "ledger_peak_bytes": 227330616,
+      "metal_nodes_range": [
+        15,
+        15
+      ],
+      "miss_seconds": null,
+      "model_changed_paths": [
+        "/layers/1/document/pipeline/nodes/2/operation/altitude_deg"
+      ],
+      "model_expected_45_to_55_only": true,
+      "name": "alps-mattertal-swiss-mask-tint-512",
+      "process_peak_rss_bytes": 222380032,
+      "raw_small_file_hash_checks": 3,
+      "sampled_phase_peaks_bytes": {
+        "loaded_baseline": 76398592,
+        "process_baseline": 31342592,
+        "settled_baseline": 221593600
+      },
+      "target": "NOT_APPLICABLE_512",
+      "unique_current_final_images": 11,
+      "unique_requests": 11,
+      "warm_latency_values_seconds": [
+        1.087623333,
+        1.088789625,
+        1.087275333,
+        1.088481,
+        1.091642666,
+        1.09537375,
+        1.091124125,
+        1.099338375,
+        1.088309083,
+        1.089093125
+      ],
+      "warm_median_stage_ms": {
+        "cpu": 35.9108755,
+        "crop": 0.0004785,
+        "gpu": 0.809263,
+        "node_wall": 51.155643,
+        "prepare": 76.7730625,
+        "queue": 0.0109995,
+        "readback": 0.874852,
+        "render_submit_total": 1.2621045,
+        "scene_query_total": 0.101041,
+        "source": 817.470875,
+        "upload": 0.594376,
+        "warp": 1008.442854,
+        "worker": 1085.3915625
+      },
+      "warm_over_2_seconds": null,
+      "warm_p50_seconds": 1.088941375,
+      "warm_p95_seconds": 1.099338375
+    },
+    {
+      "cold_seconds": 2.527771791,
+      "count": 11,
+      "cpu_nodes_range": [
+        45,
+        135
+      ],
+      "dimensions": [
+        2048,
+        1280
+      ],
+      "fallback_reasons": [
+        "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+      ],
+      "gpu_completions": 11,
+      "ledger_peak_bytes": 315804216,
+      "metal_nodes_range": [
+        15,
+        15
+      ],
+      "miss_seconds": 0.3137086670000002,
+      "model_changed_paths": [
+        "/layers/1/document/pipeline/nodes/2/operation/altitude_deg"
+      ],
+      "model_expected_45_to_55_only": true,
+      "name": "alps-mattertal-swiss-mask-tint-2048",
+      "process_peak_rss_bytes": 344768512,
+      "raw_small_file_hash_checks": 3,
+      "sampled_phase_peaks_bytes": {
+        "loaded_baseline": 76496896,
+        "process_baseline": 31440896,
+        "settled_baseline": 343916544
+      },
+      "target": "UNMET",
+      "unique_current_final_images": 11,
+      "unique_requests": 11,
+      "warm_latency_values_seconds": [
+        2.2887672080000003,
+        2.313708667,
+        2.296714083,
+        2.293638917,
+        2.2995952920000002,
+        2.297607417,
+        2.2934441239999996,
+        2.2907265000000003,
+        2.296057417,
+        2.2964089580000002
+      ],
+      "warm_median_stage_ms": {
+        "cpu": 35.9599785,
+        "crop": 0.000542,
+        "gpu": 0.832637,
+        "node_wall": 51.765083,
+        "prepare": 76.008396,
+        "queue": 0.010625,
+        "readback": 0.8392685,
+        "render_submit_total": 2.7194355,
+        "scene_query_total": 0.1622505,
+        "source": 818.375875,
+        "upload": 0.597292,
+        "warp": 2214.2007705,
+        "worker": 2290.8266875
+      },
+      "warm_over_2_seconds": 10,
+      "warm_p50_seconds": 2.2962331875000004,
+      "warm_p95_seconds": 2.313708667
+    },
+    {
+      "cold_seconds": 0.816675,
+      "count": 11,
+      "cpu_nodes_range": [
+        0,
+        0
+      ],
+      "dimensions": [
+        512,
+        320
+      ],
+      "fallback_reasons": [],
+      "gpu_completions": 11,
+      "ledger_peak_bytes": 214395252,
+      "metal_nodes_range": [
+        50,
+        50
+      ],
+      "miss_seconds": null,
+      "model_changed_paths": [
+        "/layers/0/document/pipeline/nodes/0/operation/altitude_deg"
+      ],
+      "model_expected_45_to_55_only": true,
+      "name": "coast-somme-classic-512",
+      "process_peak_rss_bytes": 164560896,
+      "raw_small_file_hash_checks": 3,
+      "sampled_phase_peaks_bytes": {
+        "loaded_baseline": 40419328,
+        "process_baseline": 31358976,
+        "settled_baseline": 163708928
+      },
+      "target": "NOT_APPLICABLE_512",
+      "unique_current_final_images": 11,
+      "unique_requests": 11,
+      "warm_latency_values_seconds": [
+        0.759065625,
+        0.757167917,
+        0.76893025,
+        0.754796583,
+        0.757577917,
+        0.762023666,
+        0.7592445840000001,
+        0.764429792,
+        0.775679292,
+        0.765212958
+      ],
+      "warm_median_stage_ms": {
+        "cpu": 0.0,
+        "crop": 0.000854,
+        "gpu": 2.334582,
+        "node_wall": 35.2618105,
+        "prepare": 79.4899165,
+        "queue": 0.0097285,
+        "readback": 1.400959,
+        "render_submit_total": 0.883459,
+        "scene_query_total": 0.06475,
+        "source": 474.705771,
+        "upload": 0.7235005,
+        "warp": 676.9444795,
+        "worker": 757.0086045
+      },
+      "warm_over_2_seconds": null,
+      "warm_p50_seconds": 0.760634125,
+      "warm_p95_seconds": 0.775679292
+    },
+    {
+      "cold_seconds": 2.02104475,
+      "count": 11,
+      "cpu_nodes_range": [
+        0,
+        0
+      ],
+      "dimensions": [
+        2048,
+        1280
+      ],
+      "fallback_reasons": [],
+      "gpu_completions": 11,
+      "ledger_peak_bytes": 302868852,
+      "metal_nodes_range": [
+        50,
+        50
+      ],
+      "miss_seconds": 0,
+      "model_changed_paths": [
+        "/layers/0/document/pipeline/nodes/0/operation/altitude_deg"
+      ],
+      "model_expected_45_to_55_only": true,
+      "name": "coast-somme-classic-2048",
+      "process_peak_rss_bytes": 282722304,
+      "raw_small_file_hash_checks": 3,
+      "sampled_phase_peaks_bytes": {
+        "loaded_baseline": 40271872,
+        "process_baseline": 31408128,
+        "settled_baseline": 281837568
+      },
+      "target": "PASS",
+      "unique_current_final_images": 11,
+      "unique_requests": 11,
+      "warm_latency_values_seconds": [
+        1.954029,
+        1.9675180829999999,
+        1.962219417,
+        1.955696333,
+        1.9675175409999999,
+        1.9622681670000002,
+        1.9648357090000002,
+        1.962861959,
+        1.9610504590000002,
+        1.9598950419999999
+      ],
+      "warm_median_stage_ms": {
+        "cpu": 0.0,
+        "crop": 0.00098,
+        "gpu": 2.49839,
+        "node_wall": 34.0686655,
+        "prepare": 79.5505835,
+        "queue": 0.010604,
+        "readback": 1.3974175,
+        "render_submit_total": 2.284166,
+        "scene_query_total": 0.107727,
+        "source": 477.786337,
+        "upload": 0.6559555,
+        "warp": 1875.655917,
+        "worker": 1957.1919795
+      },
+      "warm_over_2_seconds": 0,
+      "warm_p50_seconds": 1.9622437920000002,
+      "warm_p95_seconds": 1.9675180829999999
+    },
+    {
+      "cold_seconds": 1.218280416,
+      "count": 11,
+      "cpu_nodes_range": [
+        75,
+        225
+      ],
+      "dimensions": [
+        512,
+        320
+      ],
+      "fallback_reasons": [
+        "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+      ],
+      "gpu_completions": 11,
+      "ledger_peak_bytes": 265053868,
+      "metal_nodes_range": [
+        25,
+        25
+      ],
+      "miss_seconds": null,
+      "model_changed_paths": [
+        "/layers/1/document/pipeline/nodes/2/operation/altitude_deg"
+      ],
+      "model_expected_45_to_55_only": true,
+      "name": "coast-somme-swiss-mask-tint-512",
+      "process_peak_rss_bytes": 262733824,
+      "raw_small_file_hash_checks": 3,
+      "sampled_phase_peaks_bytes": {
+        "loaded_baseline": 76382208,
+        "process_baseline": 31391744,
+        "settled_baseline": 261947392
+      },
+      "target": "NOT_APPLICABLE_512",
+      "unique_current_final_images": 11,
+      "unique_requests": 11,
+      "warm_latency_values_seconds": [
+        0.936684458,
+        0.935420584,
+        0.939142,
+        0.948628708,
+        0.937139416,
+        0.935317916,
+        0.936867125,
+        0.933068625,
+        0.941457167,
+        0.948424458
+      ],
+      "warm_median_stage_ms": {
+        "cpu": 47.232251,
+        "crop": 0.000834,
+        "gpu": 0.737258,
+        "node_wall": 71.267476,
+        "prepare": 76.7361665,
+        "queue": 0.010333,
+        "readback": 1.2237535,
+        "render_submit_total": 1.056977,
+        "scene_query_total": 0.0886245,
+        "source": 616.975731,
+        "upload": 0.87998,
+        "warp": 856.490729,
+        "worker": 933.7276875
+      },
+      "warm_over_2_seconds": null,
+      "warm_p50_seconds": 0.9370032705,
+      "warm_p95_seconds": 0.948628708
+    },
+    {
+      "cold_seconds": 2.430266458,
+      "count": 11,
+      "cpu_nodes_range": [
+        75,
+        225
+      ],
+      "dimensions": [
+        2048,
+        1280
+      ],
+      "fallback_reasons": [
+        "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+      ],
+      "gpu_completions": 11,
+      "ledger_peak_bytes": 353527468,
+      "metal_nodes_range": [
+        25,
+        25
+      ],
+      "miss_seconds": 0.15814841700000004,
+      "model_changed_paths": [
+        "/layers/1/document/pipeline/nodes/2/operation/altitude_deg"
+      ],
+      "model_expected_45_to_55_only": true,
+      "name": "coast-somme-swiss-mask-tint-2048",
+      "process_peak_rss_bytes": 380190720,
+      "raw_small_file_hash_checks": 3,
+      "sampled_phase_peaks_bytes": {
+        "loaded_baseline": 76333056,
+        "process_baseline": 31375360,
+        "settled_baseline": 379355136
+      },
+      "target": "UNMET",
+      "unique_current_final_images": 11,
+      "unique_requests": 11,
+      "warm_latency_values_seconds": [
+        2.158148417,
+        2.1509427069999996,
+        2.1455687080000003,
+        2.141348125,
+        2.136363001,
+        2.142243041,
+        2.141352208,
+        2.147163666,
+        2.138057333,
+        2.13492875
+      ],
+      "warm_median_stage_ms": {
+        "cpu": 47.2341235,
+        "crop": 0.0009615,
+        "gpu": 1.2541325,
+        "node_wall": 71.965286,
+        "prepare": 77.799667,
+        "queue": 0.0109375,
+        "readback": 1.2419565,
+        "render_submit_total": 2.409666,
+        "scene_query_total": 0.1500415,
+        "source": 622.464167,
+        "upload": 0.8658345,
+        "warp": 2057.685333,
+        "worker": 2136.6733125
+      },
+      "warm_over_2_seconds": 10,
+      "warm_p50_seconds": 2.1417976244999997,
+      "warm_p95_seconds": 2.158148417
+    }
+  ],
+  "hardware": {
+    "chip": "Apple M3 Max",
+    "cpu_cores": 16,
+    "gpu_cores": 40,
+    "model": "Mac15,8",
+    "os": "macOS27.0.1 (26A434)",
+    "power": "AC, charged",
+    "ram_bytes": 68719476736,
+    "thermal": "No thermal or performance warning level recorded; no temperature/thermal grade inferred",
+    "untested": "16-GB hardware"
+  },
+  "helper_sha256": "6fa2c0f2d73e506cfac5886dae267f8d6838aae00046322bc58c6f88ee82bdd5",
+  "limits": [
+    "GPU-complete shared-canvas texture, not WindowServer presentation or visual/pixel correctness.",
+    "Cold means new process/native handles; OS page cache was not cleared.",
+    "Root declared no competing builds/renders/GUI; ordinary desktop/Codex background activity remained. No overhead or interference subtraction.",
+    "Nested source/warp/node timing aggregates are not disjoint; bottleneck observations are inference, not isolated profiling.",
+    "Process RSS measures helper processes, not the native GUI or total GPU-driver residency.",
+    "Three target misses remain UNMET pending explicit issue-authorized owner performance disposition; no threshold changed.",
+    "No final memory/cancel/native/CI or overall #320 acceptance follows.",
+    "Published summary omits hardware serials/UUIDs, PIDs, unrelated process lists and private absolute paths."
+  ],
+  "preparation_sha256": "598ecffc402f4dc7c0f6a99534c315fc9587a387205a5f2335c47ec906257e70",
+  "preservation": {
+    "model_receipts": "All eight before models equal frozen preparation; every after model differs only in one declared altitude 45\u00b0\u219255\u00b0. Sources/grid/view/masks/styles and asset references are unchanged.",
+    "package_bytes": "Production runner inventories every source package before all cohorts and after each cohort against the frozen full inventory; all eight reported checks passed. This independent audit verified that receipt/control-flow boundary, not a new package rehash during the exclusive export window.",
+    "small_raw_receipts": "All 24 attempts/before/after JSON text files match recorded hashes; actual attempt records equal embedded report rows."
+  },
+  "quiet_receipt_sha256": "49a7e20c9c34ea0fcf072068f90246d6ba50a8dabb7f3ee3452f7cb5202e2b1b",
+  "report_bytes": 1151222,
+  "report_sha256": "46b2803156b59b9ba6eb110ecedef855096af1fdf010ab44a1f96379d4e62f52",
+  "rust_profile": "Release",
+  "schema": "carto320-preview-independent-analysis-v1",
+  "source": "501f43962bac9fad6746940e0a83cd4078d4608c",
+  "swift_profile": "Release",
+  "totals": {
+    "cohorts": 8,
+    "cold": 8,
+    "failed_or_malformed": 0,
+    "gpu_complete": 88,
+    "issue_ledger_cap_bytes": 2147483648,
+    "maximum_ledger_bytes": 353527468,
+    "maximum_process_rss_bytes": 380190720,
+    "ordinary_ledger_limit_bytes": 536870912,
+    "unattempted": 0,
+    "warm": 80,
+    "warm_2048_individual_over_2_seconds": 30,
+    "warm_2048_target_cohorts": 4,
+    "warm_2048_target_miss": 3,
+    "warm_2048_target_pass": 1
+  },
+  "tree": "c768a3891f42798409c0071602f4a68857f22bc1"
+}

@@ -1,0 +1,184 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "bc320000-0000-4000-8000-000200000001",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "bilateral_v1",
+        "elevation": {
+          "input": "original_elevation"
+        },
+        "spatial_sigma_m": 15.0,
+        "range_sigma_m": 30.0,
+        "truncate_sigma": 3.0
+      }
+    },
+    {
+      "id": "bc320000-0000-4000-8000-000200000002",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "perona_malik_v1",
+        "elevation": {
+          "input": "original_elevation"
+        },
+        "diffusion_sigma_m": 60.0,
+        "gradient_threshold": 0.8
+      }
+    },
+    {
+      "id": "bc320000-0000-4000-8000-000200000003",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "multidirectional",
+        "elevation": {
+          "input": "node",
+          "id": "bc320000-0000-4000-8000-000200000001"
+        },
+        "algorithm": "mark_v1",
+        "altitude_deg": 45.0,
+        "z_factor": 1.0
+      }
+    },
+    {
+      "id": "bc320000-0000-4000-8000-000200000004",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "multidirectional",
+        "elevation": {
+          "input": "node",
+          "id": "bc320000-0000-4000-8000-000200000002"
+        },
+        "algorithm": "mark_v1",
+        "altitude_deg": 45.0,
+        "z_factor": 1.0
+      }
+    },
+    {
+      "id": "bc320000-0000-4000-8000-000200000005",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "scale_blend_shade_v1",
+        "fine": {
+          "input": "node",
+          "id": "bc320000-0000-4000-8000-000200000003"
+        },
+        "coarse": {
+          "input": "node",
+          "id": "bc320000-0000-4000-8000-000200000004"
+        },
+        "scale_anchors": [
+          25000.0,
+          500000.0
+        ]
+      }
+    },
+    {
+      "id": "bc320000-0000-4000-8000-000300000001",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "vector_mask_v1",
+        "layer": "00000000-0000-4000-8000-000000000032",
+        "filter": "keep = true"
+      }
+    },
+    {
+      "id": "bc320000-0000-4000-8000-000300000002",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "feather_mask_v1",
+        "mask": {
+          "input": "node",
+          "id": "bc320000-0000-4000-8000-000300000001"
+        },
+        "sigma_m": 60.0
+      }
+    },
+    {
+      "id": "bc320000-0000-4000-8000-000300000003",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "flatten_shade_v1",
+        "shade": {
+          "input": "node",
+          "id": "bc320000-0000-4000-8000-000200000005"
+        },
+        "mask": {
+          "input": "node",
+          "id": "bc320000-0000-4000-8000-000300000002"
+        }
+      }
+    },
+    {
+      "id": "bc320000-0000-4000-8000-000300000004",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "tint_v1",
+        "elevation": {
+          "input": "original_elevation"
+        },
+        "stops": [
+          {
+            "elevation_m": 0,
+            "srgb": [
+              0.12,
+              0.28,
+              0.18,
+              0.65
+            ]
+          },
+          {
+            "elevation_m": 2000,
+            "srgb": [
+              0.65,
+              0.48,
+              0.3,
+              0.9
+            ]
+          },
+          {
+            "elevation_m": 4500,
+            "srgb": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        ],
+        "stepped": false,
+        "reference_m": 0.0
+      }
+    },
+    {
+      "id": "bc320000-0000-4000-8000-000300000005",
+      "enabled": true,
+      "bypass": null,
+      "operation": {
+        "type": "modulate_color_v1",
+        "color": {
+          "input": "node",
+          "id": "bc320000-0000-4000-8000-000300000004"
+        },
+        "shade": {
+          "input": "node",
+          "id": "bc320000-0000-4000-8000-000300000003"
+        },
+        "strength": 0.7
+      }
+    }
+  ],
+  "output": {
+    "input": "node",
+    "id": "bc320000-0000-4000-8000-000300000005"
+  }
+}

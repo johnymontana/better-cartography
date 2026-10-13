@@ -1,0 +1,11 @@
+The following is a diff from the previous accessibility tree for Window: "Terrain · alps-mattertal-swiss-mask-tint" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+~		31 text Final relief ready Available image: 15 windows · 0 CPU nodes · 0 Metal nodes · 3,514,635 cache hits Operations
+~			96 text field (settable) Description: Altitude Deg, degrees, Value: 45.0, Placeholder: Altitude Deg
+~			98 slider (settable, float) Description: Altitude Deg, degrees, Value: 45, Details: 45 degrees
+~			77 scroll bar (settable, float) 0.9416058394160584
+~				78 value indicator (settable, float) 0.9416058394160584
+Selected text: ```
+45.0
+```
+
+Note: Pay special attention to the content selected by the user. If the user asks a question or refers to the content they are looking at on-screen, they might be referring to the selected content (but they might be referring to something else that's visible, too).

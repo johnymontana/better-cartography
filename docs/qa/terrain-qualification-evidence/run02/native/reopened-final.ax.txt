@@ -1,0 +1,22 @@
+The following is a diff from the previous accessibility tree for Window: "Alps final integration.bcarto" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+~					30 row (selected) Description: Show, Value: alps-mattertal-swiss-mask-tint
+terrain
++			41 scroll area
++				42 text Layer
++				43 toggle button Description: Lock, Help: Lock the layer: it can then only be shown, hidden and unlocked, Value: off
++				44 text Opacity
++					45 slider (settable, float) 100
++					46 text 100 %
++				47 pop up button Blend, Value: Normal
++				48 text Help: Draw the layer only between these scales (1 : N); leave a field empty for no limit, Value: Hide beyond 1 :
++				49 text field (settable) Description: Hide beyond, zoomed in, Help: Draw the layer only between these scales (1 : N); leave a field empty for no limit, Placeholder: any
++				50 text Help: Draw the layer only between these scales (1 : N); leave a field empty for no limit, Value: – 1 :
++				51 text field (settable) Description: Hide beyond, zoomed out, Help: Draw the layer only between these scales (1 : N); leave a field empty for no limit, Placeholder: any
++				52 text Terrain 1 elevation source(s) 30 m cells Map scale 1 : 100,000 Final relief ready canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification
++				53 button Terrain Settings…
++				54 button Generate Contours…
++				55 button Generate Class Polygons…
+Selected:
+	30 row (selected)
+
+Note: Pay special attention to the content selected by the user. If the user asks a question or refers to the content they are looking at on-screen, they might be referring to the selected content (but they might be referring to something else that's visible, too).

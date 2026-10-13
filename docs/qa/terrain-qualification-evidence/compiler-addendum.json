@@ -1,0 +1,18 @@
+{
+  "base_review_head": "7d7e418abe50209266afb8ad68c88809fdd4dfdf",
+  "delta_manifest": "{run}/post-review-delta-source.json",
+  "delta_manifest_sha256": "1f9708aa0f638aba1a3b87462472b115d14122fd74252ec8bb0a24583bd74b30",
+  "excluded": "Supplemental import-observed body and accompanying docs are not covered by this three-correction addendum.",
+  "execution": "Read-only; no test/build/run by reviewer",
+  "observed_files": {
+    "engine/crates/carto-ffi/Cargo.toml": "281fa3511cac2bace5a525210c9947ba6a89f0ce36cd5cbdf96dc86ee8ab3cdf",
+    "engine/crates/carto-session/examples/terrain_qualification_cancel.rs": "9890be2daa2a55da4e3c9867222a853f0227806a905b494cb00cd86357e96d41",
+    "engine/crates/carto-session/src/terrain_render/scene_tests.rs": "881de2ceba0d57cdd6843cb561c361082548d99af1e17268a080d06be9bca51e"
+  },
+  "result": "No actionable issue in three compiler corrections",
+  "reviewed_delta": [
+    "Existing Metal scene test adds false capture_report arg; assertions and all-nodata body unchanged.",
+    "Explicit TerrainNodeId(UUID.parse()?) constructs the same intended fixed literal identity through its real newtype API.",
+    "Existing pinned workspace serde_json becomes a normal carto-ffi dependency for timing_report_json, with no lockfile change."
+  ]
+}

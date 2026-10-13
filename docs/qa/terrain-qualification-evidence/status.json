@@ -1,0 +1,84 @@
+{
+  "gaps": [
+    {
+      "detail": "All 88 attempts are valid. The four full-size warm p95 values (2.157774167, 2.323526167, 2.034105917 and 2.184494292 seconds) meet the strict <3 s limit. All four original 2 s misses and the earlier 501f439 results remain recorded.",
+      "id": "latency",
+      "status": "FINAL_VALID_COHORTS_ACCEPTED_UNDER_OWNER_LT3S"
+    },
+    {
+      "detail": "PR #489 merged as 033e6cc2 after full 19-stage local CI and corrected native Alps/Somme output and visual checks. Historical failures and incomplete CI remain separate.",
+      "id": "labels-488",
+      "status": "CLOSED_EXACT_CI_NATIVE_MERGE_ACCEPTED"
+    },
+    {
+      "detail": "Measured source 230f8b9 on base 033e6cc2, artifact fd865bf2: complete 88/44/3/3 matrix and verification of 132 export files. No causal performance comparison or final-CI result is inferred.",
+      "id": "final-source",
+      "status": "FINAL_RELEASE_MEASUREMENTS_COMPLETE"
+    },
+    {
+      "detail": "Required exact-current-base local CI and merge receipts: https://github.com/johnymontana/better-cartography/pull/487. No CI result is inferred from measurements.",
+      "id": "exact-ci",
+      "status": "TRACKED_IN_PR_487"
+    },
+    {
+      "detail": "Technical measurements and native integration are complete. PR #487 records reviewed publication/CI/merge; #40 records final owner handoff.",
+      "id": "publication",
+      "status": "TRACKED_IN_PR_487_AND_ISSUE_40"
+    },
+    {
+      "id": "final-native",
+      "status": "PASS",
+      "detail": "Frozen Release app passed focused Save, one-step Undo, quit/relaunch/reopen, visible Final and package/database semantic checks; see run02/native/acceptance.json."
+    },
+    {
+      "detail": "Final bounded-v1 owner acceptance is separate from #36 historical walkthrough and any permitted preview-latency disposition.",
+      "id": "owner-40",
+      "status": "PENDING"
+    }
+  ],
+  "measurements_rerun": true,
+  "native_limits_retained": [
+    "Map-scale timer autosave NOT_EXERCISED; explicit Save continuity PASS.",
+    "Modal import-Quit cancellation NOT_EXERCISED; separate parent render-close PASS.",
+    "Post-Add disk snapshot too early; two layers observed in UI and Undo restoration proven."
+  ],
+  "native_receipts_included": true,
+  "original_statuses_retained": {
+    "cancel": "15 PASS + 3 import NOT_EXERCISED; one additional correlated hash-phase run",
+    "memory": "UNMET (three Pillow reporting failures); additive validation passes the saved outputs"
+  },
+  "raw_reports_modified": false,
+  "schema": "carto320-publication-draft-v1",
+  "source": {
+    "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+    "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+    "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+    "clean": true,
+    "manifest": {
+      "path": "/private/tmp/m2-320-final-qualification-02/final-source-manifest.json",
+      "bytes": 423833,
+      "sha256": "bcc4372a3eb608a35b5640a500875331987e16f5833a79eebe3447c01d8489b7"
+    }
+  },
+  "status": "FINAL_MEASUREMENTS_AND_NATIVE_COMPLETE_LIVE_CI_AND_OWNER_GATES",
+  "contour_followup": "contour-export-followup.json",
+  "owner_latency_disposition": "owner-latency-disposition.json",
+  "projection_followup": "projection-lookup-followup.json",
+  "contour_closeout": "contour-export-closeout.json",
+  "historical_source": {
+    "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+    "clean": true,
+    "head": "501f43962bac9fad6746940e0a83cd4078d4608c",
+    "manifest": {
+      "bytes": 374756,
+      "path": "{run}/final-source-manifest.json",
+      "sha256": "8c6b63d6fe7999b5cea223895496d602a8a2c0a120696e1e58ce993b5af62d89"
+    },
+    "tree": "c768a3891f42798409c0071602f4a68857f22bc1"
+  },
+  "final_results": "run02/summary.json",
+  "final_report": "run02/RESULTS.md",
+  "rerun_scope": "Separate final-artifact 88/44/3/3 matrix; original 501f439 rows, failures and statuses remain unchanged.",
+  "historical_native_process": "TERMINAL_EXIT_0_SAMPLER_EXIT_0_BOUNDED_AUDIT_COMPLETE",
+  "final_native_receipt": "run02/native/acceptance.json"
+}

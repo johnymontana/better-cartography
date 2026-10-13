@@ -223,6 +223,10 @@ enum Command {
         /// without map overlays or inherited group effects.
         #[arg(long)]
         terrain_layer: Option<String>,
+        /// Emit bounded shared-export phase timings as one JSON stderr row.
+        /// Includes partial spans on failure. Does not enable the legacy M1 path.
+        #[arg(long)]
+        timings: bool,
         #[command(flatten)]
         svg: SvgArgs,
         #[command(flatten)]
@@ -1868,6 +1872,7 @@ fn main() -> Result<()> {
             height,
             extent,
             terrain_layer,
+            timings,
             svg,
             raster,
         } => {
@@ -1884,6 +1889,9 @@ fn main() -> Result<()> {
                 && !s.has_terrain_layers()
                 && !(format == ExportFormat::Svg && (raster.page.is_some() || raster.dpi.is_some()))
             {
+                if timings {
+                    bail!("--timings requires the shared terrain/physical-page export path");
+                }
                 return export_legacy(&s, &out, format, (width, height), extent, &svg, &raster);
             }
             let mut options = match format {
@@ -1917,20 +1925,31 @@ fn main() -> Result<()> {
                 .map(|id| id.parse().context("invalid terrain layer UUID"))
                 .transpose()?;
             let control = MapExportControl::new().context("admitting export")?;
-            let prepared = s
-                .capture_map_export(options, &control)
-                .context("capturing durable map")?
-                .prepare()
-                .context("preparing map export")?;
-            let job = s
-                .finish_map_export(prepared)
-                .context("publishing map snapshot")?;
-            let written = job.run(&out, &mut |p| {
-                if raster.progress {
-                    eprintln!("completed {}/{} export rows", p.done_rows, p.total_rows);
-                }
-                true
-            });
+            if timings {
+                control
+                    .enable_timings()
+                    .context("admitting export timings")?;
+            }
+            let attempted = (|| -> Result<_> {
+                let prepared = s
+                    .capture_map_export(options, &control)
+                    .context("capturing durable map")?
+                    .prepare()
+                    .context("preparing map export")?;
+                let job = s
+                    .finish_map_export(prepared)
+                    .context("publishing map snapshot")?;
+                Ok(job.run(&out, &mut |p| {
+                    if raster.progress {
+                        eprintln!("completed {}/{} export rows", p.done_rows, p.total_rows);
+                    }
+                    true
+                }))
+            })();
+            if let Some(report) = control.timings() {
+                eprintln!("terrain-export-timings {}", serde_json::to_string(&report)?);
+            }
+            let written = attempted?;
             for warning in written.warnings {
                 eprintln!("warning: {warning}");
             }
