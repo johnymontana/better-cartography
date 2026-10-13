@@ -159,15 +159,15 @@ pub(super) const ROWS: &[Capability] = &[
             ),
             opt(
                 "width",
-                ValueType::Number,
+                ValueType::Integer,
                 Unit::Points,
-                "Page width in scene units.",
+                "Page width in scene points, whatever size_attribute_unit says.",
             ),
             opt(
                 "height",
-                ValueType::Number,
+                ValueType::Integer,
                 Unit::Points,
-                "Page height in scene units.",
+                "Page height in scene points.",
             ),
             opt(
                 "page_width",
@@ -216,12 +216,12 @@ pub(super) const ROWS: &[Capability] = &[
                 "Coordinate decimals, 0 to 6; 2 by default.",
             ),
             opt(
-                "unit",
+                "size_attribute_unit",
                 ValueType::Enum {
                     values: &["px", "pt", "mm"],
                 },
                 Unit::None,
-                "Unit of the page size.",
+                "The unit the file's width and height attributes are written in (px by default); it never changes the meaning of width or height, which are points, nor the viewBox.",
             ),
             opt(
                 "illustrator",
@@ -288,7 +288,7 @@ pub(super) const ROWS: &[Capability] = &[
             doc: "Nothing; success or an error.",
         },
         availability: pending("#506"),
-        effect: Effect::Inspect,
+        effect: Effect::SettingsChange,
         prerequisites: &[Prerequisite::OpenDocument],
         cancellable: false,
         undoable: false,

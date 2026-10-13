@@ -18,8 +18,8 @@
 //! typed `invoke` entry is #43's, built on these rows.
 //!
 //! Ids are `domain.object.verb` ([`ID_PATTERN`]): three lowercase segments,
-//! the first equal to the row's [`Domain`], the last containing a verb from
-//! [`VERBS`]. An id never changes meaning; an incompatible change to a row's
+//! the first equal to the row's [`Domain`], the last starting with a verb
+//! from [`VERBS`]. An id never changes meaning; an incompatible change to a row's
 //! arguments bumps its `version`, anything else is additive.
 //!
 //! [`Session::set_layer_opacity`]: crate::Session::set_layer_opacity
@@ -56,57 +56,22 @@ pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
 /// engine.
 pub const ID_PATTERN: &str = r"^[a-z][a-z0-9]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$";
 
-/// The verbs an id's last segment is built from: one of its
-/// underscore-separated words must be one of these (`set_parameter`,
-/// `copy_svg`, `picker_open`). Adding a verb is a reviewed change to this
-/// list, not a per-row choice.
+/// The verbs an id's last segment starts with: the segment is a verb, or a
+/// verb and an underscore-separated qualifier (`set_parameter`,
+/// `set_to_data`, `open_blank`). This is the fixed vocabulary of ADR 0012's
+/// operation contract; extending it is a change to that contract, recorded
+/// in the ADR, not a per-row choice.
 pub const VERBS: &[&str] = &[
-    "get",
-    "list",
-    "set",
-    "add",
-    "remove",
-    "move",
-    "rename",
-    "group",
-    "ungroup",
-    "import",
-    "export",
-    "render",
-    "preview",
-    "check",
-    "apply",
-    "save",
-    "open",
-    "close",
-    "revert",
-    "undo",
-    "redo",
-    "cancel",
-    "retry",
-    "verify",
-    "begin",
-    "commit",
-    "query",
-    "describe",
-    "observe",
-    "run",
-    "pick",
-    "toggle",
-    "copy",
-    "delete",
-    "duplicate",
-    "fit",
-    "insert",
-    "install",
-    "invoke",
-    "new",
-    "prepare",
-    "relink",
-    "replace",
-    "review",
-    "search",
+    "get", "list", "set", "add", "remove", "move", "rename", "group", "ungroup", "import",
+    "export", "render", "preview", "check", "apply", "save", "open", "close", "revert", "undo",
+    "redo", "cancel", "retry", "verify", "begin", "commit", "query", "describe", "observe", "run",
+    "pick", "toggle",
 ];
+
+/// Action rows whose `effect` is a placeholder because each run takes the
+/// effect class of another row: `capability.registry.run` dispatches a
+/// target row, and #322 classifies and gates the run by that target.
+pub const EFFECT_OF_TARGET: &[&str] = &["capability.registry.run"];
 
 /// The generator named in `schemas/capabilities.json`.
 pub const GENERATED_BY: &str = "cargo run -p carto-session --example capabilities";
@@ -207,15 +172,19 @@ pub enum Effect {
     Inspect,
     /// A `Command` on the document's history: one undo step.
     ReversibleEdit,
-    /// Undoable, but removes user work (layers, columns, presets): staged
-    /// for approval under #322's policy.
+    /// Removes or replaces user work, staged for approval under #322's
+    /// policy: an undoable edit that removes layers, columns or presets, or a
+    /// session replacement (open a package, start a blank project) that
+    /// discards unsaved edits and history and is not undoable.
     StagedDestructiveEdit,
     /// Writes or replaces files outside the document's history (save,
-    /// export, deleting downloaded models).
+    /// export, package assets, deleting downloaded models).
     FileOverwrite,
     /// Contacts the network (tiles, remote rasters, PMTiles, model weights).
     Download,
-    /// Changes an app or document setting outside the history.
+    /// Changes session or app state outside the document's history and
+    /// writes no file: a setting, the selection, the comparison the canvas
+    /// shows, or a running job or render (cancel, retry). Never undoable.
     SettingsChange,
     /// Needs the user in an AppKit flow: a picker, a panel, OS consent.
     HostMediated,
@@ -598,9 +567,12 @@ fn row_problems(row: &Capability, problems: &mut Vec<String>) {
                 row.domain.name()
             ));
         }
-        let verb = segments.nth(1).unwrap_or_default();
-        if !verb.split('_').any(|word| VERBS.contains(&word)) {
-            found.push(format!("last segment {verb:?} has no verb of VERBS"));
+        let last = segments.nth(1).unwrap_or_default();
+        let verb = last.split('_').next().unwrap_or_default();
+        if !VERBS.contains(&verb) {
+            found.push(format!(
+                "last segment {last:?} does not start with a verb of VERBS"
+            ));
         }
     }
     if row.version == 0 {
@@ -640,17 +612,27 @@ fn row_problems(row: &Capability, problems: &mut Vec<String>) {
     if row.kind == Kind::Inspect && row.effect != Effect::Inspect {
         found.push(format!("an inspect row with effect {:?}", row.effect));
     }
-    let history_effect = matches!(
-        row.effect,
-        Effect::ReversibleEdit | Effect::StagedDestructiveEdit
-    );
-    // A history edit is always one undo step; a download that adds a layer
-    // (a tile source) is one too, but is classed by its network contact.
-    if history_effect && !row.undoable {
+    // A reversible edit is always one undo step. A destructive one is too,
+    // unless it replaces the session. A download that adds a layer (a tile
+    // source) is one too, but is classed by its network contact.
+    if row.effect == Effect::ReversibleEdit && !row.undoable {
         found.push(format!("effect {:?} but not undoable", row.effect));
     }
-    if row.undoable && !history_effect && row.effect != Effect::Download {
+    let may_undo = matches!(
+        row.effect,
+        Effect::ReversibleEdit | Effect::StagedDestructiveEdit | Effect::Download
+    );
+    if row.undoable && !may_undo {
         found.push(format!("undoable with effect {:?}", row.effect));
+    }
+    // #322 lets inspect rows run without approval, so an action row needs
+    // the class of what it changes, unless each run takes another row's.
+    if row.kind == Kind::Action
+        && row.effect == Effect::Inspect
+        && !EFFECT_OF_TARGET.contains(&row.id)
+    {
+        found
+            .push("an action row with effect Inspect; give it the class of what it changes".into());
     }
     if row.cancellable && row.kind != Kind::Job {
         found.push("cancellable but not a job".into());
@@ -712,7 +694,7 @@ fn row_problems(row: &Capability, problems: &mut Vec<String>) {
 }
 
 /// Checks every row: unique ids matching [`ID_PATTERN`] and naming their
-/// domain, a verb from [`VERBS`], non-empty summaries and owners, consistent
+/// domain, a last segment starting with a verb from [`VERBS`], non-empty summaries and owners, consistent
 /// availability, effect and undo flags, and well-formed bindings. Bindings
 /// are checked against the source tree by the tests, not here.
 pub fn validate() -> Result<(), Vec<String>> {

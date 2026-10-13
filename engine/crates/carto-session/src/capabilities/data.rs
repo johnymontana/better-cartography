@@ -536,7 +536,7 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
-        id: "data.catalog.search",
+        id: "data.catalog.query",
         version: 1,
         domain: Domain::Data,
         kind: Kind::Inspect,

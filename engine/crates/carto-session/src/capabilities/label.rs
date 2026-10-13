@@ -73,7 +73,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.set_label_override"],
             ffi: &["Engine.set_label_override"],
             cli: &["label set"],
-            native: &["CanvasLabelEditor", "LabelOverlayView"],
+            native: &["MapCanvasView", "CanvasLabelEditor", "LabelOverlayView"],
         },
     },
     Capability {

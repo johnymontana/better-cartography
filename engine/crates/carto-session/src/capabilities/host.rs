@@ -4,7 +4,7 @@ use super::prelude::*;
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
-        id: "host.document.new",
+        id: "host.document.open_blank",
         version: 1,
         domain: Domain::Host,
         kind: Kind::Action,
@@ -200,7 +200,7 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
-        id: "host.clipboard.copy_svg",
+        id: "host.clipboard.set_svg",
         version: 1,
         domain: Domain::Host,
         kind: Kind::Action,
@@ -302,7 +302,7 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
-        id: "host.projection.picker_open",
+        id: "host.projection_picker.open",
         version: 1,
         domain: Domain::Host,
         kind: Kind::Action,
@@ -323,6 +323,76 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &[],
             cli: &[],
             native: &["MapDocument.chooseProjection", "ProjectionPicker"],
+        },
+    },
+    Capability {
+        id: "host.selection.get",
+        version: 1,
+        domain: Domain::Host,
+        kind: Kind::Inspect,
+        summary: "What the user has selected: the layers in the sidebar, the feature rows of the attribute table and the label the Labels tool holds. App state, not document state; #323 hands it to the agent as host context.",
+        arguments: &[],
+        result: ValueType::Object {
+            doc: "selected_layer_ids (layer ids), selected_feature_ids ([layer_id, feature_id] pairs) and selected_label_ids ([layer_id, feature_id] pairs).",
+        },
+        availability: pending("#323"),
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#323",
+        tests: &[],
+        bindings: Bindings {
+            session: &[],
+            ffi: &[],
+            cli: &[],
+            native: &["DocumentState", "NativeAttributeTable", "CanvasLabelEditor"],
+        },
+    },
+    Capability {
+        id: "host.selection.set",
+        version: 1,
+        domain: Domain::Host,
+        kind: Kind::Action,
+        summary: "Select layers in the sidebar, feature rows in the attribute table or, with the Labels tool on, the label under a canvas click; selection changes no document state and is not an undo step.",
+        arguments: &[
+            opt(
+                "layer_ids",
+                ValueType::Array {
+                    of: &ValueType::LayerId,
+                },
+                Unit::None,
+                "The layers to select in the sidebar; empty clears the selection.",
+            ),
+            opt(
+                "feature_ids",
+                ValueType::Array {
+                    of: &ValueType::FeatureId,
+                },
+                Unit::None,
+                "The rows to select in the attribute table of the one selected vector layer.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "The selection afterwards, as host.selection.get reports it.",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::SettingsChange,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#326",
+        tests: &[],
+        bindings: Bindings {
+            session: &[],
+            ffi: &[],
+            cli: &[],
+            native: &[
+                "LayerListView",
+                "NativeAttributeTable",
+                "CanvasLabelEditor",
+                "MapCanvasView",
+            ],
         },
     },
     Capability {
@@ -366,35 +436,6 @@ pub(super) const ROWS: &[Capability] = &[
             ],
             cli: &[],
             native: &["MapCanvasRenderer", "MapCanvasViewController"],
-        },
-    },
-    Capability {
-        id: "host.runtime.begin",
-        version: 1,
-        domain: Domain::Host,
-        kind: Kind::Action,
-        summary: "Point the engine at the packaged app's bundled PROJ/GDAL resources before any session exists; run once by the app entry point.",
-        arguments: &[arg(
-            "directory",
-            ValueType::Path,
-            Unit::None,
-            "The app bundle's Resources directory.",
-        )],
-        result: ValueType::Object {
-            doc: "Nothing; success or an error.",
-        },
-        availability: Availability::HostOnly,
-        effect: Effect::SettingsChange,
-        prerequisites: &[],
-        cancellable: false,
-        undoable: false,
-        owner: "#326",
-        tests: &[],
-        bindings: Bindings {
-            session: &["initialize_bundled_runtime"],
-            ffi: &["initialize_bundled_runtime"],
-            cli: &[],
-            native: &["main.swift"],
         },
     },
     Capability {

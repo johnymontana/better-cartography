@@ -3280,6 +3280,49 @@ mod capability_coverage {
     }
 
     #[test]
+    fn walk_needs_leaves_and_runnable_groups() {
+        let cmd = clap::Command::new("carto")
+            .subcommand(clap::Command::new("leaf"))
+            .subcommand(clap::Command::new("group").subcommand(clap::Command::new("child")))
+            .subcommand(
+                clap::Command::new("both")
+                    .args_conflicts_with_subcommands(true)
+                    .arg(clap::Arg::new("package"))
+                    .subcommand(
+                        clap::Command::new("sub")
+                            .subcommand(clap::Command::new("deep"))
+                            .subcommand(clap::Command::new("deeper")),
+                    ),
+            )
+            .subcommand(clap::Command::new("help"));
+        let mut needed = BTreeSet::new();
+        let mut all = BTreeSet::new();
+        walk(&cmd, "", &mut needed, &mut all);
+        assert_eq!(
+            needed.iter().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "both",
+                "both sub deep",
+                "both sub deeper",
+                "group child",
+                "leaf"
+            ]
+        );
+        assert_eq!(
+            all.iter().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "both",
+                "both sub",
+                "both sub deep",
+                "both sub deeper",
+                "group",
+                "group child",
+                "leaf"
+            ]
+        );
+    }
+
+    #[test]
     fn cli_subcommands_have_capability_rows() {
         let mut needed = BTreeSet::new();
         let mut all = BTreeSet::new();

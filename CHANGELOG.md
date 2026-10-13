@@ -5,12 +5,12 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 
 ## [Unreleased]
 
-- Commit the M3 capability manifest: every app operation (177 rows) with a stable
+- Commit the M3 capability manifest: every app operation (181 rows) with a stable
   `domain.object.verb` id, typed arguments and units, availability, effect class,
   prerequisites, tests and its Session/FFI/CLI/app bindings, generated into
   `schemas/capabilities.json` by `make schemas`. Tests and the CI step "Capability
-  manifest complete" fail when a Session method, FFI export, CLI subcommand or menu
-  action has no row. ADR 0012 fixes the registry, revision, outcome, effect and job
+  manifest complete" fail when a Session method, FFI export, CLI subcommand, menu
+  action, sheet or inspector has no row. ADR 0012 fixes the registry, revision, outcome, effect and job
   contracts for M3; `docs/m3-status.md` starts the M3 evidence record (#321).
 
 - Draw terrain relief through the shared canvas layer stack, with bounded background

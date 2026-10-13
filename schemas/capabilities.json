@@ -35,44 +35,6 @@
   ],
   "operations": [
     {
-      "id": "agent.history.delete",
-      "version": 1,
-      "domain": "agent",
-      "kind": "action",
-      "summary": "Delete local conversations, after the user agrees.",
-      "arguments": [
-        {
-          "name": "conversation_id",
-          "type": "string",
-          "unit": "none",
-          "required": false,
-          "doc": "One conversation; every one of the document when null."
-        }
-      ],
-      "result": {
-        "type": "object",
-        "shape": "Nothing; success or an error."
-      },
-      "availability": {
-        "state": "pending-adapter",
-        "owner": "#324"
-      },
-      "effect": "file_overwrite",
-      "prerequisites": [
-        "user_consent"
-      ],
-      "cancellable": false,
-      "undoable": false,
-      "owner": "#324",
-      "tests": [],
-      "bindings": {
-        "session": [],
-        "ffi": [],
-        "cli": [],
-        "native": []
-      }
-    },
-    {
       "id": "agent.history.export",
       "version": 1,
       "domain": "agent",
@@ -146,11 +108,49 @@
       }
     },
     {
+      "id": "agent.history.remove",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Delete local conversations, after the user agrees.",
+      "arguments": [
+        {
+          "name": "conversation_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "One conversation; every one of the document when null."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Nothing; success or an error."
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#324"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#324",
+      "tests": [],
+      "bindings": {
+        "session": [],
+        "ffi": [],
+        "cli": [],
+        "native": []
+      }
+    },
+    {
       "id": "asset.file.import",
       "version": 1,
       "domain": "asset",
       "kind": "action",
-      "summary": "Copy a file (an SVG marker) into the package assets under a unique name; not an undo step, saved with the package.",
+      "summary": "Copy a file (an SVG marker) into the package assets under a unique name, and, for a saved document, writes <package>/assets/<name> at once; not an undo step.",
       "arguments": [
         {
           "name": "path",
@@ -167,7 +167,7 @@
         "state": "pending-adapter",
         "owner": "#505"
       },
-      "effect": "settings_change",
+      "effect": "file_overwrite",
       "prerequisites": [
         "open_document",
         "file_read"
@@ -298,11 +298,39 @@
       }
     },
     {
-      "id": "capability.registry.invoke",
+      "id": "capability.registry.list",
+      "version": 1,
+      "domain": "capability",
+      "kind": "inspect",
+      "summary": "Reserved for #43: the rows of this manifest with their availability (carto capability list).",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "capabilities.schema.json"
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#43"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#43",
+      "tests": [],
+      "bindings": {
+        "session": [],
+        "ffi": [],
+        "cli": [],
+        "native": []
+      }
+    },
+    {
+      "id": "capability.registry.run",
       "version": 1,
       "domain": "capability",
       "kind": "action",
-      "summary": "Reserved for #43: validate arguments against a row and dispatch it; the invoked row's effect class applies.",
+      "summary": "Reserved for #43: validate arguments against a row and dispatch it. Its effect is the target row's: #322 classifies and gates each run by the invoked row, never by this one.",
       "arguments": [
         {
           "name": "id",
@@ -349,35 +377,7 @@
       }
     },
     {
-      "id": "capability.registry.list",
-      "version": 1,
-      "domain": "capability",
-      "kind": "inspect",
-      "summary": "Reserved for #43: the rows of this manifest with their availability (carto capability list).",
-      "arguments": [],
-      "result": {
-        "type": "json",
-        "schema": "capabilities.schema.json"
-      },
-      "availability": {
-        "state": "pending-adapter",
-        "owner": "#43"
-      },
-      "effect": "inspect",
-      "prerequisites": [],
-      "cancellable": false,
-      "undoable": false,
-      "owner": "#43",
-      "tests": [],
-      "bindings": {
-        "session": [],
-        "ffi": [],
-        "cli": [],
-        "native": []
-      }
-    },
-    {
-      "id": "data.catalog.search",
+      "id": "data.catalog.query",
       "version": 1,
       "domain": "data",
       "kind": "inspect",
@@ -1471,7 +1471,7 @@
       "version": 1,
       "domain": "document",
       "kind": "action",
-      "summary": "Load a .bcarto package (project.json, a working copy of its database and its assets) into the session.",
+      "summary": "Replace the session with a .bcarto package (project.json, a working copy of its database and its assets), discarding the open document's unsaved edits and history.",
       "arguments": [
         {
           "name": "path",
@@ -1489,7 +1489,7 @@
         "state": "pending-adapter",
         "owner": "#326"
       },
-      "effect": "inspect",
+      "effect": "staged_destructive_edit",
       "prerequisites": [
         "file_read"
       ],
@@ -1617,11 +1617,11 @@
       }
     },
     {
-      "id": "document.project.new",
+      "id": "document.project.open_blank",
       "version": 1,
       "domain": "document",
       "kind": "action",
-      "summary": "Start an empty project with a name and map CRS; the CLI writes it as a new .bcarto package.",
+      "summary": "Replace the session with an empty project with a name and map CRS, discarding the open document's unsaved edits and history; the CLI writes it as a new .bcarto package instead.",
       "arguments": [
         {
           "name": "name",
@@ -1653,7 +1653,7 @@
         "state": "pending-adapter",
         "owner": "#326"
       },
-      "effect": "file_overwrite",
+      "effect": "staged_destructive_edit",
       "prerequisites": [
         "file_write"
       ],
@@ -1790,7 +1790,7 @@
         "state": "pending-adapter",
         "owner": "#506"
       },
-      "effect": "inspect",
+      "effect": "settings_change",
       "prerequisites": [
         "open_document"
       ],
@@ -2058,17 +2058,17 @@
         },
         {
           "name": "width",
-          "type": "number",
+          "type": "integer",
           "unit": "points",
           "required": false,
-          "doc": "Page width in scene units."
+          "doc": "Page width in scene points, whatever size_attribute_unit says."
         },
         {
           "name": "height",
-          "type": "number",
+          "type": "integer",
           "unit": "points",
           "required": false,
-          "doc": "Page height in scene units."
+          "doc": "Page height in scene points."
         },
         {
           "name": "page_width",
@@ -2126,7 +2126,7 @@
           "doc": "Coordinate decimals, 0 to 6; 2 by default."
         },
         {
-          "name": "unit",
+          "name": "size_attribute_unit",
           "type": "enum",
           "values": [
             "px",
@@ -2135,7 +2135,7 @@
           ],
           "unit": "none",
           "required": false,
-          "doc": "Unit of the page size."
+          "doc": "The unit the file's width and height attributes are written in (px by default); it never changes the meaning of width or height, which are points, nor the viewBox."
         },
         {
           "name": "illustrator",
@@ -2335,7 +2335,7 @@
       }
     },
     {
-      "id": "host.clipboard.copy_svg",
+      "id": "host.clipboard.set_svg",
       "version": 1,
       "domain": "host",
       "kind": "action",
@@ -2397,35 +2397,6 @@
       }
     },
     {
-      "id": "host.document.new",
-      "version": 1,
-      "domain": "host",
-      "kind": "action",
-      "summary": "Open a new untitled map window (File > New Map).",
-      "arguments": [],
-      "result": {
-        "type": "object",
-        "shape": "Nothing; success or an error."
-      },
-      "availability": {
-        "state": "host-only"
-      },
-      "effect": "host_mediated",
-      "prerequisites": [],
-      "cancellable": false,
-      "undoable": false,
-      "owner": "#326",
-      "tests": [],
-      "bindings": {
-        "session": [],
-        "ffi": [],
-        "cli": [],
-        "native": [
-          "NSDocumentController.newDocument"
-        ]
-      }
-    },
-    {
       "id": "host.document.open",
       "version": 1,
       "domain": "host",
@@ -2453,6 +2424,35 @@
         "cli": [],
         "native": [
           "NSDocumentController.openDocument"
+        ]
+      }
+    },
+    {
+      "id": "host.document.open_blank",
+      "version": 1,
+      "domain": "host",
+      "kind": "action",
+      "summary": "Open a new untitled map window (File > New Map).",
+      "arguments": [],
+      "result": {
+        "type": "object",
+        "shape": "Nothing; success or an error."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#326",
+      "tests": [],
+      "bindings": {
+        "session": [],
+        "ffi": [],
+        "cli": [],
+        "native": [
+          "NSDocumentController.newDocument"
         ]
       }
     },
@@ -2618,7 +2618,7 @@
       }
     },
     {
-      "id": "host.projection.picker_open",
+      "id": "host.projection_picker.open",
       "version": 1,
       "domain": "host",
       "kind": "action",
@@ -2650,43 +2650,91 @@
       }
     },
     {
-      "id": "host.runtime.begin",
+      "id": "host.selection.get",
+      "version": 1,
+      "domain": "host",
+      "kind": "inspect",
+      "summary": "What the user has selected: the layers in the sidebar, the feature rows of the attribute table and the label the Labels tool holds. App state, not document state; #323 hands it to the agent as host context.",
+      "arguments": [],
+      "result": {
+        "type": "object",
+        "shape": "selected_layer_ids (layer ids), selected_feature_ids ([layer_id, feature_id] pairs) and selected_label_ids ([layer_id, feature_id] pairs)."
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#323"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#323",
+      "tests": [],
+      "bindings": {
+        "session": [],
+        "ffi": [],
+        "cli": [],
+        "native": [
+          "DocumentState",
+          "NativeAttributeTable",
+          "CanvasLabelEditor"
+        ]
+      }
+    },
+    {
+      "id": "host.selection.set",
       "version": 1,
       "domain": "host",
       "kind": "action",
-      "summary": "Point the engine at the packaged app's bundled PROJ/GDAL resources before any session exists; run once by the app entry point.",
+      "summary": "Select layers in the sidebar, feature rows in the attribute table or, with the Labels tool on, the label under a canvas click; selection changes no document state and is not an undo step.",
       "arguments": [
         {
-          "name": "directory",
-          "type": "path",
+          "name": "layer_ids",
+          "type": "array",
+          "of": {
+            "type": "layer_id"
+          },
           "unit": "none",
-          "required": true,
-          "doc": "The app bundle's Resources directory."
+          "required": false,
+          "doc": "The layers to select in the sidebar; empty clears the selection."
+        },
+        {
+          "name": "feature_ids",
+          "type": "array",
+          "of": {
+            "type": "feature_id"
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "The rows to select in the attribute table of the one selected vector layer."
         }
       ],
       "result": {
         "type": "object",
-        "shape": "Nothing; success or an error."
+        "shape": "The selection afterwards, as host.selection.get reports it."
       },
       "availability": {
         "state": "host-only"
       },
       "effect": "settings_change",
-      "prerequisites": [],
+      "prerequisites": [
+        "open_document"
+      ],
       "cancellable": false,
       "undoable": false,
       "owner": "#326",
       "tests": [],
       "bindings": {
-        "session": [
-          "initialize_bundled_runtime"
-        ],
-        "ffi": [
-          "initialize_bundled_runtime"
-        ],
+        "session": [],
+        "ffi": [],
         "cli": [],
         "native": [
-          "main.swift"
+          "LayerListView",
+          "NativeAttributeTable",
+          "CanvasLabelEditor",
+          "MapCanvasView"
         ]
       }
     },
@@ -2981,7 +3029,7 @@
         "state": "pending-adapter",
         "owner": "#497"
       },
-      "effect": "inspect",
+      "effect": "settings_change",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
@@ -3305,6 +3353,7 @@
           "label set"
         ],
         "native": [
+          "MapCanvasView",
           "CanvasLabelEditor",
           "LabelOverlayView"
         ]
@@ -4154,32 +4203,22 @@
       }
     },
     {
-      "id": "model.weights.delete",
+      "id": "model.profile.get",
       "version": 1,
       "domain": "model",
-      "kind": "action",
-      "summary": "Delete an installed model's weights from the local store, after the user agrees.",
-      "arguments": [
-        {
-          "name": "repo",
-          "type": "string",
-          "unit": "none",
-          "required": true,
-          "doc": "A catalog repo."
-        }
-      ],
+      "kind": "inspect",
+      "summary": "Reserved for #42: the model the agent uses for each role (text, vision) and the capability-aware profile chosen for it.",
+      "arguments": [],
       "result": {
         "type": "object",
-        "shape": "Nothing; success or an error."
+        "shape": "Per role: the model reference (kind, repo, pinned revision) and the profile name."
       },
       "availability": {
         "state": "pending-adapter",
         "owner": "#42"
       },
-      "effect": "file_overwrite",
-      "prerequisites": [
-        "user_consent"
-      ],
+      "effect": "inspect",
+      "prerequisites": [],
       "cancellable": false,
       "undoable": false,
       "owner": "#42",
@@ -4192,7 +4231,82 @@
       }
     },
     {
-      "id": "model.weights.install",
+      "id": "model.profile.set",
+      "version": 1,
+      "domain": "model",
+      "kind": "action",
+      "summary": "Reserved for #42: choose the installed model the agent uses for a role; an app setting, not a document edit.",
+      "arguments": [
+        {
+          "name": "role",
+          "type": "enum",
+          "values": [
+            "text",
+            "vision"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "The role to set."
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "An installed catalog repo, or apple.system.default for the system model."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "The profile afterwards, as model.profile.get reports it."
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#42"
+      },
+      "effect": "settings_change",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#42",
+      "tests": [],
+      "bindings": {
+        "session": [],
+        "ffi": [],
+        "cli": [],
+        "native": []
+      }
+    },
+    {
+      "id": "model.provider.list",
+      "version": 1,
+      "domain": "model",
+      "kind": "inspect",
+      "summary": "Reserved for #41: the local providers (the system model, MLX text and vision) with their availability, unavailable reason and declared and measured capabilities.",
+      "arguments": [],
+      "result": {
+        "type": "object",
+        "shape": "One entry per provider: identity, role, availability and CapabilityReport, as #41's CartoAgent package defines them."
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#41"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#41",
+      "tests": [],
+      "bindings": {
+        "session": [],
+        "ffi": [],
+        "cli": [],
+        "native": []
+      }
+    },
+    {
+      "id": "model.weights.add",
       "version": 1,
       "domain": "model",
       "kind": "job",
@@ -4220,6 +4334,44 @@
         "user_consent"
       ],
       "cancellable": true,
+      "undoable": false,
+      "owner": "#42",
+      "tests": [],
+      "bindings": {
+        "session": [],
+        "ffi": [],
+        "cli": [],
+        "native": []
+      }
+    },
+    {
+      "id": "model.weights.remove",
+      "version": 1,
+      "domain": "model",
+      "kind": "action",
+      "summary": "Delete an installed model's weights from the local store, after the user agrees.",
+      "arguments": [
+        {
+          "name": "repo",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "A catalog repo."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Nothing; success or an error."
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#42"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "user_consent"
+      ],
+      "cancellable": false,
       "undoable": false,
       "owner": "#42",
       "tests": [],
@@ -4368,7 +4520,7 @@
       }
     },
     {
-      "id": "projection.crs.search",
+      "id": "projection.crs.query",
       "version": 1,
       "domain": "projection",
       "kind": "inspect",
@@ -4590,14 +4742,14 @@
       "arguments": [
         {
           "name": "width",
-          "type": "number",
+          "type": "integer",
           "unit": "points",
           "required": true,
           "doc": "Page width."
         },
         {
           "name": "height",
-          "type": "number",
+          "type": "integer",
           "unit": "points",
           "required": true,
           "doc": "Page height."
@@ -5803,7 +5955,7 @@
         "state": "pending-adapter",
         "owner": "#328"
       },
-      "effect": "inspect",
+      "effect": "settings_change",
       "prerequisites": [
         "open_document",
         "terrain_layer"
@@ -6543,6 +6695,71 @@
       }
     },
     {
+      "id": "terrain.node.add",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Insert a node into a pipeline at a position.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "node",
+          "type": "json",
+          "schema": "terrain.schema.json#/$defs/TerrainNode",
+          "unit": "none",
+          "required": true,
+          "doc": "The node, e.g. from terrain.catalog.list."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Position in authoring order."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "terrain.schema.json#/$defs/TerrainPipeline"
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#328"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_layer",
+        "terrain_writable",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#328",
+      "tests": [],
+      "bindings": {
+        "session": [
+          "insert_terrain_pipeline_node"
+        ],
+        "ffi": [
+          "Engine.insert_terrain_pipeline_node"
+        ],
+        "cli": [
+          "terrain project insert"
+        ],
+        "native": [
+          "TerrainAddNodeView",
+          "TerrainEditorController"
+        ]
+      }
+    },
+    {
       "id": "terrain.node.describe",
       "version": 1,
       "domain": "terrain",
@@ -6605,71 +6822,6 @@
         "cli": [],
         "native": [
           "TerrainParameterControls",
-          "TerrainEditorController"
-        ]
-      }
-    },
-    {
-      "id": "terrain.node.insert",
-      "version": 1,
-      "domain": "terrain",
-      "kind": "action",
-      "summary": "Insert a node into a pipeline at a position.",
-      "arguments": [
-        {
-          "name": "layer_id",
-          "type": "layer_id",
-          "unit": "none",
-          "required": true,
-          "doc": "The layer's id, as layer.tree.list reports it."
-        },
-        {
-          "name": "node",
-          "type": "json",
-          "schema": "terrain.schema.json#/$defs/TerrainNode",
-          "unit": "none",
-          "required": true,
-          "doc": "The node, e.g. from terrain.catalog.list."
-        },
-        {
-          "name": "index",
-          "type": "integer",
-          "unit": "none",
-          "required": true,
-          "doc": "Position in authoring order."
-        }
-      ],
-      "result": {
-        "type": "json",
-        "schema": "terrain.schema.json#/$defs/TerrainPipeline"
-      },
-      "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
-      },
-      "effect": "reversible_edit",
-      "prerequisites": [
-        "open_document",
-        "terrain_layer",
-        "terrain_writable",
-        "unlocked"
-      ],
-      "cancellable": false,
-      "undoable": true,
-      "owner": "#328",
-      "tests": [],
-      "bindings": {
-        "session": [
-          "insert_terrain_pipeline_node"
-        ],
-        "ffi": [
-          "Engine.insert_terrain_pipeline_node"
-        ],
-        "cli": [
-          "terrain project insert"
-        ],
-        "native": [
-          "TerrainAddNodeView",
           "TerrainEditorController"
         ]
       }
@@ -7120,7 +7272,7 @@
       }
     },
     {
-      "id": "terrain.offline.prepare",
+      "id": "terrain.offline.run",
       "version": 1,
       "domain": "terrain",
       "kind": "job",
@@ -7170,7 +7322,7 @@
         "state": "pending-adapter",
         "owner": "#328"
       },
-      "effect": "inspect",
+      "effect": "settings_change",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
@@ -7487,6 +7639,66 @@
       }
     },
     {
+      "id": "terrain.preset.add_copy",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Copy a project terrain preset under a new name.",
+      "arguments": [
+        {
+          "name": "name",
+          "type": "preset_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The preset."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "The revision read before."
+        },
+        {
+          "name": "new_name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The copy's name."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#328"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#328",
+      "tests": [
+        "editor_preset_rename_duplicate_are_revision_checked_single_commands",
+        "editor_cli_parameter_and_revision_checked_presets_match_exact_session_state"
+      ],
+      "bindings": {
+        "session": [
+          "Session.duplicate_terrain_preset"
+        ],
+        "ffi": [
+          "Engine.duplicate_terrain_preset"
+        ],
+        "cli": [
+          "terrain project preset-duplicate"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "terrain.preset.apply",
       "version": 1,
       "domain": "terrain",
@@ -7544,66 +7756,6 @@
         "native": [
           "TerrainEditorController"
         ]
-      }
-    },
-    {
-      "id": "terrain.preset.duplicate",
-      "version": 1,
-      "domain": "terrain",
-      "kind": "action",
-      "summary": "Copy a project terrain preset under a new name.",
-      "arguments": [
-        {
-          "name": "name",
-          "type": "preset_id",
-          "unit": "none",
-          "required": true,
-          "doc": "The preset."
-        },
-        {
-          "name": "expected_revision",
-          "type": "integer",
-          "unit": "none",
-          "required": true,
-          "doc": "The revision read before."
-        },
-        {
-          "name": "new_name",
-          "type": "string",
-          "unit": "none",
-          "required": true,
-          "doc": "The copy's name."
-        }
-      ],
-      "result": {
-        "type": "boolean"
-      },
-      "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
-      },
-      "effect": "reversible_edit",
-      "prerequisites": [
-        "open_document"
-      ],
-      "cancellable": false,
-      "undoable": true,
-      "owner": "#328",
-      "tests": [
-        "editor_preset_rename_duplicate_are_revision_checked_single_commands",
-        "editor_cli_parameter_and_revision_checked_presets_match_exact_session_state"
-      ],
-      "bindings": {
-        "session": [
-          "Session.duplicate_terrain_preset"
-        ],
-        "ffi": [
-          "Engine.duplicate_terrain_preset"
-        ],
-        "cli": [
-          "terrain project preset-duplicate"
-        ],
-        "native": []
       }
     },
     {
@@ -7801,62 +7953,6 @@
       }
     },
     {
-      "id": "terrain.preset.replace",
-      "version": 1,
-      "domain": "terrain",
-      "kind": "action",
-      "summary": "Overwrite a project preset with a layer's settings if it is still at the expected revision.",
-      "arguments": [
-        {
-          "name": "layer_id",
-          "type": "layer_id",
-          "unit": "none",
-          "required": true,
-          "doc": "The layer's id, as layer.tree.list reports it."
-        },
-        {
-          "name": "name",
-          "type": "preset_id",
-          "unit": "none",
-          "required": true,
-          "doc": "The preset."
-        },
-        {
-          "name": "expected_revision",
-          "type": "integer",
-          "unit": "none",
-          "required": true,
-          "doc": "The preset revision read before."
-        }
-      ],
-      "result": {
-        "type": "boolean"
-      },
-      "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
-      },
-      "effect": "reversible_edit",
-      "prerequisites": [
-        "open_document",
-        "terrain_layer"
-      ],
-      "cancellable": false,
-      "undoable": true,
-      "owner": "#328",
-      "tests": [],
-      "bindings": {
-        "session": [
-          "Session.replace_terrain_preset"
-        ],
-        "ffi": [
-          "Engine.replace_terrain_preset"
-        ],
-        "cli": [],
-        "native": []
-      }
-    },
-    {
       "id": "terrain.preset.save",
       "version": 1,
       "domain": "terrain",
@@ -7914,6 +8010,62 @@
       }
     },
     {
+      "id": "terrain.preset.set",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Overwrite a project preset with a layer's settings if it is still at the expected revision.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "name",
+          "type": "preset_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The preset."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "The preset revision read before."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#328"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_layer"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#328",
+      "tests": [],
+      "bindings": {
+        "session": [
+          "Session.replace_terrain_preset"
+        ],
+        "ffi": [
+          "Engine.replace_terrain_preset"
+        ],
+        "cli": [],
+        "native": []
+      }
+    },
+    {
       "id": "terrain.render.cancel",
       "version": 1,
       "domain": "terrain",
@@ -7942,7 +8094,7 @@
         "state": "pending-adapter",
         "owner": "#328"
       },
-      "effect": "inspect",
+      "effect": "settings_change",
       "prerequisites": [
         "open_document",
         "terrain_layer"
@@ -7997,7 +8149,7 @@
         "state": "pending-adapter",
         "owner": "#328"
       },
-      "effect": "inspect",
+      "effect": "settings_change",
       "prerequisites": [
         "open_document",
         "terrain_layer"
@@ -8196,42 +8348,6 @@
       }
     },
     {
-      "id": "terrain.source.conflict_review",
-      "version": 1,
-      "domain": "terrain",
-      "kind": "inspect",
-      "summary": "Terrain v2: review conflicts between recorded and current source revisions; not in this build.",
-      "arguments": [
-        {
-          "name": "layer_id",
-          "type": "layer_id",
-          "unit": "none",
-          "required": true,
-          "doc": "The layer's id, as layer.tree.list reports it."
-        }
-      ],
-      "result": {
-        "type": "object",
-        "shape": "Conflicts."
-      },
-      "availability": {
-        "state": "unavailable",
-        "milestone": "M3.5 #317/#318/#477"
-      },
-      "effect": "inspect",
-      "prerequisites": [],
-      "cancellable": false,
-      "undoable": false,
-      "owner": "#477",
-      "tests": [],
-      "bindings": {
-        "session": [],
-        "ffi": [],
-        "cli": [],
-        "native": []
-      }
-    },
-    {
       "id": "terrain.source.describe",
       "version": 1,
       "domain": "terrain",
@@ -8277,42 +8393,7 @@
       }
     },
     {
-      "id": "terrain.source.relink",
-      "version": 1,
-      "domain": "terrain",
-      "kind": "action",
-      "summary": "Terrain v2: relink a moved or changed linked source; not in this build.",
-      "arguments": [
-        {
-          "name": "layer_id",
-          "type": "layer_id",
-          "unit": "none",
-          "required": true,
-          "doc": "The layer's id, as layer.tree.list reports it."
-        }
-      ],
-      "result": {
-        "type": "boolean"
-      },
-      "availability": {
-        "state": "unavailable",
-        "milestone": "M3.5 #317/#318/#477"
-      },
-      "effect": "reversible_edit",
-      "prerequisites": [],
-      "cancellable": false,
-      "undoable": true,
-      "owner": "#477",
-      "tests": [],
-      "bindings": {
-        "session": [],
-        "ffi": [],
-        "cli": [],
-        "native": []
-      }
-    },
-    {
-      "id": "terrain.source.replace",
+      "id": "terrain.source.set",
       "version": 1,
       "domain": "terrain",
       "kind": "action",
@@ -8395,6 +8476,77 @@
         "native": [
           "TerrainEditorController"
         ]
+      }
+    },
+    {
+      "id": "terrain.source_conflict.list",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Terrain v2: review conflicts between recorded and current source revisions; not in this build.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Conflicts."
+      },
+      "availability": {
+        "state": "unavailable",
+        "milestone": "M3.5 #317/#318/#477"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#477",
+      "tests": [],
+      "bindings": {
+        "session": [],
+        "ffi": [],
+        "cli": [],
+        "native": []
+      }
+    },
+    {
+      "id": "terrain.source_link.set",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Terrain v2: relink a moved or changed linked source; not in this build.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "unavailable",
+        "milestone": "M3.5 #317/#318/#477"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#477",
+      "tests": [],
+      "bindings": {
+        "session": [],
+        "ffi": [],
+        "cli": [],
+        "native": []
       }
     },
     {
@@ -8891,7 +9043,98 @@
       }
     },
     {
-      "id": "view.extent.fit_all",
+      "id": "view.extent.get",
+      "version": 1,
+      "domain": "view",
+      "kind": "inspect",
+      "summary": "The current view extent in map CRS units.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "project.schema.json#/$defs/Bbox"
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#326"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#326",
+      "tests": [
+        "export_extent_and_warnings",
+        "data_extent_is_the_zoom_to_all_view",
+        "exporting_an_extent_leaves_the_view_and_history_alone"
+      ],
+      "bindings": {
+        "session": [
+          "Session.view_extent"
+        ],
+        "ffi": [
+          "Engine.view_extent"
+        ],
+        "cli": [],
+        "native": [
+          "DocumentState"
+        ]
+      }
+    },
+    {
+      "id": "view.extent.set",
+      "version": 1,
+      "domain": "view",
+      "kind": "action",
+      "summary": "Set the view extent as one undo step: the canvas's scroll pan, pinch and wheel zoom and View > Zoom In/Out each commit one.",
+      "arguments": [
+        {
+          "name": "extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": true,
+          "doc": "min_x, min_y, max_x, max_y in map CRS units."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Nothing; success or an error."
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#326"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#326",
+      "tests": [
+        "data_extent_is_the_zoom_to_all_view",
+        "exporting_an_extent_leaves_the_view_and_history_alone"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_view_extent"
+        ],
+        "ffi": [
+          "Engine.set_view_extent"
+        ],
+        "cli": [],
+        "native": [
+          "MapCanvasView",
+          "MapCanvasViewController",
+          "MapCanvasViewController.zoomIn",
+          "MapCanvasViewController.zoomOut"
+        ]
+      }
+    },
+    {
+      "id": "view.extent.set_to_data",
       "version": 1,
       "domain": "view",
       "kind": "action",
@@ -8929,7 +9172,7 @@
       }
     },
     {
-      "id": "view.extent.fit_features",
+      "id": "view.extent.set_to_features",
       "version": 1,
       "domain": "view",
       "kind": "action",
@@ -8981,96 +9224,6 @@
         ],
         "cli": [],
         "native": []
-      }
-    },
-    {
-      "id": "view.extent.get",
-      "version": 1,
-      "domain": "view",
-      "kind": "inspect",
-      "summary": "The current view extent in map CRS units.",
-      "arguments": [],
-      "result": {
-        "type": "json",
-        "schema": "project.schema.json#/$defs/Bbox"
-      },
-      "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
-      },
-      "effect": "inspect",
-      "prerequisites": [
-        "open_document"
-      ],
-      "cancellable": false,
-      "undoable": false,
-      "owner": "#326",
-      "tests": [
-        "export_extent_and_warnings",
-        "data_extent_is_the_zoom_to_all_view",
-        "exporting_an_extent_leaves_the_view_and_history_alone"
-      ],
-      "bindings": {
-        "session": [
-          "Session.view_extent"
-        ],
-        "ffi": [
-          "Engine.view_extent"
-        ],
-        "cli": [],
-        "native": [
-          "DocumentState"
-        ]
-      }
-    },
-    {
-      "id": "view.extent.set",
-      "version": 1,
-      "domain": "view",
-      "kind": "action",
-      "summary": "Set the view extent (pan and zoom) as one undo step.",
-      "arguments": [
-        {
-          "name": "extent",
-          "type": "json",
-          "schema": "project.schema.json#/$defs/Bbox",
-          "unit": "map_units",
-          "required": true,
-          "doc": "min_x, min_y, max_x, max_y in map CRS units."
-        }
-      ],
-      "result": {
-        "type": "object",
-        "shape": "Nothing; success or an error."
-      },
-      "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
-      },
-      "effect": "reversible_edit",
-      "prerequisites": [
-        "open_document"
-      ],
-      "cancellable": false,
-      "undoable": true,
-      "owner": "#326",
-      "tests": [
-        "data_extent_is_the_zoom_to_all_view",
-        "exporting_an_extent_leaves_the_view_and_history_alone"
-      ],
-      "bindings": {
-        "session": [
-          "Session.set_view_extent"
-        ],
-        "ffi": [
-          "Engine.set_view_extent"
-        ],
-        "cli": [],
-        "native": [
-          "MapCanvasViewController",
-          "MapCanvasViewController.zoomIn",
-          "MapCanvasViewController.zoomOut"
-        ]
       }
     },
     {
@@ -9190,14 +9343,14 @@
       "arguments": [
         {
           "name": "width",
-          "type": "number",
+          "type": "integer",
           "unit": "points",
           "required": true,
           "doc": "Canvas width in points."
         },
         {
           "name": "height",
-          "type": "number",
+          "type": "integer",
           "unit": "points",
           "required": true,
           "doc": "Canvas height in points."
@@ -9242,14 +9395,14 @@
       "arguments": [
         {
           "name": "width",
-          "type": "number",
+          "type": "integer",
           "unit": "points",
           "required": true,
           "doc": "Canvas width in points."
         },
         {
           "name": "height",
-          "type": "number",
+          "type": "integer",
           "unit": "points",
           "required": true,
           "doc": "Canvas height in points."

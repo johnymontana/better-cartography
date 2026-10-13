@@ -36,7 +36,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::View,
         kind: Kind::Action,
-        summary: "Set the view extent (pan and zoom) as one undo step.",
+        summary: "Set the view extent as one undo step: the canvas's scroll pan, pinch and wheel zoom and View > Zoom In/Out each commit one.",
         arguments: &[arg(
             "extent",
             ValueType::Json {
@@ -63,6 +63,7 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &["Engine.set_view_extent"],
             cli: &[],
             native: &[
+                "MapCanvasView",
                 "MapCanvasViewController",
                 "MapCanvasViewController.zoomIn",
                 "MapCanvasViewController.zoomOut",
@@ -70,7 +71,7 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
-        id: "view.extent.fit_all",
+        id: "view.extent.set_to_data",
         version: 1,
         domain: Domain::View,
         kind: Kind::Action,
@@ -95,7 +96,7 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
-        id: "view.extent.fit_features",
+        id: "view.extent.set_to_features",
         version: 1,
         domain: Domain::View,
         kind: Kind::Action,
@@ -200,13 +201,13 @@ pub(super) const ROWS: &[Capability] = &[
         arguments: &[
             arg(
                 "width",
-                ValueType::Number,
+                ValueType::Integer,
                 Unit::Points,
                 "Canvas width in points.",
             ),
             arg(
                 "height",
-                ValueType::Number,
+                ValueType::Integer,
                 Unit::Points,
                 "Canvas height in points.",
             ),
@@ -235,13 +236,13 @@ pub(super) const ROWS: &[Capability] = &[
         arguments: &[
             arg(
                 "width",
-                ValueType::Number,
+                ValueType::Integer,
                 Unit::Points,
                 "Canvas width in points.",
             ),
             arg(
                 "height",
-                ValueType::Number,
+                ValueType::Integer,
                 Unit::Points,
                 "Canvas height in points.",
             ),
@@ -362,7 +363,7 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
-        id: "projection.crs.search",
+        id: "projection.crs.query",
         version: 1,
         domain: Domain::Projection,
         kind: Kind::Inspect,

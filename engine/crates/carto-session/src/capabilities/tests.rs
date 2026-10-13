@@ -1,15 +1,20 @@
 //! Static completeness of the manifest (#321): every `Session` method, menu
-//! action and cited binding is accounted for. `carto-ffi`'s
+//! action, sheet, inspector and cited binding is accounted for. `carto-ffi`'s
 //! `capability_tests` and `carto-cli`'s `capability_coverage` check the FFI
 //! exports and the CLI subcommands the same way.
+//!
+//! These are text scanners, not compilers: they read column-0 declarations
+//! of the Rust sources and brace-nested declarations of the Swift sources.
+//! The fixture tests below pin what each one finds.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::*;
 
-/// Public `Session` methods that are engine plumbing rather than a user
-/// operation, each with the reason; every other one needs a row.
+/// Public `Session` methods and free functions that are engine plumbing
+/// rather than a user operation, each with the reason; every other one
+/// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
         "Session.database",
@@ -29,18 +34,11 @@ const EXCLUDED: &[(&str, &str)] = &[
     ),
     ("Session.scene_builds", "scene build counter for tests"),
     ("Session.layer_builds", "layer build counter for tests"),
-];
-
-/// Files whose column-0 `pub fn`s are reachable from outside the crate (the
-/// crate root and public modules); private modules count only through
-/// `pub use` in lib.rs.
-const PUBLIC_FREE_FN_FILES: &[&str] = &[
-    "lib.rs",
-    "terrain.rs",
-    "terrain/catalog.rs",
-    "terrain/editor.rs",
-    "terrain/presets.rs",
-    "terrain_execution.rs",
+    (
+        "initialize_bundled_runtime",
+        "app start-up plumbing: points PROJ/GDAL at the bundle's resources before any \
+         session exists, once, from main.swift; not a user operation",
+    ),
 ];
 
 fn crate_dir() -> PathBuf {
@@ -75,6 +73,26 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The crate's sources by path relative to `src/` (`lib.rs`,
+/// `terrain/catalog.rs`), without tests and this module.
+type Sources = BTreeMap<String, String>;
+
+fn crate_sources() -> Sources {
+    let src = crate_dir().join("src");
+    rust_files(&src)
+        .into_iter()
+        .map(|path| {
+            let relative = path
+                .strip_prefix(&src)
+                .expect("under src")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let text = std::fs::read_to_string(&path).expect("a source file");
+            (relative, text)
+        })
+        .collect()
+}
+
 /// The identifier after `pub fn ` or `pub unsafe fn ` at the start of
 /// `line` (after `indent`).
 fn pub_fn_name<'a>(line: &'a str, indent: &str) -> Option<&'a str> {
@@ -88,13 +106,70 @@ fn pub_fn_name<'a>(line: &'a str, indent: &str) -> Option<&'a str> {
     Some(&rest[..end])
 }
 
-/// `Session.<method>` for every `pub fn` of an `impl Session` block, and the
-/// public free functions, as the manifest's `bindings.session` names them.
-fn session_surface() -> BTreeSet<String> {
-    let src = crate_dir().join("src");
+/// The source file of module `name` declared in `file`, if it is one of
+/// `sources` (an external crate's module, or this `capabilities` module,
+/// is not).
+fn module_file(sources: &Sources, file: &str, name: &str) -> Option<String> {
+    let dir = if file == "lib.rs" || file.ends_with("/mod.rs") {
+        file.rsplit_once('/')
+            .map_or(String::new(), |(d, _)| format!("{d}/"))
+    } else {
+        format!("{}/", file.trim_end_matches(".rs"))
+    };
+    [format!("{dir}{name}.rs"), format!("{dir}{name}/mod.rs")]
+        .into_iter()
+        .find(|candidate| sources.contains_key(candidate))
+}
+
+/// What a column-0 `pub use module::…;` re-exports.
+enum Reexport {
+    /// `pub use module::*;`
+    Glob,
+    /// `pub use module::{a, b as c};`: the exported names.
+    Items(Vec<String>),
+}
+
+/// The column-0 `pub use` statements of `text`, by first path segment.
+fn pub_uses(text: &str) -> Vec<(String, Reexport)> {
+    let mut out = Vec::new();
+    for (i, _) in text.match_indices("pub use ") {
+        if i > 0 && !text[..i].ends_with('\n') {
+            continue;
+        }
+        let statement = text[i + "pub use ".len()..]
+            .split(';')
+            .next()
+            .unwrap_or_default();
+        let Some((module, rest)) = statement.split_once("::") else {
+            continue;
+        };
+        let rest = rest.trim();
+        let reexport = if rest == "*" {
+            Reexport::Glob
+        } else {
+            let items = rest.trim_start_matches('{').trim_end_matches('}');
+            Reexport::Items(
+                items
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty() && !item.contains("::"))
+                    .map(|item| item.rsplit(" as ").next().unwrap_or(item).to_string())
+                    .collect(),
+            )
+        };
+        out.push((module.trim().to_string(), reexport));
+    }
+    out
+}
+
+/// `Session.<method>` for every `pub fn` of an `impl Session` block in any
+/// file, and the free functions reachable from outside the crate: column-0
+/// `pub fn`s of the crate root and of every module public through `pub mod`
+/// or a glob `pub use`, plus functions a `pub use module::{…}` re-exports
+/// from a private module. As the manifest's `bindings.session` names them.
+fn session_surface_of(sources: &Sources) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    for path in rust_files(&src) {
-        let text = std::fs::read_to_string(&path).expect("a source file");
+    for text in sources.values() {
         let mut inside = false;
         for line in text.lines() {
             if line.starts_with("impl Session {") || line.starts_with("impl crate::Session {") {
@@ -105,38 +180,92 @@ fn session_surface() -> BTreeSet<String> {
                 out.insert(format!("Session.{name}"));
             }
         }
-        let relative = path
-            .strip_prefix(&src)
-            .expect("under src")
-            .to_string_lossy()
-            .replace('\\', "/");
-        if PUBLIC_FREE_FN_FILES.contains(&relative.as_str()) {
-            for line in text.lines() {
-                if let Some(name) = pub_fn_name(line, "") {
-                    out.insert(name.to_string());
+    }
+    let mut public = vec!["lib.rs".to_string()];
+    let mut seen: BTreeSet<String> = public.iter().cloned().collect();
+    while let Some(file) = public.pop() {
+        let Some(text) = sources.get(&file) else {
+            continue;
+        };
+        let mut reach = |module: &str, public: &mut Vec<String>| {
+            if let Some(path) = module_file(sources, &file, module)
+                && seen.insert(path.clone())
+            {
+                public.push(path);
+            }
+        };
+        for line in text.lines() {
+            if let Some(name) = pub_fn_name(line, "") {
+                out.insert(name.to_string());
+            }
+            if let Some(module) = line
+                .strip_prefix("pub mod ")
+                .and_then(|rest| rest.strip_suffix(';'))
+            {
+                reach(module.trim(), &mut public);
+            }
+        }
+        for (module, reexport) in pub_uses(text) {
+            match reexport {
+                Reexport::Glob => reach(&module, &mut public),
+                Reexport::Items(items) => {
+                    if module_file(sources, &file, &module).is_some() {
+                        out.extend(items.into_iter().filter(|item| {
+                            item.starts_with(|c: char| c.is_ascii_lowercase())
+                                && super::is_ident(item)
+                        }));
+                    }
                 }
             }
         }
     }
-    // `pub use module::{function, …};` in lib.rs re-exports a private
-    // module's functions.
-    let lib = std::fs::read_to_string(src.join("lib.rs")).expect("lib.rs");
-    for statement in lib.split("pub use ").skip(1) {
-        let statement = statement.split(';').next().unwrap_or_default();
-        let Some((module, items)) = statement.split_once("::") else {
-            continue;
-        };
-        if !src.join(format!("{module}.rs")).exists() {
-            continue;
-        }
-        let items = items.trim().trim_start_matches('{').trim_end_matches('}');
-        for item in items.split(',').map(str::trim) {
-            if item.starts_with(|c: char| c.is_ascii_lowercase()) && super::is_ident(item) {
-                out.insert(item.to_string());
-            }
-        }
-    }
     out
+}
+
+fn session_surface() -> BTreeSet<String> {
+    session_surface_of(&crate_sources())
+}
+
+#[test]
+fn session_surface_follows_visibility() {
+    let sources: Sources = [
+        (
+            "lib.rs",
+            "pub mod public;\nmod private;\nmod hidden;\npub use private::{exported, Type, renamed as alias};\n\
+             pub use carto_core::style;\n\npub fn root() {}\npub(crate) fn crate_only() {}\n\
+             impl Session {\n    pub fn method(&self) {}\n    pub(crate) fn internal(&self) {}\n    \
+             fn private(&self) {}\n}\nimpl Other {\n    pub fn other(&self) {}\n}\n",
+        ),
+        (
+            "public.rs",
+            "mod nested;\npub use nested::*;\npub fn in_public() {}\n    pub fn indented() {}\n",
+        ),
+        ("public/nested.rs", "pub fn globbed() {}\n"),
+        (
+            "private.rs",
+            "pub fn exported() {}\npub fn renamed() {}\npub fn not_exported() {}\n",
+        ),
+        (
+            "hidden.rs",
+            "impl crate::Session {\n    pub fn elsewhere(&self) {}\n}\npub fn invisible() {}\n",
+        ),
+    ]
+    .into_iter()
+    .map(|(path, text)| (path.to_string(), text.to_string()))
+    .collect();
+    let surface: Vec<String> = session_surface_of(&sources).into_iter().collect();
+    assert_eq!(
+        surface,
+        [
+            "Session.elsewhere",
+            "Session.method",
+            "alias",
+            "exported",
+            "globbed",
+            "in_public",
+            "root",
+        ]
+    );
 }
 
 fn cited(select: fn(&Bindings) -> &'static [&'static str]) -> BTreeSet<&'static str> {
@@ -154,6 +283,50 @@ fn manifest_validates() {
             problems.join("\n  ")
         );
     }
+}
+
+/// The row rules reject what ADR 0012 forbids: a verb outside the contract
+/// vocabulary, an action that claims to only read, and an undo step outside
+/// the history classes.
+#[test]
+fn row_rules_reject_contract_violations() {
+    let good = *find("layer.opacity.set").expect("layer.opacity.set");
+    let problems_of = |row: Capability| {
+        let mut problems = Vec::new();
+        row_problems(&row, &mut problems);
+        problems
+    };
+    assert!(problems_of(good).is_empty(), "{:?}", problems_of(good));
+    let delete = Capability {
+        id: "layer.opacity.delete",
+        ..good
+    };
+    assert!(problems_of(delete)[0].contains("does not start with a verb"));
+    let trailing = Capability {
+        id: "layer.opacity.opacity_set",
+        ..good
+    };
+    assert!(problems_of(trailing)[0].contains("does not start with a verb"));
+    let reads = Capability {
+        effect: Effect::Inspect,
+        undoable: false,
+        ..good
+    };
+    assert!(problems_of(reads)[0].contains("action row with effect Inspect"));
+    let undo_setting = Capability {
+        effect: Effect::SettingsChange,
+        ..good
+    };
+    assert!(problems_of(undo_setting)[0].contains("undoable with effect"));
+    let replace_session = Capability {
+        effect: Effect::StagedDestructiveEdit,
+        undoable: false,
+        ..good
+    };
+    assert!(problems_of(replace_session).is_empty());
+    let invoke = *find("capability.registry.run").expect("capability.registry.run");
+    assert_eq!(invoke.effect, Effect::Inspect);
+    assert!(problems_of(invoke).is_empty());
 }
 
 #[test]
@@ -286,7 +459,7 @@ fn tool_names_are_unique() {
 #[test]
 fn pending_rows_are_reported_by_owner() {
     const ADAPTER_OWNERS: &[&str] = &[
-        "#42", "#43", "#324", "#326", "#327", "#328", "#496", "#497", "#505", "#506",
+        "#41", "#42", "#43", "#323", "#324", "#326", "#327", "#328", "#496", "#497", "#505", "#506",
     ];
     let counts = counts_by_state();
     assert_eq!(
@@ -309,29 +482,74 @@ fn pending_rows_are_reported_by_owner() {
     }
 }
 
-/// Every domain the user can edit can also be inspected: an edit row
-/// without any inspect row in its domain would leave the agent blind to the
-/// state it changes.
+/// Edit rows whose state an inspect row of another object reports, as
+/// (edit, inspection). Every other available edit needs an inspect row of
+/// its own `domain.object`.
+const INSPECTED_BY: &[(&str, &str)] = &[
+    ("data.join.apply", "data.layer.describe"),
+    ("data.raster.import", "layer.tree.list"),
+    ("data.raster_url.import", "layer.tree.list"),
+    ("data.vector.import", "layer.tree.list"),
+    ("label.layer_overrides.remove", "label.override.list"),
+    ("layer.lock.set", "layer.tree.list"),
+    ("layer.name.set", "layer.tree.list"),
+    ("layer.opacity.set", "layer.tree.list"),
+    ("layer.scale_range.set", "layer.tree.list"),
+    ("layer.visibility.set", "layer.tree.list"),
+    ("terrain.baseline.revert", "terrain.pipeline.get"),
+    ("terrain.classes.run", "layer.tree.list"),
+    ("terrain.contours.run", "layer.tree.list"),
+    ("terrain.editor.preview", "terrain.pipeline.get"),
+    ("terrain.lake_flattening.add", "terrain.node.list"),
+    ("terrain.output.set", "terrain.pipeline.get"),
+    ("terrain.scale.set", "terrain.layer.get"),
+    ("terrain.tint.add", "terrain.node.list"),
+    ("terrain.tone.add", "terrain.node.list"),
+    ("tile.mvt.add", "layer.tree.list"),
+    ("tile.xyz.add", "layer.tree.list"),
+];
+
+/// Every state the user can edit can also be inspected: each available
+/// undoable row needs an available inspect row of its own `domain.object`,
+/// or one named in [`INSPECTED_BY`]. Without it the agent would be blind to
+/// the state it changes. (A heuristic: it checks that an inspection exists,
+/// not that its result carries every edited field.)
 #[test]
-fn edited_domains_have_inspection_rows() {
+fn edited_state_has_inspection_rows() {
+    let available =
+        |row: &Capability| !matches!(row.availability, Availability::Unavailable { .. });
+    let object = |id: &'static str| id.rsplit_once('.').map_or(id, |(object, _)| object);
+    let inspected: BTreeSet<&str> = manifest()
+        .iter()
+        .filter(|row| row.kind == Kind::Inspect && available(row))
+        .map(|row| object(row.id))
+        .collect();
     let mut blind = Vec::new();
     for row in manifest() {
-        let available = !matches!(row.availability, Availability::Unavailable { .. });
-        if available && row.undoable {
-            let inspected = manifest().iter().any(|other| {
-                other.domain == row.domain
-                    && other.kind == Kind::Inspect
-                    && !matches!(other.availability, Availability::Unavailable { .. })
-            });
-            if !inspected {
-                blind.push(row.id);
-            }
+        if !(available(row) && row.undoable) {
+            continue;
+        }
+        let by = INSPECTED_BY.iter().find(|(edit, _)| *edit == row.id);
+        let ok = match by {
+            Some((_, inspection)) => find(inspection)
+                .is_some_and(|other| other.kind == Kind::Inspect && available(other)),
+            None => inspected.contains(object(row.id)),
+        };
+        if !ok {
+            blind.push(row.id);
         }
     }
     assert!(
         blind.is_empty(),
-        "edits without inspection in their domain: {blind:?}"
+        "edits without an inspection of their state (add an inspect row of the same \
+         domain.object, or an INSPECTED_BY entry): {blind:?}"
     );
+    for (edit, _) in INSPECTED_BY {
+        assert!(
+            find(edit).is_some(),
+            "INSPECTED_BY names a missing row {edit}"
+        );
+    }
 }
 
 /// No row is `Implemented` before #43's `invoke` and the domain adapters
@@ -392,13 +610,16 @@ fn session_methods_have_rows() {
     }
 }
 
-/// What app/Sources declares: type names, function names and the menu's
-/// `#selector(Type.member` targets.
+/// What app/Sources declares: type names, `Type.function` members (a
+/// function belongs to the innermost type or extension it is nested in),
+/// the `#selector(Type.member` targets, the file names and, per file, the
+/// file's top-level types.
 struct AppSurface {
     types: BTreeSet<String>,
-    functions: BTreeSet<String>,
+    members: BTreeSet<String>,
     selectors: BTreeSet<String>,
     files: BTreeSet<String>,
+    top_types: BTreeMap<String, Vec<String>>,
 }
 
 fn words_after<'a>(text: &'a str, keyword: &str) -> impl Iterator<Item = &'a str> {
@@ -425,13 +646,124 @@ fn menu_selectors(menu: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The declarations of one Swift file.
+#[derive(Debug, Default, PartialEq)]
+struct SwiftDeclarations {
+    /// Every type a `class`, `struct`, `enum`, `protocol` or `extension`
+    /// names.
+    types: Vec<String>,
+    /// `Type.function` for each `func` nested in a type or extension.
+    members: Vec<String>,
+    /// Types (not extensions) declared outside any braces.
+    top_types: Vec<String>,
+}
+
+/// Scans `text` line by line, tracking braces outside string literals and
+/// `//` comments, so that each `func` is attributed to the innermost type
+/// or extension around it.
+fn swift_declarations(text: &str) -> SwiftDeclarations {
+    const TYPE_KEYWORDS: &[&str] = &["class ", "struct ", "enum ", "protocol ", "extension "];
+    let mut out = SwiftDeclarations::default();
+    // (type name, brace depth inside its body)
+    let mut stack: Vec<(String, usize)> = Vec::new();
+    let mut depth = 0usize;
+    let mut pending: Option<String> = None;
+    let mut in_string = false;
+    for line in text.lines() {
+        // The code part of the line, outside strings and comments.
+        let mut code = String::new();
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            if in_string {
+                if c == '\\' {
+                    chars.next();
+                } else if c == '"' {
+                    in_string = false;
+                }
+                code.push(' ');
+                continue;
+            }
+            if c == '/' && chars.peek() == Some(&'/') {
+                break;
+            }
+            if c == '"' {
+                in_string = true;
+            }
+            code.push(c);
+        }
+        for keyword in TYPE_KEYWORDS {
+            for name in words_after(&code, keyword) {
+                if ["func", "var", "let", "func_"].contains(&name) {
+                    continue;
+                }
+                out.types.push(name.to_string());
+                if depth == 0 && *keyword != "extension " {
+                    out.top_types.push(name.to_string());
+                }
+                pending = Some(name.to_string());
+            }
+        }
+        for name in words_after(&code, "func ") {
+            if let Some((owner, _)) = stack.last() {
+                out.members.push(format!("{owner}.{name}"));
+            }
+        }
+        for c in code.chars() {
+            match c {
+                '{' => {
+                    depth += 1;
+                    if let Some(name) = pending.take() {
+                        stack.push((name, depth));
+                    }
+                }
+                '}' => {
+                    if stack.last().is_some_and(|(_, d)| *d == depth) {
+                        stack.pop();
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn swift_functions_belong_to_their_innermost_type() {
+    let text = r#"
+// class Commented { func ghost() {} }
+final class Outer: NSObject {
+    let s = "{ not a brace"
+    @IBAction func first(_ sender: Any?) { if true { } }
+    struct Inner {
+        func nested() {}
+    }
+    class func second() {}
+}
+private extension Outer {
+    func third() {}
+}
+enum Loose { case a }
+func topLevel() {}
+"#;
+    let d = swift_declarations(text);
+    assert_eq!(d.types, ["Outer", "Inner", "Outer", "Loose"]);
+    assert_eq!(d.top_types, ["Outer", "Loose"]);
+    assert_eq!(
+        d.members,
+        ["Outer.first", "Inner.nested", "Outer.second", "Outer.third"]
+    );
+}
+
 fn app_surface() -> AppSurface {
     let sources = repo_dir().join("app/Sources");
     let mut surface = AppSurface {
         types: BTreeSet::new(),
-        functions: BTreeSet::new(),
+        members: BTreeSet::new(),
         selectors: BTreeSet::new(),
         files: BTreeSet::new(),
+        top_types: BTreeMap::new(),
     };
     let mut stack = vec![sources.clone()];
     while let Some(d) = stack.pop() {
@@ -451,14 +783,15 @@ fn app_surface() -> AppSurface {
             }
             surface.files.insert(name.to_string());
             let text = std::fs::read_to_string(&path).expect("a Swift file");
-            for keyword in ["class ", "struct ", "enum ", "protocol ", "extension "] {
-                surface
-                    .types
-                    .extend(words_after(&text, keyword).map(str::to_string));
-            }
-            surface
-                .functions
-                .extend(words_after(&text, "func ").map(str::to_string));
+            let declarations = swift_declarations(&text);
+            surface.types.extend(declarations.types);
+            surface.members.extend(declarations.members);
+            let relative = path
+                .strip_prefix(&sources)
+                .expect("under app/Sources")
+                .to_string_lossy()
+                .replace('\\', "/");
+            surface.top_types.insert(relative, declarations.top_types);
             surface.selectors.extend(menu_selectors(&text));
         }
     }
@@ -486,6 +819,59 @@ fn menu_actions_have_rows() {
     );
 }
 
+/// Sheet and inspector files whose types no row cites, with the reason.
+const UNCITED_VIEWS: &[(&str, &str)] = &[
+    (
+        "Inspectors/LabelOptions.swift",
+        "Foundation-only helpers of LabelLayerEditor (font weights, placement lengths); \
+         its operations are LabelLayerEditor's rows",
+    ),
+    (
+        "Inspectors/RasterOptions.swift",
+        "Foundation-only arithmetic of RasterInspectorView (gamma scale, levels, bands); \
+         its operations are RasterInspectorView's rows",
+    ),
+];
+
+/// Every sheet (`Document/*Sheet.swift`) and inspector (`Inspectors/`) is
+/// reached by a row: one of the file's top-level types is cited as a native
+/// binding (`ExportSheet`, `StyleEditor.apply`), or the file is in
+/// [`UNCITED_VIEWS`] with a reason. A new sheet or inspector control fails
+/// here until its operations have rows.
+#[test]
+fn sheets_and_inspectors_have_rows() {
+    let app = app_surface();
+    let cited_types: BTreeSet<&str> = cited(|b| b.native)
+        .into_iter()
+        .map(|s| s.split_once('.').map_or(s, |(ty, _)| ty))
+        .collect();
+    let mut missing = Vec::new();
+    for (file, types) in &app.top_types {
+        let is_view = (file.starts_with("Document/") && file.ends_with("Sheet.swift"))
+            || file.starts_with("Inspectors/");
+        if !is_view || UNCITED_VIEWS.iter().any(|(f, _)| f == file) {
+            continue;
+        }
+        if !types.iter().any(|ty| cited_types.contains(ty.as_str())) {
+            missing.push(format!("{file} ({})", types.join(", ")));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "sheets and inspectors no row cites (cite a type in a row's bindings.native, \
+         or add the file to UNCITED_VIEWS with a reason): {missing:?}"
+    );
+    for (file, _) in UNCITED_VIEWS {
+        assert!(
+            app.top_types.contains_key(*file),
+            "UNCITED_VIEWS names a missing {file}"
+        );
+    }
+}
+
+/// Each cited `Type.member` is a menu selector or a function declared in
+/// that type (or an extension of it); each cited `Type` is declared; each
+/// cited file exists.
 #[test]
 fn native_bindings_resolve() {
     let app = app_surface();
@@ -495,18 +881,16 @@ fn native_bindings_resolve() {
             if s.ends_with(".swift") {
                 return !app.files.contains(*s);
             }
-            match s.split_once('.') {
-                Some((ty, member)) => {
-                    !app.selectors.contains(*s)
-                        && !(app.types.contains(ty) && app.functions.contains(member))
-                }
-                None => !app.types.contains(*s),
+            if s.contains('.') {
+                !app.selectors.contains(*s) && !app.members.contains(*s)
+            } else {
+                !app.types.contains(*s)
             }
         })
         .collect();
     assert!(
         unknown.is_empty(),
-        "capability rows cite app types or selectors that do not exist: {unknown:?}"
+        "capability rows cite app types or members that do not exist: {unknown:?}"
     );
 }
 

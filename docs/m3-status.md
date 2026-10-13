@@ -87,18 +87,21 @@ The matrix is [`schemas/capabilities.json`](../schemas/capabilities.json), gener
 jq '[.operations[].availability.state] | group_by(.) | map({state: .[0], n: length})' schemas/capabilities.json
 ```
 
-At #321 (177 operations): `pending-adapter` 152, `host-only` 18, `unavailable` 7,
+At #321 (181 operations): `pending-adapter` 156, `host-only` 18, `unavailable` 7,
 `implemented` 0. Pending rows by owner: #326 documents/layer tree/view/projection/host
 settings, #505 imports/tiles/table/joins/calculator/assets, #506 render/export, #327
-styles/labels, #328 Terrain v1, #42 models, #324 history, #43/#496/#497 reserved meta rows.
+styles/labels, #328 Terrain v1, #41 providers, #42 model profile and weights, #323
+selection, #324 history, #43/#496/#497 reserved meta rows.
 Unavailable: Terrain v2 retouch, source replace/relink/conflict review and offline
 preparation (M3.5 #317/#318/#477), catalog search (M4 #51).
 
 #50 needs zero `pending-adapter` rows and no `implemented` row without conformance tests
 in its `tests` column (`capabilities::validate` refuses one). Host-only rows need the #326
 native-host contract and an honest user-mediated report. Every PR that adds a `Session`
-method, FFI export, CLI subcommand or menu action adds its row in the same PR; CI's
-"Capability manifest complete" step fails otherwise.
+method, FFI export, CLI subcommand, menu action, sheet or inspector adds its row in the
+same PR; CI's "Capability manifest complete" step fails otherwise. The completeness tests
+are text scanners with fixture tests (ADR 0012): they prove a row exists for each entry
+point, not that a row's arguments cover every control of its sheet.
 
 ## Model profiles
 
@@ -170,8 +173,15 @@ No weights are committed or downloaded into evidence by #321.
   as amended, ADR 0011).
 - No row is `implemented` yet: `invoke` (#43) and the domain adapters do not exist. The
   manifest records what exists; it is not evidence of agent coverage.
-- The app's "Settings…" menu item has no action; the only settings rows are the tile cache
-  directory and package location the engine exposes.
+- The app's "Settings…" menu item has no action. The settings rows that exist are the tile
+  cache directory, package location and terrain authoring permission the engine exposes.
+  Agent and model settings do not exist yet: `model.provider.list` (#41) and
+  `model.profile.get`/`model.profile.set` (#42) are reserved rows with no bindings, and no
+  setting turns the agent on or off.
+- Selection is app state, not engine state: `host.selection.get` is reserved for #323's
+  host context and `host.selection.set` is host-only. The canvas has no feature pick; its
+  gestures are `view.extent.set` (pan, pinch, wheel) and, with the Labels tool on,
+  `label.override.set` and `host.selection.set`.
 
 ## Engineering contracts to preserve
 

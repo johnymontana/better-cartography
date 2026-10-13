@@ -57,8 +57,8 @@ pub(super) const ROWS: &[Capability] = &[
         kind: Kind::Inspect,
         summary: "The current view, or an extent, as structured SVG text: one group per layer, feature ids, real text.",
         arguments: &[
-            arg("width", ValueType::Number, Unit::Points, "Page width."),
-            arg("height", ValueType::Number, Unit::Points, "Page height."),
+            arg("width", ValueType::Integer, Unit::Points, "Page width."),
+            arg("height", ValueType::Integer, Unit::Points, "Page height."),
             opt(
                 "extent",
                 ValueType::Json {

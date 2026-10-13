@@ -111,6 +111,13 @@ fn ffi_exports() -> BTreeSet<String> {
     out
 }
 
+/// Exports that are app plumbing rather than a user operation, with the
+/// reason; every other export needs a row.
+const EXCLUDED: &[(&str, &str)] = &[(
+    "initialize_bundled_runtime",
+    "app start-up plumbing: points PROJ/GDAL at the bundle's resources once, from main.swift",
+)];
+
 #[test]
 fn ffi_exports_have_capability_rows() {
     let exports = ffi_exports();
@@ -119,9 +126,16 @@ fn ffi_exports_have_capability_rows() {
         .iter()
         .flat_map(|row| row.bindings.ffi.iter().copied())
         .collect();
+    for (name, reason) in EXCLUDED {
+        assert!(
+            exports.contains(*name),
+            "excluded {name} ({reason}) is not exported"
+        );
+        assert!(!cited.contains(name), "{name} is both excluded and cited");
+    }
     let missing: Vec<&String> = exports
         .iter()
-        .filter(|e| !cited.contains(e.as_str()))
+        .filter(|e| !cited.contains(e.as_str()) && !EXCLUDED.iter().any(|(x, _)| x == e))
         .collect();
     assert!(
         missing.is_empty(),

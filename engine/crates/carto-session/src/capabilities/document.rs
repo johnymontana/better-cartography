@@ -4,11 +4,11 @@ use super::prelude::*;
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
-        id: "document.project.new",
+        id: "document.project.open_blank",
         version: 1,
         domain: Domain::Document,
         kind: Kind::Action,
-        summary: "Start an empty project with a name and map CRS; the CLI writes it as a new .bcarto package.",
+        summary: "Replace the session with an empty project with a name and map CRS, discarding the open document's unsaved edits and history; the CLI writes it as a new .bcarto package instead.",
         arguments: &[
             opt(
                 "name",
@@ -33,7 +33,7 @@ pub(super) const ROWS: &[Capability] = &[
             doc: "Nothing; success or an error.",
         },
         availability: pending("#326"),
-        effect: Effect::FileOverwrite,
+        effect: Effect::StagedDestructiveEdit,
         prerequisites: &[Prerequisite::FileWrite],
         cancellable: false,
         undoable: false,
@@ -51,7 +51,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Document,
         kind: Kind::Action,
-        summary: "Load a .bcarto package (project.json, a working copy of its database and its assets) into the session.",
+        summary: "Replace the session with a .bcarto package (project.json, a working copy of its database and its assets), discarding the open document's unsaved edits and history.",
         arguments: &[arg(
             "path",
             ValueType::Path,
@@ -62,7 +62,7 @@ pub(super) const ROWS: &[Capability] = &[
             doc: "Nothing; success or an error.",
         },
         availability: pending("#326"),
-        effect: Effect::Inspect,
+        effect: Effect::StagedDestructiveEdit,
         prerequisites: &[Prerequisite::FileRead],
         cancellable: false,
         undoable: false,

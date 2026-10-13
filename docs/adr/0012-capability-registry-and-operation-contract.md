@@ -18,7 +18,9 @@ Before this record nothing enumerated the app's operations. The M0 spike's
 `ListLayersTool` is a hand-written `@Generable` struct per tool that drops the ids
 `LayerSummary` already carries; repeating that pattern for every operation would
 produce hundreds of Swift types drifting from the Rust types the engine validates.
-The engine had no document revision, no job model and no notion of selection, and
+The engine had no document revision, no job model and no notion of selection (the
+selected layers, feature rows and label are app state in `DocumentState`, the
+attribute table and the Labels tool; #323 grounds the agent on them), and
 the six architectural choices that depend on them were left to whichever issue
 reached them first ([`docs/m3-readiness-review.md`](../m3-readiness-review.md) §3).
 This ADR fixes those choices for the M3 issues and records the manifest that
@@ -124,21 +126,35 @@ Binding strings: `session` is `"Session.<method>"` or a free function of
 the space-joined subcommand path without `carto` (`"layer move"`,
 `"terrain project parameter"`); `native` is a selector `"MapDocument.importData"`, a
 view or sheet type `"ExportSheet"`, or for top-level code a Swift file
-(`"main.swift"`). The completeness tests resolve every one of them against the source
-tree. Public `Session` methods that are plumbing rather than operations (`database`,
-`project`, `package_dir`, `wait_for_scene`, `scene_builds`, `layer_builds`) are listed
-with a reason in the test's `EXCLUDED` table; nothing else is exempt.
+(`"main.swift"`). The completeness tests check every one of them against the source
+tree: session and FFI names must be declared functions, CLI paths must be clap
+subcommands, a native `Type.member` must be a menu selector or a function declared
+inside that type or one of its extensions, and a native `Type` must be declared. In
+the other direction they require a row for every public `Session` method and public
+free function of `carto_session` (the crate root, every module public through
+`pub mod` or a glob `pub use`, and named `pub use` re-exports), every UniFFI export,
+every runnable `carto` subcommand, every `MainMenu.swift` selector, and one cited
+type per sheet (`Document/*Sheet.swift`) and inspector file (`Inspectors/`). These
+are text scanners, not compilers; fixture tests pin what each one finds, and they
+check that a row exists, not that every control of a sheet is covered by its
+arguments. Plumbing that is not an operation is listed with a reason: the
+`Session` methods `database`, `project`, `package_dir`, `wait_for_scene`,
+`scene_builds` and `layer_builds` and the start-up function
+`initialize_bundled_runtime` (in the session and FFI `EXCLUDED` tables), and two
+Foundation-only helper files of inspectors (`UNCITED_VIEWS`); nothing else is
+exempt.
 
 ### Ids, units and versioning
 
 - An id is `domain.object.verb`: three lowercase segments matching `ID_PATTERN`. The
-  first segment is the row's `domain`; one underscore-separated word of the last is a
-  verb of `capabilities::VERBS` (`get, list, set, add, remove, move, rename, group,
-  ungroup, import, export, render, preview, check, apply, save, open, close, revert,
-  undo, redo, cancel, retry, verify, begin, commit, query, describe, observe, run,
-  pick, toggle`, plus `copy, delete, duplicate, fit, insert, install, invoke, new,
-  prepare, relink, replace, review, search`). Adding a verb is a reviewed change to
-  that list. Examples: `layer.style.set`, `layer.tree.move`, `data.column.add`,
+  first segment is the row's `domain`; the last is a verb of `capabilities::VERBS`,
+  optionally followed by an underscore qualifier (`set_parameter`, `set_to_data`,
+  `open_blank`). The vocabulary is fixed at `get, list, set, add, remove, move,
+  rename, group, ungroup, import, export, render, preview, check, apply, save, open,
+  close, revert, undo, redo, cancel, retry, verify, begin, commit, query, describe,
+  observe, run, pick, toggle`; one meaning has one verb (removal is always `remove`,
+  never `delete`; creation is `add`; search is `query`). Extending it changes this
+  contract and needs an amendment of this ADR. Examples: `layer.style.set`, `layer.tree.move`, `data.column.add`,
   `label.override.set`, `view.extent.set`, `projection.crs.set`, `export.raster.run`,
   `terrain.node.set_parameter`, `terrain.layer.import`, `terrain.preset.apply`,
   `host.document.open`.
@@ -147,12 +163,16 @@ with a reason in the test's `EXCLUDED` table; nothing else is exempt.
   argument, a changed type or unit, a new required argument). New optional arguments,
   new rows, new bindings and new tests are additive and keep the version.
   `schema_version` versions the document's own shape.
-- Every numeric argument carries a `Unit`. Scale ranges are `scale_denominator`,
+- Every numeric argument carries a `Unit`, and its `type` matches the engine's: an
+  argument the engine takes as `u32` or `usize` (page and canvas sizes, indexes,
+  limits, zoom levels) is `integer`, so validation never accepts `800.5`. Scale ranges are `scale_denominator`,
   opacity `fraction`, style lengths and canvas coordinates `points`, page sizes
   `millimetres`, resolution `dpi`, extents `map_units`, rotation and class boundaries
   `degrees`, tile zoom `zoom_level`, sizes `bytes`. Where the engine takes a unit flag
   (contour `feet: bool`), the manifest splits the argument (`interval_m`,
-  `interval_ft`) so the unit is never implicit; terrain vertical units are `metres`,
+  `interval_ft`) so the unit is never implicit, and no argument's unit depends on
+  another argument: SVG page sizes are always `points`, and `size_attribute_unit`
+  only chooses how the file labels them; terrain vertical units are `metres`,
   `international_feet` or `us_survey_feet`, never "feet".
 - #502 names each Foundation Models tool after its row with dots replaced by
   underscores (`layer_opacity_set`); a test keeps those names unique.
@@ -166,13 +186,17 @@ with a reason in the test's `EXCLUDED` table; nothing else is exempt.
 | `host-only` | exists only through AppKit (pickers, panels, window toggles, the canvas draw); reached through the native-host adapter of #326 and reported to the user as a host step | #326 |
 | `unavailable` (`milestone`) | not in this build; the agent says so and never fabricates it | the owning later issue |
 
-No row is `implemented` in #321: there is no `invoke` yet. Every operation that
-exists today is `pending-adapter` with owner #326 (documents, layer tree, view,
+No row is `implemented` in #321: there is no `invoke` yet. The operations reachable
+through the engine, CLI or app are `pending-adapter`, except the AppKit-only flows,
+which are `host-only` (#326), and Terrain v2 and catalog search, which are
+`unavailable`. The pending rows are owned by #326 (documents, layer tree, view,
 projection, host settings), #505 (imports, tiles, table, joins, calculator, assets),
 #506 (render and export), #327 (styles, labels, presets, ramps, swatches) or #328
 (every Terrain v1 operation, contours, classes, masks, render status, source
-verification, kernel info); #42 and #324 own the model and history rows; #43, #496
-and #497 own the reserved meta rows. Terrain v2 retouch, source replace/relink,
+verification, kernel info); #41 and #42 own the provider, model profile and weights
+rows, #324 the history rows, #323 the selection row; #43, #496 and #497 own the
+reserved meta rows. A reserved row (no bindings yet) names an operation its owner
+adds; it is pending, not unavailable, because the owner is an M3 issue. Terrain v2 retouch, source replace/relink,
 conflict review and automated offline preparation are `unavailable` until
 "M3.5 #317/#318/#477"; catalog search is `unavailable` until "M4" (#51). #50's
 "no pending supported row" means zero `pending-adapter` rows at qualification.
@@ -189,17 +213,19 @@ and business rules stay in `carto-session`.
 
 | Effect | Rows | Default policy (#322 decides) |
 |---|---|---|
-| `inspect` | reads, checks, previews | allowed; bounded output |
+| `inspect` | reads, checks, previews, verification jobs | allowed; bounded output |
 | `reversible_edit` | every `Command`-backed edit, one undo step | allowed within the user's request |
-| `staged_destructive_edit` | removing layers, columns, terrain layers, presets | staged for approval |
-| `file_overwrite` | save, export, CLI tooling that writes files, model/history deletion | scoped to an approved path |
+| `staged_destructive_edit` | removing layers, columns, terrain layers, presets; replacing the session (open a package, start a blank project), which discards unsaved edits and is not undoable | staged for approval |
+| `file_overwrite` | save, export, package assets written at once, CLI tooling that writes files, model/history removal | scoped to an approved path |
 | `download` | XYZ/MVT/PMTiles, remote rasters, model weights | explicit approval; undoable when it adds a layer |
-| `settings_change` | tile cache directory, package location, terrain authoring permission, package assets | host or approval |
+| `settings_change` | session or app state outside the history that writes no file: tile cache directory, package location, terrain authoring permission, the selection, the model profile, the terrain comparison shown, cancelling or retrying a job or render | host or approval |
 | `host_mediated` | pickers, panels, window toggles | the user acts in AppKit |
 
-`undoable` is true exactly for `reversible_edit` and `staged_destructive_edit` (and
-for a `download` that adds a layer); `kind: inspect` implies `effect: inspect`;
-`cancellable` implies `kind: job`. An approval is bound to the SHA-256 of
+`undoable` is always true for `reversible_edit`, true for `staged_destructive_edit`
+except a session replacement, true for a `download` that adds a layer, and false for
+every other class; `kind: inspect` implies `effect: inspect`; an `action` row is
+never `inspect`, except `capability.registry.run` (`EFFECT_OF_TARGET`), whose runs
+#322 classifies by the invoked row; `cancellable` implies `kind: job`. An approval is bound to the SHA-256 of
 (operation id, canonical JSON arguments, target ids, expected revision); any change
 invalidates it. Refusal reason codes are strings namespaced `policy.<rule>`. The
 existing SQL guards in `carto-data/src/db.rs` (single-statement `SELECT`,
@@ -350,12 +376,14 @@ that masks a missing API.
 - `schemas/capabilities.json` is the one list of what the app can do; the matrix in
   `docs/m3-status.md` is computed from it.
 - Every later PR that adds a public `Session` method, a UniFFI export, a `carto`
-  subcommand or a menu action must add or extend a row in the same PR, or CI fails.
+  subcommand, a menu action, a sheet or an inspector must add or extend a row in the
+  same PR, or CI fails.
   In particular whichever of #496, #43 and #497 merges after #321 adds rows (or
   bindings on the reserved rows) for its new exports and subcommands:
   `document.identity.get`, `document.revision.get`, `document.changes.observe` plus
   rows for `set_change_origin`, `fork_document_identity` and `check_revision`;
-  `capability.registry.list|describe|invoke`; `job.registry.list|cancel`.
+  `capability.registry.list|describe|run` (`run` is the `invoke` entry); and
+  `job.registry.list|cancel`.
 - An adapter issue moves a row to `implemented` only with its conformance tests in
   `tests`; `validate()` refuses an `implemented` row without tests.
 - Terrain v2 (#477), M4 and later milestones extend the manifest in their own

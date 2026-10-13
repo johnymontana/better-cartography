@@ -42,11 +42,11 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings::NONE,
     },
     Capability {
-        id: "capability.registry.invoke",
+        id: "capability.registry.run",
         version: 1,
         domain: Domain::Capability,
         kind: Kind::Action,
-        summary: "Reserved for #43: validate arguments against a row and dispatch it; the invoked row's effect class applies.",
+        summary: "Reserved for #43: validate arguments against a row and dispatch it. Its effect is the target row's: #322 classifies and gates each run by the invoked row, never by this one.",
         arguments: &[
             arg("id", ValueType::String, Unit::None, "An operation id."),
             arg(
@@ -124,7 +124,7 @@ pub(super) const ROWS: &[Capability] = &[
         arguments: &[arg("job_id", ValueType::String, Unit::None, "The job.")],
         result: ValueType::Boolean,
         availability: pending("#497"),
-        effect: Effect::Inspect,
+        effect: Effect::SettingsChange,
         prerequisites: &[],
         cancellable: false,
         undoable: false,
