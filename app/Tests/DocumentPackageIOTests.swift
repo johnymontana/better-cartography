@@ -1135,7 +1135,9 @@ struct DocumentPackageIOTests {
         try document.flushPendingDocumentEdits()
         #expect(discarded == 1)
         #expect(committed == 0)
-        #expect(try document.engine.projectJson() == original)
+        // Revert restores the content; the revision moves on (#496).
+        #expect(try withoutRevision(document.engine.projectJson()) == withoutRevision(original))
+        #expect(document.engine.revision() == 1)
         register()
         document.close()
         try document.flushPendingDocumentEdits()
@@ -1502,4 +1504,12 @@ nonisolated private func openRecoveredPackageProbeThroughObjectiveC(
         throw CocoaError(.fileReadUnknown)
     }
     return document
+}
+
+/// Project JSON without its revision, for comparing a document's content
+/// across a revert, which moves the revision on (#496).
+private func withoutRevision(_ json: String) throws -> NSDictionary {
+    var object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    object.removeValue(forKey: "revision")
+    return object as NSDictionary
 }

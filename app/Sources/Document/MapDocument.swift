@@ -80,6 +80,12 @@ final class MapDocument: DraftAwareDocument {
     nonisolated override func write(to url: URL, ofType typeName: String,
                                     for saveOperation: NSDocument.SaveOperationType,
                                     originalContentsURL original: URL?) throws {
+        // Save As of a saved document makes a new document: it gets its own
+        // identity, the original's becoming its parent (#496, #324). The
+        // first save of an untitled document has no original and keeps its id.
+        if saveOperation == .saveAsOperation, original != nil {
+            _ = try engine.forkDocumentIdentity()
+        }
         let contents = try engine.preparePackageWrite()
         // Everything after this point uses only immutable metadata/file leases.
         // Never dispatch synchronously to MainActor from a document writer.

@@ -117,10 +117,10 @@ final class MapCanvasViewController: NSViewController {
         redraw()
     }
 
-    /// Follow the engine whenever the document state's revision changes.
+    /// Follow the engine after every refresh of the document state.
     private func observeState() {
         withObservationTracking {
-            _ = document.state.revision
+            _ = document.state.refreshGeneration
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }

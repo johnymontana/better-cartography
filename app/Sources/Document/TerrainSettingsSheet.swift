@@ -59,7 +59,7 @@ struct TerrainSettingsSheet: View {
         }
         .padding(20)
         .frame(minWidth: 850, idealWidth: 940, minHeight: 620, idealHeight: 760)
-        .onChange(of: document.state.revision) { _, _ in model.refreshAfterDocumentChange() }
+        .onChange(of: document.state.refreshGeneration) { _, _ in model.refreshAfterDocumentChange() }
         .onReceive(document.publisher(for: \.isLocked, options: [.initial, .new])) { _ in model.refreshAfterDocumentChange() }
         .onDisappear { model.shutdown() }
         .popover(isPresented: $showAdd) { TerrainAddNodeView(model: model) { showAdd = false } }
