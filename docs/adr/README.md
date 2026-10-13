@@ -16,3 +16,4 @@ One file per decision, numbered, never deleted. Superseded ADRs get a
 | 0009 | Versioned terrain documents and metric typed pipelines | accepted |
 | 0010 | Prepared terrain-derived vectors and immutable generations | accepted |
 | 0011 | Approved business plan and release baseline | accepted |
+| 0012 | Capability registry and operation contract | accepted |

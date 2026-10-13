@@ -1,0 +1,161 @@
+//! Every UniFFI export has a row in the capability manifest (#321, ADR
+//! 0012), and every FFI binding a row cites is an export. The exports are
+//! read from this crate's source, so a new `#[uniffi::export]` function fails
+//! here until a row in `carto-session/src/capabilities/` cites it.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use carto_session::capabilities;
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
+        .map(|e| e.expect("a directory entry").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs")
+            // This file's parser test holds sample exports in a string.
+            && !path.ends_with("capability_tests.rs")
+        {
+            out.push(path);
+        }
+    }
+}
+
+fn identifier(s: &str) -> &str {
+    let end = s
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(s.len());
+    &s[..end]
+}
+
+/// `pub fn NAME` (or `pub unsafe fn NAME`) at the start of `line`.
+fn pub_fn(line: &str) -> Option<&str> {
+    let rest = line.trim_start();
+    let rest = rest
+        .strip_prefix("pub fn ")
+        .or_else(|| rest.strip_prefix("pub unsafe fn "))?;
+    Some(identifier(rest))
+}
+
+/// The exported functions of one file: after each `#[uniffi::export…]`
+/// line, the next item that is not an attribute or comment is a free
+/// `pub fn NAME` (exported as `NAME`), an `impl TYPE {` block (each `pub fn`
+/// inside it, except `#[uniffi::constructor]`s, exported as `TYPE.NAME`) or
+/// a `pub trait` (a foreign callback interface, which Swift implements and
+/// the engine calls, so it is no operation).
+fn exports_of(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if !lines[i].trim_start().starts_with("#[uniffi::export") {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < lines.len() {
+            let t = lines[j].trim_start();
+            if t.is_empty() || t.starts_with("#[") || t.starts_with("//") {
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        let Some(item) = lines.get(j) else { break };
+        if let Some(name) = pub_fn(item) {
+            out.push(name.to_string());
+            i = j + 1;
+        } else if let Some(rest) = item.strip_prefix("impl ") {
+            let ty = identifier(rest);
+            let mut constructor = false;
+            let mut k = j + 1;
+            while k < lines.len() && !lines[k].starts_with('}') {
+                let t = lines[k].trim_start();
+                if t.starts_with("#[uniffi::constructor") {
+                    constructor = true;
+                } else if lines[k].starts_with("    pub ")
+                    && let Some(name) = pub_fn(lines[k])
+                {
+                    if !constructor {
+                        out.push(format!("{ty}.{name}"));
+                    }
+                    constructor = false;
+                }
+                k += 1;
+            }
+            i = k;
+        } else {
+            // `pub trait …`: a callback interface.
+            i = j + 1;
+        }
+    }
+    out
+}
+
+fn ffi_exports() -> BTreeSet<String> {
+    let mut files = Vec::new();
+    rust_files(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    let mut out = BTreeSet::new();
+    for path in files {
+        let text = std::fs::read_to_string(&path).expect("a source file");
+        out.extend(exports_of(&text));
+    }
+    out
+}
+
+#[test]
+fn ffi_exports_have_capability_rows() {
+    let exports = ffi_exports();
+    assert!(exports.len() > 150, "found only {} exports", exports.len());
+    let cited: BTreeSet<&str> = capabilities::manifest()
+        .iter()
+        .flat_map(|row| row.bindings.ffi.iter().copied())
+        .collect();
+    let missing: Vec<&String> = exports
+        .iter()
+        .filter(|e| !cited.contains(e.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "FFI exports without a capability row (cite them in a row's bindings.ffi in \
+         carto-session/src/capabilities/): {missing:?}"
+    );
+    let unknown: Vec<&&str> = cited.iter().filter(|c| !exports.contains(**c)).collect();
+    assert!(
+        unknown.is_empty(),
+        "capability rows cite FFI exports that do not exist: {unknown:?}"
+    );
+}
+
+#[test]
+fn capability_export_parsing_follows_uniffi_blocks() {
+    let text = "\
+#[uniffi::export]
+/// Doc.
+pub fn free_one() {}
+
+#[uniffi::export]
+impl Thing {
+    #[uniffi::constructor]
+    pub fn new() -> Self {}
+
+    /// Doc.
+    pub fn method(&self) {}
+    fn private(&self) {}
+}
+
+#[uniffi::export(with_foreign)]
+pub trait Callback: Send + Sync {
+    fn call(&self);
+}
+";
+    assert_eq!(exports_of(text), ["free_one", "Thing.method"]);
+}

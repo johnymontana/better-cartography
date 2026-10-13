@@ -31,6 +31,7 @@ use carto_render::{
 };
 use serde::{Deserialize, Serialize};
 
+pub mod capabilities;
 mod data_commands;
 pub mod derived_terrain;
 pub mod map_export;

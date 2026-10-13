@@ -1,0 +1,364 @@
+# 0012. Capability registry and operation contract
+
+Status: accepted
+Date: 2026-10-13
+
+## Context
+
+M3 ([#50](https://github.com/johnymontana/better-cartography/issues/50)) requires that
+every operation the app supports can be completed by the local agent, through a
+callable, inspectable and tested path, and that the agent, the native UI, the CLI
+and the conformance tests agree on what those operations are. PLAN §4.9 asks for a
+complete versioned registry with stable ids, units, availability, inspect/action
+schemas, permissions and tests; ADR 0004 (amended 2026-10-12, and by ADR 0011)
+keeps the Foundation Models/MLX runtime but forbids cloud inference, turn-long
+transactions and fallbacks such as a shell or simulated clicks.
+
+Before this record nothing enumerated the app's operations. The M0 spike's
+`ListLayersTool` is a hand-written `@Generable` struct per tool that drops the ids
+`LayerSummary` already carries; repeating that pattern for every operation would
+produce hundreds of Swift types drifting from the Rust types the engine validates.
+The engine had no document revision, no job model and no notion of selection, and
+the six architectural choices that depend on them were left to whichever issue
+reached them first ([`docs/m3-readiness-review.md`](../m3-readiness-review.md) §3).
+This ADR fixes those choices for the M3 issues and records the manifest that
+[#321](https://github.com/johnymontana/better-cartography/issues/321) commits.
+
+## Decision
+
+The capability manifest is Rust data in `carto-session`
+(`engine/crates/carto-session/src/capabilities/`), one row per user-visible
+operation. `cargo run -p carto-session --example capabilities` (run by
+`make schemas`) writes it to `schemas/capabilities.json` and its draft 2020-12
+JSON Schema to `schemas/capabilities.schema.json`; `--check` exits 1 when either is
+stale. Tests in `carto-session`, `carto-ffi` and `carto-cli` fail when a public
+`Session` method, a UniFFI export, a `carto` subcommand or an app menu action has no
+row, or when a row cites a binding, test or schema that does not exist. CI runs them
+as the step "Capability manifest complete".
+
+A row is one operation, not one function: `carto layer --opacity`, the layer
+inspector, `Engine.set_layer_opacity` and `Session::set_layer_opacity` are the one
+row `layer.opacity.set`; a sheet that prepares on a worker and commits on the main
+actor is one row citing every call. The Rust types (all `Serialize + JsonSchema`):
+
+```rust
+pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
+pub const ID_PATTERN: &str = r"^[a-z][a-z0-9]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$";
+
+pub enum Domain { Document, Layer, View, Projection, Data, Table, Style, Label, Asset,
+                  Render, Export, Terrain, Tile, Host, Model, Agent, Job, Capability }
+pub enum Kind { Inspect, Action, Job }
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum Availability { Implemented, PendingAdapter { owner: &'static str }, HostOnly,
+                        Unavailable { milestone: &'static str } }
+pub enum Effect { Inspect, ReversibleEdit, StagedDestructiveEdit, FileOverwrite, Download,
+                  SettingsChange, HostMediated }
+pub enum Unit { None, Pixels, Points, Millimetres, Dpi, MapUnits, Degrees, Metres,
+                InternationalFeet, UsSurveyFeet, ScaleDenominator, Fraction, Bytes, Seconds,
+                ZoomLevel }
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ValueType { String, Integer, Number, Boolean, Color, Path, Url, Crs, LayerId,
+                     FeatureId, NodeId, PresetId, Sql, Bytes, Json { schema: &'static str },
+                     Enum { values: &'static [&'static str] }, Array { of: &'static ValueType },
+                     Object { #[serde(rename = "shape")] doc: &'static str } }
+pub enum Prerequisite { OpenDocument, Database, VectorLayer, RasterLayer, TerrainLayer,
+                        Unlocked, TerrainWritable, MetalDevice, Network, FileRead, FileWrite,
+                        UserConsent }
+pub struct Parameter { pub name: &'static str, #[serde(flatten)] pub value: ValueType,
+                       pub unit: Unit, pub required: bool, pub doc: &'static str }
+pub struct Bindings { pub session: &'static [&'static str], pub ffi: &'static [&'static str],
+                      pub cli: &'static [&'static str], pub native: &'static [&'static str] }
+pub struct Capability {
+    pub id: &'static str, pub version: u16, pub domain: Domain, pub kind: Kind,
+    pub summary: &'static str, pub arguments: &'static [Parameter], pub result: ValueType,
+    pub availability: Availability, pub effect: Effect,
+    pub prerequisites: &'static [Prerequisite], pub cancellable: bool, pub undoable: bool,
+    pub owner: &'static str, pub tests: &'static [&'static str], pub bindings: Bindings,
+}
+pub fn manifest() -> &'static [Capability];          // sorted by id
+pub fn find(id: &str) -> Option<&'static Capability>;
+pub fn validate() -> Result<(), Vec<String>>;
+pub fn to_json() -> serde_json::Value;               // schemas/capabilities.json
+pub fn to_file_contents() -> String;                 // pretty JSON + final newline
+```
+
+`ValueType::Object`'s field serializes as `shape` so that, flattened into a
+`Parameter`, it never collides with the parameter's own `doc`. The document:
+
+```json
+{
+  "schema_version": 1,
+  "generated_by": "cargo run -p carto-session --example capabilities",
+  "units": ["none", "pixels", "points", "millimetres", "dpi", "map_units", "degrees",
+            "metres", "international_feet", "us_survey_feet", "scale_denominator",
+            "fraction", "bytes", "seconds", "zoom_level"],
+  "effects": ["inspect", "reversible_edit", "staged_destructive_edit", "file_overwrite",
+              "download", "settings_change", "host_mediated"],
+  "availability_states": ["implemented", "pending-adapter", "host-only", "unavailable"],
+  "operations": [
+    {
+      "id": "layer.opacity.set", "version": 1, "domain": "layer", "kind": "action",
+      "summary": "Set a layer's opacity; a group's applies to the group drawn as a whole.",
+      "arguments": [
+        {"name": "layer_id", "type": "layer_id", "unit": "none", "required": true,
+         "doc": "The layer's id, as layer.tree.list reports it."},
+        {"name": "opacity", "type": "number", "unit": "fraction", "required": true,
+         "doc": "0 transparent to 1 opaque."}
+      ],
+      "result": {"type": "boolean"},
+      "availability": {"state": "pending-adapter", "owner": "#326"},
+      "effect": "reversible_edit",
+      "prerequisites": ["open_document", "unlocked"],
+      "cancellable": false, "undoable": true, "owner": "#326",
+      "tests": ["opacity_and_blend_composite_the_layer"],
+      "bindings": {"session": ["Session.set_layer_opacity"], "ffi": ["Engine.set_layer_opacity"],
+                   "cli": ["layer"], "native": ["LayerInspectorView", "LayerListView"]}
+    }
+  ]
+}
+```
+
+Binding strings: `session` is `"Session.<method>"` or a free function of
+`carto_session` (`"search_crs"`); `ffi` is `"Engine.<method>"`, `"<Object>.<method>"`
+(`"PreparedClasses.feature_count"`) or a free export (`"fit_view_extent"`); `cli` is
+the space-joined subcommand path without `carto` (`"layer move"`,
+`"terrain project parameter"`); `native` is a selector `"MapDocument.importData"`, a
+view or sheet type `"ExportSheet"`, or for top-level code a Swift file
+(`"main.swift"`). The completeness tests resolve every one of them against the source
+tree. Public `Session` methods that are plumbing rather than operations (`database`,
+`project`, `package_dir`, `wait_for_scene`, `scene_builds`, `layer_builds`) are listed
+with a reason in the test's `EXCLUDED` table; nothing else is exempt.
+
+### Ids, units and versioning
+
+- An id is `domain.object.verb`: three lowercase segments matching `ID_PATTERN`. The
+  first segment is the row's `domain`; one underscore-separated word of the last is a
+  verb of `capabilities::VERBS` (`get, list, set, add, remove, move, rename, group,
+  ungroup, import, export, render, preview, check, apply, save, open, close, revert,
+  undo, redo, cancel, retry, verify, begin, commit, query, describe, observe, run,
+  pick, toggle`, plus `copy, delete, duplicate, fit, insert, install, invoke, new,
+  prepare, relink, replace, review, search`). Adding a verb is a reviewed change to
+  that list. Examples: `layer.style.set`, `layer.tree.move`, `data.column.add`,
+  `label.override.set`, `view.extent.set`, `projection.crs.set`, `export.raster.run`,
+  `terrain.node.set_parameter`, `terrain.layer.import`, `terrain.preset.apply`,
+  `host.document.open`.
+- An id never changes meaning and is never reused. `version` starts at 1 and is bumped
+  only by an incompatible change of `arguments` or `result` (a renamed or removed
+  argument, a changed type or unit, a new required argument). New optional arguments,
+  new rows, new bindings and new tests are additive and keep the version.
+  `schema_version` versions the document's own shape.
+- Every numeric argument carries a `Unit`. Scale ranges are `scale_denominator`,
+  opacity `fraction`, style lengths and canvas coordinates `points`, page sizes
+  `millimetres`, resolution `dpi`, extents `map_units`, rotation and class boundaries
+  `degrees`, tile zoom `zoom_level`, sizes `bytes`. Where the engine takes a unit flag
+  (contour `feet: bool`), the manifest splits the argument (`interval_m`,
+  `interval_ft`) so the unit is never implicit; terrain vertical units are `metres`,
+  `international_feet` or `us_survey_feet`, never "feet".
+- #502 names each Foundation Models tool after its row with dots replaced by
+  underscores (`layer_opacity_set`); a test keeps those names unique.
+
+### Availability states
+
+| State | Meaning | Who may set it |
+|---|---|---|
+| `implemented` | callable through `invoke`, with conformance tests listed in `tests` | the adapter issue, in the PR that adds the path |
+| `pending-adapter` (`owner`) | the operation exists in the engine, CLI or app; `owner` owes the agent path | #321 for existing operations |
+| `host-only` | exists only through AppKit (pickers, panels, window toggles, the canvas draw); reached through the native-host adapter of #326 and reported to the user as a host step | #326 |
+| `unavailable` (`milestone`) | not in this build; the agent says so and never fabricates it | the owning later issue |
+
+No row is `implemented` in #321: there is no `invoke` yet. Every operation that
+exists today is `pending-adapter` with owner #326 (documents, layer tree, view,
+projection, host settings), #505 (imports, tiles, table, joins, calculator, assets),
+#506 (render and export), #327 (styles, labels, presets, ramps, swatches) or #328
+(every Terrain v1 operation, contours, classes, masks, render status, source
+verification, kernel info); #42 and #324 own the model and history rows; #43, #496
+and #497 own the reserved meta rows. Terrain v2 retouch, source replace/relink,
+conflict review and automated offline preparation are `unavailable` until
+"M3.5 #317/#318/#477"; catalog search is `unavailable` until "M4" (#51). #50's
+"no pending supported row" means zero `pending-adapter` rows at qualification.
+
+The native-host adapter (#326) is a contract, not code in #321: a host-only row names
+its AppKit selector or view; #326 exposes it to the agent as a typed request that
+the app performs and reports (`needs_input`/`needs_approval` while the user acts).
+It never bypasses file pickers, OS consent, document locks or user authorization,
+and business rules stay in `carto-session`.
+
+### Effect classes (#322)
+
+`effect` is the policy class #322 enforces inside `invoke`:
+
+| Effect | Rows | Default policy (#322 decides) |
+|---|---|---|
+| `inspect` | reads, checks, previews | allowed; bounded output |
+| `reversible_edit` | every `Command`-backed edit, one undo step | allowed within the user's request |
+| `staged_destructive_edit` | removing layers, columns, terrain layers, presets | staged for approval |
+| `file_overwrite` | save, export, CLI tooling that writes files, model/history deletion | scoped to an approved path |
+| `download` | XYZ/MVT/PMTiles, remote rasters, model weights | explicit approval; undoable when it adds a layer |
+| `settings_change` | tile cache directory, package location, terrain authoring permission, package assets | host or approval |
+| `host_mediated` | pickers, panels, window toggles | the user acts in AppKit |
+
+`undoable` is true exactly for `reversible_edit` and `staged_destructive_edit` (and
+for a `download` that adds a layer); `kind: inspect` implies `effect: inspect`;
+`cancellable` implies `kind: job`. An approval is bound to the SHA-256 of
+(operation id, canonical JSON arguments, target ids, expected revision); any change
+invalidates it. Refusal reason codes are strings namespaced `policy.<rule>`. The
+existing SQL guards in `carto-data/src/db.rs` (single-statement `SELECT`,
+`enable_external_access(false)`, scoped write transactions) are reused, not
+duplicated.
+
+### Document revision contract (#496)
+
+Implemented by [#496](https://github.com/johnymontana/better-cartography/issues/496);
+this ADR fixes the shape.
+
+- `project.json` (schema version 5) gains `"document_id": "<uuid>"`,
+  `"parent_document_id": "<uuid>" | null` and `"revision": <u64>`; a v≤4 file loads with
+  a fresh id, no parent and revision 0.
+- `Session::revision(&self) -> u64` is 0 on a new document and increases by exactly 1
+  on every committed non-empty History transaction, every undo and every redo; never
+  on a no-op, a read, a failed transaction or a rejected command. `data_revision` is
+  unrelated. `Session::layer_revision(&self, id: &str) -> Result<u64, SessionError>`
+  is the revision of the last commit that touched the layer.
+- `Session::check_revision(expected: Option<u64>)` and `check_layer_revision` return
+  `SessionError::StaleRevision { expected, actual }`.
+- A change event, drained in commit order by `Session::take_change_events()` and
+  delivered by `Engine.set_change_observer(observer: Option<Arc<dyn ChangeObserver>>)`
+  (`fn document_changed(&self, event: ChangeEvent)`) after the engine lock is
+  released, and printed by the CLI's `--events` flag:
+
+  ```json
+  {"revision": 12, "origin": "agent", "kind": "apply", "label": "Change projection",
+   "document": ["document", "view"],
+   "layers": [{"id": "<uuid>", "revision": 12, "facets": ["style"]}]}
+  ```
+
+  `origin` is `manual | agent | cli`, declared by the caller (`set_change_origin`),
+  never inferred; `kind` is `apply | undo | redo`; facets are `tree, style, labels,
+  terrain, data, view, document`.
+- `carto describe <package>` prints `document_id`, `parent_document_id`, `revision`,
+  `schema_version`, `name`, `crs` and one `layer <uuid> revision <n> <name>` line per
+  layer; `--json` prints the `DocumentInfo` record.
+- Manifest rows: `document.identity.get`, `document.revision.get`,
+  `document.changes.observe` are reserved now (owner #496, no bindings).
+
+### Structured outcome enum (#43)
+
+[#43](https://github.com/johnymontana/better-cartography/issues/43) implements
+`Session::invoke(&mut self, request: InvokeRequest) -> Outcome` with
+
+```rust
+pub struct InvokeRequest { pub operation_id: String, pub arguments: serde_json::Value,
+                           pub expected_revision: Option<u64>, pub origin: Origin,
+                           pub idempotency_key: Option<String> }
+```
+
+and the one typed FFI entry `Engine.invoke(operation_id: String, arguments_json: String,
+expected_revision: Option<u64>) -> Result<String, EngineError>` returning the Outcome
+as JSON, tagged by `outcome`:
+
+```json
+{"outcome": "success", "revision": 13, "result": true, "summary": "Opacity of Rivers 0.6"}
+{"outcome": "unchanged", "revision": 12}
+{"outcome": "validation_error", "errors": [{"path": "/opacity", "message": "must be 0 to 1"}]}
+{"outcome": "stale_revision", "expected": 11, "actual": 12}
+{"outcome": "denied", "reason_code": "policy.download", "scope": "tile.xyz.add"}
+{"outcome": "needs_input", "field": "layer_id", "question": "Which layer named Rivers?"}
+{"outcome": "needs_approval", "approval_id": "<uuid>", "effect": "staged_destructive_edit", "scope": "layer.tree.remove"}
+{"outcome": "unavailable", "state": "unavailable", "milestone": "M3.5 #317/#318/#477"}
+{"outcome": "unavailable", "state": "pending-adapter", "owner": "#328"}
+{"outcome": "cancelled", "job_id": "<uuid>"}
+{"outcome": "job_started", "job_id": "<uuid>", "kind": "export.raster.run"}
+{"outcome": "job_progress", "job_id": "<uuid>", "stage": "tiles", "done": 12, "total": 40}
+```
+
+Arguments are validated against the row's `arguments` before dispatch: unknown fields
+are errors, never dropped; non-finite numbers are `validation_error`; `invoke` calls
+`check_revision(expected_revision)` first and returns the commit's change events with
+the outcome. The CLI gains `carto capability list [--json] | describe <id> |
+invoke <package> <id> --args <json|-> [--expected-revision N]`. Runtime conformance
+helpers (fake primitives, per-row conformance tests that a row must list before it is
+`implemented`) are #43's; #321 ships only the static completeness tests.
+
+### Jobs and cancellation (#497)
+
+[#497](https://github.com/johnymontana/better-cartography/issues/497) owns one session job
+registry over exports, terrain rendering and imports. `JobId` is a UUID string;
+`JobState` is `queued | running | cancelling | completed | failed | cancelled |
+unknown_effect`. Events:
+
+```json
+{"job_id": "<uuid>", "kind": "export", "operation_id": "export.raster.run",
+ "state": "running", "stage": "tiles", "done": 12, "total": 40, "outputs": []}
+```
+
+`Engine.cancel_job(job_id)` acknowledges at once (state `cancelling`); teardown
+completion is a later event, and `unknown_effect` reports a job whose external effect
+cannot be proven absent. A retried `idempotency_key` returns the existing job. The CLI
+gains `carto job list | cancel`. Rows with `kind: job` are the operations that will run
+under it; `job.registry.list` and `job.registry.cancel` are reserved (owner #497).
+Until then the ad hoc controls stay cited as they are (`MapExportControl.cancel`,
+`TerrainOperationControl.cancel`, `cancel_terrain_render`).
+
+### Registry ownership and `invoke`
+
+The registry and the dispatcher are Rust-owned, in `carto-session`, so that `cargo
+test`, the CLI and the headless runner (#331) exercise exactly what the app does.
+Swift does not keep a second list: #502 builds each Foundation Models `Tool` at
+runtime from `schemas/capabilities.json` with `DynamicGenerationSchema` (tool name =
+id with dots replaced by underscores) and forwards it to `Engine.invoke`; the control
+tools `discover_capabilities`, `inspect`, `switch_phase`, `ask_user` and `finish` are
+never routed away by `DynamicProfile`. The policy service lives in
+`carto-session::policy` and is enforced inside `invoke` (#322); the approval UI and OS
+consent are Swift.
+
+A schema-validated, policy-checked dispatch by stable operation id is the intended
+mechanism, not the forbidden generic escape hatch. What remains forbidden is an
+unvalidated JSON/SQL mutation, a `configure_*` tool without tested parameter coverage,
+a broad exclusion such as "advanced styling", and any shell or computer-click fallback
+that masks a missing API.
+
+### Host context, CartoAgent package and proposal staging (cross-references only)
+
+- Host context (#323): the app pushes `Session::set_host_context(HostContext {
+  document_id, selected_layer_ids, selected_feature_ids: Vec<(String, i64)>,
+  selected_label_ids, view_extent: Bbox, canvas_size: (u32, u32), revision })`; the CLI
+  and #331 set it from a flag or script step.
+- Agent package (#41): `app/Packages/CartoAgent`, a SwiftPM target depending on
+  `CartoEngine`, `mlx-swift-lm` and `swift-transformers`, used by the app and the #331
+  headless executable. Local inference only; no cloud provider,
+  `PrivateCloudComputeLanguageModel` or network fallback.
+- Proposal staging (#501/#330): `Session::fork_for_proposal(&self, revision: u64) ->
+  Result<ProposalSession, SessionError>`, a shadow project sharing the database
+  read-only, at most three live variants, replayed through #44's commit.
+
+## Alternatives considered
+
+- A Swift-owned registry (one `@Generable` tool per operation, as the M0 spike) —
+  untestable from `cargo test`, the CLI or the headless runner without the app, and
+  hundreds of Swift types drifting from the Rust validation.
+- Generating the manifest from code annotations (a proc macro on `Session` methods) —
+  rows are user operations spanning several functions and three surfaces; an
+  annotation per function would recreate the per-function list this ADR avoids.
+- A script (grep/ripgrep) for the completeness check instead of tests — tests run in
+  `cargo test --workspace` and `make test` without extra tooling, read the real clap
+  tree (`Cli::command()`), and fail with the missing names.
+- `carto capability list --json` as the generator — #43 adds that command; generating
+  from an example keeps #321 free of CLI surface and mirrors `carto-core`'s schemas.
+
+## Consequences
+
+- `schemas/capabilities.json` is the one list of what the app can do; the matrix in
+  `docs/m3-status.md` is computed from it.
+- Every later PR that adds a public `Session` method, a UniFFI export, a `carto`
+  subcommand or a menu action must add or extend a row in the same PR, or CI fails.
+  In particular whichever of #496, #43 and #497 merges after #321 adds rows (or
+  bindings on the reserved rows) for its new exports and subcommands:
+  `document.identity.get`, `document.revision.get`, `document.changes.observe` plus
+  rows for `set_change_origin`, `fork_document_identity` and `check_revision`;
+  `capability.registry.list|describe|invoke`; `job.registry.list|cancel`.
+- An adapter issue moves a row to `implemented` only with its conformance tests in
+  `tests`; `validate()` refuses an `implemented` row without tests.
+- Terrain v2 (#477), M4 and later milestones extend the manifest in their own
+  implementation work, changing `unavailable` rows to real ones.
+- ADR 0004's "each tool wraps one `carto-session` command" is refined: tools are
+  derived from manifest rows and dispatched through `invoke`.

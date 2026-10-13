@@ -67,14 +67,23 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       # schemas/*.schema.json are generated from the carto-core types (#173); a type change
       # has to be followed by `cargo run -p carto-core --example schemas`. The carto-core
-      # tests check this too; this step names the failure.
+      # tests check this too; this step names the failure. schemas/capabilities*.json are
+      # the carto-session capability manifest (#321, ADR 0012), regenerated the same way.
       - name: JSON schemas up to date
         working-directory: engine
-        run: cargo run -p carto-core --example schemas -- --check
+        run: |
+          cargo run -p carto-core --example schemas -- --check
+          cargo run -p carto-session --example capabilities -- --check
       # Before the tests: tests that need the fixtures (the Natural Earth POP_EST ramp of
       # #8) print `skipped` and pass without them.
       - name: Fetch Natural Earth fixtures
         run: testdata/fetch.sh
+      # Every Session method, FFI export, CLI subcommand and app menu action has a row in
+      # the capability manifest, and every binding a row cites exists (#321, ADR 0012).
+      # `cargo test --workspace` runs these too; this step names the failure.
+      - name: Capability manifest complete
+        working-directory: engine
+        run: cargo test -p carto-session -p carto-ffi -p carto-cli -- capabilit
       - name: Test
         working-directory: engine
         run: cargo test --workspace

@@ -12,7 +12,8 @@ help:
 	@echo "bench-scene-baseline   save scene and canvas frame timings as the baseline"
 	@echo "bench-scene-ab         compare HEAD's scene timings with BASE's (default origin/main), interleaved"
 	@echo "fixtures    download Natural Earth test data"
-	@echo "schemas     regenerate schemas/*.schema.json from the carto-core types"
+	@echo "schemas     regenerate schemas/*.schema.json from the carto-core types and"
+	@echo "            schemas/capabilities.json from the carto-session capability manifest"
 	@echo "bindings    build the engine XCFramework + Swift bindings"
 	@echo "app         generate and build the Xcode project"
 	@echo "app-test    run the app's unit tests (hostless; the app is not launched)"
@@ -62,6 +63,7 @@ fixtures:
 
 schemas:
 	cd $(ROOT)engine && cargo run -p carto-core --example schemas
+	cd $(ROOT)engine && cargo run -p carto-session --example capabilities
 
 bindings:
 	$(ROOT)scripts/build-engine.sh
