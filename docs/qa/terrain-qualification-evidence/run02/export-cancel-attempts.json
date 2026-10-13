@@ -1,0 +1,617 @@
+{
+  "status": "THREE_EXPORT_CASES_PASS",
+  "scope": "final-artifact export teardown only; original eighteen-case matrix unchanged",
+  "case": "export",
+  "trials": 3,
+  "artifact_sha256": "fd865bf2227e07f2a3a170d51ff0c9e0f1fc0abf662a8cac967bb6e245931fe8",
+  "preparation_sha256": "39def3f67670d63962bab67c487b1cc3daef02c6988b044e1f9e0acb191f599b",
+  "quiet": {
+    "receipt_version": 1,
+    "status": "ROOT_EXCLUSIVE_SLOT_STARTED",
+    "no_background_builds_or_renders": true,
+    "operator": "root Codex",
+    "observed_at_utc": "2026-10-13T16:07:57.332709+00:00",
+    "scope": {
+      "phase": "cancel",
+      "run_directory": "/private/tmp/m2-320-final-qualification-02/cancel-export",
+      "no_parallel_agents_build_render_gui": true
+    },
+    "artifact": {
+      "source_commit": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+      "source_tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+      "receipt_path": "/private/tmp/m2-320-final-qualification-02/artifact.json",
+      "receipt_sha256": "fd865bf2227e07f2a3a170d51ff0c9e0f1fc0abf662a8cac967bb6e245931fe8"
+    },
+    "hardware": {
+      "hardware": {
+        "hw.model": {
+          "value": "Mac15,8",
+          "exit": 0,
+          "error": ""
+        },
+        "hw.memsize": {
+          "value": "68719476736",
+          "exit": 0,
+          "error": ""
+        },
+        "machdep.cpu.brand_string": {
+          "value": "Apple M3 Max",
+          "exit": 0,
+          "error": ""
+        }
+      },
+      "gpu": [
+        {
+          "_name": "Apple M3 Max",
+          "spdisplays_vendor": "sppci_vendor_Apple",
+          "sppci_cores": "40"
+        }
+      ],
+      "gpu_availability": "observed",
+      "privacy": "Chip/model/RAM/GPU fields only; no serials, UUIDs or display records"
+    },
+    "os": {
+      "argv": [
+        "/usr/bin/sw_vers"
+      ],
+      "exit": 0,
+      "stdout": "ProductName:\t\tmacOS\nProductVersion:\t\t27.0.1\nBuildVersion:\t\t26A434\n",
+      "stderr": "",
+      "observed_at_utc": "2026-10-13T16:07:57.260082+00:00"
+    },
+    "toolchain": {
+      "rustc": {
+        "argv": [
+          "rustc",
+          "--version",
+          "--verbose"
+        ],
+        "exit": 0,
+        "stdout": "rustc 1.96.1 (31fca3adb 2026-06-26)\nbinary: rustc\ncommit-hash: 31fca3adb283cc9dfd56b49cdee9a96eb9c96ffd\ncommit-date: 2026-06-26\nhost: aarch64-apple-darwin\nrelease: 1.96.1\nLLVM version: 22.1.2\n",
+        "stderr": "",
+        "observed_at_utc": "2026-10-13T16:07:57.050441+00:00"
+      },
+      "cargo": {
+        "argv": [
+          "cargo",
+          "--version"
+        ],
+        "exit": 0,
+        "stdout": "cargo 1.96.1 (356927216 2026-06-26)\n",
+        "stderr": "",
+        "observed_at_utc": "2026-10-13T16:07:57.078301+00:00"
+      },
+      "swift": {
+        "argv": [
+          "swift",
+          "--version"
+        ],
+        "exit": 0,
+        "stdout": "Apple Swift version 6.4 (swiftlang-6.4.0.34.1 clang-2100.3.34.1)\nTarget: arm64-apple-macosx27.0.0\n",
+        "stderr": "swift-driver version: 1.168.6 ",
+        "observed_at_utc": "2026-10-13T16:07:57.097619+00:00"
+      },
+      "xcode": {
+        "argv": [
+          "xcodebuild",
+          "-version"
+        ],
+        "exit": 0,
+        "stdout": "Xcode 27.0\nBuild version 27A266a\n",
+        "stderr": "",
+        "observed_at_utc": "2026-10-13T16:07:57.209007+00:00"
+      },
+      "sdk": {
+        "argv": [
+          "xcrun",
+          "--sdk",
+          "macosx",
+          "--show-sdk-version"
+        ],
+        "exit": 0,
+        "stdout": "27.0\n",
+        "stderr": "",
+        "observed_at_utc": "2026-10-13T16:07:57.253776+00:00"
+      }
+    },
+    "power": {
+      "argv": [
+        "/usr/bin/pmset",
+        "-g",
+        "batt"
+      ],
+      "exit": 0,
+      "stdout": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=redacted)\t100%; charged; 0:00 remaining present: true\n",
+      "stderr": "",
+      "observed_at_utc": "2026-10-13T16:07:57.266828+00:00"
+    },
+    "thermal": {
+      "argv": [
+        "/usr/bin/pmset",
+        "-g",
+        "therm"
+      ],
+      "exit": 0,
+      "stdout": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded\n",
+      "stderr": "",
+      "observed_at_utc": "2026-10-13T16:07:57.274370+00:00"
+    },
+    "power_settings": {
+      "argv": [
+        "/usr/bin/pmset",
+        "-g",
+        "custom"
+      ],
+      "exit": 0,
+      "stdout": "Battery Power:\n Sleep On Power Button 1\n powermode            0\n standby              1\n hibernatemode        3\n powernap             1\n hibernatefile        /var/vm/sleepimage\n ttyskeepawake        1\n womp                 0\n displaysleep         2\n networkoversleep     0\n sleep                1\n lessbright           1\n tcpkeepalive         1\n disksleep            10\nAC Power:\n Sleep On Power Button 1\n powermode            0\n standby              1\n hibernatemode        3\n powernap             1\n hibernatefile        /var/vm/sleepimage\n ttyskeepawake        1\n womp                 1\n displaysleep         10\n networkoversleep     0\n sleep                1\n tcpkeepalive         1\n disksleep            10\n",
+      "stderr": "",
+      "observed_at_utc": "2026-10-13T16:07:57.281230+00:00"
+    },
+    "thermal_scope": "pmset warnings/status only. Missing warnings do not establish a temperature, pressure level or absence of throttling; no temperature measurement is available here.",
+    "cache": {
+      "process_policy": "one fresh cancellation helper process per export trial",
+      "os_page_cache": "not asserted cold; no clearing",
+      "prior_workload": "memory completed by this wrapper; see measurement-sequence/memory"
+    },
+    "quiet_check": {
+      "process_inventory_path": "/private/tmp/m2-320-final-qualification-02/quiet-cancel/processes.json",
+      "process_inventory_sha256": "8315e7f96cfc14fdd14118621ce0cccc1b434b96c3264edabc0f60c86683dfae",
+      "competing_build_or_render_observed": false,
+      "nonworkload_busy_processes": [],
+      "notes": "Operator asserted exclusive agent/build/render/GUI window. Desktop processes remain observed, not stopped. Two snapshots are not continuous monitoring."
+    },
+    "disk_free_bytes": 4314488832,
+    "sampler": {
+      "path": "/private/tmp/m2-320-final-qualification-02/quiet.py",
+      "sha256": "6383013d3f6e807ef9a57ed07638a02250fdaf309277d64ff09f261060ba14f3"
+    }
+  },
+  "quiet_sha256": "5347e82b9e16160a3165950f28778f7c8fd6819f82ec8e0e209dc37556062a09",
+  "helper": {
+    "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/examples/terrain_qualification_cancel",
+    "bytes": 88492992,
+    "sha256": "9518116edc6edd3e089f89c5c6fa0750cdf6d2b2a905965ef2e38024c8174c21",
+    "format": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/examples/terrain_qualification_cancel: Mach-O 64-bit executable arm64"
+  },
+  "existing_runner_sha256": "ae91cd78892872125ef56bfd15dcc8a16180f57134dbff52c7422f710ed127e1",
+  "wrapper_sha256": "8a390d4fd9f82756a6be61ef1b8133b4bbc7657ad82f148ee74a24934b85ef52",
+  "checked_source_hashes": {
+    "scripts/terrain-qualification/cancel.py": "ae91cd78892872125ef56bfd15dcc8a16180f57134dbff52c7422f710ed127e1",
+    "scripts/terrain-qualification/prepare.py": "227c4c46aad38bb8cce2d5adc405fb912901baf9ecc89ed5133fe0e4b6c615d9",
+    "scripts/terrain-qualification/cancellation-cases.json": "96bf0c1836ed5a48420906897770e831ea9658aa5ea42474cff62c663a6f029c",
+    "scripts/terrain-qualification/workloads/manifest.json": "ae67587f117ab2ded3197b94bb0adaabbff99d276906c8a78befa754a9369df3"
+  },
+  "definition": {
+    "version": 1,
+    "status": "SOURCE_ONLY_UNRUN",
+    "issue": 320,
+    "trials_per_case": 3,
+    "cancel_gate_ns": 1000000000,
+    "watchdog_seconds": 120,
+    "maximum_log_bytes_per_attempt": 4194304,
+    "cases": [
+      "queued",
+      "delivered",
+      "cpu",
+      "metal",
+      "export",
+      "import"
+    ],
+    "executor_fixture": {
+      "crs": "EPSG:2056",
+      "origin": [
+        2600000,
+        1200000
+      ],
+      "resolution_m": 30,
+      "width": 2048,
+      "height": 2048,
+      "values": "500 + x/8 - y/16; exact binary plane at integer cell addresses; outside grid invalid",
+      "window_size": [
+        256,
+        256
+      ],
+      "cpu_max_windows": 64,
+      "cpu_graph": "GaussianV1 sigma60m truncate3 -> Classic HornLambertV1 az315 alt45 z1 -> ShadeToColorV1",
+      "metal_graph": "Classic HornLambertV1 az315 alt45 z1 -> ShadeToColorV1",
+      "executor_cache_bytes": 0,
+      "budget": "normal process terrain ledger; no additional ledger for scheduler/Metal"
+    },
+    "export_workload": "alps-mattertal-swiss-mask-tint",
+    "export_output": {
+      "width": 512,
+      "height": 512,
+      "dpi": 72,
+      "format": "PNG",
+      "bits": 8,
+      "world_files": true
+    },
+    "export_cancel_point": "first callback following an actual encoded strip, before the last strip",
+    "import_workload": "alps-mattertal-classic",
+    "import_budget_bytes": 134217728,
+    "import_limit": "public worker-entry and owned-return boundary only; actual native acquisition phase unobservable, so NOT_EXERCISED for running-import criterion even if bound/barrier pass",
+    "aggregation": "preserve every fixed trial including failures and NOT_EXERCISED; no retry-until-green, averages or omitted outliers",
+    "scope": "shared production APIs; distinct bounded cancellation fixtures, not substitutes for the four real-map latency cohorts or native close/edit/retry"
+  },
+  "definition_sha256": "96bf0c1836ed5a48420906897770e831ea9658aa5ea42474cff62c663a6f029c",
+  "attempts": [
+    {
+      "case": "export",
+      "status": "PASS",
+      "reasons": [],
+      "argv": [
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/examples/terrain_qualification_cancel",
+        "--execute",
+        "export",
+        "/private/tmp/m2-320-final-qualification-02/cancel-export/export-1/receipt",
+        "/private/tmp/m2-320-final-qualification-02/setup/alps-mattertal-swiss-mask-tint.bcarto"
+      ],
+      "exit": 0,
+      "watchdog_triggered": false,
+      "whole_process_seconds": 4.328824291995261,
+      "raw": {
+        "case": "export",
+        "pid": 95542,
+        "release": true,
+        "gate_ns": 1000000000,
+        "result": {
+          "status": "PASS",
+          "cancel_return_ns": 166,
+          "owned_run_return_upper_ns": 3843333,
+          "progress": [
+            1,
+            2
+          ],
+          "cancelled": true,
+          "publication": "Uncommitted",
+          "prior_three_files_unchanged": true,
+          "target_file_count": 3,
+          "model_history_unchanged": true,
+          "retained_control_live_baseline": 472,
+          "live_after_cancel": 100824,
+          "timings": {
+            "capture_attempts": 1,
+            "prepare_attempts": 1,
+            "run_attempts": 1,
+            "committed_runs": 0,
+            "failed_or_cancelled_runs": 1,
+            "capture_ns": 5200917,
+            "prepare_ns": 155247500,
+            "terrain_prepare_ns": 146306208,
+            "scene_build_ns": 97083,
+            "snapshot_finish_ns": 13708,
+            "worker_open_ns": 86177875,
+            "run_ns": 1105973667,
+            "terrain_render_ns": 1006581416,
+            "composition_ns": 917833,
+            "encoder_write_ns": 8220916,
+            "encoder_finish_ns": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "sidecars_ns": 0,
+            "publication_ns": 0,
+            "warp": {
+              "source_ns": 799123707,
+              "crop_ns": 582,
+              "node_wall_ns": 115750498,
+              "cpu_ns": 101342422,
+              "upload_ns": 495834,
+              "gpu_ns": 174911,
+              "readback_ns": 515540,
+              "warp_ns": 1006467458,
+              "saturated": false
+            },
+            "completed_warps": 2,
+            "completed_strips": 1,
+            "cpu_nodes": 81,
+            "metal_nodes": 9,
+            "cached_nodes": 30,
+            "fallback_reason_observations": 2,
+            "saturated": false,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "ledger_high_water_bytes": 129931136
+          },
+          "retry_committed": true,
+          "limit": "cancel after first actual encoded strip; bound includes remaining cleanup/I/O, no subtraction or inside-I/O claim"
+        }
+      },
+      "artifacts": {
+        "receipt/result.json": {
+          "bytes": 1891,
+          "sha256": "f8f6f633e12e5213ca18d6acc00c95cbee4e5211968ed1ce0c2457c6069eae01"
+        },
+        "receipt/retry.pgw": {
+          "bytes": 37,
+          "sha256": "f3031bd0c931eca26177d3c8ee9971ab80dd7ea4980b916472a75ef75a632140"
+        },
+        "receipt/retry.png": {
+          "bytes": 99735,
+          "sha256": "c74a9e4d2c7fb7ddbe61a5c9a8664da34c0c42bdf2ac458de2a21c84019ac5ba"
+        },
+        "receipt/retry.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "receipt/started.json": {
+          "bytes": 82,
+          "sha256": "45cb8af8ee842719106fcb5bd5cf65e85698b430381c7a67f459d794119af53e"
+        },
+        "receipt/targets/existing.pgw": {
+          "bytes": 24,
+          "sha256": "0fac0ac820fcf1c9a2692bd061054a258e69ba081368adc6f426834023f23ffc"
+        },
+        "receipt/targets/existing.png": {
+          "bytes": 24,
+          "sha256": "0fac0ac820fcf1c9a2692bd061054a258e69ba081368adc6f426834023f23ffc"
+        },
+        "receipt/targets/existing.prj": {
+          "bytes": 24,
+          "sha256": "0fac0ac820fcf1c9a2692bd061054a258e69ba081368adc6f426834023f23ffc"
+        },
+        "stderr": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "trial": 1,
+      "source_inputs_unchanged": true
+    },
+    {
+      "case": "export",
+      "status": "PASS",
+      "reasons": [],
+      "argv": [
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/examples/terrain_qualification_cancel",
+        "--execute",
+        "export",
+        "/private/tmp/m2-320-final-qualification-02/cancel-export/export-2/receipt",
+        "/private/tmp/m2-320-final-qualification-02/setup/alps-mattertal-swiss-mask-tint.bcarto"
+      ],
+      "exit": 0,
+      "watchdog_triggered": false,
+      "whole_process_seconds": 3.5315086250193417,
+      "raw": {
+        "case": "export",
+        "pid": 95543,
+        "release": true,
+        "gate_ns": 1000000000,
+        "result": {
+          "status": "PASS",
+          "cancel_return_ns": 208,
+          "owned_run_return_upper_ns": 3382833,
+          "progress": [
+            1,
+            2
+          ],
+          "cancelled": true,
+          "publication": "Uncommitted",
+          "prior_three_files_unchanged": true,
+          "target_file_count": 3,
+          "model_history_unchanged": true,
+          "retained_control_live_baseline": 472,
+          "live_after_cancel": 100824,
+          "timings": {
+            "capture_attempts": 1,
+            "prepare_attempts": 1,
+            "run_attempts": 1,
+            "committed_runs": 0,
+            "failed_or_cancelled_runs": 1,
+            "capture_ns": 5069791,
+            "prepare_ns": 152353792,
+            "terrain_prepare_ns": 143502834,
+            "scene_build_ns": 24792,
+            "snapshot_finish_ns": 14708,
+            "worker_open_ns": 83322250,
+            "run_ns": 1098413834,
+            "terrain_render_ns": 1002917459,
+            "composition_ns": 498875,
+            "encoder_write_ns": 8091167,
+            "encoder_finish_ns": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "sidecars_ns": 0,
+            "publication_ns": 0,
+            "warp": {
+              "source_ns": 795271291,
+              "crop_ns": 376,
+              "node_wall_ns": 115982746,
+              "cpu_ns": 102373503,
+              "upload_ns": 465334,
+              "gpu_ns": 541621,
+              "readback_ns": 592999,
+              "warp_ns": 1002832208,
+              "saturated": false
+            },
+            "completed_warps": 2,
+            "completed_strips": 1,
+            "cpu_nodes": 81,
+            "metal_nodes": 9,
+            "cached_nodes": 30,
+            "fallback_reason_observations": 2,
+            "saturated": false,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "ledger_high_water_bytes": 129931136
+          },
+          "retry_committed": true,
+          "limit": "cancel after first actual encoded strip; bound includes remaining cleanup/I/O, no subtraction or inside-I/O claim"
+        }
+      },
+      "artifacts": {
+        "receipt/result.json": {
+          "bytes": 1891,
+          "sha256": "e71fbd08e12417fa4ba1ea56e141f81cc3d82f38101f7888493d8ff54dae7f40"
+        },
+        "receipt/retry.pgw": {
+          "bytes": 37,
+          "sha256": "f3031bd0c931eca26177d3c8ee9971ab80dd7ea4980b916472a75ef75a632140"
+        },
+        "receipt/retry.png": {
+          "bytes": 99735,
+          "sha256": "c74a9e4d2c7fb7ddbe61a5c9a8664da34c0c42bdf2ac458de2a21c84019ac5ba"
+        },
+        "receipt/retry.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "receipt/started.json": {
+          "bytes": 82,
+          "sha256": "0228f1a32356a4c14103033c9c77ced7e486f18259bd9e0f35eca5528f53c671"
+        },
+        "receipt/targets/existing.pgw": {
+          "bytes": 24,
+          "sha256": "0fac0ac820fcf1c9a2692bd061054a258e69ba081368adc6f426834023f23ffc"
+        },
+        "receipt/targets/existing.png": {
+          "bytes": 24,
+          "sha256": "0fac0ac820fcf1c9a2692bd061054a258e69ba081368adc6f426834023f23ffc"
+        },
+        "receipt/targets/existing.prj": {
+          "bytes": 24,
+          "sha256": "0fac0ac820fcf1c9a2692bd061054a258e69ba081368adc6f426834023f23ffc"
+        },
+        "stderr": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "trial": 2,
+      "source_inputs_unchanged": true
+    },
+    {
+      "case": "export",
+      "status": "PASS",
+      "reasons": [],
+      "argv": [
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/examples/terrain_qualification_cancel",
+        "--execute",
+        "export",
+        "/private/tmp/m2-320-final-qualification-02/cancel-export/export-3/receipt",
+        "/private/tmp/m2-320-final-qualification-02/setup/alps-mattertal-swiss-mask-tint.bcarto"
+      ],
+      "exit": 0,
+      "watchdog_triggered": false,
+      "whole_process_seconds": 3.4993282909854315,
+      "raw": {
+        "case": "export",
+        "pid": 95546,
+        "release": true,
+        "gate_ns": 1000000000,
+        "result": {
+          "status": "PASS",
+          "cancel_return_ns": 167,
+          "owned_run_return_upper_ns": 3250542,
+          "progress": [
+            1,
+            2
+          ],
+          "cancelled": true,
+          "publication": "Uncommitted",
+          "prior_three_files_unchanged": true,
+          "target_file_count": 3,
+          "model_history_unchanged": true,
+          "retained_control_live_baseline": 472,
+          "live_after_cancel": 100824,
+          "timings": {
+            "capture_attempts": 1,
+            "prepare_attempts": 1,
+            "run_attempts": 1,
+            "committed_runs": 0,
+            "failed_or_cancelled_runs": 1,
+            "capture_ns": 5316875,
+            "prepare_ns": 151545917,
+            "terrain_prepare_ns": 142977458,
+            "scene_build_ns": 22958,
+            "snapshot_finish_ns": 17584,
+            "worker_open_ns": 82891583,
+            "run_ns": 1099483584,
+            "terrain_render_ns": 1004319333,
+            "composition_ns": 477332,
+            "encoder_write_ns": 8342708,
+            "encoder_finish_ns": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "sidecars_ns": 0,
+            "publication_ns": 0,
+            "warp": {
+              "source_ns": 796907334,
+              "crop_ns": 747,
+              "node_wall_ns": 115919164,
+              "cpu_ns": 101755548,
+              "upload_ns": 461210,
+              "gpu_ns": 215871,
+              "readback_ns": 516916,
+              "warp_ns": 1004241041,
+              "saturated": false
+            },
+            "completed_warps": 2,
+            "completed_strips": 1,
+            "cpu_nodes": 81,
+            "metal_nodes": 9,
+            "cached_nodes": 30,
+            "fallback_reason_observations": 2,
+            "saturated": false,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "ledger_high_water_bytes": 129931136
+          },
+          "retry_committed": true,
+          "limit": "cancel after first actual encoded strip; bound includes remaining cleanup/I/O, no subtraction or inside-I/O claim"
+        }
+      },
+      "artifacts": {
+        "receipt/result.json": {
+          "bytes": 1891,
+          "sha256": "93c1eab3925f526f8d8a91b69ae04a50f27932aa1c8d8cd000dcdf14c70e37b6"
+        },
+        "receipt/retry.pgw": {
+          "bytes": 37,
+          "sha256": "f3031bd0c931eca26177d3c8ee9971ab80dd7ea4980b916472a75ef75a632140"
+        },
+        "receipt/retry.png": {
+          "bytes": 99735,
+          "sha256": "c74a9e4d2c7fb7ddbe61a5c9a8664da34c0c42bdf2ac458de2a21c84019ac5ba"
+        },
+        "receipt/retry.prj": {
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        },
+        "receipt/started.json": {
+          "bytes": 82,
+          "sha256": "dcc52da0f3cb5ba56133b6b1c1ec86f6f065a5a0fe4c1473a067315ffae1174a"
+        },
+        "receipt/targets/existing.pgw": {
+          "bytes": 24,
+          "sha256": "0fac0ac820fcf1c9a2692bd061054a258e69ba081368adc6f426834023f23ffc"
+        },
+        "receipt/targets/existing.png": {
+          "bytes": 24,
+          "sha256": "0fac0ac820fcf1c9a2692bd061054a258e69ba081368adc6f426834023f23ffc"
+        },
+        "receipt/targets/existing.prj": {
+          "bytes": 24,
+          "sha256": "0fac0ac820fcf1c9a2692bd061054a258e69ba081368adc6f426834023f23ffc"
+        },
+        "stderr": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "trial": 3,
+      "source_inputs_unchanged": true
+    }
+  ]
+}

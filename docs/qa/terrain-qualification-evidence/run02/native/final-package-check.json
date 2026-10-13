@@ -1,0 +1,40 @@
+{
+  "at": "2026-10-13T16:17:02.132231+00:00",
+  "project_semantically_exact": true,
+  "changed_package_paths": [
+    "data.duckdb",
+    "manifest.json"
+  ],
+  "after_inventory": {
+    "data.duckdb": {
+      "bytes": 798720,
+      "sha256": "c8b84b5befcb30ebb464a37a443fa3041a76c9eb12c741673b55b222ad701134"
+    },
+    "project.json": {
+      "bytes": 13706,
+      "sha256": "666645891d2c4342af00c456949b5088d1ce33b3d7b5bc960d5c1013a251b7e3"
+    },
+    "manifest.json": {
+      "bytes": 105,
+      "sha256": "b929958c43ad71023470ad78aba7f48a7ce37504ff2fb6098e7601624e72215c"
+    },
+    "assets/terrain/8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882.bin": {
+      "bytes": 729,
+      "sha256": "8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882"
+    },
+    "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+      "bytes": 1049710,
+      "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+    }
+  },
+  "assets_exact": true,
+  "manifest_only_modified_time_changed": true,
+  "normal_quit_process_absent": true,
+  "exit_code_not_measured": true,
+  "baseline": {
+    "path": "/tmp/m2-320-final-native-02/input-preparation.json",
+    "bytes": 15819,
+    "sha256": "7854adafdbdf20ac6188b076aefefeba2600b48cf1ae325899888de3f59440c1"
+  },
+  "audit_note": "First strict inventory assertion excluded manifest timestamp changes and stopped before writing a result. This corrected check permits only manifest modified time and separately verifies DB semantics."
+}

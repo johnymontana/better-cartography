@@ -1,0 +1,830 @@
+{
+  "created_utc": "2026-10-13T16:09:05.855856+00:00",
+  "stage_script": {
+    "path": "/tmp/m2-320-final-qualification-02/stage_qa.py",
+    "sha256": "c327de8e28f3be5e95413bcf0bd532466e4ee0a70a78e87b71dfa44228ce31f6",
+    "bytes": 15170
+  },
+  "artifact": {
+    "path": "/private/tmp/m2-320-final-qualification-02/artifact.json",
+    "sha256": "fd865bf2227e07f2a3a170d51ff0c9e0f1fc0abf662a8cac967bb6e245931fe8",
+    "bytes": 380270
+  },
+  "source": {
+    "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+    "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+    "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+    "clean": true,
+    "manifest": {
+      "path": "/private/tmp/m2-320-final-qualification-02/final-source-manifest.json",
+      "bytes": 423833,
+      "sha256": "bcc4372a3eb608a35b5640a500875331987e16f5833a79eebe3447c01d8489b7"
+    }
+  },
+  "profile": "Release Swift app and Release Rust engine; CANVAS_METRICS retained",
+  "source_app": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app",
+  "target": "/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app",
+  "backup": "/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.backup.pre-320-run02.app",
+  "source_files": {
+    "Contents/Info.plist": {
+      "sha256": "161df451af2411f472cdd6a05e58ebb1fbbbb7c7f9903d6457f1a4e9b0c440f8",
+      "bytes": 2660
+    },
+    "Contents/MacOS/Better Cartography": {
+      "sha256": "163da383febe0c7d7fcd95b3b9aa24d2920e539090056ce91cb70f0cbf0f396c",
+      "bytes": 138704656
+    },
+    "Contents/PkgInfo": {
+      "sha256": "82502191c9484b04d685374f9879a0066069c49b8acae7a04b01d38d07e8eca0",
+      "bytes": 8
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Info.plist": {
+      "sha256": "f350270dc2dd823663f566f429d8f3bbee12d1bde797915b6fd44d374e66b3bb",
+      "bytes": 1124
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib": {
+      "sha256": "282550b064507602f7da8cfa2dab2ca8f10341c2802191234a1cbf17f892952f",
+      "bytes": 2401016
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "sha256": "e07edb1fc66deb6e4280f2ca83cc805c6835f064c4636b413e7f268d7f6c8a57",
+      "bytes": 201
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986",
+      "bytes": 12
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeResources": {
+      "sha256": "84f62b5e7b6cfcf085e73795043a36435bbaeaea7127fed2aa5f8570cce77646",
+      "bytes": 2454
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeSignature": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Info.plist": {
+      "sha256": "204c658fcf1bb91cb59ff416ea6f7956d05271dc4bbdc3ba6b329413c1324c50",
+      "bytes": 1134
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Resources/PrivacyInfo.xcprivacy": {
+      "sha256": "42fb8a30dd8d7ba0900e1bf17fe64ed8c12cfdb8a9c791ab6b4e1eceb0f299c0",
+      "bytes": 398
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "sha256": "74a785653b862863b0039a2838ed0aa7f86ed7799e10e0d07ee00ef93f7ea649",
+      "bytes": 206
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986",
+      "bytes": 12
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeResources": {
+      "sha256": "ef18096dbff5ed48c3659bec9bdd13f4cbb99b9a32bbef344b28350174a90610",
+      "bytes": 2464
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeSignature": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Info.plist": {
+      "sha256": "5eb5101874edc706fd895dac5872da62ab3a9016c67621fff2b0dc03ba6b57ff",
+      "bytes": 1140
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources/gpt2_tokenizer_config.json": {
+      "sha256": "551e26ec611d8d0c8edc3ef72e518a38418cb71f40de1347dd486a595e1557d7",
+      "bytes": 234
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources/t5_tokenizer_config.json": {
+      "sha256": "e0aff0b1de9071e30d9a60a199303b6abe916a64a19932bd1c46992279b41a1f",
+      "bytes": 20746
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "sha256": "c09e06d58998d264f76fb83415bda98409f926a842c308bd67b0ece278250be3",
+      "bytes": 209
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986",
+      "bytes": 12
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeResources": {
+      "sha256": "ae3880b32a4b58e4636e028cf141099134804da084866b30e86115f17fe99df7",
+      "bytes": 2728
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeSignature": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "Contents/_CodeSignature/CodeResources": {
+      "sha256": "0077beccb640b1c9663b77757f5021911e8d3d59572467996bf0467d9dbc3348",
+      "bytes": 8484
+    }
+  },
+  "source_tree": {
+    "Contents": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Info.plist": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 2660,
+      "sha256": "161df451af2411f472cdd6a05e58ebb1fbbbb7c7f9903d6457f1a4e9b0c440f8"
+    },
+    "Contents/MacOS": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/MacOS/Better Cartography": {
+      "kind": "file",
+      "mode": 493,
+      "bytes": 138704656,
+      "sha256": "163da383febe0c7d7fcd95b3b9aa24d2920e539090056ce91cb70f0cbf0f396c"
+    },
+    "Contents/PkgInfo": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 8,
+      "sha256": "82502191c9484b04d685374f9879a0066069c49b8acae7a04b01d38d07e8eca0"
+    },
+    "Contents/Resources": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Info.plist": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 1124,
+      "sha256": "f350270dc2dd823663f566f429d8f3bbee12d1bde797915b6fd44d374e66b3bb"
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 2401016,
+      "sha256": "282550b064507602f7da8cfa2dab2ca8f10341c2802191234a1cbf17f892952f"
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 201,
+      "sha256": "e07edb1fc66deb6e4280f2ca83cc805c6835f064c4636b413e7f268d7f6c8a57"
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 12,
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986"
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeResources": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 2454,
+      "sha256": "84f62b5e7b6cfcf085e73795043a36435bbaeaea7127fed2aa5f8570cce77646"
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeSignature": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Info.plist": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 1134,
+      "sha256": "204c658fcf1bb91cb59ff416ea6f7956d05271dc4bbdc3ba6b329413c1324c50"
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Resources": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Resources/PrivacyInfo.xcprivacy": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 398,
+      "sha256": "42fb8a30dd8d7ba0900e1bf17fe64ed8c12cfdb8a9c791ab6b4e1eceb0f299c0"
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 206,
+      "sha256": "74a785653b862863b0039a2838ed0aa7f86ed7799e10e0d07ee00ef93f7ea649"
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 12,
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986"
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeResources": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 2464,
+      "sha256": "ef18096dbff5ed48c3659bec9bdd13f4cbb99b9a32bbef344b28350174a90610"
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeSignature": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Info.plist": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 1140,
+      "sha256": "5eb5101874edc706fd895dac5872da62ab3a9016c67621fff2b0dc03ba6b57ff"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources/gpt2_tokenizer_config.json": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 234,
+      "sha256": "551e26ec611d8d0c8edc3ef72e518a38418cb71f40de1347dd486a595e1557d7"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources/t5_tokenizer_config.json": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 20746,
+      "sha256": "e0aff0b1de9071e30d9a60a199303b6abe916a64a19932bd1c46992279b41a1f"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 209,
+      "sha256": "c09e06d58998d264f76fb83415bda98409f926a842c308bd67b0ece278250be3"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 12,
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeResources": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 2728,
+      "sha256": "ae3880b32a4b58e4636e028cf141099134804da084866b30e86115f17fe99df7"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeSignature": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "Contents/_CodeSignature": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/_CodeSignature/CodeResources": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 8484,
+      "sha256": "0077beccb640b1c9663b77757f5021911e8d3d59572467996bf0467d9dbc3348"
+    }
+  },
+  "source_signature_check": {
+    "argv": [
+      "codesign",
+      "--verify",
+      "--deep",
+      "--strict",
+      "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "qa_files": {
+    "Contents/Info.plist": {
+      "sha256": "673f71f494383f11bd8d1a46ed99f782faa932be667ab18f073398c0ef9a107f",
+      "bytes": 2686
+    },
+    "Contents/MacOS/Better Cartography": {
+      "sha256": "557e62b04ad75aec3be67a80b0175b61a737eceb678d3334a92e31a9ecd101e7",
+      "bytes": 138703616
+    },
+    "Contents/PkgInfo": {
+      "sha256": "82502191c9484b04d685374f9879a0066069c49b8acae7a04b01d38d07e8eca0",
+      "bytes": 8
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Info.plist": {
+      "sha256": "f350270dc2dd823663f566f429d8f3bbee12d1bde797915b6fd44d374e66b3bb",
+      "bytes": 1124
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib": {
+      "sha256": "282550b064507602f7da8cfa2dab2ca8f10341c2802191234a1cbf17f892952f",
+      "bytes": 2401016
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "sha256": "e07edb1fc66deb6e4280f2ca83cc805c6835f064c4636b413e7f268d7f6c8a57",
+      "bytes": 201
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986",
+      "bytes": 12
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeResources": {
+      "sha256": "84f62b5e7b6cfcf085e73795043a36435bbaeaea7127fed2aa5f8570cce77646",
+      "bytes": 2454
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeSignature": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Info.plist": {
+      "sha256": "204c658fcf1bb91cb59ff416ea6f7956d05271dc4bbdc3ba6b329413c1324c50",
+      "bytes": 1134
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Resources/PrivacyInfo.xcprivacy": {
+      "sha256": "42fb8a30dd8d7ba0900e1bf17fe64ed8c12cfdb8a9c791ab6b4e1eceb0f299c0",
+      "bytes": 398
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "sha256": "74a785653b862863b0039a2838ed0aa7f86ed7799e10e0d07ee00ef93f7ea649",
+      "bytes": 206
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986",
+      "bytes": 12
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeResources": {
+      "sha256": "ef18096dbff5ed48c3659bec9bdd13f4cbb99b9a32bbef344b28350174a90610",
+      "bytes": 2464
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeSignature": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Info.plist": {
+      "sha256": "5eb5101874edc706fd895dac5872da62ab3a9016c67621fff2b0dc03ba6b57ff",
+      "bytes": 1140
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources/gpt2_tokenizer_config.json": {
+      "sha256": "551e26ec611d8d0c8edc3ef72e518a38418cb71f40de1347dd486a595e1557d7",
+      "bytes": 234
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources/t5_tokenizer_config.json": {
+      "sha256": "e0aff0b1de9071e30d9a60a199303b6abe916a64a19932bd1c46992279b41a1f",
+      "bytes": 20746
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "sha256": "c09e06d58998d264f76fb83415bda98409f926a842c308bd67b0ece278250be3",
+      "bytes": 209
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986",
+      "bytes": 12
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeResources": {
+      "sha256": "ae3880b32a4b58e4636e028cf141099134804da084866b30e86115f17fe99df7",
+      "bytes": 2728
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeSignature": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "Contents/_CodeSignature/CodeResources": {
+      "sha256": "0077beccb640b1c9663b77757f5021911e8d3d59572467996bf0467d9dbc3348",
+      "bytes": 8484
+    }
+  },
+  "qa_tree": {
+    "Contents": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Info.plist": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 2686,
+      "sha256": "673f71f494383f11bd8d1a46ed99f782faa932be667ab18f073398c0ef9a107f"
+    },
+    "Contents/MacOS": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/MacOS/Better Cartography": {
+      "kind": "file",
+      "mode": 493,
+      "bytes": 138703616,
+      "sha256": "557e62b04ad75aec3be67a80b0175b61a737eceb678d3334a92e31a9ecd101e7"
+    },
+    "Contents/PkgInfo": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 8,
+      "sha256": "82502191c9484b04d685374f9879a0066069c49b8acae7a04b01d38d07e8eca0"
+    },
+    "Contents/Resources": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Info.plist": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 1124,
+      "sha256": "f350270dc2dd823663f566f429d8f3bbee12d1bde797915b6fd44d374e66b3bb"
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 2401016,
+      "sha256": "282550b064507602f7da8cfa2dab2ca8f10341c2802191234a1cbf17f892952f"
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 201,
+      "sha256": "e07edb1fc66deb6e4280f2ca83cc805c6835f064c4636b413e7f268d7f6c8a57"
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 12,
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986"
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeResources": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 2454,
+      "sha256": "84f62b5e7b6cfcf085e73795043a36435bbaeaea7127fed2aa5f8570cce77646"
+    },
+    "Contents/Resources/mlx-swift_Cmlx.bundle/Contents/_CodeSignature/CodeSignature": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Info.plist": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 1134,
+      "sha256": "204c658fcf1bb91cb59ff416ea6f7956d05271dc4bbdc3ba6b329413c1324c50"
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Resources": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/Resources/PrivacyInfo.xcprivacy": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 398,
+      "sha256": "42fb8a30dd8d7ba0900e1bf17fe64ed8c12cfdb8a9c791ab6b4e1eceb0f299c0"
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 206,
+      "sha256": "74a785653b862863b0039a2838ed0aa7f86ed7799e10e0d07ee00ef93f7ea649"
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 12,
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986"
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeResources": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 2464,
+      "sha256": "ef18096dbff5ed48c3659bec9bdd13f4cbb99b9a32bbef344b28350174a90610"
+    },
+    "Contents/Resources/swift-crypto_Crypto.bundle/Contents/_CodeSignature/CodeSignature": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Info.plist": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 1140,
+      "sha256": "5eb5101874edc706fd895dac5872da62ab3a9016c67621fff2b0dc03ba6b57ff"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources/gpt2_tokenizer_config.json": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 234,
+      "sha256": "551e26ec611d8d0c8edc3ef72e518a38418cb71f40de1347dd486a595e1557d7"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources/t5_tokenizer_config.json": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 20746,
+      "sha256": "e0aff0b1de9071e30d9a60a199303b6abe916a64a19932bd1c46992279b41a1f"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeDirectory": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 209,
+      "sha256": "c09e06d58998d264f76fb83415bda98409f926a842c308bd67b0ece278250be3"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeRequirements": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 12,
+      "sha256": "987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f986"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeResources": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 2728,
+      "sha256": "ae3880b32a4b58e4636e028cf141099134804da084866b30e86115f17fe99df7"
+    },
+    "Contents/Resources/swift-transformers_Hub.bundle/Contents/_CodeSignature/CodeSignature": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "Contents/_CodeSignature": {
+      "kind": "directory",
+      "mode": 493
+    },
+    "Contents/_CodeSignature/CodeResources": {
+      "kind": "file",
+      "mode": 420,
+      "bytes": 8484,
+      "sha256": "0077beccb640b1c9663b77757f5021911e8d3d59572467996bf0467d9dbc3348"
+    }
+  },
+  "qa_mach_o_and_dylibs": {
+    "Contents/MacOS/Better Cartography": {
+      "sha256": "557e62b04ad75aec3be67a80b0175b61a737eceb678d3334a92e31a9ecd101e7",
+      "bytes": 138703616
+    }
+  },
+  "qa_changed_paths": [
+    "Contents/Info.plist",
+    "Contents/MacOS/Better Cartography"
+  ],
+  "policy": {
+    "path": "/tmp/m2-native-qa-policy.json",
+    "sha256": "7022124cdc6ca76a0f5f343e7432a8fbacd2b41c3dcec197464daa07ac2e22b3",
+    "bytes": 859
+  },
+  "previous_product": {
+    "path": "/tmp/m2-320-final-native-02/qa-previous-product.json",
+    "sha256": "7505f1b4cd61fc6712f04d5507c99dab72dfa6034df1beeb27342a6579a0895a",
+    "bytes": 8488
+  },
+  "clone": {
+    "argv": [
+      "/bin/cp",
+      "-cRp",
+      "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app",
+      "/tmp/m2-311-native/320-run02-release.staging.app"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "quiet_windows": {
+    "previews": {
+      "quiet": {
+        "path": "/private/tmp/m2-320-final-qualification-02/quiet-previews/quiet.json",
+        "sha256": "4bfe586e6070033063c7940c4efc70f73edbfc571c34dd9f47a9f267ca28c2cc",
+        "bytes": 5990
+      },
+      "closure": {
+        "path": "/private/tmp/m2-320-final-qualification-02/quiet-previews/closure.json",
+        "sha256": "b64e9c5ff7c02f75f6be58fdb7ea6aacc135e8b9c65a46d116a3606d65418cf8",
+        "bytes": 151967
+      },
+      "report": {
+        "path": "/private/tmp/m2-320-final-qualification-02/previews/report.json",
+        "sha256": "29d73dbca3d3e842a72924d6159b017181d4614b3441caa76aef54a512564937",
+        "bytes": 1180600
+      },
+      "reported_status": "UNMET",
+      "operator_exit": 0
+    },
+    "exports": {
+      "quiet": {
+        "path": "/private/tmp/m2-320-final-qualification-02/quiet-exports/quiet.json",
+        "sha256": "e79b9976f381b5018a98422c8f9da32c15113c8a99944f9bc3c51da29368968a",
+        "bytes": 5780
+      },
+      "closure": {
+        "path": "/private/tmp/m2-320-final-qualification-02/quiet-exports/closure.json",
+        "sha256": "b5caed20e6868a1b48012096bb1861805f1189cd24e9ec814a01e2d83b2702ba",
+        "bytes": 151965
+      },
+      "report": {
+        "path": "/private/tmp/m2-320-final-qualification-02/exports/report.json",
+        "sha256": "1c24e8d05994f6163de3a954fc7fdae49442ac69005b602768c69660b0e65852",
+        "bytes": 759019
+      },
+      "reported_status": "EXPORT_RECEIPTS_ONLY",
+      "operator_exit": 0
+    },
+    "memory": {
+      "quiet": {
+        "path": "/private/tmp/m2-320-final-qualification-02/quiet-memory/quiet.json",
+        "sha256": "45aebfc5f35abf5ed2522a7ac36def24f298bcd830235508096e1995b59b954c",
+        "bytes": 5757
+      },
+      "closure": {
+        "path": "/private/tmp/m2-320-final-qualification-02/quiet-memory/closure.json",
+        "sha256": "87c1fc406a57e4fb138512b24337fc04c6661a3be1cb52ad0750e9975fd3ad71",
+        "bytes": 152236
+      },
+      "report": {
+        "path": "/private/tmp/m2-320-final-qualification-02/memory/report.json",
+        "sha256": "60ac4c4e16cc3f7334de0f4cb6236ef6430aa02735983c4b5384964dc61f1bfe",
+        "bytes": 754641
+      },
+      "reported_status": "SERIES_RECORDED",
+      "operator_exit": 0
+    },
+    "cancel": {
+      "quiet": {
+        "path": "/private/tmp/m2-320-final-qualification-02/quiet-cancel/quiet.json",
+        "sha256": "5347e82b9e16160a3165950f28778f7c8fd6819f82ec8e0e209dc37556062a09",
+        "bytes": 5777
+      },
+      "closure": {
+        "path": "/private/tmp/m2-320-final-qualification-02/quiet-cancel/closure.json",
+        "sha256": "486bce47bbddbb1d15bb2efaef9cc719444da655f180366a6e49d323d3a5df31",
+        "bytes": 151964
+      },
+      "report": {
+        "path": "/private/tmp/m2-320-final-qualification-02/cancel-export/report.json",
+        "sha256": "d60ee933da443731fa4e74676cbc7e0c64bd91cf5298c1dcc0c6acf5f3accc6d",
+        "bytes": 23361
+      },
+      "reported_status": "THREE_EXPORT_CASES_PASS",
+      "operator_exit": 0
+    }
+  },
+  "quiet_scope": "Only phase completion is checked here; no timing, memory, cancellation or acceptance result is upgraded.",
+  "kernel": {
+    "sha256": "5ad30d16598af268e1e9e66e28a36a4f7023d5004818e132c621a8ca32435e78",
+    "bytes": 121752,
+    "payload": {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/build/carto-terrain-b35ac16699801d64/out/terrain.metallib",
+      "sha256": "5ad30d16598af268e1e9e66e28a36a4f7023d5004818e132c621a8ca32435e78",
+      "bytes": 121752
+    },
+    "app_code_image": "Contents/MacOS/Better Cartography",
+    "qa_app_offset": 74975849,
+    "complete_payload_embedded": true
+  },
+  "signature": {
+    "argv": [
+      "codesign",
+      "-d",
+      "--verbose=4",
+      "/tmp/m2-311-native/320-run02-release.staging.app"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": "Executable=/private/tmp/m2-311-native/320-run02-release.staging.app/Contents/MacOS/Better Cartography\nIdentifier=com.bettercartography.m2-authoring-qa-3\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20400 size=270624 flags=0x2(adhoc) hashes=8450+3 location=embedded\nVersionPlatform=1\nVersionMin=1769472\nVersionSDK=1769472\nHash type=sha256 size=32\nCandidateCDHash sha256=9e6f34af102dd511b10d168004545ee9aaa38ee8\nCandidateCDHashFull sha256=9e6f34af102dd511b10d168004545ee9aaa38ee83aabd40dc514ccac1f4e4897\nHash choices=sha256\nCMSDigest=9e6f34af102dd511b10d168004545ee9aaa38ee83aabd40dc514ccac1f4e4897\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=80297984\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=9e6f34af102dd511b10d168004545ee9aaa38ee8\nSignature=adhoc\nInfo.plist entries=25\nTeamIdentifier=not set\nSealed Resources version=2 rules=13 files=19\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+  },
+  "signature_check": {
+    "argv": [
+      "codesign",
+      "--verify",
+      "--deep",
+      "--strict",
+      "/tmp/m2-311-native/320-run02-release.staging.app"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "signing": {
+    "argv": [
+      "codesign",
+      "--force",
+      "--deep",
+      "--sign",
+      "-",
+      "/tmp/m2-311-native/320-run02-release.staging.app"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": "/tmp/m2-311-native/320-run02-release.staging.app: replacing existing signature\n"
+  },
+  "architecture": {
+    "argv": [
+      "lipo",
+      "-archs",
+      "/tmp/m2-311-native/320-run02-release.staging.app/Contents/MacOS/Better Cartography"
+    ],
+    "exit": 0,
+    "stdout": "arm64\n",
+    "stderr": ""
+  },
+  "linked_libraries": {
+    "argv": [
+      "otool",
+      "-L",
+      "/tmp/m2-311-native/320-run02-release.staging.app/Contents/MacOS/Better Cartography"
+    ],
+    "exit": 0,
+    "stdout": "/tmp/m2-311-native/320-run02-release.staging.app/Contents/MacOS/Better Cartography:\n\t/usr/lib/libc++.1.dylib (compatibility version 1.0.0, current version 2200.27.0)\n\t/opt/homebrew/opt/gdal/lib/libgdal.39.dylib (compatibility version 39.0.0, current version 39.3.13)\n\t/opt/homebrew/opt/proj/lib/libproj.25.dylib (compatibility version 25.0.0, current version 25.9.8)\n\t/usr/lib/libcurl.4.dylib (compatibility version 7.0.0, current version 9.0.0)\n\t/opt/homebrew/opt/libtiff/lib/libtiff.6.dylib (compatibility version 9.0.0, current version 9.0.0)\n\t/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation (compatibility version 300.0.0, current version 5027.0.69)\n\t/System/Library/Frameworks/Metal.framework/Versions/A/Metal (compatibility version 1.0.0, current version 382.5.3)\n\t/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate (compatibility version 1.0.0, current version 4.0.0)\n\t/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics (compatibility version 64.0.0, current version 2050.0.0)\n\t/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText (compatibility version 1.0.0, current version 904.0.0)\n\t/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation (compatibility version 150.0.0, current version 5027.0.69)\n\t/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices (compatibility version 1.0.0, current version 66.0.0)\n\t/usr/lib/libobjc.A.dylib (compatibility version 1.0.0, current version 228.0.0)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)\n\t/System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio (compatibility version 1.0.0, current version 1.0.0)\n\t/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation (compatibility version 1.0.0, current version 2.0.0)\n\t/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit (compatibility version 45.0.0, current version 2775.10.103)\n\t/System/Library/Frameworks/CoreImage.framework/Versions/A/CoreImage (compatibility version 1.0.1, current version 7.0.0)\n\t/System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia (compatibility version 1.0.0, current version 3350.77.5)\n\t/System/Library/Frameworks/CryptoKit.framework/Versions/A/CryptoKit (compatibility version 1.0.0, current version 1.0.0)\n\t/System/Library/Frameworks/FoundationModels.framework/Versions/A/FoundationModels (compatibility version 1.0.0, current version 2.0.68)\n\t/System/Library/Frameworks/MetalKit.framework/Versions/A/MetalKit (compatibility version 1.0.0, current version 174.4.0)\n\t/System/Library/Frameworks/Network.framework/Versions/A/Network (compatibility version 1.0.0, current version 6681.1.1)\n\t/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore (compatibility version 1.2.0, current version 1223.2.2)\n\t/System/Library/Frameworks/Security.framework/Versions/A/Security (compatibility version 1.0.0, current version 62460.1.2)\n\t/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI (compatibility version 1.0.0, current version 8.0.84)\n\t/usr/lib/swift/libswiftAVFoundation.dylib (compatibility version 1.0.0, current version 2450.77.5, weak)\n\t/usr/lib/swift/libswiftCore.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/swift/libswiftCoreAudio.dylib (compatibility version 1.0.0, current version 482.102.10, weak)\n\t/usr/lib/swift/libswiftCoreFoundation.dylib (compatibility version 1.0.0, current version 120.100.0)\n\t/usr/lib/swift/libswiftCoreImage.dylib (compatibility version 1.0.0, current version 3.0.0, weak)\n\t/usr/lib/swift/libswiftCoreMIDI.dylib (compatibility version 1.0.0, current version 6.0.0, weak)\n\t/usr/lib/swift/libswiftDarwin.dylib (compatibility version 1.0.0, current version 428.0.10)\n\t/usr/lib/swift/libswiftDispatch.dylib (compatibility version 1.0.0, current version 1605.0.2)\n\t/usr/lib/swift/libswiftIOKit.dylib (compatibility version 1.0.0, current version 1.0.0, weak)\n\t/usr/lib/swift/libswiftMetal.dylib (compatibility version 1.0.0, current version 382.5.3, weak)\n\t/usr/lib/swift/libswiftMetalKit.dylib (compatibility version 1.0.0, current version 1.2.0, weak)\n\t/usr/lib/swift/libswiftModelIO.dylib (compatibility version 1.0.0, current version 1.0.0, weak)\n\t/usr/lib/swift/libswiftOSLog.dylib (compatibility version 1.0.0, current version 10.0.0, weak)\n\t/usr/lib/swift/libswiftObjectiveC.dylib (compatibility version 1.0.0, current version 973.1.0)\n\t/usr/lib/swift/libswiftObservation.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/swift/libswiftQuartzCore.dylib (compatibility version 1.0.0, current version 5.0.0, weak)\n\t/usr/lib/swift/libswiftRegexBuilder.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/swift/libswiftSpatial.dylib (compatibility version 1.0.0, current version 1.0.0, weak)\n\t/usr/lib/swift/libswiftSynchronization.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib (compatibility version 1.0.0, current version 917.0.1)\n\t/usr/lib/swift/libswiftXPC.dylib (compatibility version 1.0.0, current version 167.0.2, weak)\n\t/usr/lib/swift/libswift_Builtin_float.dylib (compatibility version 0.0.0, current version 0.0.0, weak)\n\t/usr/lib/swift/libswift_Concurrency.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/swift/libswift_DarwinFoundation1.dylib (compatibility version 1.0.0, current version 428.0.10)\n\t/usr/lib/swift/libswift_StringProcessing.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/swift/libswiftos.dylib (compatibility version 1.0.0, current version 1090.0.0)\n\t/usr/lib/swift/libswiftsimd.dylib (compatibility version 1.0.0, current version 25.0.0, weak)\n",
+    "stderr": ""
+  },
+  "qa_only_changes": "Existing QA3 identifier/display names and ad-hoc signing; no settings/permission edits.",
+  "scope": "Final Release native integration only; historical501f full audit retained. No performance claim.",
+  "launched": false,
+  "old_product_preserved_exact": true,
+  "installed_signature_check": {
+    "argv": [
+      "codesign",
+      "--verify",
+      "--deep",
+      "--strict",
+      "/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  }
+}

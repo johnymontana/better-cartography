@@ -1,0 +1,23 @@
+The following is a diff from the previous accessibility tree for Window: "Terrain · alps-mattertal-swiss-mask-tint" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 58-60, 63-76
+~				35 row (selectable) 1. Bilateral elevation
+Elevation
+~				37 row (selected) 3. Mark multidirectional light
+Shade
++			88 text Map scale 1 :
++			89 text field (settable) Description: Map scale 1 :, Value: 100000.0
++			90 slider (settable, float) Description: Map scale 1 :, Value: 100000, Details: 100,000 
++			91 text 3. Mark multidirectional light mark-multidirectional/1 Algorithm: mark-multidirectional/1 Processing cell: 30 metres; cartographic scale 1:100000 Azimuth/aspect bearings are clockwise from processing-grid north; altitude is above the horizon.
++			92 checkbox Description: Enabled, Value: 1
++			93 pop up button Bypass input, Value: None — choose before disabling
++			94 pop up button Elevation, Value: 1. Bilateral elevation
++			95 text Altitude Deg
++			96 text field (settable) Description: Altitude Deg, degrees, Value: 45.0, Placeholder: Altitude Deg
++			97 text degrees
++			98 slider (settable, float) Description: Altitude Deg, degrees, Value: 45, Details: 45 degrees
++			99 text Z Factor
++			100 text field (settable) Description: Z Factor, Value: 1.0
++			101 pop up button Replace references with, Value: None — refuse if still referenced
++			102 button Remove operation
++			103 text Removing a referenced operation requires an explicit compatible replacement. Cyclic or unsupported connections are rejected with a reason.
+The focused UI element is 24 dialog Terrain · alps-mattertal-swiss-mask-tint, Secondary Actions: Raise

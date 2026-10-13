@@ -1,0 +1,100 @@
+{
+  "status": "PASS",
+  "at": "2026-10-13T16:17:40.908509+00:00",
+  "source_head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+  "artifact": {
+    "path": "/tmp/m2-320-final-qualification-02/artifact.json",
+    "bytes": 380270,
+    "sha256": "fd865bf2227e07f2a3a170d51ff0c9e0f1fc0abf662a8cac967bb6e245931fe8"
+  },
+  "qa_path": "/tmp/m2-311-native/Better Cartography M2 Authoring QA 3.app",
+  "scope": "Focused final Release integration, supplementing the retained full501f native audit and accepted #488 visual/export checks. Not a repeated full native or human workflow matrix.",
+  "actual_steps": [
+    "Opened private exact Alps composed baseline through native Open dialog; raised window, selected terrain; actual visible current Final relief.",
+    "Selected row3 fine Mark light, typed46 into focused altitude and immediately Command-S without Return or focus change. AX retained raw46 and current Final; saved project changed exactly that parameter.",
+    "Selected operation row and invoked Command-Z once, then Command-S; altitude45 and complete original project restored exactly.",
+    "Done, closed map, Command-Q; CUA procNotFound and ps process absence observed. No exit-code or quit-latency measurement.",
+    "Relaunched through CUA, reopened same saved map, raised window; current visible Final and altitude45 confirmed. Closed map and quit; process absence verified."
+  ],
+  "integrity": {
+    "save46_only_expected_parameter": true,
+    "one_undo_entire_project_restored": true,
+    "reopen45_and_final": true,
+    "input_assets_exact": true,
+    "manifest_only_modified_timestamp_changed": true,
+    "database_binary_changed_but_schema_crs_ddl_all_rows_rowids_attributes_wkb_equal": true
+  },
+  "limits": [
+    "UI observations are functional, not controlled latency or physical presentation timestamps.",
+    "Synthetic qualification mask is intentional; final labelled contour visual sanity remains separately established by #488.",
+    "An initial strict package inventory assertion stopped on the normal manifest modified timestamp; no result was written. Corrected comparison and independent database content audit passed.",
+    "Final exact-current-base CI and #40 bounded owner handoff are separate gates."
+  ],
+  "evidence": [
+    {
+      "path": "/tmp/m2-320-final-native-02/input-preparation.json",
+      "bytes": 15819,
+      "sha256": "7854adafdbdf20ac6188b076aefefeba2600b48cf1ae325899888de3f59440c1"
+    },
+    {
+      "path": "/tmp/m2-320-final-native-02/qa-product-receipt.json",
+      "bytes": 38033,
+      "sha256": "f77b3b5a4246557e1189fb24f7d17139f74346d0161a5e256601819712391185"
+    },
+    {
+      "path": "/tmp/m2-320-final-native-02/initial-final.png",
+      "bytes": 193450,
+      "sha256": "314a91f6ec2b183713c93073199600eac9f8787a0bdde281718afcd16c0b21bd"
+    },
+    {
+      "path": "/tmp/m2-320-final-native-02/focused-save-46.ax.txt",
+      "bytes": 895,
+      "sha256": "1c325602efa0e9bb1dc55724b50ff1a2c30cab21e7083cdf9bcbd4b450d547aa"
+    },
+    {
+      "path": "/tmp/m2-320-final-native-02/after-focused-save-46.project.json",
+      "bytes": 13706,
+      "sha256": "0f03522795ba1ca82a695c87379c4c4251249d17386d51aa459af186d972664b"
+    },
+    {
+      "path": "/tmp/m2-320-final-native-02/undo-save-45.ax.txt",
+      "bytes": 968,
+      "sha256": "9ddcde6da0042a3681f9ec39a71437c3c60db752fedfdd9337a1d99642b17cec"
+    },
+    {
+      "path": "/tmp/m2-320-final-native-02/after-undo-save-45.project.json",
+      "bytes": 13706,
+      "sha256": "666645891d2c4342af00c456949b5088d1ce33b3d7b5bc960d5c1013a251b7e3"
+    },
+    {
+      "path": "/tmp/m2-320-final-native-02/normal-quit-observation.json",
+      "bytes": 209,
+      "sha256": "1c7639642fcdd3a2d6abf1ccdda1d734c53fec88f14a82118a728957d6a1ff6e"
+    },
+    {
+      "path": "/tmp/m2-320-final-native-02/reopened-final.ax.txt",
+      "bytes": 1783,
+      "sha256": "13652d7634f9b003cc605b41d4d1f2c12821c85e3c0c98345990f40e96a66287"
+    },
+    {
+      "path": "/tmp/m2-320-final-native-02/reopened-final.png",
+      "bytes": 193464,
+      "sha256": "2758400421c3d23f70ad976cd199612a448d2ebf8bdff0884fe7730dee504475"
+    },
+    {
+      "path": "/tmp/m2-320-final-native-02/reopened-45.ax.txt",
+      "bytes": 1723,
+      "sha256": "0b94c29600a3e443b47743d33a5fd35149887cfaa608f735e4462c6dd6dce08e"
+    },
+    {
+      "path": "/tmp/m2-320-final-native-02/final-package-check.json",
+      "bytes": 1547,
+      "sha256": "bdb939542b617758469cee114f24cc3236d39073e5d5422b590b55a898e62d5e"
+    },
+    {
+      "path": "/tmp/m2-320-final-native-02/db-comparison/result.json",
+      "bytes": 7226,
+      "sha256": "c8d2b98ea095279ec746db3251ac0c494ec6351a484268c1d0be84704d7c8540"
+    }
+  ]
+}

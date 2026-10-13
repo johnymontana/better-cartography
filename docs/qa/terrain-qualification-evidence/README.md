@@ -1,9 +1,11 @@
 # Terrain v1 qualification evidence
 
-This compact derived record supports [the Release qualification report](../terrain-qualification.md) at measured source `501f43962bac9fad6746940e0a83cd4078d4608c`. It does **not** accept #320/#40: the original three 2-second p95 misses are retained and accepted under the dated <3-second owner disposition; native unexercised routes remain explicit; #488 and #490 are accepted dependencies with separate exact CI/native/merge records; final combined Release measurements, #487 exact CI and owner acceptance remain pending.
+This compact evidence bundle contains both the immutable historical `501f439` checkpoint and [the final combined Release run02](run02/RESULTS.md) at source `230f8b9`. The final 88/44/3/3 matrix is complete: four original two-second p95 misses remain but satisfy the owner’s strict <3 s disposition; output/hash/CRS checks and bounded working-set interpretation are recorded. The final native check passed. PR #487 records required exact-current-base CI/merge and #40 records owner handoff. No old row, failure or source identity is reassigned.
 
-- [Artifact/build/source identities](provenance.json) and [frozen workloads](workloads.json).
-- [All88 preview attempts](preview.json), [all 44 exports](exports.json), and [three memory jobs](memory.json).
+- [Final native receipt](run02/native/acceptance.json) and [reopened Final canvas](run02/native/reopened-final.png).
+- [Current final Release results](run02/RESULTS.md), [all-attempt summary](run02/summary.json), and [build/source/product/quiet provenance](run02/provenance.json).
+- [Historical artifact/build/source identities](provenance.json) and [frozen workloads](workloads.json).
+- [All 88 historical preview attempts](preview.json), [all 44 exports](exports.json), and [three memory jobs](memory.json).
 - [All 18 original cancellation trials plus one supplemental import observation](cancellation.json).
 - [Owner preview-latency decision, 2026-10-13](owner-latency-disposition.json), with the exact quote and dated issue snapshots; no raw measurement is rewritten.
 - [Current gaps](status.json), [bounded native audit](native-analysis.md) and [terminal checkpoint](native-checkpoint.json) and [literal closure mapping](closure-checklist.md).

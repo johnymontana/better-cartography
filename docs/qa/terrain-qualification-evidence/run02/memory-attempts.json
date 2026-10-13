@@ -1,0 +1,1928 @@
+{
+  "status": "THREE_RECORDED_JOBS_RAW_GATE_UNCHANGED",
+  "original_report": {
+    "path": "/tmp/m2-320-final-qualification-02/memory/report.json",
+    "bytes": 754641,
+    "sha256": "60ac4c4e16cc3f7334de0f4cb6236ef6430aa02735983c4b5384964dc61f1bfe"
+  },
+  "artifact": {
+    "path": "/tmp/m2-320-final-qualification-02/artifact.json",
+    "bytes": 380270,
+    "sha256": "fd865bf2227e07f2a3a170d51ff0c9e0f1fc0abf662a8cac967bb6e245931fe8"
+  },
+  "source": {
+    "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+    "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+    "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+    "clean": true,
+    "manifest": {
+      "path": "/private/tmp/m2-320-final-qualification-02/final-source-manifest.json",
+      "bytes": 423833,
+      "sha256": "bcc4372a3eb608a35b5640a500875331987e16f5833a79eebe3447c01d8489b7"
+    }
+  },
+  "normal_limit_bytes": 536870912,
+  "issue_cap_bytes": 2147483648,
+  "preparation_sha256": "1945d6db884153178c9979d49da7984db4496673d3ac769789c7dbcada92f473",
+  "helper_sha256": "29fe55306871940d18b929a577e485d96e74f12c26d0b29e16a80ba6a0c8dce6",
+  "runner_sha256": "3a020941259cf85a70f9077a3c3aae91fd4e737399d8323ba95116fa76d0068c",
+  "cohorts": [
+    {
+      "case": {
+        "id": "memory-512",
+        "source_cells": 262144,
+        "source_bounds": [
+          2600000.0,
+          1184640.0,
+          2615360.0,
+          1200000.0
+        ],
+        "display_extent": [
+          2595392.0,
+          1184640.0,
+          2619968.0,
+          1200000.0
+        ],
+        "display_crs": "EPSG:2056",
+        "map_scale_denominator": 100000.0,
+        "processing": {
+          "crs": {
+            "kind": "epsg",
+            "code": 2056
+          },
+          "origin": [
+            2600000.0,
+            1200000.0
+          ],
+          "resolution_m": 30.0,
+          "width": 512,
+          "height": 512
+        },
+        "mask": {
+          "layer_placeholder": "00000000-0000-4000-8000-000000000032",
+          "name": "Synthetic memory qualification mask",
+          "visible": false,
+          "filter": "keep = true",
+          "outer_fraction": [
+            0.25,
+            0.25,
+            0.75,
+            0.75
+          ],
+          "hole_fraction": [
+            0.45,
+            0.45,
+            0.55,
+            0.55
+          ]
+        },
+        "preprocessing": {
+          "resampling": {
+            "algorithm": "footprint_cubic_v1",
+            "parameters": {
+              "max_axis_samples": 256,
+              "max_contributors": 65536,
+              "max_stencil_residual_px": 0.01
+            }
+          },
+          "void_fill": null
+        }
+      },
+      "source": {
+        "path": "/private/tmp/m2-320-final-qualification-01/memory-setup/memory-512.tif",
+        "bytes": 22803,
+        "sha256": "cdc10b5ee454ef58a3e85c13fbdb4449f8b067da9256648000d5a78a3101fc0a",
+        "transform": [
+          2600000.0,
+          30.0,
+          0.0,
+          1200000.0,
+          0.0,
+          -30.0
+        ],
+        "crs_wkt": "PROJCS[\"CH1903+ / LV95\",GEOGCS[\"CH1903+\",DATUM[\"CH1903+\",SPHEROID[\"Bessel 1841\",6377397.155,299.1528128,AUTHORITY[\"EPSG\",\"7004\"]],AUTHORITY[\"EPSG\",\"6150\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4150\"]],PROJECTION[\"Hotine_Oblique_Mercator_Azimuth_Center\"],PARAMETER[\"latitude_of_center\",46.9524055555556],PARAMETER[\"longitude_of_center\",7.43958333333333],PARAMETER[\"azimuth\",90],PARAMETER[\"rectified_grid_angle\",90],PARAMETER[\"scale_factor\",1],PARAMETER[\"false_easting\",2600000],PARAMETER[\"false_northing\",1200000],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"2056\"]]",
+        "block_size": [
+          256,
+          256
+        ],
+        "gdal_version": "GDAL 3.13.1 \"Iowa City\", released 2026/06/01",
+        "numpy_version": "2.4.6",
+        "formula": "500 + (column_index mod 127)/8 - (row_index mod 113)/16",
+        "probes": [
+          {
+            "column": 0,
+            "row": 0,
+            "height_m": 500.0
+          },
+          {
+            "column": 511,
+            "row": 0,
+            "height_m": 500.375
+          },
+          {
+            "column": 0,
+            "row": 511,
+            "height_m": 496.3125
+          },
+          {
+            "column": 511,
+            "row": 511,
+            "height_m": 496.6875
+          },
+          {
+            "column": 256,
+            "row": 256,
+            "height_m": 498.375
+          }
+        ],
+        "provenance": "Synthetic analytic input; no external dataset or measured output"
+      },
+      "status": "RECORDED_NOT_QUALIFIED",
+      "exit": 0,
+      "timeout": false,
+      "unmet": [],
+      "all_records": [
+        {
+          "event": "phase",
+          "phase": "process_baseline",
+          "timings": null
+        },
+        {
+          "event": "phase",
+          "phase": "opening_package",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 0,
+            "capture_ns": 0,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 0,
+            "prepare_attempts": 0,
+            "prepare_ns": 0,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 0,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 0,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "opened",
+          "open_seconds": 0.077740833
+        },
+        {
+          "event": "phase",
+          "phase": "loaded_baseline",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 0,
+            "capture_ns": 0,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 0,
+            "prepare_attempts": 0,
+            "prepare_ns": 0,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 0,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 0,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "phase",
+          "phase": "capturing",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 0,
+            "capture_ns": 0,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 0,
+            "prepare_attempts": 0,
+            "prepare_ns": 0,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 0,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 0,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "phase",
+          "phase": "preparing",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 1,
+            "capture_ns": 10368958,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 3359152,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 3359152,
+            "metal_nodes": 0,
+            "prepare_attempts": 0,
+            "prepare_ns": 0,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 0,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 0,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "phase",
+          "phase": "prepared_baseline",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 1,
+            "capture_ns": 10368958,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 72765574,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 70511506,
+            "metal_nodes": 0,
+            "prepare_attempts": 1,
+            "prepare_ns": 175337334,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 20708,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 14459,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 159230333,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "phase",
+          "phase": "rendering",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 1,
+            "capture_ns": 10368958,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 72765574,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 70511506,
+            "metal_nodes": 0,
+            "prepare_attempts": 1,
+            "prepare_ns": 175337334,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 20708,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 14459,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 159230333,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "dpi": 300,
+          "elapsed_seconds": 4.645628458,
+          "event": "export",
+          "extent": [
+            2595392,
+            1184640,
+            2619968,
+            1200000
+          ],
+          "files": [
+            "/private/tmp/m2-320-final-qualification-02/memory/memory-512/job/sample-00.png",
+            "/private/tmp/m2-320-final-qualification-02/memory/memory-512/job/sample-00.pgw",
+            "/private/tmp/m2-320-final-qualification-02/memory/memory-512/job/sample-00.prj"
+          ],
+          "height": 1280,
+          "index": 0,
+          "kind": "single_extent",
+          "output": "/private/tmp/m2-320-final-qualification-02/memory/memory-512/job/sample-00.png",
+          "prepared_baseline_hold_seconds": 1,
+          "quality": "final",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 640,
+            "capture_attempts": 1,
+            "capture_ns": 10368958,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 40,
+            "composition_ns": 13946128,
+            "cpu_nodes": 144,
+            "encoder_finish_ns": 114375,
+            "encoder_write_ns": 13952665,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 151911208,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 16,
+            "prepare_attempts": 1,
+            "prepare_ns": 175337334,
+            "publication_ns": 12224625,
+            "run_attempts": 1,
+            "run_ns": 2348749625,
+            "saturated": false,
+            "scene_build_ns": 20708,
+            "sidecars_ns": 986917,
+            "snapshot_finish_ns": 14459,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 159230333,
+            "terrain_render_ns": 2201311210,
+            "warp": {
+              "cpu_ns": 172151414,
+              "crop_ns": 2336,
+              "gpu_ns": 328369,
+              "node_wall_ns": 194554293,
+              "readback_ns": 1139168,
+              "saturated": false,
+              "source_ns": 589281797,
+              "upload_ns": 855374,
+              "warp_ns": 2199667714
+            },
+            "worker_open_ns": 103117666
+          },
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 2048,
+          "unmet": []
+        },
+        {
+          "event": "phase",
+          "phase": "settled_baseline",
+          "timings": {
+            "cached_nodes": 640,
+            "capture_attempts": 1,
+            "capture_ns": 10368958,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 40,
+            "composition_ns": 13946128,
+            "cpu_nodes": 144,
+            "encoder_finish_ns": 114375,
+            "encoder_write_ns": 13952665,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 151911208,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 16,
+            "prepare_attempts": 1,
+            "prepare_ns": 175337334,
+            "publication_ns": 12224625,
+            "run_attempts": 1,
+            "run_ns": 2348749625,
+            "saturated": false,
+            "scene_build_ns": 20708,
+            "sidecars_ns": 986917,
+            "snapshot_finish_ns": 14459,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 159230333,
+            "terrain_render_ns": 2201311210,
+            "warp": {
+              "cpu_ns": 172151414,
+              "crop_ns": 2336,
+              "gpu_ns": 328369,
+              "node_wall_ns": 194554293,
+              "readback_ns": 1139168,
+              "saturated": false,
+              "source_ns": 589281797,
+              "upload_ns": 855374,
+              "warp_ns": 2199667714
+            },
+            "worker_open_ns": 103117666
+          }
+        },
+        {
+          "attempts": 1,
+          "event": "finished",
+          "failures": 0,
+          "timings": {
+            "cached_nodes": 640,
+            "capture_attempts": 1,
+            "capture_ns": 10368958,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 40,
+            "composition_ns": 13946128,
+            "cpu_nodes": 144,
+            "encoder_finish_ns": 114375,
+            "encoder_write_ns": 13952665,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 16,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 151911208,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 16,
+            "prepare_attempts": 1,
+            "prepare_ns": 175337334,
+            "publication_ns": 12224625,
+            "run_attempts": 1,
+            "run_ns": 2348749625,
+            "saturated": false,
+            "scene_build_ns": 20708,
+            "sidecars_ns": 986917,
+            "snapshot_finish_ns": 14459,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 159230333,
+            "terrain_render_ns": 2201311210,
+            "warp": {
+              "cpu_ns": 172151414,
+              "crop_ns": 2336,
+              "gpu_ns": 328369,
+              "node_wall_ns": 194554293,
+              "readback_ns": 1139168,
+              "saturated": false,
+              "source_ns": 589281797,
+              "upload_ns": 855374,
+              "warp_ns": 2199667714
+            },
+            "worker_open_ns": 103117666
+          }
+        }
+      ],
+      "decoded_output": {
+        "width": 2048,
+        "height": 1280,
+        "worldfile": [
+          12.0,
+          0.0,
+          0.0,
+          -12.0,
+          2595398.0,
+          1199994.0
+        ],
+        "expected_worldfile": [
+          12.0,
+          0.0,
+          0.0,
+          -12.0,
+          2595398.0,
+          1199994.0
+        ],
+        "extent": [
+          2595392.0,
+          1184640.0,
+          2619968.0,
+          1200000.0
+        ],
+        "crs": "EPSG:2056",
+        "alpha_bbox": [
+          383,
+          0,
+          1665,
+          1280
+        ],
+        "decoded_rgba_sha256": "0b480002fe7fbbcc5c91bf803ceaa411deb09b1d4a0b1caf560535407a6ca6c5",
+        "artifacts": {
+          "sample-00.png": {
+            "bytes": 31802,
+            "sha256": "c410c9f0dc6f9935edb744a3d4c94a53898cf4100fa6648580b60b4af6ffdf9e"
+          },
+          "sample-00.pgw": {
+            "bytes": 27,
+            "sha256": "e76394e2fd422ff892b0f237040a17539c99399f955f82d1b9f0434cc68331f8"
+          },
+          "sample-00.prj": {
+            "bytes": 470,
+            "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+          }
+        }
+      },
+      "phase_sampled_peak_rss_bytes": {
+        "process_baseline": 33013760,
+        "loaded_baseline": 72237056,
+        "prepared_baseline": 106004480,
+        "settled_baseline": 152092672
+      },
+      "time_maximum_rss_bytes": 152453120,
+      "ps_sampled_peak_bytes": 152092672
+    },
+    {
+      "case": {
+        "id": "memory-2048",
+        "source_cells": 4194304,
+        "source_bounds": [
+          2600000.0,
+          1138560.0,
+          2661440.0,
+          1200000.0
+        ],
+        "display_extent": [
+          2581568.0,
+          1138560.0,
+          2679872.0,
+          1200000.0
+        ],
+        "display_crs": "EPSG:2056",
+        "map_scale_denominator": 100000.0,
+        "processing": {
+          "crs": {
+            "kind": "epsg",
+            "code": 2056
+          },
+          "origin": [
+            2600000.0,
+            1200000.0
+          ],
+          "resolution_m": 30.0,
+          "width": 2048,
+          "height": 2048
+        },
+        "mask": {
+          "layer_placeholder": "00000000-0000-4000-8000-000000000032",
+          "name": "Synthetic memory qualification mask",
+          "visible": false,
+          "filter": "keep = true",
+          "outer_fraction": [
+            0.25,
+            0.25,
+            0.75,
+            0.75
+          ],
+          "hole_fraction": [
+            0.45,
+            0.45,
+            0.55,
+            0.55
+          ]
+        },
+        "preprocessing": {
+          "resampling": {
+            "algorithm": "footprint_cubic_v1",
+            "parameters": {
+              "max_axis_samples": 256,
+              "max_contributors": 65536,
+              "max_stencil_residual_px": 0.01
+            }
+          },
+          "void_fill": null
+        }
+      },
+      "source": {
+        "path": "/private/tmp/m2-320-final-qualification-01/memory-setup/memory-2048.tif",
+        "bytes": 354371,
+        "sha256": "c52e92ade4c577e463d20fc21ee891dab5b66689c83b2695f7f6511be80c9302",
+        "transform": [
+          2600000.0,
+          30.0,
+          0.0,
+          1200000.0,
+          0.0,
+          -30.0
+        ],
+        "crs_wkt": "PROJCS[\"CH1903+ / LV95\",GEOGCS[\"CH1903+\",DATUM[\"CH1903+\",SPHEROID[\"Bessel 1841\",6377397.155,299.1528128,AUTHORITY[\"EPSG\",\"7004\"]],AUTHORITY[\"EPSG\",\"6150\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4150\"]],PROJECTION[\"Hotine_Oblique_Mercator_Azimuth_Center\"],PARAMETER[\"latitude_of_center\",46.9524055555556],PARAMETER[\"longitude_of_center\",7.43958333333333],PARAMETER[\"azimuth\",90],PARAMETER[\"rectified_grid_angle\",90],PARAMETER[\"scale_factor\",1],PARAMETER[\"false_easting\",2600000],PARAMETER[\"false_northing\",1200000],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"2056\"]]",
+        "block_size": [
+          256,
+          256
+        ],
+        "gdal_version": "GDAL 3.13.1 \"Iowa City\", released 2026/06/01",
+        "numpy_version": "2.4.6",
+        "formula": "500 + (column_index mod 127)/8 - (row_index mod 113)/16",
+        "probes": [
+          {
+            "column": 0,
+            "row": 0,
+            "height_m": 500.0
+          },
+          {
+            "column": 2047,
+            "row": 0,
+            "height_m": 501.875
+          },
+          {
+            "column": 0,
+            "row": 2047,
+            "height_m": 499.1875
+          },
+          {
+            "column": 2047,
+            "row": 2047,
+            "height_m": 501.0625
+          },
+          {
+            "column": 1024,
+            "row": 1024,
+            "height_m": 500.5625
+          }
+        ],
+        "provenance": "Synthetic analytic input; no external dataset or measured output"
+      },
+      "status": "RECORDED_NOT_QUALIFIED",
+      "exit": 0,
+      "timeout": false,
+      "unmet": [],
+      "all_records": [
+        {
+          "event": "phase",
+          "phase": "process_baseline",
+          "timings": null
+        },
+        {
+          "event": "phase",
+          "phase": "opening_package",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 0,
+            "capture_ns": 0,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 0,
+            "prepare_attempts": 0,
+            "prepare_ns": 0,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 0,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 0,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "opened",
+          "open_seconds": 0.07603025
+        },
+        {
+          "event": "phase",
+          "phase": "loaded_baseline",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 0,
+            "capture_ns": 0,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 0,
+            "prepare_attempts": 0,
+            "prepare_ns": 0,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 0,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 0,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "phase",
+          "phase": "capturing",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 0,
+            "capture_ns": 0,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 0,
+            "prepare_attempts": 0,
+            "prepare_ns": 0,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 0,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 0,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "phase",
+          "phase": "preparing",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 1,
+            "capture_ns": 10253000,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 3359376,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 3359376,
+            "metal_nodes": 0,
+            "prepare_attempts": 0,
+            "prepare_ns": 0,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 0,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 0,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "phase",
+          "phase": "prepared_baseline",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 1,
+            "capture_ns": 10253000,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 72765984,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 70511772,
+            "metal_nodes": 0,
+            "prepare_attempts": 1,
+            "prepare_ns": 170041708,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 23083,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 13667,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 156432000,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "phase",
+          "phase": "rendering",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 1,
+            "capture_ns": 10253000,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 72765984,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 70511772,
+            "metal_nodes": 0,
+            "prepare_attempts": 1,
+            "prepare_ns": 170041708,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 23083,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 13667,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 156432000,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "dpi": 300,
+          "elapsed_seconds": 12.634846417,
+          "event": "export",
+          "extent": [
+            2581568,
+            1138560,
+            2679872,
+            1200000
+          ],
+          "files": [
+            "/private/tmp/m2-320-final-qualification-02/memory/memory-2048/job/sample-00.png",
+            "/private/tmp/m2-320-final-qualification-02/memory/memory-2048/job/sample-00.pgw",
+            "/private/tmp/m2-320-final-qualification-02/memory/memory-2048/job/sample-00.prj"
+          ],
+          "height": 1280,
+          "index": 0,
+          "kind": "single_extent",
+          "output": "/private/tmp/m2-320-final-qualification-02/memory/memory-2048/job/sample-00.png",
+          "prepared_baseline_hold_seconds": 1,
+          "quality": "final",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 1790,
+            "capture_attempts": 1,
+            "capture_ns": 10253000,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 40,
+            "composition_ns": 13563875,
+            "cpu_nodes": 2781,
+            "encoder_finish_ns": 188541,
+            "encoder_write_ns": 15957750,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 30,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 199952420,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 309,
+            "prepare_attempts": 1,
+            "prepare_ns": 170041708,
+            "publication_ns": 7978875,
+            "run_attempts": 1,
+            "run_ns": 10347359458,
+            "saturated": false,
+            "scene_build_ns": 23083,
+            "sidecars_ns": 988792,
+            "snapshot_finish_ns": 13667,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 156432000,
+            "terrain_render_ns": 10200705919,
+            "warp": {
+              "cpu_ns": 3400086123,
+              "crop_ns": 10956,
+              "gpu_ns": 13656607,
+              "node_wall_ns": 3757313563,
+              "readback_ns": 18555586,
+              "saturated": false,
+              "source_ns": 3880079474,
+              "upload_ns": 18092755,
+              "warp_ns": 10199171584
+            },
+            "worker_open_ns": 104486541
+          },
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 2048,
+          "unmet": []
+        },
+        {
+          "event": "phase",
+          "phase": "settled_baseline",
+          "timings": {
+            "cached_nodes": 1790,
+            "capture_attempts": 1,
+            "capture_ns": 10253000,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 40,
+            "composition_ns": 13563875,
+            "cpu_nodes": 2781,
+            "encoder_finish_ns": 188541,
+            "encoder_write_ns": 15957750,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 30,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 199952420,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 309,
+            "prepare_attempts": 1,
+            "prepare_ns": 170041708,
+            "publication_ns": 7978875,
+            "run_attempts": 1,
+            "run_ns": 10347359458,
+            "saturated": false,
+            "scene_build_ns": 23083,
+            "sidecars_ns": 988792,
+            "snapshot_finish_ns": 13667,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 156432000,
+            "terrain_render_ns": 10200705919,
+            "warp": {
+              "cpu_ns": 3400086123,
+              "crop_ns": 10956,
+              "gpu_ns": 13656607,
+              "node_wall_ns": 3757313563,
+              "readback_ns": 18555586,
+              "saturated": false,
+              "source_ns": 3880079474,
+              "upload_ns": 18092755,
+              "warp_ns": 10199171584
+            },
+            "worker_open_ns": 104486541
+          }
+        },
+        {
+          "attempts": 1,
+          "event": "finished",
+          "failures": 0,
+          "timings": {
+            "cached_nodes": 1790,
+            "capture_attempts": 1,
+            "capture_ns": 10253000,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 40,
+            "composition_ns": 13563875,
+            "cpu_nodes": 2781,
+            "encoder_finish_ns": 188541,
+            "encoder_write_ns": 15957750,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 30,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 199952420,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 309,
+            "prepare_attempts": 1,
+            "prepare_ns": 170041708,
+            "publication_ns": 7978875,
+            "run_attempts": 1,
+            "run_ns": 10347359458,
+            "saturated": false,
+            "scene_build_ns": 23083,
+            "sidecars_ns": 988792,
+            "snapshot_finish_ns": 13667,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 156432000,
+            "terrain_render_ns": 10200705919,
+            "warp": {
+              "cpu_ns": 3400086123,
+              "crop_ns": 10956,
+              "gpu_ns": 13656607,
+              "node_wall_ns": 3757313563,
+              "readback_ns": 18555586,
+              "saturated": false,
+              "source_ns": 3880079474,
+              "upload_ns": 18092755,
+              "warp_ns": 10199171584
+            },
+            "worker_open_ns": 104486541
+          }
+        }
+      ],
+      "decoded_output": {
+        "width": 2048,
+        "height": 1280,
+        "worldfile": [
+          48.0,
+          0.0,
+          0.0,
+          -48.0,
+          2581592.0,
+          1199976.0
+        ],
+        "expected_worldfile": [
+          48.0,
+          0.0,
+          0.0,
+          -48.0,
+          2581592.0,
+          1199976.0
+        ],
+        "extent": [
+          2581568.0,
+          1138560.0,
+          2679872.0,
+          1200000.0
+        ],
+        "crs": "EPSG:2056",
+        "alpha_bbox": [
+          384,
+          0,
+          1664,
+          1280
+        ],
+        "decoded_rgba_sha256": "b4f492a2542a444b71e1ed3b53523d8db3804b0eb39fda2ad3c6152288fc7e75",
+        "artifacts": {
+          "sample-00.png": {
+            "bytes": 52100,
+            "sha256": "cc575dda02547714d7807b6a0b04437f0e172ff87037ae8506906994753cf586"
+          },
+          "sample-00.pgw": {
+            "bytes": 27,
+            "sha256": "ac3eccd67fc749a2ddacdc3859333df8ee5a9e3b0adeb45cfbf709f1158c873f"
+          },
+          "sample-00.prj": {
+            "bytes": 470,
+            "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+          }
+        }
+      },
+      "phase_sampled_peak_rss_bytes": {
+        "process_baseline": 33062912,
+        "loaded_baseline": 72171520,
+        "prepared_baseline": 107429888,
+        "settled_baseline": 263389184
+      },
+      "time_maximum_rss_bytes": 264224768,
+      "ps_sampled_peak_bytes": 263700480
+    },
+    {
+      "case": {
+        "id": "memory-4096",
+        "source_cells": 16777216,
+        "source_bounds": [
+          2600000.0,
+          1077120.0,
+          2722880.0,
+          1200000.0
+        ],
+        "display_extent": [
+          2563136.0,
+          1077120.0,
+          2759744.0,
+          1200000.0
+        ],
+        "display_crs": "EPSG:2056",
+        "map_scale_denominator": 100000.0,
+        "processing": {
+          "crs": {
+            "kind": "epsg",
+            "code": 2056
+          },
+          "origin": [
+            2600000.0,
+            1200000.0
+          ],
+          "resolution_m": 30.0,
+          "width": 4096,
+          "height": 4096
+        },
+        "mask": {
+          "layer_placeholder": "00000000-0000-4000-8000-000000000032",
+          "name": "Synthetic memory qualification mask",
+          "visible": false,
+          "filter": "keep = true",
+          "outer_fraction": [
+            0.25,
+            0.25,
+            0.75,
+            0.75
+          ],
+          "hole_fraction": [
+            0.45,
+            0.45,
+            0.55,
+            0.55
+          ]
+        },
+        "preprocessing": {
+          "resampling": {
+            "algorithm": "footprint_cubic_v1",
+            "parameters": {
+              "max_axis_samples": 256,
+              "max_contributors": 65536,
+              "max_stencil_residual_px": 0.01
+            }
+          },
+          "void_fill": null
+        }
+      },
+      "source": {
+        "path": "/private/tmp/m2-320-final-qualification-01/memory-setup/memory-4096.tif",
+        "bytes": 1433151,
+        "sha256": "413cd11282b08b057204a1a4b982938dd9c229bed2ac306f76c4080035f3266d",
+        "transform": [
+          2600000.0,
+          30.0,
+          0.0,
+          1200000.0,
+          0.0,
+          -30.0
+        ],
+        "crs_wkt": "PROJCS[\"CH1903+ / LV95\",GEOGCS[\"CH1903+\",DATUM[\"CH1903+\",SPHEROID[\"Bessel 1841\",6377397.155,299.1528128,AUTHORITY[\"EPSG\",\"7004\"]],AUTHORITY[\"EPSG\",\"6150\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4150\"]],PROJECTION[\"Hotine_Oblique_Mercator_Azimuth_Center\"],PARAMETER[\"latitude_of_center\",46.9524055555556],PARAMETER[\"longitude_of_center\",7.43958333333333],PARAMETER[\"azimuth\",90],PARAMETER[\"rectified_grid_angle\",90],PARAMETER[\"scale_factor\",1],PARAMETER[\"false_easting\",2600000],PARAMETER[\"false_northing\",1200000],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"2056\"]]",
+        "block_size": [
+          256,
+          256
+        ],
+        "gdal_version": "GDAL 3.13.1 \"Iowa City\", released 2026/06/01",
+        "numpy_version": "2.4.6",
+        "formula": "500 + (column_index mod 127)/8 - (row_index mod 113)/16",
+        "probes": [
+          {
+            "column": 0,
+            "row": 0,
+            "height_m": 500.0
+          },
+          {
+            "column": 4095,
+            "row": 0,
+            "height_m": 503.875
+          },
+          {
+            "column": 0,
+            "row": 4095,
+            "height_m": 498.3125
+          },
+          {
+            "column": 4095,
+            "row": 4095,
+            "height_m": 502.1875
+          },
+          {
+            "column": 2048,
+            "row": 2048,
+            "height_m": 501.125
+          }
+        ],
+        "provenance": "Synthetic analytic input; no external dataset or measured output"
+      },
+      "status": "RECORDED_NOT_QUALIFIED",
+      "exit": 0,
+      "timeout": false,
+      "unmet": [],
+      "all_records": [
+        {
+          "event": "phase",
+          "phase": "process_baseline",
+          "timings": null
+        },
+        {
+          "event": "phase",
+          "phase": "opening_package",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 0,
+            "capture_ns": 0,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 0,
+            "prepare_attempts": 0,
+            "prepare_ns": 0,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 0,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 0,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "opened",
+          "open_seconds": 0.087830583
+        },
+        {
+          "event": "phase",
+          "phase": "loaded_baseline",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 0,
+            "capture_ns": 0,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 0,
+            "prepare_attempts": 0,
+            "prepare_ns": 0,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 0,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 0,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "phase",
+          "phase": "capturing",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 0,
+            "capture_ns": 0,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 472,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 0,
+            "prepare_attempts": 0,
+            "prepare_ns": 0,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 0,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 0,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "phase",
+          "phase": "preparing",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 1,
+            "capture_ns": 8153791,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 3359376,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 3359376,
+            "metal_nodes": 0,
+            "prepare_attempts": 0,
+            "prepare_ns": 0,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 0,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 0,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 0,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "phase",
+          "phase": "prepared_baseline",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 1,
+            "capture_ns": 8153791,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 72765980,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 70511776,
+            "metal_nodes": 0,
+            "prepare_attempts": 1,
+            "prepare_ns": 170774917,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 22292,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 15542,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 157322833,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "event": "phase",
+          "phase": "rendering",
+          "timings": {
+            "cached_nodes": 0,
+            "capture_attempts": 1,
+            "capture_ns": 8153791,
+            "committed_runs": 0,
+            "completed_strips": 0,
+            "completed_warps": 0,
+            "composition_ns": 0,
+            "cpu_nodes": 0,
+            "encoder_finish_ns": 0,
+            "encoder_write_ns": 0,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 0,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 72765980,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 70511776,
+            "metal_nodes": 0,
+            "prepare_attempts": 1,
+            "prepare_ns": 170774917,
+            "publication_ns": 0,
+            "run_attempts": 0,
+            "run_ns": 0,
+            "saturated": false,
+            "scene_build_ns": 22292,
+            "sidecars_ns": 0,
+            "snapshot_finish_ns": 15542,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 157322833,
+            "terrain_render_ns": 0,
+            "warp": {
+              "cpu_ns": 0,
+              "crop_ns": 0,
+              "gpu_ns": 0,
+              "node_wall_ns": 0,
+              "readback_ns": 0,
+              "saturated": false,
+              "source_ns": 0,
+              "upload_ns": 0,
+              "warp_ns": 0
+            },
+            "worker_open_ns": 0
+          }
+        },
+        {
+          "cancelled": false,
+          "diagnostic": null,
+          "dpi": 300,
+          "elapsed_seconds": 44.855544667,
+          "event": "export",
+          "extent": [
+            2563136,
+            1077120,
+            2759744,
+            1200000
+          ],
+          "files": [
+            "/private/tmp/m2-320-final-qualification-02/memory/memory-4096/job/sample-00.png",
+            "/private/tmp/m2-320-final-qualification-02/memory/memory-4096/job/sample-00.pgw",
+            "/private/tmp/m2-320-final-qualification-02/memory/memory-4096/job/sample-00.prj"
+          ],
+          "height": 1280,
+          "index": 0,
+          "kind": "single_extent",
+          "output": "/private/tmp/m2-320-final-qualification-02/memory/memory-4096/job/sample-00.png",
+          "prepared_baseline_hold_seconds": 1,
+          "quality": "final",
+          "state": "committed",
+          "timings": {
+            "cached_nodes": 13720,
+            "capture_attempts": 1,
+            "capture_ns": 8153791,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 40,
+            "composition_ns": 13336665,
+            "cpu_nodes": 11349,
+            "encoder_finish_ns": 164542,
+            "encoder_write_ns": 17398917,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 30,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 199952408,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 1261,
+            "prepare_attempts": 1,
+            "prepare_ns": 170774917,
+            "publication_ns": 8378792,
+            "run_attempts": 1,
+            "run_ns": 42563225417,
+            "saturated": false,
+            "scene_build_ns": 22292,
+            "sidecars_ns": 990041,
+            "snapshot_finish_ns": 15542,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 157322833,
+            "terrain_render_ns": 42415652501,
+            "warp": {
+              "cpu_ns": 14123435763,
+              "crop_ns": 68529,
+              "gpu_ns": 58747355,
+              "node_wall_ns": 15578861978,
+              "readback_ns": 69163286,
+              "saturated": false,
+              "source_ns": 22424673805,
+              "upload_ns": 71774858,
+              "warp_ns": 42414253708
+            },
+            "worker_open_ns": 103051542
+          },
+          "warnings": [
+            "canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+          ],
+          "width": 2048,
+          "unmet": []
+        },
+        {
+          "event": "phase",
+          "phase": "settled_baseline",
+          "timings": {
+            "cached_nodes": 13720,
+            "capture_attempts": 1,
+            "capture_ns": 8153791,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 40,
+            "composition_ns": 13336665,
+            "cpu_nodes": 11349,
+            "encoder_finish_ns": 164542,
+            "encoder_write_ns": 17398917,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 30,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 199952408,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 1261,
+            "prepare_attempts": 1,
+            "prepare_ns": 170774917,
+            "publication_ns": 8378792,
+            "run_attempts": 1,
+            "run_ns": 42563225417,
+            "saturated": false,
+            "scene_build_ns": 22292,
+            "sidecars_ns": 990041,
+            "snapshot_finish_ns": 15542,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 157322833,
+            "terrain_render_ns": 42415652501,
+            "warp": {
+              "cpu_ns": 14123435763,
+              "crop_ns": 68529,
+              "gpu_ns": 58747355,
+              "node_wall_ns": 15578861978,
+              "readback_ns": 69163286,
+              "saturated": false,
+              "source_ns": 22424673805,
+              "upload_ns": 71774858,
+              "warp_ns": 42414253708
+            },
+            "worker_open_ns": 103051542
+          }
+        },
+        {
+          "attempts": 1,
+          "event": "finished",
+          "failures": 0,
+          "timings": {
+            "cached_nodes": 13720,
+            "capture_attempts": 1,
+            "capture_ns": 8153791,
+            "committed_runs": 1,
+            "completed_strips": 5,
+            "completed_warps": 40,
+            "composition_ns": 13336665,
+            "cpu_nodes": 11349,
+            "encoder_finish_ns": 164542,
+            "encoder_write_ns": 17398917,
+            "failed_or_cancelled_runs": 0,
+            "fallback_reason_observations": 30,
+            "jpeg_stream_inclusive_ns": 0,
+            "ledger_high_water_bytes": 199952408,
+            "ledger_limit_bytes": 536870912,
+            "ledger_live_bytes": 472,
+            "metal_nodes": 1261,
+            "prepare_attempts": 1,
+            "prepare_ns": 170774917,
+            "publication_ns": 8378792,
+            "run_attempts": 1,
+            "run_ns": 42563225417,
+            "saturated": false,
+            "scene_build_ns": 22292,
+            "sidecars_ns": 990041,
+            "snapshot_finish_ns": 15542,
+            "svg_stream_inclusive_ns": 0,
+            "terrain_prepare_ns": 157322833,
+            "terrain_render_ns": 42415652501,
+            "warp": {
+              "cpu_ns": 14123435763,
+              "crop_ns": 68529,
+              "gpu_ns": 58747355,
+              "node_wall_ns": 15578861978,
+              "readback_ns": 69163286,
+              "saturated": false,
+              "source_ns": 22424673805,
+              "upload_ns": 71774858,
+              "warp_ns": 42414253708
+            },
+            "worker_open_ns": 103051542
+          }
+        }
+      ],
+      "decoded_output": {
+        "width": 2048,
+        "height": 1280,
+        "worldfile": [
+          96.0,
+          0.0,
+          0.0,
+          -96.0,
+          2563184.0,
+          1199952.0
+        ],
+        "expected_worldfile": [
+          96.0,
+          0.0,
+          0.0,
+          -96.0,
+          2563184.0,
+          1199952.0
+        ],
+        "extent": [
+          2563136.0,
+          1077120.0,
+          2759744.0,
+          1200000.0
+        ],
+        "crs": "EPSG:2056",
+        "alpha_bbox": [
+          384,
+          0,
+          1664,
+          1280
+        ],
+        "decoded_rgba_sha256": "ca6c18b164b9f0591f34ea888249159483bfa3bb90dd2625f9e2345f5908dd06",
+        "artifacts": {
+          "sample-00.png": {
+            "bytes": 66390,
+            "sha256": "ed546abca6d89b1c42964e1a15dce224e1ae80e9716fc3f072868d4c83c96958"
+          },
+          "sample-00.pgw": {
+            "bytes": 27,
+            "sha256": "1b9a48fc3213200128fd3c1670737892acefa0cdfac648a2959c94e3924992c4"
+          },
+          "sample-00.prj": {
+            "bytes": 470,
+            "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+          }
+        }
+      },
+      "phase_sampled_peak_rss_bytes": {
+        "process_baseline": 32997376,
+        "loaded_baseline": 71925760,
+        "prepared_baseline": 107495424,
+        "settled_baseline": 268271616
+      },
+      "time_maximum_rss_bytes": 269287424,
+      "ps_sampled_peak_bytes": 268599296
+    }
+  ],
+  "raw_gate_unchanged": "PENDING_ENGINEERING_INTERPRETATION"
+}

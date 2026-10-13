@@ -1,6 +1,6 @@
 # Terrain v1 qualification reporting (#320)
 
-**Executed Release checkpoint, acceptance still open.** [The current report](../../docs/qa/terrain-qualification.md) records source `501f439` measurements, retained failures and remaining gates. #476 is accepted; #320 is not yet accepted. No processing resolution, physical support, workload, cache/budget or latency threshold is changed by this runner.
+**Final combined Release measurements and native integration are complete.** [The run02 report](../../docs/qa/terrain-qualification-evidence/run02/RESULTS.md) records source `230f8b9`, both Release profiles and the full 88/44/3/3 matrix. Original measurements and failures remain separate. The owner’s strict <3 s preview limit is met. [PR #487](https://github.com/johnymontana/better-cartography/pull/487) records required final CI/merge, and [#40](https://github.com/johnymontana/better-cartography/issues/40) records owner handoff. Workloads and runner thresholds are unchanged.
 
 ## Current preview route
 

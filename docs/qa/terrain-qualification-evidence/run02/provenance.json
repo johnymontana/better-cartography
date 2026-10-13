@@ -1,0 +1,1459 @@
+{
+  "status": "FINAL_RELEASE_MEASURED_ARTIFACT_NOT_FINAL_CI_ACCEPTANCE",
+  "artifact": {
+    "path": "/tmp/m2-320-final-qualification-02/artifact.json",
+    "bytes": 380270,
+    "sha256": "fd865bf2227e07f2a3a170d51ff0c9e0f1fc0abf662a8cac967bb6e245931fe8"
+  },
+  "freeze": {
+    "path": "/tmp/m2-320-final-qualification-02/artifact-freeze.json",
+    "bytes": 5492,
+    "sha256": "15627b22a8eca0389b8f567e94d1fdda6966a4d64d5c10ecd4ed2fa09dba31f6"
+  },
+  "source": {
+    "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+    "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+    "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+    "clean": true,
+    "manifest": {
+      "path": "/private/tmp/m2-320-final-qualification-02/final-source-manifest.json",
+      "bytes": 423833,
+      "sha256": "bcc4372a3eb608a35b5640a500875331987e16f5833a79eebe3447c01d8489b7"
+    }
+  },
+  "profiles": {
+    "swift": "Release",
+    "rust": "Release",
+    "architecture": "arm64",
+    "app_metrics_condition": "CANVAS_METRICS"
+  },
+  "products": {
+    "app": {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography",
+      "bytes": 138704656,
+      "sha256": "163da383febe0c7d7fcd95b3b9aa24d2920e539090056ce91cb70f0cbf0f396c",
+      "format": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography: Mach-O 64-bit executable arm64"
+    },
+    "qualification_helper": {
+      "path": "/private/tmp/m2-320-final-qualification-02/helper/.build/release/Qualification",
+      "bytes": 95682144,
+      "sha256": "29fe55306871940d18b929a577e485d96e74f12c26d0b29e16a80ba6a0c8dce6",
+      "format": "/private/tmp/m2-320-final-qualification-02/helper/.build/release/Qualification: Mach-O 64-bit executable arm64"
+    },
+    "cli": {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/carto",
+      "bytes": 95498968,
+      "sha256": "31daf2c380c02716525bad8ecf6a83224b54f10d9f72e166006ccee61ef10a92",
+      "format": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/carto: Mach-O 64-bit executable arm64"
+    },
+    "cancellation_helper": {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/examples/terrain_qualification_cancel",
+      "bytes": 88492992,
+      "sha256": "9518116edc6edd3e089f89c5c6fa0750cdf6d2b2a905965ef2e38024c8174c21",
+      "format": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/examples/terrain_qualification_cancel: Mach-O 64-bit executable arm64"
+    },
+    "ffi_static": {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/libcarto_ffi.a",
+      "bytes": 2624314080,
+      "sha256": "16aea8e41ba98d66e349bfd24382f02dd5af99adf2bfc1a2c4ccc942fa8177b4",
+      "format": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/libcarto_ffi.a: current ar archive"
+    },
+    "ffi_dynamic": {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/libcarto_ffi.dylib",
+      "bytes": 91723984,
+      "sha256": "2f03bef3d02fb77b64a4d9ba0fb4b46ca3ae9ac7f36f9ba64b5a1a88141af413",
+      "format": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/libcarto_ffi.dylib: Mach-O 64-bit dynamically linked shared library arm64"
+    },
+    "uniffi_bindgen": {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/uniffi-bindgen",
+      "bytes": 6954880,
+      "sha256": "03f5f187049fb02ea531a6ac102e265bc72ff0ebca08ec21c046a11134c5f266",
+      "format": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/uniffi-bindgen: Mach-O 64-bit executable arm64"
+    }
+  },
+  "toolchain": {
+    "rustc": {
+      "argv": [
+        "rustc",
+        "--version",
+        "--verbose"
+      ],
+      "exit": 0,
+      "stdout": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: aarch64-apple-darwin\nrelease: 1.97.1\nLLVM version: 22.1.6\n",
+      "stderr": ""
+    },
+    "cargo": {
+      "argv": [
+        "cargo",
+        "--version"
+      ],
+      "exit": 0,
+      "stdout": "cargo 1.97.1 (c980f4866 2026-06-30)\n",
+      "stderr": ""
+    },
+    "swift": {
+      "argv": [
+        "swift",
+        "--version"
+      ],
+      "exit": 0,
+      "stdout": "Apple Swift version 6.4 (swiftlang-6.4.0.34.1 clang-2100.3.34.1)\nTarget: arm64-apple-macosx27.0.0\n",
+      "stderr": "swift-driver version: 1.168.6 "
+    },
+    "xcode": {
+      "argv": [
+        "xcodebuild",
+        "-version"
+      ],
+      "exit": 0,
+      "stdout": "Xcode 27.0\nBuild version 27A266a\n",
+      "stderr": ""
+    },
+    "sdk": {
+      "argv": [
+        "xcrun",
+        "--sdk",
+        "macosx",
+        "--show-sdk-version"
+      ],
+      "exit": 0,
+      "stdout": "27.0\n",
+      "stderr": ""
+    },
+    "sdk_path": {
+      "argv": [
+        "xcrun",
+        "--sdk",
+        "macosx",
+        "--show-sdk-path"
+      ],
+      "exit": 0,
+      "stdout": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk\n",
+      "stderr": ""
+    },
+    "os": {
+      "argv": [
+        "sw_vers"
+      ],
+      "exit": 0,
+      "stdout": "ProductName:\t\tmacOS\nProductVersion:\t\t27.0.1\nBuildVersion:\t\t26A434\n",
+      "stderr": ""
+    },
+    "deployment": {
+      "argv": [
+        "bash",
+        "scripts/check-deployment-target.sh"
+      ],
+      "exit": 0,
+      "stdout": "app/project.yml                            27.0\nengine/.cargo/config.toml                  27.0\napp/Packages/CartoEngine/Package.swift     27.0\ndeps/triplets/arm64-osx-release.cmake      27.0\n",
+      "stderr": ""
+    }
+  },
+  "hardware": {
+    "hardware": {
+      "hw.model": {
+        "value": "Mac15,8",
+        "exit": 0,
+        "error": ""
+      },
+      "hw.memsize": {
+        "value": "68719476736",
+        "exit": 0,
+        "error": ""
+      },
+      "machdep.cpu.brand_string": {
+        "value": "Apple M3 Max",
+        "exit": 0,
+        "error": ""
+      }
+    },
+    "gpu": [
+      {
+        "_name": "Apple M3 Max",
+        "spdisplays_vendor": "sppci_vendor_Apple",
+        "sppci_cores": "40"
+      }
+    ],
+    "privacy": "Only chip/model/memory/GPU fields; no serials, UUIDs, displays or process arguments"
+  },
+  "native_pkg_config_versions": {
+    "gdal": {
+      "exit": 0,
+      "version": "3.13.1",
+      "stderr": ""
+    },
+    "proj": {
+      "exit": 0,
+      "version": "9.8.1",
+      "stderr": ""
+    },
+    "libtiff-4": {
+      "exit": 0,
+      "version": "4.7.1",
+      "stderr": ""
+    },
+    "libcurl": {
+      "exit": 0,
+      "version": "8.7.1",
+      "stderr": ""
+    }
+  },
+  "generated_interfaces": [
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/Packages/CartoEngine/Generated/include/carto_ffiFFI.h",
+      "bytes": 149509,
+      "sha256": "68ffc67e2d4a5095d333fa02ec2705191b7905d5a3b6f6a081c635a24072d88d"
+    },
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/Packages/CartoEngine/Generated/include/module.modulemap",
+      "bytes": 134,
+      "sha256": "280b9a4b5e722375e45ae52c606a91513e35c1db995d99435815c7874066ef31"
+    },
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/Packages/CartoEngine/Sources/CartoEngine/.gitkeep",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+      "bytes": 636764,
+      "sha256": "b9dfa2a2da5a83b6e3632e691746c179661f6f87e61e05556ef015dbb04f4321"
+    }
+  ],
+  "dependency_locks": [
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/Cargo.lock",
+      "bytes": 108768,
+      "sha256": "88dd4102be7e67f6a79b83d3b52701049471b1a66e57324ba45b9222115999f9"
+    },
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/BetterCartography.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+      "bytes": 3380,
+      "sha256": "1a586ae8aba87c89a311a46992986832cefb8e7c37d8cc5213ee5c78419b7ee9"
+    }
+  ],
+  "swift_package_commits": {
+    "EventSource": "86b5096ac59ab46e66bd1f6377c604bc1dab0bc2",
+    "mlx-swift": "19601207e9a0de51e03ee6ec0c3c5f3784275075",
+    "mlx-swift-lm": "3b339ad6e3b3f44c8121ecff5131c7fd55e075e6",
+    "swift-asn1": "3b6410f7dee09eb33cdd26260c5fd47fda19b0e2",
+    "swift-collections": "3b69cedbaa49957e97c092ae400bb57602ef941f",
+    "swift-crypto": "da9d28d69ebe3894b18376c8f2395c2f37b8448f",
+    "swift-huggingface": "f0a0cb43cb1b402d2bbf6fb10d8981328c449c48",
+    "swift-jinja": "4588064a20f3fc093c95f2f7d3359999bf30cae5",
+    "swift-numerics": "0c0290ff6b24942dadb83a929ffaaa1481df04a2",
+    "swift-syntax": "79e4b74a295b6eb74a8b585e3a39d29e70c1dbd1",
+    "swift-transformers": "48473106a93b2d8dfb114b82f0628ebbb71734e7",
+    "yyjson": "8b4a38dc994a110abaec8a400615567bd996105f"
+  },
+  "kernel": {
+    "sha256": "5ad30d16598af268e1e9e66e28a36a4f7023d5004818e132c621a8ca32435e78",
+    "bytes": 121752,
+    "payload_source": {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/build/carto-terrain-b35ac16699801d64/out/terrain.metallib",
+      "bytes": 121752,
+      "sha256": "5ad30d16598af268e1e9e66e28a36a4f7023d5004818e132c621a8ca32435e78"
+    },
+    "products": {
+      "app": {
+        "complete_payload_embedded": true
+      },
+      "qualification_helper": {
+        "complete_payload_embedded": true
+      },
+      "cli": {
+        "complete_payload_embedded": true
+      },
+      "cancellation_helper": {
+        "complete_payload_embedded": true
+      },
+      "ffi_static": {
+        "complete_payload_embedded": true
+      },
+      "ffi_dynamic": {
+        "complete_payload_embedded": true
+      }
+    }
+  },
+  "selected_stages": {
+    "bindings": {
+      "attempt": "release-bindings-02",
+      "receipt": {
+        "path": "/private/tmp/m2-320-final-qualification-02/release-bindings-02-result.json",
+        "bytes": 1564,
+        "sha256": "1a3b8e720a38a641a4c115f64a4ddb3d21259dd2de81361d0cd570086a5d130a"
+      },
+      "exit": 0
+    },
+    "cli": {
+      "attempt": "release-cli-01",
+      "receipt": {
+        "path": "/private/tmp/m2-320-final-qualification-02/release-cli-01-result.json",
+        "bytes": 1578,
+        "sha256": "febb87d438e1c9be9c67986f965edc6eb20c8527efdc835777554036ad56c4b7"
+      },
+      "exit": 0
+    },
+    "cancel-helper": {
+      "attempt": "release-cancel-helper-01",
+      "receipt": {
+        "path": "/private/tmp/m2-320-final-qualification-02/release-cancel-helper-01-result.json",
+        "bytes": 1642,
+        "sha256": "081c44e93a554aee5615f109768940462dc166a18ebb3a21ec70fee2210ed3a9"
+      },
+      "exit": 0
+    },
+    "xcodegen": {
+      "attempt": "release-xcodegen-01",
+      "receipt": {
+        "path": "/private/tmp/m2-320-final-qualification-02/release-xcodegen-01-result.json",
+        "bytes": 1539,
+        "sha256": "38246e6499d723e971796341efb961c5d090f3fe7b9de40c713811ea5632844a"
+      },
+      "exit": 0
+    },
+    "app": {
+      "attempt": "release-app-01",
+      "receipt": {
+        "path": "/private/tmp/m2-320-final-qualification-02/release-app-01-result.json",
+        "bytes": 8168,
+        "sha256": "ce1f830779e34c7c8dbb6c5388fd24bf8ca319c698713db24e720ffc37bc44b4"
+      },
+      "exit": 0
+    },
+    "app-tests": {
+      "attempt": "release-app-tests-01",
+      "receipt": {
+        "path": "/private/tmp/m2-320-final-qualification-02/release-app-tests-01-result.json",
+        "bytes": 8505,
+        "sha256": "d1bae695ea533412f9e537b9a0ce132b0bf0caaf9620e1b9dcbc7e8b632e46de"
+      },
+      "exit": 0
+    },
+    "swift-helper": {
+      "attempt": "release-swift-helper-01",
+      "receipt": {
+        "path": "/private/tmp/m2-320-final-qualification-02/release-swift-helper-01-result.json",
+        "bytes": 1625,
+        "sha256": "4ab62d5a9cacfab6b2bf2f6bcc1ac4b9c737c58db7e7e984873ac9e0ebde8d97"
+      },
+      "exit": 0
+    }
+  },
+  "app_compiler_flags": {
+    "path": "/private/tmp/m2-320-final-qualification-02/app-compiler-flags.json",
+    "bytes": 36604,
+    "sha256": "c85e4b5f1017570820f60c8e77095f0f79ff92340b1d1b71e2f69eab21ab93b7"
+  },
+  "correctness_scope": "An attached receipt is retained evidence, not reclassified by this collector. No final PR exact-CI-before-measurement requirement is added. Final exact-current-base CI remains required before merge.",
+  "retained_build_failure": {
+    "path": "/tmp/m2-320-final-qualification-02/release-bindings-01-result.json",
+    "bytes": 1565,
+    "sha256": "57c84e66292bac17259e663bab9738c4a4d456daa3022d27c22aafbed38d4eb0"
+  },
+  "build_selection": {
+    "bindings": "release-bindings-02",
+    "cli": "release-cli-01",
+    "cancel-helper": "release-cancel-helper-01",
+    "xcodegen": "release-xcodegen-01",
+    "app": "release-app-01",
+    "app-tests": "release-app-tests-01",
+    "swift-helper": "release-swift-helper-01"
+  },
+  "input_preparations": {
+    "maps": {
+      "path": "/tmp/m2-320-final-qualification-02/setup/preparation.json",
+      "bytes": 833774,
+      "sha256": "39def3f67670d63962bab67c487b1cc3daef02c6988b044e1f9e0acb191f599b"
+    },
+    "memory": {
+      "path": "/tmp/m2-320-final-qualification-02/memory-setup/preparation.json",
+      "bytes": 836976,
+      "sha256": "1945d6db884153178c9979d49da7984db4496673d3ac769789c7dbcada92f473"
+    }
+  },
+  "setup_scope": "New exact baseline copies from original untouched setup; no GUI-edited packages, altered settings, coarsening, hidden overlays or workload changes.",
+  "limits": [
+    "Original build artifact status is a build-onlycheckpoint, not a measurement acceptance decision. Source/rootfrozen identities remain exact.",
+    "No old correctness/source identity is assigned to this artifact. Final PR487 exact-current-base CI remains pending."
+  ],
+  "commands": {
+    "release-bindings-02": {
+      "path": "/private/tmp/m2-320-final-qualification-02/release-bindings-02-result.json",
+      "bytes": 1564,
+      "sha256": "1a3b8e720a38a641a4c115f64a4ddb3d21259dd2de81361d0cd570086a5d130a",
+      "result": {
+        "stage": "bindings",
+        "attempt": "02",
+        "argv": [
+          "bash",
+          "scripts/build-engine.sh",
+          "release"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification",
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0",
+          "CARTO_REQUIRE_GPU": "1",
+          "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+          "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+          "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+        },
+        "started_utc": "2026-10-13T15:39:52.347520+00:00",
+        "source": {
+          "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+          "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+          "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+          "clean": true
+        },
+        "source_binding": {
+          "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+          "bytes": 1915,
+          "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+        },
+        "idle_check": {
+          "at": "2026-10-13T15:39:52.347108+00:00",
+          "matching_processes": [],
+          "listing_sha256": "372572f7d4bbd7de1e5593662dba59c05c406ec31dd6d3b51404fe1cc3017eaa"
+        },
+        "pid": 87665,
+        "exit_code": 0,
+        "stop_reason": null,
+        "ended_utc": "2026-10-13T15:41:37.735760+00:00",
+        "elapsed_s": 105.38809441699414,
+        "minimum_free_bytes": 14760534016,
+        "free_after_bytes": 14760632320,
+        "log_sha256": "bcf8a7a81c932ded705130e989a70768967e9918a3af3956f10cfb05124bb4cd"
+      }
+    },
+    "release-cli-01": {
+      "path": "/private/tmp/m2-320-final-qualification-02/release-cli-01-result.json",
+      "bytes": 1578,
+      "sha256": "febb87d438e1c9be9c67986f965edc6eb20c8527efdc835777554036ad56c4b7",
+      "result": {
+        "stage": "cli",
+        "attempt": "01",
+        "argv": [
+          "cargo",
+          "build",
+          "--release",
+          "-p",
+          "carto-cli"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine",
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0",
+          "CARTO_REQUIRE_GPU": "1",
+          "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+          "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+          "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+        },
+        "started_utc": "2026-10-13T15:41:37.879542+00:00",
+        "source": {
+          "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+          "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+          "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+          "clean": true
+        },
+        "source_binding": {
+          "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+          "bytes": 1915,
+          "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+        },
+        "idle_check": {
+          "at": "2026-10-13T15:41:37.879084+00:00",
+          "matching_processes": [],
+          "listing_sha256": "4bea34f3544589c77ad651ea34d23b950af857681c3f1ea0b00a31152cd1d93c"
+        },
+        "pid": 87933,
+        "exit_code": 0,
+        "stop_reason": null,
+        "ended_utc": "2026-10-13T15:43:32.304672+00:00",
+        "elapsed_s": 114.42498887499096,
+        "minimum_free_bytes": 12502151168,
+        "free_after_bytes": 14136557568,
+        "log_sha256": "5e5a8d50db305ed5fb1b2afaf183427049916b76c9b554f013aee96db7bd51f8"
+      }
+    },
+    "release-cancel-helper-01": {
+      "path": "/private/tmp/m2-320-final-qualification-02/release-cancel-helper-01-result.json",
+      "bytes": 1642,
+      "sha256": "081c44e93a554aee5615f109768940462dc166a18ebb3a21ec70fee2210ed3a9",
+      "result": {
+        "stage": "cancel-helper",
+        "attempt": "01",
+        "argv": [
+          "cargo",
+          "build",
+          "--release",
+          "-p",
+          "carto-session",
+          "--example",
+          "terrain_qualification_cancel"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine",
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0",
+          "CARTO_REQUIRE_GPU": "1",
+          "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+          "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+          "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+        },
+        "started_utc": "2026-10-13T15:43:32.443034+00:00",
+        "source": {
+          "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+          "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+          "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+          "clean": true
+        },
+        "source_binding": {
+          "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+          "bytes": 1915,
+          "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+        },
+        "idle_check": {
+          "at": "2026-10-13T15:43:32.442604+00:00",
+          "matching_processes": [],
+          "listing_sha256": "4ea864b6fbc2624adee0f9c77c17818e96d0498a3d547b0679daeaaa82f1a281"
+        },
+        "pid": 88184,
+        "exit_code": 0,
+        "stop_reason": null,
+        "ended_utc": "2026-10-13T15:53:10.366770+00:00",
+        "elapsed_s": 577.9195143329562,
+        "minimum_free_bytes": 7144382464,
+        "free_after_bytes": 8153407488,
+        "log_sha256": "2153747e28fc844f6f8628693e23f43f019505d72638ed6fbc4d6ff55bb16ce7"
+      }
+    },
+    "release-xcodegen-01": {
+      "path": "/private/tmp/m2-320-final-qualification-02/release-xcodegen-01-result.json",
+      "bytes": 1539,
+      "sha256": "38246e6499d723e971796341efb961c5d090f3fe7b9de40c713811ea5632844a",
+      "result": {
+        "stage": "xcodegen",
+        "attempt": "01",
+        "argv": [
+          "xcodegen",
+          "generate"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app",
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0",
+          "CARTO_REQUIRE_GPU": "1",
+          "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+          "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+          "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+        },
+        "started_utc": "2026-10-13T15:53:10.538538+00:00",
+        "source": {
+          "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+          "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+          "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+          "clean": true
+        },
+        "source_binding": {
+          "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+          "bytes": 1915,
+          "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+        },
+        "idle_check": {
+          "at": "2026-10-13T15:53:10.538020+00:00",
+          "matching_processes": [],
+          "listing_sha256": "8df979d62cadc0c612501aa2510a1897ab07510162a4e5269ce3fb2e19b47544"
+        },
+        "pid": 89681,
+        "exit_code": 0,
+        "stop_reason": null,
+        "ended_utc": "2026-10-13T15:53:13.649669+00:00",
+        "elapsed_s": 3.111068624944892,
+        "minimum_free_bytes": 8153378816,
+        "free_after_bytes": 8178929664,
+        "log_sha256": "84f05c8da360d4c197a1747d8e07701cc0ef81a07b4f4559a5bdd39089c68559"
+      }
+    },
+    "release-app-01": {
+      "path": "/private/tmp/m2-320-final-qualification-02/release-app-01-result.json",
+      "bytes": 8168,
+      "sha256": "ce1f830779e34c7c8dbb6c5388fd24bf8ca319c698713db24e720ffc37bc44b4",
+      "result": {
+        "stage": "app",
+        "attempt": "01",
+        "argv": [
+          "xcodebuild",
+          "-project",
+          "BetterCartography.xcodeproj",
+          "-scheme",
+          "BetterCartography",
+          "-destination",
+          "platform=macOS,arch=arm64",
+          "-configuration",
+          "Release",
+          "-derivedDataPath",
+          "build",
+          "-jobs",
+          "2",
+          "ARCHS=arm64",
+          "ONLY_ACTIVE_ARCH=YES",
+          "CODE_SIGN_IDENTITY=-",
+          "CODE_SIGNING_REQUIRED=YES",
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) CANVAS_METRICS",
+          "build"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app",
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0",
+          "CARTO_REQUIRE_GPU": "1",
+          "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+          "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+          "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+        },
+        "started_utc": "2026-10-13T15:53:13.796582+00:00",
+        "source": {
+          "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+          "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+          "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+          "clean": true
+        },
+        "source_binding": {
+          "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+          "bytes": 1915,
+          "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+        },
+        "idle_check": {
+          "at": "2026-10-13T15:53:13.796149+00:00",
+          "matching_processes": [],
+          "listing_sha256": "925c30c0be3783feaf6b9642eed2ab1c30aa5b87df42948c1b62ede382966f0c"
+        },
+        "app_before": {
+          "executable": {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography",
+            "bytes": 130326304,
+            "sha256": "7d3ecd59fbef8a36aa91707f9e0d65697490eee539d2a13592dfa068436b39dc"
+          },
+          "signature": {
+            "verify": {
+              "argv": [
+                "codesign",
+                "--verify",
+                "--deep",
+                "--strict",
+                "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+              ],
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            "identity": {
+              "argv": [
+                "codesign",
+                "-d",
+                "--verbose=4",
+                "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+              ],
+              "exit": 0,
+              "stdout": "",
+              "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nIdentifier=com.bettercartography.app\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=254394 flags=0x10002(adhoc,runtime) hashes=7939+7 location=embedded\nVersionPlatform=1\nVersionMin=1769472\nVersionSDK=1769472\nHash type=sha256 size=32\nCandidateCDHash sha256=fb855d26e23c6368e8a6e33ddfc4d8784701a10a\nCandidateCDHashFull sha256=fb855d26e23c6368e8a6e33ddfc4d8784701a10aa4ddebdda990827da7650432\nHash choices=sha256\nCMSDigest=fb855d26e23c6368e8a6e33ddfc4d8784701a10aa4ddebdda990827da7650432\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=75350016\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=fb855d26e23c6368e8a6e33ddfc4d8784701a10a\nSignature=adhoc\nInfo.plist entries=25\nTeamIdentifier=not set\nRuntime Version=27.0.0\nSealed Resources version=2 rules=13 files=19\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+            },
+            "entitlements": {
+              "argv": [
+                "codesign",
+                "-d",
+                "--entitlements",
+                ":-",
+                "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+              ],
+              "exit": 0,
+              "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"https://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>\n",
+              "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nwarning: Specifying ':' in the path is deprecated and will not work in a future release\n"
+            }
+          }
+        },
+        "pid": 89706,
+        "exit_code": 0,
+        "stop_reason": null,
+        "ended_utc": "2026-10-13T15:57:35.811417+00:00",
+        "elapsed_s": 261.84962833399186,
+        "minimum_free_bytes": 7156318208,
+        "free_after_bytes": 6255861760,
+        "log_sha256": "999565e5d3809ef48363523f88e594a320605fbd289616e9bf543c4bc6803406",
+        "app_after": {
+          "executable": {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography",
+            "bytes": 138704064,
+            "sha256": "55197a4db3eba006cbb76e5cc0c842620cc9aa65258dd991443dcb073ae682c9"
+          },
+          "signature": {
+            "verify": {
+              "argv": [
+                "codesign",
+                "--verify",
+                "--deep",
+                "--strict",
+                "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+              ],
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            "identity": {
+              "argv": [
+                "codesign",
+                "-d",
+                "--verbose=4",
+                "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+              ],
+              "exit": 0,
+              "stdout": "",
+              "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nIdentifier=com.bettercartography.app\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=270746 flags=0x10002(adhoc,runtime) hashes=8450+7 location=embedded\nVersionPlatform=1\nVersionMin=1769472\nVersionSDK=1769472\nHash type=sha256 size=32\nCandidateCDHash sha256=f3a85d9df62eae32d500f7f85be26ac22008d733\nCandidateCDHashFull sha256=f3a85d9df62eae32d500f7f85be26ac22008d7338db3cb59b38707725f58c568\nHash choices=sha256\nCMSDigest=f3a85d9df62eae32d500f7f85be26ac22008d7338db3cb59b38707725f58c568\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=80297984\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=f3a85d9df62eae32d500f7f85be26ac22008d733\nSignature=adhoc\nInfo.plist entries=25\nTeamIdentifier=not set\nRuntime Version=27.0.0\nSealed Resources version=2 rules=13 files=19\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+            },
+            "entitlements": {
+              "argv": [
+                "codesign",
+                "-d",
+                "--entitlements",
+                ":-",
+                "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+              ],
+              "exit": 0,
+              "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"https://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>\n",
+              "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nwarning: Specifying ':' in the path is deprecated and will not work in a future release\n"
+            }
+          }
+        }
+      }
+    },
+    "release-app-tests-01": {
+      "path": "/private/tmp/m2-320-final-qualification-02/release-app-tests-01-result.json",
+      "bytes": 8505,
+      "sha256": "d1bae695ea533412f9e537b9a0ce132b0bf0caaf9620e1b9dcbc7e8b632e46de",
+      "result": {
+        "stage": "app-tests",
+        "attempt": "01",
+        "argv": [
+          "xcodebuild",
+          "-project",
+          "BetterCartography.xcodeproj",
+          "-scheme",
+          "BetterCartography",
+          "-destination",
+          "platform=macOS,arch=arm64",
+          "-configuration",
+          "Release",
+          "-derivedDataPath",
+          "build",
+          "-jobs",
+          "2",
+          "ARCHS=arm64",
+          "ONLY_ACTIVE_ARCH=YES",
+          "CODE_SIGN_IDENTITY=-",
+          "CODE_SIGNING_REQUIRED=YES",
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) CANVAS_METRICS",
+          "test"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app",
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0",
+          "CARTO_REQUIRE_GPU": "1",
+          "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+          "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+          "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+        },
+        "started_utc": "2026-10-13T15:57:36.109019+00:00",
+        "source": {
+          "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+          "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+          "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+          "clean": true
+        },
+        "source_binding": {
+          "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+          "bytes": 1915,
+          "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+        },
+        "idle_check": {
+          "at": "2026-10-13T15:57:36.108583+00:00",
+          "matching_processes": [],
+          "listing_sha256": "90fc4cca30d044b8ab683fb48550f00178e5d36513c9787131b8ab3417134a41"
+        },
+        "app_before": {
+          "executable": {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography",
+            "bytes": 138704064,
+            "sha256": "55197a4db3eba006cbb76e5cc0c842620cc9aa65258dd991443dcb073ae682c9"
+          },
+          "signature": {
+            "verify": {
+              "argv": [
+                "codesign",
+                "--verify",
+                "--deep",
+                "--strict",
+                "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+              ],
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            "identity": {
+              "argv": [
+                "codesign",
+                "-d",
+                "--verbose=4",
+                "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+              ],
+              "exit": 0,
+              "stdout": "",
+              "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nIdentifier=com.bettercartography.app\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=270746 flags=0x10002(adhoc,runtime) hashes=8450+7 location=embedded\nVersionPlatform=1\nVersionMin=1769472\nVersionSDK=1769472\nHash type=sha256 size=32\nCandidateCDHash sha256=f3a85d9df62eae32d500f7f85be26ac22008d733\nCandidateCDHashFull sha256=f3a85d9df62eae32d500f7f85be26ac22008d7338db3cb59b38707725f58c568\nHash choices=sha256\nCMSDigest=f3a85d9df62eae32d500f7f85be26ac22008d7338db3cb59b38707725f58c568\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=80297984\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=f3a85d9df62eae32d500f7f85be26ac22008d733\nSignature=adhoc\nInfo.plist entries=25\nTeamIdentifier=not set\nRuntime Version=27.0.0\nSealed Resources version=2 rules=13 files=19\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+            },
+            "entitlements": {
+              "argv": [
+                "codesign",
+                "-d",
+                "--entitlements",
+                ":-",
+                "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+              ],
+              "exit": 0,
+              "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"https://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>\n",
+              "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nwarning: Specifying ':' in the path is deprecated and will not work in a future release\n"
+            }
+          }
+        },
+        "pid": 91006,
+        "exit_code": 0,
+        "stop_reason": null,
+        "ended_utc": "2026-10-13T15:58:45.547982+00:00",
+        "elapsed_s": 69.29116958397208,
+        "minimum_free_bytes": 4942888960,
+        "free_after_bytes": 4889423872,
+        "log_sha256": "1b8410df5fad6ebf581f2fd1b7ec1eed6a54c3c6a9ebcb297dacd39f59f1752c",
+        "app_after": {
+          "executable": {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography",
+            "bytes": 138704656,
+            "sha256": "163da383febe0c7d7fcd95b3b9aa24d2920e539090056ce91cb70f0cbf0f396c"
+          },
+          "signature": {
+            "verify": {
+              "argv": [
+                "codesign",
+                "--verify",
+                "--deep",
+                "--strict",
+                "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+              ],
+              "exit": 0,
+              "stdout": "",
+              "stderr": ""
+            },
+            "identity": {
+              "argv": [
+                "codesign",
+                "-d",
+                "--verbose=4",
+                "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+              ],
+              "exit": 0,
+              "stdout": "",
+              "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nIdentifier=com.bettercartography.app\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=270746 flags=0x10002(adhoc,runtime) hashes=8450+7 location=embedded\nVersionPlatform=1\nVersionMin=1769472\nVersionSDK=1769472\nHash type=sha256 size=32\nCandidateCDHash sha256=2d948da6703a5f8f90d0f7beae76eaa4a9bacb42\nCandidateCDHashFull sha256=2d948da6703a5f8f90d0f7beae76eaa4a9bacb4236c9c57e80dd02abfc1fece7\nHash choices=sha256\nCMSDigest=2d948da6703a5f8f90d0f7beae76eaa4a9bacb4236c9c57e80dd02abfc1fece7\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=80297984\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=2d948da6703a5f8f90d0f7beae76eaa4a9bacb42\nSignature=adhoc\nInfo.plist entries=25\nTeamIdentifier=not set\nRuntime Version=27.0.0\nSealed Resources version=2 rules=13 files=19\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+            },
+            "entitlements": {
+              "argv": [
+                "codesign",
+                "-d",
+                "--entitlements",
+                ":-",
+                "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+              ],
+              "exit": 0,
+              "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"https://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>com.apple.security.get-task-allow</key><true/><key>com.apple.security.temporary-exception.files.absolute-path.read-only</key><array><string>/</string></array><key>com.apple.security.temporary-exception.mach-lookup.global-name</key><array><string>com.apple.testmanagerd</string><string>com.apple.dt.testmanagerd.runner</string><string>com.apple.coresymbolicationd</string></array></dict></plist>\n",
+              "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nwarning: Specifying ':' in the path is deprecated and will not work in a future release\n"
+            }
+          }
+        }
+      }
+    },
+    "release-swift-helper-01": {
+      "path": "/private/tmp/m2-320-final-qualification-02/release-swift-helper-01-result.json",
+      "bytes": 1625,
+      "sha256": "4ab62d5a9cacfab6b2bf2f6bcc1ac4b9c737c58db7e7e984873ac9e0ebde8d97",
+      "result": {
+        "stage": "swift-helper",
+        "attempt": "01",
+        "argv": [
+          "swift",
+          "build",
+          "-c",
+          "release",
+          "--package-path",
+          "/private/tmp/m2-320-final-qualification-02/helper",
+          "--jobs",
+          "2",
+          "--verbose"
+        ],
+        "cwd": "/private/tmp/m2-320-final-qualification-02",
+        "env": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_INCREMENTAL": "0",
+          "CARTO_REQUIRE_GPU": "1",
+          "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+          "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+          "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+        },
+        "started_utc": "2026-10-13T15:58:45.940132+00:00",
+        "source": {
+          "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+          "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+          "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+          "clean": true
+        },
+        "source_binding": {
+          "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+          "bytes": 1915,
+          "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+        },
+        "idle_check": {
+          "at": "2026-10-13T15:58:45.939740+00:00",
+          "matching_processes": [],
+          "listing_sha256": "7ba2a7567211c59794adf8dbae87db98048a66a077adebfae18986cc20d10e87"
+        },
+        "pid": 91093,
+        "exit_code": 0,
+        "stop_reason": null,
+        "ended_utc": "2026-10-13T15:59:31.137928+00:00",
+        "elapsed_s": 45.197683083009906,
+        "minimum_free_bytes": 4694093824,
+        "free_after_bytes": 3979194368,
+        "log_sha256": "bffc264d0cbcb632cbc5d4488a8af98c3622493bc83c949830f3063a36d8bfab"
+      }
+    }
+  },
+  "selected_stage_terminal_records": {
+    "bindings": {
+      "stage": "bindings",
+      "attempt": "02",
+      "argv": [
+        "bash",
+        "scripts/build-engine.sh",
+        "release"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification",
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARTO_REQUIRE_GPU": "1",
+        "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+        "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+        "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+      },
+      "started_utc": "2026-10-13T15:39:52.347520+00:00",
+      "source": {
+        "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+        "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+        "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+        "clean": true
+      },
+      "source_binding": {
+        "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+        "bytes": 1915,
+        "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+      },
+      "idle_check": {
+        "at": "2026-10-13T15:39:52.347108+00:00",
+        "matching_processes": [],
+        "listing_sha256": "372572f7d4bbd7de1e5593662dba59c05c406ec31dd6d3b51404fe1cc3017eaa"
+      },
+      "pid": 87665,
+      "exit_code": 0,
+      "stop_reason": null,
+      "ended_utc": "2026-10-13T15:41:37.735760+00:00",
+      "elapsed_s": 105.38809441699414,
+      "minimum_free_bytes": 14760534016,
+      "free_after_bytes": 14760632320,
+      "log_sha256": "bcf8a7a81c932ded705130e989a70768967e9918a3af3956f10cfb05124bb4cd"
+    },
+    "cli": {
+      "stage": "cli",
+      "attempt": "01",
+      "argv": [
+        "cargo",
+        "build",
+        "--release",
+        "-p",
+        "carto-cli"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine",
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARTO_REQUIRE_GPU": "1",
+        "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+        "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+        "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+      },
+      "started_utc": "2026-10-13T15:41:37.879542+00:00",
+      "source": {
+        "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+        "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+        "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+        "clean": true
+      },
+      "source_binding": {
+        "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+        "bytes": 1915,
+        "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+      },
+      "idle_check": {
+        "at": "2026-10-13T15:41:37.879084+00:00",
+        "matching_processes": [],
+        "listing_sha256": "4bea34f3544589c77ad651ea34d23b950af857681c3f1ea0b00a31152cd1d93c"
+      },
+      "pid": 87933,
+      "exit_code": 0,
+      "stop_reason": null,
+      "ended_utc": "2026-10-13T15:43:32.304672+00:00",
+      "elapsed_s": 114.42498887499096,
+      "minimum_free_bytes": 12502151168,
+      "free_after_bytes": 14136557568,
+      "log_sha256": "5e5a8d50db305ed5fb1b2afaf183427049916b76c9b554f013aee96db7bd51f8"
+    },
+    "cancel-helper": {
+      "stage": "cancel-helper",
+      "attempt": "01",
+      "argv": [
+        "cargo",
+        "build",
+        "--release",
+        "-p",
+        "carto-session",
+        "--example",
+        "terrain_qualification_cancel"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine",
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARTO_REQUIRE_GPU": "1",
+        "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+        "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+        "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+      },
+      "started_utc": "2026-10-13T15:43:32.443034+00:00",
+      "source": {
+        "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+        "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+        "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+        "clean": true
+      },
+      "source_binding": {
+        "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+        "bytes": 1915,
+        "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+      },
+      "idle_check": {
+        "at": "2026-10-13T15:43:32.442604+00:00",
+        "matching_processes": [],
+        "listing_sha256": "4ea864b6fbc2624adee0f9c77c17818e96d0498a3d547b0679daeaaa82f1a281"
+      },
+      "pid": 88184,
+      "exit_code": 0,
+      "stop_reason": null,
+      "ended_utc": "2026-10-13T15:53:10.366770+00:00",
+      "elapsed_s": 577.9195143329562,
+      "minimum_free_bytes": 7144382464,
+      "free_after_bytes": 8153407488,
+      "log_sha256": "2153747e28fc844f6f8628693e23f43f019505d72638ed6fbc4d6ff55bb16ce7"
+    },
+    "xcodegen": {
+      "stage": "xcodegen",
+      "attempt": "01",
+      "argv": [
+        "xcodegen",
+        "generate"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app",
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARTO_REQUIRE_GPU": "1",
+        "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+        "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+        "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+      },
+      "started_utc": "2026-10-13T15:53:10.538538+00:00",
+      "source": {
+        "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+        "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+        "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+        "clean": true
+      },
+      "source_binding": {
+        "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+        "bytes": 1915,
+        "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+      },
+      "idle_check": {
+        "at": "2026-10-13T15:53:10.538020+00:00",
+        "matching_processes": [],
+        "listing_sha256": "8df979d62cadc0c612501aa2510a1897ab07510162a4e5269ce3fb2e19b47544"
+      },
+      "pid": 89681,
+      "exit_code": 0,
+      "stop_reason": null,
+      "ended_utc": "2026-10-13T15:53:13.649669+00:00",
+      "elapsed_s": 3.111068624944892,
+      "minimum_free_bytes": 8153378816,
+      "free_after_bytes": 8178929664,
+      "log_sha256": "84f05c8da360d4c197a1747d8e07701cc0ef81a07b4f4559a5bdd39089c68559"
+    },
+    "app": {
+      "stage": "app",
+      "attempt": "01",
+      "argv": [
+        "xcodebuild",
+        "-project",
+        "BetterCartography.xcodeproj",
+        "-scheme",
+        "BetterCartography",
+        "-destination",
+        "platform=macOS,arch=arm64",
+        "-configuration",
+        "Release",
+        "-derivedDataPath",
+        "build",
+        "-jobs",
+        "2",
+        "ARCHS=arm64",
+        "ONLY_ACTIVE_ARCH=YES",
+        "CODE_SIGN_IDENTITY=-",
+        "CODE_SIGNING_REQUIRED=YES",
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) CANVAS_METRICS",
+        "build"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app",
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARTO_REQUIRE_GPU": "1",
+        "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+        "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+        "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+      },
+      "started_utc": "2026-10-13T15:53:13.796582+00:00",
+      "source": {
+        "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+        "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+        "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+        "clean": true
+      },
+      "source_binding": {
+        "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+        "bytes": 1915,
+        "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+      },
+      "idle_check": {
+        "at": "2026-10-13T15:53:13.796149+00:00",
+        "matching_processes": [],
+        "listing_sha256": "925c30c0be3783feaf6b9642eed2ab1c30aa5b87df42948c1b62ede382966f0c"
+      },
+      "app_before": {
+        "executable": {
+          "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography",
+          "bytes": 130326304,
+          "sha256": "7d3ecd59fbef8a36aa91707f9e0d65697490eee539d2a13592dfa068436b39dc"
+        },
+        "signature": {
+          "verify": {
+            "argv": [
+              "codesign",
+              "--verify",
+              "--deep",
+              "--strict",
+              "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+            ],
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "identity": {
+            "argv": [
+              "codesign",
+              "-d",
+              "--verbose=4",
+              "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+            ],
+            "exit": 0,
+            "stdout": "",
+            "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nIdentifier=com.bettercartography.app\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=254394 flags=0x10002(adhoc,runtime) hashes=7939+7 location=embedded\nVersionPlatform=1\nVersionMin=1769472\nVersionSDK=1769472\nHash type=sha256 size=32\nCandidateCDHash sha256=fb855d26e23c6368e8a6e33ddfc4d8784701a10a\nCandidateCDHashFull sha256=fb855d26e23c6368e8a6e33ddfc4d8784701a10aa4ddebdda990827da7650432\nHash choices=sha256\nCMSDigest=fb855d26e23c6368e8a6e33ddfc4d8784701a10aa4ddebdda990827da7650432\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=75350016\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=fb855d26e23c6368e8a6e33ddfc4d8784701a10a\nSignature=adhoc\nInfo.plist entries=25\nTeamIdentifier=not set\nRuntime Version=27.0.0\nSealed Resources version=2 rules=13 files=19\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+          },
+          "entitlements": {
+            "argv": [
+              "codesign",
+              "-d",
+              "--entitlements",
+              ":-",
+              "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+            ],
+            "exit": 0,
+            "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"https://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>\n",
+            "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nwarning: Specifying ':' in the path is deprecated and will not work in a future release\n"
+          }
+        }
+      },
+      "pid": 89706,
+      "exit_code": 0,
+      "stop_reason": null,
+      "ended_utc": "2026-10-13T15:57:35.811417+00:00",
+      "elapsed_s": 261.84962833399186,
+      "minimum_free_bytes": 7156318208,
+      "free_after_bytes": 6255861760,
+      "log_sha256": "999565e5d3809ef48363523f88e594a320605fbd289616e9bf543c4bc6803406",
+      "app_after": {
+        "executable": {
+          "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography",
+          "bytes": 138704064,
+          "sha256": "55197a4db3eba006cbb76e5cc0c842620cc9aa65258dd991443dcb073ae682c9"
+        },
+        "signature": {
+          "verify": {
+            "argv": [
+              "codesign",
+              "--verify",
+              "--deep",
+              "--strict",
+              "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+            ],
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "identity": {
+            "argv": [
+              "codesign",
+              "-d",
+              "--verbose=4",
+              "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+            ],
+            "exit": 0,
+            "stdout": "",
+            "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nIdentifier=com.bettercartography.app\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=270746 flags=0x10002(adhoc,runtime) hashes=8450+7 location=embedded\nVersionPlatform=1\nVersionMin=1769472\nVersionSDK=1769472\nHash type=sha256 size=32\nCandidateCDHash sha256=f3a85d9df62eae32d500f7f85be26ac22008d733\nCandidateCDHashFull sha256=f3a85d9df62eae32d500f7f85be26ac22008d7338db3cb59b38707725f58c568\nHash choices=sha256\nCMSDigest=f3a85d9df62eae32d500f7f85be26ac22008d7338db3cb59b38707725f58c568\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=80297984\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=f3a85d9df62eae32d500f7f85be26ac22008d733\nSignature=adhoc\nInfo.plist entries=25\nTeamIdentifier=not set\nRuntime Version=27.0.0\nSealed Resources version=2 rules=13 files=19\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+          },
+          "entitlements": {
+            "argv": [
+              "codesign",
+              "-d",
+              "--entitlements",
+              ":-",
+              "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+            ],
+            "exit": 0,
+            "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"https://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>\n",
+            "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nwarning: Specifying ':' in the path is deprecated and will not work in a future release\n"
+          }
+        }
+      }
+    },
+    "app-tests": {
+      "stage": "app-tests",
+      "attempt": "01",
+      "argv": [
+        "xcodebuild",
+        "-project",
+        "BetterCartography.xcodeproj",
+        "-scheme",
+        "BetterCartography",
+        "-destination",
+        "platform=macOS,arch=arm64",
+        "-configuration",
+        "Release",
+        "-derivedDataPath",
+        "build",
+        "-jobs",
+        "2",
+        "ARCHS=arm64",
+        "ONLY_ACTIVE_ARCH=YES",
+        "CODE_SIGN_IDENTITY=-",
+        "CODE_SIGNING_REQUIRED=YES",
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) CANVAS_METRICS",
+        "test"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app",
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARTO_REQUIRE_GPU": "1",
+        "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+        "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+        "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+      },
+      "started_utc": "2026-10-13T15:57:36.109019+00:00",
+      "source": {
+        "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+        "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+        "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+        "clean": true
+      },
+      "source_binding": {
+        "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+        "bytes": 1915,
+        "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+      },
+      "idle_check": {
+        "at": "2026-10-13T15:57:36.108583+00:00",
+        "matching_processes": [],
+        "listing_sha256": "90fc4cca30d044b8ab683fb48550f00178e5d36513c9787131b8ab3417134a41"
+      },
+      "app_before": {
+        "executable": {
+          "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography",
+          "bytes": 138704064,
+          "sha256": "55197a4db3eba006cbb76e5cc0c842620cc9aa65258dd991443dcb073ae682c9"
+        },
+        "signature": {
+          "verify": {
+            "argv": [
+              "codesign",
+              "--verify",
+              "--deep",
+              "--strict",
+              "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+            ],
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "identity": {
+            "argv": [
+              "codesign",
+              "-d",
+              "--verbose=4",
+              "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+            ],
+            "exit": 0,
+            "stdout": "",
+            "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nIdentifier=com.bettercartography.app\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=270746 flags=0x10002(adhoc,runtime) hashes=8450+7 location=embedded\nVersionPlatform=1\nVersionMin=1769472\nVersionSDK=1769472\nHash type=sha256 size=32\nCandidateCDHash sha256=f3a85d9df62eae32d500f7f85be26ac22008d733\nCandidateCDHashFull sha256=f3a85d9df62eae32d500f7f85be26ac22008d7338db3cb59b38707725f58c568\nHash choices=sha256\nCMSDigest=f3a85d9df62eae32d500f7f85be26ac22008d7338db3cb59b38707725f58c568\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=80297984\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=f3a85d9df62eae32d500f7f85be26ac22008d733\nSignature=adhoc\nInfo.plist entries=25\nTeamIdentifier=not set\nRuntime Version=27.0.0\nSealed Resources version=2 rules=13 files=19\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+          },
+          "entitlements": {
+            "argv": [
+              "codesign",
+              "-d",
+              "--entitlements",
+              ":-",
+              "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+            ],
+            "exit": 0,
+            "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"https://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>\n",
+            "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nwarning: Specifying ':' in the path is deprecated and will not work in a future release\n"
+          }
+        }
+      },
+      "pid": 91006,
+      "exit_code": 0,
+      "stop_reason": null,
+      "ended_utc": "2026-10-13T15:58:45.547982+00:00",
+      "elapsed_s": 69.29116958397208,
+      "minimum_free_bytes": 4942888960,
+      "free_after_bytes": 4889423872,
+      "log_sha256": "1b8410df5fad6ebf581f2fd1b7ec1eed6a54c3c6a9ebcb297dacd39f59f1752c",
+      "app_after": {
+        "executable": {
+          "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography",
+          "bytes": 138704656,
+          "sha256": "163da383febe0c7d7fcd95b3b9aa24d2920e539090056ce91cb70f0cbf0f396c"
+        },
+        "signature": {
+          "verify": {
+            "argv": [
+              "codesign",
+              "--verify",
+              "--deep",
+              "--strict",
+              "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+            ],
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "identity": {
+            "argv": [
+              "codesign",
+              "-d",
+              "--verbose=4",
+              "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+            ],
+            "exit": 0,
+            "stdout": "",
+            "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nIdentifier=com.bettercartography.app\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=270746 flags=0x10002(adhoc,runtime) hashes=8450+7 location=embedded\nVersionPlatform=1\nVersionMin=1769472\nVersionSDK=1769472\nHash type=sha256 size=32\nCandidateCDHash sha256=2d948da6703a5f8f90d0f7beae76eaa4a9bacb42\nCandidateCDHashFull sha256=2d948da6703a5f8f90d0f7beae76eaa4a9bacb4236c9c57e80dd02abfc1fece7\nHash choices=sha256\nCMSDigest=2d948da6703a5f8f90d0f7beae76eaa4a9bacb4236c9c57e80dd02abfc1fece7\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=80297984\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=2d948da6703a5f8f90d0f7beae76eaa4a9bacb42\nSignature=adhoc\nInfo.plist entries=25\nTeamIdentifier=not set\nRuntime Version=27.0.0\nSealed Resources version=2 rules=13 files=19\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+          },
+          "entitlements": {
+            "argv": [
+              "codesign",
+              "-d",
+              "--entitlements",
+              ":-",
+              "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app"
+            ],
+            "exit": 0,
+            "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"https://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>com.apple.security.get-task-allow</key><true/><key>com.apple.security.temporary-exception.files.absolute-path.read-only</key><array><string>/</string></array><key>com.apple.security.temporary-exception.mach-lookup.global-name</key><array><string>com.apple.testmanagerd</string><string>com.apple.dt.testmanagerd.runner</string><string>com.apple.coresymbolicationd</string></array></dict></plist>\n",
+            "stderr": "Executable=/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/app/build/Build/Products/Release/Better Cartography.app/Contents/MacOS/Better Cartography\nwarning: Specifying ':' in the path is deprecated and will not work in a future release\n"
+          }
+        }
+      }
+    },
+    "swift-helper": {
+      "stage": "swift-helper",
+      "attempt": "01",
+      "argv": [
+        "swift",
+        "build",
+        "-c",
+        "release",
+        "--package-path",
+        "/private/tmp/m2-320-final-qualification-02/helper",
+        "--jobs",
+        "2",
+        "--verbose"
+      ],
+      "cwd": "/private/tmp/m2-320-final-qualification-02",
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARTO_REQUIRE_GPU": "1",
+        "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+        "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+        "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+      },
+      "started_utc": "2026-10-13T15:58:45.940132+00:00",
+      "source": {
+        "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+        "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+        "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+        "clean": true
+      },
+      "source_binding": {
+        "path": "/private/tmp/m2-320-final-qualification-02/build-binding.json",
+        "bytes": 1915,
+        "sha256": "eab199ded02bde64f317f2864ca3cb19c7a02dbfafbaa9528d4713b30d1f8251"
+      },
+      "idle_check": {
+        "at": "2026-10-13T15:58:45.939740+00:00",
+        "matching_processes": [],
+        "listing_sha256": "7ba2a7567211c59794adf8dbae87db98048a66a077adebfae18986cc20d10e87"
+      },
+      "pid": 91093,
+      "exit_code": 0,
+      "stop_reason": null,
+      "ended_utc": "2026-10-13T15:59:31.137928+00:00",
+      "elapsed_s": 45.197683083009906,
+      "minimum_free_bytes": 4694093824,
+      "free_after_bytes": 3979194368,
+      "log_sha256": "bffc264d0cbcb632cbc5d4488a8af98c3622493bc83c949830f3063a36d8bfab"
+    }
+  }
+}

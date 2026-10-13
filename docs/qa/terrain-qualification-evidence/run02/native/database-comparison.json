@@ -1,0 +1,136 @@
+{
+  "status": "PASS",
+  "scope": "Existing frozen230f CLI, SELECT-only on two private copied databases; exact table inventory, ordered columns/types/CRS/nullability/defaults, DDL and all-row multisets including rowid, attributes and hex(ST_AsWKB(geometry)). No render/build or original database open by CLI.",
+  "artifact_sha256": "fd865bf2227e07f2a3a170d51ff0c9e0f1fc0abf662a8cac967bb6e245931fe8",
+  "cli": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/carto",
+  "cli_sha256": "31daf2c380c02716525bad8ecf6a83224b54f10d9f72e166006ccee61ef10a92",
+  "identity_basis": "Frozen artifact provenance; no rebuild or binary mutation.",
+  "packages": [
+    {
+      "name": "alps",
+      "status": "PASS",
+      "columns_and_crs_equal": true,
+      "ddl_equal": true,
+      "all_rows_attributes_feature_ids_and_geometry_wkb_equal": true,
+      "audit_includes_visible_or_explicit_rowid": true,
+      "tables": [
+        {
+          "table": "main.alps_mattertal_swiss_mask_tint_mask",
+          "row_count": 1,
+          "row_multiset_sha256": "d9d3b3493577e5423b5e5439d6dafcf469f67bbf8cf5da4d992a675ab420c4c6"
+        }
+      ],
+      "source_and_final_database_files_unchanged_by_audit": true,
+      "original_bytes_equal": false,
+      "baseline_sha256": "df008be13c03ccec4765e3cf660537afa9bc6a01e2741e7ca8aebff803409559",
+      "final_sha256": "c8b84b5befcb30ebb464a37a443fa3041a76c9eb12c741673b55b222ad701134"
+    }
+  ],
+  "calls": [
+    {
+      "argv": [
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/carto",
+        "sql",
+        "--db",
+        "/tmp/m2-320-final-native-02/db-comparison/alps-baseline.duckdb",
+        "SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE table_schema NOT IN ('information_schema','pg_catalog') ORDER BY table_schema,table_name"
+      ],
+      "exit": 0,
+      "stdout_bytes": 101,
+      "stdout_sha256": "e13ccccbb079766548a962b0f840c32fb66e48c730aaaaffa86a2c0b44d89dea",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/carto",
+        "sql",
+        "--db",
+        "/tmp/m2-320-final-native-02/db-comparison/alps-baseline.duckdb",
+        "SELECT table_schema,table_name,ordinal_position,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema NOT IN ('information_schema','pg_catalog') ORDER BY table_schema,table_name,ordinal_position"
+      ],
+      "exit": 0,
+      "stdout_bytes": 555,
+      "stdout_sha256": "cd09ffcfd050a3ddf7b2f0bc0db92e50e4513d2a1321acc88699e7ab767061c2",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/carto",
+        "sql",
+        "--db",
+        "/tmp/m2-320-final-native-02/db-comparison/alps-final.duckdb",
+        "SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE table_schema NOT IN ('information_schema','pg_catalog') ORDER BY table_schema,table_name"
+      ],
+      "exit": 0,
+      "stdout_bytes": 101,
+      "stdout_sha256": "e13ccccbb079766548a962b0f840c32fb66e48c730aaaaffa86a2c0b44d89dea",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/carto",
+        "sql",
+        "--db",
+        "/tmp/m2-320-final-native-02/db-comparison/alps-final.duckdb",
+        "SELECT table_schema,table_name,ordinal_position,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema NOT IN ('information_schema','pg_catalog') ORDER BY table_schema,table_name,ordinal_position"
+      ],
+      "exit": 0,
+      "stdout_bytes": 555,
+      "stdout_sha256": "cd09ffcfd050a3ddf7b2f0bc0db92e50e4513d2a1321acc88699e7ab767061c2",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/carto",
+        "sql",
+        "--db",
+        "/tmp/m2-320-final-native-02/db-comparison/alps-baseline.duckdb",
+        "SELECT 'main.alps_mattertal_swiss_mask_tint_mask' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"fid\" AS \"fid\",\"keep\" AS \"keep\",hex(ST_AsWKB(\"geom\")) AS \"geom\" FROM \"main\".\"alps_mattertal_swiss_mask_tint_mask\") AS audit_row"
+      ],
+      "exit": 0,
+      "stdout_bytes": 475,
+      "stdout_sha256": "d8a4bf3376e001d9ffe4a915839671dead2fe5873e5f439982617ad0b619fcf3",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/carto",
+        "sql",
+        "--db",
+        "/tmp/m2-320-final-native-02/db-comparison/alps-baseline.duckdb",
+        "SELECT schema_name,table_name,sql FROM duckdb_tables() WHERE NOT internal ORDER BY schema_name,table_name"
+      ],
+      "exit": 0,
+      "stdout_bytes": 186,
+      "stdout_sha256": "9a3b4dbcc8bcb04ac0a36a484b4edd62fded5b9c1e1c5bf13177d17e8d647614",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/carto",
+        "sql",
+        "--db",
+        "/tmp/m2-320-final-native-02/db-comparison/alps-final.duckdb",
+        "SELECT 'main.alps_mattertal_swiss_mask_tint_mask' AS audit_table,to_json(audit_row) AS audit_row FROM (SELECT rowid AS __audit_rowid,\"fid\" AS \"fid\",\"keep\" AS \"keep\",hex(ST_AsWKB(\"geom\")) AS \"geom\" FROM \"main\".\"alps_mattertal_swiss_mask_tint_mask\") AS audit_row"
+      ],
+      "exit": 0,
+      "stdout_bytes": 475,
+      "stdout_sha256": "d8a4bf3376e001d9ffe4a915839671dead2fe5873e5f439982617ad0b619fcf3",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-terrain-qualification/engine/target/release/carto",
+        "sql",
+        "--db",
+        "/tmp/m2-320-final-native-02/db-comparison/alps-final.duckdb",
+        "SELECT schema_name,table_name,sql FROM duckdb_tables() WHERE NOT internal ORDER BY schema_name,table_name"
+      ],
+      "exit": 0,
+      "stdout_bytes": 186,
+      "stdout_sha256": "9a3b4dbcc8bcb04ac0a36a484b4edd62fded5b9c1e1c5bf13177d17e8d647614",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "original_receipts_preserved": true
+}

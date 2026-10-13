@@ -1,0 +1,7 @@
+The following is a diff from the previous accessibility tree for Window: "Terrain · alps-mattertal-swiss-mask-tint" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+~		31 text Final relief ready canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification Available image: 15 windows · 45 CPU nodes · 15 Metal nodes · 3,514,575 cache hits Operations
+~			96 text field (settable) Description: Altitude Deg, degrees, Value: 46, Placeholder: Altitude Deg
+~			98 slider (settable, float) Description: Altitude Deg, degrees, Value: 46, Details: 46 degrees
+~			77 scroll bar (settable, float) 0.8619153674832962
+~				78 value indicator (settable, float) 0.8619153674832962
+The focused UI element is 96 text field (settable) Description: Altitude Deg, degrees, Value: 46, Placeholder: Altitude Deg

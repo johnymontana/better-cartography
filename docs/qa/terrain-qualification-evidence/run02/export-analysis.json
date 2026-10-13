@@ -1,0 +1,242 @@
+{
+  "status": "44_COMMITTED_EXPORTS_RECORDED",
+  "created_utc": "2026-10-13T16:09:27.857212+00:00",
+  "source": {
+    "head": "230f8b983acf14e320aa095b9d84c80b4a43849a",
+    "tree": "44fb5f9b711a1a96116e9ba27bfb94f1a97026f8",
+    "base": "033e6cc2e28f90146abbef0ac8436ff10c5d0fc9",
+    "clean": true,
+    "manifest": {
+      "path": "/private/tmp/m2-320-final-qualification-02/final-source-manifest.json",
+      "bytes": 423833,
+      "sha256": "bcc4372a3eb608a35b5640a500875331987e16f5833a79eebe3447c01d8489b7"
+    }
+  },
+  "artifact": {
+    "path": "/tmp/m2-320-final-qualification-02/artifact.json",
+    "bytes": 380270,
+    "sha256": "fd865bf2227e07f2a3a170d51ff0c9e0f1fc0abf662a8cac967bb6e245931fe8"
+  },
+  "raw_report": {
+    "path": "/tmp/m2-320-final-qualification-02/exports/report.json",
+    "bytes": 759019,
+    "sha256": "1c24e8d05994f6163de3a954fc7fdae49442ac69005b602768c69660b0e65852"
+  },
+  "raw_report_status_unchanged": "EXPORT_RECEIPTS_ONLY",
+  "quiet_closure": {
+    "path": "/tmp/m2-320-final-qualification-02/quiet-exports/closure.json",
+    "bytes": 151965,
+    "sha256": "b5caed20e6868a1b48012096bb1861805f1189cd24e9ec814a01e2d83b2702ba"
+  },
+  "orchestrator_completion": {
+    "path": "/tmp/m2-320-final-qualification-02/measurement-sequence/exports/completion.json",
+    "bytes": 290,
+    "sha256": "1ebf0c0ab586c8b15d6f431f901739dec8368b1acc9867316ad1adb320215ced"
+  },
+  "attempts_retained": {
+    "path": "/tmp/m2-320-publication/final-results-02/export-attempts.json",
+    "bytes": 113217,
+    "sha256": "cc93c02ee6b3e6bec1f6c4dd805e7a95a0592fbd712196695a9ea17d8a6e0126"
+  },
+  "cohort_count": 4,
+  "attempt_count": 44,
+  "cold_attempts": 4,
+  "warm_attempts": 40,
+  "outputs": {
+    "png_count": 44,
+    "sidecar_count": 88,
+    "total_files": 132,
+    "all_expected_names_present": true,
+    "all_recorded_hashes_nonempty": true,
+    "unique_hashes_by_workload_and_extension": {
+      "alps-mattertal-classic.png": 1,
+      "alps-mattertal-classic.pgw": 1,
+      "alps-mattertal-classic.prj": 1,
+      "alps-mattertal-swiss-mask-tint.png": 1,
+      "alps-mattertal-swiss-mask-tint.pgw": 1,
+      "alps-mattertal-swiss-mask-tint.prj": 1,
+      "coast-somme-classic.png": 1,
+      "coast-somme-classic.pgw": 1,
+      "coast-somme-classic.prj": 1,
+      "coast-somme-swiss-mask-tint.png": 1,
+      "coast-somme-swiss-mask-tint.pgw": 1,
+      "coast-somme-swiss-mask-tint.prj": 1
+    },
+    "all_eleven_copies_identical_within_each_workload": true,
+    "scope": "Existing runner inventories inspected; no new decoded-pixel comparison or output hashing."
+  },
+  "cohorts": [
+    {
+      "workload": "alps-mattertal-classic",
+      "attempts": 11,
+      "cold_seconds": 3.233749167,
+      "warm": {
+        "count": 10,
+        "p50_seconds": 3.198245625,
+        "p95_seconds": 3.234859167,
+        "max_seconds": 3.234859167
+      },
+      "dimensions": [
+        1181,
+        1181
+      ],
+      "committed": 11,
+      "failed_or_cancelled": 0,
+      "artifacts_recorded": 33,
+      "process_peak_rss_bytes": 142491648,
+      "sampled_peak_rss_bytes": 142491648,
+      "max_ledger_high_water_bytes": 94017380,
+      "ledger_limit_bytes": 536870912,
+      "warm_phase_medians_seconds": {
+        "capture_ns": 6.5604e-05,
+        "prepare_ns": 0.080687958,
+        "scene_build_ns": 7.25e-06,
+        "terrain_prepare_ns": 0.080678625,
+        "snapshot_finish_ns": 9.1665e-06,
+        "worker_open_ns": 0.053345458,
+        "terrain_render_ns": 2.9849429785,
+        "composition_ns": 0.005869544,
+        "encoder_write_ns": 0.0591115215,
+        "encoder_finish_ns": 0.0006225215,
+        "sidecars_ns": 0.0007298955,
+        "publication_ns": 0.008174375
+      },
+      "actual_numeric_nodes": {
+        "cpu": 0,
+        "metal": 330
+      },
+      "identical_output_hashes_within_cohort": true
+    },
+    {
+      "workload": "alps-mattertal-swiss-mask-tint",
+      "attempts": 11,
+      "cold_seconds": 4.036164792,
+      "warm": {
+        "count": 10,
+        "p50_seconds": 3.9823542080000003,
+        "p95_seconds": 3.987082,
+        "max_seconds": 3.987082
+      },
+      "dimensions": [
+        1181,
+        1181
+      ],
+      "committed": 11,
+      "failed_or_cancelled": 0,
+      "artifacts_recorded": 33,
+      "process_peak_rss_bytes": 207716352,
+      "sampled_peak_rss_bytes": 207667200,
+      "max_ledger_high_water_bytes": 139057704,
+      "ledger_limit_bytes": 536870912,
+      "warm_phase_medians_seconds": {
+        "capture_ns": 0.0001174795,
+        "prepare_ns": 0.1422335205,
+        "scene_build_ns": 7.3335e-06,
+        "terrain_prepare_ns": 0.13342825,
+        "snapshot_finish_ns": 1.44165e-05,
+        "worker_open_ns": 0.053293125,
+        "terrain_render_ns": 3.68937994,
+        "composition_ns": 0.0057402095,
+        "encoder_write_ns": 0.077482896,
+        "encoder_finish_ns": 0.0007932915,
+        "sidecars_ns": 0.000739,
+        "publication_ns": 0.0093745625
+      },
+      "actual_numeric_nodes": {
+        "cpu": 1485,
+        "metal": 165
+      },
+      "identical_output_hashes_within_cohort": true
+    },
+    {
+      "workload": "coast-somme-classic",
+      "attempts": 11,
+      "cold_seconds": 2.212824291,
+      "warm": {
+        "count": 10,
+        "p50_seconds": 2.1411632495,
+        "p95_seconds": 2.171281917,
+        "max_seconds": 2.171281917
+      },
+      "dimensions": [
+        1181,
+        1181
+      ],
+      "committed": 11,
+      "failed_or_cancelled": 0,
+      "artifacts_recorded": 33,
+      "process_peak_rss_bytes": 143441920,
+      "sampled_peak_rss_bytes": 143360000,
+      "max_ledger_high_water_bytes": 95985404,
+      "ledger_limit_bytes": 536870912,
+      "warm_phase_medians_seconds": {
+        "capture_ns": 6.17915e-05,
+        "prepare_ns": 0.081437875,
+        "scene_build_ns": 7.0625e-06,
+        "terrain_prepare_ns": 0.0814283125,
+        "snapshot_finish_ns": 8.437e-06,
+        "worker_open_ns": 0.053039188,
+        "terrain_render_ns": 1.9464303115,
+        "composition_ns": 0.0058720225,
+        "encoder_write_ns": 0.0393732705,
+        "encoder_finish_ns": 0.0001833545,
+        "sidecars_ns": 0.000625771,
+        "publication_ns": 0.009665292
+      },
+      "actual_numeric_nodes": {
+        "cpu": 0,
+        "metal": 550
+      },
+      "identical_output_hashes_within_cohort": true
+    },
+    {
+      "workload": "coast-somme-swiss-mask-tint",
+      "attempts": 11,
+      "cold_seconds": 2.782477,
+      "warm": {
+        "count": 10,
+        "p50_seconds": 2.725356417,
+        "p95_seconds": 2.7561806669999998,
+        "max_seconds": 2.7561806669999998
+      },
+      "dimensions": [
+        1181,
+        1181
+      ],
+      "committed": 11,
+      "failed_or_cancelled": 0,
+      "artifacts_recorded": 33,
+      "process_peak_rss_bytes": 222904320,
+      "sampled_peak_rss_bytes": 222855168,
+      "max_ledger_high_water_bytes": 146386196,
+      "ledger_limit_bytes": 536870912,
+      "warm_phase_medians_seconds": {
+        "capture_ns": 0.000120521,
+        "prepare_ns": 0.145106,
+        "scene_build_ns": 7.6455e-06,
+        "terrain_prepare_ns": 0.136116458,
+        "snapshot_finish_ns": 1.5708e-05,
+        "worker_open_ns": 0.0535188755,
+        "terrain_render_ns": 2.442879834,
+        "composition_ns": 0.0057827715,
+        "encoder_write_ns": 0.063550061,
+        "encoder_finish_ns": 0.0008865,
+        "sidecars_ns": 0.0006437085,
+        "publication_ns": 0.0092857915
+      },
+      "actual_numeric_nodes": {
+        "cpu": 2475,
+        "metal": 275
+      },
+      "identical_output_hashes_within_cohort": true
+    }
+  ],
+  "max_ledger_high_water_bytes": 146386196,
+  "limits": [
+    "These shared immutable Final exports are100\u00d7100mm at300dpi1181\u00d71181; export latency has no newly invented2s/3s gate.",
+    "All44attempts and132file receipts retained. Shared Final composition/timing path; native WindowServer presentation is not measured.",
+    "Phase medians overlap by design:prepare includes terrain preparation;terrain render includes warp;run and inclusive elapsed contain child phases. Do not sum nested timings.",
+    "RSS is process memory and the512MiB application ledger is an admission budget; no total-RSS or GPU-residency ceiling claim.",
+    "Original501f export cohort remains separate. No causal comparison from non-interleaved runs; final native/exactCI/acceptance remain pending."
+  ]
+}

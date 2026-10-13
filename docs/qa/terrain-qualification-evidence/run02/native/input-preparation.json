@@ -1,0 +1,419 @@
+{
+  "source": "/private/tmp/m2-320-final-qualification-02/setup/alps-mattertal-swiss-mask-tint.bcarto",
+  "copy": "/tmp/m2-320-final-native-02/Alps final integration.bcarto",
+  "inventory": {
+    "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+      "bytes": 1049710,
+      "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+    },
+    "assets/terrain/8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882.bin": {
+      "bytes": 729,
+      "sha256": "8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882"
+    },
+    "data.duckdb": {
+      "bytes": 798720,
+      "sha256": "df008be13c03ccec4765e3cf660537afa9bc6a01e2741e7ca8aebff803409559"
+    },
+    "manifest.json": {
+      "bytes": 105,
+      "sha256": "3c89146990f0a93a9e4fa551a1bb6394dfd611bd143c9ccd2246af3503de9c1a"
+    },
+    "project.json": {
+      "bytes": 13706,
+      "sha256": "666645891d2c4342af00c456949b5088d1ce33b3d7b5bc960d5c1013a251b7e3"
+    }
+  },
+  "project": {
+    "schema_version": 4,
+    "name": "alps-mattertal-swiss-mask-tint",
+    "crs": {
+      "kind": "epsg",
+      "code": 2056
+    },
+    "view": {
+      "extent": {
+        "min_x": 2597553.0,
+        "min_y": 1104720.0,
+        "max_x": 2622897.0,
+        "max_y": 1120560.0
+      },
+      "rotation_deg": 0.0
+    },
+    "layers": [
+      {
+        "id": "c507e1bf-dec8-479e-a0f3-0d8ce355acd4",
+        "name": "Synthetic qualification mask",
+        "visible": false,
+        "opacity": 1.0,
+        "type": "vector",
+        "source": {
+          "kind": "table",
+          "table": "alps_mattertal_swiss_mask_tint_mask",
+          "geometry_column": "geom",
+          "crs": {
+            "kind": "epsg",
+            "code": 2056
+          }
+        },
+        "style": {
+          "rules": [
+            {
+              "name": "default",
+              "symbol": {
+                "layers": [
+                  {
+                    "type": "fill",
+                    "color": "#cfd8dc"
+                  },
+                  {
+                    "type": "stroke",
+                    "color": "#455a64",
+                    "width": 0.6
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "470d7c95-31ac-4ff0-8d55-c8bcfc65829e",
+        "name": "alps-mattertal-swiss-mask-tint",
+        "visible": true,
+        "opacity": 1.0,
+        "type": "terrain",
+        "document": {
+          "version": 2,
+          "sources": [
+            {
+              "id": "d9cecf02-b3da-4ddf-b93b-69ede23b64ab",
+              "location": {
+                "type": "managed",
+                "file": {
+                  "path": "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif",
+                  "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+                  "bytes": 1049710
+                }
+              },
+              "revision": {
+                "type": "sha256",
+                "value": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e"
+              },
+              "horizontal_crs": {
+                "kind": "proj",
+                "definition": "GEOGCRS[\"WGS 84\",ENSEMBLE[\"World Geodetic System 1984 ensemble\",MEMBER[\"World Geodetic System 1984 (Transit)\"],MEMBER[\"World Geodetic System 1984 (G730)\"],MEMBER[\"World Geodetic System 1984 (G873)\"],MEMBER[\"World Geodetic System 1984 (G1150)\"],MEMBER[\"World Geodetic System 1984 (G1674)\"],MEMBER[\"World Geodetic System 1984 (G1762)\"],MEMBER[\"World Geodetic System 1984 (G2139)\"],MEMBER[\"World Geodetic System 1984 (G2296)\"],ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]],ENSEMBLEACCURACY[2.0]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],CS[ellipsoidal,2],AXIS[\"geodetic latitude (Lat)\",north,ORDER[1],ANGLEUNIT[\"degree\",0.0174532925199433]],AXIS[\"geodetic longitude (Lon)\",east,ORDER[2],ANGLEUNIT[\"degree\",0.0174532925199433]],USAGE[SCOPE[\"Horizontal component of 3D system.\"],AREA[\"World.\"],BBOX[-90,-180,90,180]],ID[\"EPSG\",4326]]"
+              },
+              "geo_transform": [
+                7.4998611111111115,
+                0.0002777777777777778,
+                0.0,
+                46.236250000000005,
+                0.0,
+                -0.0002777777777777778
+              ],
+              "size": [
+                512,
+                512
+              ],
+              "band": {
+                "band": 1,
+                "sample_type": "float32",
+                "scale": 1.0,
+                "offset": 0.0,
+                "nodata": {
+                  "type": "none"
+                },
+                "vertical_unit": "metres",
+                "vertical_reference": {
+                  "status": "unknown"
+                }
+              },
+              "provenance": {
+                "dataset": "",
+                "provider": "",
+                "license": "",
+                "attribution": "",
+                "source_url": null,
+                "acquired_at": null,
+                "assumptions": [
+                  {
+                    "field": "vertical_unit",
+                    "value": "Metres",
+                    "reason": "explicit caller-approved unit override"
+                  }
+                ]
+              },
+              "preparation": {
+                "dependency_manifest": {
+                  "path": "assets/terrain/8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882.bin",
+                  "sha256": "8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882",
+                  "bytes": 729
+                },
+                "horizontal_operation": {
+                  "source_crs": {
+                    "kind": "proj",
+                    "definition": "GEOGCRS[\"WGS 84\",ENSEMBLE[\"World Geodetic System 1984 ensemble\",MEMBER[\"World Geodetic System 1984 (Transit)\"],MEMBER[\"World Geodetic System 1984 (G730)\"],MEMBER[\"World Geodetic System 1984 (G873)\"],MEMBER[\"World Geodetic System 1984 (G1150)\"],MEMBER[\"World Geodetic System 1984 (G1674)\"],MEMBER[\"World Geodetic System 1984 (G1762)\"],MEMBER[\"World Geodetic System 1984 (G2139)\"],MEMBER[\"World Geodetic System 1984 (G2296)\"],ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]],ENSEMBLEACCURACY[2.0]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],CS[ellipsoidal,2],AXIS[\"geodetic latitude (Lat)\",north,ORDER[1],ANGLEUNIT[\"degree\",0.0174532925199433]],AXIS[\"geodetic longitude (Lon)\",east,ORDER[2],ANGLEUNIT[\"degree\",0.0174532925199433]],USAGE[SCOPE[\"Horizontal component of 3D system.\"],AREA[\"World.\"],BBOX[-90,-180,90,180]],ID[\"EPSG\",4326]]"
+                  },
+                  "processing_crs": {
+                    "kind": "epsg",
+                    "code": 2056
+                  },
+                  "pipeline": "+proj=pipeline +step +inv +proj=somerc +lat_0=46.9524055555556 +lon_0=7.43958333333333 +k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel +step +proj=push +v_3 +step +proj=cart +ellps=bessel +step +proj=helmert +x=674.374 +y=15.056 +z=405.346 +step +inv +proj=cart +ellps=WGS84 +step +proj=pop +v_3 +step +proj=unitconvert +xy_in=rad +xy_out=deg",
+                  "area_of_interest_wgs84": {
+                    "min_x": 7.499675454381094,
+                    "min_y": 46.09380846519061,
+                    "max_x": 7.6425613785761675,
+                    "max_y": 46.23646402261351
+                  },
+                  "source_epoch": null,
+                  "processing_epoch": null,
+                  "proj_version": "9.8.1",
+                  "proj_db_sha256": "ba59d662d0e3e4d46b3b43e72dba5d25b8bbd1e1441c80f03cb70572aa8862b4",
+                  "grids": []
+                },
+                "acquisition_zoom": null
+              }
+            }
+          ],
+          "processing": {
+            "grid": {
+              "crs": {
+                "kind": "epsg",
+                "code": 2056
+              },
+              "origin": [
+                2604720.0,
+                1120560.0
+              ],
+              "resolution_m": 30.0,
+              "width": 367,
+              "height": 528
+            },
+            "selection": {
+              "mode": "explicit"
+            }
+          },
+          "preprocessing": {
+            "resampling": {
+              "algorithm": "footprint_cubic_v1",
+              "parameters": {
+                "max_axis_samples": 256,
+                "max_contributors": 65536,
+                "max_stencil_residual_px": 0.01
+              }
+            },
+            "void_fill": null
+          },
+          "map_scale_denominator": 100000.0,
+          "pipeline": {
+            "version": 1,
+            "nodes": [
+              {
+                "id": "bc320000-0000-4000-8000-000200000001",
+                "enabled": true,
+                "bypass": null,
+                "operation": {
+                  "type": "bilateral_v1",
+                  "elevation": {
+                    "input": "original_elevation"
+                  },
+                  "spatial_sigma_m": 15.0,
+                  "range_sigma_m": 30.0,
+                  "truncate_sigma": 3.0
+                }
+              },
+              {
+                "id": "bc320000-0000-4000-8000-000200000002",
+                "enabled": true,
+                "bypass": null,
+                "operation": {
+                  "type": "perona_malik_v1",
+                  "elevation": {
+                    "input": "original_elevation"
+                  },
+                  "diffusion_sigma_m": 60.0,
+                  "gradient_threshold": 0.8
+                }
+              },
+              {
+                "id": "bc320000-0000-4000-8000-000200000003",
+                "enabled": true,
+                "bypass": null,
+                "operation": {
+                  "type": "multidirectional",
+                  "elevation": {
+                    "input": "node",
+                    "id": "bc320000-0000-4000-8000-000200000001"
+                  },
+                  "algorithm": "mark_v1",
+                  "altitude_deg": 45.0,
+                  "z_factor": 1.0
+                }
+              },
+              {
+                "id": "bc320000-0000-4000-8000-000200000004",
+                "enabled": true,
+                "bypass": null,
+                "operation": {
+                  "type": "multidirectional",
+                  "elevation": {
+                    "input": "node",
+                    "id": "bc320000-0000-4000-8000-000200000002"
+                  },
+                  "algorithm": "mark_v1",
+                  "altitude_deg": 45.0,
+                  "z_factor": 1.0
+                }
+              },
+              {
+                "id": "bc320000-0000-4000-8000-000200000005",
+                "enabled": true,
+                "bypass": null,
+                "operation": {
+                  "type": "scale_blend_shade_v1",
+                  "fine": {
+                    "input": "node",
+                    "id": "bc320000-0000-4000-8000-000200000003"
+                  },
+                  "coarse": {
+                    "input": "node",
+                    "id": "bc320000-0000-4000-8000-000200000004"
+                  },
+                  "scale_anchors": [
+                    25000.0,
+                    500000.0
+                  ]
+                }
+              },
+              {
+                "id": "bc320000-0000-4000-8000-000300000001",
+                "enabled": true,
+                "bypass": null,
+                "operation": {
+                  "type": "vector_mask_v1",
+                  "layer": "c507e1bf-dec8-479e-a0f3-0d8ce355acd4",
+                  "filter": "keep = true"
+                }
+              },
+              {
+                "id": "bc320000-0000-4000-8000-000300000002",
+                "enabled": true,
+                "bypass": null,
+                "operation": {
+                  "type": "feather_mask_v1",
+                  "mask": {
+                    "input": "node",
+                    "id": "bc320000-0000-4000-8000-000300000001"
+                  },
+                  "sigma_m": 60.0
+                }
+              },
+              {
+                "id": "bc320000-0000-4000-8000-000300000003",
+                "enabled": true,
+                "bypass": null,
+                "operation": {
+                  "type": "flatten_shade_v1",
+                  "shade": {
+                    "input": "node",
+                    "id": "bc320000-0000-4000-8000-000200000005"
+                  },
+                  "mask": {
+                    "input": "node",
+                    "id": "bc320000-0000-4000-8000-000300000002"
+                  }
+                }
+              },
+              {
+                "id": "bc320000-0000-4000-8000-000300000004",
+                "enabled": true,
+                "bypass": null,
+                "operation": {
+                  "type": "tint_v1",
+                  "elevation": {
+                    "input": "original_elevation"
+                  },
+                  "stops": [
+                    {
+                      "elevation_m": 0.0,
+                      "srgb": [
+                        0.12,
+                        0.28,
+                        0.18,
+                        0.65
+                      ]
+                    },
+                    {
+                      "elevation_m": 2000.0,
+                      "srgb": [
+                        0.65,
+                        0.48,
+                        0.3,
+                        0.9
+                      ]
+                    },
+                    {
+                      "elevation_m": 4500.0,
+                      "srgb": [
+                        1.0,
+                        1.0,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  ],
+                  "stepped": false,
+                  "reference_m": 0.0
+                }
+              },
+              {
+                "id": "bc320000-0000-4000-8000-000300000005",
+                "enabled": true,
+                "bypass": null,
+                "operation": {
+                  "type": "modulate_color_v1",
+                  "color": {
+                    "input": "node",
+                    "id": "bc320000-0000-4000-8000-000300000004"
+                  },
+                  "shade": {
+                    "input": "node",
+                    "id": "bc320000-0000-4000-8000-000300000003"
+                  },
+                  "strength": 0.7
+                }
+              }
+            ],
+            "output": {
+              "input": "node",
+              "id": "bc320000-0000-4000-8000-000300000005"
+            }
+          },
+          "managed_files": [
+            {
+              "path": "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif",
+              "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+              "bytes": 1049710
+            },
+            {
+              "path": "assets/terrain/8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882.bin",
+              "sha256": "8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882",
+              "bytes": 729
+            }
+          ],
+          "legacy_notes": [],
+          "legacy": null
+        }
+      }
+    ],
+    "terrain_presets": {}
+  },
+  "terrain_layer": "470d7c95-31ac-4ff0-8d55-c8bcfc65829e",
+  "warm_edit": {
+    "node_ids": [
+      "bc320000-0000-4000-8000-000200000003"
+    ],
+    "parameter_key": "altitude_deg",
+    "note": "Edit only the fine Mark altitude; coarse Mark remains 45 degrees and all physical filter/mask/tint settings stay fixed."
+  }
+}

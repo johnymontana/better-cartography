@@ -53,7 +53,7 @@ Dependencies must merge before implementation of dependent features begins.
 | #36 | Native authoring | Closed following [#485](https://github.com/johnymontana/better-cartography/pull/485), merged as `43d75897`; [owner-reported 180-second walkthrough and native evidence](qa/terrain-authoring-walkthrough.md) retain their recorded variations and exact #484/#485 provenance |
 | #471 | Focused numeric autosave correctness | Closed by [PR #475](https://github.com/johnymontana/better-cartography/pull/475), merged as `7729226a`; exact-current-base CI, six native checks and ordinary valid Tab/Shift-Tab passed |
 | #476 | Local-input integrity | Closed by [#486](https://github.com/johnymontana/better-cartography/pull/486), merged as `27c11e7c` after exact-current-base CI; earlier `d2e8237` and corrected `235b0e8` native/OS-denial records remain artifact-separated |
-| #320, #40 | V1 qualification and owner acceptance | Open; [actual Release matrix](qa/terrain-qualification.md) records 88 previews, 44 exports, 3 memory jobs and retained cancellation trials; three original 2 s p95 misses are accepted under the October 13 owner <3 s disposition; final affected-cohort reruns remain; bounded native audit complete with explicit unexercised routes; #488/#490 exact CI/native/merge accepted; final Release qualification, #487 CI and owner handoff remain |
+| #320, #40 | V1 qualification and owner acceptance | [Final Release matrix and native checks](qa/terrain-qualification-evidence/run02/RESULTS.md) complete at `230f8b9`: 88 valid previews, 44 exports, three memory cases and three export-cancel passes. All full-size preview p95 values meet the accepted <3 s limit. [PR #487](https://github.com/johnymontana/better-cartography/pull/487) records final CI/merge; [#40](https://github.com/johnymontana/better-cartography/issues/40) records owner handoff. |
 | #488 | Labelled contour visual export | Closed by [#489](https://github.com/johnymontana/better-cartography/pull/489), merged `033e6cc2` after 19-stage exact CI and corrected-app Alps/Somme Final/native PNG comparison; [closeout](qa/terrain-qualification-evidence/contour-export-closeout.json) retains historical failures and incomplete CI02 |
 | #490 | Projection metadata lookup race | Closed by [#491](https://github.com/johnymontana/better-cartography/pull/491), merged as `da2810de` after exact CI and bounded healthy-startup/native PNG checks; [completion provenance](qa/terrain-qualification-evidence/projection-lookup-followup.json) preserves the first disk-guard-incomplete run and original501f measurement identity |
 | #317, #318, #477, #478, #479 | Required Terrain v2 | Open in milestone 12; execute after accepted M3, before M4; frozen development branches are not shipped v1 capabilities |
@@ -184,7 +184,7 @@ has not edited #328, #50, #321, #41 or any other-milestone issue.**
   attempt remains incomplete. Bounded Debug-Swift/Release-Rust native startup and fixed PNG export
   passed: 1181-square RGBA PNG/PGW/PRJ equal the same-source Debug CLI and original501f control;
   inputs unchanged. Initial background blank and subsequent raised-window Final are both retained.
-  No performance transfer or repeat offline matrix is claimed; final Release cohorts remain pending.
+  No performance transfer or repeat offline matrix is claimed; the separate final Release cohorts are recorded below.
 - **#320 measured checkpoint (October 12 local / October 13 UTC):** measured source `501f439`
   and Rust+Swift Release artifacts passed pre-PR 1,296 Rust / eight existing ignored,
   116 Swift and 25 Python checks. [The report](qa/terrain-qualification.md) retains all 88
@@ -200,8 +200,12 @@ has not edited #328, #50, #321, #41 or any other-milestone issue.**
   1,311 passed/eight ignored, strict Clippy and formatting. Later accepted #489 merge `033e6cc2`
   passed 19-stage CI with 1,313 Rust/eight ignored,114 app and 21 Python checks, max scene A/B +0.7%,
   and corrected native Final/PNG comparisons on both maps; see [closeout](qa/terrain-qualification-evidence/contour-export-closeout.json).
-  The exact source union is integrated at `2ebdda88`; original501f measurements and all three
-  latency misses stay unchanged. Final Release cohorts, exact CI #487 and #40 owner acceptance remain open.
+  The integrated source was frozen at `230f8b9` for the separate final Release matrix: 88 valid
+  previews, 44 committed exports with 132 actual files validated, 3 full-source memory jobs and 3
+  export-cancel passes. All four final 2048-pixel p95 values meet the owner’s strict <3 s disposition;
+  their original 2 s misses and all original `501f439` data remain explicit. The bounded working-set
+  interpretation applies only to the declared series. Focused final native checks passed. PR #487 records required final CI/merge and
+  #40 records owner acceptance; [current results](qa/terrain-qualification-evidence/run02/RESULTS.md).
 
 - **#36 implementation:** [#463](https://github.com/johnymontana/better-cartography/pull/463)
   merged as `0a5162de10f5f40185b874b14a890af39a9d6949`; its final exact CI passed

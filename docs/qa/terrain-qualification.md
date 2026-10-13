@@ -1,3 +1,11 @@
+# Terrain v1 qualification — final measured artifact, 2026-10-13
+
+**The final combined Release measurements and focused native checks are complete.** [The run02 report](terrain-qualification-evidence/run02/RESULTS.md) records source `230f8b9` on accepted `033e6cc2`: 88 valid previews, 44 committed exports with 132 files verified, three bounded-memory jobs and three export-cancel passes. All four full-size warm p95 values meet the owner's strict <3 s limit; their original two-second misses remain recorded. Focused Save, Undo and a fresh reopen passed with project, source and database-content preservation.
+
+[PR #487](https://github.com/johnymontana/better-cartography/pull/487) records the required final current-base local CI and merge. [#40](https://github.com/johnymontana/better-cartography/issues/40) records acceptance of the bounded v1 handoff. The complete earlier checkpoint below is preserved as history; its future-tense statements describe that checkpoint.
+
+---
+
 # Terrain v1 Release qualification — 2026-10-12 measurement record
 
 **Incomplete closeout; do not mark #320 or #40 accepted.** This review checkpoint records the completed fixed measurements at source `501f43962bac9fad6746940e0a83cd4078d4608c`, tree `c768a3891f42798409c0071602f4a68857f22bc1`, based on accepted #476 at `27c11e7cea2f54e5bd316fcd413a92514e8cc9e1`. Three warm 2048-pixel Final p95 cohorts miss the original 2-second reference. The owner accepted **strictly less than 3 seconds** on October 13; those recorded results meet that disposition, with original values/statuses retained. The native app and sampler exited 0; the bounded native audit is complete with explicit unexercised routes retained. The separate [#488 closeout](terrain-qualification-evidence/contour-export-closeout.json) is accepted in merge `033e6cc2` after exact CI and corrected-app native labelled-contour export checks; its historical candidate replay remains separately preserved. [Projection lookup #490 is now accepted](terrain-qualification-evidence/projection-lookup-followup.json) in merge `da2810de`, with separate exact CI and bounded native evidence; it does not transfer the original measurements to the final source. Exact-current-base CI for [PR #487](https://github.com/johnymontana/better-cartography/pull/487), the resulting source review, and final owner handoff remain pending.
