@@ -1,0 +1,30 @@
+{
+  "schema": "carto476-native-summary-v1",
+  "status": "FUNCTIONAL_NATIVE_COMPLETE_REVIEW_AND_EXACT_CI_PENDING",
+  "overall_issue_accepted": false,
+  "historical_head": "d2e8237233c8e156968e6517c8969f8e090cc4b0",
+  "corrected_head": "235b0e839f5e2c7bf4ec5ea13086c1ea943007c3",
+  "completed": [
+    "Typed matched managed/linked fixtures; controlled ManagedCopy original unavailable",
+    "Actual process-scoped OS denial and explicit empty/absent cache records",
+    "Historical managed Save As/cold reopen and all six managed/linked exports exact",
+    "Missing and one-byte changed linked source refusal; no-pan stale Final retirement; exact package/target/history preservation",
+    "Exact linked source restoration, visible cached Final, normal Save/Quit and 29 exact logical records",
+    "Corrected projection missing\u2192exact restore\u2192explicit restart, no-pan stale Final retirement and unchanged package/history",
+    "Corrected denied cold restart, Verify, visible current Final and all three managed exports exact; global/private proj.db hash unchanged",
+    "Corrected denied fresh-process linked saved-copy reopen: source warning/path/hash, healthy Verify, current Final, unchanged managed/linked package inventories and disabled Undo/Redo; normal Quit. Same byte-exact linked DB as the 29-record audit."
+  ],
+  "pending": [
+    "Final documentation/evidence review and commit",
+    "Exact-current-base local CI including current-product Swift tests",
+    "Explicit publication approval and normal PR/review/merge closeout"
+  ],
+  "publication": "No push or PR; prior automatic approval rejection remains pending explicit user approval.",
+  "scope_limits": [
+    "No remote/relink/download/refresh support",
+    "No 16-GiB/performance or all-GPU export claim",
+    "No new full DPI/QGIS matrix",
+    "Historical earlier failure and first failed validation retained in source receipts; current states do not relabel old tests",
+    "No new linked exports on 235b; historical d2e six-format evidence is retained with exact source-equivalence proof."
+  ]
+}

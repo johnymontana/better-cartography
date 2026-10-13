@@ -76,6 +76,7 @@ pub struct TerrainSummary {
     pub layer_id: String,
     pub document: TerrainDocument,
     pub diagnostics: Vec<TerrainDiagnostic>,
+    pub source_details: Vec<String>,
     pub generation: u64,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +186,7 @@ static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 pub(crate) struct TerrainAuthoringState {
     instance: u64,
     lifecycle: Arc<Lifecycle>,
+    pub(crate) source_verifications: crate::terrain_assets::TerrainVerificationRegistry,
     generation: u64,
     next_token: u64,
     previews: BTreeMap<u64, Preview>,
@@ -195,6 +197,7 @@ impl Default for TerrainAuthoringState {
         Self {
             instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
             lifecycle: Arc::default(),
+            source_verifications: Default::default(),
             generation: 0,
             next_token: 0,
             previews: BTreeMap::new(),
@@ -207,6 +210,76 @@ impl Drop for TerrainAuthoringState {
         self.lifecycle.alive.store(false, Ordering::Release);
         self.lifecycle.cancel_jobs();
     }
+}
+
+/// Read-only durable input/dependency inventory. No filesystem, database or
+/// projection resolution is performed while presenting these recorded values.
+pub fn terrain_source_details(document: &TerrainDocument) -> Vec<String> {
+    let mut details = vec!["Offline support: managed local DEM copies and already-local linked files, with the recorded PROJ installation and grids available. Remote acquisition, replacement/relinking and automatic projection-grid downloads are outside this contract.".into()];
+    if let Some(processing) = &document.processing {
+        let grid = &processing.grid;
+        details.push(format!(
+            "Fixed processing grid: {} · {} × {} cells · {} m · origin [{}, {}]",
+            grid.crs.to_auth_string(),
+            grid.width,
+            grid.height,
+            grid.resolution_m,
+            grid.origin[0],
+            grid.origin[1]
+        ));
+    }
+    for source in &document.sources {
+        let location = match &source.location {
+            TerrainLocation::Managed { file } => format!(
+                "Managed package asset {} ({} bytes); portable with this map package",
+                file.path, file.bytes
+            ),
+            TerrainLocation::LinkedFile { path } => format!(
+                "Linked local file {path}; not portable — retain this exact file at this path"
+            ),
+            TerrainLocation::Https { .. } | TerrainLocation::TerrainTiles { .. } => {
+                "Remote source; cold offline use is not qualified by the local-input contract"
+                    .into()
+            }
+            TerrainLocation::LegacyRaster { .. } => {
+                "Unresolved legacy source; import a new terrain layer to compute relief".into()
+            }
+        };
+        details.push(format!("{location}\nSource ID: {}", source.id.0));
+        let units = match source.band.vertical_unit {
+            VerticalUnit::Metres => "metres",
+            VerticalUnit::InternationalFeet => "international feet",
+            VerticalUnit::UsSurveyFeet => "US survey feet",
+            VerticalUnit::Unknown => "unknown units",
+        };
+        details.push(format!(
+            "Band {} · {units} · scale {} · offset {}",
+            source.band.band, source.band.scale, source.band.offset
+        ));
+        if let Some(SourceRevision::Sha256 { value }) = &source.revision {
+            details.push(format!("Recorded source SHA-256: {value}"));
+        }
+        if let Some(prepared) = &source.preparation {
+            let operation = &prepared.horizontal_operation;
+            details.push(format!(
+                "Dependency manifest: {} · SHA-256 {}",
+                prepared.dependency_manifest.path, prepared.dependency_manifest.sha256
+            ));
+            details.push(format!(
+                "Recorded PROJ {} · proj.db SHA-256 {} · {} required grid(s)",
+                operation.proj_version,
+                operation.proj_db_sha256,
+                operation.grids.len()
+            ));
+            for grid in &operation.grids {
+                details.push(format!(
+                    "Required projection grid: {} · SHA-256 {}",
+                    grid.name, grid.sha256
+                ));
+            }
+        }
+    }
+    details
 }
 
 /// Captured under the session mutex, consumed on a worker. Owns no Session or native dataset.
@@ -480,6 +553,7 @@ impl Session {
             }
         }
         Ok(TerrainSummary {
+            source_details: terrain_source_details(&document),
             layer_id: id.into(),
             document,
             diagnostics,

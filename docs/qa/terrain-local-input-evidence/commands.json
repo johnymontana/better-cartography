@@ -1,0 +1,264 @@
+{
+  "schema": "carto476-recorded-baseline-commands-v1",
+  "executed": true,
+  "scope": "Historical retained ReleaseCLI baseline exports; input preparation used existing typed import and saved records, not manual project edits.",
+  "baseline_commands": [
+    {
+      "case": "managed",
+      "format": "png",
+      "argv": [
+        "/private/tmp/m2-476-native/bin/carto-a8f3c5a9ada0",
+        "export",
+        "/private/tmp/m2-476-native/run-01/managed offline.bcarto",
+        "--page",
+        "100x50",
+        "--dpi",
+        "300",
+        "--extent",
+        "838181.4208531048,5804136.745652109,846813.899142841,5810198.663740013",
+        "--out",
+        "/private/tmp/m2-476-native/baseline-01/managed/map.png",
+        "--transparent",
+        "--world-file"
+      ],
+      "exit": 0,
+      "stdout": "wrote /private/tmp/m2-476-native/baseline-01/managed/map.png (1181\u00d7591 raster pixels at 300 DPI)\nwrote /private/tmp/m2-476-native/baseline-01/managed/map.pgw\nwrote /private/tmp/m2-476-native/baseline-01/managed/map.prj\n",
+      "stderr": "warning: canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification\n"
+    },
+    {
+      "case": "managed",
+      "format": "tif",
+      "argv": [
+        "/private/tmp/m2-476-native/bin/carto-a8f3c5a9ada0",
+        "export",
+        "/private/tmp/m2-476-native/run-01/managed offline.bcarto",
+        "--page",
+        "100x50",
+        "--dpi",
+        "300",
+        "--extent",
+        "838181.4208531048,5804136.745652109,846813.899142841,5810198.663740013",
+        "--out",
+        "/private/tmp/m2-476-native/baseline-01/managed/map.tif",
+        "--transparent",
+        "--bits",
+        "8",
+        "--compress",
+        "lzw"
+      ],
+      "exit": 0,
+      "stdout": "wrote /private/tmp/m2-476-native/baseline-01/managed/map.tif (1181\u00d7591 raster pixels at 300 DPI)\n",
+      "stderr": "warning: canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification\n"
+    },
+    {
+      "case": "managed",
+      "format": "svg",
+      "argv": [
+        "/private/tmp/m2-476-native/bin/carto-a8f3c5a9ada0",
+        "export",
+        "/private/tmp/m2-476-native/run-01/managed offline.bcarto",
+        "--page",
+        "100x50",
+        "--dpi",
+        "300",
+        "--extent",
+        "838181.4208531048,5804136.745652109,846813.899142841,5810198.663740013",
+        "--out",
+        "/private/tmp/m2-476-native/baseline-01/managed/map.svg",
+        "--unit",
+        "mm",
+        "--precision",
+        "2",
+        "--illustrator"
+      ],
+      "exit": 0,
+      "stdout": "wrote /private/tmp/m2-476-native/baseline-01/managed/map.svg (1181\u00d7591 raster pixels at 300 DPI)\n",
+      "stderr": "warning: canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification\n"
+    },
+    {
+      "case": "linked",
+      "format": "png",
+      "argv": [
+        "/private/tmp/m2-476-native/bin/carto-a8f3c5a9ada0",
+        "export",
+        "/private/tmp/m2-476-native/run-01/linked offline.bcarto",
+        "--page",
+        "100x50",
+        "--dpi",
+        "300",
+        "--extent",
+        "838181.4208531048,5804136.745652109,846813.899142841,5810198.663740013",
+        "--out",
+        "/private/tmp/m2-476-native/baseline-01/linked/map.png",
+        "--transparent",
+        "--world-file"
+      ],
+      "exit": 0,
+      "stdout": "wrote /private/tmp/m2-476-native/baseline-01/linked/map.png (1181\u00d7591 raster pixels at 300 DPI)\nwrote /private/tmp/m2-476-native/baseline-01/linked/map.pgw\nwrote /private/tmp/m2-476-native/baseline-01/linked/map.prj\n",
+      "stderr": "warning: canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification\n"
+    },
+    {
+      "case": "linked",
+      "format": "tif",
+      "argv": [
+        "/private/tmp/m2-476-native/bin/carto-a8f3c5a9ada0",
+        "export",
+        "/private/tmp/m2-476-native/run-01/linked offline.bcarto",
+        "--page",
+        "100x50",
+        "--dpi",
+        "300",
+        "--extent",
+        "838181.4208531048,5804136.745652109,846813.899142841,5810198.663740013",
+        "--out",
+        "/private/tmp/m2-476-native/baseline-01/linked/map.tif",
+        "--transparent",
+        "--bits",
+        "8",
+        "--compress",
+        "lzw"
+      ],
+      "exit": 0,
+      "stdout": "wrote /private/tmp/m2-476-native/baseline-01/linked/map.tif (1181\u00d7591 raster pixels at 300 DPI)\n",
+      "stderr": "warning: canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification\n"
+    },
+    {
+      "case": "linked",
+      "format": "svg",
+      "argv": [
+        "/private/tmp/m2-476-native/bin/carto-a8f3c5a9ada0",
+        "export",
+        "/private/tmp/m2-476-native/run-01/linked offline.bcarto",
+        "--page",
+        "100x50",
+        "--dpi",
+        "300",
+        "--extent",
+        "838181.4208531048,5804136.745652109,846813.899142841,5810198.663740013",
+        "--out",
+        "/private/tmp/m2-476-native/baseline-01/linked/map.svg",
+        "--unit",
+        "mm",
+        "--precision",
+        "2",
+        "--illustrator"
+      ],
+      "exit": 0,
+      "stdout": "wrote /private/tmp/m2-476-native/baseline-01/linked/map.svg (1181\u00d7591 raster pixels at 300 DPI)\n",
+      "stderr": "warning: canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification\n"
+    }
+  ],
+  "controlled_managed_import_commands": [
+    {
+      "argv": [
+        "/private/tmp/m2-476-native/bin/carto-64835cab5a17",
+        "terrain",
+        "project",
+        "/private/tmp/m2-476-native/fixtures/controlled-managed/managed.bcarto",
+        "remove",
+        "c90d7e7e-d31e-4f25-8cab-db4eda18f056"
+      ],
+      "exit": 0,
+      "stdout_utf8_bytes": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_utf8_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/private/tmp/m2-476-native/bin/carto-64835cab5a17",
+        "terrain",
+        "project",
+        "/private/tmp/m2-476-native/fixtures/controlled-managed/managed.bcarto",
+        "add",
+        "--spec",
+        "/private/tmp/m2-476-native/fixtures/controlled-managed/managed-import-spec.json",
+        "--name",
+        "Mattertal \u2014 tint + masked relief"
+      ],
+      "exit": 0,
+      "stdout_utf8_bytes": 37,
+      "stdout_sha256": "b9b624e1e8c5eb41bd6a137fafb614dcd51d307d48de426f74d5446129fe8a64",
+      "stderr_utf8_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/private/tmp/m2-476-native/bin/carto-64835cab5a17",
+        "terrain",
+        "project",
+        "/private/tmp/m2-476-native/fixtures/controlled-managed/managed.bcarto",
+        "validate",
+        "ed322aa2-fc65-4a79-a6ee-e14ec39a4ea0"
+      ],
+      "exit": 0,
+      "stdout_utf8_bytes": 39,
+      "stdout_sha256": "0fc76ed1276ac3ec87255806cb3feeb0f55f422c521818eb9e460d6775407a3f",
+      "stderr_utf8_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/private/tmp/m2-476-native/bin/carto-64835cab5a17",
+        "terrain",
+        "project",
+        "/private/tmp/m2-476-native/fixtures/controlled-managed/managed.bcarto",
+        "masks",
+        "ed322aa2-fc65-4a79-a6ee-e14ec39a4ea0",
+        "--verify"
+      ],
+      "exit": 0,
+      "stdout_utf8_bytes": 618,
+      "stdout_sha256": "e99c0b92c2edbd6344d2f92aaa69945a17b0f4d6bd3eb9bf64cd589a564958c2",
+      "stderr_utf8_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/private/tmp/m2-476-native/bin/carto-64835cab5a17",
+        "sql",
+        "--db",
+        "/private/tmp/m2-476-native/fixtures/controlled-managed/query-clones/managed.duckdb",
+        "SELECT rowid AS feature_id, \"featurecla\", \"scalerank\", \"LABELRANK\", \"SOVEREIGNT\", \"SOV_A3\", \"ADM0_DIF\", \"LEVEL\", \"TYPE\", \"TLC\", \"ADMIN\", \"ADM0_A3\", \"GEOU_DIF\", \"GEOUNIT\", \"GU_A3\", \"SU_DIF\", \"SUBUNIT\", \"SU_A3\", \"BRK_DIFF\", \"NAME\", \"NAME_LONG\", \"BRK_A3\", \"BRK_NAME\", \"BRK_GROUP\", \"ABBREV\", \"POSTAL\", \"FORMAL_EN\", \"FORMAL_FR\", \"NAME_CIAWF\", \"NOTE_ADM0\", \"NOTE_BRK\", \"NAME_SORT\", \"NAME_ALT\", \"MAPCOLOR7\", \"MAPCOLOR8\", \"MAPCOLOR9\", \"MAPCOLOR13\", \"POP_EST\", \"POP_RANK\", \"POP_YEAR\", \"GDP_MD\", \"GDP_YEAR\", \"ECONOMY\", \"INCOME_GRP\", \"FIPS_10\", \"ISO_A2\", \"ISO_A2_EH\", \"ISO_A3\", \"ISO_A3_EH\", \"ISO_N3\", \"ISO_N3_EH\", \"UN_A3\", \"WB_A2\", \"WB_A3\", \"WOE_ID\", \"WOE_ID_EH\", \"WOE_NOTE\", \"ADM0_ISO\", \"ADM0_DIFF\", \"ADM0_TLC\", \"ADM0_A3_US\", \"ADM0_A3_FR\", \"ADM0_A3_RU\", \"ADM0_A3_ES\", \"ADM0_A3_CN\", \"ADM0_A3_TW\", \"ADM0_A3_IN\", \"ADM0_A3_NP\", \"ADM0_A3_PK\", \"ADM0_A3_DE\", \"ADM0_A3_GB\", \"ADM0_A3_BR\", \"ADM0_A3_IL\", \"ADM0_A3_PS\", \"ADM0_A3_SA\", \"ADM0_A3_EG\", \"ADM0_A3_MA\", \"ADM0_A3_PT\", \"ADM0_A3_AR\", \"ADM0_A3_JP\", \"ADM0_A3_KO\", \"ADM0_A3_VN\", \"ADM0_A3_TR\", \"ADM0_A3_ID\", \"ADM0_A3_PL\", \"ADM0_A3_GR\", \"ADM0_A3_IT\", \"ADM0_A3_NL\", \"ADM0_A3_SE\", \"ADM0_A3_BD\", \"ADM0_A3_UA\", \"ADM0_A3_UN\", \"ADM0_A3_WB\", \"CONTINENT\", \"REGION_UN\", \"SUBREGION\", \"REGION_WB\", \"NAME_LEN\", \"LONG_LEN\", \"ABBREV_LEN\", \"TINY\", \"HOMEPART\", \"MIN_ZOOM\", \"MIN_LABEL\", \"MAX_LABEL\", \"LABEL_X\", \"LABEL_Y\", \"NE_ID\", \"WIKIDATAID\", \"NAME_AR\", \"NAME_BN\", \"NAME_DE\", \"NAME_EN\", \"NAME_ES\", \"NAME_FA\", \"NAME_FR\", \"NAME_EL\", \"NAME_HE\", \"NAME_HI\", \"NAME_HU\", \"NAME_ID\", \"NAME_IT\", \"NAME_JA\", \"NAME_KO\", \"NAME_NL\", \"NAME_PL\", \"NAME_PT\", \"NAME_RU\", \"NAME_SV\", \"NAME_TR\", \"NAME_UK\", \"NAME_UR\", \"NAME_VI\", \"NAME_ZH\", \"NAME_ZHT\", \"FCLASS_ISO\", \"TLC_DIFF\", \"FCLASS_TLC\", \"FCLASS_US\", \"FCLASS_FR\", \"FCLASS_RU\", \"FCLASS_ES\", \"FCLASS_CN\", \"FCLASS_TW\", \"FCLASS_IN\", \"FCLASS_NP\", \"FCLASS_PK\", \"FCLASS_DE\", \"FCLASS_GB\", \"FCLASS_BR\", \"FCLASS_IL\", \"FCLASS_PS\", \"FCLASS_SA\", \"FCLASS_EG\", \"FCLASS_MA\", \"FCLASS_PT\", \"FCLASS_AR\", \"FCLASS_JP\", \"FCLASS_KO\", \"FCLASS_VN\", \"FCLASS_TR\", \"FCLASS_ID\", \"FCLASS_PL\", \"FCLASS_GR\", \"FCLASS_IT\", \"FCLASS_NL\", \"FCLASS_SE\", \"FCLASS_BD\", \"FCLASS_UA\", hex(ST_AsWKB(\"geom\")) AS geometry_wkb_hex FROM \"natural_earth_switzerland\" ORDER BY rowid"
+      ],
+      "exit": 0,
+      "stdout_utf8_bytes": 27305,
+      "stdout_sha256": "19c1cbf8fff3683f1c0b5a0b1223cfed3e3e7d500e140662efa1c80daa12edaa",
+      "stderr_utf8_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/private/tmp/m2-476-native/bin/carto-64835cab5a17",
+        "sql",
+        "--db",
+        "/private/tmp/m2-476-native/fixtures/controlled-managed/query-clones/managed.duckdb",
+        "SELECT rowid AS feature_id, \"feature_key\", \"geometry_signature\", \"level_index\", \"elevation_m\", \"display_elevation\", \"is_index\", hex(ST_AsWKB(\"geom\")) AS geometry_wkb_hex FROM \"__carto_derived_260df32a51f647949039ad0e77f6f15e\" ORDER BY rowid"
+      ],
+      "exit": 0,
+      "stdout_utf8_bytes": 133395,
+      "stdout_sha256": "6c3d85912b5b7026be7a56db19075938ec8c4ec8698ea9d1ef9c09f07fce78c3",
+      "stderr_utf8_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/private/tmp/m2-476-native/bin/carto-64835cab5a17",
+        "sql",
+        "--db",
+        "/private/tmp/m2-476-native/fixtures/controlled-managed/query-clones/managed.duckdb",
+        "SELECT rowid AS feature_id, \"name\", \"keep\", hex(ST_AsWKB(\"geom\")) AS geometry_wkb_hex FROM \"qa_lake\" ORDER BY rowid"
+      ],
+      "exit": 0,
+      "stdout_utf8_bytes": 701,
+      "stdout_sha256": "64a5ae500896a66fbda0c5a312a37d6808adce2906e60e965dea992ec6db901d",
+      "stderr_utf8_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "limits": [
+    "Absolute /tmp paths identify actual bounded historical artifacts; substitute new disposable copies for a future run.",
+    "No recorded command is newly executed by evidence integration.",
+    "Full command stdout/stderr remain in raw controlled-managed/result.json; this compact view retains exact UTF-8 byte counts and hashes."
+  ]
+}

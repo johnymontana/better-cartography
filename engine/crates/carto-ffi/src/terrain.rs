@@ -267,6 +267,7 @@ pub struct TerrainSummarySpec {
     pub height: Option<u64>,
     pub map_scale_denominator: Option<f64>,
     pub source_count: u32,
+    pub source_details: Vec<String>,
     pub managed_bytes: Option<u64>,
     pub node_count: u32,
     pub diagnostics: Vec<String>,
@@ -291,6 +292,7 @@ impl TerrainSummarySpec {
             height: grid.map(|grid| grid.height),
             map_scale_denominator: document.map_scale_denominator,
             source_count: document.sources.len() as u32,
+            source_details: core::terrain_source_details(document),
             managed_bytes,
             node_count: document.pipeline.nodes.len() as u32,
             diagnostics,
@@ -521,6 +523,7 @@ impl Engine {
     ) -> Result<TerrainSourceVerificationSpec, EngineError> {
         let check = self.with(|session| session.snapshot_terrain_sources(&layer_id))?;
         let result = check.verify(&control.control)?;
+        let result = self.with(|session| session.finish_terrain_source_verification(result))?;
         Ok(TerrainSourceVerificationSpec {
             ready: result.ready,
             diagnostics: result.diagnostics,

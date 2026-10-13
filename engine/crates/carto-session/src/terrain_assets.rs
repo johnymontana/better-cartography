@@ -1,17 +1,20 @@
 //! Immutable, file-backed terrain ownership, independent of marker `Assets`.
 //! The pool deliberately retains installed content until its last session,
 //! history/preparation or save lease is dropped. No eager garbage collector.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex, Weak,
+    atomic::{AtomicBool, Ordering},
+};
 
 use carto_core::terrain::{
     ManagedTerrainFile, TerrainDependencyState, TerrainLocation, TerrainSource,
 };
-use carto_data::terrain::{PreparedElevationSources, TerrainResolver};
-use carto_terrain::TerrainReadControl;
+use carto_data::terrain::{PreparedElevationSources, TerrainInputIdentity, TerrainResolver};
+use carto_terrain::{TerrainReadControl, TerrainReadError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -61,7 +64,8 @@ pub(crate) fn fail(message: impl Into<String>) -> SessionError {
     SessionError::Other(message.into())
 }
 pub(crate) fn check(control: &TerrainReadControl) -> Result<(), SessionError> {
-    control.check_cancelled().map_err(|e| fail(e.to_string()))
+    control.check_cancelled()?;
+    Ok(())
 }
 
 /// Refuse symlinks at every component beneath the known directory, including
@@ -96,21 +100,35 @@ pub(crate) fn copy_verified(
     control: &TerrainReadControl,
 ) -> Result<(String, u64), SessionError> {
     check(control)?;
-    let _memory = control
-        .reserve_bytes(COPY_BUFFER_BYTES as u64)
-        .map_err(|e| fail(e.to_string()))?;
-    let metadata = fs::symlink_metadata(source).map_err(|e| io(source, e))?;
+    let _memory = control.reserve_bytes(COPY_BUFFER_BYTES as u64)?;
+    let input_error = |error| match expected {
+        Some(file) => SessionError::Terrain(TerrainReadError::InvalidSource(format!(
+            "Managed terrain file is unavailable: {}. Restore this exact package asset from an intact copy, or import a new terrain layer with the replacement DEM. ({error})",
+            file.path
+        ))),
+        None => io(source, error),
+    };
+    let identity_error = |message: &str| match expected {
+        Some(file) => SessionError::Terrain(TerrainReadError::SourceChanged(format!(
+            "{message}: {}. Restore the exact recorded file, or import a new terrain layer with the replacement DEM.",
+            file.path
+        ))),
+        // Package database/ordinary asset copies also use this helper. Do not
+        // classify their operational failures as terrain source quarantine.
+        None => fail(format!("{message}: {}", source.display())),
+    };
+    let metadata = fs::symlink_metadata(source).map_err(&input_error)?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
-        return Err(fail(
-            "managed terrain input must be a regular file, not a symbolic link",
+        return Err(identity_error(
+            "Managed terrain input must be a regular file, not a symbolic link",
         ));
     }
     if expected.is_some_and(|f| f.bytes != metadata.len()) {
-        return Err(fail(
-            "managed terrain file length differs from its recorded identity",
+        return Err(identity_error(
+            "Managed terrain file length differs from its recorded identity",
         ));
     }
-    let mut input = File::open(source).map_err(|e| io(source, e))?;
+    let mut input = File::open(source).map_err(&input_error)?;
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -130,26 +148,26 @@ pub(crate) fn copy_verified(
                 .checked_add(count as u64)
                 .ok_or_else(|| fail("terrain file length overflow"))?;
             if bytes > metadata.len() {
-                return Err(fail("terrain file changed while copying"));
+                return Err(identity_error("Terrain file changed while copying"));
             }
             hash.update(&buffer[..count]);
             output
                 .write_all(&buffer[..count])
                 .map_err(|e| io(target, e))?;
         }
-        let final_metadata = fs::symlink_metadata(source).map_err(|e| io(source, e))?;
-        let open_metadata = input.metadata().map_err(|e| io(source, e))?;
+        let final_metadata = fs::symlink_metadata(source).map_err(&input_error)?;
+        let open_metadata = input.metadata().map_err(&input_error)?;
         if !same_file_state(&metadata, &open_metadata)
             || !same_file_state(&metadata, &final_metadata)
         {
-            return Err(fail("terrain/package file changed while copying"));
+            return Err(identity_error("Terrain/package file changed while copying"));
         }
         let hash = format!("{:x}", hash.finalize());
         if bytes != metadata.len()
             || expected.is_some_and(|f| !hash.eq_ignore_ascii_case(&f.sha256))
         {
-            return Err(fail(
-                "managed terrain file hash/length differs from its recorded identity",
+            return Err(identity_error(
+                "Managed terrain file hash/length differs from its recorded identity",
             ));
         }
         check(control)?;
@@ -236,8 +254,16 @@ impl TerrainAssetStore {
         files: &[ManagedTerrainFile],
         control: &TerrainReadControl,
     ) -> Result<Self, SessionError> {
+        self.materialize_observed(files, control, &mut None)
+    }
+    fn materialize_observed(
+        &self,
+        files: &[ManagedTerrainFile],
+        control: &TerrainReadControl,
+        failure: &mut Option<TerrainInputIdentity>,
+    ) -> Result<Self, SessionError> {
         check(control)?;
-        let leases = self.require(files)?;
+        let leases = self.require_observed(files, failure)?;
         if let Some(first) = leases.first()
             && leases
                 .iter()
@@ -255,7 +281,20 @@ impl TerrainAssetStore {
         }
         let result = Self::new();
         for lease in leases {
-            result.import_file(lease.path(), Some(lease.descriptor()), control)?;
+            result
+                .import_file(lease.path(), Some(lease.descriptor()), control)
+                .inspect_err(|error| {
+                    if matches!(
+                        error,
+                        SessionError::Terrain(
+                            TerrainReadError::InvalidSource(_) | TerrainReadError::SourceChanged(_)
+                        )
+                    ) {
+                        *failure = Some(TerrainInputIdentity::ManagedFile(
+                            lease.descriptor().clone(),
+                        ));
+                    }
+                })?;
         }
         Ok(result)
     }
@@ -343,11 +382,23 @@ impl TerrainAssetStore {
         &self,
         files: &[ManagedTerrainFile],
     ) -> Result<Vec<ManagedAssetLease>, SessionError> {
+        self.require_observed(files, &mut None)
+    }
+    fn require_observed(
+        &self,
+        files: &[ManagedTerrainFile],
+        failure: &mut Option<TerrainInputIdentity>,
+    ) -> Result<Vec<ManagedAssetLease>, SessionError> {
         let store = self
             .0
             .lock()
             .map_err(|_| fail("terrain asset lock poisoned"))?;
-        files.iter().map(|f| store.files.get(&f.path).filter(|v|v.descriptor==*f).cloned().ok_or_else(||fail(format!("Managed terrain asset is missing or changed: {}. Restore the recorded file before editing or saving.",f.path)))).collect()
+        files.iter().map(|file| {
+            store.files.get(&file.path).filter(|lease| lease.descriptor == *file).cloned().ok_or_else(|| {
+                *failure = Some(TerrainInputIdentity::ManagedFile(file.clone()));
+                TerrainReadError::InvalidSource(format!("Managed terrain asset is missing or changed: {}. Restore the exact recorded file, or import a new terrain layer with the replacement DEM.", file.path)).into()
+            })
+        }).collect()
     }
     /// Publish the prepared manifests and any acquired immutable dependencies.
     /// ManagedCopy supports ordinary local TIFFs; linked VRTs retain their
@@ -557,24 +608,130 @@ mod tests {
     }
 }
 
-/// Plain source metadata captured under the engine lock. Verification is an
-/// explicit worker operation and never changes model/history/source revisions.
+/// Latest verification per layer, independent of history and rendering requests.
+/// Weak entries do not retain abandoned checks or controls.
+#[derive(Default)]
+pub(crate) struct TerrainVerificationRegistry(
+    Mutex<HashMap<carto_core::LayerId, Weak<AtomicBool>>>,
+);
+impl TerrainVerificationRegistry {
+    fn issue(&self, layer: carto_core::LayerId) -> Result<Arc<AtomicBool>, SessionError> {
+        let mut checks = self
+            .0
+            .lock()
+            .map_err(|_| fail("terrain verification registry unavailable"))?;
+        checks.retain(|_, check| check.strong_count() > 0);
+        if !checks.contains_key(&layer) && checks.len() >= 4096 {
+            return Err(fail("too many concurrent terrain source checks"));
+        }
+        let current = Arc::new(AtomicBool::new(true));
+        if let Some(previous) = checks
+            .insert(layer, Arc::downgrade(&current))
+            .and_then(|v| v.upgrade())
+        {
+            previous.store(false, Ordering::Release);
+        }
+        Ok(current)
+    }
+}
+#[derive(Clone)]
+struct VerificationCapture {
+    instance: u64,
+    layer: carto_core::LayerId,
+    document: carto_core::terrain::TerrainDocument,
+    alive: crate::terrain::TerrainReadGuard,
+    latest: Arc<AtomicBool>,
+}
+struct VerificationCompletion {
+    capture: VerificationCapture,
+    lease: crate::terrain::TerrainReadLease,
+    failed_dependency: Option<TerrainInputIdentity>,
+}
+impl std::fmt::Debug for VerificationCompletion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerificationCompletion")
+            .field("layer", &self.capture.layer)
+            .finish_non_exhaustive()
+    }
+}
+/// Plain source metadata captured under the engine lock. Hashing and native
+/// opening run off-lock; finish_terrain_source_verification publishes runtime
+/// invalidation only after checking this exact capture is still current.
 #[derive(Clone)]
 pub struct TerrainSourceCheck {
     document: carto_core::terrain::TerrainDocument,
     store: TerrainAssetStore,
+    capture: Option<VerificationCapture>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TerrainSourceVerification {
     pub ready: bool,
     pub diagnostics: Vec<String>,
+    // Deserialized/user-authored reports can never invalidate live render work.
+    #[serde(skip)]
+    completion: Option<Arc<VerificationCompletion>>,
+}
+pub(crate) fn same_source_inputs(
+    a: &carto_core::terrain::TerrainDocument,
+    b: &carto_core::terrain::TerrainDocument,
+) -> bool {
+    a.sources == b.sources
+        && a.processing == b.processing
+        && a.preprocessing == b.preprocessing
+        && a.managed_files == b.managed_files
 }
 impl crate::Session {
     pub fn snapshot_terrain_sources(&self, id: &str) -> Result<TerrainSourceCheck, SessionError> {
+        let document = self.terrain_document(id)?;
+        let layer = Self::parse_id(id)?;
+        let alive = self.terrain_read_guard()?;
+        let latest = self.terrain_authoring.source_verifications.issue(layer)?;
         Ok(TerrainSourceCheck {
-            document: self.terrain_document(id)?,
+            capture: Some(VerificationCapture {
+                instance: self.terrain_instance(),
+                layer,
+                document: document.clone(),
+                alive,
+                latest,
+            }),
+            document,
             store: self.terrain_assets.clone(),
         })
+    }
+    /// No Command, source revision, dirty state or history is changed. A known
+    /// bad input must retire its current Final image even without a pan/draw.
+    /// Success retires old preparation too: the next request reopens the exact
+    /// recorded inputs rather than trusting a previously cached native handle.
+    pub fn finish_terrain_source_verification(
+        &mut self,
+        mut result: TerrainSourceVerification,
+    ) -> Result<TerrainSourceVerification, SessionError> {
+        let completed = result
+            .completion
+            .take()
+            .ok_or_else(|| fail("source verification has no live capture"))?;
+        completed.lease.check()?;
+        let capture = &completed.capture;
+        if capture.instance != self.terrain_instance()
+            || !same_source_inputs(
+                &capture.document,
+                &self.terrain_document(&capture.layer.to_string())?,
+            )
+            || !capture.latest.swap(false, Ordering::AcqRel)
+        {
+            return Err(fail(
+                "Terrain sources changed during verification; verify the current layer again.",
+            ));
+        }
+        if let Some(controller) = &self.terrain_scene {
+            controller.verified_sources(
+                &self.project,
+                capture.layer,
+                result.diagnostics.first().cloned(),
+                completed.failed_dependency.as_ref(),
+            )?;
+        }
+        Ok(result)
     }
 }
 /// Retains the coherent managed root while the native prepared snapshot is in use.
@@ -588,16 +745,27 @@ impl TerrainSourceCheck {
         document: carto_core::terrain::TerrainDocument,
         store: TerrainAssetStore,
     ) -> Self {
-        Self { document, store }
+        Self {
+            document,
+            store,
+            capture: None,
+        }
     }
     pub(crate) fn prepare(
         &self,
         control: &TerrainReadControl,
     ) -> Result<PreparedTerrainSources, SessionError> {
+        self.prepare_observed(control, &mut None)
+    }
+    fn prepare_observed(
+        &self,
+        control: &TerrainReadControl,
+        failure: &mut Option<TerrainInputIdentity>,
+    ) -> Result<PreparedTerrainSources, SessionError> {
         check(control)?;
-        let store = self
-            .store
-            .materialize(&self.document.managed_files, control)?;
+        let store =
+            self.store
+                .materialize_observed(&self.document.managed_files, control, failure)?;
         let root = store.root()?;
         let resolver = TerrainResolver {
             package_dir: Some(root.path().to_path_buf()),
@@ -613,13 +781,17 @@ impl TerrainSourceCheck {
             .preprocessing
             .as_ref()
             .ok_or_else(|| fail("Terrain preprocessing policy is unresolved"))?;
-        let sources = carto_data::terrain::reopen_elevation_sources(
+        let sources = carto_data::terrain::reopen_elevation_sources_detailed(
             &self.document.sources,
             &processing.grid,
             preprocessing,
             &resolver,
             control,
-        )?;
+        )
+        .map_err(|error| {
+            *failure = error.dependency;
+            SessionError::Terrain(error.error)
+        })?;
         check(control)?;
         Ok(PreparedTerrainSources {
             sources,
@@ -632,17 +804,43 @@ impl TerrainSourceCheck {
         control: &TerrainReadControl,
     ) -> Result<TerrainSourceVerification, SessionError> {
         check(control)?;
-        let result = self.prepare(control);
+        let lease = self
+            .capture
+            .as_ref()
+            .map(|capture| {
+                if !capture.latest.load(Ordering::Acquire) {
+                    return Err(SessionError::Cancelled);
+                }
+                capture.alive.register(control)
+            })
+            .transpose()?;
+        let mut failed_dependency = None;
+        let result = self.prepare_observed(control, &mut failed_dependency);
         check(control)?;
-        Ok(match result {
-            Ok(_) => TerrainSourceVerification {
-                ready: true,
-                diagnostics: vec![],
-            },
-            Err(error) => TerrainSourceVerification {
-                ready: false,
-                diagnostics: vec![error.to_string()],
-            },
+        if let Some(lease) = &lease {
+            lease.check()?;
+        }
+        // Cancellation, budget exhaustion and staging/I/O failures do not prove
+        // that a recorded input is invalid. Preserve their typed failure; never
+        // quarantine a good Final image merely because verification lacked RAM.
+        let diagnostics = match result {
+            Ok(_) => Vec::new(),
+            Err(SessionError::Terrain(
+                error @ (TerrainReadError::InvalidSource(_) | TerrainReadError::SourceChanged(_)),
+            )) => vec![error.to_string()],
+            Err(error) => return Err(error),
+        };
+        let completion = self.capture.zip(lease).map(|(capture, lease)| {
+            Arc::new(VerificationCompletion {
+                capture,
+                lease,
+                failed_dependency,
+            })
+        });
+        Ok(TerrainSourceVerification {
+            ready: diagnostics.is_empty(),
+            diagnostics,
+            completion,
         })
     }
 }

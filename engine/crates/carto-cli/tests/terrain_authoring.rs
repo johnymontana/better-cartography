@@ -35,6 +35,11 @@ fn success(package: &Path, args: &[&str]) -> String {
 }
 
 fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, String) {
+    fixture_with_ownership(TerrainSourceOwnership::ManagedCopy)
+}
+fn fixture_with_ownership(
+    ownership: TerrainSourceOwnership,
+) -> (tempfile::TempDir, PathBuf, PathBuf, String) {
     let dir = tempfile::tempdir().unwrap();
     let raster = dir.path().join("gradient.tif");
     carto_data::raster::test_rasters::write_gradient(&raster);
@@ -44,7 +49,7 @@ fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, String) {
     source.vertical_unit = Some(VerticalUnit::Metres);
     let spec = TerrainImportSpec {
         sources: vec![source],
-        ownership: TerrainSourceOwnership::ManagedCopy,
+        ownership,
         processing: TerrainGridRequest::SourceExtent {
             crs: Crs::Epsg { code: 3857 },
             resolution_m: 20_000.,
@@ -440,5 +445,61 @@ fn editor_cli_parameter_and_revision_checked_presets_match_exact_session_state()
         .status
         .success()
     );
+    assert_eq!(files(&package), before);
+}
+
+#[test]
+fn verify_sources_cli_checks_local_identity_without_saving_or_repairing() {
+    let (_directory, package, raster, id) = fixture();
+    // A managed copy remains verifiable after deleting its original input.
+    fs::remove_file(raster).unwrap();
+    let before = files(&package);
+    assert!(success(&package, &["show", &id, "--verify"]).contains("\"ready\": true"));
+    assert_eq!(files(&package), before);
+    let session = Session::open_package(&package).unwrap();
+    let document = session.terrain_document(&id).unwrap();
+    let carto_core::terrain::TerrainLocation::Managed { file } = &document.sources[0].location
+    else {
+        panic!("managed fixture")
+    };
+    let asset = package.join(&file.path);
+    fs::remove_file(&asset).unwrap();
+    let damaged = files(&package);
+    let failure = run(&package, &["show", &id, "--verify"]);
+    assert!(!failure.status.success());
+    let diagnostic = String::from_utf8(failure.stderr).unwrap();
+    assert!(diagnostic.contains(&file.path), "{diagnostic}");
+    assert!(diagnostic.contains("Restore"), "{diagnostic}");
+    assert_eq!(files(&package), damaged);
+    assert_eq!(
+        fs::read(package.join("project.json")).unwrap(),
+        before[Path::new("project.json")]
+    );
+}
+
+#[test]
+fn linked_verify_cli_refuses_same_path_changed_bytes_and_keeps_the_package_exact() {
+    let (_directory, package, raster, id) = fixture_with_ownership(TerrainSourceOwnership::Linked);
+    let bytes = fs::read(&raster).unwrap();
+    let before = files(&package);
+    assert!(success(&package, &["show", &id, "--verify"]).contains("\"ready\": true"));
+    let mut changed = bytes.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    fs::write(&raster, changed).unwrap();
+    let failure = run(&package, &["show", &id, "--verify"]);
+    assert!(!failure.status.success());
+    let diagnostic = String::from_utf8(failure.stderr).unwrap();
+    assert!(
+        diagnostic.contains(raster.to_str().unwrap()),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("recorded revision"), "{diagnostic}");
+    assert!(
+        diagnostic.contains("import a new terrain layer"),
+        "{diagnostic}"
+    );
+    assert_eq!(files(&package), before);
+    fs::write(&raster, bytes).unwrap();
+    assert!(success(&package, &["show", &id, "--verify"]).contains("\"ready\": true"));
     assert_eq!(files(&package), before);
 }

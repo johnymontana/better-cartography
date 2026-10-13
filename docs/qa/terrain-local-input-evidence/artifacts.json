@@ -1,0 +1,280 @@
+{
+  "schema": "carto476-artifact-provenance-v1",
+  "normalization": "Derived compact view; repository path prefix replaced with ${REPOSITORY}; exact raw receipt hashes in source-receipts.json. No source/build binary copied.",
+  "artifacts": {
+    "historical_d2e": {
+      "head": "d2e8237233c8e156968e6517c8969f8e090cc4b0",
+      "tree": "8fb3ff3558ada56bcb0b8a29f3fc34a79df30fdb",
+      "base": "43d75897db247b23611f54e049e5f6b70a9a7d9f",
+      "clean": true,
+      "profile": "Debug Swift app; Release Rust engine and CLI",
+      "kernel": {
+        "bytes": 121752,
+        "sha256": "5ad30d16598af268e1e9e66e28a36a4f7023d5004818e132c621a8ca32435e78",
+        "app_code_image": "Contents/MacOS/Better Cartography.debug.dylib",
+        "app_offset": 105649097
+      },
+      "cli": {
+        "path": "${REPOSITORY}/.claude/worktrees/m2-local-input-integrity/engine/target/release/carto",
+        "sha256": "a8f3c5a9ada07a8525436c179b2de7701a6a22d515c1146d364590ee6ba627ba"
+      },
+      "actual_qa_code": {
+        "Contents/MacOS/Better Cartography": {
+          "sha256": "56c19bdc3b476cb021d6d8a8bf5cc4c6372832f1ed4ffe1deb0f92ed535cb5ad",
+          "bytes": 40160
+        },
+        "Contents/MacOS/Better Cartography.debug.dylib": {
+          "sha256": "cc2666114b46526d831da61bfb9f3e18525ac54ca766ac8b316b0bc81785091c",
+          "bytes": 212118480
+        },
+        "Contents/MacOS/__preview.dylib": {
+          "sha256": "879e56ab46b431e8ecf840a4a4822b16574958f30ebbc7b8f02fed82c74596f5",
+          "bytes": 16800
+        }
+      },
+      "raw_product_receipt_sha256": "0737d88f9d23b74c891ff99ddd069e0ac7adaa57b66e789cc419555a64ad638a"
+    },
+    "corrected_235b": {
+      "head": "235b0e839f5e2c7bf4ec5ea13086c1ea943007c3",
+      "tree": "e84dbb89a37ad12ee40cbac06d8293748f13522d",
+      "base": "43d75897db247b23611f54e049e5f6b70a9a7d9f",
+      "clean": true,
+      "profile": "Debug Swift app; Release Rust engine and CLI",
+      "kernel": {
+        "bytes": 121752,
+        "sha256": "5ad30d16598af268e1e9e66e28a36a4f7023d5004818e132c621a8ca32435e78",
+        "app_code_image": "Contents/MacOS/Better Cartography.debug.dylib",
+        "app_offset": 105651465
+      },
+      "cli": {
+        "path": "${REPOSITORY}/.claude/worktrees/m2-local-input-integrity/engine/target/release/carto",
+        "sha256": "7308a9f3023b278f595510531347115480e79fd4fb0c8ac219b16d7613fdb879"
+      },
+      "actual_qa_code": {
+        "Contents/MacOS/Better Cartography": {
+          "sha256": "91002602668fe94e2abded0636708de46b9e00455756b787eab3b6c9cea0b331",
+          "bytes": 40160
+        },
+        "Contents/MacOS/Better Cartography.debug.dylib": {
+          "sha256": "598326be68b66ab3621c80e92e1ac63c057e3ae8a16858988cefcce01328ff67",
+          "bytes": 212118528
+        },
+        "Contents/MacOS/__preview.dylib": {
+          "sha256": "879e56ab46b431e8ecf840a4a4822b16574958f30ebbc7b8f02fed82c74596f5",
+          "bytes": 16800
+        }
+      },
+      "raw_product_receipt_sha256": "2b2aa51ce6b253327d8a6dbeffb07be8cf9d30017dde3d2565f6a02bc33a5e40"
+    }
+  },
+  "corrected_validation": {
+    "head": "235b0e839f5e2c7bf4ec5ea13086c1ea943007c3",
+    "counts": {
+      "passed": 1287,
+      "failed": 0,
+      "ignored": 8,
+      "suites": 63,
+      "gpu_required": true,
+      "terrain_fixtures_required": true,
+      "log": "/tmp/m2-476-proj-recovery/workspace-tests-2.log"
+    },
+    "checks": {
+      "fmt-2": {
+        "command": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--check"
+        ],
+        "exit": 0,
+        "source_unchanged": true,
+        "projection_sha256": "6799e9c6fc96069d538f09d50ab1eee9c71c7556b57469e6ef001677b0dab677"
+      },
+      "clippy-2": {
+        "command": [
+          "cargo",
+          "clippy",
+          "--workspace",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit": 0,
+        "source_unchanged": true,
+        "projection_sha256": "6799e9c6fc96069d538f09d50ab1eee9c71c7556b57469e6ef001677b0dab677"
+      },
+      "workspace-tests-2": {
+        "command": [
+          "cargo",
+          "test",
+          "--workspace"
+        ],
+        "exit": 0,
+        "source_unchanged": true,
+        "projection_sha256": "6799e9c6fc96069d538f09d50ab1eee9c71c7556b57469e6ef001677b0dab677"
+      },
+      "bindings-1": {
+        "command": [
+          "bash",
+          "scripts/build-engine.sh",
+          "release"
+        ],
+        "exit": 0,
+        "source_unchanged": true,
+        "projection_sha256": "6799e9c6fc96069d538f09d50ab1eee9c71c7556b57469e6ef001677b0dab677"
+      },
+      "cli-release-1": {
+        "command": [
+          "cargo",
+          "build",
+          "--release",
+          "-p",
+          "carto-cli"
+        ],
+        "exit": 0,
+        "source_unchanged": true,
+        "projection_sha256": "6799e9c6fc96069d538f09d50ab1eee9c71c7556b57469e6ef001677b0dab677"
+      },
+      "app-build-1": {
+        "command": [
+          "xcodebuild",
+          "-project",
+          "BetterCartography.xcodeproj",
+          "-scheme",
+          "BetterCartography",
+          "-destination",
+          "platform=macOS",
+          "-configuration",
+          "Debug",
+          "-derivedDataPath",
+          "${REPOSITORY}/.claude/worktrees/m2-local-input-integrity/app/build",
+          "-jobs",
+          "2",
+          "CODE_SIGN_IDENTITY=-",
+          "CODE_SIGNING_REQUIRED=YES",
+          "build"
+        ],
+        "exit": 0,
+        "source_unchanged": true,
+        "projection_sha256": "6799e9c6fc96069d538f09d50ab1eee9c71c7556b57469e6ef001677b0dab677"
+      }
+    },
+    "historical_swift_tests": {
+      "receipt": "/tmp/m2-476-resume-20261012/app-tests-1.json",
+      "count": 114,
+      "scope": "Earlier d2e product; all Swift source hashes unchanged; no current-product Swift test rerun; exact CI pending"
+    },
+    "exact_current_base_ci": "PENDING"
+  },
+  "source_equivalence": {
+    "utc": "2026-10-13T00:17:20.428685+00:00",
+    "scope": "read-only source/product receipt comparison; no build/render/GUI/test execution",
+    "old_head": "d2e8237233c8e156968e6517c8969f8e090cc4b0",
+    "new_head": "235b0e839f5e2c7bf4ec5ea13086c1ea943007c3",
+    "old_tree": "8fb3ff3558ada56bcb0b8a29f3fc34a79df30fdb",
+    "new_tree": "e84dbb89a37ad12ee40cbac06d8293748f13522d",
+    "tracked_entries": 947,
+    "changed_tracked_paths": [
+      "engine/crates/carto-data/src/terrain/projection.rs"
+    ],
+    "recorded_build_source_files": 540,
+    "unchanged_recorded_build_source_files": 539,
+    "changed_source_hashes": {
+      "engine/crates/carto-data/src/terrain/projection.rs": {
+        "before": "105da9c60e7af173d0fc0cd367e86a28f0968361e50ebf47284bdc20e0694b3a",
+        "after": "6799e9c6fc96069d538f09d50ab1eee9c71c7556b57469e6ef001677b0dab677"
+      }
+    },
+    "exact_projection_regions": {
+      "CRS validation and operation selection": {
+        "bytes": 11848,
+        "sha256": "b3c69fa58a380c55873f67476dbff5ff0c99209193a6551bd378a0e1ad2c39d2",
+        "byte_identical": true
+      },
+      "pinned context binding and coordinate/footprint execution": {
+        "bytes": 7043,
+        "sha256": "776e777f2c69d66de16feb5cbbfe5e8e105185ee425b4ed23aff0a3ee365126f",
+        "byte_identical": true
+      }
+    },
+    "generated_swift_c_interface_files_unchanged": [
+      "CartoEngineFFI.xcframework/macos-arm64/Headers/carto_ffiFFI.h",
+      "CartoEngineFFI.xcframework/macos-arm64/Headers/module.modulemap",
+      "Generated/include/carto_ffiFFI.h",
+      "Generated/include/module.modulemap",
+      "Package.swift",
+      "Sources/CartoEngine/carto_ffi.swift"
+    ],
+    "kernel": {
+      "bytes": 121752,
+      "sha256": "5ad30d16598af268e1e9e66e28a36a4f7023d5004818e132c621a8ca32435e78"
+    },
+    "product_receipts": {
+      "old": {
+        "path": "/tmp/m2-476-resume-20261012/qa-product-receipt.json",
+        "bytes": 83217,
+        "sha256": "0737d88f9d23b74c891ff99ddd069e0ac7adaa57b66e789cc419555a64ad638a"
+      },
+      "new": {
+        "path": "/tmp/m2-476-proj-recovery/qa-product-receipt.json",
+        "bytes": 81905,
+        "sha256": "2b2aa51ce6b253327d8a6dbeffb07be8cf9d30017dde3d2565f6a02bc33a5e40"
+      }
+    },
+    "changed_macho_paths": [
+      "Contents/MacOS/Better Cartography",
+      "Contents/MacOS/Better Cartography.debug.dylib"
+    ],
+    "evidence": [
+      {
+        "path": "/tmp/m2-476-native/native-offline-01/full-comparison-summary.json",
+        "bytes": 5174,
+        "sha256": "fa2a8697bc60adec9f1a855919a4a3ab823eef4f5df676923c8f44979965d941"
+      },
+      {
+        "path": "/tmp/m2-476-native/native-offline-01/full-comparison.json",
+        "bytes": 75634,
+        "sha256": "532087dc43904e9f1e7edde4aef4fbe30abf912a725ac4e6344a9109bf2385a8"
+      },
+      {
+        "path": "/tmp/m2-476-native/linked-missing/after-failure-restored.json",
+        "bytes": 454,
+        "sha256": "d32d33afc65e4f25001d3622b9eabf791931e7a69c010d7651204fad34381b78"
+      },
+      {
+        "path": "/tmp/m2-476-native/linked-changed/after-failure-restored.json",
+        "bytes": 459,
+        "sha256": "2a6862eae5735f7084586d41ee5032675e6afd6a0c5485fdd28e89fb73cb34c7"
+      },
+      {
+        "path": "/tmp/m2-476-native/linked-changed/recovered-save.json",
+        "bytes": 2184,
+        "sha256": "7927d55450824d6120ef518215f070e949e5174b307a59971c35f11947aed3d2"
+      },
+      {
+        "path": "/tmp/m2-476-native/run-02/same-process-repair.json",
+        "bytes": 330,
+        "sha256": "b35c4d4187627346a8573c3b6b139c0fe3933969a2d55ed6917647f70906afec"
+      },
+      {
+        "path": "/tmp/m2-476-native/run-02/projection-restored.json",
+        "bytes": 184,
+        "sha256": "88a0ffed8f23c9bdb028965039172661bc70aca00dd2db0fef08084667f0ea80"
+      }
+    ],
+    "replay_recommendation": "Narrow corrected-product replay to projection removal/restoration/restart, healthy cold Final plus one managed TIFF export against the retained exact baseline, and linked cold save/reopen. Keep old managed/linked PNG/TIFF/SVG and linked-negative results explicitly labeled d2e historical results for unchanged export/source code; do not label them newly executed on 235b.",
+    "limits": [
+      "Whole executable is not byte-identical; projection verification behavior intentionally changes after an observed projection-resource failure.",
+      "Healthy source and export mathematics are unchanged, but the added bounded identity guard is an additional runtime branch; source equivalence is not a new six-format execution result.",
+      "Old same-process projection restoration failure remains historical; corrected root run02 tests the new restart-required contract.",
+      "Corrected cold Final/TIFF/linked replay and exact CI were pending when this statement was prepared.",
+      "No claim of performance, GPU export, alternate inputs or v2 refresh/relink."
+    ]
+  },
+  "limits": [
+    "Old six exports and linked negative tests remain actual d2e results, not newly executed 235b tests.",
+    "235b managed restart and all three actual exports are separately recorded.",
+    "Debug Swift/Release Rust functional evidence is not Release performance qualification."
+  ]
+}

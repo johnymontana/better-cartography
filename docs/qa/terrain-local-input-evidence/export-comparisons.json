@@ -1,0 +1,1312 @@
+{
+  "schema": "carto476-export-comparison-v1",
+  "method": "Read-only decode/metadata comparison; no rendering. Exact RGBA/alpha and canonical embedded-image/vector equality are separate from codec bytes. Existing comparator geotransform admission is1e-9m, observed all differences0.",
+  "comparator": {
+    "path": "/tmp/m2-476-native/compare_exports.py",
+    "bytes": 12373,
+    "sha256": "b8ffb5ae44ef1f0ca8b71811aaf134a95094dd17b030099b0e8c6aaa155c22ba"
+  },
+  "historical_d2e": {
+    "head": "d2e8237233c8e156968e6517c8969f8e090cc4b0",
+    "cases": {
+      "managed": {
+        "png": {
+          "codec_bytes_equal": true,
+          "decoded_rgba_exact": true,
+          "changed_pixels": 0,
+          "alpha_changed_pixels": 0,
+          "max_rgba_code_difference": 0,
+          "geotransform_exact": true,
+          "max_geotransform_difference": 0.0,
+          "pass": true,
+          "baseline_sha256": "832dae0c3eeb770507ee87c3cc09e0dae3323fdc17758e24a7b2e112472831bf",
+          "native_sha256": "832dae0c3eeb770507ee87c3cc09e0dae3323fdc17758e24a7b2e112472831bf",
+          "decoded_rgba_sha256": "a1fc498731e57d89e9cbabb845232a548da27d3700efb0d7e8af203b68ec58ad"
+        },
+        "tif": {
+          "codec_bytes_equal": true,
+          "decoded_rgba_exact": true,
+          "changed_pixels": 0,
+          "alpha_changed_pixels": 0,
+          "max_rgba_code_difference": 0,
+          "geotransform_exact": true,
+          "max_geotransform_difference": 0.0,
+          "pass": true,
+          "baseline_sha256": "a31236f200f9485bde3512a080a6fc06864d80a20f8815efaffe14f794325f35",
+          "native_sha256": "a31236f200f9485bde3512a080a6fc06864d80a20f8815efaffe14f794325f35",
+          "decoded_rgba_sha256": "a1fc498731e57d89e9cbabb845232a548da27d3700efb0d7e8af203b68ec58ad"
+        },
+        "svg": {
+          "codec_bytes_equal": true,
+          "decoded_images_and_attributes_exact": true,
+          "overlay_and_image_layout_exact": true,
+          "canonical_tree_exact": true,
+          "pass": true,
+          "baseline_sha256": "a691821c2c638f79ed5dd27fc74ba30457af196cc9f39012513a223094baedd7",
+          "native_sha256": "a691821c2c638f79ed5dd27fc74ba30457af196cc9f39012513a223094baedd7",
+          "counts": {
+            "path": 16,
+            "text": 0,
+            "image": 15
+          }
+        }
+      },
+      "linked": {
+        "png": {
+          "codec_bytes_equal": true,
+          "decoded_rgba_exact": true,
+          "changed_pixels": 0,
+          "alpha_changed_pixels": 0,
+          "max_rgba_code_difference": 0,
+          "geotransform_exact": true,
+          "max_geotransform_difference": 0.0,
+          "pass": true,
+          "baseline_sha256": "832dae0c3eeb770507ee87c3cc09e0dae3323fdc17758e24a7b2e112472831bf",
+          "native_sha256": "832dae0c3eeb770507ee87c3cc09e0dae3323fdc17758e24a7b2e112472831bf",
+          "decoded_rgba_sha256": "a1fc498731e57d89e9cbabb845232a548da27d3700efb0d7e8af203b68ec58ad"
+        },
+        "tif": {
+          "codec_bytes_equal": true,
+          "decoded_rgba_exact": true,
+          "changed_pixels": 0,
+          "alpha_changed_pixels": 0,
+          "max_rgba_code_difference": 0,
+          "geotransform_exact": true,
+          "max_geotransform_difference": 0.0,
+          "pass": true,
+          "baseline_sha256": "a31236f200f9485bde3512a080a6fc06864d80a20f8815efaffe14f794325f35",
+          "native_sha256": "a31236f200f9485bde3512a080a6fc06864d80a20f8815efaffe14f794325f35",
+          "decoded_rgba_sha256": "a1fc498731e57d89e9cbabb845232a548da27d3700efb0d7e8af203b68ec58ad"
+        },
+        "svg": {
+          "codec_bytes_equal": true,
+          "decoded_images_and_attributes_exact": true,
+          "overlay_and_image_layout_exact": true,
+          "canonical_tree_exact": true,
+          "pass": true,
+          "baseline_sha256": "a691821c2c638f79ed5dd27fc74ba30457af196cc9f39012513a223094baedd7",
+          "native_sha256": "a691821c2c638f79ed5dd27fc74ba30457af196cc9f39012513a223094baedd7",
+          "counts": {
+            "path": 16,
+            "text": 0,
+            "image": 15
+          }
+        }
+      }
+    },
+    "native_reports": {
+      "managed_pid": 7879,
+      "linked_pid": 8825,
+      "all_six_exports_reported_success": true,
+      "all_exports_one_canonical_cpu_warning": true
+    },
+    "raw_comparison_sha256": "532087dc43904e9f1e7edde4aef4fbe30abf912a725ac4e6344a9109bf2385a8"
+  },
+  "corrected_235b": {
+    "head": "235b0e839f5e2c7bf4ec5ea13086c1ea943007c3",
+    "pid": 12897,
+    "all_pass": true,
+    "results": {
+      "png": {
+        "codec_bytes_equal": true,
+        "decoded_rgba_exact": true,
+        "changed_pixels": 0,
+        "alpha_changed_pixels": 0,
+        "max_rgba_code_difference": 0,
+        "geotransform_exact": true,
+        "max_geotransform_difference": 0.0,
+        "examples": [],
+        "pass": true,
+        "baseline": {
+          "path": "/tmp/m2-476-native/baseline-01/managed/map.png",
+          "bytes": 176769,
+          "sha256": "832dae0c3eeb770507ee87c3cc09e0dae3323fdc17758e24a7b2e112472831bf",
+          "size": [
+            1181,
+            591
+          ],
+          "stored_bands": 4,
+          "decoded_rgba_sha256": "a1fc498731e57d89e9cbabb845232a548da27d3700efb0d7e8af203b68ec58ad",
+          "alpha_sha256": "588470d013757c37d292906a1ffc5e1065e2ba9c9e8f9bea8cd7cd865d10926d",
+          "alpha_min": 255,
+          "alpha_max": 255,
+          "transparent_pixels": 0,
+          "partial_alpha_pixels": 0,
+          "png": {
+            "ihdr": [
+              1181,
+              591,
+              8,
+              6,
+              0,
+              0,
+              0
+            ],
+            "pixels_per_unit": [
+              11811,
+              11811,
+              1
+            ]
+          },
+          "world_file": {
+            "path": "/tmp/m2-476-native/baseline-01/managed/map.pgw",
+            "bytes": 79,
+            "sha256": "d57a88cd7600fab9d52c2c680dca70215788addfe476a7776d3c6f5d78691a75",
+            "coefficients": [
+              10.265737659446927,
+              0.0,
+              0.0,
+              -10.257052602205432,
+              836440.8747788992,
+              5810193.535213712
+            ]
+          },
+          "projection_file": {
+            "path": "/tmp/m2-476-native/baseline-01/managed/map.prj",
+            "bytes": 425,
+            "sha256": "f2e7fb14d55bdd8d6a3bc2c272a48729d8f9d0ad72936e20eae6a9a81c2fccd0"
+          },
+          "geotransform": [
+            836435.7419100695,
+            10.265737659446927,
+            0.0,
+            5810198.663740013,
+            0.0,
+            -10.257052602205432
+          ],
+          "crs_equivalent_to_epsg3857": true
+        },
+        "candidate": {
+          "path": "/tmp/m2-476-native/run-02/restarted-managed.png",
+          "bytes": 176769,
+          "sha256": "832dae0c3eeb770507ee87c3cc09e0dae3323fdc17758e24a7b2e112472831bf",
+          "size": [
+            1181,
+            591
+          ],
+          "stored_bands": 4,
+          "decoded_rgba_sha256": "a1fc498731e57d89e9cbabb845232a548da27d3700efb0d7e8af203b68ec58ad",
+          "alpha_sha256": "588470d013757c37d292906a1ffc5e1065e2ba9c9e8f9bea8cd7cd865d10926d",
+          "alpha_min": 255,
+          "alpha_max": 255,
+          "transparent_pixels": 0,
+          "partial_alpha_pixels": 0,
+          "png": {
+            "ihdr": [
+              1181,
+              591,
+              8,
+              6,
+              0,
+              0,
+              0
+            ],
+            "pixels_per_unit": [
+              11811,
+              11811,
+              1
+            ]
+          },
+          "world_file": {
+            "path": "/tmp/m2-476-native/run-02/restarted-managed.pgw",
+            "bytes": 79,
+            "sha256": "d57a88cd7600fab9d52c2c680dca70215788addfe476a7776d3c6f5d78691a75",
+            "coefficients": [
+              10.265737659446927,
+              0.0,
+              0.0,
+              -10.257052602205432,
+              836440.8747788992,
+              5810193.535213712
+            ]
+          },
+          "projection_file": {
+            "path": "/tmp/m2-476-native/run-02/restarted-managed.prj",
+            "bytes": 425,
+            "sha256": "f2e7fb14d55bdd8d6a3bc2c272a48729d8f9d0ad72936e20eae6a9a81c2fccd0"
+          },
+          "geotransform": [
+            836435.7419100695,
+            10.265737659446927,
+            0.0,
+            5810198.663740013,
+            0.0,
+            -10.257052602205432
+          ],
+          "crs_equivalent_to_epsg3857": true
+        }
+      },
+      "tif": {
+        "codec_bytes_equal": true,
+        "decoded_rgba_exact": true,
+        "changed_pixels": 0,
+        "alpha_changed_pixels": 0,
+        "max_rgba_code_difference": 0,
+        "geotransform_exact": true,
+        "max_geotransform_difference": 0.0,
+        "examples": [],
+        "pass": true,
+        "baseline": {
+          "path": "/tmp/m2-476-native/baseline-01/managed/map.tif",
+          "bytes": 204382,
+          "sha256": "a31236f200f9485bde3512a080a6fc06864d80a20f8815efaffe14f794325f35",
+          "size": [
+            1181,
+            591
+          ],
+          "stored_bands": 4,
+          "decoded_rgba_sha256": "a1fc498731e57d89e9cbabb845232a548da27d3700efb0d7e8af203b68ec58ad",
+          "alpha_sha256": "588470d013757c37d292906a1ffc5e1065e2ba9c9e8f9bea8cd7cd865d10926d",
+          "alpha_min": 255,
+          "alpha_max": 255,
+          "transparent_pixels": 0,
+          "partial_alpha_pixels": 0,
+          "tiff": {
+            "tags": {
+              "TIFFTAG_XRESOLUTION": "300",
+              "TIFFTAG_YRESOLUTION": "300",
+              "TIFFTAG_RESOLUTIONUNIT": "2 (pixels/inch)",
+              "AREA_OR_POINT": "Area"
+            },
+            "image_structure": {
+              "COMPRESSION": "LZW",
+              "INTERLEAVE": "PIXEL",
+              "PREDICTOR": "2"
+            },
+            "block_size": [
+              256,
+              256
+            ]
+          },
+          "geotransform": [
+            836435.7419100695,
+            10.265737659446927,
+            0.0,
+            5810198.663740013,
+            0.0,
+            -10.257052602205432
+          ],
+          "crs_equivalent_to_epsg3857": true
+        },
+        "candidate": {
+          "path": "/tmp/m2-476-native/run-02/restarted-managed.tif",
+          "bytes": 204382,
+          "sha256": "a31236f200f9485bde3512a080a6fc06864d80a20f8815efaffe14f794325f35",
+          "size": [
+            1181,
+            591
+          ],
+          "stored_bands": 4,
+          "decoded_rgba_sha256": "a1fc498731e57d89e9cbabb845232a548da27d3700efb0d7e8af203b68ec58ad",
+          "alpha_sha256": "588470d013757c37d292906a1ffc5e1065e2ba9c9e8f9bea8cd7cd865d10926d",
+          "alpha_min": 255,
+          "alpha_max": 255,
+          "transparent_pixels": 0,
+          "partial_alpha_pixels": 0,
+          "tiff": {
+            "tags": {
+              "TIFFTAG_XRESOLUTION": "300",
+              "TIFFTAG_YRESOLUTION": "300",
+              "TIFFTAG_RESOLUTIONUNIT": "2 (pixels/inch)",
+              "AREA_OR_POINT": "Area"
+            },
+            "image_structure": {
+              "COMPRESSION": "LZW",
+              "INTERLEAVE": "PIXEL",
+              "PREDICTOR": "2"
+            },
+            "block_size": [
+              256,
+              256
+            ]
+          },
+          "geotransform": [
+            836435.7419100695,
+            10.265737659446927,
+            0.0,
+            5810198.663740013,
+            0.0,
+            -10.257052602205432
+          ],
+          "crs_equivalent_to_epsg3857": true
+        }
+      },
+      "svg": {
+        "codec_bytes_equal": true,
+        "decoded_images_and_attributes_exact": true,
+        "overlay_and_image_layout_exact": true,
+        "canonical_tree_exact": true,
+        "pass": true,
+        "baseline": {
+          "path": "/tmp/m2-476-native/baseline-01/managed/map.svg",
+          "bytes": 259199,
+          "sha256": "a691821c2c638f79ed5dd27fc74ba30457af196cc9f39012513a223094baedd7",
+          "root": {
+            "version": "1.1",
+            "width": "100mm",
+            "height": "50mm",
+            "viewBox": "0 0 283.46456692913387 141.73228346456693"
+          },
+          "groups": [
+            {
+              "id": "Natural_Earth__x2014__Switzerland",
+              "data-name": "Natural Earth \u2014 Switzerland",
+              "data-layer": "Natural Earth \u2014 Switzerland"
+            },
+            {
+              "id": "Mattertal__x2014__tint__x2B__masked_relief",
+              "data-name": "Mattertal \u2014 tint + masked relief",
+              "data-layer": "Mattertal \u2014 tint + masked relief"
+            }
+          ],
+          "counts": {
+            "path": 16,
+            "text": 0,
+            "image": 15
+          },
+          "decoded_image_and_vector_tree_sha256": "a508df47d76c54d0f6a4b6a842614bf894a313ce7e8b2d3533659a450ed88e9e",
+          "overlay_and_image_layout_sha256": "787647ca79ee4bc1f41193c09276875dba8eaef9154f4b90aa79cab7456cb658",
+          "images": [
+            {
+              "attributes": {
+                "x": "0",
+                "y": "0",
+                "width": "61.69",
+                "height": "61.63",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                257,
+                257,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                257,
+                257
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "259ed407692ce420a3c27c9ed3515f5ba1e756c9ac279133e8a53cf21a4d3fd0",
+              "alpha_sha256": "3434048d64829572c06c997e40a20a8494f453e1c84888269a8fb86581f434e6",
+              "alpha_min": 0,
+              "alpha_max": 0,
+              "transparent_pixels": 66049,
+              "partial_alpha_pixels": 0
+            },
+            {
+              "attributes": {
+                "x": "61.21",
+                "y": "0",
+                "width": "61.93",
+                "height": "61.63",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                257,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                257
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "c8be774ade174b5e2a7e02b074e46425c8363f5c331e853199db1099421ada34",
+              "alpha_sha256": "d382af68a4cee68ea88c0b1fae33dcd5021102f307678ad2f13fcef90c3a536a",
+              "alpha_min": 0,
+              "alpha_max": 199,
+              "transparent_pixels": 31979,
+              "partial_alpha_pixels": 34327
+            },
+            {
+              "attributes": {
+                "x": "122.65",
+                "y": "0",
+                "width": "61.93",
+                "height": "61.63",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                257,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                257
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "89cf8c9edf613db9d0f1509f81f13fa640e50f30ffe5e7c638df5b42416be7dd",
+              "alpha_sha256": "80ec6116331fe4fc465068a3ed3cfa9fff4a81f7dda7bb61797966053a413490",
+              "alpha_min": 0,
+              "alpha_max": 193,
+              "transparent_pixels": 12660,
+              "partial_alpha_pixels": 53646
+            },
+            {
+              "attributes": {
+                "x": "184.1",
+                "y": "0",
+                "width": "61.93",
+                "height": "61.63",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                257,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                257
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "3908347468719fe0da602765c39a6897fa9827cd2bce353f87388fa117487488",
+              "alpha_sha256": "3fca6875ded0e2c40894d67acb7851e2b26061c89a9c0cd3ba1b57eb77b407e0",
+              "alpha_min": 0,
+              "alpha_max": 193,
+              "transparent_pixels": 39810,
+              "partial_alpha_pixels": 26496
+            },
+            {
+              "attributes": {
+                "x": "245.54",
+                "y": "0",
+                "width": "37.92",
+                "height": "61.63",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                158,
+                257,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                158,
+                257
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "57fe6c881e20c858cf34cf0b349bf65770331706321885c2b3c346cbccaa068b",
+              "alpha_sha256": "b97a2d5ea328f58c1130fa2056236a796c0f3b68a5999acb3b97c693aab22fc8",
+              "alpha_min": 0,
+              "alpha_max": 0,
+              "transparent_pixels": 40606,
+              "partial_alpha_pixels": 0
+            },
+            {
+              "attributes": {
+                "x": "0",
+                "y": "61.15",
+                "width": "61.69",
+                "height": "61.87",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                257,
+                258,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                257,
+                258
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "d4c5b6fb17159faebb04f064f99bfae82c7a7549c83d6e07553aa0c849753ead",
+              "alpha_sha256": "9b6593d08cc33a1c9e9bfaee069f8a2f333333faf46a1090280c03bea10a46de",
+              "alpha_min": 0,
+              "alpha_max": 0,
+              "transparent_pixels": 66306,
+              "partial_alpha_pixels": 0
+            },
+            {
+              "attributes": {
+                "x": "61.21",
+                "y": "61.15",
+                "width": "61.93",
+                "height": "61.87",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                258,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                258
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "c5ae1ee30a756e645575ed21e2628155f76c09d5a16cd8b7790260aff42d5388",
+              "alpha_sha256": "05c93ec6affef4efa2ddc0b417a2d63f805274405351b2349c4f4a17944592bd",
+              "alpha_min": 0,
+              "alpha_max": 201,
+              "transparent_pixels": 23736,
+              "partial_alpha_pixels": 42828
+            },
+            {
+              "attributes": {
+                "x": "122.65",
+                "y": "61.15",
+                "width": "61.93",
+                "height": "61.87",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                258,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                258
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "5e3c94d41c050d29ea85c4f83b5b17b6715eb5353e24fdbf6de7fab5680bd710",
+              "alpha_sha256": "938e94e8bee571112a24e054d01fad2edc2734e1edb14e70814060e3f51529db",
+              "alpha_min": 181,
+              "alpha_max": 203,
+              "transparent_pixels": 0,
+              "partial_alpha_pixels": 66564
+            },
+            {
+              "attributes": {
+                "x": "184.1",
+                "y": "61.15",
+                "width": "61.93",
+                "height": "61.87",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                258,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                258
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "e9c8e981afe1a2271efcc84605175d9d6591d941811e89c5352ad6fab1b07026",
+              "alpha_sha256": "ec5a2ad783ed9fc1548faa16672d2d66b75af8e4703809e5717cccaac2dd68d6",
+              "alpha_min": 0,
+              "alpha_max": 202,
+              "transparent_pixels": 33540,
+              "partial_alpha_pixels": 33024
+            },
+            {
+              "attributes": {
+                "x": "245.54",
+                "y": "61.15",
+                "width": "37.92",
+                "height": "61.87",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                158,
+                258,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                158,
+                258
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "4a2f4e8e902f860a700b866714b76216f1871ad1ef890eed4e245cb3e5bd6186",
+              "alpha_sha256": "60a06d8c8952b3ea0c1e882548324bb12d5bc2c8c3a932ce6d416898f2222e98",
+              "alpha_min": 0,
+              "alpha_max": 0,
+              "transparent_pixels": 40764,
+              "partial_alpha_pixels": 0
+            },
+            {
+              "attributes": {
+                "x": "0",
+                "y": "122.55",
+                "width": "61.69",
+                "height": "19.19",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                257,
+                80,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                257,
+                80
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "733fdef64602d5f40ef33fefd90a47435301419456bba1d4af1ea1b34ad0f8b7",
+              "alpha_sha256": "a9801b03ad3f07a524f44fca6d8f4a47676bed4724e193ae1c322fa7947124c7",
+              "alpha_min": 0,
+              "alpha_max": 0,
+              "transparent_pixels": 20560,
+              "partial_alpha_pixels": 0
+            },
+            {
+              "attributes": {
+                "x": "61.21",
+                "y": "122.55",
+                "width": "61.93",
+                "height": "19.19",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                80,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                80
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "7e0641cbe478968495127537a641efe6a8172bc6b0ae560bad1d82ad0456d221",
+              "alpha_sha256": "5c1889469f58f1b364c8e8cab1b51c6dd552022b7d97c5d37f7bdec213999c3f",
+              "alpha_min": 0,
+              "alpha_max": 205,
+              "transparent_pixels": 7360,
+              "partial_alpha_pixels": 13280
+            },
+            {
+              "attributes": {
+                "x": "122.65",
+                "y": "122.55",
+                "width": "61.93",
+                "height": "19.19",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                80,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                80
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "c167315d2e09fe1656eef34c9508a9500303b8d50fe6552b6377808b9d5ee61e",
+              "alpha_sha256": "8997907ba802babaf58b06188729231f293a23ec8ef0701eea58940a3f349709",
+              "alpha_min": 191,
+              "alpha_max": 204,
+              "transparent_pixels": 0,
+              "partial_alpha_pixels": 20640
+            },
+            {
+              "attributes": {
+                "x": "184.1",
+                "y": "122.55",
+                "width": "61.93",
+                "height": "19.19",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                80,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                80
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "bacea5ca3ea1be2cdef81bb7b8cf2e8f2bb26f7c4779eb14a4e67ac55e73e8f6",
+              "alpha_sha256": "696d401fcf6daa16bd9d3d05754012686d42f71bad2cf70dee76fb7843c3f8ca",
+              "alpha_min": 0,
+              "alpha_max": 205,
+              "transparent_pixels": 10465,
+              "partial_alpha_pixels": 10175
+            },
+            {
+              "attributes": {
+                "x": "245.54",
+                "y": "122.55",
+                "width": "37.92",
+                "height": "19.19",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                158,
+                80,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                158,
+                80
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "8cca0c68aa64cd4872615b98dccb2f2e9d7f02775bc9d5b560037fbc26f19c66",
+              "alpha_sha256": "8003811dedc689de393392e2849a11a101707ce455700ca6622051f0249ecc2b",
+              "alpha_min": 0,
+              "alpha_max": 0,
+              "transparent_pixels": 12640,
+              "partial_alpha_pixels": 0
+            }
+          ]
+        },
+        "candidate": {
+          "path": "/tmp/m2-476-native/run-02/restarted-managed.svg",
+          "bytes": 259199,
+          "sha256": "a691821c2c638f79ed5dd27fc74ba30457af196cc9f39012513a223094baedd7",
+          "root": {
+            "version": "1.1",
+            "width": "100mm",
+            "height": "50mm",
+            "viewBox": "0 0 283.46456692913387 141.73228346456693"
+          },
+          "groups": [
+            {
+              "id": "Natural_Earth__x2014__Switzerland",
+              "data-name": "Natural Earth \u2014 Switzerland",
+              "data-layer": "Natural Earth \u2014 Switzerland"
+            },
+            {
+              "id": "Mattertal__x2014__tint__x2B__masked_relief",
+              "data-name": "Mattertal \u2014 tint + masked relief",
+              "data-layer": "Mattertal \u2014 tint + masked relief"
+            }
+          ],
+          "counts": {
+            "path": 16,
+            "text": 0,
+            "image": 15
+          },
+          "decoded_image_and_vector_tree_sha256": "a508df47d76c54d0f6a4b6a842614bf894a313ce7e8b2d3533659a450ed88e9e",
+          "overlay_and_image_layout_sha256": "787647ca79ee4bc1f41193c09276875dba8eaef9154f4b90aa79cab7456cb658",
+          "images": [
+            {
+              "attributes": {
+                "x": "0",
+                "y": "0",
+                "width": "61.69",
+                "height": "61.63",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                257,
+                257,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                257,
+                257
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "259ed407692ce420a3c27c9ed3515f5ba1e756c9ac279133e8a53cf21a4d3fd0",
+              "alpha_sha256": "3434048d64829572c06c997e40a20a8494f453e1c84888269a8fb86581f434e6",
+              "alpha_min": 0,
+              "alpha_max": 0,
+              "transparent_pixels": 66049,
+              "partial_alpha_pixels": 0
+            },
+            {
+              "attributes": {
+                "x": "61.21",
+                "y": "0",
+                "width": "61.93",
+                "height": "61.63",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                257,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                257
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "c8be774ade174b5e2a7e02b074e46425c8363f5c331e853199db1099421ada34",
+              "alpha_sha256": "d382af68a4cee68ea88c0b1fae33dcd5021102f307678ad2f13fcef90c3a536a",
+              "alpha_min": 0,
+              "alpha_max": 199,
+              "transparent_pixels": 31979,
+              "partial_alpha_pixels": 34327
+            },
+            {
+              "attributes": {
+                "x": "122.65",
+                "y": "0",
+                "width": "61.93",
+                "height": "61.63",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                257,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                257
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "89cf8c9edf613db9d0f1509f81f13fa640e50f30ffe5e7c638df5b42416be7dd",
+              "alpha_sha256": "80ec6116331fe4fc465068a3ed3cfa9fff4a81f7dda7bb61797966053a413490",
+              "alpha_min": 0,
+              "alpha_max": 193,
+              "transparent_pixels": 12660,
+              "partial_alpha_pixels": 53646
+            },
+            {
+              "attributes": {
+                "x": "184.1",
+                "y": "0",
+                "width": "61.93",
+                "height": "61.63",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                257,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                257
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "3908347468719fe0da602765c39a6897fa9827cd2bce353f87388fa117487488",
+              "alpha_sha256": "3fca6875ded0e2c40894d67acb7851e2b26061c89a9c0cd3ba1b57eb77b407e0",
+              "alpha_min": 0,
+              "alpha_max": 193,
+              "transparent_pixels": 39810,
+              "partial_alpha_pixels": 26496
+            },
+            {
+              "attributes": {
+                "x": "245.54",
+                "y": "0",
+                "width": "37.92",
+                "height": "61.63",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                158,
+                257,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                158,
+                257
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "57fe6c881e20c858cf34cf0b349bf65770331706321885c2b3c346cbccaa068b",
+              "alpha_sha256": "b97a2d5ea328f58c1130fa2056236a796c0f3b68a5999acb3b97c693aab22fc8",
+              "alpha_min": 0,
+              "alpha_max": 0,
+              "transparent_pixels": 40606,
+              "partial_alpha_pixels": 0
+            },
+            {
+              "attributes": {
+                "x": "0",
+                "y": "61.15",
+                "width": "61.69",
+                "height": "61.87",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                257,
+                258,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                257,
+                258
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "d4c5b6fb17159faebb04f064f99bfae82c7a7549c83d6e07553aa0c849753ead",
+              "alpha_sha256": "9b6593d08cc33a1c9e9bfaee069f8a2f333333faf46a1090280c03bea10a46de",
+              "alpha_min": 0,
+              "alpha_max": 0,
+              "transparent_pixels": 66306,
+              "partial_alpha_pixels": 0
+            },
+            {
+              "attributes": {
+                "x": "61.21",
+                "y": "61.15",
+                "width": "61.93",
+                "height": "61.87",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                258,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                258
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "c5ae1ee30a756e645575ed21e2628155f76c09d5a16cd8b7790260aff42d5388",
+              "alpha_sha256": "05c93ec6affef4efa2ddc0b417a2d63f805274405351b2349c4f4a17944592bd",
+              "alpha_min": 0,
+              "alpha_max": 201,
+              "transparent_pixels": 23736,
+              "partial_alpha_pixels": 42828
+            },
+            {
+              "attributes": {
+                "x": "122.65",
+                "y": "61.15",
+                "width": "61.93",
+                "height": "61.87",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                258,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                258
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "5e3c94d41c050d29ea85c4f83b5b17b6715eb5353e24fdbf6de7fab5680bd710",
+              "alpha_sha256": "938e94e8bee571112a24e054d01fad2edc2734e1edb14e70814060e3f51529db",
+              "alpha_min": 181,
+              "alpha_max": 203,
+              "transparent_pixels": 0,
+              "partial_alpha_pixels": 66564
+            },
+            {
+              "attributes": {
+                "x": "184.1",
+                "y": "61.15",
+                "width": "61.93",
+                "height": "61.87",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                258,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                258
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "e9c8e981afe1a2271efcc84605175d9d6591d941811e89c5352ad6fab1b07026",
+              "alpha_sha256": "ec5a2ad783ed9fc1548faa16672d2d66b75af8e4703809e5717cccaac2dd68d6",
+              "alpha_min": 0,
+              "alpha_max": 202,
+              "transparent_pixels": 33540,
+              "partial_alpha_pixels": 33024
+            },
+            {
+              "attributes": {
+                "x": "245.54",
+                "y": "61.15",
+                "width": "37.92",
+                "height": "61.87",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                158,
+                258,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                158,
+                258
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "4a2f4e8e902f860a700b866714b76216f1871ad1ef890eed4e245cb3e5bd6186",
+              "alpha_sha256": "60a06d8c8952b3ea0c1e882548324bb12d5bc2c8c3a932ce6d416898f2222e98",
+              "alpha_min": 0,
+              "alpha_max": 0,
+              "transparent_pixels": 40764,
+              "partial_alpha_pixels": 0
+            },
+            {
+              "attributes": {
+                "x": "0",
+                "y": "122.55",
+                "width": "61.69",
+                "height": "19.19",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                257,
+                80,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                257,
+                80
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "733fdef64602d5f40ef33fefd90a47435301419456bba1d4af1ea1b34ad0f8b7",
+              "alpha_sha256": "a9801b03ad3f07a524f44fca6d8f4a47676bed4724e193ae1c322fa7947124c7",
+              "alpha_min": 0,
+              "alpha_max": 0,
+              "transparent_pixels": 20560,
+              "partial_alpha_pixels": 0
+            },
+            {
+              "attributes": {
+                "x": "61.21",
+                "y": "122.55",
+                "width": "61.93",
+                "height": "19.19",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                80,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                80
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "7e0641cbe478968495127537a641efe6a8172bc6b0ae560bad1d82ad0456d221",
+              "alpha_sha256": "5c1889469f58f1b364c8e8cab1b51c6dd552022b7d97c5d37f7bdec213999c3f",
+              "alpha_min": 0,
+              "alpha_max": 205,
+              "transparent_pixels": 7360,
+              "partial_alpha_pixels": 13280
+            },
+            {
+              "attributes": {
+                "x": "122.65",
+                "y": "122.55",
+                "width": "61.93",
+                "height": "19.19",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                80,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                80
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "c167315d2e09fe1656eef34c9508a9500303b8d50fe6552b6377808b9d5ee61e",
+              "alpha_sha256": "8997907ba802babaf58b06188729231f293a23ec8ef0701eea58940a3f349709",
+              "alpha_min": 191,
+              "alpha_max": 204,
+              "transparent_pixels": 0,
+              "partial_alpha_pixels": 20640
+            },
+            {
+              "attributes": {
+                "x": "184.1",
+                "y": "122.55",
+                "width": "61.93",
+                "height": "19.19",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                258,
+                80,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                258,
+                80
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "bacea5ca3ea1be2cdef81bb7b8cf2e8f2bb26f7c4779eb14a4e67ac55e73e8f6",
+              "alpha_sha256": "696d401fcf6daa16bd9d3d05754012686d42f71bad2cf70dee76fb7843c3f8ca",
+              "alpha_min": 0,
+              "alpha_max": 205,
+              "transparent_pixels": 10465,
+              "partial_alpha_pixels": 10175
+            },
+            {
+              "attributes": {
+                "x": "245.54",
+                "y": "122.55",
+                "width": "37.92",
+                "height": "19.19",
+                "preserveAspectRatio": "none"
+              },
+              "ihdr": [
+                158,
+                80,
+                8,
+                6,
+                0,
+                0,
+                0
+              ],
+              "pixels_per_unit": null,
+              "size": [
+                158,
+                80
+              ],
+              "stored_bands": 4,
+              "decoded_rgba_sha256": "8cca0c68aa64cd4872615b98dccb2f2e9d7f02775bc9d5b560037fbc26f19c66",
+              "alpha_sha256": "8003811dedc689de393392e2849a11a101707ce455700ca6622051f0249ecc2b",
+              "alpha_min": 0,
+              "alpha_max": 0,
+              "transparent_pixels": 12640,
+              "partial_alpha_pixels": 0
+            }
+          ]
+        }
+      }
+    }
+  },
+  "limits": [
+    "All six old cases and three corrected managed cases have byte-exact main files as well as decoded equality.",
+    "Opaque raster alpha includes underlying Natural Earth; SVG embedded image alpha independently includes transparent/partial coverage.",
+    "Canonical CPU warning retained; decoded equality does not assert backend identity or speed."
+  ]
+}
