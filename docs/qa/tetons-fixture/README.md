@@ -136,7 +136,7 @@ the shared export's terrain timings.
 **`carto render` is not used**: like `Session::render_png` it has no prepared
 terrain scene source and draws the map without the relief (warning "layer “Relief”
 requires a prepared terrain scene source"). `carto export` runs the shared
-terrain-aware export (#315). Filed as a separate issue (see the PR).
+terrain-aware export (#315). Filed as #512.
 
 ## Golden and tests
 
@@ -168,10 +168,16 @@ record of an actual local run.
 The shared export runs terrain with `Backend::Auto`. On the recorded M3 Max it ran
 every node on Metal (`metal_nodes` 990, `cpu_nodes` 0 in the receipt's timings), so
 the golden is a Metal rendering. There is no switch that forces the CPU terrain
-backend for an export, so CPU agreement within 0.02 was **not measured** here; a
-Mac without a Metal device would take the CPU path. Repeated Metal runs (Session
-builder twice, CLI recipe) passed against the golden. Debug-build wall time: about
-35 s for the PNG export and 47 s for the Session test.
+backend for an export, so CPU agreement within 0.02 was **not measured** here (#513); a
+Mac without a Metal device would take the CPU path. Repeated Metal runs passed against the golden (the
+Session test twice, the CLI recipe test once). Exact PNG bytes are not a contract:
+three CLI recipe runs from one binary gave two byte-identical PNGs and one that
+differed, all compared perceptually. Debug-build wall time on the M3 Max: 34–54 s
+for the PNG export, about 33 s for the SVG, about 47 s for the Session test and
+about 2 min for the CLI recipe test.
+
+Label warnings recorded in the receipt: PNG, 2 of 11 river labels without room; SVG, 5 of 12 river labels and 1 of 10
+automatic town labels (Colter Bay Village is pinned and not counted).
 
 ### Observed edge effect
 
