@@ -160,11 +160,11 @@ impl InfoArgs {
     }
 }
 
-pub fn run(action: TerrainAction) -> Result<()> {
+pub fn run(action: TerrainAction, events: bool) -> Result<()> {
     let args = match action {
         TerrainAction::Info(args) => args,
-        TerrainAction::Contours(args) => return contours::run(args),
-        TerrainAction::Classes(args) => return classes::run(args),
+        TerrainAction::Contours(args) => return contours::run(args, events),
+        TerrainAction::Classes(args) => return classes::run(args, events),
         TerrainAction::Run(args) => return run_classic(args),
         TerrainAction::Benchmark(args) => return run_benchmark(args),
         TerrainAction::KernelInfo => {
@@ -183,7 +183,7 @@ pub fn run(action: TerrainAction) -> Result<()> {
             );
             return Ok(());
         }
-        TerrainAction::Project(args) => return authoring::run(args),
+        TerrainAction::Project(args) => return authoring::run(args, events),
     };
     let (request, stats) = args.request()?;
     // Inspection has a deliberately small job budget, including reserved native

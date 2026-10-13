@@ -544,6 +544,10 @@ impl Command for PublishDerived {
     fn changes(&self) -> ChangeSet {
         let mut set = ChangeSet::layer(self.id, ChangeFacet::Tree);
         set.add_layer(self.id, ChangeFacet::Data);
+        if self.old_source.is_none() {
+            // A new layer: the group it joins changes too.
+            set.add_parents([self.parent]);
+        }
         set
     }
     fn label(&self) -> String {

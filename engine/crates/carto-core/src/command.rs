@@ -127,6 +127,19 @@ impl ChangeSet {
         }
     }
 
+    /// The [`Tree`](ChangeFacet::Tree) facet of each group in `parents`
+    /// (`None`, the top level, is no layer). A command that moves layers
+    /// into or out of a group changes that group's contents, so a check of
+    /// the group's revision sees it. Only the direct parent is marked, not
+    /// the groups above it, and siblings whose index shifts are not marked
+    /// (nothing of theirs changed): a check that covers a whole subtree
+    /// checks each layer in it, or the document revision.
+    pub fn add_parents(&mut self, parents: impl IntoIterator<Item = Option<LayerId>>) {
+        for parent in parents.into_iter().flatten() {
+            self.add_layer(parent, ChangeFacet::Tree);
+        }
+    }
+
     pub fn merge(&mut self, other: ChangeSet) {
         for (id, facets) in other.layers {
             self.layers.entry(id).or_default().extend(facets);
@@ -277,12 +290,20 @@ impl History {
     /// Revert and drop the commands of the open transaction, if any, so a
     /// transaction that failed part way leaves neither the project, its
     /// revision nor the undo stack changed.
+    ///
+    /// When a revert fails, the commands already applied may have left the
+    /// project changed part way. That is then a commit, as an undo that
+    /// fails part way is: the revision moves on and the change is logged
+    /// with the transaction's change-set, though no undo step is kept.
     fn abort(&mut self, project: &mut Project) -> Result<(), CommandError> {
         self.touched_data = false;
         if let Some(mut t) = self.open.take() {
             self.touched_data = touches_data(&t);
             for cmd in t.commands.iter_mut().rev() {
-                cmd.revert(project)?;
+                if let Err(error) = cmd.revert(project) {
+                    self.commit(project, CommitKind::Apply, &t);
+                    return Err(error);
+                }
             }
         }
         Ok(())
@@ -297,8 +318,9 @@ impl History {
 
     /// Run `f` as one undo step labelled `label`: its commands are recorded
     /// together, as one commit, when it succeeds, and reverted and dropped
-    /// when it fails, so an error never leaves a transaction open, a
-    /// half-applied step on the undo stack or a bumped revision.
+    /// when it fails, so an error never leaves a transaction open or a
+    /// half-applied step on the undo stack, and leaves the revision as it
+    /// was unless reverting fails part way, which is a commit as well.
     ///
     /// The error returned is `f`'s; the transaction is closed even when
     /// reverting one of its commands fails.
@@ -458,6 +480,7 @@ pub struct AddLayer {
 
 impl Command for AddLayer {
     fn changes(&self) -> ChangeSet {
+        // Always at the top level: no group's contents change.
         let mut set = ChangeSet::default();
         set.add_layer_tree(&self.layer, ChangeFacet::Tree);
         set
@@ -505,8 +528,10 @@ impl RemoveLayer {
 impl Command for RemoveLayer {
     fn changes(&self) -> ChangeSet {
         let mut set = ChangeSet::layer(self.id, ChangeFacet::Tree);
-        if let Some((_, _, layer)) = &self.removed {
+        if let Some((parent, _, layer)) = &self.removed {
             set.add_layer_tree(layer, ChangeFacet::Tree);
+            // The group it leaves.
+            set.add_parents([*parent]);
         }
         set
     }
@@ -1003,7 +1028,11 @@ impl MoveLayer {
 
 impl Command for MoveLayer {
     fn changes(&self) -> ChangeSet {
-        ChangeSet::layer(self.id, ChangeFacet::Tree)
+        let mut set = ChangeSet::layer(self.id, ChangeFacet::Tree);
+        // The groups it leaves and joins: their contents change.
+        let from = self.previous.and_then(|(parent, _)| parent);
+        set.add_parents([from, self.parent]);
+        set
     }
 
     fn label(&self) -> String {
@@ -1063,8 +1092,11 @@ impl GroupLayers {
 impl Command for GroupLayers {
     fn changes(&self) -> ChangeSet {
         let mut set = ChangeSet::layer(self.group_id, ChangeFacet::Tree);
-        for (id, ..) in &self.previous {
+        for (id, parent, _) in &self.previous {
             set.add_layer(*id, ChangeFacet::Tree);
+            // The group each layer left; the new group takes the first
+            // one's place, in a parent that is among these.
+            set.add_parents([*parent]);
         }
         set
     }
@@ -1148,10 +1180,12 @@ impl UngroupLayers {
 impl Command for UngroupLayers {
     fn changes(&self) -> ChangeSet {
         let mut set = ChangeSet::layer(self.id, ChangeFacet::Tree);
-        if let Some((_, _, _, children)) = &self.removed {
+        if let Some((_, parent, _, children)) = &self.removed {
             for id in children {
                 set.add_layer(*id, ChangeFacet::Tree);
             }
+            // The group that receives the children.
+            set.add_parents([*parent]);
         }
         set
     }
@@ -1615,6 +1649,102 @@ mod tests {
         });
     }
 
+    /// Renames layer `id` to "Stuck" and cannot put the old name back.
+    #[derive(Debug)]
+    struct RenameStuck(LayerId);
+
+    impl Command for RenameStuck {
+        fn label(&self) -> String {
+            "Rename stuck".into()
+        }
+        fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+            project.layer_mut(self.0).unwrap().name = "Stuck".into();
+            Ok(())
+        }
+        fn revert(&mut self, _: &mut Project) -> Result<(), CommandError> {
+            Err(CommandError::Other("cannot revert".into()))
+        }
+        fn changes(&self) -> ChangeSet {
+            ChangeSet::layer(self.0, ChangeFacet::Tree)
+        }
+    }
+
+    /// A transaction whose abort cannot revert leaves the project changed:
+    /// that is a commit, so a stale check sees it, though no undo step.
+    #[test]
+    fn a_transaction_that_cannot_revert_is_still_a_commit() {
+        let mut p = Project::new("t");
+        let mut h = History::new();
+        let a = add(&mut h, &mut p, "A");
+        h.take_committed();
+        let undo = h.undo_label().map(str::to_owned);
+        let result = h.transaction(&mut p, "Half", |h, p| {
+            h.execute(p, Box::new(RenameStuck(a)))?;
+            h.execute(p, Box::new(Fails))
+        });
+        assert!(matches!(result, Err(CommandError::Other(m)) if m == "refused"));
+        assert!(!h.is_open());
+        assert_eq!(p.layers[0].name, "Stuck", "changed part way");
+        assert_eq!(p.revision, 2);
+        assert_eq!(h.layer_revision(a), 2);
+        let committed = h.take_committed();
+        assert_eq!(committed.len(), 1);
+        assert_eq!(
+            (committed[0].kind, committed[0].label.as_str()),
+            (CommitKind::Apply, "Half")
+        );
+        assert_eq!(committed[0].changes, ChangeSet::layer(a, ChangeFacet::Tree));
+        assert_eq!(h.undo_label().map(str::to_owned), undo, "no undo step");
+
+        // A transaction that reverts cleanly is still no commit.
+        let _ = h.transaction(&mut p, "Clean", |h, p| {
+            h.execute(p, Box::new(RenameLayer::new(a, "B")))?;
+            h.execute(p, Box::new(Fails))
+        });
+        assert_eq!(p.revision, 2);
+        assert!(h.take_committed().is_empty());
+    }
+
+    /// Moving a layer into or out of a group bumps that group's revision,
+    /// so a check of the group's revision sees its contents change (#496).
+    #[test]
+    fn moves_mark_the_groups_they_leave_and_join() {
+        use ChangeFacet::Tree;
+        let mut p = nested();
+        let mut h = History::new_at(7);
+        p.revision = 7;
+        let (a, g, h_group, c) = (id(&p, "A"), id(&p, "G"), id(&p, "H"), id(&p, "C"));
+        let changes = |h: &mut History, p: &mut Project, cmd: Box<dyn Command>| {
+            h.execute(p, cmd).unwrap();
+            let set = h.take_committed().pop().unwrap().changes;
+            set.layers
+                .into_iter()
+                .map(|(id, facets)| {
+                    assert_eq!(facets.into_iter().collect::<Vec<_>>(), [Tree]);
+                    id
+                })
+                .collect::<BTreeSet<_>>()
+        };
+        // C leaves H (inside G) for the top level: H's contents change, G's
+        // own children do not.
+        let moved = changes(&mut h, &mut p, Box::new(MoveLayer::new(c, None, 0)));
+        assert_eq!(moved, [c, h_group].into());
+        assert_eq!((h.layer_revision(h_group), h.layer_revision(g)), (8, 7));
+        // A joins G from the top level.
+        let moved = changes(&mut h, &mut p, Box::new(MoveLayer::new(a, Some(g), 0)));
+        assert_eq!(moved, [a, g].into());
+        assert_eq!(h.layer_revision(g), 9);
+        // Removing C (top level) marks no group; removing A marks G.
+        let removed = changes(&mut h, &mut p, Box::new(RemoveLayer::new(c)));
+        assert_eq!(removed, [c].into());
+        let removed = changes(&mut h, &mut p, Box::new(RemoveLayer::new(a)));
+        assert_eq!(removed, [a, g].into());
+        assert_eq!(h.layer_revision(g), 11);
+        // Undo reports the same set: G's revision moves on again.
+        h.undo(&mut p).unwrap();
+        assert_eq!(h.layer_revision(g), 12);
+    }
+
     fn add(h: &mut History, p: &mut Project, name: &str) -> LayerId {
         let l = layer(name);
         let id = l.id;
@@ -1809,7 +1939,7 @@ mod tests {
             &mut h,
             &mut p,
             Box::new(MoveLayer::new(roads, Some(group), 0)),
-            &[(roads, Tree)],
+            &[(roads, Tree), (group, Tree)],
             &[],
         );
         check(
@@ -1860,14 +1990,14 @@ mod tests {
             &mut h,
             &mut p,
             Box::new(grouped),
-            &[(new_group, Tree), (roads, Tree)],
+            &[(new_group, Tree), (roads, Tree), (group, Tree)],
             &[],
         );
         check(
             &mut h,
             &mut p,
             Box::new(UngroupLayers::new(new_group)),
-            &[(new_group, Tree), (roads, Tree)],
+            &[(new_group, Tree), (roads, Tree), (group, Tree)],
             &[],
         );
         // A group goes and comes back with everything inside it.

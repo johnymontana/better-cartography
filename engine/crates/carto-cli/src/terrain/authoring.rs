@@ -175,7 +175,7 @@ fn node_id(text: String) -> Result<TerrainNodeId> {
     serde_json::from_value(serde_json::Value::String(text)).context("invalid terrain node ID")
 }
 
-pub fn run(args: ProjectArgs) -> Result<()> {
+pub fn run(args: ProjectArgs, events: bool) -> Result<()> {
     let mut session = crate::open_cli_session(&args.package)?;
     let mut added_layer = None;
     let changed = match args.action {
@@ -419,7 +419,7 @@ pub fn run(args: ProjectArgs) -> Result<()> {
         }
     };
     if changed {
-        crate::save_cli_session(&mut session, &args.package)?;
+        crate::save_cli_session(&mut session, &args.package, events)?;
     }
     if let Some(id) = added_layer {
         println!("{id}");

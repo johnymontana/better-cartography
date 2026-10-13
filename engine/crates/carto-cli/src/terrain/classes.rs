@@ -31,7 +31,7 @@ pub struct ClassArgs {
     #[arg(long, default_value = "Terrain classes")]
     name: String,
 }
-pub fn run(args: ClassArgs) -> Result<()> {
+pub fn run(args: ClassArgs, events: bool) -> Result<()> {
     let mut session = crate::open_cli_session(&args.package)?;
     let mut settings = match args.kind {
         Kind::Slope => ClassSettings::slope(),
@@ -53,7 +53,7 @@ pub fn run(args: ClassArgs) -> Result<()> {
         .context("preparing full-AOI class polygons")?;
     let descriptor = prepared.descriptor().clone();
     let layer = session.commit_classes(prepared, &args.name)?;
-    crate::save_cli_session(&mut session, &args.package)?;
+    crate::save_cli_session(&mut session, &args.package, events)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({"layer_id":layer.id,

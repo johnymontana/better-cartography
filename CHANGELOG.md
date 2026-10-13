@@ -22,8 +22,9 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   schema 5; older packages get an id on first open). Every commit, undo and redo
   bumps the revision, layers carry their own revisions, and typed change events
   with a declared origin reach an FFI observer and `carto --events`; `carto
-  describe <package>` prints the document card. Save As forks the identity,
-  keeping the original as parent; transactions no longer join one held open (#496).
+  describe <package>` prints the document card. Save As, Save To and Duplicate give
+  the copy its own identity with the original as parent (a failed Save As changes
+  nothing); transactions no longer join one held open (#496).
 
 - Draw terrain relief through the shared canvas layer stack, with bounded background
   work, compatible Preview/Final continuity, explicit fallback/error status, and

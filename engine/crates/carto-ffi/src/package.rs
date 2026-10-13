@@ -21,6 +21,29 @@ impl PreparedPackageContents {
             .write_contents(Path::new(&destination), original.as_deref().map(Path::new))?;
         Ok(())
     }
+
+    /// The same contents as a copy with its own identity, for Save As and
+    /// Save To (#496): a new document id, this one's as its parent. The
+    /// engine is not changed; after a Save As succeeds, pass the copy to
+    /// `Engine.adopt_document_identity`.
+    pub fn with_new_document_identity(&self) -> Result<Arc<PreparedPackageContents>, EngineError> {
+        Ok(Arc::new(PreparedPackageContents {
+            contents: self.contents.with_new_document_identity()?,
+        }))
+    }
+
+    /// The document id these contents write.
+    pub fn document_id(&self) -> String {
+        self.contents.project().document_id.to_string()
+    }
+
+    /// The parent document id these contents write, if any.
+    pub fn parent_document_id(&self) -> Option<String> {
+        self.contents
+            .project()
+            .parent_document_id
+            .map(|id| id.to_string())
+    }
 }
 
 #[uniffi::export]

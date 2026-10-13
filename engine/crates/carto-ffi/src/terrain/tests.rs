@@ -34,10 +34,7 @@ fn import(engine: &Engine, options: TerrainImportOptions) -> String {
     let pending = engine.begin_terrain_import(options, control).unwrap();
     let before = engine.project_json().unwrap();
     let prepared = pending.prepare().unwrap();
-    assert_eq!(
-        crate::content_json(&engine.project_json().unwrap()),
-        crate::content_json(&before)
-    );
+    assert_eq!(engine.project_json().unwrap(), before);
     assert!(pending.prepare().is_err());
     let layer = engine
         .commit_prepared_terrain(prepared.clone(), "Relief".into())
@@ -191,10 +188,7 @@ fn native_typed_import_equals_session_contract_and_survives_save_as_without_orig
     reopened
         .open_package(copy.to_str().unwrap().into())
         .unwrap();
-    assert_eq!(
-        crate::content_json(&reopened.project_json().unwrap()),
-        crate::content_json(&saved)
-    );
+    assert_eq!(reopened.project_json().unwrap(), saved);
     assert!(
         reopened
             .verify_terrain_sources(id, TerrainOperationControl::new().unwrap())
@@ -229,10 +223,7 @@ fn native_canceled_closed_and_locked_preparation_cannot_commit_or_register_histo
                     .is_err()
             );
         }
-        assert_eq!(
-            crate::content_json(&engine.project_json().unwrap()),
-            crate::content_json(&before)
-        );
+        assert_eq!(engine.project_json().unwrap(), before);
         assert!(!engine.can_undo());
     }
 }
@@ -249,10 +240,7 @@ fn native_gesture_presets_and_invalid_pipeline_use_one_shared_history() {
             .preview_terrain_map_scale(token.clone(), 30_000. + f64::from(i))
             .unwrap();
     }
-    assert_eq!(
-        crate::content_json(&engine.project_json().unwrap()),
-        crate::content_json(&before)
-    );
+    assert_eq!(engine.project_json().unwrap(), before);
     assert!(engine.commit_terrain_edit(token.clone()).unwrap());
     assert!(engine.commit_terrain_edit(token).is_err());
     assert_eq!(
@@ -296,10 +284,7 @@ fn native_gesture_presets_and_invalid_pipeline_use_one_shared_history() {
             .is_empty()
     );
     assert!(engine.set_terrain_pipeline(id, bad).is_err());
-    assert_eq!(
-        crate::content_json(&engine.project_json().unwrap()),
-        crate::content_json(&good)
-    );
+    assert_eq!(engine.project_json().unwrap(), good);
 }
 
 #[test]

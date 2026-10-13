@@ -56,7 +56,7 @@ pub(super) fn parse_aoi(text: &str) -> std::result::Result<GridWindow, String> {
         height: values[3].try_into().map_err(|_| "invalid AOI height")?,
     })
 }
-pub fn run(args: ContourArgs) -> Result<()> {
+pub fn run(args: ContourArgs, events: bool) -> Result<()> {
     let mut session = crate::open_cli_session(&args.package)?;
     let spec = ContourSpec {
         source: args.source.parse()?,
@@ -84,7 +84,7 @@ pub fn run(args: ContourArgs) -> Result<()> {
         .context("preparing full-AOI contours")?;
     let descriptor = prepared.descriptor().clone();
     let layer = session.commit_contours(prepared, &args.name)?;
-    crate::save_cli_session(&mut session, &args.package)?;
+    crate::save_cli_session(&mut session, &args.package, events)?;
     println!(
         "{}",
         serde_json::to_string_pretty(

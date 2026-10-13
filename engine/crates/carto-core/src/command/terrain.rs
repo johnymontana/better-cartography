@@ -149,6 +149,14 @@ mod tests {
             })),
         )
         .unwrap();
+        // A terrain edit changes that layer's terrain facet only (#496).
+        let committed = h.take_committed();
+        assert_eq!(committed.len(), 1);
+        assert_eq!(
+            committed[0].changes,
+            ChangeSet::layer(id, ChangeFacet::Terrain)
+        );
+        assert_eq!(h.layer_revision(id), 1);
         let applied = project.clone();
         h.undo(&mut project).unwrap();
         assert_eq!(

@@ -22,7 +22,8 @@ mod terrain;
 struct Cli {
     /// Print each change a mutating command commits as one JSON line on
     /// stdout (`{"revision":…,"origin":"cli",…}`), just before the package
-    /// is saved.
+    /// is saved: after what the command prints before saving, before the
+    /// line it prints once the save succeeded.
     #[arg(long, global = true)]
     events: bool,
     #[command(subcommand)]
@@ -733,7 +734,7 @@ fn scale_range_text(min: Option<f64>, max: Option<f64>) -> String {
 /// `carto layer <package> <layer> [changes]`: each change is one engine
 /// step; the package is saved once, only when all of them succeeded and
 /// something changed.
-fn edit_layer(edit: LayerEdit) -> Result<()> {
+fn edit_layer(edit: LayerEdit, events: bool) -> Result<()> {
     let (Some(package), Some(layer)) = (edit.package, edit.layer) else {
         anyhow::bail!("give a package and a layer id");
     };
@@ -781,13 +782,13 @@ fn edit_layer(edit: LayerEdit) -> Result<()> {
     if changes.is_empty() {
         println!("layer “{name}” is unchanged");
     } else {
-        save_cli_session(&mut s, &package)?;
+        save_cli_session(&mut s, &package, events)?;
         println!("updated layer “{name}”: {}", changes.join(", "));
     }
     Ok(())
 }
 
-fn layer_action(action: LayerAction) -> Result<()> {
+fn layer_action(action: LayerAction, events: bool) -> Result<()> {
     match action {
         LayerAction::Move {
             package,
@@ -800,7 +801,7 @@ fn layer_action(action: LayerAction) -> Result<()> {
             if s.move_layer(&layer, parent.as_deref(), index)
                 .context("moving the layer")?
             {
-                save_cli_session(&mut s, &package)?;
+                save_cli_session(&mut s, &package, events)?;
                 println!("moved layer “{name}”");
             } else {
                 println!("layer “{name}” is already there");
@@ -813,20 +814,20 @@ fn layer_action(action: LayerAction) -> Result<()> {
         } => {
             let mut s = open_cli_session(&package)?;
             let group = s.group_layers(&layers, &name).context("grouping")?;
-            save_cli_session(&mut s, &package)?;
+            save_cli_session(&mut s, &package, events)?;
             println!("added group “{}” id={}", group.name, group.id);
         }
         LayerAction::Ungroup { package, layer } => {
             let mut s = open_cli_session(&package)?;
             let name = s.layer(&layer)?.name;
             s.ungroup_layer(&layer).context("ungrouping")?;
-            save_cli_session(&mut s, &package)?;
+            save_cli_session(&mut s, &package, events)?;
             println!("ungrouped “{name}”");
         }
         LayerAction::Remove { package, layers } => {
             let mut s = open_cli_session(&package)?;
             let n = s.remove_layers(&layers).context("removing")?;
-            save_cli_session(&mut s, &package)?;
+            save_cli_session(&mut s, &package, events)?;
             println!("removed {n} layer{}", if n == 1 { "" } else { "s" });
         }
     }
@@ -1329,15 +1330,15 @@ fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
-    EVENTS.store(cli.events, std::sync::atomic::Ordering::Relaxed);
+    let events = cli.events;
     match cli.command {
-        Command::Terrain { action } => terrain::run(action)?,
+        Command::Terrain { action } => terrain::run(action, events)?,
         Command::New { package, name, crs } => {
             let mut s = new_cli_session(name);
             if let Some(crs) = crs {
                 s.set_crs(&crs).context("setting the CRS")?;
             }
-            save_cli_session(&mut s, &package)?;
+            save_cli_session(&mut s, &package, events)?;
             println!("created {}", package.display());
         }
         Command::Add {
@@ -1398,7 +1399,7 @@ fn main() -> Result<()> {
                 )
                 .context("importing")?
             };
-            save_cli_session(&mut s, &package)?;
+            save_cli_session(&mut s, &package, events)?;
             println!(
                 "added layer “{}” ({}) id={}",
                 layer.name, layer.kind, layer.id
@@ -1506,7 +1507,7 @@ fn main() -> Result<()> {
                 None => println!("{}", s.crs()),
                 Some(crs) => {
                     if s.set_crs(&crs).context("setting the CRS")? {
-                        save_cli_session(&mut s, &package)?;
+                        save_cli_session(&mut s, &package, events)?;
                         println!("changed the map CRS to {}", s.crs());
                     } else {
                         println!("the map CRS is already {}", s.crs());
@@ -1617,7 +1618,7 @@ fn main() -> Result<()> {
                     prefix.as_deref(),
                 )
                 .context("joining table")?;
-            save_cli_session(&mut session, &package)?;
+            save_cli_session(&mut session, &package, events)?;
             println!(
                 "matched {}, unmatched layer rows {}, unmatched file rows {}",
                 summary.matched, summary.unmatched_layer_rows, summary.unmatched_other_rows
@@ -1677,7 +1678,7 @@ fn main() -> Result<()> {
                     )
                 }
             };
-            save_cli_session(&mut s, &package)?;
+            save_cli_session(&mut s, &package, events)?;
             println!("{done}");
         }
         Command::Style {
@@ -1722,7 +1723,7 @@ fn main() -> Result<()> {
             }
             .context("setting style")?;
             if changed {
-                save_cli_session(&mut s, &package)?;
+                save_cli_session(&mut s, &package, events)?;
                 println!("updated the style of layer {layer}");
             } else {
                 println!("the style of layer {layer} is unchanged");
@@ -1775,7 +1776,7 @@ fn main() -> Result<()> {
                 .set_label_override(&layer, feature, o)
                 .context("setting the label override")?;
             if changed {
-                save_cli_session(&mut s, &package)?;
+                save_cli_session(&mut s, &package, events)?;
                 println!("updated the label of feature {feature} of layer {layer}");
             } else {
                 println!("the label of feature {feature} of layer {layer} is unchanged");
@@ -1800,7 +1801,7 @@ fn main() -> Result<()> {
                 None => "every label".to_string(),
             };
             if changed {
-                save_cli_session(&mut s, &package)?;
+                save_cli_session(&mut s, &package, events)?;
                 println!("{which} of layer {layer} is placed automatically again");
             } else {
                 println!("{which} of layer {layer} had no override");
@@ -1842,7 +1843,7 @@ fn main() -> Result<()> {
                 .apply_style_preset(&layer, &preset)
                 .context("applying style preset")?;
             if changed {
-                save_cli_session(&mut s, &package)?;
+                save_cli_session(&mut s, &package, events)?;
                 println!("applied the {preset} preset to layer {layer}");
             } else {
                 println!("the style of layer {layer} is unchanged");
@@ -1877,8 +1878,8 @@ fn main() -> Result<()> {
         Command::Layer(LayerArgs {
             action: Some(action),
             ..
-        }) => layer_action(action)?,
-        Command::Layer(LayerArgs { action: None, edit }) => edit_layer(edit)?,
+        }) => layer_action(action, events)?,
+        Command::Layer(LayerArgs { action: None, edit }) => edit_layer(edit, events)?,
         Command::Asset {
             action: AssetAction::Add { package, file },
         } => {
@@ -2081,9 +2082,6 @@ fn export_legacy(
     Ok(())
 }
 
-/// Whether `--events` was given; see [`save_cli_session`].
-static EVENTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 /// Open a package for a command: its changes are the CLI's (#496).
 pub(crate) fn open_cli_session(package: &std::path::Path) -> Result<Session> {
     let mut s = Session::open_package(package).context("opening package")?;
@@ -2098,12 +2096,19 @@ fn new_cli_session(name: String) -> Session {
     s
 }
 
-/// Save a command's changes: with `--events`, print each change the
-/// command committed as one JSON line first.
-pub(crate) fn save_cli_session(s: &mut Session, package: &std::path::Path) -> Result<()> {
-    let events = s.take_change_events();
-    if EVENTS.load(std::sync::atomic::Ordering::Relaxed) {
-        for event in &events {
+/// Save a command's changes. With `events` (`--events`), first print each
+/// change the command committed as one JSON line: before the package is
+/// saved, and so before the line a command prints once the save succeeded
+/// (`changed the map CRS to …`), which is never printed for a failed save.
+/// Lines a command prints before it saves come first.
+pub(crate) fn save_cli_session(
+    s: &mut Session,
+    package: &std::path::Path,
+    events: bool,
+) -> Result<()> {
+    let committed = s.take_change_events();
+    if events {
+        for event in &committed {
             println!("{}", serde_json::to_string(event)?);
         }
     }

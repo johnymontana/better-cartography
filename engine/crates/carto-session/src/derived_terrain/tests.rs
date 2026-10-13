@@ -538,3 +538,42 @@ fn metadata_only_table_aliases_cannot_mutate_generation_data_and_survive_save_pr
             .is_some()
     );
 }
+
+/// Terrain presets are a document change, a derived layer is the new
+/// layer's tree and data, and neither touches the terrain source's own
+/// revision (#496).
+#[test]
+fn terrain_presets_and_derived_layers_report_what_they_change() {
+    use crate::revision::ChangeFacet;
+    let (_dir, mut s, id) = session();
+    s.take_change_events();
+    let terrain = id.to_string();
+    let source_revision = s.layer_revision(&terrain).unwrap();
+    assert!(s.save_terrain_preset(&terrain, "Mine").unwrap());
+    let events = s.take_change_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].document, [ChangeFacet::Document]);
+    assert!(events[0].layers.is_empty());
+    assert_eq!(s.layer_revision(&terrain).unwrap(), source_revision);
+
+    let pending = s
+        .snapshot_contours(spec(id), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let layer = s.commit_contours(pending, "Contours").unwrap();
+    let events = s.take_change_events();
+    assert_eq!(events.len(), 1, "one commit");
+    assert!(events[0].document.is_empty());
+    let changed: Vec<_> = events[0]
+        .layers
+        .iter()
+        .map(|l| (l.id.to_string(), l.facets.clone()))
+        .collect();
+    assert_eq!(
+        changed,
+        [(layer.id.clone(), vec![ChangeFacet::Tree, ChangeFacet::Data])]
+    );
+    assert_eq!(s.layer_revision(&layer.id).unwrap(), s.revision());
+    assert_eq!(s.layer_revision(&terrain).unwrap(), source_revision);
+}

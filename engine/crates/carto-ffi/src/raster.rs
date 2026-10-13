@@ -584,10 +584,7 @@ mod tests {
         let prepared = engine
             .prepare_raster_style(layer.id.clone(), style.clone())
             .unwrap();
-        assert_eq!(
-            crate::content_json(&engine.project_json().unwrap()),
-            crate::content_json(&before)
-        );
+        assert_eq!(engine.project_json().unwrap(), before);
         assert!(
             engine
                 .apply_prepared_raster_style(layer.id.clone(), prepared.clone())

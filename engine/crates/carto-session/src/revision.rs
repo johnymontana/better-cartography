@@ -213,15 +213,27 @@ impl Session {
     }
 
     /// Keep the revision moving forward when this session replaces one of
-    /// the same document (`document`, at `revision`): a revert reopens the
+    /// the same document (`document`, at `revision`). A revert reopens the
     /// saved file, whose revision may be one a caller already saw with
-    /// other content, so it continues at `revision + 1` instead. Every layer
-    /// then reports that revision. A different document keeps its own.
+    /// other content, so the replacement continues one past the higher of
+    /// the two, every layer reports that revision, and it is one change
+    /// event: kind `apply`, label "Replace document", every document facet
+    /// and no layer list, which consumers read as "anything may have
+    /// changed" (re-read the document). A different document keeps its
+    /// own revision and is no event: an observer reads `document_id` and
+    /// `revision` after opening one.
     pub fn continue_revision(&mut self, document: DocumentId, revision: u64) {
-        if self.project.document_id == document && self.project.revision <= revision {
-            self.project.revision = revision + 1;
-            self.history = carto_core::command::History::new_at(self.project.revision);
+        if self.project.document_id != document {
+            return;
         }
+        let base = self.project.revision.max(revision);
+        self.project.revision = base;
+        self.history = carto_core::command::History::new_at(base + 1);
+        self.history.note_external_change(
+            &mut self.project,
+            "Replace document",
+            ChangeSet::whole_document(),
+        );
     }
 
     /// Give the document a new identity, the old one becoming its parent
@@ -229,16 +241,22 @@ impl Session {
     /// `document`) and records no undo step: undo never gives a copy back
     /// its original's identity.
     pub fn fork_document_identity(&mut self) -> DocumentId {
-        let parent = self.project.document_id;
         let id = DocumentId::new();
+        self.set_document_identity(id);
+        id
+    }
+
+    /// Become document `id`, the current one becoming its parent: the
+    /// commit [`fork_document_identity`](Self::fork_document_identity)
+    /// and [`adopt_document_identity`](Self::adopt_document_identity) make.
+    pub(crate) fn set_document_identity(&mut self, id: DocumentId) {
+        self.project.parent_document_id = Some(self.project.document_id);
         self.project.document_id = id;
-        self.project.parent_document_id = Some(parent);
         self.history.note_external_change(
             &mut self.project,
             "New document identity",
             ChangeSet::document(ChangeFacet::Document),
         );
-        id
     }
 }
 
@@ -450,6 +468,25 @@ mod tests {
         app.load_project_json(&saved).unwrap();
         assert_eq!((app.document_id(), app.revision()), (id, 5));
         assert_eq!(app.layer_revision(&b.id).unwrap(), 5);
+        // Replacing the same document is one whole-document event.
+        let replaced = app.take_change_events();
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(
+            (
+                replaced[0].revision,
+                replaced[0].kind,
+                replaced[0].label.as_str()
+            ),
+            (5, ChangeKind::Apply, "Replace document")
+        );
+        assert_eq!(replaced[0].document, ChangeFacet::ALL);
+        assert!(replaced[0].layers.is_empty());
+        // A saved revision above the current one moves on from it.
+        let mut ahead: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        ahead["revision"] = 40.into();
+        app.load_project_json(&ahead.to_string()).unwrap();
+        assert_eq!(app.revision(), 41);
+        assert_eq!(app.take_change_events()[0].revision, 41);
         let mut reopened = Session::open_package(&package).unwrap();
         assert_eq!(reopened.revision(), 3);
         reopened.continue_revision(id, 5);
@@ -481,6 +518,100 @@ mod tests {
         );
         let json: serde_json::Value = serde_json::from_str(&s.project_json().unwrap()).unwrap();
         assert_eq!(json["parent_document_id"], original.to_string());
+    }
+
+    /// Save As writes a copy with its own identity and the session takes it
+    /// on only when told the save succeeded; Save To and a failed Save As
+    /// leave the open document's identity alone.
+    #[test]
+    fn a_saved_copy_gets_its_own_identity_and_only_an_adopted_one_changes_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Session::new("t");
+        s.import_vector(&square(&dir), None).unwrap();
+        s.take_change_events();
+        let (original, revision) = (s.document_id(), s.revision());
+        let contents = s
+            .complete_package_write(s.snapshot_package_write().unwrap().prepare().unwrap())
+            .unwrap();
+        assert_eq!(contents.project().document_id, original);
+        let copy = contents.with_new_document_identity().unwrap();
+        let written = copy.project().clone();
+        assert_ne!(written.document_id, original);
+        assert_eq!(written.parent_document_id, Some(original));
+        assert_eq!(written.revision, revision + 1);
+        let package = dir.path().join("Copy.bcarto");
+        copy.write_atomic(&package, None).unwrap();
+        let reopened = Session::open_package(&package).unwrap();
+        assert_eq!(
+            (reopened.document_id(), reopened.parent_document_id()),
+            (written.document_id, Some(original))
+        );
+        // Writing the copy changed nothing in the session (a failed Save
+        // As or a Save To stops here).
+        assert_eq!((s.document_id(), s.revision()), (original, revision));
+        assert!(s.take_change_events().is_empty());
+
+        // Adopting it (a Save As that succeeded) is the fork's commit.
+        assert!(s.adopt_document_identity(&copy));
+        assert_eq!(
+            (s.document_id(), s.parent_document_id(), s.revision()),
+            (written.document_id, Some(original), revision + 1)
+        );
+        let events = s.take_change_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].document, [ChangeFacet::Document]);
+        assert!(!s.adopt_document_identity(&copy), "adopted once");
+        // Contents of another session never relabel this one.
+        let other = Session::new("other");
+        let foreign = other
+            .complete_package_write(other.snapshot_package_write().unwrap().prepare().unwrap())
+            .unwrap()
+            .with_new_document_identity()
+            .unwrap();
+        assert!(!s.adopt_document_identity(&foreign));
+        assert_eq!(s.document_id(), written.document_id);
+    }
+
+    /// Column edits and joins change only their layer's data facet.
+    #[test]
+    fn data_commands_change_only_their_layer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = square(&dir);
+        let mut s = Session::new("t");
+        let a = s.import_vector(&path, Some("A")).unwrap();
+        let b = s.import_vector(&path, Some("B")).unwrap();
+        s.take_change_events();
+        let b_revision = s.layer_revision(&b.id).unwrap();
+        let only_a = |s: &mut Session| {
+            let events = s.take_change_events();
+            assert_eq!(events.len(), 1, "one commit");
+            assert!(events[0].document.is_empty(), "{:?}", events[0]);
+            assert_eq!(
+                events[0]
+                    .layers
+                    .iter()
+                    .map(|l| (l.id.to_string(), l.facets.clone()))
+                    .collect::<Vec<_>>(),
+                [(a.id.clone(), vec![ChangeFacet::Data])],
+                "{}",
+                events[0].label
+            );
+            assert_eq!(s.layer_revision(&a.id).unwrap(), s.revision());
+            assert_eq!(s.layer_revision(&b.id).unwrap(), b_revision);
+        };
+        s.add_column(&a.id, "n", Some("INTEGER"), "1").unwrap();
+        only_a(&mut s);
+        s.set_column(&a.id, "n", "2").unwrap();
+        only_a(&mut s);
+        s.drop_column(&a.id, "n").unwrap();
+        only_a(&mut s);
+        let csv = dir.path().join("extra.csv");
+        std::fs::write(&csv, "name,extra\na,7\n").unwrap();
+        s.join_table(&a.id, &csv, "name", "name", None, None)
+            .unwrap();
+        only_a(&mut s);
+        s.undo().unwrap();
+        only_a(&mut s);
     }
 
     #[test]
