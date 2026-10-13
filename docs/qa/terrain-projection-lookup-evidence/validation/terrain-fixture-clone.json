@@ -1,0 +1,26 @@
+{
+  "source": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/testdata/downloads/terrain",
+  "destination": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/testdata/downloads/terrain",
+  "method": "APFS clone; all destination files independently SHA256 checked",
+  "file_count": 15,
+  "bytes": 63407880,
+  "hashes": {
+    "alps-mattertal.tif": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+    "coast-somme.tif": "543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24",
+    "references/alps-mattertal/contours.geojson": "d2e7d1288743648da28f3b87127380c5fb895e92a95b6432a188901d348120a7",
+    "references/alps-mattertal/dem.tif": "0d9ff709fc8c70f9d459ddcbc40c2157afcd9292290542d1c5f98a48c07a4aea",
+    "references/alps-mattertal/hillshade.tif": "0d4ef606185cceefbdfdbd22ca83f9b2b8df755de73b5e82e57332766bc9f6d7",
+    "references/alps-mattertal/reference.json": "11db79e02e71434030077270b5956e7962ab98643d07259566cfb6ee5449b316",
+    "references/coast-somme/contours.geojson": "4138e1119f6565296d62a11a3757b5c5bebcfcc770d0c9cf6a957874f3f04789",
+    "references/coast-somme/dem.tif": "54492561ce2ff9155d31fe6e327e58b35affc32d5ce2ee3f77251546d89ba4dc",
+    "references/coast-somme/hillshade.tif": "1851831c8ceb760bc97d82de943a141d519cd64fbc48eaa03e304a3ef630d08d",
+    "references/coast-somme/reference.json": "3db3695f38e05b1dd3eb036fb241be49cb7362118b6e20d8c3f5121e9062c882",
+    "sources/N46_00_E007_00.tif": "426e3d1492d94e4f23d444843f852ff5be675da5c4c14e661b5642006864047d",
+    "sources/N50_00_E001_00.tif": "40872a8107b95a2f06b0cdd234fb00bef89bacdccfeb5214bfacfaf784c79f18",
+    "tiles/12-2133-1454.png": "ab2538660f9bb3877fce000af1c2b67588ba346047d79cc24a5fda23084eb29c",
+    "tiles/12-2134-1454.png": "940d21832d632e5666de028c3537a1a4e0ea14366993095c3a8e319d43bc797e",
+    "tiles/mosaic-f32le.bin": "1af83a4bc72f2e828af091151f34e061f4173dc0ce6486d6379682d5877dea00"
+  },
+  "pinned_window_hashes_match_recipe": true,
+  "source_unchanged": true
+}

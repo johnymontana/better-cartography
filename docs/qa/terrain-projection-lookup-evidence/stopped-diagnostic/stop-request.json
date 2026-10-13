@@ -1,0 +1,4 @@
+{
+  "reason": "Root-directed stop: session-only feature selection caused a fresh libduckdb native compile; preserve and retry original workspace feature union.",
+  "process_group": 54199
+}

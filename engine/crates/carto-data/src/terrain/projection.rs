@@ -110,25 +110,24 @@ unsafe extern "C" {
     ) -> c_int;
 }
 unsafe extern "C" fn quiet(_: *mut c_void, _: c_int, _: *const c_char) {}
-struct Context(*mut c_void);
+struct Context(*mut c_void, Option<Vec<CString>>);
 impl Context {
     fn new() -> Result<Self> {
+        let paths = crate::runtime::projection_search_paths()
+            .map_err(|error| invalid(error.to_string()))?;
         let context = unsafe { proj_context_create() };
         if context.is_null() {
             return Err(invalid("PROJ context creation failed"));
         }
-        let result = Self(context);
+        let result = Self(context, paths);
         unsafe {
             proj_context_set_enable_network(context, 0);
             proj_log_func(context, std::ptr::null_mut(), Some(quiet));
-            let paths = gdal_sys::OSRGetPROJSearchPaths();
-            if !paths.is_null() {
-                let mut n = 0;
-                while n < 128 && !(*paths.add(n)).is_null() {
-                    n += 1;
-                }
-                proj_context_set_search_paths(context, n as c_int, paths.cast());
-                gdal_sys::CSLDestroy(paths);
+            if let Some(paths) = &result.1 {
+                let pointers: Vec<_> = paths.iter().map(|path| path.as_ptr()).collect();
+                // PROJ copies strings into this context. The owned originals are
+                // retained for diagnostics, never borrowed from proj_info().
+                proj_context_set_search_paths(context, pointers.len() as c_int, pointers.as_ptr());
             }
         }
         Ok(result)
@@ -164,30 +163,24 @@ impl Context {
     fn database(&self) -> Result<PathBuf> {
         let path = unsafe { proj_context_get_database_path(self.0) };
         if path.is_null() {
-            let paths = unsafe { gdal_sys::OSRGetPROJSearchPaths() };
-            let mut locations = Vec::new();
-            if !paths.is_null() {
-                for index in 0..128 {
-                    let value = unsafe { *paths.add(index) };
-                    if value.is_null() {
-                        break;
-                    }
-                    locations.push(
-                        Path::new(
-                            &unsafe { CStr::from_ptr(value) }
-                                .to_string_lossy()
-                                .into_owned(),
-                        )
-                        .join("proj.db")
-                        .display()
-                        .to_string(),
-                    );
-                }
-                unsafe { gdal_sys::CSLDestroy(paths) };
-            }
+            let locations = self.1.as_ref().map_or_else(
+                || "native context defaults (no explicit startup override)".to_owned(),
+                |paths| {
+                    paths
+                        .iter()
+                        .map(|path| {
+                            Path::new(path.to_string_lossy().as_ref())
+                                .join("proj.db")
+                                .display()
+                                .to_string()
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                },
+            );
             return Err(invalid(format!(
                 "Required local projection resource proj.db is unavailable (lookup: {}). Restore the recorded PROJ installation and restart the app before retrying; no alternate transform is selected.",
-                locations.join(", ")
+                locations
             )));
         }
         Ok(PathBuf::from(
@@ -1184,6 +1177,165 @@ mod tests {
     }
 
     #[test]
+    fn default_context_lookup_survives_concurrent_native_version_queries() {
+        const CHILD: &str = "CARTO_490_DEFAULT_CONTEXT_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "terrain::projection::tests::default_context_lookup_survives_concurrent_native_version_queries",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env_remove("PROJ_DATA")
+                .env_remove("PROJ_LIB")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains("running 1 test"));
+            return;
+        }
+        // No GDAL search-path setter: that would bypass the original vulnerable
+        // default-getter branch. All native objects remain local to their thread.
+        assert!(crate::runtime::projection_search_paths().unwrap().is_none());
+        let expected = Context::new().unwrap().database().unwrap();
+        let control = TerrainReadControl::new(64 << 20).unwrap();
+        let original_hash = sha_file(&expected, &control).unwrap();
+        let mut version = (0, 0, 0);
+        unsafe { gdal_sys::OSRGetPROJVersion(&mut version.0, &mut version.1, &mut version.2) };
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let churn = scope.spawn(|| {
+                start.wait();
+                // Bounded work, not a latency assertion or a guaranteed scheduler
+                // interleaving. The retained installed-native probe proves red.
+                for _ in 0..1_000_000 {
+                    let mut actual = (0, 0, 0);
+                    unsafe {
+                        gdal_sys::OSRGetPROJVersion(&mut actual.0, &mut actual.1, &mut actual.2)
+                    };
+                    assert_eq!(actual, version);
+                }
+            });
+            start.wait();
+            for index in 0..2_000 {
+                let context = Context::new().unwrap();
+                assert!(context.1.is_none());
+                assert_eq!(context.database().unwrap(), expected, "lookup {index}");
+            }
+            churn.join().unwrap();
+        });
+        assert_eq!(Context::new().unwrap().database().unwrap(), expected);
+        assert_eq!(sha_file(&expected, &control).unwrap(), original_hash);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn startup_projection_paths_preserve_precedence_and_refuse_fallback() {
+        const CHILD: &str = "CARTO_490_CONFIG_CHILD";
+        const PRIVATE: &str = "CARTO_490_CONFIG_PRIVATE";
+        let Ok(mode) = std::env::var(CHILD) else {
+            let installed = Context::new().unwrap().database().unwrap();
+            let private = tempfile::tempdir().unwrap();
+            std::fs::copy(installed, private.path().join("proj.db")).unwrap();
+            let paths = format!(
+                ":{}::{}:",
+                private.path().join("first-missing").display(),
+                private.path().display()
+            );
+            for mode in ["data", "lib", "cpl", "missing", "empty", "too-many"] {
+                let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+                command.args([
+                    "--exact",
+                    "terrain::projection::tests::startup_projection_paths_preserve_precedence_and_refuse_fallback",
+                    "--nocapture",
+                ]).env(CHILD, mode).env(PRIVATE, private.path())
+                    .env_remove("PROJ_DATA").env_remove("PROJ_LIB");
+                match mode {
+                    "data" => {
+                        command
+                            .env("PROJ_DATA", &paths)
+                            .env("PROJ_LIB", "/must-not-use-proj-lib");
+                    }
+                    "lib" => {
+                        command.env("PROJ_LIB", &paths);
+                    }
+                    "cpl" => {
+                        command.env("PROJ_DATA", "/must-not-use-env-proj-data");
+                    }
+                    "missing" => {
+                        command
+                            .env("PROJ_DATA", private.path().join("absent"))
+                            .env("PROJ_LIB", private.path());
+                    }
+                    "empty" => {
+                        command.env("PROJ_DATA", "").env("PROJ_LIB", private.path());
+                    }
+                    "too-many" => {
+                        command.env("PROJ_DATA", vec!["/unavailable"; 129].join(":"));
+                    }
+                    _ => unreachable!(),
+                }
+                let output = command.output().unwrap();
+                assert!(
+                    output.status.success(),
+                    "{mode}: {}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert!(String::from_utf8_lossy(&output.stdout).contains("running 1 test"));
+            }
+            return;
+        };
+        let private = PathBuf::from(std::env::var_os(PRIVATE).unwrap());
+        if mode == "cpl" {
+            // Process-local startup configuration, before any native/runtime use.
+            gdal::config::set_config_option("PROJ_DATA", private.to_str().unwrap()).unwrap();
+        }
+        if matches!(mode.as_str(), "empty" | "too-many") {
+            let error = match Context::new() {
+                Ok(_) => panic!("invalid override accepted"),
+                Err(error) => error,
+            };
+            assert!(
+                error.to_string().contains("1 to 128 local search paths"),
+                "{error}"
+            );
+            return;
+        }
+        let context = Context::new().unwrap();
+        if mode == "missing" {
+            let error = context.database().unwrap_err().to_string();
+            assert!(
+                error.contains(private.join("absent/proj.db").to_str().unwrap()),
+                "{error}"
+            );
+            assert!(error.contains("restart"), "{error}");
+            return;
+        }
+        let expected = if mode == "cpl" {
+            vec![private.clone()]
+        } else {
+            vec![private.join("first-missing"), private.clone()]
+        };
+        assert_eq!(
+            context.1.as_ref().unwrap(),
+            &expected
+                .iter()
+                .map(|path| CString::new(path.to_str().unwrap()).unwrap())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(context.database().unwrap(), private.join("proj.db"));
+        // GDAL independently consumes the same startup option and can parse CRS.
+        assert!(SpatialRef::from_epsg(2056).is_ok());
+    }
+
+    #[test]
     fn private_database_missing_precedes_crs_parsing() {
         const CHILD: &str = "CARTO_476_PRIVATE_PROJ";
         const COLD: &str = "CARTO_476_RESTORED_PROJ";
@@ -1205,7 +1357,9 @@ mod tests {
                             "terrain::projection::tests::private_database_missing_precedes_crs_parsing",
                             "--nocapture",
                         ])
-                        .env(CHILD, private.path());
+                        .env(CHILD, private.path())
+                        .env("PROJ_DATA", private.path())
+                        .env_remove("PROJ_LIB");
                     if cold {
                         command.env(COLD, "1");
                     }
@@ -1226,13 +1380,13 @@ mod tests {
                 return;
             }
         };
-        let search = CString::new(private.to_str().unwrap()).unwrap();
-        let paths = [search.as_ptr(), std::ptr::null()];
-        // This process runs only this exact test; GDAL copies the path strings.
-        unsafe {
-            gdal_sys::OSRSetPROJSearchPaths(paths.as_ptr());
-        }
         let control = TerrainReadControl::new(64 << 20).unwrap();
+        // The same startup configuration is consumed by GDAL and private PROJ
+        // contexts. No raw GDAL setter or parent-process environment mutation.
+        assert_eq!(
+            Context::new().unwrap().database().unwrap(),
+            private.join("proj.db")
+        );
         if std::env::var_os(COLD).is_some() {
             // The second process uses the exact saved descriptors and local
             // paths. It does not import, select a new operation or alter files.

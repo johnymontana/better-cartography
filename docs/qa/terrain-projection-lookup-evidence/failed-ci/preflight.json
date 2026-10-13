@@ -1,0 +1,34 @@
+{
+  "utc": "2026-10-13T03:33:52.455484+00:00",
+  "pr": {
+    "baseRefName": "main",
+    "headRefOid": "fa805fe2aa02bf15b88b1be2c0b41120537b7378",
+    "isDraft": false,
+    "number": 489,
+    "state": "OPEN",
+    "url": "https://github.com/johnymontana/better-cartography/pull/489"
+  },
+  "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+  "head": "fa805fe2aa02bf15b88b1be2c0b41120537b7378",
+  "head_tree": "fbd2f083bd23d8cfdbb7bcd77d9b9052277bfef5",
+  "source_status": "clean",
+  "env": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "CARTO_REQUIRE_GPU": "1",
+    "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+    "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+    "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+  },
+  "command": [
+    "scripts/local-ci.sh",
+    "489"
+  ],
+  "free_before_bytes": 11655208960,
+  "stop_below_bytes": 4294967296,
+  "no_other_builders": true,
+  "workflow_unchanged": true,
+  "script_sha256": "927bdc3942557a95416067b6de329bb2beb596a64ff690a89595dd4dc0d564bd",
+  "workflow_sha256": "a94fee5a76e966f5beddd784a0b608adaffe1cac87a541f6435e65f83bd46c85",
+  "authorization_sha256": "ac5cc6241d659a9f8cbbb464bb5d21f8eb3f5d28ce7e4b8e54f34b8ee8c22f24"
+}

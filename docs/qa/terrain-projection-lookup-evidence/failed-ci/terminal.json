@@ -1,0 +1,12 @@
+{
+  "finished_utc": "2026-10-13T03:39:13.027060+00:00",
+  "exit_code": 1,
+  "stopped_reason": null,
+  "elapsed_s": 320.55834762501763,
+  "minimum_free_bytes": 8760471552,
+  "free_after_bytes": 8868282368,
+  "log_sha256": "9097b7fc8e736c04f718f1df3a30a4af614d9de3a7d365a91733e193dffedf16",
+  "localci_head": "313e864306fe55d533fe07d03cc3664b499a2950",
+  "localci_tree": "fbd2f083bd23d8cfdbb7bcd77d9b9052277bfef5",
+  "localci_status": ""
+}

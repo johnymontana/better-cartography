@@ -1,0 +1,14 @@
+{
+  "head": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+  "scope": "source freeze before focused validation; no product pass claimed",
+  "files": [
+    {
+      "path": "engine/crates/carto-data/src/runtime.rs",
+      "sha256": "00893bcde400c352bb64063cb65738f84199cdea7bb44d6c6bf52096290ed80e"
+    },
+    {
+      "path": "engine/crates/carto-data/src/terrain/projection.rs",
+      "sha256": "f6abaa608945d69e90c4957fc245fd6b0d2327fae2dc24f7200b6e2785b864ce"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "argv": [
+    "cargo",
+    "test",
+    "--workspace"
+  ],
+  "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine",
+  "started_utc": "2026-10-13T13:40:16.305991+00:00",
+  "finished_utc": "2026-10-13T13:41:19.594670+00:00",
+  "exit_code": 101,
+  "stop_reason": null,
+  "minimum_free_bytes": 5186535424,
+  "guard_floor_bytes": 4294967296,
+  "wall_seconds": 63.28880049998406,
+  "log": "/tmp/m2-490-validation/workspace.log",
+  "log_sha256": "d4cc1eaceaf20828e88e4eb59c6dc27ef02e60d4ee7f57442f89d6db4e8a3065",
+  "environment": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "CARTO_REQUIRE_GPU": "1",
+    "CARTO_REQUIRE_TERRAIN_FIXTURES": "1",
+    "FORCE_SKIA_BINARIES_DOWNLOAD": "1",
+    "SKIA_BINARIES_URL": "https://github.com/rust-skia/skia-binaries/releases/download/0.153.3/skia-binaries-b7f043e0b1e2a850e702-aarch64-apple-darwin-ganesh-jpegd-jpege-metal-pdf-textlayout.tar.gz"
+  }
+}

@@ -1,0 +1,15 @@
+    Checking carto-core v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-core)
+   Compiling carto-terrain v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-terrain)
+    Checking carto-testkit v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-testkit)
+   Compiling carto-data v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-data)
+    Checking skia-bindings v0.153.3 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/vendor/skia-bindings)
+    Checking carto-labels v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-labels)
+    Checking skia-safe v0.153.3
+    Checking uniffi_bindgen v0.32.2
+    Checking carto-render v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-render)
+    Checking carto-session v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-session)
+    Checking carto-cli v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-cli)
+    Checking uniffi v0.32.2
+    Checking uniffi-bindgen v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/uniffi-bindgen)
+    Checking carto-ffi v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/m2-projection-metadata/engine/crates/carto-ffi)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 32.87s

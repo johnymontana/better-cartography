@@ -1,0 +1,34 @@
+{
+  "reason": "compiler-artifact",
+  "package_id": "path+file:///Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-session#0.1.0",
+  "manifest_path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-session/Cargo.toml",
+  "target": {
+    "kind": [
+      "lib"
+    ],
+    "crate_types": [
+      "lib"
+    ],
+    "name": "carto_session",
+    "src_path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-session/src/lib.rs",
+    "edition": "2024",
+    "doc": true,
+    "doctest": true,
+    "test": true
+  },
+  "profile": {
+    "opt_level": "0",
+    "debuginfo": 2,
+    "debug_assertions": true,
+    "overflow_checks": true,
+    "test": true
+  },
+  "features": [
+    "offscreen"
+  ],
+  "filenames": [
+    "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/debug/deps/carto_session-a372fc7723ba49e0"
+  ],
+  "executable": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/debug/deps/carto_session-a372fc7723ba49e0",
+  "fresh": false
+}

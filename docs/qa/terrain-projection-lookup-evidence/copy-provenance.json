@@ -1,0 +1,167 @@
+{
+  "scope": "Exact original diagnostic/probe/failed-CI copies. Historical local paths are provenance, not a claim of permanent /tmp storage. No binaries, installed resources, process inventories, or full source snapshots included.",
+  "files": [
+    {
+      "source": "/tmp/m2-488-exact-ci/local-ci.log",
+      "retained": "failed-ci/local-ci.log",
+      "bytes": 122289,
+      "sha256": "9097b7fc8e736c04f718f1df3a30a4af614d9de3a7d365a91733e193dffedf16"
+    },
+    {
+      "source": "/tmp/m2-488-exact-ci/preflight.json",
+      "retained": "failed-ci/preflight.json",
+      "bytes": 1326,
+      "sha256": "b36db470948fcdfdb51f45842892376c3dd43e5db17b9dddd6540bd7fde8ba73"
+    },
+    {
+      "source": "/tmp/m2-488-exact-ci/terminal.json",
+      "retained": "failed-ci/terminal.json",
+      "bytes": 438,
+      "sha256": "81cd7bf9c284339aa696916637aa2a4838d1d854043e7da3a843d7ea531b9fe8"
+    },
+    {
+      "source": "/tmp/m2-490-diagnostic-02/diagnostic.patch",
+      "retained": "diagnostic/diagnostic.patch",
+      "bytes": 3372,
+      "sha256": "d469feef88c1ad2cbdf38a45a65b4de6afe5bb1c177a0a7bf0b91b7bbe31d163"
+    },
+    {
+      "source": "/tmp/m2-490-diagnostic-02/patch.json",
+      "retained": "diagnostic/patch.json",
+      "bytes": 259,
+      "sha256": "0a039537d3e9310fa13f2d8907cd05d6bf1b2a6363cce5061c7c75bcd4d65519"
+    },
+    {
+      "source": "/tmp/m2-490-diagnostic-02/preflight.json",
+      "retained": "diagnostic/preflight.json",
+      "bytes": 1002,
+      "sha256": "08fe0408df7ee8a29d9c245ce778f3c97892176c66bfb5ecf3e9bba44a8cc06b"
+    },
+    {
+      "source": "/tmp/m2-490-diagnostic-02/terminal.json",
+      "retained": "diagnostic/terminal.json",
+      "bytes": 393,
+      "sha256": "639de8dbcaad3d4d3e68c582bfaf9f9fa24954e73bc33872c5f1bbcda9e86ce4"
+    },
+    {
+      "source": "/tmp/m2-490-diagnostic-02/session.log",
+      "retained": "diagnostic/session.log",
+      "bytes": 29964,
+      "sha256": "9ec832ab9ba63af55b0c3c09906d8d7901e3a9edacca097a594e26c88d47f44e"
+    },
+    {
+      "source": "/tmp/m2-490-diagnostic-02/diagnostic-artifact.json",
+      "retained": "diagnostic/diagnostic-artifact.json",
+      "bytes": 1166,
+      "sha256": "7caa1b5b94d0ff265d70689c1aeed13be3131a5f769972bbbc4fd73f42398a5f"
+    },
+    {
+      "source": "/tmp/m2-490-diagnostic-02/original-binary.json",
+      "retained": "diagnostic/original-binary.json",
+      "bytes": 377,
+      "sha256": "059d123753b79dc331911157696b3042d06481bdd89360b831ea080ce7ba6ad2"
+    },
+    {
+      "source": "/tmp/m2-490-diagnostic-01/preflight.json",
+      "retained": "stopped-diagnostic/preflight.json",
+      "bytes": 1014,
+      "sha256": "4b1ce7b0c45fefbaea1a266735e2d1fd24608480d3ab7337aed14a859a5faa9c"
+    },
+    {
+      "source": "/tmp/m2-490-diagnostic-01/terminal.json",
+      "retained": "stopped-diagnostic/terminal.json",
+      "bytes": 395,
+      "sha256": "fa79b573967892cba9403970457f0b533d4244a738fbae67acdaa64457cfd602"
+    },
+    {
+      "source": "/tmp/m2-490-diagnostic-01/stop-request.json",
+      "retained": "stopped-diagnostic/stop-request.json",
+      "bytes": 189,
+      "sha256": "e9e6c8e2529dce0459d850902b9f8511110cea2c7f37c8126f8da8b892a51b3a"
+    },
+    {
+      "source": "/tmp/m2-490-path-race-01/probe.cpp",
+      "retained": "probe-race/probe.cpp",
+      "bytes": 2989,
+      "sha256": "3d59dc51a6ad944c0759b09020e5c15b46415e2ee5168e57f789e2ea897d26e6"
+    },
+    {
+      "source": "/tmp/m2-490-path-race-01/run.py",
+      "retained": "probe-race/run.py",
+      "bytes": 1830,
+      "sha256": "2a4785953a68a3baf74a326123fc5b3df7fb45f53ecff0a635a8cb986b2e66f6"
+    },
+    {
+      "source": "/tmp/m2-490-path-race-01/preflight.json",
+      "retained": "probe-race/preflight.json",
+      "bytes": 1045,
+      "sha256": "028233e2a6a393bfee4d78cafa77aef0882c8188baf2e72b1c34163e261aabb3"
+    },
+    {
+      "source": "/tmp/m2-490-path-race-01/result.json",
+      "retained": "probe-race/result.json",
+      "bytes": 1164,
+      "sha256": "0a219700c2fc7f3a3ebe4b099c188ea40818b7a011fa1242fb329d5c69863f0f"
+    },
+    {
+      "source": "/tmp/m2-490-path-race-01/stdout.json",
+      "retained": "probe-race/stdout.json",
+      "bytes": 577,
+      "sha256": "9b7b45635d8d06b79be3a835adc7da19f1ef31ea61074e53d5693b2d9fbbf736"
+    },
+    {
+      "source": "/tmp/m2-490-path-race-01/stderr.log",
+      "retained": "probe-race/stderr.log",
+      "bytes": 84,
+      "sha256": "6f284730108ed871114544a1179269f563795e04f6471669c40898d38d458213"
+    },
+    {
+      "source": "/tmp/m2-490-path-race-01/compile.log",
+      "retained": "probe-race/compile.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "source": "/tmp/m2-490-path-control-01/probe.cpp",
+      "retained": "probe-control/probe.cpp",
+      "bytes": 2545,
+      "sha256": "91c960c59164f8cc0ba6d8e657b42209fddb9e41e8a72aa2d7efa656304932d6"
+    },
+    {
+      "source": "/tmp/m2-490-path-control-01/run.py",
+      "retained": "probe-control/run.py",
+      "bytes": 1972,
+      "sha256": "ab560dc27e365f252a37bd63cb2752ebf587d4c0e7ec9ff063e7428b87130fc7"
+    },
+    {
+      "source": "/tmp/m2-490-path-control-01/preflight.json",
+      "retained": "probe-control/preflight.json",
+      "bytes": 1198,
+      "sha256": "f78fb0cbd6c693d254e08fd6c0ee0a3544686a0a34c6b3c12f948f1f203aafcb"
+    },
+    {
+      "source": "/tmp/m2-490-path-control-01/result.json",
+      "retained": "probe-control/result.json",
+      "bytes": 983,
+      "sha256": "1f277eb8b521040a052154d8583c4045e0e8b3ad8b977c4737c1f6f42a92aa58"
+    },
+    {
+      "source": "/tmp/m2-490-path-control-01/stdout.json",
+      "retained": "probe-control/stdout.json",
+      "bytes": 428,
+      "sha256": "cb9dd8ca55b2dc33a06e412bd2f3197c9ef2b28663ada7764a82db9286337901"
+    },
+    {
+      "source": "/tmp/m2-490-path-control-01/stderr.log",
+      "retained": "probe-control/stderr.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "source": "/tmp/m2-490-path-control-01/compile.log",
+      "retained": "probe-control/compile.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}

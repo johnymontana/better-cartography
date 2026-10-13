@@ -2,6 +2,7 @@
 //! before creating a session or using GDAL/DuckDB; never mutate the process
 //! environment after Cocoa or Rust worker threads have started.
 
+use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
@@ -27,6 +28,13 @@ struct Runtime {
 
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(Mutex::default);
 
+struct SearchPathTokens(*mut *mut c_char);
+impl Drop for SearchPathTokens {
+    fn drop(&mut self) {
+        unsafe { gdal_sys::CSLDestroy(self.0) };
+    }
+}
+
 /// Mark native runtime use. A late attempt to change resource locations is
 /// rejected rather than changing the meaning of already-open databases/CRSs.
 pub fn begin_use() {
@@ -37,6 +45,63 @@ pub(crate) fn resources() -> Option<Arc<Resources>> {
     let mut state = RUNTIME.lock().unwrap_or_else(PoisonError::into_inner);
     state.started = true;
     state.resources.clone()
+}
+
+/// Owned startup search paths for our private PROJ contexts. Never query
+/// OSRGetPROJSearchPaths: its default branch tokenizes proj_info().searchpath
+/// after PROJ releases the lock protecting that shared, replaceable buffer.
+/// A concurrent native version query can invalidate it even if all Rust callers
+/// share a mutex. With no explicit configuration, use the context's own defaults.
+///
+/// Configure overrides before native work begins, through the bundled initializer
+/// or CPL PROJ_DATA/PROJ_LIB (including startup environment variables). Raw foreign
+/// OSRSetPROJSearchPaths calls are not an introspectable configuration contract.
+pub(crate) fn projection_search_paths() -> Result<Option<Vec<CString>>, DataError> {
+    if let Some(resources) = resources() {
+        return Ok(Some(vec![
+            CString::new(path_text(&resources.proj)?)
+                .map_err(|_| DataError::Other("bundled PROJ path contains NUL".into()))?,
+        ]));
+    }
+    // CPL applies its normal config/environment precedence. Copy before another
+    // CPL call; supported startup configuration remains immutable during workers.
+    let configured = unsafe {
+        let mut value = gdal_sys::CPLGetConfigOption(c"PROJ_DATA".as_ptr(), std::ptr::null());
+        if value.is_null() {
+            value = gdal_sys::CPLGetConfigOption(c"PROJ_LIB".as_ptr(), std::ptr::null());
+        }
+        if value.is_null() {
+            return Ok(None);
+        }
+        CStr::from_ptr(value).to_owned()
+    };
+    // Match GDAL's startup tokenization, including order and empty-token handling.
+    // An explicitly empty override is refused rather than enabling defaults.
+    #[cfg(windows)]
+    let separator = c";";
+    #[cfg(not(windows))]
+    let separator = c":";
+    let paths = SearchPathTokens(unsafe {
+        gdal_sys::CSLTokenizeString2(configured.as_ptr(), separator.as_ptr(), 0)
+    });
+    let mut owned = Vec::new();
+    if !paths.0.is_null() {
+        let mut index = 0;
+        while index < 129 {
+            let path = unsafe { *paths.0.add(index) };
+            if path.is_null() {
+                break;
+            }
+            owned.push(unsafe { CStr::from_ptr(path) }.to_owned());
+            index += 1;
+        }
+    }
+    if owned.is_empty() || owned.len() > 128 {
+        return Err(DataError::Other(
+            "explicit PROJ_DATA/PROJ_LIB must contain 1 to 128 local search paths".into(),
+        ));
+    }
+    Ok(Some(owned))
 }
 
 /// Initialize a self-contained app's `Contents/Resources` directory. The
@@ -318,6 +383,9 @@ mod tests {
                 ])
                 .env("CARTO_RUNTIME_TEST_RESOURCES", &root)
                 .env("CARTO_RUNTIME_TEST_MODE", mode)
+                // An explicit bundle must win over ambient PROJ overrides.
+                .env("PROJ_DATA", root.join("unavailable-proj-data"))
+                .env("PROJ_LIB", root.join("unavailable-proj-lib"))
                 .env("http_proxy", "http://127.0.0.1:9")
                 .env("https_proxy", "http://127.0.0.1:9")
                 .output()
@@ -349,6 +417,10 @@ mod tests {
         }
         initialize_bundled_runtime(&root).unwrap();
         initialize_bundled_runtime(&root).unwrap();
+        assert_eq!(
+            projection_search_paths().unwrap().unwrap(),
+            vec![CString::new(root.join("proj").to_str().unwrap()).unwrap()]
+        );
         let db = crate::Database::open_in_memory().unwrap();
         let point: String = db
             .conn()
