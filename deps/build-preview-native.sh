@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Internal M1 preview only: small shared GDAL, preserving replaceable GEOS.
+# Internal preview only: small shared GDAL, preserving replaceable GEOS.
 # All generated outputs stay under the already-ignored deps/downloads directory.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
