@@ -40,6 +40,15 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def preview_readme(version, explicit_path):
+    guides = {"0.1.0-m1": "m1-preview.md", "0.2.0-m2": "m2-preview.md"}
+    require(explicit_path is not None or version in guides,
+            "Use --readme to select the installation guide for this prerelease")
+    path = (explicit_path if explicit_path is not None else ROOT / "docs/releases" / guides[version]).resolve()
+    require(path.is_file(), f"Preview installation guide is missing: {path}")
+    return path
+
+
 def spatial_extension():
     """Pin the official bytes, including DuckDB's own extension signature."""
     import tomllib
@@ -65,7 +74,8 @@ def spatial_extension():
 
 
 def package(args):
-    require(re.fullmatch(r"\d+\.\d+\.\d+-[0-9A-Za-z.-]+", args.version), "Use an explicit prerelease version, e.g. 0.1.0-m1")
+    require(re.fullmatch(r"\d+\.\d+\.\d+-[0-9A-Za-z.-]+", args.version), "Use an explicit prerelease version, e.g. 0.2.0-m2")
+    readme = preview_readme(args.version, args.readme)
     require(output("uname", "-m") == "arm64", "Package on an Apple silicon Mac")
     require(not output("git", "-C", ROOT, "status", "--porcelain", "--untracked-files=normal"),
             "Commit source changes before packaging")
@@ -111,7 +121,7 @@ def package(args):
                              (ROOT / "app/LICENSE", "Application-LICENSE.txt")):
             shutil.copy2(source, notices / name)
         run("python3", ROOT / "scripts/collect-preview-licenses.py", "--output", notices)
-        shutil.copy2(ROOT / "docs/releases/m1-preview.md", resources / "Preview-Readme.md")
+        shutil.copy2(readme, resources / "Preview-Readme.md")
         info["CartoBundledRuntime"] = True
         (staged_app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
         metadata = dict(version=args.version, tag=f"v{args.version}", source_commit=commit,
@@ -122,6 +132,7 @@ def package(args):
                         toolchain=dict(xcode=build["xcode"], rustc=build["rustc"]),
                         swift_packages=build["swift_packages"], cargo_lock_sha256=build["cargo_lock_sha256"],
                         spatial=dict(version=DUCKDB_VERSION, url=SPATIAL_URL, sha256=SPATIAL_SHA256))
+        metadata["readme_sha256"] = sha256(resources / "Preview-Readme.md")
         (resources / "ReleaseMetadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
         # Sign individual relocated dylibs before sealing the app. The official
         # DuckDB extension stays byte-identical; never use codesign --deep to sign.
@@ -151,10 +162,12 @@ def package(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", default="0.1.0-m1")
+    parser.add_argument("--version", default="0.2.0-m2")
     parser.add_argument("--app", type=Path, default=ROOT / "app/build/Build/Products/Release/Better Cartography.app")
     parser.add_argument("--native-prefix", type=Path, default=ROOT / "deps/downloads/preview/install")
-    parser.add_argument("--output", type=Path, default=ROOT / "dist/0.1.0-m1")
+    parser.add_argument("--output", type=Path, default=ROOT / "dist/0.2.0-m2")
+    parser.add_argument("--readme", type=Path,
+                        help="Installation guide to embed; defaults to the matching M1 or M2 guide")
     parser.add_argument("--source-commit", help="Equivalent integrated commit to identify in release metadata")
     args = parser.parse_args()
     try:

@@ -341,7 +341,7 @@ def bundle(app, prefix):
         # Load paths in the original binary identify Homebrew formulae or the
         # build prefix. Keep the distributed report free of workspace paths.
         row["dependencies"] = dependencies(frameworks / row["file"])
-    manifest = {"format": 1, "purpose": "internal ad-hoc M1 preview", "pins": PINS,
+    manifest = {"format": 1, "purpose": "internal ad-hoc preview", "pins": PINS,
                 "proj_data": "Full installed PROJ 9.8.1 / proj-data 1.24 data, including grids",
                 "libraries": entries}
     (resources / "native-dependencies.json").write_text(json.dumps(manifest, indent=2) + "\n")
