@@ -17,6 +17,8 @@ extension UTType {
 /// it into the package on every save (ADR 0003).
 final class MapDocument: DraftAwareDocument {
     let engine = Engine()
+    /// The identity each save writes (#496).
+    private let identitySaves = DocumentIdentitySaves()
     @MainActor lazy var state = DocumentState()
     @MainActor lazy var terrainRequests = DocumentRequests()
 
@@ -77,16 +79,37 @@ final class MapDocument: DraftAwareDocument {
         documentModelDidRead()
     }
 
+    override func save(to url: URL, ofType typeName: String,
+                       for saveOperation: NSDocument.SaveOperationType,
+                       completionHandler: @escaping (Error?) -> Void) {
+        // A copy gets its own identity, adopted only once a Save As
+        // succeeded (#496, #324; DocumentIdentitySaves).
+        identitySaves.willSave(saveOperation, hasSavedLocation: fileURL != nil)
+        super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
+            MainActor.assumeIsolated {
+                if let self, self.identitySaves.didSave(error: error, engine: self.engine) {
+                    self.state.refresh(from: self.engine)
+                }
+            }
+            completionHandler(error)
+        }
+    }
+
+    /// A duplicate is a new document: it gets its own identity, this one's
+    /// becoming its parent (#496).
+    override func duplicate() throws -> NSDocument {
+        let copy = try super.duplicate()
+        if let copy = copy as? MapDocument {
+            DocumentIdentitySaves.didDuplicate(copy.engine)
+            copy.state.refresh(from: copy.engine)
+        }
+        return copy
+    }
+
     nonisolated override func write(to url: URL, ofType typeName: String,
                                     for saveOperation: NSDocument.SaveOperationType,
                                     originalContentsURL original: URL?) throws {
-        // Save As of a saved document makes a new document: it gets its own
-        // identity, the original's becoming its parent (#496, #324). The
-        // first save of an untitled document has no original and keeps its id.
-        if saveOperation == .saveAsOperation, original != nil {
-            _ = try engine.forkDocumentIdentity()
-        }
-        let contents = try engine.preparePackageWrite()
+        let contents = try identitySaves.contents(for: saveOperation, engine: engine)
         // Everything after this point uses only immutable metadata/file leases.
         // Never dispatch synchronously to MainActor from a document writer.
         unblockUserInteraction()

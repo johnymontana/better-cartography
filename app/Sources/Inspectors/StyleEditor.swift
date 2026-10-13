@@ -17,7 +17,7 @@ struct StyleEditor: View {
     let layerID: String
     /// For the name Export Style… suggests.
     let layerName: String
-    /// `DocumentState.revision`; a change means the engine may have changed
+    /// `DocumentState.refreshGeneration`; a change means the engine may have changed
     /// the style (undo, redo, a preset, another window), so it is read again.
     let revision: Int
     /// Locked itself or by a group: the style shows, but cannot be edited.

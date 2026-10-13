@@ -40,7 +40,7 @@ struct AttributeTableView: View {
             }
         }
         .onChange(of: layer?.id, initial: true) { _, id in model.show(layerID: id) }
-        .onChange(of: document.state.revision) { _, _ in model.reload() }
+        .onChange(of: document.state.refreshGeneration) { _, _ in model.reload() }
         .onChange(of: model.sortOrder) { _, _ in model.reload() }
         .onChange(of: model.filterText) { _, _ in model.validateFilter() }
         .onDisappear { model.cancel() }

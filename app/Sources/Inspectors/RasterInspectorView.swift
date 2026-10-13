@@ -17,7 +17,7 @@ struct RasterInspectorView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Divider()
                 RasterStyleEditor(
-                    layerID: id, revision: state.revision,
+                    layerID: id, revision: state.refreshGeneration,
                     // The engine refuses style edits to locked layers.
                     locked: state.isLocked(id),
                     warnings: StyleInspectorView.warnings(state.renderWarnings, about: layer.name),
@@ -36,7 +36,7 @@ struct RasterInspectorView: View {
 /// hand their value on on Return or when they lose focus.
 private struct RasterStyleEditor: View {
     let layerID: String
-    /// `DocumentState.revision`; a change means the engine may have changed
+    /// `DocumentState.refreshGeneration`; a change means the engine may have changed
     /// the style (undo, redo, another window), so it is read again.
     let revision: Int
     let locked: Bool

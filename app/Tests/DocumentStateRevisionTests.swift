@@ -45,7 +45,7 @@ struct DocumentStateRevisionTests {
         let engine = Engine()
         let original = engine.documentId()
         #expect(engine.parentDocumentId() == nil)
-        let copy = try engine.forkDocumentIdentity()
+        let copy = engine.forkDocumentIdentity()
         #expect(copy != original)
         #expect(engine.documentId() == copy)
         #expect(engine.parentDocumentId() == original)
