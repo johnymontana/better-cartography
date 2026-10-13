@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "pack": "tetons-fixture-pack",
+  "pack_version": 1,
+  "status": "proposed: AOI, CRS, scale, output size, the GNIS/NHD substitution and the licence record await owner confirmation (#500)",
+  "gdal_reference_version": "3.13.1",
+  "maximum_source_bytes": 52428800,
+  "aoi_wgs84": [-111.0, 43.45, -110.5, 43.95],
+  "working_crs": "EPSG:26912",
+  "map_scale_denominator": 100000,
+  "processing_resolution_m": 30.0,
+  "output_size_px": [800, 1000],
+  "dem": {
+    "id": "tetons-n44w111",
+    "region": "Teton Range and Jackson Hole, Wyoming: Jackson to Colter Bay, crest included",
+    "source_url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n44w111/USGS_1_n44w111.tif",
+    "source_filename": "USGS_1_n44w111.tif",
+    "source_bytes": 51403376,
+    "source_sha256": "ec3e6b490cdd5035af94952a0d6b4415c42b15da6a85ebeae75edaeb51c9afe5",
+    "source_etag": "5756e4befa4d0505d999285aa309ef33",
+    "source_last_modified": "2025-01-29T19:50:33Z",
+    "fetched_date": "2026-10-13",
+    "source_crs": "EPSG:4269",
+    "source_affine": [-111.00166666698249, 0.000277777777787, 0.0, 44.00166666708395, 0.0, -0.000277777778036],
+    "source_dimensions": [3612, 3612],
+    "srcwin": [6, 186, 1800, 1800],
+    "window_filename": "tetons-n44w111.tif",
+    "window_bytes": 12971409,
+    "window_sha256": "9183eb1f6939633ed425e91941e9cb2aa5f9f58ce5bcf915ba15bb45a8ae171f",
+    "window_affine": [-111.00000000031577, 0.000277777777787, 0.0, 43.95000000036926, 0.0, -0.000277777778036],
+    "nodata": -999999.0,
+    "vertical_unit": "metres",
+    "vertical_reference": "NAVD88 orthometric heights; preserved, not transformed",
+    "surface_kind": "bare-earth DTM",
+    "observed_elevation_range_m": [1852.831, 4184.204],
+    "observed_valid_fraction": 1.0,
+    "license_review": {
+      "status": "proposed_pending_owner_confirmation",
+      "reviewed_date": "2026-10-13",
+      "basis": "USGS-authored or -produced data are in the U.S. public domain: no restriction on use, reproduction or adaptation. Attribution is requested, not required.",
+      "license_url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+      "product_description": "https://www.usgs.gov/3d-elevation-program",
+      "attribution": "U.S. Geological Survey, 3D Elevation Program 1 arc-second DEM, tile n44w111"
+    }
+  },
+  "vectors": [
+    {
+      "id": "gnis-wy",
+      "description": "USGS GNIS Domestic Names, Wyoming (pipe-delimited text); towns are its Populated Place features",
+      "source_url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/GeographicNames/DomesticNames/DomesticNames_WY_Text.zip",
+      "source_filename": "DomesticNames_WY_Text.zip",
+      "source_bytes": 1006069,
+      "source_sha256": "b2a168554fc07e3dc9ea1f0367c4f93155ccec2c15f04f86919f8d5cc1b8a10e",
+      "source_last_modified": "2026-09-29T20:55:40Z",
+      "fetched_date": "2026-10-13",
+      "member": "Text/DomesticNames_WY.txt",
+      "source_crs": "EPSG:4269",
+      "license_review": {
+        "status": "proposed_pending_owner_confirmation",
+        "reviewed_date": "2026-10-13",
+        "basis": "USGS GNIS data are in the U.S. public domain. USGS republishes this file monthly at an unversioned URL, so the pinned SHA-256 can stop matching; the derived subset is committed for that reason.",
+        "license_url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "product_description": "https://www.usgs.gov/tools/geographic-names-information-system-gnis",
+        "attribution": "U.S. Geological Survey, Geographic Names Information System (GNIS), Domestic Names, Wyoming"
+      }
+    },
+    {
+      "id": "nhd-17040101",
+      "description": "USGS NHD HU8 17040101 Snake Headwaters (GeoPackage): the Snake River above Moose, Buffalo Fork, Pacific Creek, Jackson, Jenny and Leigh Lakes",
+      "source_url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Hydrography/NHD/HU8/GPKG/NHD_H_17040101_HU8_GPKG.zip",
+      "source_filename": "NHD_H_17040101_HU8_GPKG.zip",
+      "source_bytes": 16855656,
+      "source_sha256": "7bda184ab97a06a03e6b1565641998cb662e5ce173661a356860fbd998672aa1",
+      "source_last_modified": "2024-01-05T05:50:52Z",
+      "fetched_date": "2026-10-13",
+      "member": "NHD_H_17040101_HU8_GPKG.gpkg",
+      "huc8": "17040101",
+      "source_crs": "EPSG:4269",
+      "license_review": {
+        "status": "proposed_pending_owner_confirmation",
+        "reviewed_date": "2026-10-13",
+        "basis": "USGS NHD data are in the U.S. public domain. The 'current' HU8 staged products are republished without versioned URLs; the pinned SHA-256 enforces identity.",
+        "license_url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "product_description": "https://www.usgs.gov/national-hydrography/national-hydrography-dataset",
+        "attribution": "U.S. Geological Survey, National Hydrography Dataset (NHD), HU8 17040101"
+      }
+    },
+    {
+      "id": "nhd-17040103",
+      "description": "USGS NHD HU8 17040103 (GeoPackage): the Snake River past Moose, Wilson and Jackson, and Phelps Lake",
+      "source_url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Hydrography/NHD/HU8/GPKG/NHD_H_17040103_HU8_GPKG.zip",
+      "source_filename": "NHD_H_17040103_HU8_GPKG.zip",
+      "source_bytes": 15702455,
+      "source_sha256": "da0dfb6f9eb3b9c321dc1fec392d9e1659ba0f55fdca230b69f55f46123f1a63",
+      "source_last_modified": "2024-01-05T05:50:54Z",
+      "fetched_date": "2026-10-13",
+      "member": "NHD_H_17040103_HU8_GPKG.gpkg",
+      "huc8": "17040103",
+      "source_crs": "EPSG:4269",
+      "license_review": {
+        "status": "proposed_pending_owner_confirmation",
+        "reviewed_date": "2026-10-13",
+        "basis": "USGS NHD data are in the U.S. public domain. The 'current' HU8 staged products are republished without versioned URLs; the pinned SHA-256 enforces identity.",
+        "license_url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "product_description": "https://www.usgs.gov/national-hydrography/national-hydrography-dataset",
+        "attribution": "U.S. Geological Survey, National Hydrography Dataset (NHD), HU8 17040103"
+      }
+    }
+  ],
+  "natural_earth_fallback": {
+    "status": "documented alternative the owner may choose instead of GNIS/NHD (one river, no towns)",
+    "finding": "ne_10m_populated_places has no feature within 100 km of the AOI (nearest: Idaho Falls); ne_10m_rivers_lake_centerlines has one feature in the AOI, the Snake main stem, named 'Columbia' (rivernum 103); ne_10m_rivers_north_america adds none",
+    "license_url": "https://www.naturalearthdata.com/about/terms-of-use/",
+    "attribution": "Made with Natural Earth (public domain)"
+  }
+}

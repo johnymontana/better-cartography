@@ -1,0 +1,51 @@
+{
+  "sources": [
+    {
+      "location": {
+        "type": "linked_file",
+        "path": "@DEM@"
+      },
+      "band": 1,
+      "horizontal_crs": null,
+      "vertical_unit": "metres",
+      "provenance": {
+        "dataset": "USGS 3D Elevation Program 1 arc-second DEM, tile n44w111 (tetons-fixture-pack@1 window)",
+        "provider": "U.S. Geological Survey",
+        "license": "U.S. public domain",
+        "attribution": "U.S. Geological Survey, 3D Elevation Program 1 arc-second DEM, tile n44w111",
+        "source_url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n44w111/USGS_1_n44w111.tif",
+        "acquired_at": "2026-10-13",
+        "assumptions": []
+      },
+      "expected_revision": {
+        "type": "sha256",
+        "value": "9183eb1f6939633ed425e91941e9cb2aa5f9f58ce5bcf915ba15bb45a8ae171f"
+      },
+      "tile_selection": null
+    }
+  ],
+  "ownership": "managed_copy",
+  "processing": {
+    "mode": "source_extent",
+    "crs": {
+      "kind": "epsg",
+      "code": 26912
+    },
+    "resolution_m": 30.0
+  },
+  "preprocessing": {
+    "resampling": {
+      "algorithm": "footprint_cubic_v1",
+      "parameters": {
+        "max_axis_samples": 256,
+        "max_contributors": 65536,
+        "max_stencil_residual_px": 0.01
+      }
+    },
+    "void_fill": null
+  },
+  "map_scale_denominator": 100000.0,
+  "pipeline": null,
+  "parent": null,
+  "index": null
+}
