@@ -120,13 +120,24 @@ impl Polyline {
     /// vertices in between included.
     pub fn sub(&self, a: f32, b: f32) -> Vec<[f32; 2]> {
         let mut out = vec![self.point_at(a)];
-        for (p, d) in self.points.iter().zip(&self.along) {
-            if *d > a && *d < b {
-                out.push(*p);
-            }
+        for p in self.sub_interior(a, b) {
+            out.push(p);
         }
         out.push(self.point_at(b));
         out
+    }
+
+    /// Exact point count for `sub`, before allocating its storage. Clamped
+    /// interpolated endpoints remain present even when they repeat a vertex.
+    pub fn sub_point_count(&self, a: f32, b: f32) -> Option<usize> {
+        self.sub_interior(a, b).count().checked_add(2)
+    }
+
+    fn sub_interior(&self, a: f32, b: f32) -> impl Iterator<Item = [f32; 2]> + '_ {
+        self.points
+            .iter()
+            .zip(&self.along)
+            .filter_map(move |(p, d)| (*d > a && *d < b).then_some(*p))
     }
 }
 
@@ -145,18 +156,109 @@ pub fn angle_diff(a: f32, b: f32) -> f32 {
 /// Clip a polyline to `rect`: the runs of it inside, in order. Liang–Barsky
 /// per segment; a run ends where the line leaves the rectangle.
 pub fn clip_polyline(points: &[[f32; 2]], rect: &Box2) -> Vec<Vec<[f32; 2]>> {
-    let mut runs: Vec<Vec<[f32; 2]>> = Vec::new();
-    let mut current: Vec<[f32; 2]> = Vec::new();
-    for w in points.windows(2) {
+    let mut runs = Vec::new();
+    let mut current = Vec::new();
+    let result: Result<(), std::convert::Infallible> =
+        walk_clipped_polyline(points, rect, &mut |event| {
+            match event {
+                ClipEvent::Point(point) => current.push(point),
+                ClipEvent::End => runs.push(std::mem::take(&mut current)),
+                ClipEvent::Check => {}
+            }
+            Ok(())
+        });
+    match result {
+        Ok(()) => runs,
+        Err(never) => match never {},
+    }
+}
+
+/// The ordinary Liang–Barsky/run walk with allocation admitted before each
+/// buffer growth. For S input segments there are at most 2S emitted points
+/// and S runs; no polygon half-plane expansion applies. Runs go directly into
+/// the combined output, without overlapping per-line outer Vec buffers.
+pub fn clip_polylines_bounded(
+    lines: &[Vec<[f32; 2]>],
+    rect: &Box2,
+    admit: &mut crate::bounded::Admission<'_>,
+) -> Result<Vec<Vec<[f32; 2]>>, String> {
+    admit(0)?;
+    let mut runs = Vec::new();
+    let mut current = Vec::new();
+    for line in lines {
+        admit(0)?;
+        walk_clipped_polyline(line, rect, &mut |event| {
+            match event {
+                ClipEvent::Point(point) => {
+                    reserve_clip_slot(&mut current, admit)?;
+                    current.push(point);
+                }
+                ClipEvent::End => {
+                    reserve_clip_slot(&mut runs, admit)?;
+                    runs.push(std::mem::take(&mut current));
+                }
+                ClipEvent::Check => admit(0)?,
+            }
+            Ok::<(), String>(())
+        })?;
+    }
+    Ok(runs)
+}
+
+/// Full new backing capacity is charged while the old backing is still owned.
+/// A geometric target avoids cumulatively charging a growing Vec per point.
+fn reserve_clip_slot<T>(
+    values: &mut Vec<T>,
+    admit: &mut crate::bounded::Admission<'_>,
+) -> Result<(), String> {
+    if values.len() < values.capacity() {
+        return Ok(());
+    }
+    let target = values
+        .capacity()
+        .checked_mul(2)
+        .map(|n| n.max(4))
+        .ok_or("line clipping capacity overflow")?;
+    let allowed = target
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(8))
+        .ok_or("line clipping capacity overflow")?;
+    admit(crate::bounded::bytes(allowed, std::mem::size_of::<T>())?)?;
+    values
+        .try_reserve_exact(target - values.len())
+        .map_err(|e| format!("line clipping allocation failed: {e}"))?;
+    if values.capacity() > allowed {
+        return Err("line clipping allocation exceeded admitted capacity".into());
+    }
+    Ok(())
+}
+
+enum ClipEvent {
+    Point([f32; 2]),
+    End,
+    Check,
+}
+
+/// Shared endpoint equations and run boundaries. End is emitted only after
+/// two or more points; even a zero-length/tangent segment emits both endpoints.
+fn walk_clipped_polyline<E>(
+    points: &[[f32; 2]],
+    rect: &Box2,
+    emit: &mut impl FnMut(ClipEvent) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut last = None;
+    for (i, w) in points.windows(2).enumerate() {
+        if i % 256 == 0 {
+            emit(ClipEvent::Check)?;
+        }
         let (a, b) = (w[0], w[1]);
         if !finite(&a) || !finite(&b) {
             continue;
         }
         let Some((t0, t1)) = clip_segment(a, b, rect) else {
-            if current.len() >= 2 {
-                runs.push(std::mem::take(&mut current));
+            if last.take().is_some() {
+                emit(ClipEvent::End)?;
             }
-            current.clear();
             continue;
         };
         // The ends exactly, so that consecutive segments join.
@@ -170,23 +272,23 @@ pub fn clip_polyline(points: &[[f32; 2]], rect: &Box2) -> Vec<Vec<[f32; 2]>> {
             }
         };
         let (p, q) = (lerp(t0), lerp(t1));
-        if current.last() != Some(&p) {
-            if current.len() >= 2 {
-                runs.push(std::mem::take(&mut current));
+        if last != Some(p) {
+            if last.take().is_some() {
+                emit(ClipEvent::End)?;
             }
-            current.clear();
-            current.push(p);
+            emit(ClipEvent::Point(p))?;
         }
-        current.push(q);
+        emit(ClipEvent::Point(q))?;
+        last = Some(q);
         if t1 < 1.0 {
-            runs.push(std::mem::take(&mut current));
+            emit(ClipEvent::End)?;
+            last = None;
         }
     }
-    if current.len() >= 2 {
-        runs.push(current);
+    if last.is_some() {
+        emit(ClipEvent::End)?;
     }
-    runs.retain(|r| r.len() >= 2);
-    runs
+    Ok(())
 }
 
 /// The parameters `t0 <= t1` in `0..=1` of the part of segment `a`–`b`
@@ -615,6 +717,31 @@ mod tests {
     }
 
     #[test]
+    fn subpoint_admission_counts_only_strict_interior_vertices_and_both_ends() {
+        let line = Polyline::new(&[
+            [0., 0.],
+            [0., 0.],
+            [3., 0.],
+            [6., 0.],
+            [10., 0.],
+            [f32::NAN, 0.],
+        ]);
+        for (a, b, expected) in [
+            (3., 6., vec![[3., 0.], [6., 0.]]),
+            (1., 9., vec![[1., 0.], [3., 0.], [6., 0.], [9., 0.]]),
+            (
+                -2.,
+                50.,
+                vec![[0., 0.], [0., 0.], [3., 0.], [6., 0.], [10., 0.], [10., 0.]],
+            ),
+            (9., 1., vec![[9., 0.], [1., 0.]]),
+        ] {
+            assert_eq!(line.sub_point_count(a, b), Some(expected.len()));
+            assert_eq!(line.sub(a, b), expected);
+        }
+    }
+
+    #[test]
     fn polylines_clip_into_runs() {
         let rect = [0.0, 0.0, 10.0, 10.0];
         // In, out across the right edge, back in.
@@ -630,6 +757,88 @@ mod tests {
             ]
         );
         assert!(clip_polyline(&[[20.0, 20.0], [30.0, 30.0]], &rect).is_empty());
+    }
+
+    #[test]
+    fn bounded_line_clipping_keeps_literal_runs_and_degenerate_endpoints() {
+        let rect = [0., 0., 10., 10.];
+        let lines = vec![
+            vec![],
+            vec![[4., 4.]],
+            vec![[1., 1.], [5., 1.], [15., 1.], [15., 5.], [5., 5.]],
+            vec![[-1., -1.], [0., 0.], [-1., 1.]],
+            vec![[3., 3.], [3., 3.]],
+            vec![[1., 7.], [2., 7.], [f32::NAN, 0.], [8., 8.], [9., 8.]],
+        ];
+        let expected = vec![
+            vec![[1., 1.], [5., 1.], [10., 1.]],
+            vec![[10., 5.], [5., 5.]],
+            vec![[0., 0.], [0., 0.], [0., 0.]],
+            vec![[3., 3.], [3., 3.]],
+            vec![[1., 7.], [2., 7.]],
+            vec![[8., 8.], [9., 8.]],
+        ];
+        let ordinary: Vec<_> = lines.iter().flat_map(|l| clip_polyline(l, &rect)).collect();
+        assert_eq!(ordinary, expected);
+        let mut charged = 0;
+        let bounded = clip_polylines_bounded(&lines, &rect, &mut |bytes| {
+            charged += bytes;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(bounded, expected);
+        assert!(charged > 0);
+    }
+
+    #[test]
+    fn bounded_line_clipping_growth_is_linear_and_refusal_returns_no_partial_runs() {
+        let points: Vec<_> = (0..4097)
+            .map(|i| [if i % 2 == 0 { -1. } else { 11. }, 5.])
+            .collect();
+        let lines = vec![points];
+        let rect = [0., 0., 10., 10.];
+        let mut used = 0;
+        let runs = clip_polylines_bounded(&lines, &rect, &mut |bytes| {
+            let next = used + bytes;
+            if next > 2 << 20 {
+                return Err("fixed allowance exhausted".into());
+            }
+            used = next;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(runs.len(), 4096);
+        assert!(runs.iter().all(|r| r.len() == 2));
+        assert_eq!(runs[0], vec![[0., 5.], [10., 5.]]);
+        assert_eq!(runs[1], vec![[10., 5.], [0., 5.]]);
+        assert!(used < 2 << 20);
+        assert_eq!(runs, clip_polyline(&lines[0], &rect));
+        assert!(
+            clip_polylines_bounded(&lines, &rect, &mut |bytes| {
+                if bytes > 0 {
+                    Err("no storage".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap_err()
+            .contains("no storage")
+        );
+        let mut checks = 0;
+        let mut allocated = 0;
+        let error = clip_polylines_bounded(&lines, &rect, &mut |bytes| {
+            if bytes == 0 {
+                checks += 1;
+                if checks == 4 {
+                    return Err("cancelled during clipping".into());
+                }
+            }
+            allocated += bytes;
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(error, "cancelled during clipping");
+        assert!(allocated > 0 && allocated < used);
     }
 
     #[test]

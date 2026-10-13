@@ -128,3 +128,6 @@ mod shoreline_tests;
 
 #[cfg(test)]
 mod tint_dpi_tests;
+
+#[cfg(test)]
+mod row_admission_tests;

@@ -1,0 +1,304 @@
+{
+  "kind": "source-only impact map; no output/performance equivalence claim",
+  "candidate_base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+  "measured_source": "501f43962bac9fad6746940e0a83cd4078d4608c",
+  "files": [
+    {
+      "path": "engine/crates/carto-data/src/db.rs",
+      "candidate_sha256": "b05057a2fa223dca44b9b49c13b955a1a159a28b00b0884561bf192288d9092f",
+      "accepted_base_blob": "cc85b5b03f8eaf8f34f058c83d20bf6f428999ad",
+      "measured_blob": "cc85b5b03f8eaf8f34f058c83d20bf6f428999ad"
+    },
+    {
+      "path": "engine/crates/carto-data/src/db/export_rows.rs",
+      "candidate_sha256": "f19c22cc643872d90555cf34fd33936956a8f3312ab837873fd38030be22a657",
+      "accepted_base_blob": "d5089bb4ae74762196e3d63d2f6873cdccc8d4cf",
+      "measured_blob": "d5089bb4ae74762196e3d63d2f6873cdccc8d4cf"
+    },
+    {
+      "path": "engine/crates/carto-data/src/db/export_rows/geometry.rs",
+      "candidate_sha256": "b00012763f61bd7543a10dcaf420550142f02de345fe3a27527040199c857d1a",
+      "accepted_base_blob": null,
+      "measured_blob": null
+    },
+    {
+      "path": "engine/crates/carto-labels/src/geom.rs",
+      "candidate_sha256": "45da1ab9194599cc8f1e1a2f884aed88a57488f165e77f3f3ddd67fe7bb7f959",
+      "accepted_base_blob": "2e458748117df9bcacaf4c7bf16aae6a7e65c13e",
+      "measured_blob": "2e458748117df9bcacaf4c7bf16aae6a7e65c13e"
+    },
+    {
+      "path": "engine/crates/carto-labels/src/lib.rs",
+      "candidate_sha256": "9ecbaa2f33e8724b12c5444d71722e65d157adcddbf0b5cfedf1f82c8704a212",
+      "accepted_base_blob": "3d3f5335edbbd125af048dc738b813b6a23d0768",
+      "measured_blob": "3d3f5335edbbd125af048dc738b813b6a23d0768"
+    },
+    {
+      "path": "engine/crates/carto-render/src/labels_export.rs",
+      "candidate_sha256": "90ac6a00c788bb1f9717d57825ffa0b9e08a50bd6c08810b68eeb027de595c88",
+      "accepted_base_blob": "b79df488904d1fb6561e24502e010ddcde58fb3d",
+      "measured_blob": "b79df488904d1fb6561e24502e010ddcde58fb3d"
+    },
+    {
+      "path": "engine/crates/carto-render/src/scene.rs",
+      "candidate_sha256": "0e8a0ce224d801e3dcf02f24fb71b5523250dd9fdcd6ec33c483b80f6802510a",
+      "accepted_base_blob": "b689ba3a23807af2a03d7cbd71d935eb4998a2b8",
+      "measured_blob": "b689ba3a23807af2a03d7cbd71d935eb4998a2b8"
+    },
+    {
+      "path": "engine/crates/carto-render/src/scene/export_geometry.rs",
+      "candidate_sha256": "407311d292d678e231d36ef5a72ddcdf20de217a7d161339bf685d9f60c87c20",
+      "accepted_base_blob": "e56e7391b747f0522fe6e73acbc439e19eeabcbc",
+      "measured_blob": "e56e7391b747f0522fe6e73acbc439e19eeabcbc"
+    },
+    {
+      "path": "engine/crates/carto-labels/src/bounded.rs",
+      "candidate_sha256": "eb2c7821f3a13471bbbd6a704026d0dbbb6534d8ade113ac3ac41f0df12a86e0",
+      "accepted_base_blob": "329d48a16092ec5c222c23c98f31dadc1bc036da",
+      "measured_blob": "329d48a16092ec5c222c23c98f31dadc1bc036da"
+    },
+    {
+      "path": "engine/crates/carto-labels/src/candidates.rs",
+      "candidate_sha256": "2113e2672e04d59a48d5866985021646b02ba0be802e3d9198596e1c7275da91",
+      "accepted_base_blob": "b596d86c7aa139b9c9a4a3b386bf334340616e52",
+      "measured_blob": "b596d86c7aa139b9c9a4a3b386bf334340616e52"
+    }
+  ],
+  "setup_receipt": "<local-artifact-root>/m2-320-final-qualification-01/setup/preparation.json",
+  "setup_sha256": "598ecffc402f4dc7c0f6a99534c315fc9587a387205a5f2335c47ec906257e70",
+  "workloads": [
+    {
+      "id": "alps-mattertal-classic",
+      "layers": [
+        {
+          "name": "alps-mattertal-classic",
+          "visible": true,
+          "type": "terrain"
+        }
+      ]
+    },
+    {
+      "id": "alps-mattertal-swiss-mask-tint",
+      "layers": [
+        {
+          "name": "Synthetic qualification mask",
+          "visible": false,
+          "type": "vector"
+        },
+        {
+          "name": "alps-mattertal-swiss-mask-tint",
+          "visible": true,
+          "type": "terrain"
+        }
+      ]
+    },
+    {
+      "id": "coast-somme-classic",
+      "layers": [
+        {
+          "name": "coast-somme-classic",
+          "visible": true,
+          "type": "terrain"
+        }
+      ]
+    },
+    {
+      "id": "coast-somme-swiss-mask-tint",
+      "layers": [
+        {
+          "name": "Synthetic qualification mask",
+          "visible": false,
+          "type": "vector"
+        },
+        {
+          "name": "coast-somme-swiss-mask-tint",
+          "visible": true,
+          "type": "terrain"
+        }
+      ]
+    }
+  ],
+  "no_new_measurements": true,
+  "historical_counts": {
+    "previews": 88,
+    "exports": 44,
+    "memory": 3,
+    "original_cancellation": 18
+  },
+  "pending": [
+    "exact current-base CI and native corrected app verification",
+    "separate owner disposition of three original2048 p95 misses"
+  ],
+  "focused_validation": {
+    "passed": 27,
+    "failed": 0,
+    "results": [
+      {
+        "receipt": "<local-artifact-root>/m2-488-validation/combined-data-rows-2.json",
+        "receipt_sha256": "1745394867bbcab02ce8666eb9832d9e2ed17a038e6e07ae1d0186c94e306ca8",
+        "log": "<local-artifact-root>/m2-488-validation/combined-data-rows-2.log",
+        "log_sha256": "e3e6ef69ed0d1083bc1551d99fa4c44b29a32ed0bbb955a3966e93520e8d71df",
+        "passed": 8,
+        "failed": 0
+      },
+      {
+        "receipt": "<local-artifact-root>/m2-488-validation/combined-geometry.json",
+        "receipt_sha256": "15f097bd9ea0ad618a8fef7eb7e6f6c018195e8d83f6b5e901c06ff7ab8ff039",
+        "log": "<local-artifact-root>/m2-488-validation/combined-geometry.log",
+        "log_sha256": "6d8723752874c57839679a3dda3a704c7f7750247ada990ef9ada340809ff9ab",
+        "passed": 7,
+        "failed": 0
+      },
+      {
+        "receipt": "<local-artifact-root>/m2-488-validation/combined-clipping.json",
+        "receipt_sha256": "4d0a6cd00b8c5d50011228568a599d0eebee1288aaf617330c70cff2e946719a",
+        "log": "<local-artifact-root>/m2-488-validation/combined-clipping.log",
+        "log_sha256": "f11f1bc91af7983f32a6784efdfda03c6c75287f32613a550e8b293ee5c68ca7",
+        "passed": 2,
+        "failed": 0
+      },
+      {
+        "receipt": "<local-artifact-root>/m2-488-validation/combined-labels.json",
+        "receipt_sha256": "295d38e23e037f8b5d4638efcb53391d6aebee8a5b58178b3cd6636f400cb57d",
+        "log": "<local-artifact-root>/m2-488-validation/combined-labels.log",
+        "log_sha256": "6d3ececa630d87f0201f7351cfb9a5fa0680c9021461e75ca15abccd4004c166",
+        "passed": 5,
+        "failed": 0
+      },
+      {
+        "receipt": "<local-artifact-root>/m2-488-validation/combined-session.json",
+        "receipt_sha256": "ff76b5a6a9c41dd232c4c9e7d5b24820bab6def9ab0686f96c061d9df0edae50",
+        "log": "<local-artifact-root>/m2-488-validation/combined-session.log",
+        "log_sha256": "3862ebaf131fba485547c1f68783ddcbdd2083d96dbf89a4e9c2996c2408e5d6",
+        "passed": 5,
+        "failed": 0
+      }
+    ],
+    "retained_initial_fixture_failure": "<local-artifact-root>/m2-488-validation/combined-data-rows.json",
+    "scope": "Focused correctness only; no full-workspace, replay, native, current-base CI or new qualification result.",
+    "source_scope": "Initial27 checkpoint remains historical; final label-lifetime filters separately recorded; equivalent Clippy predicate correction follows these runs."
+  },
+  "final_label_filters": [
+    {
+      "receipt": "<local-artifact-root>/m2-488-validation/final-bounded-labels.json",
+      "receipt_sha256": "be3d381f0ee08cdbcecfb3d4867b54e8775dfc14562ad4796aeeed96b6d461b7",
+      "log_sha256": "8529b76f4d3765bdc211311a63afcc44bb4499616cb87af6e640bd68f332b3c3",
+      "passed": 6
+    },
+    {
+      "receipt": "<local-artifact-root>/m2-488-validation/final-subpoint.json",
+      "receipt_sha256": "9ae73613f200583886c0ae5f17f364d5006d43a68c04f370d7d785c8c105e1ca",
+      "log_sha256": "e2ff9d483ca21c4559776ea94f43ff0833b6094000f5d3270293296f6c9da80d",
+      "passed": 1
+    },
+    {
+      "receipt": "<local-artifact-root>/m2-488-validation/final-labels.json",
+      "receipt_sha256": "27c262843807517b54a19b7c22cc3034cddf00fd88b27ab6af9512b98e04a3b1",
+      "log_sha256": "d108288a978da6c41074ffecbe1a454d5d66d6f5d4ece3fe2c5636baeddc2a81",
+      "passed": 6
+    },
+    {
+      "receipt": "<local-artifact-root>/m2-488-validation/final-session.json",
+      "receipt_sha256": "9d17d44dbdf76bc29619b896479a8819fe65fb7527d94a306084bedeec6690a7",
+      "log_sha256": "36fc249fafadc3647f543bf09b693fcf4ed9075900b45503afa9e37a9729c079",
+      "passed": 5
+    }
+  ],
+  "replay_history": [
+    {
+      "source": "attribute_table message, 2026-10-13 UTC; exact receipt pending",
+      "attempt": "Replay03",
+      "Alps": "exported",
+      "Somme": "row/stroke admission passed; label allowance refused",
+      "acceptance": "not resolved; no native or performance equivalence claim"
+    }
+  ],
+  "final_functional_replay": {
+    "receipt": "<local-artifact-root>/m2-488-visual-replay-05/result.json",
+    "sha256": "53475ed2428f4ba57501e17542ba5ce6bfe3e97bc67eadc27665b65826f14e08",
+    "cli": {
+      "path": "<local-artifact-root>/m2-488-validation/bin/carto-e64b7391bf07",
+      "sha256": "e64b7391bf07d69ea05ea5213a49ac0beff66870c51dcc67c34c54c9ca9e54fb",
+      "bytes": 95461368
+    },
+    "source_manifest_sha256": "f4dcf74921e9c91e80513df3c4de3101f3d44d5ca8dd09452342593429079b5a",
+    "status": "BOTH_EXPORTED_VISUAL_REVIEW_PENDING",
+    "layout": {
+      "page_mm": [
+        160,
+        100
+      ],
+      "dpi": 300,
+      "pixels": [
+        1890,
+        1181
+      ],
+      "world_file": true
+    },
+    "maps": [
+      {
+        "name": "Alps visual",
+        "status": "EXPORTED_VISUAL_REVIEW_PENDING",
+        "exports": {
+          ".png": {
+            "path": "Alps visual.png",
+            "bytes": 1105432,
+            "sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5"
+          },
+          ".pgw": {
+            "path": "Alps visual.pgw",
+            "bytes": 80,
+            "sha256": "96bb09beb5aed682d57a4f0b8a4433b76d7bec7070411f791180d48d2171f2a7"
+          },
+          ".prj": {
+            "path": "Alps visual.prj",
+            "bytes": 470,
+            "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+          }
+        },
+        "export_package_unchanged": true,
+        "source_package_unchanged": true,
+        "benchmark_package_unchanged": true
+      },
+      {
+        "name": "Somme visual",
+        "status": "EXPORTED_VISUAL_REVIEW_PENDING",
+        "exports": {
+          ".png": {
+            "path": "Somme visual.png",
+            "bytes": 1131010,
+            "sha256": "40708acd5bf9e13ffa9b2c81353a5387c45d7128bd08aff8a9a10ca0aadd2a4c"
+          },
+          ".pgw": {
+            "path": "Somme visual.pgw",
+            "bytes": 80,
+            "sha256": "942b00481e821d812196eb86c72b6ea73bfdeb89043fa6f963c5e7d9d11ef298"
+          },
+          ".prj": {
+            "path": "Somme visual.prj",
+            "bytes": 400,
+            "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+          }
+        },
+        "export_package_unchanged": true,
+        "source_package_unchanged": true,
+        "benchmark_package_unchanged": true
+      }
+    ],
+    "later_source_delta": "Equivalent64 multiple-of Clippy spelling only; row-clippy-correction.json retained",
+    "visual_native_performance_claim": false
+  },
+  "prepr_broad_results": {
+    "workspace": {
+      "passed": 1311,
+      "ignored": 8,
+      "failed": 0,
+      "log_sha256": "f567783dfa1180bfb8ff2e9ef0255cf265fe55d7c65fc5e80ea6c3843eccc5fe"
+    },
+    "strict_clippy": "PASS",
+    "formatting": "PASS",
+    "output_visual": "SCOPED_ROOT_INSPECTION",
+    "exact_ci": "PENDING",
+    "native": "PENDING"
+  }
+}

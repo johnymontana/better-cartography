@@ -1,0 +1,192 @@
+{
+  "kind": "source/runtime provenance; no new performance result",
+  "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+  "current_source_id": "34b33ab55047e77d61993a5ff0b7fd9d494dd7c9c16dc6eeba50ce7aeb815bca",
+  "current_files": [
+    {
+      "path": "engine/crates/carto-data/src/db.rs",
+      "bytes": 220925,
+      "sha256": "b05057a2fa223dca44b9b49c13b955a1a159a28b00b0884561bf192288d9092f"
+    },
+    {
+      "path": "engine/crates/carto-data/src/db/export_rows.rs",
+      "bytes": 11150,
+      "sha256": "f19c22cc643872d90555cf34fd33936956a8f3312ab837873fd38030be22a657"
+    },
+    {
+      "path": "engine/crates/carto-data/src/db/export_rows/geometry.rs",
+      "bytes": 6953,
+      "sha256": "b00012763f61bd7543a10dcaf420550142f02de345fe3a27527040199c857d1a"
+    },
+    {
+      "path": "engine/crates/carto-data/src/db/export_rows/tests.rs",
+      "bytes": 10442,
+      "sha256": "9c8a9afdddcdfd61535b7afc35f5d65a8080804760510593dcfe74086bd7c6d3"
+    },
+    {
+      "path": "engine/crates/carto-labels/src/bounded.rs",
+      "bytes": 15313,
+      "sha256": "eb2c7821f3a13471bbbd6a704026d0dbbb6534d8ade113ac3ac41f0df12a86e0"
+    },
+    {
+      "path": "engine/crates/carto-labels/src/candidates.rs",
+      "bytes": 65772,
+      "sha256": "2113e2672e04d59a48d5866985021646b02ba0be802e3d9198596e1c7275da91"
+    },
+    {
+      "path": "engine/crates/carto-labels/src/geom.rs",
+      "bytes": 33039,
+      "sha256": "45da1ab9194599cc8f1e1a2f884aed88a57488f165e77f3f3ddd67fe7bb7f959"
+    },
+    {
+      "path": "engine/crates/carto-labels/src/lib.rs",
+      "bytes": 29421,
+      "sha256": "9ecbaa2f33e8724b12c5444d71722e65d157adcddbf0b5cfedf1f82c8704a212"
+    },
+    {
+      "path": "engine/crates/carto-render/src/labels_export.rs",
+      "bytes": 30397,
+      "sha256": "90ac6a00c788bb1f9717d57825ffa0b9e08a50bd6c08810b68eeb027de595c88"
+    },
+    {
+      "path": "engine/crates/carto-render/src/scene.rs",
+      "bytes": 176474,
+      "sha256": "0e8a0ce224d801e3dcf02f24fb71b5523250dd9fdcd6ec33c483b80f6802510a"
+    },
+    {
+      "path": "engine/crates/carto-render/src/scene/export_geometry.rs",
+      "bytes": 27634,
+      "sha256": "407311d292d678e231d36ef5a72ddcdf20de217a7d161339bf685d9f60c87c20"
+    },
+    {
+      "path": "engine/crates/carto-session/src/map_export/mod.rs",
+      "bytes": 4058,
+      "sha256": "1627e6c9cdd052a70acbf89f99609bd617f743b4831813c8ddde9f44b65b29b4"
+    },
+    {
+      "path": "engine/crates/carto-session/src/map_export/row_admission_tests.rs",
+      "bytes": 10561,
+      "sha256": "39198a1c998a851d1147c4fa341fb8c793586789214b942b90bed10fbfaaae37"
+    }
+  ],
+  "replay_runtime_manifest": {
+    "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+    "created_utc": "2026-10-13T03:14:39.641927+00:00",
+    "scope": "Final production source including label subpath/output lifetime correction; new focused validation in progress; temporary diagnostics removed",
+    "files": [
+      {
+        "path": "engine/crates/carto-data/src/db.rs",
+        "bytes": 220925,
+        "sha256": "b05057a2fa223dca44b9b49c13b955a1a159a28b00b0884561bf192288d9092f"
+      },
+      {
+        "path": "engine/crates/carto-data/src/db/export_rows.rs",
+        "bytes": 11150,
+        "sha256": "f19c22cc643872d90555cf34fd33936956a8f3312ab837873fd38030be22a657"
+      },
+      {
+        "path": "engine/crates/carto-data/src/db/export_rows/geometry.rs",
+        "bytes": 6944,
+        "sha256": "4ce34cdb9e0586b092b943e0c70b90d1c0d7cf66e7e202814abe43b168db30c4"
+      },
+      {
+        "path": "engine/crates/carto-data/src/db/export_rows/tests.rs",
+        "bytes": 10442,
+        "sha256": "9c8a9afdddcdfd61535b7afc35f5d65a8080804760510593dcfe74086bd7c6d3"
+      },
+      {
+        "path": "engine/crates/carto-labels/src/bounded.rs",
+        "bytes": 15313,
+        "sha256": "eb2c7821f3a13471bbbd6a704026d0dbbb6534d8ade113ac3ac41f0df12a86e0"
+      },
+      {
+        "path": "engine/crates/carto-labels/src/candidates.rs",
+        "bytes": 65772,
+        "sha256": "2113e2672e04d59a48d5866985021646b02ba0be802e3d9198596e1c7275da91"
+      },
+      {
+        "path": "engine/crates/carto-labels/src/geom.rs",
+        "bytes": 33039,
+        "sha256": "45da1ab9194599cc8f1e1a2f884aed88a57488f165e77f3f3ddd67fe7bb7f959"
+      },
+      {
+        "path": "engine/crates/carto-labels/src/lib.rs",
+        "bytes": 29421,
+        "sha256": "9ecbaa2f33e8724b12c5444d71722e65d157adcddbf0b5cfedf1f82c8704a212"
+      },
+      {
+        "path": "engine/crates/carto-render/src/labels_export.rs",
+        "bytes": 30397,
+        "sha256": "90ac6a00c788bb1f9717d57825ffa0b9e08a50bd6c08810b68eeb027de595c88"
+      },
+      {
+        "path": "engine/crates/carto-render/src/scene.rs",
+        "bytes": 176474,
+        "sha256": "0e8a0ce224d801e3dcf02f24fb71b5523250dd9fdcd6ec33c483b80f6802510a"
+      },
+      {
+        "path": "engine/crates/carto-render/src/scene/export_geometry.rs",
+        "bytes": 27634,
+        "sha256": "407311d292d678e231d36ef5a72ddcdf20de217a7d161339bf685d9f60c87c20"
+      },
+      {
+        "path": "engine/crates/carto-session/src/map_export/mod.rs",
+        "bytes": 4058,
+        "sha256": "1627e6c9cdd052a70acbf89f99609bd617f743b4831813c8ddde9f44b65b29b4"
+      },
+      {
+        "path": "engine/crates/carto-session/src/map_export/row_admission_tests.rs",
+        "bytes": 10561,
+        "sha256": "39198a1c998a851d1147c4fa341fb8c793586789214b942b90bed10fbfaaae37"
+      }
+    ]
+  },
+  "replay_runtime_manifest_original": {
+    "raw_path": "m2-488-validation/combined-source-3.json",
+    "bytes": 2653,
+    "sha256": "f4dcf74921e9c91e80513df3c4de3101f3d44d5ca8dd09452342593429079b5a"
+  },
+  "cli": {
+    "path": "<local-artifact-root>/m2-488-validation/bin/carto-e64b7391bf07",
+    "sha256": "e64b7391bf07d69ea05ea5213a49ac0beff66870c51dcc67c34c54c9ca9e54fb",
+    "bytes": 95461368,
+    "profile": "release",
+    "source_manifest": "<local-artifact-root>/m2-488-validation/combined-source-3.json",
+    "source_manifest_sha256": "f4dcf74921e9c91e80513df3c4de3101f3d44d5ca8dd09452342593429079b5a",
+    "build_receipt": "<local-artifact-root>/m2-488-validation/final-release-cli.json",
+    "build_receipt_sha256": "0ee94a1995d041ccdcadbce76cea5fb8fc12e356189d137826fa02f311167c87",
+    "base": "27c11e7cea2f54e5bd316fcd413a92514e8cc9e1",
+    "created_utc": "2026-10-13T03:18:15.168416+00:00",
+    "temporary_diagnostics_present": false
+  },
+  "cli_receipt_original": {
+    "raw_path": "m2-488-validation/final-cli-artifact.json",
+    "bytes": 664,
+    "sha256": "db3d190cda6f0e6412b6ce3735f269dd2fc9c786b7e639b344b24b78c8ff4b0e"
+  },
+  "current_source_delta_after_replay": {
+    "kind": "one-line equivalent unsigned-u64 multiple-of predicate; constant nonzero divisor64",
+    "path": "engine/crates/carto-data/src/db/export_rows/geometry.rs",
+    "before_sha256": "4ce34cdb9e0586b092b943e0c70b90d1c0d7cf66e7e202814abe43b168db30c4",
+    "after_sha256": "b00012763f61bd7543a10dcaf420550142f02de345fe3a27527040199c857d1a",
+    "before": "counts.points % 64 == 0",
+    "after": "counts.points.is_multiple_of(64)",
+    "behavior": "same cancellation poll every64 coordinates, no count/order/admission change",
+    "retained_failure_log": "<local-artifact-root>/m2-488-validation/prepr-clippy.log",
+    "tests_or_builds_run_by_this_edit": false
+  },
+  "fixed_contract": {
+    "row_bytes": 33554432,
+    "expansion_bytes": 33554432,
+    "shared_scene_reservation_bytes": 67108864,
+    "symbol_limit": 32,
+    "geometry_value_limit_bytes": 1048576,
+    "other_value_limit_bytes": 4096
+  },
+  "tests_and_measurements_at_original_source": true,
+  "final_source_receipt": {
+    "path": "appendix-prepr/m2-488-validation/final-source.json",
+    "bytes": 2613,
+    "sha256": "6a896bb0668b1da91e141d511c3361775b16635af157cf8d74636fe69e05525a"
+  }
+}

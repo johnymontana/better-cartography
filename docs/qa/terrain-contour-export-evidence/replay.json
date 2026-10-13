@@ -1,0 +1,457 @@
+{
+  "status": "BOTH_EXPORTED_VISUAL_REVIEW_PENDING",
+  "original": {
+    "raw_path": "m2-488-visual-replay-05/result.json",
+    "bytes": 70560,
+    "sha256": "53475ed2428f4ba57501e17542ba5ce6bfe3e97bc67eadc27665b65826f14e08"
+  },
+  "cli_sha256": "e64b7391bf07d69ea05ea5213a49ac0beff66870c51dcc67c34c54c9ca9e54fb",
+  "source_manifest_sha256": "f4dcf74921e9c91e80513df3c4de3101f3d44d5ca8dd09452342593429079b5a",
+  "recipe": {
+    "style_sha256": "b8849c4192c37e8e3372cb005399e4a0329635046ecf9b6e6b5be961ed05a881",
+    "layout": {
+      "page_mm": [
+        160,
+        100
+      ],
+      "dpi": 300,
+      "pixels": [
+        1890,
+        1181
+      ],
+      "world_file": true
+    },
+    "synthetic_mask": true,
+    "both_rules_have_labels": true
+  },
+  "maps": [
+    {
+      "name": "Alps visual",
+      "status": "EXPORTED_VISUAL_REVIEW_PENDING",
+      "contours": {
+        "layer_id": "bb6f28d6-6c76-4f80-bdaa-e8bf218a5b47",
+        "feature_count": 126,
+        "fingerprint": "d1abf4aeb48c857f3992cdc585ae02d2b295274f31e690a6fc6dabb57ddd20c8",
+        "content_revision": "0c84efff8a4336a63a8d946fc4c8ed409579e81a06b1d7ff8ce6f40faae5d746"
+      },
+      "export_package_unchanged": true,
+      "source_package_unchanged": true,
+      "benchmark_package_unchanged": true,
+      "exports": {
+        ".png": {
+          "path": "Alps visual.png",
+          "bytes": 1105432,
+          "sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5"
+        },
+        ".pgw": {
+          "path": "Alps visual.pgw",
+          "bytes": 80,
+          "sha256": "96bb09beb5aed682d57a4f0b8a4433b76d7bec7070411f791180d48d2171f2a7"
+        },
+        ".prj": {
+          "path": "Alps visual.prj",
+          "bytes": 470,
+          "sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d"
+        }
+      },
+      "dimensions": [
+        1890,
+        1181
+      ],
+      "world_file": [
+        13.40952380952381,
+        0.0,
+        0.0,
+        -13.412362404741744,
+        2597559.7047619047,
+        1120553.2938187977
+      ],
+      "crs_wkt": "PROJCS[\"CH1903+_LV95\",GEOGCS[\"GCS_CH1903+\",DATUM[\"D_CH1903+\",SPHEROID[\"Bessel_1841\",6377397.155,299.1528128]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Hotine_Oblique_Mercator_Azimuth_Center\"],PARAMETER[\"False_Easting\",2600000.0],PARAMETER[\"False_Northing\",1200000.0],PARAMETER[\"Scale_Factor\",1.0],PARAMETER[\"Azimuth\",90.0],PARAMETER[\"Longitude_Of_Center\",7.43958333333333],PARAMETER[\"Latitude_Of_Center\",46.9524055555556],UNIT[\"Meter\",1.0]]",
+      "visible_vector_styles": [
+        {
+          "name": "Alps visual 100m contours",
+          "rules": [
+            {
+              "name": "Index contours",
+              "filter": "is_index",
+              "symbol": {
+                "layers": [
+                  {
+                    "type": "stroke",
+                    "color": "#795d45",
+                    "width": 0.8
+                  },
+                  {
+                    "type": "label",
+                    "text": {
+                      "sql": "CAST(display_elevation AS VARCHAR)"
+                    },
+                    "size": 9.0,
+                    "color": "#604c3c",
+                    "halo": {
+                      "color": "#ffffff",
+                      "width": 0.7
+                    },
+                    "placement": {
+                      "type": "line",
+                      "upright": true
+                    },
+                    "priority": 0.0
+                  }
+                ]
+              }
+            },
+            {
+              "name": "Intermediate contours",
+              "filter": "NOT is_index",
+              "symbol": {
+                "layers": [
+                  {
+                    "type": "stroke",
+                    "color": "#94765c",
+                    "width": 0.35
+                  },
+                  {
+                    "type": "label",
+                    "text": {
+                      "sql": "CAST(display_elevation AS VARCHAR)"
+                    },
+                    "size": 9.0,
+                    "color": "#604c3c",
+                    "halo": {
+                      "color": "#ffffff",
+                      "width": 0.7
+                    },
+                    "placement": {
+                      "type": "line",
+                      "upright": true
+                    },
+                    "priority": 0.0
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "warnings": [
+        "warning: layer \u201cAlps visual 100m contours\u201d: 14 of 38 labels found no room and are not shown",
+        "warning: canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+      ],
+      "pre_export_inventory": {
+        "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+          "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+          "bytes": 1049710
+        },
+        "assets/terrain/8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882.bin": {
+          "sha256": "8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882",
+          "bytes": 729
+        },
+        "data.duckdb": {
+          "sha256": "32011919e70a6c8d61e6828b08201a2d72979f4f44e728f3e45675cd0f6d6658",
+          "bytes": 2371584
+        },
+        "manifest.json": {
+          "sha256": "809deadf38cdb14a71a399c8aaf1a92afd9afa34ebb1932da1b45053900a28fb",
+          "bytes": 105
+        },
+        "project.json": {
+          "sha256": "1f24df92dbec96b9c0ed4aab235ca504276dcd8a0ab0bfad2a52bc97aa5892c6",
+          "bytes": 23602
+        }
+      },
+      "original_inventory": {
+        "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+          "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+          "bytes": 1049710
+        },
+        "assets/terrain/8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882.bin": {
+          "sha256": "8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882",
+          "bytes": 729
+        },
+        "data.duckdb": {
+          "sha256": "32011919e70a6c8d61e6828b08201a2d72979f4f44e728f3e45675cd0f6d6658",
+          "bytes": 2371584
+        },
+        "manifest.json": {
+          "sha256": "809deadf38cdb14a71a399c8aaf1a92afd9afa34ebb1932da1b45053900a28fb",
+          "bytes": 105
+        },
+        "project.json": {
+          "sha256": "1f24df92dbec96b9c0ed4aab235ca504276dcd8a0ab0bfad2a52bc97aa5892c6",
+          "bytes": 23602
+        }
+      },
+      "benchmark_inventory": {
+        "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif": {
+          "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+          "bytes": 1049710
+        },
+        "assets/terrain/8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882.bin": {
+          "sha256": "8a98bd3431e307c279a0afd5806a6bc93cb4897e51803fe9fec244f1f1b5b882",
+          "bytes": 729
+        },
+        "data.duckdb": {
+          "sha256": "df008be13c03ccec4765e3cf660537afa9bc6a01e2741e7ca8aebff803409559",
+          "bytes": 798720
+        },
+        "manifest.json": {
+          "sha256": "3c89146990f0a93a9e4fa551a1bb6394dfd611bd143c9ccd2246af3503de9c1a",
+          "bytes": 105
+        },
+        "project.json": {
+          "sha256": "666645891d2c4342af00c456949b5088d1ce33b3d7b5bc960d5c1013a251b7e3",
+          "bytes": 13706
+        }
+      }
+    },
+    {
+      "name": "Somme visual",
+      "status": "EXPORTED_VISUAL_REVIEW_PENDING",
+      "contours": {
+        "layer_id": "ef3907a8-adb3-4120-805c-52853214779d",
+        "feature_count": 2187,
+        "fingerprint": "ff5b471f94d40bc026c3a1319ebf75bae242584c6ce1384bba8b39b3a317192a",
+        "content_revision": "abe8dcaa016668bf7f467e6b7ede218897776ca9a198cf0eaedce1d291c5546c"
+      },
+      "export_package_unchanged": true,
+      "source_package_unchanged": true,
+      "benchmark_package_unchanged": true,
+      "exports": {
+        ".png": {
+          "path": "Somme visual.png",
+          "bytes": 1131010,
+          "sha256": "40708acd5bf9e13ffa9b2c81353a5387c45d7128bd08aff8a9a10ca0aadd2a4c"
+        },
+        ".pgw": {
+          "path": "Somme visual.pgw",
+          "bytes": 80,
+          "sha256": "942b00481e821d812196eb86c72b6ea73bfdeb89043fa6f963c5e7d9d11ef298"
+        },
+        ".prj": {
+          "path": "Somme visual.prj",
+          "bytes": 400,
+          "sha256": "0bca38f3b0c76147278cd2be9e583eeeca2f15ffb9c69e10dfb4f1e1e80e8fc9"
+        }
+      },
+      "dimensions": [
+        1890,
+        1181
+      ],
+      "world_file": [
+        13.638095238095238,
+        0.0,
+        0.0,
+        -13.640982218458934,
+        387618.81904761906,
+        5567513.179508891
+      ],
+      "crs_wkt": "PROJCS[\"WGS_1984_UTM_Zone_31N\",GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\",SPHEROID[\"WGS_1984\",6378137.0,298.257223563]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"False_Easting\",500000.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",3.0],PARAMETER[\"Scale_Factor\",0.9996],PARAMETER[\"Latitude_Of_Origin\",0.0],UNIT[\"Meter\",1.0]]",
+      "visible_vector_styles": [
+        {
+          "name": "Somme visual 5m contours",
+          "rules": [
+            {
+              "name": "Index contours",
+              "filter": "is_index",
+              "symbol": {
+                "layers": [
+                  {
+                    "type": "stroke",
+                    "color": "#795d45",
+                    "width": 0.8
+                  },
+                  {
+                    "type": "label",
+                    "text": {
+                      "sql": "CAST(display_elevation AS VARCHAR)"
+                    },
+                    "size": 9.0,
+                    "color": "#604c3c",
+                    "halo": {
+                      "color": "#ffffff",
+                      "width": 0.7
+                    },
+                    "placement": {
+                      "type": "line",
+                      "upright": true
+                    },
+                    "priority": 0.0
+                  }
+                ]
+              }
+            },
+            {
+              "name": "Intermediate contours",
+              "filter": "NOT is_index",
+              "symbol": {
+                "layers": [
+                  {
+                    "type": "stroke",
+                    "color": "#94765c",
+                    "width": 0.35
+                  },
+                  {
+                    "type": "label",
+                    "text": {
+                      "sql": "CAST(display_elevation AS VARCHAR)"
+                    },
+                    "size": 9.0,
+                    "color": "#604c3c",
+                    "halo": {
+                      "color": "#ffffff",
+                      "width": 0.7
+                    },
+                    "placement": {
+                      "type": "line",
+                      "upright": true
+                    },
+                    "priority": 0.0
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "warnings": [
+        "warning: layer \u201cSomme visual 5m contours\u201d: 9 of 41 labels found no room and are not shown",
+        "warning: canonical CPU preparation for sensitive transfer precision or exact hard-threshold classification"
+      ],
+      "pre_export_inventory": {
+        "assets/terrain/543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24.tif": {
+          "sha256": "543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24",
+          "bytes": 1049710
+        },
+        "assets/terrain/8a6056d3b7b4bb53ee8d3b5984f56de371ce2a0a047425c895c9ca0ee454d3de.bin": {
+          "sha256": "8a6056d3b7b4bb53ee8d3b5984f56de371ce2a0a047425c895c9ca0ee454d3de",
+          "bytes": 729
+        },
+        "data.duckdb": {
+          "sha256": "b74c0b9929786ad53fc84bfb8aa3e8c99726804d90b5699d0b69a78d5b3476d6",
+          "bytes": 3682304
+        },
+        "manifest.json": {
+          "sha256": "80b40426c4aaac2d6c9905a62c836e2027fa7416e8e61e20b5c3b6c1c198e837",
+          "bytes": 105
+        },
+        "project.json": {
+          "sha256": "6bb29ebfc2abfb651defb433df2f91e2914df0eafa4e8c67d1803a33bb7300bc",
+          "bytes": 23122
+        }
+      },
+      "original_inventory": {
+        "assets/terrain/543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24.tif": {
+          "sha256": "543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24",
+          "bytes": 1049710
+        },
+        "assets/terrain/8a6056d3b7b4bb53ee8d3b5984f56de371ce2a0a047425c895c9ca0ee454d3de.bin": {
+          "sha256": "8a6056d3b7b4bb53ee8d3b5984f56de371ce2a0a047425c895c9ca0ee454d3de",
+          "bytes": 729
+        },
+        "data.duckdb": {
+          "sha256": "3b7f542dc919f49f39749466eb04686ed368583aec8a8256ee392662308670af",
+          "bytes": 3682304
+        },
+        "manifest.json": {
+          "sha256": "2d8fafd506500a0cf7b790f7671ad93097b78741cb0a50bf02b0bafa6b137622",
+          "bytes": 105
+        },
+        "project.json": {
+          "sha256": "4e3d12b7f554a148d331f12e97526154d7a8d1ab82c79518c0ad12d5bce1ccae",
+          "bytes": 22050
+        }
+      },
+      "benchmark_inventory": {
+        "assets/terrain/543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24.tif": {
+          "sha256": "543227ec9bfdd0706d1162f3c7c6b462399cc57434be57f14d2b14c10e8c5e24",
+          "bytes": 1049710
+        },
+        "assets/terrain/8a6056d3b7b4bb53ee8d3b5984f56de371ce2a0a047425c895c9ca0ee454d3de.bin": {
+          "sha256": "8a6056d3b7b4bb53ee8d3b5984f56de371ce2a0a047425c895c9ca0ee454d3de",
+          "bytes": 729
+        },
+        "data.duckdb": {
+          "sha256": "b566e6b5f50c47408807fa142629e39bb4c1292b755109844b38f8acd7aa56cc",
+          "bytes": 798720
+        },
+        "manifest.json": {
+          "sha256": "8b2b06c6204fcfbb1c668e9bb3faa51c5614a2bd1744b5672e8afe994beaebd9",
+          "bytes": 105
+        },
+        "project.json": {
+          "sha256": "1c6c2a3477c5695bb74efd067c970501f03c069384899212a644f8287f11b282",
+          "bytes": 13463
+        }
+      }
+    }
+  ],
+  "alps_prior_exact": {
+    "comparison": "Final production Release CLI elevated Alps versus first fixed-row success; same full recipe",
+    "artifacts": [
+      {
+        "suffix": ".png",
+        "before_sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5",
+        "after_sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5",
+        "byte_exact": true
+      },
+      {
+        "suffix": ".pgw",
+        "before_sha256": "96bb09beb5aed682d57a4f0b8a4433b76d7bec7070411f791180d48d2171f2a7",
+        "after_sha256": "96bb09beb5aed682d57a4f0b8a4433b76d7bec7070411f791180d48d2171f2a7",
+        "byte_exact": true
+      },
+      {
+        "suffix": ".prj",
+        "before_sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+        "after_sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+        "byte_exact": true
+      }
+    ],
+    "all_byte_exact": true
+  },
+  "alps_prior_exact_original": {
+    "raw_path": "m2-488-visual-replay-05/alps-prior-comparison.json",
+    "bytes": 890,
+    "sha256": "be917928823337296da4868e89eea5ed88d7f1822d3add69519288c8c238bc52"
+  },
+  "replay03_control": {
+    "status": "Five one-code RGB differences retained; no tolerance adjustment",
+    "original": {
+      "raw_path": "m2-488-visual-replay-03/alps-prior-decoded-comparison.json",
+      "bytes": 430,
+      "sha256": "3fac122a85cfb9c7d24bb7d4832806997020a140e95a6f2630f6562e22490479"
+    },
+    "same_binary_elevated_result": {
+      "comparison": "Exact current Release CLI with elevated Metal access versus earlier fixed-row Alps export; unchanged recipe",
+      "artifacts": [
+        {
+          "suffix": ".png",
+          "before_sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5",
+          "after_sha256": "fd4bb37c79fd7b868512154d5d3d9cd0007099b309a93ede9e87f34a5a1fb5d5",
+          "byte_exact": true
+        },
+        {
+          "suffix": ".pgw",
+          "before_sha256": "96bb09beb5aed682d57a4f0b8a4433b76d7bec7070411f791180d48d2171f2a7",
+          "after_sha256": "96bb09beb5aed682d57a4f0b8a4433b76d7bec7070411f791180d48d2171f2a7",
+          "byte_exact": true
+        },
+        {
+          "suffix": ".prj",
+          "before_sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+          "after_sha256": "b271ff23e1a8e8f65f1afb9d4f5f396a71813b1bcba738ae97231e37e609016d",
+          "byte_exact": true
+        }
+      ],
+      "all_byte_exact": true
+    },
+    "same_binary_elevated_original": {
+      "raw_path": "m2-488-visual-replay-04/prior-comparison.json",
+      "bytes": 906,
+      "sha256": "9f36f3439944de6128b500d9740786ab2c2b4d3ce2f15f9aad686465ba7643f4"
+    }
+  },
+  "limits": "Functional encoded outputs; no performance, all-GPU, native or visual-inspection claim",
+  "visual_inspection": "inspection.json; engine-exported pixels reviewed, native still pending"
+}

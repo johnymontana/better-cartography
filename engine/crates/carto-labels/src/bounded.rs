@@ -306,6 +306,47 @@ mod tests {
         }
     }
     #[test]
+    fn short_candidate_paths_do_not_copy_the_entire_contour_but_repeats_stay_bounded() {
+        let line: Vec<_> = (0..16_384).map(|i| [i as f32 * 10., 0.]).collect();
+        const LIMIT: u64 = 2 << 20;
+        // Even the old first candidate plus base Polyline charge exceeds this
+        // allowance; actual20-point-wide labels contain at most4 path points.
+        assert!((line.len() as u64 + 2) * 192 + line.len() as u64 * 64 > LIMIT);
+        let options = LineOptions::default();
+        let ordinary = line_candidates(EXTENT, &line, options);
+        assert_eq!(ordinary.len(), 1);
+        assert!(ordinary[0].len() > 1);
+        assert!(
+            ordinary[0]
+                .iter()
+                .all(|p| p.path.as_ref().unwrap().len() <= 4)
+        );
+        assert_eq!(
+            line_candidates_bounded(EXTENT, &line, options, &mut allowance(LIMIT)).unwrap(),
+            ordinary
+        );
+        let mut limit = allowance(LIMIT);
+        let mut polls = 0;
+        let error = line_candidates_bounded(
+            EXTENT,
+            &line,
+            LineOptions {
+                repeat: Some(20.),
+                ..options
+            },
+            &mut |bytes| {
+                if bytes == 0 {
+                    polls += 1;
+                }
+                limit(bytes)
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error, "budget");
+        assert!(polls > 10, "real repeated candidate work must have started");
+    }
+
+    #[test]
     fn repeats_and_leaders_refuse_before_expansion() {
         let mut admit = allowance(4096);
         assert!(
