@@ -38,6 +38,8 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     var onSceneReady: (() -> Void)?
     /// Includes live frames: Preview is never presented as a Final result.
     var onTerrainStatus: (([TerrainRenderStatusSpec]) -> Void)?
+    /// Host policy recovery text only, including vector previews with no terrain row.
+    var onResourceStatus: ((NativeResourceRefusalReceipt?) -> Void)?
 
     /// The drawable size changed recently (live resize, sidebar animation).
     private var resizing = false
@@ -78,12 +80,15 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
             }
         })
         capacityWatch?.cancel()
-        let events = AgentResources.coordinator.subscribe()
+        let capacityChanges = AgentResources.coordinator.nativeCapacityChanges
         capacityWatch = Task { [weak self, weak view] in
-            for await event in events {
+            for await _ in capacityChanges {
                 guard !Task.isCancelled else { break }
-                guard case .nativeCapacityChanged = event, let self, let view,
-                      let refusal = self.engine.lastNativeResourceRefusal() else { continue }
+                guard let self, let view else { continue }
+                guard let refusal = self.engine.lastNativeResourceRefusal() else {
+                    self.onResourceStatus?(nil)
+                    continue
+                }
                 // A newer frame/session invalidates the receipt in Rust. Ignore
                 // this failed frame's own cleanup and older coalesced wakes.
                 if AgentResources.coordinator.nativeCapacityEpoch(scopeId: refusal.scopeId) > refusal.capacityEpoch {
@@ -91,6 +96,10 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
                 }
             }
         }
+    }
+
+    func clearSupersededResourceStatus() {
+        if engine.lastNativeResourceRefusal() == nil { onResourceStatus?(nil) }
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -146,10 +155,12 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
                 extent: extent, frame: live || resizing ? .live : .settled)
             #endif
             lastError = nil
+            onResourceStatus?(nil)
         } catch {
             #if CANVAS_METRICS
             qualification.failed("engine_render")
             #endif
+            onResourceStatus?(engine.lastNativeResourceRefusal())
             // Keep the previous frame on screen; report each new failure once.
             let message = String(describing: error)
             if message != lastError {

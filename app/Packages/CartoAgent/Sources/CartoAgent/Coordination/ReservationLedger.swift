@@ -33,6 +33,10 @@ final class ReservationLedger: Sendable {
     private let pressureSource: any MemoryPressureSource
     private let thermalSource: any ThermalStateSource
     private let broadcaster: Broadcaster<CoordinatorEvent>
+    private let capacityBroadcaster = Broadcaster<UInt64>()
+    var capacityChanges: AsyncStream<UInt64> {
+        capacityBroadcaster.stream(bufferingPolicy: .bufferingNewest(1))
+    }
     private let wakeQueue = DispatchQueue(label: "com.bettercartography.native-resource-capacity")
 
     init(profile: ResourceProfile, pressure: any MemoryPressureSource, thermal: any ThermalStateSource,
@@ -84,7 +88,7 @@ final class ReservationLedger: Sendable {
             refreshInputs(&state)
             let refusal = problem(request, state: state)
             if let refusal {
-                broadcaster.send(.reservationRefused(request, refusal))
+                if scope == 0 { broadcaster.send(.reservationRefused(request, refusal)) }
                 return (.failure(refusal), recoveryEpoch(state, excluding: scope), scheduleWake(&state))
             }
             let reservation = Reservation(request: request, grantedAt: instant)
@@ -96,7 +100,7 @@ final class ReservationLedger: Sendable {
             if case .kvCache = request.kind { state.kv += bytes }
             // Stream publication follows the mutation under this mutex;
             // AsyncStream yield does not execute a consumer synchronously.
-            broadcaster.send(.reservationGranted(reservation))
+            if scope == 0 { broadcaster.send(.reservationGranted(reservation)) }
             return (.success(reservation), recoveryEpoch(state, excluding: scope), scheduleWake(&state))
         }
         enqueueWake(wake)
@@ -112,7 +116,7 @@ final class ReservationLedger: Sendable {
             if case .modelWeights = request.kind { state.weights -= bytes }
             if case .kvCache = request.kind { state.kv -= bytes }
             advanceCapacity(&state, scope: entry.scope)
-            broadcaster.send(.reservationReleased(id))
+            if entry.scope == 0 { broadcaster.send(.reservationReleased(id)) }
             return (true, scheduleWake(&state))
         }
         enqueueWake(wake)
@@ -182,6 +186,7 @@ final class ReservationLedger: Sendable {
         // Never on an allocation/guard-drop stack or beneath a store/native
         // lock. The native observer holds only weak live controller listeners.
         observer?.capacityChanged()
+        capacityBroadcaster.send(epoch)
         broadcaster.send(.nativeCapacityChanged(epoch))
     }
     private func available(_ budget: Int64, used: Int64) -> Int64 { budget > used ? budget - used : 0 }

@@ -113,6 +113,89 @@ struct NativeResourceCoordinationTests {
         #expect(store.capacityEpoch(for: 3) > beforeRecovery)
     }
 
+    @Test func capacityPublicationIsCoalescedOffTheLedgerAndAllocationStacks() async throws {
+        final class Observer: NativeResourceCapacityObserver {
+            let calls = Mutex(0)
+            let releaseFirst = DispatchSemaphore(value: 0)
+            private let reenter: @Sendable () -> Void
+            init(_ ledger: ReservationLedger) {
+                reenter = { [weak ledger] in _ = ledger?.capacityEpoch(for: 1) }
+            }
+            func capacityChanged() {
+                let count = calls.withLock { count in count += 1; return count }
+                // Host callback is outside the store mutex: this would deadlock
+                // if publication synchronously reentered beneath accounting.
+                reenter()
+                if count == 1 { releaseFirst.wait() }
+            }
+        }
+        let broadcaster = Broadcaster<CoordinatorEvent>()
+        let events = broadcaster.stream()
+        let store = ReservationLedger(profile: profile(), pressure: FakeMemoryPressureSource(),
+                                      thermal: FakeThermalStateSource(), broadcaster: broadcaster)
+        let capacityChanges = store.capacityChanges
+        let latestPublication = Mutex<UInt64?>(nil)
+        let unexpectedAllocationEvents = Mutex(0)
+        let recording = Task {
+            for await event in events {
+                if case .nativeCapacityChanged(let epoch) = event { latestPublication.withLock { $0 = epoch } }
+                if case .reservationGranted = event { unexpectedAllocationEvents.withLock { $0 += 1 } }
+                if case .reservationReleased = event { unexpectedAllocationEvents.withLock { $0 += 1 } }
+            }
+        }
+        defer { recording.cancel() }
+        let observer = Observer(store)
+        store.setCapacityObserver(observer)
+        #expect(await Coordination.eventually { observer.calls.withLock { $0 } == 1 })
+        var grants: [Reservation] = []
+        for _ in 0..<100 { grants.append(try grant(store, bytes: 1, scope: 2)) }
+        for grant in grants { #expect(store.release(grant.id)) }
+        // All releases complete despite a blocked capacity callback. Only one
+        // subsequent publication is queued behind that callback.
+        #expect(observer.calls.withLock { $0 } == 1)
+        observer.releaseFirst.signal()
+        #expect(await Coordination.eventually { observer.calls.withLock { $0 } == 2 })
+        #expect(store.capacityEpoch(for: 1) == 100)
+        #expect(await Coordination.eventually { latestPublication.withLock { $0 } == 100 })
+        var capacity = capacityChanges.makeAsyncIterator()
+        #expect(await capacity.next() == 100, "a slow canvas retains only the newest recovery")
+        #expect(observer.calls.withLock { $0 } == 2)
+        #expect(unexpectedAllocationEvents.withLock { $0 } == 0, "native guards cannot flood per-allocation event streams")
+    }
+
+    @Test func suspendedPhysicalUnloadRetainsWeightsAgainstNativeAndKVRequests() async throws {
+        let coordinator = ResourceCoordinator(profile: profile(), pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        let provider = ScriptedProvider(role: .text, weightsBytes: 128)
+        await coordinator.register(provider, role: .text)
+        let lease = try await coordinator.acquireModel(role: .text, priority: .userRequest)
+        await coordinator.release(lease)
+        let gate = provider.holdUnloads()
+        let unloading = Task { await coordinator.unload(reference: provider.identity.reference) }
+        #expect(await Coordination.eventually { provider.isUnloading })
+        #expect(provider.isLoaded)
+        #expect(await coordinator.snapshot().residentModels.isEmpty)
+        #expect(await coordinator.snapshot().declaredBytes == 128)
+        let source = coordinator.nativeResourceAdmission()
+        guard case .refused = source.reserve(request: NativeResourceRequest(kind: .preview, bytes: 80,
+             priority: .visibleUi, label: "during unload", scopeId: 71)) else {
+            Issue.record("native preview borrowed weights during physical unload"); gate.open(); return
+        }
+        await #expect(throws: ResourceRefusal.self) {
+            try await coordinator.reserve(request(80, kind: .kvCache(.text), priority: .userRequest))
+        }
+        unloading.cancel()
+        #expect(await coordinator.snapshot().declaredBytes == 128, "task cancellation cannot end physical unload")
+        gate.open()
+        await unloading.value
+        #expect(!provider.isLoaded && provider.unloads == 1)
+        #expect(await coordinator.snapshot().declaredBytes == 0)
+        let kv = try await coordinator.reserve(request(80, kind: .kvCache(.text), priority: .userRequest))
+        await coordinator.release(kv)
+        guard case .granted(let id) = source.reserve(request: NativeResourceRequest(kind: .preview, bytes: 80,
+            priority: .visibleUi, label: "after unload", scopeId: 72)) else { Issue.record("native capacity did not recover"); return }
+        source.release(leaseId: id)
+    }
+
     @Test func knownWeightsAreReservedDuringSuspendedLoadAndRolledBackAfterFailure() async throws {
         let coordinator = ResourceCoordinator(profile: profile(), pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let provider = ScriptedProvider(role: .text, weightsBytes: 128)

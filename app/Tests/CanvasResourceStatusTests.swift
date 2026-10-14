@@ -1,0 +1,34 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import Testing
+
+@MainActor
+struct CanvasResourceStatusTests {
+    @Test func friendlyTypedRefusalIsVisibleWithOneExplicitRetry() {
+        let status = CanvasResourceStatusView()
+        var retries = 0
+        status.onRetry = { retries += 1 }
+        #expect(status.isHidden)
+        let refusal = NativeResourceRefusalReceipt(reason: "Shared resources are in use; unload a local model or retry when running work finishes",
+                                                   frameRequest: 5, scopeId: 7, capacityEpoch: 3)
+        status.update(refusal)
+        #expect(!status.isHidden && status.retryButton.isEnabled)
+        #expect(status.message == "Preview paused. " + refusal.reason)
+        #expect(!status.message.contains("EngineError") && !status.message.contains("scopeId"))
+        status.retryButton.performClick(nil)
+        #expect(retries == 1)
+        status.update(nil) // successful frame or replaced/superseded session
+        #expect(status.isHidden && status.message.isEmpty && !status.retryButton.isEnabled)
+    }
+
+    @Test func newerLocalRecoveryTextReplacesThePreviousFrameReason() {
+        let status = CanvasResourceStatusView()
+        status.update(NativeResourceRefusalReceipt(reason: "The Mac is hot; allow it to cool and retry",
+                     frameRequest: 1, scopeId: 2, capacityEpoch: 3))
+        status.update(NativeResourceRefusalReceipt(reason: "Memory pressure is elevated; close other work or retry when it eases",
+                     frameRequest: 2, scopeId: 3, capacityEpoch: 4))
+        #expect(status.message.contains("Memory pressure"))
+        #expect(!status.message.contains("Mac is hot"))
+    }
+}

@@ -200,6 +200,11 @@ public actor ResourceCoordinator {
     nonisolated func nativeResourceAdmission() -> NativeResourceBridge {
         NativeResourceBridge(owner: self, ledger: reservationLedger)
     }
+    /// Latest capacity recovery only: a slow canvas cannot retain per-allocation
+    /// events or obsolete wakes. Ordinary model/KV events keep their own stream.
+    public nonisolated var nativeCapacityChanges: AsyncStream<UInt64> {
+        reservationLedger.capacityChanges
+    }
     public nonisolated func nativeCapacityEpoch(scopeId: UInt64) -> UInt64 {
         reservationLedger.capacityEpoch(for: scopeId)
     }
@@ -821,8 +826,10 @@ public actor ResourceCoordinator {
         // pressure's to reload. The pressure pass records its own unload after this.
         unloadedByPressure.removeAll { $0 == role }
         revokeLeases(of: role)
-        releaseReservation(loaded.weights.id)
+        // The removed resident is logically retired, but its provider may
+        // still own weights while an asynchronous unload is suspended.
         await loaded.provider.unload()
+        releaseReservation(loaded.weights.id)
         emit(.modelEvicted(role, reason: reason))
     }
 

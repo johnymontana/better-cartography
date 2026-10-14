@@ -1447,6 +1447,7 @@ impl crate::JobObserver for RecordingJobs {
 struct ResourceHost {
     used: Arc<AtomicU64>,
     worker_output: Arc<AtomicU64>,
+    refused: std::sync::atomic::AtomicBool,
     epoch: AtomicU64,
 }
 #[derive(Debug)]
@@ -1469,6 +1470,13 @@ impl carto_terrain::NativeResourceAdmission for ResourceHost {
         &self,
         request: carto_terrain::NativeResourceRequest,
     ) -> Result<Arc<dyn carto_terrain::NativeResourceGrant>> {
+        if self.refused.load(Ordering::Acquire) {
+            return Err(TerrainReadError::ResourceRefused {
+                reason: "model weights occupy shared budget".into(),
+                scope_id: request.context.scope_id(),
+                capacity_epoch: self.epoch.load(Ordering::Acquire),
+            });
+        }
         self.used.fetch_add(request.bytes, Ordering::AcqRel);
         if request.bytes == 4096 {
             self.worker_output
@@ -1566,5 +1574,54 @@ fn closed_document_cannot_free_host_accounting_of_stalled_physical_worker() {
         assert!(matches!(handle.wait(), Err(TerrainReadError::Cancelled)));
         assert_eq!(host.worker_output.load(Ordering::Acquire), 0);
         assert!(host.used.load(Ordering::Acquire) <= baseline);
+    });
+}
+
+#[test]
+fn actual_controller_admission_arbitrates_with_retained_host_weights() {
+    bounded(|| {
+        let host = Arc::new(ResourceHost::default());
+        let scheduler = resource_scheduler(&host);
+        let (session, controller, id) = setup(scheduler.clone());
+        let baseline = host.used.load(Ordering::Acquire);
+        let layer = session.project.layer(id).unwrap();
+        let (wakeup, woke) = mpsc::channel();
+        controller.set_observer(Some(Arc::new(move || {
+            let _ = wakeup.send(());
+        })));
+        host.refused.store(true, Ordering::Release);
+        controller.request(&session.project, layer, grid(), None);
+        let refused = controller.statuses()[0].clone();
+        assert_eq!(refused.stage, TerrainRenderStage::WaitingForCapacity);
+        assert!(
+            refused
+                .diagnostic
+                .as_deref()
+                .unwrap()
+                .contains("model weights occupy shared budget")
+        );
+        assert_eq!(
+            host.used.load(Ordering::Acquire),
+            baseline,
+            "failed allocation rolls back both ledgers"
+        );
+        for _ in 0..10 {
+            controller.request(&session.project, layer, grid(), None);
+        }
+        assert_eq!(controller.statuses()[0].generation, refused.generation);
+        assert!(woke.try_recv().is_err());
+        host.refused.store(false, Ordering::Release);
+        host.epoch.store(1, Ordering::Release);
+        scheduler.budget().capacity_notifier().notify();
+        woke.recv_timeout(Duration::from_secs(2)).unwrap();
+        controller.request(&session.project, layer, grid(), None);
+        assert!(controller.statuses()[0].generation > refused.generation);
+        assert_eq!(
+            controller.state.lock().unwrap().entries[&id]
+                .snapshot
+                .quality,
+            TerrainQuality::Final
+        );
+        controller.close();
     });
 }

@@ -35,6 +35,8 @@ pub enum NativeResourceDecision {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct NativeResourceRefusalReceipt {
+    /// Local recovery text supplied by the trusted host policy, not a debug dump.
+    pub reason: String,
     pub frame_request: u64,
     pub scope_id: u64,
     pub capacity_epoch: u64,
@@ -69,6 +71,7 @@ impl Engine {
         *receipt = error
             .and_then(core::SessionError::native_resource_failure)
             .map(|failure| NativeResourceRefusalReceipt {
+                reason: failure.reason,
                 frame_request: request,
                 scope_id: failure.scope_id,
                 capacity_epoch: failure.capacity_epoch,
@@ -250,6 +253,7 @@ mod tests {
         assert_eq!(
             engine.last_native_resource_refusal(),
             Some(NativeResourceRefusalReceipt {
+                reason: "held model".into(),
                 frame_request: newest,
                 scope_id: 7,
                 capacity_epoch: 8
@@ -371,10 +375,9 @@ mod tests {
             .filter(|(_, kind)| *kind == NativeResourceKind::Preview)
             .copied()
             .collect();
-        assert_eq!(
-            preview,
-            vec![(128 << 20, NativeResourceKind::Preview)],
-            "only the replacement process renderer cache remains; old frame/GPU guards are retired"
+        assert!(
+            preview.is_empty(),
+            "old cache/frame/GPU guards retire when the queue is replaced; the replacement has not drawn or allocated its cache yet"
         );
     }
 }

@@ -179,7 +179,9 @@ impl MetalRenderer {
         if target.texture.is_null() || target.width == 0 || target.height == 0 {
             return Err(RenderError::Surface(target.width, target.height));
         }
-        if self.terrain_cache.is_none() && submission::uses_terrain(dl) {
+        if self.terrain_cache.is_none()
+            && (submission::uses_terrain(dl) || carto_terrain::native_resources_installed())
+        {
             self.terrain_cache = Some(
                 carto_terrain::process_terrain_budget()
                     .and_then(|budget| {
