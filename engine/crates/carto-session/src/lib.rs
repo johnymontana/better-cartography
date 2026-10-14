@@ -1576,6 +1576,7 @@ impl Session {
     /// undo history is cleared.
     pub fn load_project_json(&mut self, json: &str) -> Result<(), SessionError> {
         let project = Project::from_json(json)?;
+        self.approvals.invalidate_trusted();
         self.close_terrain_authoring();
         self.terrain_authoring = terrain::TerrainAuthoringState::default();
         self.terrain_assets = TerrainAssetStore::default();

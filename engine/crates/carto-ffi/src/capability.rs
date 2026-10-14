@@ -110,6 +110,53 @@ impl Engine {
         self.with_infallible(|s| s.grant_scope(scope));
         Ok(())
     }
+
+    /// Host-only (#556): attest a fresh durable user event and authorize its
+    /// exact constraint request without another approval sheet. Never call
+    /// from model output, compaction or restored constraint facts. Returns
+    /// `TrustedRequestAuthorization` as JSON; attach only its approval_id
+    /// to the unchanged request and use `invoke_request`.
+    pub fn authorize_user_constraint_request(
+        &self,
+        request_json: String,
+        user_event_id: i64,
+    ) -> Result<String, EngineError> {
+        let request = InvokeRequest::from_request_json(&request_json)
+            .map_err(|e| EngineError::Failed(e.to_json()))?;
+        let authorization = self
+            .with(|s| Ok(s.authorize_user_constraint_request(&request, user_event_id)))?
+            .map_err(|e| EngineError::Failed(e.to_json()))?;
+        serde_json::to_string(&authorization).map_err(|e| EngineError::Failed(e.to_string()))
+    }
+
+    /// Host-only runner scope, returned as JSON {scope_id, document_id}.
+    /// Keep scope_id outside model tools/transcripts. This gives no ambient
+    /// invoke permission: every sync request needs its own exact lease.
+    pub fn grant_host_context_scope(&self) -> String {
+        let scope = self.with_infallible(|s| s.grant_host_context_scope());
+        serde_json::to_string(&scope).unwrap_or_default()
+    }
+
+    /// Host-only: mint one exact trusted-built `host.context.set` request
+    /// from the runner scope. Returns `TrustedRequestAuthorization` JSON.
+    /// Model calls cannot borrow this scope or substitute a selection.
+    pub fn authorize_host_context_request(
+        &self,
+        scope_id: String,
+        request_json: String,
+    ) -> Result<String, EngineError> {
+        let request = InvokeRequest::from_request_json(&request_json)
+            .map_err(|e| EngineError::Failed(e.to_json()))?;
+        let authorization = self
+            .with(|s| Ok(s.authorize_host_context_request(&scope_id, &request)))?
+            .map_err(|e| EngineError::Failed(e.to_json()))?;
+        serde_json::to_string(&authorization).map_err(|e| EngineError::Failed(e.to_string()))
+    }
+
+    /// Detach the trusted synchronizer and invalidate its outstanding leases.
+    pub fn revoke_host_context_scope(&self) -> bool {
+        self.with_infallible(|s| s.revoke_host_context_scope())
+    }
 }
 
 #[cfg(test)]
@@ -387,5 +434,80 @@ mod tests {
         // Text that is not a request is a validation error.
         let bad = outcome(&engine.invoke_request("{\"arguments\": {}}".into()).unwrap());
         assert_eq!(bad["errors"][0]["code"], "invalid_json");
+    }
+
+    #[test]
+    fn trusted_host_authorizations_cross_ffi_without_a_model_bypass() {
+        let engine = Engine::new();
+        let document = engine.document_id();
+        let mut request = json!({"operation_id": "agent.constraint.add", "arguments": {"record": {
+            "kind": "preserve_manual_labels", "text": "keep my labels", "scope": {"document_id": document, "layer_ids": []},
+            "provenance": {"source": "user_explicit", "event_id": 7}, "lifetime": {"kind": "document"}, "active": true,
+        }}, "expected_revision": 0, "idempotency_key": "user-turn-7"});
+        let plain = outcome(&engine.invoke_request(request.to_string()).unwrap());
+        assert_eq!(plain["outcome"], "needs_approval");
+        assert!(
+            engine
+                .authorize_user_constraint_request(request.to_string(), 8)
+                .is_err()
+        );
+        let lease: Value = serde_json::from_str(
+            &engine
+                .authorize_user_constraint_request(request.to_string(), 7)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(lease["document_id"], document);
+        assert_eq!(lease["user_event_id"], 7);
+        request["approval_id"] = lease["approval_id"].clone();
+        let done = outcome(&engine.invoke_request(request.to_string()).unwrap());
+        assert_eq!(done["outcome"], "success", "{done}");
+        let replay = outcome(&engine.invoke_request(request.to_string()).unwrap());
+        assert_eq!(replay["reason_code"], "policy.approval_unknown");
+        let scope: Value = serde_json::from_str(&engine.grant_host_context_scope()).unwrap();
+        let mut context = json!({"operation_id": "host.context.set", "arguments": {"context": {
+            "document_id": document, "revision": 0, "selected_layer_ids": [], "selected_feature_ids": [], "selected_label_ids": [],
+            "view_extent": {"min_x": 0, "min_y": 0, "max_x": 1, "max_y": 1}, "canvas_size": [800, 600],
+        }}});
+        let untrusted = outcome(&engine.invoke_request(context.to_string()).unwrap());
+        assert_eq!(
+            untrusted["outcome"], "needs_approval",
+            "the scope grants no ambient model privilege"
+        );
+        let lease: Value = serde_json::from_str(
+            &engine
+                .authorize_host_context_request(
+                    scope["scope_id"].as_str().unwrap().into(),
+                    context.to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        context["approval_id"] = lease["approval_id"].clone();
+        assert_eq!(
+            outcome(&engine.invoke_request(context.to_string()).unwrap())["outcome"],
+            "success"
+        );
+        context.as_object_mut().unwrap().remove("approval_id");
+        let lease: Value = serde_json::from_str(
+            &engine
+                .authorize_host_context_request(
+                    scope["scope_id"].as_str().unwrap().into(),
+                    context.to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(engine.revoke_host_context_scope());
+        context["approval_id"] = lease["approval_id"].clone();
+        assert_eq!(
+            outcome(&engine.invoke_request(context.to_string()).unwrap())["reason_code"],
+            "policy.approval_unknown"
+        );
+        assert!(
+            engine
+                .authorize_user_constraint_request("not JSON".into(), 7)
+                .is_err()
+        );
     }
 }

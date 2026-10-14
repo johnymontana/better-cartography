@@ -278,6 +278,7 @@ impl Session {
         // under the new identity (#44).
         self.changesets
             .document_forked(&self.project.document_id.to_string(), &id.to_string());
+        self.approvals.invalidate_trusted();
         self.project.parent_document_id = Some(self.project.document_id);
         self.project.document_id = id;
         self.history.note_external_change(
