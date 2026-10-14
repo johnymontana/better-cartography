@@ -112,3 +112,50 @@ is budget-blocked).
   `InvokeRequest::new(id, args)`; `registry::{listing, describe, result_json,
   state_name}` and the `fake` module is `pub(crate)` (tests use it across modules).
 - `capability.registry.list` gained the optional `domain` enum argument (additive).
+
+## Review fixes (round 1)
+
+- Integer arguments (findings 1, 5): jsonschema (draft 2020-12) counts `1.0`/`1e2` as
+  integers and serde does not decode them as `u64`, so they ended in `failed`.
+  `validate_in` now rewrites an integral float in an `integer`/`feature_id` argument (and
+  in arrays of them) to the integer it is. A new unit `revision` (non-negative,
+  `minimum: 0`) is on every `expected_revision` argument (`document.revision.check`,
+  `capability.registry.run`, three terrain preset rows), so `-1` is a `range` problem. Any
+  other given value the schema accepts but the handler's type cannot hold (`1e30` or `-5`
+  for a `u64`) is recorded by `Arguments::opt` and reported by `dispatch` as a
+  `validation_error` at `/<name>` (`range` for a number, `type` otherwise), not `failed`.
+  A handler that requires an argument its row makes optional is still `failed`, because
+  that is a bug. Tests: `units_and_integers_are_enforced` (1.0, 1e2, 800.0, -1, -1.0, -5,
+  1.5), `integer_arguments_decode_or_are_validation_errors` (through `invoke` and `run`),
+  and the CLI round trip (`0.0` → success, `-1` → range).
+- `idempotency_key` (findings 2, 7): `Arguments::idempotency_key()` carries the request's
+  key to the handler (set by `dispatch`). `capability.registry.run` forwards it to the
+  inner request. Test: `idempotency_key_reaches_the_handler_through_run`. The FFI/CLI path
+  for the key (`Engine.invoke` signature) remains #535. `run`'s two revision checks are
+  documented on the handler: the outer `expected_revision` is checked before `run`, the
+  argument by the inner dispatch, both against the same revision.
+- `carto capability invoke` (finding 3): a failure to open or save the package is now one
+  `{"outcome":"failed","message":"opening package: …"}` / `"saving package: …"` line, exit
+  1. Test: `invoke_failures_are_still_one_outcome_line` (open). The save branch gets a test
+  with the first committing action row (#326/#327).
+- Skill references (finding 4): `skill_and_eval_tool_references_resolve` scans
+  `skills/*.md` and `evals/**/*.yaml` for backticked snake_case tool names and resolves
+  them against `id.replace('.', '_')`. The known-stale names (`read_skill`,
+  `describe_layer`, `get_warnings`, `suggest_crs`, `set_projection`, `render_preview`) are
+  in `STALE_SKILL_TOOLS`, each pointing at #46. That list only shrinks: the test fails
+  when a listed name is no longer cited.
+- Task 3 (finding 6): the bounded-discovery half of the task (DynamicProfile presenting
+  6–10 tools, discover/switch/inspect/control reachable) is #502's. Paginated inspection
+  of tables (`limit`/`offset` rows) is #505's. Paginated layer-tree inspection goes with
+  the layer adapters (#326). This is recorded in issue #43 next to the unticked task. The
+  registry listing stays unpaginated and can be filtered by `domain`
+  (`carto capability list --state` also filters by state).
+
+Verification for this round (from `engine/`): `cargo fmt --all --check`, `cargo clippy
+--workspace --all-targets -- -D warnings` clean; `cargo test --workspace` exit 0 (67 test
+binaries, 0 failed); `cargo run -p carto-session --example capabilities` regenerated
+`schemas/capabilities.json`/`capabilities.schema.json` (the new unit);
+`cargo run -p carto-core --example schemas -- --check` up to date. CLI smoke: `new`/`add`
+110m countries/`render` (checked visually: Equal Earth world map)/`export`;
+`capability invoke … document.revision.check --args '{"expected_revision": 1.0}'` →
+`stale_revision expected 1` (not `failed`), `-1` → `validation_error range`, exit 1.

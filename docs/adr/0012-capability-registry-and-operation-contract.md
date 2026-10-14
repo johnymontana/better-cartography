@@ -366,10 +366,20 @@ helpers (fake primitives, per-row conformance tests that a row must list before 
 - Argument schemas (`capabilities::registry::argument_schema`) are draft 2020-12 objects
   with `additionalProperties: false`, one property per argument with `description` and
   `x-unit`; `fraction` is bounded 0 to 1, `dpi` and `scale_denominator` above 0,
-  `zoom_level` and `bytes` at 0 or above; colours, layer ids (UUIDs) and URLs
+  `zoom_level`, `bytes` and the added unit `revision` (every `expected_revision`
+  argument) at 0 or above; colours, layer ids (UUIDs) and URLs
   (`^https?://`; `format: uri` is an annotation, a template's `{z}` is not a URI) have
   patterns. A `json` argument refers into its schema file embedded under `$defs` as
   `<file>.<Name>` (`#/$defs/project.Bbox`), so each schema is self-contained.
+- An integral float in an `integer` argument (`1.0`, `1e2`, which draft 2020-12 counts as
+  integers) is passed to the handler as the integer it is. A given value the schema
+  accepts but the handler's type cannot hold (`1e30` or `-5` for a `u64`) is a
+  `validation_error` at its pointer (`range` for a number, `type` otherwise), never
+  `failed`: a caller's mistake is not reported as an engine failure.
+- A handler reads the request's `idempotency_key` through `Arguments::idempotency_key()`
+  (#497 maps it to `JobRequest.idempotency_key`), and `capability.registry.run` forwards
+  it to the inner call. Two revision checks can apply to `run`, the request's and the
+  `expected_revision` argument; both are against the same revision.
 - `capability.registry.describe` (`Engine.describe_capability`, `carto capability
   describe --json`) returns `{"capability": <row>, "argument_schema": <schema>}`;
   `capability.registry.list` takes an optional `domain`, and the CLI also `--state`.
