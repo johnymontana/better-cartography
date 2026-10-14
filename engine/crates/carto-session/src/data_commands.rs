@@ -20,8 +20,8 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use carto_core::Project;
-use carto_core::command::{Command, CommandError};
+use carto_core::command::{ChangeFacet, ChangeSet, Command, CommandError};
+use carto_core::{LayerId, Project};
 use carto_data::{DataError, Database, quote_ident};
 
 /// What the names of backup tables start with: `__` keeps them apart from
@@ -139,6 +139,8 @@ fn check_target_type(db: &Database, table: &str, column: &str) -> Result<(), Dat
 #[derive(Debug)]
 pub struct AddColumn {
     pub(crate) link: DataLink,
+    /// The layer whose table changes, for its revision (#496).
+    pub layer: LayerId,
     pub table: String,
     pub column: String,
     /// A DuckDB type name, which [`Database::check_column_expr`] has checked.
@@ -147,6 +149,10 @@ pub struct AddColumn {
 }
 
 impl Command for AddColumn {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.layer, ChangeFacet::Data)
+    }
+
     fn label(&self) -> String {
         format!("Add column “{}”", self.column)
     }
@@ -184,6 +190,8 @@ impl Command for AddColumn {
 #[derive(Debug)]
 pub struct SetColumn {
     pub(crate) link: DataLink,
+    /// The layer whose table changes, for its revision (#496).
+    pub layer: LayerId,
     pub table: String,
     pub column: String,
     pub expr: String,
@@ -192,6 +200,10 @@ pub struct SetColumn {
 }
 
 impl Command for SetColumn {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.layer, ChangeFacet::Data)
+    }
+
     fn label(&self) -> String {
         format!("Recompute column “{}”", self.column)
     }
@@ -226,6 +238,8 @@ impl Drop for SetColumn {
 #[derive(Debug)]
 pub struct DropColumn {
     pub(crate) link: DataLink,
+    /// The layer whose table changes, for its revision (#496).
+    pub layer: LayerId,
     pub table: String,
     pub column: String,
     /// The column's DuckDB type, as the table describes it.
@@ -235,6 +249,10 @@ pub struct DropColumn {
 }
 
 impl Command for DropColumn {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.layer, ChangeFacet::Data)
+    }
+
     fn label(&self) -> String {
         format!("Delete column “{}”", self.column)
     }
@@ -278,6 +296,8 @@ impl Drop for DropColumn {
 #[derive(Debug)]
 pub struct JoinColumns {
     pub(crate) link: DataLink,
+    /// The layer whose table changes, for its revision (#496).
+    pub layer: LayerId,
     pub table: String,
     pub key: String,
     pub other_table: String,
@@ -288,6 +308,10 @@ pub struct JoinColumns {
 }
 
 impl Command for JoinColumns {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.layer, ChangeFacet::Data)
+    }
+
     fn label(&self) -> String {
         format!("Join “{}”", self.file_name)
     }
@@ -399,6 +423,7 @@ mod tests {
         let mut project = Project::new("join");
         let mut command = JoinColumns {
             link,
+            layer: LayerId::new(),
             table: "places".into(),
             key: "name".into(),
             other_table: "extra".into(),
@@ -428,6 +453,7 @@ mod tests {
         let mut p = Project::new("t");
         let mut add = AddColumn {
             link,
+            layer: LayerId::new(),
             table: "places".into(),
             column: "per cent".into(),
             data_type: "DOUBLE".into(),
@@ -466,6 +492,7 @@ mod tests {
         let mut p = Project::new("t");
         let mut set = SetColumn {
             link: link.clone(),
+            layer: LayerId::new(),
             table: "places".into(),
             column: "pop".into(),
             expr: "pop * 2 + rowid".into(),
@@ -501,6 +528,7 @@ mod tests {
         let mut p = Project::new("t");
         let mut drop_pop = DropColumn {
             link,
+            layer: LayerId::new(),
             table: "places".into(),
             column: "pop".into(),
             data_type: "INTEGER".into(),
@@ -531,6 +559,7 @@ mod tests {
         let failing = "CASE WHEN name = 'D' THEN CAST(name AS INTEGER) ELSE pop END";
         let mut add = AddColumn {
             link: link.clone(),
+            layer: LayerId::new(),
             table: "places".into(),
             column: "n".into(),
             data_type: "INTEGER".into(),
@@ -540,6 +569,7 @@ mod tests {
         assert!(error.contains("Conversion Error"), "{error}");
         let mut set = SetColumn {
             link: link.clone(),
+            layer: LayerId::new(),
             table: "places".into(),
             column: "pop".into(),
             expr: failing.into(),
@@ -566,6 +596,7 @@ mod tests {
         let mut commands: Vec<Box<dyn Command>> = vec![
             Box::new(AddColumn {
                 link: link.clone(),
+                layer: LayerId::new(),
                 table: "places".into(),
                 column: "derived".into(),
                 data_type: "INTEGER[]".into(),
@@ -573,6 +604,7 @@ mod tests {
             }),
             Box::new(SetColumn {
                 link: link.clone(),
+                layer: LayerId::new(),
                 table: "places".into(),
                 column: "vals".into(),
                 expr: "[pop]".into(),
@@ -580,6 +612,7 @@ mod tests {
             }),
             Box::new(DropColumn {
                 link,
+                layer: LayerId::new(),
                 table: "places".into(),
                 column: "vals".into(),
                 data_type: "INTEGER[]".into(),

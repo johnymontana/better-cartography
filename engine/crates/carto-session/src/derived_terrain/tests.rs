@@ -103,7 +103,10 @@ fn classes_share_one_step_publication_and_keep_style_labels_and_retained_assets(
         session.undo().unwrap().as_deref(),
         Some("Generate class polygons")
     );
-    assert_eq!(session.project_json().unwrap(), before);
+    assert_eq!(
+        crate::revision::content_json(&session.project_json().unwrap()),
+        crate::revision::content_json(&before)
+    );
     session.redo().unwrap();
     assert_eq!(source(&session, &layer.id), first);
     session
@@ -289,7 +292,10 @@ fn contour_command_is_one_step_and_regeneration_preserves_current_style_and_labe
         );
     }
     assert_eq!(s.undo().unwrap().as_deref(), Some("Generate contours"));
-    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(
+        crate::revision::content_json(&s.project_json().unwrap()),
+        crate::revision::content_json(&before)
+    );
     s.redo().unwrap();
     assert_eq!(source(&s, &layer.id), first);
     s.set_label_override(
@@ -531,4 +537,43 @@ fn metadata_only_table_aliases_cannot_mutate_generation_data_and_survive_save_pr
             .layer(aliases[1].parse().unwrap())
             .is_some()
     );
+}
+
+/// Terrain presets are a document change, a derived layer is the new
+/// layer's tree and data, and neither touches the terrain source's own
+/// revision (#496).
+#[test]
+fn terrain_presets_and_derived_layers_report_what_they_change() {
+    use crate::revision::ChangeFacet;
+    let (_dir, mut s, id) = session();
+    s.take_change_events();
+    let terrain = id.to_string();
+    let source_revision = s.layer_revision(&terrain).unwrap();
+    assert!(s.save_terrain_preset(&terrain, "Mine").unwrap());
+    let events = s.take_change_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].document, [ChangeFacet::Document]);
+    assert!(events[0].layers.is_empty());
+    assert_eq!(s.layer_revision(&terrain).unwrap(), source_revision);
+
+    let pending = s
+        .snapshot_contours(spec(id), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let layer = s.commit_contours(pending, "Contours").unwrap();
+    let events = s.take_change_events();
+    assert_eq!(events.len(), 1, "one commit");
+    assert!(events[0].document.is_empty());
+    let changed: Vec<_> = events[0]
+        .layers
+        .iter()
+        .map(|l| (l.id.to_string(), l.facets.clone()))
+        .collect();
+    assert_eq!(
+        changed,
+        [(layer.id.clone(), vec![ChangeFacet::Tree, ChangeFacet::Data])]
+    );
+    assert_eq!(s.layer_revision(&layer.id).unwrap(), s.revision());
+    assert_eq!(s.layer_revision(&terrain).unwrap(), source_revision);
 }

@@ -132,20 +132,26 @@ fn interleaved_import(pmtiles: bool) {
     assert_eq!(engine.project_json().unwrap(), committed);
     engine.undo().unwrap();
     assert_eq!(
-        engine.project_json().unwrap(),
-        edited,
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&edited),
         "import is the newest undo step"
     );
     engine.undo().unwrap();
     assert_eq!(
-        engine.project_json().unwrap(),
-        original,
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&original),
         "earlier edit remains independent"
     );
     engine.redo().unwrap();
-    assert_eq!(engine.project_json().unwrap(), edited);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&edited)
+    );
     engine.redo().unwrap();
-    assert_eq!(engine.project_json().unwrap(), committed);
+    assert_eq!(
+        crate::content_json(&engine.project_json().unwrap()),
+        crate::content_json(&committed)
+    );
 }
 
 #[test]

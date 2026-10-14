@@ -35,6 +35,24 @@ const EXCLUDED: &[(&str, &str)] = &[
     ("Session.scene_builds", "scene build counter for tests"),
     ("Session.layer_builds", "layer build counter for tests"),
     (
+        "Session.set_change_origin",
+        "the caller declares who commits (the agent runtime around its own commits, the CLI \
+         always); an agent never sets it, so events cannot be attributed to someone else (#496)",
+    ),
+    (
+        "Session.change_origin",
+        "reads the origin set_change_origin declared; events carry it (document.changes.observe)",
+    ),
+    (
+        "Session.history_is_open",
+        "the FFI's debug assertion that no transaction stays open between calls",
+    ),
+    (
+        "Session.continue_revision",
+        "replacement plumbing called by load_project_json and the FFI's session replacement; \
+         reopening is document.package.open",
+    ),
+    (
         "initialize_bundled_runtime",
         "app start-up plumbing: points PROJ/GDAL at the bundle's resources before any \
          session exists, once, from main.swift; not a user operation",

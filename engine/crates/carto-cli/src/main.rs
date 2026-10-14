@@ -20,6 +20,12 @@ mod terrain;
 #[derive(Parser)]
 #[command(name = "carto", version, about = "Better Cartography engine CLI")]
 struct Cli {
+    /// Print each change a mutating command commits as one JSON line on
+    /// stdout (`{"revision":…,"origin":"cli",…}`), just before the package
+    /// is saved: after what the command prints before saving, before the
+    /// line it prints once the save succeeded.
+    #[arg(long, global = true)]
+    events: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -81,13 +87,19 @@ enum Command {
     /// at the bottom), groups indented, with opacity, blend mode, lock and
     /// scale range where they are not the defaults.
     Layers { package: PathBuf },
-    /// List a vector layer's columns with their DuckDB types (the names
-    /// style SQL can use), the geometry column marked, then its row count
-    /// and CRS.
+    /// Without a layer: the document's identity and revisions
+    /// (`document_id`, `parent_document_id`, `revision`, `schema_version`,
+    /// `name`, `crs`, then `layer <id> revision <n> <name>` per layer, in
+    /// drawing order). With a layer: its columns with their DuckDB types
+    /// (the names style SQL can use), the geometry column marked, then its
+    /// row count and CRS.
     Describe {
         package: PathBuf,
         /// Layer id, as printed by `carto layers`.
-        layer: String,
+        layer: Option<String>,
+        /// Print the document card as one JSON object (without a layer).
+        #[arg(long)]
+        json: bool,
     },
     /// Print a page of a vector layer's attribute table: the feature id and
     /// every column but the geometry, sorted and filtered, with a footer
@@ -533,7 +545,7 @@ fn crs_action(action: CrsAction) -> Result<()> {
             }
         }
         CrsAction::Suggest { package } => {
-            let s = Session::open_package(&package).context("opening package")?;
+            let s = open_cli_session(&package)?;
             for suggestion in s.suggest_crs().context("suggesting projections")? {
                 println!(
                     "{}  {}  {}",
@@ -548,7 +560,7 @@ fn crs_action(action: CrsAction) -> Result<()> {
             width,
             height,
         } => {
-            let s = Session::open_package(&package).context("opening package")?;
+            let s = open_cli_session(&package)?;
             let png = s
                 .preview_in_crs(&crs, width, height)
                 .context("rendering the preview")?;
@@ -722,11 +734,11 @@ fn scale_range_text(min: Option<f64>, max: Option<f64>) -> String {
 /// `carto layer <package> <layer> [changes]`: each change is one engine
 /// step; the package is saved once, only when all of them succeeded and
 /// something changed.
-fn edit_layer(edit: LayerEdit) -> Result<()> {
+fn edit_layer(edit: LayerEdit, events: bool) -> Result<()> {
     let (Some(package), Some(layer)) = (edit.package, edit.layer) else {
         anyhow::bail!("give a package and a layer id");
     };
-    let mut s = Session::open_package(&package).context("opening package")?;
+    let mut s = open_cli_session(&package)?;
     let mut changes = Vec::new();
     if edit.unlock && s.set_layer_locked(&layer, false).context("unlocking")? {
         changes.push("unlocked".to_string());
@@ -770,13 +782,13 @@ fn edit_layer(edit: LayerEdit) -> Result<()> {
     if changes.is_empty() {
         println!("layer “{name}” is unchanged");
     } else {
-        s.save_package(&package).context("saving package")?;
+        save_cli_session(&mut s, &package, events)?;
         println!("updated layer “{name}”: {}", changes.join(", "));
     }
     Ok(())
 }
 
-fn layer_action(action: LayerAction) -> Result<()> {
+fn layer_action(action: LayerAction, events: bool) -> Result<()> {
     match action {
         LayerAction::Move {
             package,
@@ -784,12 +796,12 @@ fn layer_action(action: LayerAction) -> Result<()> {
             parent,
             index,
         } => {
-            let mut s = Session::open_package(&package).context("opening package")?;
+            let mut s = open_cli_session(&package)?;
             let name = s.layer(&layer)?.name;
             if s.move_layer(&layer, parent.as_deref(), index)
                 .context("moving the layer")?
             {
-                s.save_package(&package).context("saving package")?;
+                save_cli_session(&mut s, &package, events)?;
                 println!("moved layer “{name}”");
             } else {
                 println!("layer “{name}” is already there");
@@ -800,22 +812,22 @@ fn layer_action(action: LayerAction) -> Result<()> {
             layers,
             name,
         } => {
-            let mut s = Session::open_package(&package).context("opening package")?;
+            let mut s = open_cli_session(&package)?;
             let group = s.group_layers(&layers, &name).context("grouping")?;
-            s.save_package(&package).context("saving package")?;
+            save_cli_session(&mut s, &package, events)?;
             println!("added group “{}” id={}", group.name, group.id);
         }
         LayerAction::Ungroup { package, layer } => {
-            let mut s = Session::open_package(&package).context("opening package")?;
+            let mut s = open_cli_session(&package)?;
             let name = s.layer(&layer)?.name;
             s.ungroup_layer(&layer).context("ungrouping")?;
-            s.save_package(&package).context("saving package")?;
+            save_cli_session(&mut s, &package, events)?;
             println!("ungrouped “{name}”");
         }
         LayerAction::Remove { package, layers } => {
-            let mut s = Session::open_package(&package).context("opening package")?;
+            let mut s = open_cli_session(&package)?;
             let n = s.remove_layers(&layers).context("removing")?;
-            s.save_package(&package).context("saving package")?;
+            save_cli_session(&mut s, &package, events)?;
             println!("removed {n} layer{}", if n == 1 { "" } else { "s" });
         }
     }
@@ -1317,14 +1329,16 @@ fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .init();
 
-    match Cli::parse().command {
-        Command::Terrain { action } => terrain::run(action)?,
+    let cli = Cli::parse();
+    let events = cli.events;
+    match cli.command {
+        Command::Terrain { action } => terrain::run(action, events)?,
         Command::New { package, name, crs } => {
-            let mut s = Session::new(name);
+            let mut s = new_cli_session(name);
             if let Some(crs) = crs {
                 s.set_crs(&crs).context("setting the CRS")?;
             }
-            s.save_package(&package).context("saving package")?;
+            save_cli_session(&mut s, &package, events)?;
             println!("created {}", package.display());
         }
         Command::Add {
@@ -1342,7 +1356,7 @@ fn main() -> Result<()> {
             subdomains,
             attribution,
         } => {
-            let mut s = Session::open_package(&package).context("opening package")?;
+            let mut s = open_cli_session(&package)?;
             let layer = if let Some(path_or_url) = pmtiles {
                 s.add_pmtiles(
                     &path_or_url,
@@ -1385,7 +1399,7 @@ fn main() -> Result<()> {
                 )
                 .context("importing")?
             };
-            s.save_package(&package).context("saving package")?;
+            save_cli_session(&mut s, &package, events)?;
             println!(
                 "added layer “{}” ({}) id={}",
                 layer.name, layer.kind, layer.id
@@ -1424,16 +1438,33 @@ fn main() -> Result<()> {
             }
         }
         Command::Layers { package } => {
-            let s = Session::open_package(&package).context("opening package")?;
+            let s = open_cli_session(&package)?;
             for l in s.list_layers() {
                 println!("{}", layer_line(&l));
             }
         }
-        Command::Describe { package, layer } => {
-            let s = Session::open_package(&package).context("opening package")?;
-            let schema = s.describe_layer(&layer).context("describing the layer")?;
-            for line in describe_lines(&schema) {
-                println!("{line}");
+        Command::Describe {
+            package,
+            layer,
+            json,
+        } => {
+            let s = open_cli_session(&package)?;
+            match layer {
+                Some(layer) => {
+                    if json {
+                        bail!("--json describes the document; leave out the layer");
+                    }
+                    let schema = s.describe_layer(&layer).context("describing the layer")?;
+                    for line in describe_lines(&schema) {
+                        println!("{line}");
+                    }
+                }
+                None if json => println!("{}", serde_json::to_string(&s.document_info())?),
+                None => {
+                    for line in document_lines(&s) {
+                        println!("{line}");
+                    }
+                }
             }
         }
         Command::Table {
@@ -1445,7 +1476,7 @@ fn main() -> Result<()> {
             filter,
             json,
         } => {
-            let s = Session::open_package(&package).context("opening package")?;
+            let s = open_cli_session(&package)?;
             let query = TableQuery {
                 offset,
                 limit,
@@ -1471,12 +1502,12 @@ fn main() -> Result<()> {
             show: CrsShow { package, crs },
         }) => {
             let package = package.context("a package is required")?;
-            let mut s = Session::open_package(&package).context("opening package")?;
+            let mut s = open_cli_session(&package)?;
             match crs {
                 None => println!("{}", s.crs()),
                 Some(crs) => {
                     if s.set_crs(&crs).context("setting the CRS")? {
-                        s.save_package(&package).context("saving package")?;
+                        save_cli_session(&mut s, &package, events)?;
                         println!("changed the map CRS to {}", s.crs());
                     } else {
                         println!("the map CRS is already {}", s.crs());
@@ -1492,7 +1523,7 @@ fn main() -> Result<()> {
             gpu,
             extent,
         } => {
-            let mut s = Session::open_package(&package).context("opening package")?;
+            let mut s = open_cli_session(&package)?;
             if let Some(extent) = extent {
                 // Only this render's view: the package is not saved.
                 s.set_view_extent(extent).context("setting the extent")?;
@@ -1576,7 +1607,7 @@ fn main() -> Result<()> {
             columns,
             prefix,
         } => {
-            let mut session = Session::open_package(&package).context("opening package")?;
+            let mut session = open_cli_session(&package)?;
             let summary = session
                 .join_table(
                     &layer,
@@ -1587,7 +1618,7 @@ fn main() -> Result<()> {
                     prefix.as_deref(),
                 )
                 .context("joining table")?;
-            session.save_package(&package).context("saving package")?;
+            save_cli_session(&mut session, &package, events)?;
             println!(
                 "matched {}, unmatched layer rows {}, unmatched file rows {}",
                 summary.matched, summary.unmatched_layer_rows, summary.unmatched_other_rows
@@ -1608,7 +1639,7 @@ fn main() -> Result<()> {
                     expr,
                     data_type,
                 } => {
-                    let mut s = Session::open_package(&package).context("opening package")?;
+                    let mut s = open_cli_session(&package)?;
                     s.add_column(&layer, &name, data_type.as_deref(), &expr)
                         .context("adding the column")?;
                     (
@@ -1623,7 +1654,7 @@ fn main() -> Result<()> {
                     name,
                     expr,
                 } => {
-                    let mut s = Session::open_package(&package).context("opening package")?;
+                    let mut s = open_cli_session(&package)?;
                     s.set_column(&layer, &name, &expr)
                         .context("recomputing the column")?;
                     (
@@ -1637,7 +1668,7 @@ fn main() -> Result<()> {
                     layer,
                     name,
                 } => {
-                    let mut s = Session::open_package(&package).context("opening package")?;
+                    let mut s = open_cli_session(&package)?;
                     s.drop_column(&layer, &name)
                         .context("dropping the column")?;
                     (
@@ -1647,13 +1678,13 @@ fn main() -> Result<()> {
                     )
                 }
             };
-            s.save_package(&package).context("saving package")?;
+            save_cli_session(&mut s, &package, events)?;
             println!("{done}");
         }
         Command::Style {
             action: StyleAction::Get { package, layer },
         } => {
-            let s = Session::open_package(&package).context("opening package")?;
+            let s = open_cli_session(&package)?;
             println!("{}", s.style_json(&layer).context("reading style")?);
         }
         Command::Style {
@@ -1667,7 +1698,7 @@ fn main() -> Result<()> {
                     width,
                 },
         } => {
-            let mut s = Session::open_package(&package).context("opening package")?;
+            let mut s = open_cli_session(&package)?;
             let changed = match json {
                 Some(path) => {
                     let inline = path.to_str().filter(|t| t.trim_start().starts_with('{'));
@@ -1692,7 +1723,7 @@ fn main() -> Result<()> {
             }
             .context("setting style")?;
             if changed {
-                s.save_package(&package).context("saving package")?;
+                save_cli_session(&mut s, &package, events)?;
                 println!("updated the style of layer {layer}");
             } else {
                 println!("the style of layer {layer} is unchanged");
@@ -1701,7 +1732,7 @@ fn main() -> Result<()> {
         Command::Label {
             action: LabelAction::List { package, layer },
         } => {
-            let s = Session::open_package(&package).context("opening package")?;
+            let s = open_cli_session(&package)?;
             for (fid, o) in s
                 .label_overrides(&layer)
                 .context("reading label overrides")?
@@ -1722,7 +1753,7 @@ fn main() -> Result<()> {
                     text,
                 },
         } => {
-            let mut s = Session::open_package(&package).context("opening package")?;
+            let mut s = open_cli_session(&package)?;
             let mut o = s
                 .label_overrides(&layer)
                 .context("reading label overrides")?
@@ -1745,7 +1776,7 @@ fn main() -> Result<()> {
                 .set_label_override(&layer, feature, o)
                 .context("setting the label override")?;
             if changed {
-                s.save_package(&package).context("saving package")?;
+                save_cli_session(&mut s, &package, events)?;
                 println!("updated the label of feature {feature} of layer {layer}");
             } else {
                 println!("the label of feature {feature} of layer {layer} is unchanged");
@@ -1759,7 +1790,7 @@ fn main() -> Result<()> {
                     feature,
                 },
         } => {
-            let mut s = Session::open_package(&package).context("opening package")?;
+            let mut s = open_cli_session(&package)?;
             let changed = match feature {
                 Some(fid) => s.clear_label_override(&layer, fid),
                 None => s.clear_label_overrides(&layer),
@@ -1770,7 +1801,7 @@ fn main() -> Result<()> {
                 None => "every label".to_string(),
             };
             if changed {
-                s.save_package(&package).context("saving package")?;
+                save_cli_session(&mut s, &package, events)?;
                 println!("{which} of layer {layer} is placed automatically again");
             } else {
                 println!("{which} of layer {layer} had no override");
@@ -1779,7 +1810,7 @@ fn main() -> Result<()> {
         Command::Style {
             action: StyleAction::Check(check),
         } => {
-            let s = Session::open_package(&check.package).context("opening package")?;
+            let s = open_cli_session(&check.package)?;
             let (kind, sql) = check.sql();
             match s
                 .check_style_sql(&check.layer, kind, sql)
@@ -1807,12 +1838,12 @@ fn main() -> Result<()> {
                     preset,
                 },
         } => {
-            let mut s = Session::open_package(&package).context("opening package")?;
+            let mut s = open_cli_session(&package)?;
             let changed = s
                 .apply_style_preset(&layer, &preset)
                 .context("applying style preset")?;
             if changed {
-                s.save_package(&package).context("saving package")?;
+                save_cli_session(&mut s, &package, events)?;
                 println!("applied the {preset} preset to layer {layer}");
             } else {
                 println!("the style of layer {layer} is unchanged");
@@ -1847,19 +1878,19 @@ fn main() -> Result<()> {
         Command::Layer(LayerArgs {
             action: Some(action),
             ..
-        }) => layer_action(action)?,
-        Command::Layer(LayerArgs { action: None, edit }) => edit_layer(edit)?,
+        }) => layer_action(action, events)?,
+        Command::Layer(LayerArgs { action: None, edit }) => edit_layer(edit, events)?,
         Command::Asset {
             action: AssetAction::Add { package, file },
         } => {
-            let mut s = Session::open_package(&package).context("opening package")?;
+            let mut s = open_cli_session(&package)?;
             let name = s.import_asset(&file).context("adding the asset")?;
             println!("{name}");
         }
         Command::Asset {
             action: AssetAction::List { package },
         } => {
-            let s = Session::open_package(&package).context("opening package")?;
+            let s = open_cli_session(&package)?;
             for a in s.list_assets() {
                 println!("{}\t{}\t{} bytes", a.name, a.kind, a.bytes);
             }
@@ -1881,7 +1912,7 @@ fn main() -> Result<()> {
             };
             let format = export_format(format, &out)?;
             check_export_flags(format, &svg, &raster)?;
-            let s = Session::open_package(&package).context("opening package")?;
+            let s = open_cli_session(&package)?;
             let extent = extent.map(|e| e.resolve(&s)).transpose()?;
             // Terrain-free maps preserve the accepted M1 asset and vector-tile
             // path. Explicit physical SVG page/DPI is an opt-in new capability.
@@ -2049,6 +2080,99 @@ fn export_legacy(
         }
     }
     Ok(())
+}
+
+/// Open a package for a command: its changes are the CLI's (#496).
+pub(crate) fn open_cli_session(package: &std::path::Path) -> Result<Session> {
+    let mut s = Session::open_package(package).context("opening package")?;
+    s.set_change_origin(carto_session::ChangeOrigin::Cli);
+    Ok(s)
+}
+
+/// A new project for `carto new`, its changes the CLI's.
+fn new_cli_session(name: String) -> Session {
+    let mut s = Session::new(name);
+    s.set_change_origin(carto_session::ChangeOrigin::Cli);
+    s
+}
+
+/// Save a command's changes. With `events` (`--events`), first print each
+/// change the command committed as one JSON line: before the package is
+/// saved, and so before the line a command prints once the save succeeded
+/// (`changed the map CRS to …`), which is never printed for a failed save.
+/// Lines a command prints before it saves come first.
+pub(crate) fn save_cli_session(
+    s: &mut Session,
+    package: &std::path::Path,
+    events: bool,
+) -> Result<()> {
+    let committed = s.take_change_events();
+    if events {
+        for event in &committed {
+            println!("{}", serde_json::to_string(event)?);
+        }
+    }
+    s.save_package(package).context("saving package")?;
+    Ok(())
+}
+
+/// `carto describe <package>`: the document card.
+fn document_lines(s: &Session) -> Vec<String> {
+    let info = s.document_info();
+    let names: std::collections::HashMap<String, String> = s
+        .list_layers()
+        .into_iter()
+        .map(|l| (l.id, l.name))
+        .collect();
+    let mut lines = vec![
+        format!("document_id {}", info.document_id),
+        format!(
+            "parent_document_id {}",
+            info.parent_document_id
+                .map_or_else(|| "-".to_string(), |id| id.to_string())
+        ),
+        format!("revision {}", info.revision),
+        format!("schema_version {}", info.schema_version),
+        format!("name {}", info.name),
+        format!("crs {}", info.crs),
+    ];
+    for layer in info.layers {
+        let id = layer.id.to_string();
+        let name = names.get(&id).map(String::as_str).unwrap_or_default();
+        lines.push(format!("layer {id} revision {} {name}", layer.revision));
+    }
+    lines
+}
+
+#[cfg(test)]
+mod document_card_tests {
+    use super::*;
+
+    #[test]
+    fn the_document_card_lists_identity_and_layer_revisions() {
+        let mut s = new_cli_session("Card".into());
+        assert_eq!(s.change_origin(), carto_session::ChangeOrigin::Cli);
+        s.set_crs("EPSG:4326").unwrap();
+        let lines = document_lines(&s);
+        assert_eq!(lines[0], format!("document_id {}", s.document_id()));
+        assert_eq!(
+            lines[1..],
+            [
+                "parent_document_id -",
+                "revision 1",
+                "schema_version 5",
+                "name Card",
+                "crs EPSG:4326"
+            ]
+        );
+        let events = s.take_change_events();
+        assert_eq!(events[0].origin, carto_session::ChangeOrigin::Cli);
+        let json = serde_json::to_string(&events[0]).unwrap();
+        assert!(
+            json.starts_with(r#"{"revision":1,"origin":"cli","kind":"apply""#),
+            "{json}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -2903,10 +3027,35 @@ mod tests {
     #[test]
     fn describe_and_style_check_parse() {
         let cli = Cli::try_parse_from(["carto", "describe", "m.bcarto", "id"]).unwrap();
+        assert!(!cli.events);
         assert!(matches!(
             cli.command,
-            Command::Describe { layer, .. } if layer == "id"
+            Command::Describe { layer: Some(layer), json: false, .. } if layer == "id"
         ));
+        let cli = Cli::try_parse_from(["carto", "describe", "m.bcarto"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Describe {
+                layer: None,
+                json: false,
+                ..
+            }
+        ));
+        let cli = Cli::try_parse_from(["carto", "describe", "m.bcarto", "--json"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Describe {
+                layer: None,
+                json: true,
+                ..
+            }
+        ));
+        for args in [
+            &["carto", "--events", "crs", "m.bcarto", "EPSG:4326"][..],
+            &["carto", "crs", "m.bcarto", "EPSG:4326", "--events"][..],
+        ] {
+            assert!(Cli::try_parse_from(args).unwrap().events, "{args:?}");
+        }
         let check = |args: &[&str]| {
             Cli::try_parse_from([&["carto", "style", "check", "m.bcarto", "id"], args].concat())
         };

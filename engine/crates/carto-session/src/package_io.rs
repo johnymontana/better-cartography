@@ -226,10 +226,46 @@ impl Session {
         self.package_dir = Some(absolute_directory);
         true
     }
+    /// Take on the identity a Save As wrote
+    /// ([`PackageContents::with_new_document_identity`]) once it succeeded:
+    /// as [`fork_document_identity`](Self::fork_document_identity), with
+    /// the copy's id. Only the session the contents came from, still with
+    /// the copy's parent as its id, adopts it; returns whether it did.
+    pub fn adopt_document_identity(&mut self, contents: &PackageContents) -> bool {
+        let copy = &contents.project;
+        if self.terrain_instance() != contents.instance
+            || copy.parent_document_id != Some(self.project.document_id)
+        {
+            return false;
+        }
+        self.set_document_identity(copy.document_id);
+        true
+    }
 }
 impl PackageContents {
     pub fn original_package_dir(&self) -> Option<&Path> {
         self.original.as_deref()
+    }
+    /// The same contents as a copy with its own identity (Save As, Save
+    /// To, #496): a new document id, this one's as its parent, and the
+    /// revision the fork commits ([`Session::fork_document_identity`]).
+    /// Nothing in the session changes: a Save As that succeeds adopts the
+    /// identity afterwards ([`Session::adopt_document_identity`]), so a
+    /// failed or abandoned one leaves the open document as it was.
+    pub fn with_new_document_identity(&self) -> Result<PackageContents, SessionError> {
+        let mut project = (*self.project).clone();
+        project.parent_document_id = Some(project.document_id);
+        project.document_id = carto_core::DocumentId::new();
+        project.revision += 1;
+        let json = project.to_json()?;
+        if json.len() as u64 > MAX_JSON {
+            return Err(fail("project metadata exceeds 32 MiB"));
+        }
+        Ok(PackageContents {
+            project: Arc::new(project),
+            project_json: Arc::from(json),
+            ..self.clone()
+        })
     }
     pub fn project(&self) -> &Project {
         &self.project
@@ -586,6 +622,7 @@ impl PreparedPackageRead {
     }
     pub fn into_session(self) -> Result<Session, SessionError> {
         let mut session = Session::new(self.project.name.clone());
+        session.history = carto_core::command::History::new_at(self.project.revision);
         session.project = self.project;
         session.assets = self.assets;
         session.terrain_assets = self.store;

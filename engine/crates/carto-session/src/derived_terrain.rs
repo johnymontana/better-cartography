@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use carto_core::command::{Command, CommandError};
+use carto_core::command::{ChangeFacet, ChangeSet, Command, CommandError};
 pub use carto_core::derived_terrain::{
     ClassKind, ClassSettings, ClassSimplification, ContourSettings, ContourSimplification,
     ContourUnit, DerivedTerrainInput, DerivedTerrainProduct, DerivedTerrainVector,
@@ -541,6 +541,15 @@ impl fmt::Debug for PublishDerived {
     }
 }
 impl Command for PublishDerived {
+    fn changes(&self) -> ChangeSet {
+        let mut set = ChangeSet::layer(self.id, ChangeFacet::Tree);
+        set.add_layer(self.id, ChangeFacet::Data);
+        if self.old_source.is_none() {
+            // A new layer: the group it joins changes too.
+            set.add_parents([self.parent]);
+        }
+        set
+    }
     fn label(&self) -> String {
         self.label.into()
     }

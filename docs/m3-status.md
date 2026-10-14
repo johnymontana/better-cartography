@@ -92,6 +92,9 @@ At #321 (181 operations): `pending-adapter` 156, `host-only` 18, `unavailable` 7
 settings, #505 imports/tiles/table/joins/calculator/assets, #506 render/export, #327
 styles/labels, #328 Terrain v1, #41 providers, #42 model profile and weights, #323
 selection, #324 history, #43/#496/#497 reserved meta rows.
+After #496 (183 operations): `pending-adapter` 158, `host-only` 18, `unavailable` 7,
+`implemented` 0; #496's identity, revision, document card and change-event rows are
+pending on #43, and Save As cites the identity fork and adoption.
 Unavailable: Terrain v2 retouch, source replace/relink/conflict review and offline
 preparation (M3.5 #317/#318/#477), catalog search (M4 #51).
 

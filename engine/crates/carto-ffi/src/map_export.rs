@@ -684,8 +684,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            engine.project_json().unwrap(),
-            original,
+            crate::content_json(&engine.project_json().unwrap()),
+            crate::content_json(&original),
             "One Undo restores the complete accepted gesture"
         );
     }

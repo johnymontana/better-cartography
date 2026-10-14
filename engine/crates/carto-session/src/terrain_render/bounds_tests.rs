@@ -99,7 +99,10 @@ fn terrain_only_deleted_sources_fit_exact_metadata_and_zoom_is_one_undo_step() {
     assert!(session.zoom_to_all().unwrap());
     assert_eq!(session.view_extent(), expected);
     session.undo().unwrap().unwrap();
-    assert_eq!(session.project_json().unwrap(), previous_project);
+    assert_eq!(
+        crate::revision::content_json(&session.project_json().unwrap()),
+        crate::revision::content_json(&previous_project)
+    );
     assert_eq!(session.undo_label(), previous_history.0.as_deref());
     session.redo().unwrap().unwrap();
     assert_eq!(session.view_extent(), expected);

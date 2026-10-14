@@ -1,7 +1,7 @@
 //! Thin argument adapter for shared class-polygon preparation and publication.
 use anyhow::{Context, Result};
+use carto_session::derived_terrain::*;
 use carto_session::terrain::TerrainReadControl;
-use carto_session::{Session, derived_terrain::*};
 use clap::{Args, ValueEnum};
 use std::path::PathBuf;
 
@@ -31,8 +31,8 @@ pub struct ClassArgs {
     #[arg(long, default_value = "Terrain classes")]
     name: String,
 }
-pub fn run(args: ClassArgs) -> Result<()> {
-    let mut session = Session::open_package(&args.package).context("opening terrain project")?;
+pub fn run(args: ClassArgs, events: bool) -> Result<()> {
+    let mut session = crate::open_cli_session(&args.package)?;
     let mut settings = match args.kind {
         Kind::Slope => ClassSettings::slope(),
         Kind::Aspect => ClassSettings::aspect(),
@@ -53,7 +53,7 @@ pub fn run(args: ClassArgs) -> Result<()> {
         .context("preparing full-AOI class polygons")?;
     let descriptor = prepared.descriptor().clone();
     let layer = session.commit_classes(prepared, &args.name)?;
-    session.save_package(&args.package)?;
+    crate::save_cli_session(&mut session, &args.package, events)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({"layer_id":layer.id,

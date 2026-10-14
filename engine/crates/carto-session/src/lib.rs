@@ -229,6 +229,11 @@ pub enum SessionError {
     /// An export stopped by its progress callback; it left no file.
     #[error("the export was cancelled")]
     Cancelled,
+    /// The document changed since the caller read it (#496): a commit
+    /// checked against `expected` found the project, or the layer, at
+    /// `actual`.
+    #[error("document changed: expected revision {expected}, now {actual}")]
+    StaleRevision { expected: u64, actual: u64 },
 }
 
 /// A style preset of the library, as [`Session::list_style_presets`]
@@ -1177,6 +1182,9 @@ pub struct Session {
     import_failure: Option<Box<dyn carto_core::command::Command>>,
     // Keep the private package directory alive until database/history handles drop.
     package_working: Option<std::sync::Arc<tempfile::TempDir>>,
+    /// Who makes the changes [`Session::take_change_events`] reports,
+    /// as the caller declared it (#496); the session never guesses.
+    change_origin: ChangeOrigin,
 }
 
 impl Session {
@@ -1201,6 +1209,7 @@ impl Session {
             undo_tables: 0,
             #[cfg(test)]
             import_failure: None,
+            change_origin: ChangeOrigin::Manual,
         }
     }
 
@@ -1398,8 +1407,10 @@ impl Session {
         self.close_terrain_authoring();
         self.terrain_authoring = terrain::TerrainAuthoringState::default();
         self.terrain_assets = TerrainAssetStore::default();
+        let (document, revision) = (self.project.document_id, self.project.revision);
+        self.history = History::new_at(project.revision);
         self.project = project;
-        self.history = History::new();
+        self.continue_revision(document, revision);
         self.scene.invalidate();
         Ok(())
     }
@@ -2730,6 +2741,7 @@ impl Session {
         db.check_column_update_type(name, &data_type)?;
         let command = AddColumn {
             link: self.data_link()?,
+            layer: Self::parse_id(id)?,
             table,
             column: name.to_string(),
             data_type,
@@ -2753,6 +2765,7 @@ impl Session {
         })?;
         let command = SetColumn {
             link: self.data_link()?,
+            layer: Self::parse_id(id)?,
             table,
             column,
             expr: expr.to_string(),
@@ -2768,6 +2781,7 @@ impl Session {
         let (table, column, data_type) = self.editable_column(id, name)?;
         let command = DropColumn {
             link: self.data_link()?,
+            layer: Self::parse_id(id)?,
             table,
             column,
             data_type,
@@ -6350,7 +6364,11 @@ mod tests {
         assert_eq!(listed(&s), "G B<G H<G D<H");
         assert_eq!(s.undo().unwrap().as_deref(), Some("Remove 3 layers"));
         assert_eq!(listed(&s), original);
-        assert_eq!(s.project_json().unwrap(), before, "restored as it was");
+        assert_eq!(
+            crate::revision::content_json(&s.project_json().unwrap()),
+            crate::revision::content_json(&before),
+            "restored as it was"
+        );
         assert!(!s.can_undo());
         s.redo().unwrap();
         assert_eq!(listed(&s), "G B<G H<G D<H");
@@ -6402,7 +6420,10 @@ mod tests {
         s.set_view_extent(extent).unwrap();
         assert_eq!(s.undo().unwrap().as_deref(), Some("Change view"));
         assert!(!s.can_undo());
-        assert_eq!(s.project_json().unwrap(), before);
+        assert_eq!(
+            crate::revision::content_json(&s.project_json().unwrap()),
+            crate::revision::content_json(&before)
+        );
 
         // A later import that fails leaves the earlier one its own step.
         let first = s.import_vector(&path, Some("First")).unwrap();
@@ -6412,7 +6433,10 @@ mod tests {
         assert_eq!(s.project_json().unwrap(), before);
         s.rename_layer(&first.id, "Renamed").unwrap();
         assert_eq!(s.undo().unwrap().as_deref(), Some("Rename layer"));
-        assert_eq!(s.project_json().unwrap(), before);
+        assert_eq!(
+            crate::revision::content_json(&s.project_json().unwrap()),
+            crate::revision::content_json(&before)
+        );
         assert_eq!(s.undo().unwrap().as_deref(), Some("Import “First”"));
         assert!(!s.can_undo());
     }
@@ -6442,7 +6466,10 @@ mod tests {
         for _ in 0..3 {
             s.undo().unwrap();
         }
-        assert_eq!(s.project_json().unwrap(), before);
+        assert_eq!(
+            crate::revision::content_json(&s.project_json().unwrap()),
+            crate::revision::content_json(&before)
+        );
         assert!(!s.can_undo());
     }
 
@@ -9646,3 +9673,8 @@ mod tests {
         assert_eq!(s.scene_builds(), 4);
     }
 }
+
+mod revision;
+pub use revision::{
+    ChangeEvent, ChangeFacet, ChangeKind, ChangeOrigin, ChangedLayer, DocumentInfo, LayerRevision,
+};

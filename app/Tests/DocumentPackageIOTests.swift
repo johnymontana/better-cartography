@@ -1135,13 +1135,180 @@ struct DocumentPackageIOTests {
         try document.flushPendingDocumentEdits()
         #expect(discarded == 1)
         #expect(committed == 0)
-        #expect(try document.engine.projectJson() == original)
+        // Revert restores the content; the revision moves on (#496).
+        #expect(try withoutRevision(document.engine.projectJson()) == withoutRevision(original))
+        #expect(document.engine.revision() == 1)
         register()
         document.close()
         try document.flushPendingDocumentEdits()
         #expect(discarded == 2)
         #expect(committed == 0)
         #expect(document.probe.writeCount == 1)
+    }
+
+    // MARK: - Document identity across saves (#496)
+
+    /// Save As of a saved document writes a copy with its own id, the
+    /// original's as parent, and the open document becomes that copy; the
+    /// original package keeps its id, and later saves go to the copy only.
+    @Test func saveAsOfASavedDocumentForksItsIdentityAndKeepsTheOriginalPackage() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appendingPathComponent("first.bcarto")
+        let copy = directory.appendingPathComponent("copy.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        let original = document.engine.documentId()
+        document.markDocumentNonUndoableChange()
+        // The first save of an untitled document keeps its id.
+        try await save(document, to: first, operation: .saveAsOperation)
+        #expect(document.engine.documentId() == original)
+        #expect(try identity(of: first) == Identity(id: original, parent: nil))
+
+        let revision = document.engine.revision()
+        document.markDocumentNonUndoableChange()
+        try await save(document, to: copy, operation: .saveAsOperation)
+        #expect(document.fileURL == copy)
+        let forked = document.engine.documentId()
+        #expect(forked != original)
+        #expect(document.engine.parentDocumentId() == original)
+        #expect(document.engine.revision() == revision + 1)
+        #expect(try identity(of: copy) == Identity(id: forked, parent: original))
+        #expect(try identity(of: first) == Identity(id: original, parent: nil))
+
+        document.markDocumentNonUndoableChange()
+        try await save(document, to: copy, operation: .saveOperation)
+        #expect(document.engine.documentId() == forked, "a plain save keeps the copy's id")
+        #expect(try identity(of: copy) == Identity(id: forked, parent: original))
+        #expect(try identity(of: first) == Identity(id: original, parent: nil))
+    }
+
+    /// A Save As that fails leaves the open document's identity alone, so
+    /// the next save of the original writes the original's id.
+    @Test func aFailedSaveAsKeepsTheIdentity() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appendingPathComponent("first.bcarto")
+        let copy = directory.appendingPathComponent("copy.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        let original = document.engine.documentId()
+        document.markDocumentNonUndoableChange()
+        try await save(document, to: first, operation: .saveOperation)
+        let revision = document.engine.revision()
+        document.markDocumentNonUndoableChange()
+        document.probe.failAfterWriting = true
+        do {
+            try await save(document, to: copy, operation: .saveAsOperation)
+            Issue.record("The injected write failure must be reported")
+        } catch { }
+        document.probe.failAfterWriting = false
+        #expect(document.fileURL == first)
+        #expect(document.engine.documentId() == original)
+        #expect(document.engine.parentDocumentId() == nil)
+        #expect(document.engine.revision() == revision)
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+        try await save(document, to: first, operation: .saveOperation)
+        #expect(try identity(of: first) == Identity(id: original, parent: nil))
+    }
+
+    /// Save To writes a copy with its own id; the open document stays
+    /// where it is, with its own.
+    @Test func saveToWritesACopyWithItsOwnIdentity() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appendingPathComponent("first.bcarto")
+        let exported = directory.appendingPathComponent("exported.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        let original = document.engine.documentId()
+        document.markDocumentNonUndoableChange()
+        try await save(document, to: first, operation: .saveOperation)
+        try await save(document, to: exported, operation: .saveToOperation)
+        #expect(document.fileURL == first)
+        #expect(document.engine.documentId() == original)
+        #expect(document.engine.parentDocumentId() == nil)
+        let written = try identity(of: exported)
+        #expect(written.id != original)
+        #expect(written.parent == original)
+        #expect(try identity(of: first) == Identity(id: original, parent: nil))
+    }
+
+    /// An untitled document that was autosaved elsewhere still keeps its id
+    /// on its first save: the policy asks whether it has a saved location,
+    /// not whether AppKit passes an original contents URL.
+    @Test func theFirstSaveAfterAnAutosaveKeepsTheIdentity() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appendingPathComponent("first.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        let original = document.engine.documentId()
+        document.markDocumentNonUndoableChange()
+        try await autosave(document)
+        #expect(document.fileURL == nil)
+        #expect(document.autosavedContentsFileURL != nil)
+        document.markDocumentNonUndoableChange()
+        try await save(document, to: first, operation: .saveAsOperation)
+        #expect(document.engine.documentId() == original)
+        #expect(try identity(of: first) == Identity(id: original, parent: nil))
+    }
+
+    @Test func theIdentityPolicyForksOnlyCopies() {
+        let copies: [(NSDocument.SaveOperationType, Bool, Bool)] = [
+            (.saveOperation, true, false), (.saveOperation, false, false),
+            (.saveAsOperation, true, true), (.saveAsOperation, false, false),
+            (.saveToOperation, true, true), (.saveToOperation, false, true),
+            (.autosaveInPlaceOperation, true, false), (.autosaveElsewhereOperation, false, false),
+            (.autosaveAsOperation, false, false),
+        ]
+        for (operation, saved, forks) in copies {
+            #expect(DocumentIdentitySaves.writesCopy(operation, hasSavedLocation: saved) == forks,
+                    "\(operation.rawValue) saved: \(saved)")
+        }
+    }
+
+    /// A duplicate reads the original's contents, then takes its own id.
+    @Test func aDuplicateGetsItsOwnIdentity() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appendingPathComponent("first.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        let original = document.engine.documentId()
+        document.markDocumentNonUndoableChange()
+        try await save(document, to: first, operation: .saveOperation)
+        let duplicate = PackageProbeDocument()
+        defer { duplicate.close() }
+        try duplicate.read(from: first, ofType: type)
+        #expect(duplicate.engine.documentId() == original)
+        DocumentIdentitySaves.didDuplicate(duplicate.engine)
+        #expect(duplicate.engine.documentId() != original)
+        #expect(duplicate.engine.parentDocumentId() == original)
+        #expect(document.engine.documentId() == original)
+    }
+
+    private struct Identity: Equatable {
+        var id: String
+        var parent: String?
+    }
+
+    private func identity(of package: URL) throws -> Identity {
+        let data = try Data(contentsOf: package.appendingPathComponent("project.json"))
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return Identity(id: try #require(object["document_id"] as? String),
+                        parent: object["parent_document_id"] as? String)
+    }
+
+    private func temporaryDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
     }
 
     private func waitForCapture(_ document: PackageProbeDocument) async throws {
@@ -1413,11 +1580,17 @@ private final class PackageProbeDocument: DraftAwareDocument {
         }
     }
     override class var autosavesInPlace: Bool { true }
+    /// MapDocument's identity policy, through the same shared helper.
+    let identitySaves = DocumentIdentitySaves()
     override func save(to url: URL, ofType typeName: String,
                        for saveOperation: NSDocument.SaveOperationType,
                        completionHandler: @escaping (Error?) -> Void) {
         saveCallbacks += 1
-        super.save(to: url, ofType: typeName, for: saveOperation, completionHandler: completionHandler)
+        identitySaves.willSave(saveOperation, hasSavedLocation: fileURL != nil)
+        super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
+            if let self { self.identitySaves.didSave(error: error, engine: self.engine) }
+            completionHandler(error)
+        }
     }
     override func presentError(_ error: Error) -> Bool {
         presentedErrors += 1
@@ -1436,7 +1609,7 @@ private final class PackageProbeDocument: DraftAwareDocument {
     nonisolated override func write(to url: URL, ofType typeName: String,
                                     for saveOperation: NSDocument.SaveOperationType,
                                     originalContentsURL original: URL?) throws {
-        let contents = try engine.preparePackageWrite()
+        let contents = try identitySaves.contents(for: saveOperation, engine: engine)
         unblockUserInteraction()
         try probe.waitAfterCapture()
         try DocumentPackageIO.write(contents: contents, to: url, original: original)
@@ -1502,4 +1675,12 @@ nonisolated private func openRecoveredPackageProbeThroughObjectiveC(
         throw CocoaError(.fileReadUnknown)
     }
     return document
+}
+
+/// Project JSON without its revision, for comparing a document's content
+/// across a revert, which moves the revision on (#496).
+private func withoutRevision(_ json: String) throws -> NSDictionary {
+    var object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    object.removeValue(forKey: "revision")
+    return object as NSDictionary
 }

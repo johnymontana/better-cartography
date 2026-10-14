@@ -229,7 +229,10 @@ mod tests {
                 .is_err()
         );
         session.undo().unwrap();
-        assert_eq!(session.project, before);
+        assert_eq!(
+            crate::revision::content(&session.project),
+            crate::revision::content(&before)
+        );
         session.redo().unwrap();
         let style = r##"{"rules":[{"name":"ocean","filter":"properties->>'class'='ocean'","symbol":{"layers":[{"type":"fill","color":"#cfe3f3"}]}}]}"##;
         session

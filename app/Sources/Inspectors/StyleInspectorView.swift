@@ -17,7 +17,7 @@ struct StyleInspectorView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Divider()
                 StyleEditor(
-                    layerID: id, layerName: layer.name, revision: state.revision,
+                    layerID: id, layerName: layer.name, revision: state.refreshGeneration,
                     // The engine refuses style edits to locked layers.
                     locked: state.isLocked(id), warnings: Self.warnings(state.renderWarnings, about: layer.name),
                     schemas: state.schemas, document: document)

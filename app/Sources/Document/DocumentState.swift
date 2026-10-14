@@ -14,7 +14,16 @@ final class DocumentState {
     var extent = ViewExtent(minX: -20_037_508, minY: -20_037_508, maxX: 20_037_508, maxY: 20_037_508)
     /// Map CRS as the engine reports it, e.g. `EPSG:3857`.
     var crs = "EPSG:3857"
-    var revision = 0
+    /// The engine's project revision (`Engine.revision()`, #496): it moves
+    /// on with every committed change, undo and redo, and only then. For
+    /// stale checks and the agent; views reload on `refreshGeneration`.
+    private(set) var revision = 0
+    /// Bumped by every `refresh(from:)`, committed change or not. Views
+    /// that read engine state (the canvas, inspectors, the attribute table,
+    /// terrain views) reload when it changes: terrain comparisons, render
+    /// requests, attached databases, relinks and assets change what they
+    /// show without a new revision.
+    private(set) var refreshGeneration = 0
     /// The canvas size in points, which the map scale depends on; the canvas
     /// sets it on layout (`setCanvasSize`).
     private(set) var canvasSize = CGSize(width: 900, height: 600)
@@ -65,7 +74,8 @@ final class DocumentState {
         extent = engine.viewExtent()
         crs = engine.crs()
         refreshScale(from: engine)
-        revision += 1
+        revision = Int(clamping: engine.revision())
+        refreshGeneration &+= 1
     }
 
     /// The canvas was laid out at `size` (points): recheck scale ranges.

@@ -599,7 +599,10 @@ mod tests {
         );
         assert_eq!(engine.raster_style(layer.id.clone()).unwrap(), style);
         engine.undo().unwrap();
-        assert_eq!(engine.project_json().unwrap(), before);
+        assert_eq!(
+            crate::content_json(&engine.project_json().unwrap()),
+            crate::content_json(&before)
+        );
         engine.redo().unwrap();
         assert_eq!(engine.raster_style(layer.id).unwrap(), style);
     }

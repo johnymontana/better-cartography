@@ -267,6 +267,36 @@ this ADR fixes the shape.
 - Manifest rows: `document.identity.get`, `document.revision.get`,
   `document.changes.observe` are reserved now (owner #496, no bindings).
 
+**Amended 2026-10-13 (#496, PR #514), to match the code as merged:**
+
+- Reopening or reverting the same document (`open_package`, `load_project_json`)
+  continues its revision at max(current, saved) + 1, as one change event (kind `apply`,
+  label "Replace document", every document facet, no layer list: re-read everything).
+  Opening a different document keeps its saved revision and is no event. A layer no
+  commit touched reports the revision the session loaded it at. An undo, redo or
+  aborted transaction that fails part way still counts as a commit.
+- Save As does not fork before writing: it writes
+  `PreparedPackageContents.withNewDocumentIdentity()` (new id, the current one as
+  parent) and calls `Engine.adoptDocumentIdentity(contents:) -> Bool` only after the
+  write succeeded, so a failed Save As leaves the identity unchanged. Save To copies get
+  their own id; Duplicate calls `fork_document_identity()`; Save, autosave and the first
+  save of an untitled document keep the id. Forking or adopting bumps the revision with
+  one event (document facet `document`) and records no undo step.
+  `document_info()` and `fork_document_identity()` do not throw.
+- Events are queued in commit order while the engine lock is held and delivered in
+  revision order on the thread of a mutating engine call: the committing thread, unless
+  another call is already delivering, which then delivers them after its own. A commit
+  made from inside the observer is delivered after the callback returns.
+- `carto --events` prints each event line just before the save, so before the line a
+  command prints once the save succeeded (and after what it prints before saving).
+- Manifest rows: `document.identity.get`, `document.revision.get`,
+  `document.revision.check`, `document.info.describe` (`carto describe <package>`) and
+  `document.changes.observe` cite the real bindings, `pending-adapter` on #43; the
+  identity fork and adoption are bindings of `host.document.save_as`.
+  `set_change_origin`/`change_origin` have no row (excluded with the reason): the
+  runtime declares the origin, an agent never sets it. `history_is_open` and
+  `continue_revision` are excluded as plumbing.
+
 ### Structured outcome enum (#43)
 
 [#43](https://github.com/johnymontana/better-cartography/issues/43) implements

@@ -13,9 +13,21 @@ use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument, 
 
 /// Bumped whenever `project.json` changes shape; `package::load` refuses
 /// newer versions and migrates older ones.
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(transparent)]
 pub struct LayerId(pub Uuid);
 
@@ -44,10 +56,51 @@ impl FromStr for LayerId {
     }
 }
 
+/// A document's stable identity. Assigned when a project is created (or
+/// when a package from before schema 5 is first opened) and kept across
+/// saves; Save As forks it, recording the old id as the parent, so
+/// conversation history keyed by it is never silently shared (#496, #324).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(transparent)]
+pub struct DocumentId(pub Uuid);
+
+impl DocumentId {
+    pub fn new() -> Self {
+        DocumentId(Uuid::new_v4())
+    }
+}
+
+impl Default for DocumentId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Display for DocumentId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl FromStr for DocumentId {
+    type Err = uuid::Error;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Uuid::parse_str(s).map(DocumentId)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 pub struct Project {
-    #[schemars(range(min = 4, max = 4))]
+    #[schemars(range(min = 5, max = 5))]
     pub schema_version: u32,
+    /// Stable document identity (schema 5).
+    pub document_id: DocumentId,
+    /// The document this one was copied from by Save As, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_document_id: Option<DocumentId>,
+    /// Project revision: +1 on every committed change, undo and redo
+    /// (`command::History`). Never bumped by a no-op or a read.
+    pub revision: u64,
     pub name: String,
     /// Map CRS. Every layer is reprojected into it on the fly.
     pub crs: Crs,
@@ -63,6 +116,12 @@ pub struct Project {
 #[derive(Deserialize)]
 struct ProjectWire {
     schema_version: u32,
+    #[serde(default)]
+    document_id: Option<DocumentId>,
+    #[serde(default)]
+    parent_document_id: Option<DocumentId>,
+    #[serde(default)]
+    revision: Option<u64>,
     name: String,
     crs: Crs,
     view: View,
@@ -154,6 +213,15 @@ impl<'de> Deserialize<'de> for Project {
             )
             .map_err(serde::de::Error::custom)?;
         }
+        if version < 5
+            && ["document_id", "parent_document_id", "revision"]
+                .iter()
+                .any(|key| value.get(key).is_some())
+        {
+            return Err(serde::de::Error::custom(
+                "project schema before 5 cannot contain document_id, parent_document_id or revision",
+            ));
+        }
         if version < 3 && value.get("terrain_presets").is_some() {
             return Err(serde::de::Error::custom(
                 "project schema before 3 cannot contain terrain_presets",
@@ -171,8 +239,23 @@ impl<'de> Deserialize<'de> for Project {
         }
         value["schema_version"] = SCHEMA_VERSION.into();
         let wire: ProjectWire = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+        // Before schema 5 a project had no identity or revision: it gets a
+        // fresh id and starts at revision 0, and is written back as 5.
+        let (document_id, revision) = if version < 5 {
+            (DocumentId::new(), 0)
+        } else {
+            (
+                wire.document_id
+                    .ok_or_else(|| serde::de::Error::missing_field("document_id"))?,
+                wire.revision
+                    .ok_or_else(|| serde::de::Error::missing_field("revision"))?,
+            )
+        };
         let project = Project {
             schema_version: wire.schema_version,
+            document_id,
+            parent_document_id: wire.parent_document_id,
+            revision,
             name: wire.name,
             crs: wire.crs,
             view: wire.view,
@@ -192,6 +275,10 @@ impl Serialize for Project {
         #[derive(Serialize)]
         struct Wire<'a> {
             schema_version: u32,
+            document_id: DocumentId,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            parent_document_id: Option<DocumentId>,
+            revision: u64,
             name: &'a str,
             crs: &'a Crs,
             view: &'a View,
@@ -200,6 +287,9 @@ impl Serialize for Project {
         }
         Wire {
             schema_version: self.schema_version,
+            document_id: self.document_id,
+            parent_document_id: self.parent_document_id,
+            revision: self.revision,
             name: &self.name,
             crs: &self.crs,
             view: &self.view,
@@ -247,6 +337,9 @@ impl Project {
     pub fn new(name: impl Into<String>) -> Self {
         Project {
             schema_version: SCHEMA_VERSION,
+            document_id: DocumentId::new(),
+            parent_document_id: None,
+            revision: 0,
             name: name.into(),
             crs: Crs::default(),
             view: View::default(),
@@ -906,7 +999,7 @@ mod tests {
         let back = Project::from_json(&json).unwrap();
         assert_eq!(back, p);
         assert_eq!(back.schema_version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 4);
+        assert_eq!(SCHEMA_VERSION, 5);
     }
 
     /// Label overrides round-trip with only the fields set; a project
@@ -1020,6 +1113,7 @@ mod tests {
     /// `sample()` with the ids of `like`, for comparing whole trees.
     fn sample_with_ids(like: &Project) -> Project {
         let mut p = sample();
+        p.document_id = like.document_id;
         p.layers[0].id = like.layers[0].id;
         p.layers[1].id = like.layers[1].id;
         let relief = like.layers[1].children().unwrap()[0].id;
@@ -1038,5 +1132,70 @@ mod tests {
         p.layer_mut(relief).unwrap().locked = true;
         assert_eq!(p.lock_holder(relief).unwrap().id, relief);
         assert!(p.lock_holder(p.layers[0].id).is_none());
+    }
+
+    /// `sample()` as a schema 4 file: no identity or revision.
+    fn v4_json() -> serde_json::Value {
+        let mut v = serde_json::to_value(sample()).unwrap();
+        v["schema_version"] = 4.into();
+        let object = v.as_object_mut().unwrap();
+        object.remove("document_id");
+        object.remove("revision");
+        v
+    }
+
+    #[test]
+    fn schema_4_loads_with_a_fresh_identity_and_saves_as_5() {
+        let text = v4_json().to_string();
+        let a = Project::from_json(&text).unwrap();
+        let b = Project::from_json(&text).unwrap();
+        assert_eq!(a.schema_version, 5);
+        assert_eq!((a.revision, a.parent_document_id), (0, None));
+        assert_ne!(a.document_id, b.document_id, "assigned on load");
+        let saved: serde_json::Value = serde_json::to_value(&a).unwrap();
+        assert_eq!(saved["schema_version"], 5);
+        assert_eq!(saved["document_id"], a.document_id.to_string());
+        assert_eq!(saved["revision"], 0);
+        assert!(
+            saved.get("parent_document_id").is_none(),
+            "not written when none"
+        );
+        let back = Project::from_json(&saved.to_string()).unwrap();
+        assert_eq!(back, a, "the assigned id is kept once saved");
+    }
+
+    #[test]
+    fn schema_5_round_trips_identity_and_revision() {
+        let mut p = sample();
+        p.revision = 42;
+        p.parent_document_id = Some(DocumentId::new());
+        let back = Project::from_json(&p.to_json().unwrap()).unwrap();
+        assert_eq!(back, p);
+        assert_eq!(
+            back.document_id.to_string().parse::<DocumentId>().unwrap(),
+            p.document_id
+        );
+    }
+
+    #[test]
+    fn identity_is_refused_before_5_and_required_in_5() {
+        for key in ["document_id", "parent_document_id", "revision"] {
+            let mut v = v4_json();
+            v[key] = match key {
+                "revision" => 3.into(),
+                _ => DocumentId::new().to_string().into(),
+            };
+            let error = Project::from_json(&v.to_string()).unwrap_err().to_string();
+            assert!(error.contains("before 5"), "{key}: {error}");
+        }
+        for key in ["document_id", "revision"] {
+            let mut v = serde_json::to_value(sample()).unwrap();
+            v.as_object_mut().unwrap().remove(key);
+            let error = Project::from_json(&v.to_string()).unwrap_err().to_string();
+            assert!(error.contains(key), "{key}: {error}");
+        }
+        let mut v = serde_json::to_value(sample()).unwrap();
+        v["document_id"] = "not-a-uuid".into();
+        assert!(Project::from_json(&v.to_string()).is_err());
     }
 }

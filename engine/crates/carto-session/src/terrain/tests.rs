@@ -247,7 +247,10 @@ fn gestures_are_transient_single_step_cancelable_and_invalidated_by_undo() {
         25_300.
     );
     s.undo().unwrap();
-    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(
+        crate::revision::content_json(&s.project_json().unwrap()),
+        crate::revision::content_json(&before)
+    );
     s.redo().unwrap();
     let token = s.begin_terrain_edit(&id).unwrap();
     s.preview_terrain_settings(
@@ -396,7 +399,10 @@ fn preset_revision_conflict_and_foreign_asset_reject_before_history_changes() {
     stale.revision += 1;
     assert!(s.put_terrain_preset(stale).unwrap());
     s.undo().unwrap();
-    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(
+        crate::revision::content_json(&s.project_json().unwrap()),
+        crate::revision::content_json(&before)
+    );
     assert!(s.can_redo());
     let expected = s.terrain_document(&id).unwrap();
     let mut replacement = expected.clone();
@@ -416,7 +422,10 @@ fn preset_revision_conflict_and_foreign_asset_reject_before_history_changes() {
         })
         .is_err()
     );
-    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(
+        crate::revision::content_json(&s.project_json().unwrap()),
+        crate::revision::content_json(&before)
+    );
     assert!(s.can_redo());
 }
 
@@ -982,15 +991,25 @@ fn editor_preset_rename_duplicate_are_revision_checked_single_commands() {
     let copied = s.project_json().unwrap();
     assert_eq!(s.list_terrain_presets().len(), 2);
     s.undo().unwrap();
-    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(
+        crate::revision::content_json(&s.project_json().unwrap()),
+        crate::revision::content_json(&before)
+    );
     s.redo().unwrap();
-    assert_eq!(s.project_json().unwrap(), copied);
+    assert_eq!(
+        crate::revision::content_json(&s.project_json().unwrap()),
+        crate::revision::content_json(&copied)
+    );
     s.rename_terrain_preset("Copy", 1, "Renamed").unwrap();
     assert_eq!(s.list_terrain_presets().len(), 2);
     s.undo().unwrap();
-    assert_eq!(s.project_json().unwrap(), copied);
+    let undone = s.project_json().unwrap();
+    assert_eq!(
+        crate::revision::content_json(&undone),
+        crate::revision::content_json(&copied)
+    );
     assert!(s.rename_terrain_preset("Copy", 1, "\n").is_err());
-    assert_eq!(s.project_json().unwrap(), copied);
+    assert_eq!(s.project_json().unwrap(), undone, "a refusal bumps nothing");
 }
 #[test]
 fn editor_support_preflight_catches_fixed_grid_halo_without_source_or_mask_io() {

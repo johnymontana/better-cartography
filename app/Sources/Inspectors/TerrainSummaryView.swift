@@ -40,7 +40,7 @@ struct TerrainSummaryView: View {
                 Button("Generate Class Polygons…") { document.showTerrainClassGeneration(layerID: id) }
             }
             .padding(12)
-            .onChange(of: state.revision, initial: true) {
+            .onChange(of: state.refreshGeneration, initial: true) {
                 do { summary = try document.engine.terrainSummary(layerId: id); error = nil }
                 catch { summary = nil; self.error = error.localizedDescription }
             }

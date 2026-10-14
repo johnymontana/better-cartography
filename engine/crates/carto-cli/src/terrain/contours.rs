@@ -1,8 +1,8 @@
 //! Thin typed argument adapter for shared contour preparation/publication.
 use anyhow::{Context, Result};
 use carto_core::terrain::GridWindow;
+use carto_session::derived_terrain::*;
 use carto_session::terrain::TerrainReadControl;
-use carto_session::{Session, derived_terrain::*};
 use clap::{Args, ValueEnum};
 use std::path::PathBuf;
 
@@ -56,8 +56,8 @@ pub(super) fn parse_aoi(text: &str) -> std::result::Result<GridWindow, String> {
         height: values[3].try_into().map_err(|_| "invalid AOI height")?,
     })
 }
-pub fn run(args: ContourArgs) -> Result<()> {
-    let mut session = Session::open_package(&args.package).context("opening terrain project")?;
+pub fn run(args: ContourArgs, events: bool) -> Result<()> {
+    let mut session = crate::open_cli_session(&args.package)?;
     let spec = ContourSpec {
         source: args.source.parse()?,
         aoi: args.aoi,
@@ -84,7 +84,7 @@ pub fn run(args: ContourArgs) -> Result<()> {
         .context("preparing full-AOI contours")?;
     let descriptor = prepared.descriptor().clone();
     let layer = session.commit_contours(prepared, &args.name)?;
-    session.save_package(&args.package)?;
+    crate::save_cli_session(&mut session, &args.package, events)?;
     println!(
         "{}",
         serde_json::to_string_pretty(

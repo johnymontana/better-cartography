@@ -1288,15 +1288,18 @@
       "version": 1,
       "domain": "document",
       "kind": "inspect",
-      "summary": "Reserved for #496: the change events (revision, origin, changed layers and facets) of committed steps.",
+      "summary": "The change events of committed steps, in revision order: revision, declared origin (manual, agent or cli), kind (apply, undo or redo), label, changed document facets and changed layers with their revisions and facets. The CLI prints them with the global --events flag.",
       "arguments": [],
       "result": {
-        "type": "object",
-        "shape": "Change events as ADR 0012 shows them."
+        "type": "array",
+        "of": {
+          "type": "object",
+          "shape": "ChangeEvent: revision, origin, kind, label, document [facets], layers [{id, revision, facets}]; a replacement of the same document has every document facet and no layer list."
+        }
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#496"
+        "owner": "#43"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -1304,11 +1307,22 @@
       ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#496",
-      "tests": [],
+      "owner": "#43",
+      "tests": [
+        "events_carry_the_declared_origin_and_kind_in_commit_order",
+        "change_events_reach_the_observer_outside_the_lock",
+        "a_commit_from_inside_the_observer_is_delivered_in_order",
+        "concurrent_commits_are_delivered_in_revision_order",
+        "reopening_the_same_document_is_one_event",
+        "events_print_each_commit_before_the_saved_line_and_describe_reports_revisions"
+      ],
       "bindings": {
-        "session": [],
-        "ffi": [],
+        "session": [
+          "Session.take_change_events"
+        ],
+        "ffi": [
+          "Engine.set_change_observer"
+        ],
         "cli": [],
         "native": []
       }
@@ -1441,7 +1455,7 @@
       "version": 1,
       "domain": "document",
       "kind": "inspect",
-      "summary": "Reserved for #496: the document UUID and the id of the document it was copied from.",
+      "summary": "The document UUID and the id of the document it was copied from by Save As, Save To or Duplicate.",
       "arguments": [],
       "result": {
         "type": "object",
@@ -1449,7 +1463,7 @@
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#496"
+        "owner": "#43"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -1457,12 +1471,61 @@
       ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#496",
-      "tests": [],
+      "owner": "#43",
+      "tests": [
+        "schema_5_round_trips_identity_and_revision",
+        "schema_4_loads_with_a_fresh_identity_and_saves_as_5",
+        "forking_the_identity_keeps_the_old_one_as_parent"
+      ],
       "bindings": {
-        "session": [],
-        "ffi": [],
+        "session": [
+          "Session.document_id",
+          "Session.parent_document_id"
+        ],
+        "ffi": [
+          "Engine.document_id",
+          "Engine.parent_document_id"
+        ],
         "cli": [],
+        "native": []
+      }
+    },
+    {
+      "id": "document.info.describe",
+      "version": 1,
+      "domain": "document",
+      "kind": "inspect",
+      "summary": "The document card: identity, revision, schema version, name, map CRS and every layer with its revision.",
+      "arguments": [],
+      "result": {
+        "type": "object",
+        "shape": "DocumentInfo: document_id, parent_document_id, revision, schema_version, name, crs, layers [{id, revision}] in drawing order."
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#43"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#43",
+      "tests": [
+        "the_document_card_lists_identity_and_layer_revisions",
+        "events_print_each_commit_before_the_saved_line_and_describe_reports_revisions"
+      ],
+      "bindings": {
+        "session": [
+          "Session.document_info"
+        ],
+        "ffi": [
+          "Engine.document_info"
+        ],
+        "cli": [
+          "describe"
+        ],
         "native": []
       }
     },
@@ -1675,19 +1738,34 @@
       }
     },
     {
-      "id": "document.revision.get",
+      "id": "document.revision.check",
       "version": 1,
       "domain": "document",
       "kind": "inspect",
-      "summary": "Reserved for #496: the monotonic project revision and per-layer revisions.",
-      "arguments": [],
+      "summary": "Refuse with a stale-revision error when the project (or one layer) is not at the expected revision.",
+      "arguments": [
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "The revision the caller last read; no check when left out."
+        },
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": false,
+          "doc": "Check this layer's revision instead of the project's."
+        }
+      ],
       "result": {
         "type": "object",
-        "shape": "revision and layers [{id, revision}]."
+        "shape": "Nothing, or StaleRevision {expected, actual}."
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#496"
+        "owner": "#43"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -1695,13 +1773,70 @@
       ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#496",
-      "tests": [],
+      "owner": "#43",
+      "tests": [
+        "stale_revisions_are_refused"
+      ],
       "bindings": {
-        "session": [],
-        "ffi": [],
+        "session": [
+          "Session.check_revision",
+          "Session.check_layer_revision"
+        ],
+        "ffi": [
+          "Engine.check_revision"
+        ],
         "cli": [],
         "native": []
+      }
+    },
+    {
+      "id": "document.revision.get",
+      "version": 1,
+      "domain": "document",
+      "kind": "inspect",
+      "summary": "The monotonic project revision (+1 on every committed step, undo and redo), or one layer's revision: that of the last commit that touched it.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": false,
+          "doc": "The layer whose revision to read; the project's when left out."
+        }
+      ],
+      "result": {
+        "type": "integer"
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#43"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#43",
+      "tests": [
+        "revision_increases_on_apply_undo_and_redo",
+        "layer_revisions_change_only_for_touched_layers",
+        "no_ops_and_reads_bump_nothing",
+        "save_and_reopen_continue_the_revision"
+      ],
+      "bindings": {
+        "session": [
+          "Session.revision",
+          "Session.layer_revision"
+        ],
+        "ffi": [
+          "Engine.revision",
+          "Engine.layer_revision"
+        ],
+        "cli": [],
+        "native": [
+          "DocumentState"
+        ]
       }
     },
     {
@@ -2525,7 +2660,7 @@
       "version": 1,
       "domain": "host",
       "kind": "action",
-      "summary": "Save the document to a location chosen in the save panel (File > Save As…).",
+      "summary": "Save the document to a location chosen in the save panel (File > Save As…). The copy written gets a new document id with the original as its parent, adopted by the open document only when the write succeeds; Save To and Duplicate copies get their own id the same way.",
       "arguments": [],
       "result": {
         "type": "object",
@@ -2543,13 +2678,28 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#326",
-      "tests": [],
+      "tests": [
+        "save_as_contents_carry_a_new_identity_until_adopted",
+        "a_saved_copy_gets_its_own_identity_and_only_an_adopted_one_changes_the_session",
+        "forking_the_identity_keeps_the_old_one_as_parent"
+      ],
       "bindings": {
-        "session": [],
-        "ffi": [],
+        "session": [
+          "Session.adopt_document_identity",
+          "Session.fork_document_identity"
+        ],
+        "ffi": [
+          "PreparedPackageContents.with_new_document_identity",
+          "PreparedPackageContents.document_id",
+          "PreparedPackageContents.parent_document_id",
+          "Engine.adopt_document_identity",
+          "Engine.fork_document_identity"
+        ],
         "cli": [],
         "native": [
-          "NSDocument.saveAs"
+          "NSDocument.saveAs",
+          "DocumentIdentitySaves",
+          "MapDocument"
         ]
       }
     },
