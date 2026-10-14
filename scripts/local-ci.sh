@@ -87,6 +87,9 @@ fi
 
 export RUNNER_TEMP=$(mktemp -d "${TMPDIR:-/tmp}/localci-${prs[0]}-XXXX")
 export CI=true GITHUB_EVENT_NAME=pull_request GITHUB_OUTPUT="$RUNNER_TEMP/github_output"
+# HEAD's first parent is only the integration before the last PR in a train.
+# Every conditional engine diff and A/B comparison must use the original main.
+export CARTO_LOCAL_CI_BASE_SHA="$base"
 jobs=$(python3 "$PLAN_TOOL" steps .github/workflows/ci.yml "$RUNNER_TEMP" $nextest)
 run_jobs=()
 for job in $jobs; do
@@ -137,4 +140,4 @@ if [ ${#heads[@]} -eq 1 ]; then
 else
   echo "LOCAL CI PASSED $merge base $base heads $(IFS=,; echo "${heads[*]}")"
 fi
-echo "LOCAL CI tree $tree; prs ${prs[*]}; app job: $app_job; tests: $test_runner; jobs: $mode$retried"
+echo "LOCAL CI tree $tree; prs ${prs[*]}; app job: $app_job; tests: $test_runner; jobs: $mode$retried; scene base: $base"
