@@ -1,0 +1,356 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import Foundation
+import FoundationModels
+
+/// One row's arguments as Foundation Models takes them, with what the bridge had to
+/// change on the way (#502).
+public struct BridgedSchema: Sendable {
+    public let rowID: String
+    public let schema: GenerationSchema
+    /// Arguments the generation schema carries as a JSON-text string because the SDK
+    /// cannot express their shape (free-form objects, maps, tuples, or a shape
+    /// `GenerationSchema(root:dependencies:)` refuses). The tool parses them back to JSON
+    /// before `invoke`, so the engine still validates the real value.
+    public let jsonTextProperties: Set<String>
+    /// Why each JSON-text argument fell back, in argument order.
+    public let fallbacks: [(argument: String, reason: String)]
+    /// The engine's draft 2020-12 argument schema, which argument normalisation reads.
+    public let argumentSchema: JSONValue
+}
+
+/// Converts `registry::argument_schema` output (draft 2020-12, `x-unit`, `$defs` as
+/// `<file>.<Name>`) into a `GenerationSchema` built from `DynamicGenerationSchema`. No row
+/// is ever rejected: an argument the SDK cannot take becomes a documented JSON-text
+/// string and is listed in `BridgedSchema.fallbacks`.
+public enum SchemaBridge {
+    public static func generationSchema(argumentSchema: JSONValue, row: CapabilityRow) throws -> BridgedSchema {
+        try generationSchema(argumentSchema: argumentSchema, rowID: row.id, summary: row.summary,
+                             order: row.arguments.map(\.name))
+    }
+
+    /// `order` lists argument names in the row's order; properties it omits follow in
+    /// name order.
+    public static func generationSchema(argumentSchema: JSONValue, rowID: String, summary: String? = nil,
+                                        order: [String] = []) throws -> BridgedSchema {
+        let properties = argumentSchema["properties"]?.objectValue ?? [:]
+        let required = Set(argumentSchema["required"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+        let defs = argumentSchema["$defs"]?.objectValue ?? [:]
+        let names = order.filter { properties[$0] != nil }
+            + properties.keys.filter { !order.contains($0) }.sorted()
+        let rootName = schemaName(rowID)
+
+        var converted: [(name: String, property: DynamicGenerationSchema.Property, dependencies: [String: DynamicGenerationSchema])] = []
+        var jsonText: Set<String> = []
+        var fallbacks: [(argument: String, reason: String)] = []
+        for name in names {
+            guard let schema = properties[name] else { continue }
+            let isRequired = required.contains(name)
+            do {
+                var converter = Converter(defs: defs, rowName: rootName)
+                let (dynamic, nullable) = try converter.convert(schema, name: "\(rootName)__\(schemaName(name))")
+                let property = DynamicGenerationSchema.Property(
+                    name: name, description: describe(schema), schema: dynamic, isOptional: !isRequired || nullable)
+                // Ask the SDK about this argument alone, so one shape it refuses costs
+                // that argument its typed schema and nothing else.
+                _ = try GenerationSchema(root: DynamicGenerationSchema(name: rootName, properties: [property]),
+                                         dependencies: Array(converter.dependencies.values))
+                converted.append((name, property, converter.dependencies))
+            } catch {
+                jsonText.insert(name)
+                fallbacks.append((name, reason(error)))
+                converted.append((name, jsonTextProperty(name: name, schema: schema, isRequired: isRequired), [:]))
+            }
+        }
+
+        func build() throws -> GenerationSchema {
+            var dependencies: [String: DynamicGenerationSchema] = [:]
+            for entry in converted { dependencies.merge(entry.dependencies) { first, _ in first } }
+            let root = DynamicGenerationSchema(name: rootName, description: summary ?? argumentSchema["description"]?.stringValue,
+                                               properties: converted.map(\.property))
+            return try GenerationSchema(root: root, dependencies: Array(dependencies.values))
+        }
+
+        do {
+            return BridgedSchema(rowID: rowID, schema: try build(), jsonTextProperties: jsonText, fallbacks: fallbacks,
+                                 argumentSchema: argumentSchema)
+        } catch {
+            // Arguments that compile alone but not together (a dependency name two of
+            // them define differently): every argument with dependencies falls back.
+            let combined = reason(error)
+            for (index, entry) in converted.enumerated() where !entry.dependencies.isEmpty {
+                jsonText.insert(entry.name)
+                fallbacks.append((entry.name, "combined schema: \(combined)"))
+                let schema = properties[entry.name] ?? .object([:])
+                converted[index] = (entry.name, jsonTextProperty(name: entry.name, schema: schema,
+                                                                 isRequired: required.contains(entry.name)), [:])
+            }
+            return BridgedSchema(rowID: rowID, schema: try build(), jsonTextProperties: jsonText, fallbacks: fallbacks,
+                                 argumentSchema: argumentSchema)
+        }
+    }
+
+    /// A GenerationSchema name for an id: letters, digits and underscores.
+    static func schemaName(_ id: String) -> String {
+        String(id.map { $0.isLetter || $0.isNumber ? $0 : "_" })
+    }
+
+    static func jsonTextProperty(name: String, schema: JSONValue, isRequired: Bool) -> DynamicGenerationSchema.Property {
+        var shape = schema["x-shape"]?.stringValue
+        if shape == nil, let ref = schema["$ref"]?.stringValue {
+            shape = String(ref.split(separator: "/").last ?? Substring(ref))
+        }
+        var text = describe(schema)
+        text += text.isEmpty ? "" : " "
+        text += "JSON object text (write the JSON as a string)"
+        if let shape { text += ", shape: \(shape)" }
+        text += "."
+        return DynamicGenerationSchema.Property(name: name, description: text,
+                                                schema: DynamicGenerationSchema(type: String.self), isOptional: !isRequired)
+    }
+
+    /// The description the model sees: the schema's own text, then the unit and bounds,
+    /// "Layer opacity (unit: fraction, 0 to 1)".
+    static func describe(_ schema: JSONValue) -> String {
+        var text = schema["description"]?.stringValue ?? ""
+        var notes: [String] = []
+        if let unit = schema["x-unit"]?.stringValue, unit != "none" { notes.append("unit: \(unit)") }
+        let minimum = schema["minimum"]?.doubleValue
+        let maximum = schema["maximum"]?.doubleValue
+        switch (minimum, maximum) {
+        case let (low?, high?): notes.append("\(number(low)) to \(number(high))")
+        case let (low?, nil): notes.append("at least \(number(low))")
+        case let (nil, high?): notes.append("at most \(number(high))")
+        default: break
+        }
+        if let low = schema["exclusiveMinimum"]?.doubleValue { notes.append("above \(number(low))") }
+        if let pattern = schema["pattern"]?.stringValue, pattern.contains("{8}-") { notes.append("a UUID") }
+        if !notes.isEmpty { text += (text.isEmpty ? "(" : " (") + notes.joined(separator: ", ") + ")" }
+        return text
+    }
+
+    static func number(_ value: Double) -> String {
+        value == value.rounded() && abs(value) < 1e15 ? String(Int64(value)) : String(value)
+    }
+
+    static func reason(_ error: any Error) -> String {
+        if let unsupported = error as? Unsupported { return unsupported.reason }
+        if let schemaError = error as? GenerationSchema.SchemaError {
+            switch schemaError {
+            case .duplicateType(_, let type, _): return "GenerationSchema refused: duplicate type \(type)"
+            case .duplicateProperty(_, let property, _): return "GenerationSchema refused: duplicate property \(property)"
+            case .emptyTypeChoices(let schema, _): return "GenerationSchema refused: empty choices in \(schema)"
+            case .undefinedReferences(_, let references, _):
+                return "GenerationSchema refused: undefined references \(references.joined(separator: ", "))"
+            @unknown default: return "GenerationSchema refused: \(schemaError)"
+            }
+        }
+        return String(describing: error)
+    }
+
+    struct Unsupported: Error {
+        let reason: String
+    }
+
+    /// Converts one schema tree, collecting the named definitions it refers to.
+    struct Converter {
+        let defs: [String: JSONValue]
+        let rowName: String
+        private(set) var dependencies: [String: DynamicGenerationSchema] = [:]
+        private var inProgress: Set<String> = []
+        private var usedNames: Set<String> = []
+        private var depth = 0
+
+        init(defs: [String: JSONValue], rowName: String) {
+            self.defs = defs
+            self.rowName = rowName
+            usedNames = Set(defs.keys.map(SchemaBridge.schemaName))
+            usedNames.insert(rowName)
+        }
+
+        /// A schema name nobody in this tree uses yet.
+        mutating func claim(_ base: String) -> String {
+            var name = base
+            var n = 2
+            while usedNames.contains(name) {
+                name = "\(base)_\(n)"
+                n += 1
+            }
+            usedNames.insert(name)
+            return name
+        }
+
+        /// The converted schema and whether JSON null is also allowed.
+        mutating func convert(_ schema: JSONValue, name: String) throws -> (DynamicGenerationSchema, Bool) {
+            depth += 1
+            defer { depth -= 1 }
+            guard depth < 48 else { throw Unsupported(reason: "nested deeper than 48 levels") }
+            guard case .object(let s) = schema else {
+                if schema == .bool(true) { throw Unsupported(reason: "any value (schema true)") }
+                throw Unsupported(reason: "a schema that is not an object")
+            }
+            if s["patternProperties"] != nil { throw Unsupported(reason: "\(name): patternProperties (a keyed map)") }
+            if s["prefixItems"] != nil { throw Unsupported(reason: "\(name): prefixItems (a tuple)") }
+            if s["allOf"] != nil || s["not"] != nil || s["if"] != nil {
+                throw Unsupported(reason: "\(name): allOf/not/if")
+            }
+            if let ref = s["$ref"]?.stringValue { return try reference(ref, name: name) }
+            if let choices = (s["anyOf"] ?? s["oneOf"])?.arrayValue {
+                if s["properties"] != nil { throw Unsupported(reason: "\(name): properties beside oneOf/anyOf") }
+                return try union(choices, name: name, description: s["description"]?.stringValue)
+            }
+            if let constant = s["const"] {
+                guard let value = constant.stringValue else { throw Unsupported(reason: "\(name): a non-string const") }
+                return (DynamicGenerationSchema(name: claim(name), anyOf: [value]), false)
+            }
+            if let values = s["enum"]?.arrayValue {
+                let strings = values.compactMap(\.stringValue)
+                let nullable = values.contains(.null)
+                guard strings.count + (nullable ? 1 : 0) == values.count, !strings.isEmpty else {
+                    throw Unsupported(reason: "\(name): an enum of non-string values")
+                }
+                return (DynamicGenerationSchema(name: claim(name), description: s["description"]?.stringValue, anyOf: strings),
+                        nullable)
+            }
+            var nullable = false
+            let type: String
+            switch s["type"] {
+            case .string(let t)?: type = t
+            case .array(let types)?:
+                let names = types.compactMap(\.stringValue)
+                nullable = names.contains("null")
+                let others = names.filter { $0 != "null" }
+                guard others.count == 1 else { throw Unsupported(reason: "\(name): several types \(names)") }
+                type = others[0]
+            default:
+                throw Unsupported(reason: "\(name): no type")
+            }
+            switch type {
+            case "string": return (DynamicGenerationSchema(type: String.self), nullable)
+            case "number": return (DynamicGenerationSchema(type: Double.self), nullable)
+            case "integer": return (DynamicGenerationSchema(type: Int.self), nullable)
+            case "boolean": return (DynamicGenerationSchema(type: Bool.self), nullable)
+            case "null": return (DynamicGenerationSchema.null, true)
+            case "array":
+                guard let items = s["items"] else { throw Unsupported(reason: "\(name): an array without items") }
+                let item = try element(items, name: "\(name)_item")
+                let minimum = s["minItems"]?.doubleValue.map { Int($0) }
+                let maximum = s["maxItems"]?.doubleValue.map { Int($0) }
+                return (DynamicGenerationSchema(arrayOf: item, minimumElements: minimum, maximumElements: maximum), nullable)
+            case "object":
+                return (try object(s, name: name), nullable)
+            default:
+                throw Unsupported(reason: "\(name): type \(type)")
+            }
+        }
+
+        /// A schema where null cannot be a property's absence: `T | null` becomes a union.
+        mutating func element(_ schema: JSONValue, name: String) throws -> DynamicGenerationSchema {
+            let (dynamic, nullable) = try convert(schema, name: name)
+            guard nullable else { return dynamic }
+            return DynamicGenerationSchema(name: claim("\(name)_or_null"), anyOf: [dynamic, .null])
+        }
+
+        mutating func object(_ s: [String: JSONValue], name: String) throws -> DynamicGenerationSchema {
+            let properties = s["properties"]?.objectValue
+            if let additional = s["additionalProperties"], additional != .bool(false) {
+                throw Unsupported(reason: "\(name): additionalProperties (a keyed map)")
+            }
+            guard let properties else {
+                if s["additionalProperties"] == .bool(false) {
+                    return DynamicGenerationSchema(name: claim(name), description: s["description"]?.stringValue, properties: [])
+                }
+                let shape = s["x-shape"]?.stringValue.map { " (\($0))" } ?? ""
+                throw Unsupported(reason: "\(name): a free-form object\(shape)")
+            }
+            let required = Set(s["required"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+            let objectName = claim(name)
+            var converted: [DynamicGenerationSchema.Property] = []
+            // Required first, then the rest, each in name order: stable across runs.
+            let keys = properties.keys.sorted { (required.contains($0) ? 0 : 1, $0) < (required.contains($1) ? 0 : 1, $1) }
+            for key in keys {
+                guard let child = properties[key] else { continue }
+                let (dynamic, nullable) = try convert(child, name: "\(objectName)__\(SchemaBridge.schemaName(key))")
+                converted.append(DynamicGenerationSchema.Property(
+                    name: key, description: SchemaBridge.describe(child).nonEmpty, schema: dynamic,
+                    isOptional: !required.contains(key) || nullable))
+            }
+            return DynamicGenerationSchema(name: objectName, description: s["description"]?.stringValue, properties: converted)
+        }
+
+        mutating func union(_ choices: [JSONValue], name: String, description: String?) throws -> (DynamicGenerationSchema, Bool) {
+            let isNull: (JSONValue) -> Bool = { $0["type"]?.stringValue == "null" || $0["const"] == .null }
+            let nullable = choices.contains(where: isNull)
+            let rest = choices.filter { !isNull($0) }
+            guard !rest.isEmpty else { return (DynamicGenerationSchema.null, true) }
+            if rest.count == 1 {
+                let (dynamic, innerNullable) = try convert(rest[0], name: name)
+                return (dynamic, nullable || innerNullable)
+            }
+            // A choice of string constants is a string enumeration.
+            let constants = rest.compactMap { choice -> [String]? in
+                if let value = choice["const"]?.stringValue { return [value] }
+                if let values = choice["enum"]?.arrayValue {
+                    let strings = values.compactMap(\.stringValue)
+                    return strings.count == values.count ? strings : nil
+                }
+                return nil
+            }
+            let unionName = claim(name)
+            if constants.count == rest.count {
+                return (DynamicGenerationSchema(name: unionName, description: description, anyOf: constants.flatMap { $0 }), nullable)
+            }
+            var branches: [DynamicGenerationSchema] = []
+            for (index, choice) in rest.enumerated() {
+                let tag = choice["properties"]?.objectValue?.values.compactMap { $0["const"]?.stringValue }.first
+                let branchName = "\(unionName)__\(tag.map(SchemaBridge.schemaName) ?? String(index))"
+                branches.append(try element(choice, name: branchName))
+            }
+            return (DynamicGenerationSchema(name: unionName, description: description, anyOf: branches), nullable)
+        }
+
+        mutating func reference(_ ref: String, name: String) throws -> (DynamicGenerationSchema, Bool) {
+            guard ref.hasPrefix("#/$defs/") else { throw Unsupported(reason: "\(name): reference \(ref)") }
+            let key = String(ref.dropFirst("#/$defs/".count))
+            guard let target = defs[key] else { throw Unsupported(reason: "\(name): undefined reference \(ref)") }
+            let depName = SchemaBridge.schemaName(key)
+            if dependencies[depName] != nil { return (DynamicGenerationSchema(referenceTo: depName), false) }
+            // A definition that is a named type (an object or a union) is a dependency
+            // referred to by name, which also carries recursion; anything else (a string,
+            // an array) is inlined where it is used.
+            if isNamedType(target) {
+                if inProgress.contains(depName) { return (DynamicGenerationSchema(referenceTo: depName), false) }
+                inProgress.insert(depName)
+                defer { inProgress.remove(depName) }
+                usedNames.remove(depName)
+                let (dynamic, nullable) = try convert(target, name: depName)
+                // Only a conversion that named its top schema `depName` can be referred to
+                // by that name; `T | null`, or a definition that is itself one reference,
+                // is used inline.
+                let named = usedNames.contains(depName)
+                usedNames.insert(depName)
+                guard named, !nullable else { return (dynamic, nullable) }
+                dependencies[depName] = dynamic
+                return (DynamicGenerationSchema(referenceTo: depName), false)
+            }
+            if inProgress.contains(depName) { throw Unsupported(reason: "\(name): a recursive \(key) that is not an object") }
+            inProgress.insert(depName)
+            defer { inProgress.remove(depName) }
+            return try convert(target, name: "\(name)__\(depName)")
+        }
+
+        /// Whether converting `schema` yields a schema with its own name.
+        func isNamedType(_ schema: JSONValue) -> Bool {
+            if schema["anyOf"] != nil || schema["oneOf"] != nil || schema["const"] != nil || schema["enum"] != nil { return true }
+            if schema["$ref"] != nil { return false }
+            switch schema["type"] {
+            case .string("object")?: return true
+            case .array(let types)?: return types.contains(.string("object"))
+            default: return false
+            }
+        }
+    }
+}
+
+extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
+}
