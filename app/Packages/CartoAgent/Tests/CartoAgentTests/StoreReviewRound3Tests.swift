@@ -21,6 +21,11 @@ struct StoreReviewRound3Tests {
         "set the max_token=200 option and the authorization=granted flag",
         #"{"authorization": "required", "note": "basic", "token_count": 12}"#,
         "Explain token 12345678 in the legend",
+        // Round 4: credential names and the Authorization header with values that
+        // are not credential-shaped.
+        "set secret=true and token=1 in the sample config",
+        #"{"secret": "garden", "password": "x"}"#,
+        "Authorization: 2024-10-13 meeting with the county",
     ]
 
     @Test func proseAboutAuthorizationIsKeptExactly() {
@@ -46,6 +51,10 @@ struct StoreReviewRound3Tests {
         ("send Bearer abcdefghijklmnop1234 along", "abcdefghijklmnop1234"),
         (#"{"client_secret": "s3cr3t-value"}"#, "s3cr3t-value"),
         ("a jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln", "eyJzdWIiOiIxIn0"),
+        // Round 4: after a scheme, any token value is the credential.
+        ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+        ("password=hunter2", "hunter2"),
+        (#"{"password": "correct horse battery staple"}"#, "correct horse battery staple"),
     ]
 
     @Test func credentialSyntaxIsRedacted() {

@@ -54,12 +54,25 @@ public final class DocumentConversationSession: Sendable {
     }
 
     /// Records the revision the document was read at, for the reconciliation of
-    /// that document id's store whenever it is first opened in this session. Has no
-    /// effect on a store already held (a revert re-reads the package; the session's
-    /// store and its records stay as they are).
-    public func documentOpened(documentID: String, revision: UInt64) {
+    /// that document id's store whenever it is first opened in this session.
+    ///
+    /// A read while this id's store is held (File › Revert To, a version restored
+    /// through Browse All Versions) is a new opening of the document: the edits and
+    /// saves that follow descend from the revision read now, not from the one the
+    /// held session recorded. The held store then records a new `sessions` row at
+    /// this revision, so a later reopen's chain of saves cannot run through the old
+    /// opening (`EffectReconciler`). Nothing is reconciled: the runs and approvals
+    /// are this process's own. If that row cannot be written, the handle records no
+    /// session, so its later saves are not recorded and break the chain (the
+    /// conservative outcome).
+    public func documentOpened(documentID: String, revision: UInt64, packagePath: String? = nil) {
         guard let id = try? ConversationService.normalized(documentID) else { return }
-        state.withLock { $0.opened = (id, revision) }
+        let service = service
+        state.withLock { state in
+            state.opened = (id, revision)
+            guard state.documentID == id, let store = state.store else { return }
+            store.beginSession(packagePath: packagePath, revision: revision, appBuild: service.appBuild)
+        }
     }
 
     /// The reconciliation report of the held store's one open, if any.

@@ -870,11 +870,26 @@ public final class ConversationStore: Sendable {
         session.withLock { $0 = id }
     }
 
+    /// Starts a new document session on a handle that already recorded one (the
+    /// document was read again while the store was held). The old session's saves
+    /// stay as they were; later effects and saves belong to the new one. When the new
+    /// row cannot be written the handle is left with no session, so it records no
+    /// further saves.
+    func beginSession(packagePath: String?, revision: UInt64, appBuild: String) {
+        session.withLock { $0 = nil }
+        try? recordSession(packagePath: packagePath, revision: revision, appBuild: appBuild)
+    }
+
     /// Records that this handle's session saved the document at `revision` (the
     /// revision the written package holds). Reconciliation trusts a committed effect
     /// to be in a reopened document only through such records (`EffectReconciler`).
     /// A handle with no recorded session records nothing and returns false.
-    /// Within a session revisions only grow, so the highest saved one is kept.
+    /// The highest revision the session saved is kept. Revisions grow by one per
+    /// change (undo and redo included) and a revert re-reads the file, which starts a
+    /// new session row (`DocumentConversationSession.documentOpened`), so one row's
+    /// saves normally only grow. Should a lower one arrive anyway, the kept value is
+    /// higher than the file's; that can only fail a later proof (the chain must match
+    /// the reopened revision exactly), never make one pass.
     @discardableResult
     public func recordSave(revision: UInt64) throws(ConversationStoreError) -> Bool {
         guard let id = sessionID else { return false }

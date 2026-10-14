@@ -8,9 +8,17 @@ import Foundation
 ///   only: URL userinfo, an `Authorization:` header value, a `Bearer` token, a
 ///   `token=`/`api_key=`/`password=` pair, a JSON `"password": "…"` pair and
 ///   provider-prefixed keys (`hf_…`, `ghp_…`, `sk-…`, `xoxb-…`, AWS key ids,
-///   JWTs). A value must look like a credential (a digit or `+/=` in it, or 24+
-///   characters), so prose that merely uses words like "authorization", "basic"
-///   or "token" is stored exactly as the user wrote it.
+///   JWTs). Every value must look like a credential, so prose that merely uses
+///   words like "authorization", "basic" or "token" is stored exactly as the user
+///   wrote it:
+///   - after `Authorization:` and a scheme (`Bearer`, `Basic`, `Digest`, `Token`,
+///     …), any token value: the header's syntax says it is one;
+///   - `Authorization:` without a scheme, or a bare `Bearer`: 16+ token characters
+///     with a digit (or `+/=`) among them, or 24+;
+///   - a credential-named `name=value` or JSON pair: 6+ characters with a digit or
+///     symbol among them, or 24+ (`secret=true`, `token=1` and
+///     `{"secret": "garden"}` are kept);
+///   - API-key headers: 8+ token characters with a digit or `+/=`, or 24+.
 /// - `redact(text:)` is for diagnostics export output only. It adds file paths and
 ///   looser heuristics (any word after "bearer", "basic" or "token") that would
 ///   damage prose, which is acceptable in a metadata-only diagnostics file and
@@ -88,6 +96,21 @@ public enum DiagnosticsRedactor {
         #"(?:(?=[A-Za-z._~\-]*[0-9+/=])[A-Za-z0-9._~+/=\-]{8,}|[A-Za-z0-9._~+/=\-]{24,})"#
     /// HTTP authentication schemes an `Authorization` value may start with.
     private static let authSchemes = #"(?:bearer|basic|digest|token|negotiate|apikey)"#
+    /// After an `Authorization` header name and a scheme, any token value is the
+    /// credential (`Basic dXNlcjpwYXNz` has no digit and is 12 characters).
+    private static let schemeValue = #"[A-Za-z0-9._~+/=\-]+"#
+    /// An `Authorization` value without a scheme: 16+ token characters with a digit
+    /// or `+/=` among them, or 24+. A date or a short number ("2024-10-13 meeting")
+    /// is prose.
+    private static let schemelessValue =
+        #"(?:(?=[A-Za-z._~\-]*[0-9+/=])[A-Za-z0-9._~+/=\-]{16,}|[A-Za-z0-9._~+/=\-]{24,})"#
+    /// The value of a `name=value` pair with a credential name: 6+ characters with a
+    /// digit or symbol among them, or 24+. `secret=true` and `token=1` are kept.
+    private static let pairValue =
+        #"(?:(?=[A-Za-z._\-]*[^A-Za-z._\-&\s"'#])[^&\s"'#]{6,}|[^&\s"'#]{24,})"#
+    /// The quoted value of a JSON pair with a credential name, by the same rule
+    /// (spaces allowed): `{"secret": "garden"}` is kept.
+    private static let quotedValue = #"(?:(?=[A-Za-z._\-\s]*[^A-Za-z._\-\s"])[^"]{6,}|[^"]{24,})"#
 
     /// Constant patterns; `RedactionTests` checks every one compiles (`patternsCompile`).
     private static let credentialSources: [(String, String)] = [
@@ -99,9 +122,9 @@ public enum DiagnosticsRedactor {
         // with or without a scheme: `Authorization: Bearer <token>`,
         // `"authorization": "Basic <b64>"`, `authorization=<token>`. The word alone,
         // or followed by an ordinary word, is prose and is kept.
-        (#"(?i)(\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?"# + authSchemes + #"\s+)"# + credentialValue,
+        (#"(?i)(\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?"# + authSchemes + #"\s+)"# + schemeValue,
          "$1<redacted>"),
-        (#"(?i)(\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?)(?!"# + authSchemes + #"\s)"# + credentialValue,
+        (#"(?i)(\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?)(?!"# + authSchemes + #"\s)"# + schemelessValue,
          "$1<redacted>"),
         // A bare Bearer token (a log line, a curl -H value): 16+ token characters
         // with a digit among them. "the bearer of" is prose.
@@ -121,12 +144,12 @@ public enum DiagnosticsRedactor {
         // key=value pairs with a credential name (`token=…`, `api_key=…`,
         // `password=…`), in a query string, a config line or prose; `max_token=`
         // is another name and is kept.
-        (#"(?i)((?<![A-Za-z0-9_\-])(?:api[_\-]?key|apikey|access[_\-]?token|refresh[_\-]?token|auth[_\-]?token|id[_\-]?token|token|password|passwd|pwd|secret|client[_\-]?secret)=)[^&\s"'#]+"#,
+        (#"(?i)((?<![A-Za-z0-9_\-])(?:api[_\-]?key|apikey|access[_\-]?token|refresh[_\-]?token|auth[_\-]?token|id[_\-]?token|token|password|passwd|pwd|secret|client[_\-]?secret)=)"# + pairValue,
          "$1<redacted>"),
         // Names that are credentials only as query parameters.
         (#"(?i)([?&;](?:key|sig|signature|auth|x-amz-signature|x-amz-credential)=)[^&\s"'#]+"#, "$1<redacted>"),
         // "key": "value" JSON pairs with a credential name and a non-empty value.
-        (#"(?i)("(?:api[_\-]?key|apikey|access[_\-]?token|refresh[_\-]?token|password|passwd|secret|client[_\-]?secret|x-api-key)"\s*:\s*")[^"]+(")"#,
+        (#"(?i)("(?:api[_\-]?key|apikey|access[_\-]?token|refresh[_\-]?token|password|passwd|secret|client[_\-]?secret|x-api-key)"\s*:\s*")"# + quotedValue + #"(")"#,
          "$1<redacted>$2"),
     ]
 

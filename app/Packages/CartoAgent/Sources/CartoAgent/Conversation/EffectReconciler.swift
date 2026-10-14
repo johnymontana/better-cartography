@@ -63,7 +63,10 @@ public struct NoJobOutcomes: JobOutcomeSource {
 ///   stays `committed`, flagged `inDocument`, only when the store can prove it is in
 ///   the document that was reopened; otherwise it becomes `unknown`, flagged
 ///   `requiresInspection` (and `notInDocument` when its session recorded no save
-///   that includes it).
+///   that includes it). The proof is derived again on every reopen, including for
+///   an effect an earlier reopen flagged `inDocument`: reopening an older copy or a
+///   restored version at a revision the chain does not reach drops the flag and
+///   makes the effect `unknown`.
 ///
 /// Proof uses the document's own identity and revision, never a revision
 /// comparison alone: revision numbers repeat across sessions (a session that
@@ -143,17 +146,21 @@ public enum EffectReconciler {
                     }
                     try update(effect, now: now, store: store, db: db, detail: detail)
                 case .committed:
-                    guard let after = effect.revisionAfter, !effect.flags.contains(EffectFlag.inDocument) else {
-                        continue
-                    }
+                    guard let after = effect.revisionAfter else { continue }
+                    let proven = effect.sessionID.flatMap { lineage.proven[$0] }.flatMap { after <= $0 ? $0 : nil }
+                    // Every reopen derives the proof again: a flag an earlier reopen
+                    // set says nothing about this file (an older copy, or a version
+                    // restored from Browse All Versions, can be reopened later).
+                    if proven != nil, effect.flags.contains(EffectFlag.inDocument) { continue }
                     var detail = ["document_revision": String(currentRevision), "reason": reopenedReason]
-                    if let session = effect.sessionID, let saved = lineage.proven[session], after <= saved {
+                    if let saved = proven {
                         effect.flags.insert(EffectFlag.inDocument)
                         detail["saved_revision"] = String(saved)
                         try update(effect, now: now, store: store, db: db, detail: detail)
                         report.inDocument.append(effect.key)
                         continue
                     }
+                    if effect.flags.remove(EffectFlag.inDocument) != nil { detail["was_in_document"] = "true" }
                     effect.status = .unknown
                     effect.flags.insert(EffectFlag.requiresInspection)
                     let saved = effect.sessionID.flatMap { lineage.lastSave[$0] }

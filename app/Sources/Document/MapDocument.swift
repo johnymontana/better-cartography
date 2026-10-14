@@ -79,7 +79,10 @@ final class MapDocument: DraftAwareDocument {
         try DocumentPackageIO.read(engine: engine, from: url)
         // Reconciliation compares effects with this revision, however late the
         // history store is first opened (#324).
-        conversationSession.documentOpened(documentID: engine.documentId(), revision: engine.revision())
+        // A re-read (revert, a restored version) while the history is open starts
+        // a new session in it.
+        conversationSession.documentOpened(documentID: engine.documentId(), revision: engine.revision(),
+                                           packagePath: url.path)
         documentModelDidRead()
     }
 
@@ -130,8 +133,8 @@ final class MapDocument: DraftAwareDocument {
         try DocumentPackageIO.write(contents: contents, to: url, original: original)
         // The revision this package holds, for the conversation history's record of
         // saves; `save(to:)` confirms it once the save succeeded (#324). A Save To
-        // writes a copy, not this document.
-        if saveOperation != .saveToOperation {
+        // writes a copy, and an autosave elsewhere a temporary one, not this document.
+        if saveOperation != .saveToOperation, saveOperation != .autosaveElsewhereOperation {
             conversationSession.documentWritten(documentID: contents.documentId(), revision: contents.revision())
         }
     }
