@@ -11,6 +11,7 @@ mod domain;
 pub mod generalization;
 pub mod join;
 pub use join::JoinSummary;
+mod interrupt_guard;
 pub mod pmtiles;
 pub mod raster;
 mod raster_pmtiles;

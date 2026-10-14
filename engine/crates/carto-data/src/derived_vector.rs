@@ -2,8 +2,6 @@
 //! Indexed generation tables keep their names: DuckDB refuses indexed-table
 //! rename. A session Command switches ordinary vector source pointers instead.
 use std::io::Write;
-use std::sync::{atomic::Ordering, mpsc};
-use std::time::Duration;
 
 use carto_core::derived_terrain::*;
 use carto_core::terrain::GridWindow;
@@ -13,6 +11,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::contour_spool::ContourSpool;
+use crate::interrupt_guard::InterruptGuard;
 use crate::{Database, quote_ident, quote_literal};
 
 mod classes;
@@ -169,53 +168,34 @@ impl Drop for PreparedDerivedVector {
     }
 }
 
-struct QueryCancellation {
-    stop: mpsc::Sender<()>,
-    worker: Option<std::thread::JoinHandle<()>>,
-}
-impl QueryCancellation {
-    fn new(db: &Database, control: &TerrainReadControl) -> Result<Self> {
-        let token = control.cancellation_token().clone();
-        let handle = db.conn().interrupt_handle();
-        let (stop, receiver) = mpsc::channel();
-        let worker = std::thread::Builder::new()
-            .name("derived-query-cancellation".into())
-            .spawn(move || {
-                loop {
-                    if token.load(Ordering::Acquire) {
-                        handle.interrupt();
-                        break;
-                    }
-                    if !matches!(
-                        receiver.recv_timeout(Duration::from_millis(20)),
-                        Err(mpsc::RecvTimeoutError::Timeout)
-                    ) {
-                        break;
-                    }
-                }
-            })
-            .map_err(sql)?;
-        Ok(Self {
-            stop,
-            worker: Some(worker),
-        })
-    }
-}
-impl Drop for QueryCancellation {
-    fn drop(&mut self) {
-        let _ = self.stop.send(());
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
-    }
-}
-
 /// Generate the entire AOI from the original provider. All source I/O, stitching,
 /// canonicalization, SQL insertion/sort and R-tree construction happen here,
 /// outside the Session mutex. Every output row has a real immutable BIGINT
 /// `rowid`; no provisional DuckDB transaction-local pseudo-rowid is published.
+///
+/// Once `control` is cancelled the call returns [`TerrainReadError::Cancelled`],
+/// also when the cancel interrupted a DuckDB statement (which DuckDB reports as
+/// an ordinary error).
 #[allow(clippy::too_many_arguments)] // Separate frozen generation inputs from the worker's database, provider and job limits.
 pub fn prepare_contours(
+    db: Database,
+    table: String,
+    input: DerivedTerrainInput,
+    aoi: GridWindow,
+    settings: ContourSettings,
+    provider: &mut dyn ElevationProvider,
+    control: &TerrainReadControl,
+    limits: ContourLimits,
+) -> Result<PreparedDerivedVector> {
+    let result = generate_contours(db, table, input, aoi, settings, provider, control, limits);
+    if result.is_err() {
+        control.check_cancelled()?;
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn generate_contours(
     db: Database,
     table: String,
     input: DerivedTerrainInput,
@@ -254,7 +234,13 @@ pub fn prepare_contours(
         published: false,
     };
     prepared.db.conn().execute_batch("BEGIN").map_err(sql)?;
-    let _cancel = QueryCancellation::new(&prepared.db, control)?;
+    // Re-arming: a cancel before any statement's setup still interrupts it (#529).
+    let _cancel = InterruptGuard::new(
+        prepared.db.conn(),
+        control.cancellation_token().clone(),
+        "derived-query-cancellation",
+    )
+    .map_err(sql)?;
     let raw = format!("{}_raw", prepared.table);
     prepared.db.conn().execute_batch(&format!("CREATE TABLE {} (feature_key VARCHAR PRIMARY KEY, geometry_signature VARCHAR, level_index BIGINT, elevation_m DOUBLE, display_elevation DOUBLE, is_index BOOLEAN, wkb BLOB)",quote_ident(&raw))).map_err(sql)?;
     let mut spool = ContourSpool::new(

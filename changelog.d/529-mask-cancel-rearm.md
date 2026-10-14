@@ -1,0 +1,1 @@
+- Fixed: cancelling a terrain vector-mask, contour or class-polygon job just before its DuckDB query started could leave the query running forever; the interrupt is now re-issued while the job is cancelled (#529).

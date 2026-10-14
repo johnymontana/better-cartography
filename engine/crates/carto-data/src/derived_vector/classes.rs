@@ -40,8 +40,29 @@ pub fn class_fingerprint(
 
 /// All native/provider work and SQL staging happen off the Session lock. The
 /// result uses exactly the same transaction and publication lease as contours.
+///
+/// Once `control` is cancelled the call returns [`TerrainReadError::Cancelled`],
+/// also when the cancel interrupted a DuckDB statement.
 #[allow(clippy::too_many_arguments)] // Frozen inputs, native worker and explicit resource limits are independent.
 pub fn prepare_classes(
+    db: Database,
+    table: String,
+    input: DerivedTerrainInput,
+    aoi: GridWindow,
+    settings: ClassSettings,
+    provider: &mut dyn ElevationProvider,
+    control: &TerrainReadControl,
+    limits: ClassLimits,
+) -> Result<PreparedDerivedVector> {
+    let result = generate_classes(db, table, input, aoi, settings, provider, control, limits);
+    if result.is_err() {
+        control.check_cancelled()?;
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn generate_classes(
     db: Database,
     table: String,
     input: DerivedTerrainInput,
@@ -92,7 +113,13 @@ pub fn prepare_classes(
         published: false,
     };
     prepared.db.conn().execute_batch("BEGIN").map_err(sql)?;
-    let _cancel = QueryCancellation::new(&prepared.db, control)?;
+    // Re-arming: a cancel before any statement's setup still interrupts it (#529).
+    let _cancel = crate::interrupt_guard::InterruptGuard::new(
+        prepared.db.conn(),
+        control.cancellation_token().clone(),
+        "derived-query-cancellation",
+    )
+    .map_err(sql)?;
     for y in (0..aoi.height).step_by(limits.tile_size as usize) {
         for x in (0..aoi.width).step_by(limits.tile_size as usize) {
             control.check_cancelled()?;
