@@ -1,11 +1,12 @@
 //! `tile.*` (#505): XYZ basemaps, MVT layers and PMTiles archives.
 //!
-//! Adding an XYZ or MVT source contacts no server (its tiles are fetched
-//! for the view drawn), starts no job and ignores the idempotency key (ADR
-//! 0012 #535); a PMTiles archive's header is read first and the layer is
-//! added as an inline import job keyed by it.
+//! Every add is an inline import job keyed by the call's idempotency key
+//! (ADR 0012 #535), so a retried call adds no second layer. Adding an XYZ
+//! or MVT source contacts no server (its tiles are fetched for the view
+//! drawn); a PMTiles archive's header is read first, and only for a key
+//! no job has.
 
-use super::data::{imported, job_request};
+use super::data::{imported, job_request, retried};
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
 use crate::{
     PmtilesSpec, Session, SessionError, TileLayerSpec, TileUrl, VectorTileSpec, prepare_pmtiles,
@@ -18,11 +19,6 @@ const XYZ_TILE_SIZE: u32 = 256;
 /// `carto add --mvt`'s.
 const MVT_MAX_ZOOM: u8 = 14;
 
-fn added(layer: crate::LayerSummary) -> Result<Reply, SessionError> {
-    let summary = format!("Added “{}”", layer.name);
-    Ok(Reply::value(result_json(&layer)?, summary))
-}
-
 fn xyz_add(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let url = args.str("url")?;
     let name = args.opt_str("name")?;
@@ -31,7 +27,7 @@ fn xyz_add(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError>
     let tile_size: Option<u32> = args.opt("tile_size")?;
     let subdomains: Option<Vec<String>> = args.opt("subdomains")?;
     let attribution = args.opt_str("attribution")?;
-    added(s.add_tile_layer(TileLayerSpec {
+    let spec = TileLayerSpec {
         name: name.unwrap_or_default(),
         url,
         min_zoom: min_zoom.unwrap_or(0),
@@ -39,7 +35,9 @@ fn xyz_add(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError>
         tile_size: tile_size.unwrap_or(XYZ_TILE_SIZE),
         subdomains: subdomains.unwrap_or_default(),
         attribution,
-    })?)
+    };
+    let started = s.add_tile_layer_job(spec, job_request(args))?;
+    imported(s, started)
 }
 
 fn mvt_add(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
@@ -49,14 +47,16 @@ fn mvt_add(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError>
     let min_zoom: Option<u8> = args.opt("min_zoom")?;
     let max_zoom: Option<u8> = args.opt("max_zoom")?;
     let attribution = args.opt_str("attribution")?;
-    added(s.add_vector_tile_layer(VectorTileSpec {
+    let spec = VectorTileSpec {
         name: name.unwrap_or_default(),
         url: TileUrl::Xyz(url),
         source_layer,
         min_zoom: min_zoom.unwrap_or(0),
         max_zoom: max_zoom.unwrap_or(MVT_MAX_ZOOM),
         attribution,
-    })?)
+    };
+    let started = s.add_vector_tile_layer_job(spec, job_request(args))?;
+    imported(s, started)
 }
 
 fn pmtiles_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
@@ -67,6 +67,10 @@ fn pmtiles_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, Sessio
     let min_zoom: Option<u8> = args.opt("min_zoom")?;
     let max_zoom: Option<u8> = args.opt("max_zoom")?;
     let attribution = args.opt_str("attribution")?;
+    let request = job_request(args);
+    if let Some(reply) = retried(s, &request) {
+        return Ok(reply);
+    }
     let prepared = prepare_pmtiles(&path_or_url)?;
     let spec = PmtilesSpec {
         name: name.unwrap_or_default(),
@@ -76,12 +80,15 @@ fn pmtiles_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, Sessio
         max_zoom,
         attribution,
     };
-    let started = s.add_prepared_pmtiles_job(prepared, spec, job_request(args))?;
+    let started = s.add_prepared_pmtiles_job(prepared, spec, request)?;
     imported(s, started)
 }
 
+/// An inspection reads a local archive only: a remote one is read by
+/// `tile.pmtiles.import`, which asks first (`policy.download`, #322), so
+/// that no agent call reaches a host it chose without approval.
 fn pmtiles_describe(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
-    let path_or_url = args.str("path_or_url")?;
+    let path_or_url = args.local_path("path_or_url")?;
     let info = tiles_info(&path_or_url)?;
     let summary = format!(
         "{:?} tiles, zoom {}–{}, {} vector layer(s)",
@@ -150,13 +157,20 @@ mod tests {
         assert_eq!(kind(&s, 0), kind(&d, 0));
         assert_eq!(s.project().view, d.project().view, "the view is kept");
         assert_eq!(s.take_change_events().len(), 1);
-        // No job: a key is ignored, and the call adds a layer each time.
-        success(keyed(&mut s, "tile.xyz.add", args.clone(), "t1"));
-        success(keyed(&mut s, "tile.xyz.add", args, "t1"));
-        assert_eq!(s.list_layers().len(), 3);
-        assert!(s.job_list().is_empty());
+        // A keyed add is a job; its retry returns it and adds nothing.
+        let (_, keyed_result) = success(keyed(&mut s, "tile.xyz.add", args.clone(), "t1"));
+        let id = keyed_result["id"].as_str().unwrap().to_string();
+        assert_completed_job(&mut s, "tile.xyz.add", &id);
+        let revision = s.revision();
+        let (again, existing) = success(keyed(&mut s, "tile.xyz.add", args, "t1"));
+        assert_eq!(again, revision, "the retry commits nothing");
+        assert_eq!(existing["layer_id"], json!(id));
+        assert_eq!(existing["existing"], json!(true));
+        assert!(existing["job_id"].is_string());
+        assert_eq!(s.list_layers().len(), 2);
+        assert_eq!(s.take_change_events().len(), 1, "the keyed add's only");
         s.undo().unwrap();
-        assert_eq!(s.list_layers().len(), 2, "one undo step");
+        assert_eq!(s.list_layers().len(), 1, "one undo step");
         let outcome = call(&mut s, "tile.xyz.add", json!({"url": XYZ, "max_zoom": 300}));
         refused(&outcome, "/max_zoom", "range");
         let outcome = call(&mut s, "tile.xyz.add", json!({"url": "file:///tmp/tiles"}));
@@ -205,6 +219,27 @@ mod tests {
             d.describe_layer(&expected.id).unwrap()
         );
         assert_eq!(s.take_change_events().len(), 1);
+        s.undo().unwrap();
+        assert!(s.list_layers().is_empty());
+        // A retried key returns the recorded job and adds no second layer.
+        let args = json!({"url": MVT, "source_layer": "water"});
+        let (_, first) = success(keyed(&mut s, "tile.mvt.add", args.clone(), "m1"));
+        let id = first["id"].as_str().unwrap().to_string();
+        assert_completed_job(&mut s, "tile.mvt.add", &id);
+        let label = s
+            .job_list()
+            .into_iter()
+            .find(|j| j.idempotency_key.as_deref() == Some("m1"))
+            .unwrap()
+            .label;
+        assert_eq!(
+            label, "Add water",
+            "an unnamed layer's job names its source layer"
+        );
+        let (_, existing) = success(keyed(&mut s, "tile.mvt.add", args, "m1"));
+        assert_eq!(existing["layer_id"], json!(id));
+        assert_eq!(existing["existing"], json!(true));
+        assert_eq!(s.list_layers().len(), 1);
         s.undo().unwrap();
         assert!(s.list_layers().is_empty());
         let outcome = call(
@@ -289,5 +324,85 @@ mod tests {
             "tile.pmtiles.describe",
             json!({"path_or_url": path}),
         );
+    }
+
+    /// A remote archive is not inspected: describing it would reach a host
+    /// the agent chose without `policy.download`. The refusal comes before
+    /// any request, which a loopback server counts.
+    #[test]
+    fn tile_pmtiles_describe_refuses_remote_archives_without_fetching() {
+        if std::net::TcpListener::bind("127.0.0.1:0").is_err() {
+            eprintln!(
+                "skipped tile_pmtiles_describe_refuses_remote_archives_without_fetching: \
+                 no loopback socket"
+            );
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = std::fs::read(crate::pmtiles::tests::archive(dir.path())).unwrap();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        let server = carto_testkit::tiles::TileServer::start(move |_| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(("application/octet-stream", bytes.clone()))
+        });
+        let mut s = Session::new("Describe");
+        for location in [
+            server.url("/small-map.pmtiles?secret=exfiltrated"),
+            "/vsicurl/https://example.invalid/x.pmtiles".to_string(),
+        ] {
+            let outcome = call(
+                &mut s,
+                "tile.pmtiles.describe",
+                json!({"path_or_url": location}),
+            );
+            let message = refused(&outcome, "/path_or_url", "format");
+            assert!(message.contains("tile.pmtiles.import"), "{message}");
+        }
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "nothing fetched"
+        );
+    }
+
+    /// A retried import answers from its job without reading the archive
+    /// again: a moved file is no failure, and a server gets no request.
+    #[test]
+    fn tile_pmtiles_import_retry_reads_nothing_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = crate::pmtiles::tests::archive(dir.path());
+        let mut s = Session::new("Retry");
+        let args = json!({"path_or_url": path, "source_layer": "water"});
+        let (_, first) = success(keyed(&mut s, "tile.pmtiles.import", args.clone(), "l1"));
+        let id = first["id"].as_str().unwrap().to_string();
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let (_, existing) = success(keyed(&mut s, "tile.pmtiles.import", args.clone(), "l1"));
+        assert_eq!(existing["layer_id"], json!(id));
+        assert_eq!(existing["existing"], json!(true));
+        let outcome = keyed(&mut s, "tile.pmtiles.import", args, "l2");
+        assert_eq!(outcome.name(), "failed", "a new key reads the file");
+        assert_eq!(s.list_layers().len(), 1);
+
+        if std::net::TcpListener::bind("127.0.0.1:0").is_err() {
+            eprintln!("skipped tile_pmtiles_import_retry_reads_nothing_again: no loopback socket");
+            return;
+        }
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        let server = carto_testkit::tiles::TileServer::start(move |path| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            path.starts_with("/retry.pmtiles")
+                .then(|| ("application/octet-stream", bytes.clone()))
+        });
+        let args = json!({"path_or_url": server.url("/retry.pmtiles"), "source_layer": "water"});
+        success(keyed(&mut s, "tile.pmtiles.import", args.clone(), "r1"));
+        let read = hits.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(read > 0);
+        let (_, existing) = success(keyed(&mut s, "tile.pmtiles.import", args, "r1"));
+        assert_eq!(existing["existing"], json!(true));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), read);
+        assert_eq!(s.list_layers().len(), 2);
     }
 }

@@ -1,8 +1,6 @@
 //! Undoable imports of file attributes into an existing vector layer.
 use std::{collections::HashSet, path::Path};
 
-use carto_core::command::Command;
-
 use crate::{
     ColumnInfo, Database, JoinColumns, Session, SessionError, check_column_name,
     sanitize_table_name,
@@ -72,10 +70,11 @@ impl Session {
     }
 
     /// [`join_table`](Self::join_table)'s checks and command, for the
-    /// `data.join.apply` change-set step (#505); always `Some`. It holds
-    /// `&self`, so it imports nothing: the command snapshots `path` when it
-    /// first runs (under a snapshot name no other join has), then joins as
-    /// the direct call does, refusing duplicate file keys.
+    /// `data.join.apply` change-set step (#505), unboxed so that the step
+    /// reads the names the joined columns get (its value is theirs). It
+    /// holds `&self`, so it imports nothing: the command snapshots `path`
+    /// when it first runs (under a snapshot name no other join has), then
+    /// joins as the direct call does, refusing duplicate file keys.
     pub(crate) fn prepare_join_table(
         &self,
         id: &str,
@@ -84,12 +83,12 @@ impl Session {
         other_key: &str,
         columns: Option<&[String]>,
         prefix: Option<&str>,
-    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+    ) -> Result<JoinColumns, SessionError> {
         let other_table = format!("{JOIN_SNAPSHOT_PREFIX}{}", uuid::Uuid::new_v4().as_u128());
         let mut command =
             self.join_command(id, path, key, other_key, columns, prefix, other_table)?;
         command.source = Some(path.to_path_buf());
-        Ok(Some(Box::new(command)))
+        Ok(command)
     }
 
     /// The join's checks, in order: the layer (a vector layer of the

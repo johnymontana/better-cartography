@@ -119,9 +119,22 @@ fn raster(s: &mut Session, args: &mut Arguments, source: &str) -> Result<Reply, 
         args.str(source)?
     };
     let name = args.opt_str("name")?;
+    let request = job_request(args);
+    if let Some(reply) = retried(s, &request) {
+        return Ok(reply);
+    }
     let prepared = prepare_raster_import(Path::new(&location))?;
-    let started = s.import_prepared_raster_job(prepared, name.as_deref(), job_request(args))?;
+    let started = s.import_prepared_raster_job(prepared, name.as_deref(), request)?;
     imported(s, started)
+}
+
+/// The reply to a retried key whose job is recorded, before an import
+/// row reads its source: a retry reads nothing again, so a source that has
+/// since gone (a server down, a file moved) still answers with the
+/// recorded layer (ADR 0012 #535).
+pub(super) fn retried(s: &Session, request: &JobRequest) -> Option<Reply> {
+    s.existing_job(request)
+        .map(|record| Reply::Outcome(existing(s, &record)))
 }
 
 fn raster_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
@@ -540,16 +553,18 @@ pub(super) mod tests {
             .collect()
     }
 
-    /// The import job `operation` recorded: completed with the layer id,
-    /// and no longer cancellable.
+    /// The import job `operation` recorded for `layer`: completed with the
+    /// layer id, and no longer cancellable.
     pub(crate) fn assert_completed_job(s: &mut Session, operation: &str, layer: &str) {
         let job = s
             .job_list()
             .into_iter()
-            .find(|j| j.operation_id.as_deref() == Some(operation))
-            .unwrap_or_else(|| panic!("no {operation} job"));
+            .find(|j| {
+                j.operation_id.as_deref() == Some(operation)
+                    && j.result == Some(json!({"layer_id": layer}))
+            })
+            .unwrap_or_else(|| panic!("no {operation} job of {layer}"));
         assert_eq!(job.state, JobState::Completed);
-        assert_eq!(job.result, Some(json!({"layer_id": layer})));
         assert!(!s.cancel_job(job.id.as_str()).unwrap(), "a done job");
         assert_eq!(
             s.job_record(job.id.as_str()).unwrap().state,
@@ -666,6 +681,17 @@ pub(super) mod tests {
         );
         assert_eq!(s.undo_label(), Some("Import “RGB”"));
         assert!(s.layer_raster_info(&id).is_ok());
+        // The retry reads nothing: a file moved since is no failure.
+        let moved = dir.path().join("moved.tif");
+        std::fs::rename(&raster, &moved).unwrap();
+        let (_, again) = success(keyed(
+            &mut s,
+            "data.raster.import",
+            json!({"path": raster, "name": "RGB"}),
+            "k1",
+        ));
+        assert_eq!(again["existing"], json!(true));
+        std::fs::rename(&moved, &raster).unwrap();
         s.undo().unwrap();
         assert!(s.list_layers().is_empty(), "one undo step");
         // A file GDAL cannot open fails and adds nothing.
@@ -712,8 +738,12 @@ pub(super) mod tests {
         assert_eq!(result["name"], "COG");
         let id = result["id"].as_str().unwrap().to_string();
         assert_completed_job(&mut s, "data.raster_url.import", &id);
+        // The retry reads nothing: it answers with the recorded layer after
+        // the server has gone.
+        drop(server);
         let (_, again) = success(keyed(&mut s, "data.raster_url.import", args.clone(), "u1"));
         assert_eq!(again["layer_id"], json!(id));
+        assert_eq!(again["existing"], json!(true));
         assert_eq!(s.list_layers().len(), 1);
         assert_reads_every_argument(&mut s, "data.raster_url.import", args);
     }
@@ -1389,6 +1419,10 @@ pub(super) mod tests {
             "/vsicurl/https://example.invalid/x.tif",
             "/vsizip//vsicurl/http://example.invalid/x.zip",
             "/vsis3/bucket/x.tif",
+            "PG:host=example.invalid dbname=gis",
+            "MySQL:gis,host=example.invalid",
+            "OCI:user/pass@example.invalid",
+            "WFS:https://example.invalid/wfs",
         ];
         for location in remote {
             for (operation, args, path) in [
@@ -1422,6 +1456,11 @@ pub(super) mod tests {
                     "/database",
                 ),
                 ("asset.file.import", json!({"path": location}), "/path"),
+                (
+                    "tile.pmtiles.describe",
+                    json!({"path_or_url": location}),
+                    "/path_or_url",
+                ),
             ] {
                 let outcome = call(&mut s, operation, args);
                 let message = refused(&outcome, path, "format");

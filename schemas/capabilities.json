@@ -10875,7 +10875,8 @@
       ],
       "bindings": {
         "session": [
-          "Session.add_vector_tile_layer"
+          "Session.add_vector_tile_layer",
+          "Session.add_vector_tile_layer_job"
         ],
         "ffi": [
           "Engine.add_vector_tile_layer"
@@ -10900,7 +10901,7 @@
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "A local path or an http(s):// URL."
+          "doc": "A local path; a remote archive is read by tile.pmtiles.import, which asks first."
         }
       ],
       "result": {
@@ -10916,7 +10917,8 @@
       "undoable": false,
       "owner": "#505",
       "tests": [
-        "tile_pmtiles_describe_matches_tiles_info"
+        "tile_pmtiles_describe_matches_tiles_info",
+        "tile_pmtiles_describe_refuses_remote_archives_without_fetching"
       ],
       "bindings": {
         "session": [
@@ -11007,7 +11009,8 @@
       "tests": [
         "pmtiles_raster_dispatch_and_vector_order_preserve_the_view",
         "pmtiles_metadata_validation_group_undo_render_and_offline_reopen",
-        "tile_pmtiles_import_matches_session_and_retries_by_key"
+        "tile_pmtiles_import_matches_session_and_retries_by_key",
+        "tile_pmtiles_import_retry_reads_nothing_again"
       ],
       "bindings": {
         "session": [
@@ -11111,7 +11114,8 @@
       ],
       "bindings": {
         "session": [
-          "Session.add_tile_layer"
+          "Session.add_tile_layer",
+          "Session.add_tile_layer_job"
         ],
         "ffi": [
           "Engine.add_tile_layer"

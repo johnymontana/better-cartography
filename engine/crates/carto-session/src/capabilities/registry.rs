@@ -221,8 +221,9 @@ impl Arguments {
         self.opt(name)
     }
     /// A required `path` argument naming a local file (#505). A URL
-    /// (`https://…`, `s3://…`) or a GDAL network path (`/vsicurl/…`) is
-    /// refused at `/<name>` (`format`): GDAL and DuckDB would read it over
+    /// (`https://…`, `s3://…`), a GDAL network path (`/vsicurl/…`) or a
+    /// GDAL/OGR connection string (`PG:…`) is refused at `/<name>`
+    /// (`format`): GDAL and DuckDB would read it over
     /// the network, which only rows with the `network` prerequisite do,
     /// behind `policy.download` (#322).
     pub fn local_path(&mut self, name: &str) -> Result<String, SessionError> {
@@ -236,7 +237,19 @@ impl Arguments {
             let rest = &path[i + 4..];
             !LOCAL_VSI.iter().any(|local| rest.starts_with(local))
         });
-        if path.contains("://") || network_vsi {
+        // A GDAL/OGR connection string (`PG:host=…`, `MySQL:…`, `OCI:…`,
+        // `WFS:…`) names a server without `://`: any value that opens with
+        // `<identifier>:` is one, a one-letter drive (`C:`) excepted. A
+        // relative file name with a colon is refused with them; `./a:b`
+        // names it.
+        let connection = path.split_once(':').is_some_and(|(prefix, _)| {
+            prefix.len() > 1
+                && prefix.starts_with(|c: char| c.is_ascii_alphabetic())
+                && prefix
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+        if path.contains("://") || network_vsi || connection {
             return Err(self.refuse(
                 name,
                 "format",

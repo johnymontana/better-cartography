@@ -15,6 +15,25 @@ pub struct VectorTileSpec {
 }
 
 impl Session {
+    /// [`add_vector_tile_layer`](Self::add_vector_tile_layer) as an inline
+    /// import job (#505) of `tile.mvt.add`, its result `{"layer_id": …}`:
+    /// a retried idempotency key returns the recorded job and adds no
+    /// second layer. The plain call records no job.
+    pub fn add_vector_tile_layer_job(
+        &mut self,
+        spec: VectorTileSpec,
+        request: crate::jobs::JobRequest,
+    ) -> Result<crate::jobs::Started<LayerSummary>, SessionError> {
+        let label = crate::tile_layers::tile_label(&spec.name, &spec.source_layer);
+        self.run_inline_import(
+            "tile.mvt.add",
+            label,
+            request,
+            |s| s.add_vector_tile_layer(spec),
+            |layer| layer.id.clone(),
+        )
+    }
+
     /// Add one named MVT source layer above raster basemaps, without
     /// contacting an XYZ source or changing the view; one undo transaction.
     pub fn add_vector_tile_layer(

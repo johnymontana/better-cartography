@@ -63,7 +63,7 @@ pub(super) const ROWS: &[Capability] = &[
             "tile_xyz_add_matches_session_without_fetching",
         ],
         bindings: Bindings {
-            session: &["Session.add_tile_layer"],
+            session: &["Session.add_tile_layer", "Session.add_tile_layer_job"],
             ffi: &["Engine.add_tile_layer"],
             cli: &["add"],
             native: &["MapDocument.addTileLayer", "TileLayerSheet"],
@@ -120,7 +120,10 @@ pub(super) const ROWS: &[Capability] = &[
             "tile_mvt_add_matches_session_without_fetching",
         ],
         bindings: Bindings {
-            session: &["Session.add_vector_tile_layer"],
+            session: &[
+                "Session.add_vector_tile_layer",
+                "Session.add_vector_tile_layer_job",
+            ],
             ffi: &["Engine.add_vector_tile_layer"],
             cli: &["add"],
             native: &["TileLayerSheet"],
@@ -182,6 +185,7 @@ pub(super) const ROWS: &[Capability] = &[
             "pmtiles_raster_dispatch_and_vector_order_preserve_the_view",
             "pmtiles_metadata_validation_group_undo_render_and_offline_reopen",
             "tile_pmtiles_import_matches_session_and_retries_by_key",
+            "tile_pmtiles_import_retry_reads_nothing_again",
         ],
         bindings: Bindings {
             session: &[
@@ -209,7 +213,7 @@ pub(super) const ROWS: &[Capability] = &[
             "path_or_url",
             ValueType::String,
             Unit::None,
-            "A local path or an http(s):// URL.",
+            "A local path; a remote archive is read by tile.pmtiles.import, which asks first.",
         )],
         result: ValueType::Object {
             doc: "PmtilesInfo: tile type, zooms, bounds, vector layers.",
@@ -220,7 +224,10 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: false,
         owner: "#505",
-        tests: &["tile_pmtiles_describe_matches_tiles_info"],
+        tests: &[
+            "tile_pmtiles_describe_matches_tiles_info",
+            "tile_pmtiles_describe_refuses_remote_archives_without_fetching",
+        ],
         bindings: Bindings {
             session: &["tiles_info"],
             ffi: &["Engine.tiles_info"],

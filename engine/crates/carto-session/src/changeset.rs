@@ -914,8 +914,10 @@ fn prepare_column_add(s: &Session, a: &mut Arguments) -> Result<PreparedStep, Se
     let data_type = a.opt_str("data_type")?;
     let expression = a.str("expression")?;
     let target = StepTarget::Layer(layer_target(s, &id)?);
-    // An expression DuckDB refuses is the caller's, at its argument, as
-    // the data.column.add adapter reports it.
+    // The lock first, as the data.column.add adapter checks it; then an
+    // expression DuckDB refuses is the caller's, at its argument, as the
+    // adapter reports it.
+    s.check_unlocked(s.existing_layer(&id)?)?;
     if let Some(objection) = s.check_column_expr(&id, &expression)? {
         return Err(a.refuse("expression", "format", objection));
     }
@@ -939,7 +941,25 @@ fn prepare_join(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionE
         columns.as_deref(),
         prefix.as_deref(),
     )?;
-    prepared(s, target, "/columns", command)
+    let joined: Vec<&str> = command.columns.iter().map(|(_, t, _)| t.as_str()).collect();
+    let path = joined_path(&joined);
+    prepared(s, target, path, Some(Box::new(command)))
+}
+
+/// The step path of the columns a join adds: `/columns/{a,b}` (a column
+/// name has no brace or comma), so that its value is theirs alone and an
+/// edit of another column of the layer is no conflict of the join's.
+fn joined_path(names: &[&str]) -> String {
+    format!("/columns/{{{}}}", names.join(","))
+}
+
+/// The column names of a step path below `/columns/`: `{a,b}` (a join's)
+/// or one name (an added column's), and whether it was a list.
+fn path_columns(rest: &str) -> (Vec<&str>, bool) {
+    match rest.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
+        Some(list) => (list.split(',').collect(), true),
+        None => (vec![rest], false),
+    }
 }
 
 /// A revert's step only (`REVERT_PREPARERS`): drop a column the change-set
@@ -957,18 +977,19 @@ fn column_path(name: &str) -> String {
     format!("/columns/{}", name.trim())
 }
 
-/// `{name, data_type, digest}` of every column of layer `id` but its
-/// geometry, in table order, `name` the column (`None`: all of them). The
-/// digest is the MD5 of the column's values in feature-id order, read
-/// through the guarded `Database::query_json`, so a value edited since is
-/// a different value (#505).
-fn column_values(s: &Session, id: LayerId, name: Option<&str>) -> Result<Vec<Value>, SessionError> {
+/// `{name, data_type, digest}` of the columns `names` of layer `id` that
+/// exist (its geometry never), in table order. The digest folds each
+/// feature's `hash(rowid, value)` with `bit_xor`, read through the guarded
+/// `Database::query_json`: one pass and a fixed-size state per column, so a
+/// value edited since is a different value without the column's values
+/// ever held as one string (#505).
+fn column_values(s: &Session, id: LayerId, names: &[&str]) -> Result<Vec<Value>, SessionError> {
     let schema = s.describe_layer(&id.to_string())?;
     let columns: Vec<_> = schema
         .columns
         .iter()
         .filter(|c| c.name != schema.geometry_column)
-        .filter(|c| name.is_none_or(|n| c.name.eq_ignore_ascii_case(n.trim())))
+        .filter(|c| names.iter().any(|n| c.name.eq_ignore_ascii_case(n.trim())))
         .collect();
     if columns.is_empty() {
         return Ok(Vec::new());
@@ -979,7 +1000,7 @@ fn column_values(s: &Session, id: LayerId, name: Option<&str>) -> Result<Vec<Val
         .enumerate()
         .map(|(i, c)| {
             format!(
-                "md5(CAST(list({} ORDER BY rowid) AS VARCHAR)) AS d{i}",
+                "CAST(coalesce(bit_xor(hash(rowid, {})), 0) AS VARCHAR) AS d{i}",
                 carto_data::quote_ident(&c.name)
             )
         })
@@ -1053,9 +1074,9 @@ pub(crate) fn current_value(
                 }
                 "/raster_style" => json(&s.raster_style(&id.to_string())?),
                 "/labels" => json(s.overrides_of(&id.to_string())?),
-                "/columns" => Ok(Value::Array(column_values(s, id, None)?)),
-                _ => match path.strip_prefix("/columns/") {
-                    Some(name) => Ok(column_values(s, id, Some(name))?
+                _ => match path.strip_prefix("/columns/").map(path_columns) {
+                    Some((names, true)) => Ok(Value::Array(column_values(s, id, &names)?)),
+                    Some((names, false)) => Ok(column_values(s, id, &names)?
                         .into_iter()
                         .next()
                         .unwrap_or(Value::Null)),
@@ -3662,9 +3683,8 @@ mod data_step_tests {
         assert_eq!(snapshots(&s), 0, "begin imports nothing");
         assert_eq!(record.steps[0].path, "/columns/twice");
         assert_eq!(record.steps[0].before, Value::Null);
-        assert_eq!(record.steps[1].path, "/columns");
-        assert_eq!(record.steps[1].before.as_array().unwrap().len(), 1);
-        assert_eq!(record.steps[1].before[0]["name"], "name");
+        assert_eq!(record.steps[1].path, "/columns/{score}");
+        assert_eq!(record.steps[1].before, json!([]), "the joined columns only");
 
         let ChangeSetOutcome::Committed(record) = s.commit_change_set("op-data").unwrap() else {
             panic!("not committed");
@@ -3677,6 +3697,10 @@ mod data_step_tests {
         assert_eq!(events[0].operation_id.as_deref(), Some("op-data"));
         assert!(events[0].layers[0].facets.contains(&ChangeFacet::Data));
         assert_eq!(record.steps[0].after.as_ref().unwrap()["name"], "twice");
+        let joined = record.steps[1].after.as_ref().unwrap();
+        assert_eq!(joined.as_array().unwrap().len(), 1);
+        assert_eq!(joined[0]["name"], "score");
+        assert!(joined[0]["digest"].is_string());
         assert_eq!(snapshots(&s), 1);
         // One undo step, and redo puts both columns back.
         s.undo().unwrap();
@@ -3730,6 +3754,45 @@ mod data_step_tests {
         assert!(!columns(&s, &layer).contains(&"twice".to_string()));
     }
 
+    /// A join's step value is its own columns: the user's later edit of
+    /// another column of the layer is no conflict, and only the joined
+    /// columns are taken back; an edit of a joined value is one.
+    #[test]
+    fn a_join_revert_ignores_edits_of_other_columns() {
+        let (mut s, dir, layer) = session_with_layer();
+        let csv = dir.path().join("extra.csv");
+        std::fs::write(&csv, "code,score,rank\na,7,1\n").unwrap();
+        let join = spec(
+            "op-join",
+            vec![(
+                "data.join.apply",
+                json!({"layer_id": layer, "path": csv, "key": "name", "other_key": "code",
+                       "prefix": "x_"}),
+            )],
+        );
+        let record = s.begin_change_set(join).unwrap();
+        assert_eq!(record.steps[0].path, "/columns/{x_score,x_rank}");
+        s.commit_change_set("op-join").unwrap();
+        s.add_column(&layer, "mine", None, "1").unwrap();
+        s.set_column(&layer, "name", "'b'").unwrap();
+        s.set_column(&layer, "x_rank", "2").unwrap();
+        // A joined value edited: a conflict, and nothing is reverted.
+        let ChangeSetOutcome::Conflict(record) = s.revert_change_set("op-join").unwrap() else {
+            panic!("no conflict");
+        };
+        assert_eq!(record.conflicts[0].kind, ConflictKind::ValueChanged);
+        assert_eq!(
+            record.conflicts[0].path.as_deref(),
+            Some("/columns/{x_score,x_rank}")
+        );
+        // With that edit undone, the other columns' edits do not block it.
+        s.undo().unwrap();
+        let ChangeSetOutcome::Committed(_) = s.revert_change_set("op-join").unwrap() else {
+            panic!("not reverted");
+        };
+        assert_eq!(columns(&s, &layer), ["geom", "mine", "name"]);
+    }
+
     /// `data.column.remove` (a staged destructive edit) and `data.column.set`
     /// (its old values are a whole column) are no steps; a refused
     /// expression and a lock are the step's.
@@ -3772,6 +3835,21 @@ mod data_step_tests {
             vec![(
                 "data.column.add",
                 json!({"layer_id": layer, "name": "x", "expression": "1"}),
+            )],
+        ));
+        assert!(
+            matches!(
+                locked,
+                Err(ChangeSetError::Session(SessionError::Locked(_)))
+            ),
+            "{locked:?}"
+        );
+        // Locked with a bad expression: the lock is reported, as invoke does.
+        let locked = s.begin_change_set(spec(
+            "op-locked-sql",
+            vec![(
+                "data.column.add",
+                json!({"layer_id": layer, "name": "x", "expression": "1; SELECT 2"}),
             )],
         ));
         assert!(
