@@ -93,7 +93,7 @@ mod tests {
         assert_eq!(back, context);
         let selection = outcome(
             &engine
-                .invoke("host.selection.get".into(), "{}".into(), None)
+                .invoke("host.selection.get".into(), "{}".into(), None, None)
                 .unwrap(),
         );
         assert_eq!(selection["outcome"], "success");
@@ -110,7 +110,7 @@ mod tests {
         for _ in 0..2 {
             let observed = outcome(
                 &engine
-                    .invoke("document.changes.observe".into(), "{}".into(), None)
+                    .invoke("document.changes.observe".into(), "{}".into(), None, None)
                     .unwrap(),
             );
             assert_eq!(observed["result"].as_array().unwrap().len(), 2);

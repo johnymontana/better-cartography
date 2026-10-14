@@ -52,7 +52,7 @@ struct HostContextSyncTests {
         #expect((json["view_extent"] as? [String: Double])?["min_x"] != nil)
 
         let outcome = try object(try engine.invoke(operationId: "host.selection.get", argumentsJson: "{}",
-                                                   expectedRevision: nil))
+                                                   expectedRevision: nil, idempotencyKey: nil))
         #expect(outcome["outcome"] as? String == "success")
         let result = try #require(outcome["result"] as? [String: Any])
         #expect(result["selected_layer_ids"] as? [String] == [layer.id])
@@ -93,7 +93,7 @@ struct HostContextSyncTests {
         #expect(sync.lastPushed?.revision == engine.revision())
         // The engine kept what was selected as a stale reference.
         let selection = try object(try engine.invoke(operationId: "host.selection.get", argumentsJson: "{}",
-                                                     expectedRevision: nil))
+                                                     expectedRevision: nil, idempotencyKey: nil))
         let result = try #require(selection["result"] as? [String: Any])
         #expect((result["stale"] as? [Any])?.isEmpty == false)
     }

@@ -60,8 +60,17 @@ struct ProjectCardTokenBudgetTests {
              "provenance":{"source":"user_explicit","event_id":4},
              "lifetime":{"kind":"document"},"active":true}}
             """
-            let outcome = try engine.invoke(operationId: "agent.constraint.add", argumentsJson: record,
-                                            expectedRevision: nil)
+            var outcome = try engine.invoke(operationId: "agent.constraint.add", argumentsJson: record,
+                                            expectedRevision: nil, idempotencyKey: nil)
+            // A constraint is a settings change the policy stages (#322): approve it as the user.
+            if let staged = try JSONSerialization.jsonObject(with: Data(outcome.utf8)) as? [String: Any],
+               staged["outcome"] as? String == "needs_approval",
+               let approvalID = staged["approval_id"] as? String {
+                _ = try engine.grantApproval(approvalId: approvalID)
+                outcome = try engine.invokeRequest(requestJson: """
+                {"operation_id":"agent.constraint.add","arguments":\(record),"approval_id":"\(approvalID)"}
+                """)
+            }
             #expect(outcome.contains(#""outcome":"success""#), "\(outcome)")
         }
         return (engine, directory)

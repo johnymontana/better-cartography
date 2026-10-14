@@ -433,10 +433,10 @@ mod tests {
             "only work in the northern valley",
             json!({"min_x": 4, "min_y": 0, "max_x": 5, "max_y": 1}),
         );
-        let added = resolved(s.invoke(InvokeRequest::new(
-            "agent.constraint.add",
-            json!({ "record": record }),
-        )));
+        let added = resolved(conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new("agent.constraint.add", json!({ "record": record })),
+        ));
         let target = resolved(query(&mut s, valley.clone()));
         assert_eq!(target["region"]["min_x"], 4.0);
         assert_eq!(target["label"], "only work in the northern valley");
@@ -816,10 +816,10 @@ mod tests {
             Value::Null,
         );
         record["scope"]["layer_ids"] = json!([ids[0]]);
-        let added = resolved(s.invoke(InvokeRequest::new(
-            "agent.constraint.add",
-            json!({"record": record}),
-        )));
+        let added = resolved(conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new("agent.constraint.add", json!({"record": record})),
+        ));
         let id = added["id"].as_str().unwrap().to_string();
         assert_eq!(id.len(), 36, "a UUID: {id}");
         assert_eq!(added["provenance"]["stated_at_revision"], s.revision());
@@ -834,10 +834,16 @@ mod tests {
         );
         // Revise: deactivate; the same patch again is unchanged.
         let patch = json!({"id": id, "patch": {"active": false}});
-        let set = s.invoke(InvokeRequest::new("agent.constraint.set", patch.clone()));
+        let set = conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new("agent.constraint.set", patch.clone()),
+        );
         assert_eq!(resolved(set)["active"], false);
         assert_eq!(
-            s.invoke(InvokeRequest::new("agent.constraint.set", patch.clone())),
+            conformance::invoke_approved(
+                &mut s,
+                InvokeRequest::new("agent.constraint.set", patch.clone())
+            ),
             Outcome::Unchanged { revision: 3 }
         );
         conformance::assert_reads_every_argument(&mut s, "agent.constraint.set", patch);
@@ -882,16 +888,16 @@ mod tests {
         // Remove; again is missing_target.
         let remove = json!({"id": id});
         assert_eq!(
-            resolved(reopened.invoke(InvokeRequest::new(
-                "agent.constraint.remove",
-                remove.clone()
-            ))),
+            resolved(conformance::invoke_approved(
+                &mut reopened,
+                InvokeRequest::new("agent.constraint.remove", remove.clone())
+            )),
             true
         );
-        let Outcome::ValidationError { errors } = reopened.invoke(InvokeRequest::new(
-            "agent.constraint.remove",
-            remove.clone(),
-        )) else {
+        let Outcome::ValidationError { errors } = conformance::invoke_approved(
+            &mut reopened,
+            InvokeRequest::new("agent.constraint.remove", remove.clone()),
+        ) else {
             panic!("removed twice");
         };
         assert_eq!(
@@ -899,10 +905,10 @@ mod tests {
             ("/id", "missing_target")
         );
         conformance::assert_reads_every_argument(&mut reopened, "agent.constraint.remove", remove);
-        let Outcome::ValidationError { errors } = reopened.invoke(InvokeRequest::new(
-            "agent.constraint.set",
-            json!({"id": "nope", "patch": {}}),
-        )) else {
+        let Outcome::ValidationError { errors } = conformance::invoke_approved(
+            &mut reopened,
+            InvokeRequest::new("agent.constraint.set", json!({"id": "nope", "patch": {}})),
+        ) else {
             panic!("an unknown id was revised");
         };
         assert_eq!(errors[0].path, "/id");
@@ -913,10 +919,10 @@ mod tests {
             "keep these colours",
             json!(["blue"]),
         );
-        let Outcome::ValidationError { errors } = reopened.invoke(InvokeRequest::new(
-            "agent.constraint.add",
-            json!({"record": bad}),
-        )) else {
+        let Outcome::ValidationError { errors } = conformance::invoke_approved(
+            &mut reopened,
+            InvokeRequest::new("agent.constraint.add", json!({"record": bad})),
+        ) else {
             panic!("a palette of names was accepted");
         };
         assert_eq!(errors[0].path, "/record/value");
@@ -927,10 +933,10 @@ mod tests {
         let (mut s, _dir, _) = session(&["Rivers"]);
         let mut record = constraint(&s, "units", "use metres", json!({"unit": "metres"}));
         record["provenance"]["source"] = json!("agent_inferred");
-        let Outcome::ValidationError { errors } = s.invoke(InvokeRequest::new(
-            "agent.constraint.add",
-            json!({"record": record.clone()}),
-        )) else {
+        let Outcome::ValidationError { errors } = conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new("agent.constraint.add", json!({"record": record.clone()})),
+        ) else {
             panic!("an agent-inferred constraint was stored");
         };
         assert_eq!(
@@ -945,10 +951,10 @@ mod tests {
         // Another document's scope.
         let mut record = constraint(&s, "units", "use metres", json!({"unit": "metres"}));
         record["scope"]["document_id"] = json!(Session::new("x").document_id().to_string());
-        let Outcome::ValidationError { errors } = s.invoke(InvokeRequest::new(
-            "agent.constraint.add",
-            json!({"record": record}),
-        )) else {
+        let Outcome::ValidationError { errors } = conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new("agent.constraint.add", json!({"record": record})),
+        ) else {
             panic!("another document's constraint was stored");
         };
         assert_eq!(

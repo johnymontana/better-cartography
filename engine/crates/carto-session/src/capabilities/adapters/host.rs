@@ -114,11 +114,17 @@ pub(crate) mod tests {
         }
     }
 
+    /// Push through `invoke`, approved: `host.context.set` is a settings
+    /// change the policy stages (#322); the app pushes through
+    /// `Engine.set_host_context` instead.
     pub(crate) fn push(s: &mut Session, context: &HostContext) -> Outcome {
-        s.invoke(InvokeRequest::new(
-            "host.context.set",
-            json!({ "context": serde_json::to_value(context).unwrap() }),
-        ))
+        conformance::invoke_approved(
+            s,
+            InvokeRequest::new(
+                "host.context.set",
+                json!({ "context": serde_json::to_value(context).unwrap() }),
+            ),
+        )
     }
 
     #[test]
@@ -179,13 +185,17 @@ pub(crate) mod tests {
         assert_eq!(snapshot.view.canvas_size, Some((800, 600)));
         assert!(snapshot.view.scale_denominator.is_some());
         // Malformed: a feature pair is [layer_id, feature_id].
-        let Outcome::ValidationError { errors } = s.invoke(InvokeRequest::new(
-            "host.context.set",
-            json!({"context": {"document_id": s.document_id().to_string(), "revision": 0,
+        let document_id = s.document_id().to_string();
+        let Outcome::ValidationError { errors } = conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new(
+                "host.context.set",
+                json!({"context": {"document_id": document_id, "revision": 0,
                 "selected_layer_ids": [], "selected_feature_ids": [{"layer_id": layer}],
                 "selected_label_ids": [], "view_extent": {"min_x": 0, "min_y": 0, "max_x": 1, "max_y": 1},
                 "canvas_size": [1, 1]}}),
-        )) else {
+            ),
+        ) else {
             panic!("a malformed context was accepted");
         };
         assert!(
