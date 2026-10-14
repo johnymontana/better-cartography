@@ -41,6 +41,8 @@ pub enum JobKind {
     Export,
     TerrainRender,
     Import,
+    /// Terrain verification, pipeline runs and benchmarks (#328).
+    Terrain,
 }
 
 impl From<core::JobKind> for JobKind {
@@ -49,6 +51,7 @@ impl From<core::JobKind> for JobKind {
             core::JobKind::Export => JobKind::Export,
             core::JobKind::TerrainRender => JobKind::TerrainRender,
             core::JobKind::Import => JobKind::Import,
+            core::JobKind::Terrain => JobKind::Terrain,
         }
     }
 }

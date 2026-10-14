@@ -33,12 +33,17 @@ impl Session {
         layer: &str,
         name: &str,
     ) -> Result<bool, SessionError> {
-        let preset = builtin_terrain_presets()?
-            .into_iter()
-            .find(|p| p.id == name)
-            .ok_or_else(|| error("built-in terrain preset not found"))?;
+        let preset = builtin_terrain_preset(name)?;
         self.apply_terrain_preset(layer, &preset)
     }
+}
+
+/// The built-in preset `name` of [`builtin_terrain_presets`].
+pub(crate) fn builtin_terrain_preset(name: &str) -> Result<TerrainPreset, SessionError> {
+    builtin_terrain_presets()?
+        .into_iter()
+        .find(|p| p.id == name)
+        .ok_or_else(|| error("built-in terrain preset not found"))
 }
 
 /// Full frozen starter catalog, including the independent sky-view composition.

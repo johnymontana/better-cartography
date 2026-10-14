@@ -19,7 +19,10 @@ use carto_terrain::TerrainReadControl;
 use serde::{Deserialize, Serialize};
 
 use crate::terrain::TerrainJobLease;
-use crate::{DataVersion, LayerSummary, Session, SessionError, TerrainAssetStore};
+use crate::{
+    DataVersion, JobHandle, JobId, JobRequest, JobSpec, JobTicket, LayerSummary, Session,
+    SessionError, Started, TerrainAssetStore,
+};
 fn error(s: impl Into<String>) -> SessionError {
     SessionError::Other(s.into())
 }
@@ -67,6 +70,9 @@ struct DerivedSnapshot {
     database: Option<Database>,
     version: Option<DataVersion>,
     assets: TerrainAssetStore,
+    /// The generation's job (#497/#328) when started through a `*_job`
+    /// entry point: started by `prepare`, ended by the commit.
+    record: Option<JobHandle>,
 }
 struct PreparedVectors {
     snapshot: DerivedSnapshot,
@@ -84,6 +90,10 @@ impl PreparedClasses {
     }
 }
 impl ContourSnapshot {
+    /// The generation's job, when started by `snapshot_contours_job`.
+    pub fn job_id(&self) -> Option<&JobId> {
+        self.0.record.as_ref().map(JobHandle::id)
+    }
     pub fn prepare(self) -> Result<PreparedContours, SessionError> {
         self.prepare_with_limits(ContourLimits::default())
     }
@@ -97,6 +107,10 @@ impl ContourSnapshot {
     }
 }
 impl ClassSnapshot {
+    /// The generation's job, when started by `snapshot_classes_job`.
+    pub fn job_id(&self) -> Option<&JobId> {
+        self.0.record.as_ref().map(JobHandle::id)
+    }
     pub fn prepare(self) -> Result<PreparedClasses, SessionError> {
         self.prepare_with_limits(ClassLimits::default())
     }
@@ -110,8 +124,38 @@ enum WorkLimits {
     Contours(ContourLimits),
     Classes(ClassLimits),
 }
+/// A cancellation of `control` reported as one, whatever error the lower
+/// layer turned it into, so the job records `cancelled`, not `failed`.
+fn cancellation_or(control: &TerrainReadControl, error: SessionError) -> SessionError {
+    if control.check_cancelled().is_err() {
+        SessionError::Cancelled
+    } else {
+        error
+    }
+}
 impl DerivedSnapshot {
+    /// Starts the job (stage `prepare`) when there is one; a failure ends it.
     fn prepare(mut self, limits: WorkLimits) -> Result<PreparedVectors, SessionError> {
+        let record = self.record.take();
+        let control = self.job.control.clone();
+        if let Some(job) = &record {
+            if let Err(error) = job.start_unless_cancelled(&|| control.check_cancelled().is_err()) {
+                return Err(cancellation_or(&control, error));
+            }
+            job.progress("prepare", 0, None);
+        }
+        match (self.prepare_unrecorded(limits), record) {
+            (Ok(mut prepared), record) => {
+                prepared.snapshot.record = record;
+                Ok(prepared)
+            }
+            (Err(error), Some(job)) => {
+                job.finish(Err(cancellation_or(&control, error)), Vec::new(), None)
+            }
+            (Err(error), None) => Err(error),
+        }
+    }
+    fn prepare_unrecorded(mut self, limits: WorkLimits) -> Result<PreparedVectors, SessionError> {
         self.job.check()?;
         let materialized = self
             .assets
@@ -278,6 +322,114 @@ impl Session {
         )
         .map(ClassSnapshot)
     }
+    /// [`snapshot_contours`](Self::snapshot_contours) as a job (#328,
+    /// `terrain.contours.run`, label "Generate contours"): registered here,
+    /// started by `prepare` (stage `prepare`) and ended by
+    /// [`commit_contours`](Self::commit_contours) (stage `commit`, result
+    /// `{"layer_id": …}`). Cancelling the job cancels `control`; a retried
+    /// idempotency key returns the existing job and captures nothing.
+    pub fn snapshot_contours_job(
+        &self,
+        spec: ContourSpec,
+        control: TerrainReadControl,
+        request: JobRequest,
+    ) -> Result<Started<ContourSnapshot>, SessionError> {
+        self.snapshot_contours_registered(spec, control, request, false)
+    }
+    /// [`snapshot_contours_job`](Self::snapshot_contours_job), marked inline
+    /// when the caller runs the whole job inside one session call.
+    pub(crate) fn snapshot_contours_registered(
+        &self,
+        spec: ContourSpec,
+        control: TerrainReadControl,
+        request: JobRequest,
+        inline: bool,
+    ) -> Result<Started<ContourSnapshot>, SessionError> {
+        let generation = GenerationSpec {
+            source: spec.source,
+            aoi: spec.aoi,
+            product: DerivedTerrainProduct::Contours(spec.settings),
+            parent: spec.parent,
+            replace: spec.replace,
+        };
+        Ok(
+            match self.snapshot_derived_job(
+                ("terrain.contours.run", "Generate contours"),
+                generation,
+                control,
+                request,
+                inline,
+            )? {
+                Started::New(snapshot) => Started::New(ContourSnapshot(snapshot)),
+                Started::Existing(record) => Started::Existing(record),
+            },
+        )
+    }
+    /// [`snapshot_classes`](Self::snapshot_classes) as a job (#328,
+    /// `terrain.classes.run`, label "Generate classes"), as
+    /// [`snapshot_contours_job`](Self::snapshot_contours_job).
+    pub fn snapshot_classes_job(
+        &self,
+        spec: ClassSpec,
+        control: TerrainReadControl,
+        request: JobRequest,
+    ) -> Result<Started<ClassSnapshot>, SessionError> {
+        self.snapshot_classes_registered(spec, control, request, false)
+    }
+    pub(crate) fn snapshot_classes_registered(
+        &self,
+        spec: ClassSpec,
+        control: TerrainReadControl,
+        request: JobRequest,
+        inline: bool,
+    ) -> Result<Started<ClassSnapshot>, SessionError> {
+        let generation = GenerationSpec {
+            source: spec.source,
+            aoi: spec.aoi,
+            product: DerivedTerrainProduct::ClassPolygons(spec.settings),
+            parent: spec.parent,
+            replace: spec.replace,
+        };
+        Ok(
+            match self.snapshot_derived_job(
+                ("terrain.classes.run", "Generate classes"),
+                generation,
+                control,
+                request,
+                inline,
+            )? {
+                Started::New(snapshot) => Started::New(ClassSnapshot(snapshot)),
+                Started::Existing(record) => Started::Existing(record),
+            },
+        )
+    }
+    fn snapshot_derived_job(
+        &self,
+        (operation, label): (&'static str, &'static str),
+        spec: GenerationSpec,
+        control: TerrainReadControl,
+        request: JobRequest,
+        inline: bool,
+    ) -> Result<Started<DerivedSnapshot>, SessionError> {
+        let cancel = control.clone();
+        let mut job = JobSpec::import(operation, request)
+            .labelled(label)
+            .on_cancel(move || cancel.cancel());
+        if inline {
+            job = job.run_inline();
+        }
+        let handle = match self.register_job(job)? {
+            JobTicket::New(handle) => handle,
+            JobTicket::Existing(record) => return Ok(Started::Existing(record)),
+        };
+        match self.snapshot_derived(spec, control) {
+            Ok(mut snapshot) => {
+                snapshot.record = Some(handle);
+                Ok(Started::New(snapshot))
+            }
+            Err(error) => handle.finish(Err(error), Vec::new(), None),
+        }
+    }
     fn snapshot_derived(
         &self,
         spec: GenerationSpec,
@@ -361,6 +513,7 @@ impl Session {
             database,
             version,
             assets: self.terrain_assets.clone(),
+            record: None,
         })
     }
     pub fn commit_contours(
@@ -378,6 +531,25 @@ impl Session {
         self.commit_derived(prepared.0, name)
     }
     fn commit_derived(
+        &mut self,
+        mut prepared: PreparedVectors,
+        name: &str,
+    ) -> Result<LayerSummary, SessionError> {
+        let Some(job) = prepared.snapshot.record.take() else {
+            return self.commit_derived_unrecorded(prepared, name);
+        };
+        job.progress("commit", 0, None);
+        let control = prepared.snapshot.job.control.clone();
+        let result = self
+            .commit_derived_unrecorded(prepared, name)
+            .map_err(|e| cancellation_or(&control, e));
+        let value = result
+            .as_ref()
+            .ok()
+            .map(|layer| serde_json::json!({ "layer_id": layer.id }));
+        job.finish(result, Vec::new(), value)
+    }
+    fn commit_derived_unrecorded(
         &mut self,
         mut prepared: PreparedVectors,
         name: &str,

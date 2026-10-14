@@ -22,7 +22,10 @@ use crate::{
 };
 mod catalog;
 mod editor;
+mod prepare;
 mod presets;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub use carto_core::Crs;
 pub use carto_core::LayerId as MaskLayerId;
 use carto_core::command::{AddLayer, ApplyTerrainEdit, MoveLayer, SetTerrainPreset};
@@ -31,6 +34,7 @@ use carto_core::{Layer, LayerId, LayerKind};
 pub use carto_data::terrain::fit_processing_grid;
 pub use catalog::*;
 pub use editor::*;
+pub(crate) use presets::builtin_terrain_preset;
 pub use presets::{builtin_generalization_presets, builtin_terrain_presets};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -194,6 +198,10 @@ pub(crate) struct TerrainAuthoringState {
     next_token: u64,
     previews: BTreeMap<u64, Preview>,
     comparisons: std::collections::HashMap<LayerId, TerrainEditorBaseline>,
+    /// The originals `terrain.compare.toggle` captured for the agent (#328),
+    /// per layer: kept across edits (unlike `comparisons`), checked against
+    /// the current document whenever used, dropped when authoring closes.
+    editor_baselines: std::collections::HashMap<LayerId, TerrainEditorBaseline>,
 }
 impl Default for TerrainAuthoringState {
     fn default() -> Self {
@@ -205,6 +213,7 @@ impl Default for TerrainAuthoringState {
             next_token: 0,
             previews: BTreeMap::new(),
             comparisons: std::collections::HashMap::new(),
+            editor_baselines: std::collections::HashMap::new(),
         }
     }
 }
@@ -349,12 +358,22 @@ impl TerrainImportSnapshot {
             }
             job.progress("prepare", 0, None);
         }
+        let control = self.control.clone();
         match (self.prepare_unrecorded(), job) {
             (Ok(mut prepared), job) => {
                 prepared.job = job;
                 Ok(prepared)
             }
-            (Err(error), Some(job)) => job.finish(Err(error), Vec::new(), None),
+            // A cancel ends the job `cancelled` whatever error the read
+            // turned it into.
+            (Err(error), Some(job)) => {
+                let error = if control.check_cancelled().is_err() {
+                    SessionError::Cancelled
+                } else {
+                    error
+                };
+                job.finish(Err(error), Vec::new(), None)
+            }
             (Err(error), None) => Err(error),
         }
     }
@@ -643,6 +662,7 @@ impl Session {
             .alive
             .store(false, Ordering::Release);
         self.terrain_authoring.lifecycle.cancel_jobs();
+        self.terrain_authoring.editor_baselines.clear();
         self.invalidate_terrain_edits();
     }
     pub(crate) fn terrain_writable(&self) -> Result<(), SessionError> {
@@ -689,10 +709,33 @@ impl Session {
         control: TerrainReadControl,
         request: JobRequest,
     ) -> Result<Started<TerrainImportSnapshot>, SessionError> {
+        self.snapshot_terrain_import_registered(
+            "terrain.layer.import",
+            spec,
+            control,
+            request,
+            false,
+        )
+    }
+    /// [`snapshot_terrain_import_job`](Self::snapshot_terrain_import_job)
+    /// under `operation` (`terrain.layer.import` or `terrain.layer_url.import`),
+    /// marked inline when the caller prepares and commits inside one session
+    /// call (#328's capability handlers).
+    pub(crate) fn snapshot_terrain_import_registered(
+        &self,
+        operation: &'static str,
+        spec: TerrainImportSpec,
+        control: TerrainReadControl,
+        request: JobRequest,
+        inline: bool,
+    ) -> Result<Started<TerrainImportSnapshot>, SessionError> {
         let cancel = control.clone();
-        let spec_job = JobSpec::import("terrain.layer.import", request)
+        let mut spec_job = JobSpec::import(operation, request)
             .labelled("Import terrain")
             .on_cancel(move || cancel.cancel());
+        if inline {
+            spec_job = spec_job.run_inline();
+        }
         let handle = match self.register_job(spec_job)? {
             JobTicket::New(handle) => handle,
             JobTicket::Existing(record) => return Ok(Started::Existing(record)),
@@ -817,85 +860,36 @@ impl Session {
             .ok_or_else(|| error("new terrain layer unavailable"))
     }
     pub fn apply_terrain_edit(&mut self, edit: TerrainEdit) -> Result<bool, SessionError> {
-        self.terrain_writable()?;
-        self.check_unlocked(edit.layer)?;
-        if self.terrain_document(&edit.layer.to_string())? != edit.expected {
-            return Err(error("terrain changed since the edit began"));
-        }
-        edit.replacement.validate_storage().map_err(diagnostics)?;
-        self.terrain_assets
-            .require(&edit.replacement.managed_files)?;
-        if edit.expected == edit.replacement {
-            return Ok(false);
-        }
-        self.history
-            .execute(&mut self.project, Box::new(ApplyTerrainEdit(edit)))?;
-        self.invalidate_terrain_edits();
-        Ok(true)
+        let command = self.prepare_terrain_replacement(edit)?;
+        self.execute_terrain_command(command)
     }
     fn edit_terrain(
         &mut self,
         id: &str,
         edit: impl FnOnce(&mut TerrainDocument) -> Result<(), SessionError>,
     ) -> Result<bool, SessionError> {
-        let expected = self.terrain_document(id)?;
-        let mut replacement = expected.clone();
-        edit(&mut replacement)?;
-        self.apply_terrain_edit(TerrainEdit {
-            layer: self.existing_layer(id)?,
-            expected,
-            replacement,
-        })
+        let command = self.prepare_terrain_edit(id, edit)?;
+        self.execute_terrain_command(command)
     }
     pub fn set_terrain_pipeline(
         &mut self,
         id: &str,
         pipeline: TerrainPipeline,
     ) -> Result<bool, SessionError> {
-        self.edit_terrain(id, |d| {
-            d.pipeline = pipeline;
-            Ok(())
-        })
+        let command = self.prepare_terrain_pipeline(id, pipeline, None)?;
+        self.execute_terrain_command(command)
     }
     pub fn set_terrain_node(&mut self, id: &str, node: TerrainNode) -> Result<bool, SessionError> {
-        self.edit_terrain(id, |d| {
-            let target = d
-                .pipeline
-                .nodes
-                .iter_mut()
-                .find(|n| n.id == node.id)
-                .ok_or_else(|| error("terrain node not found"))?;
-            *target = node;
-            Ok(())
-        })
+        let command = self.prepare_terrain_node(id, node)?;
+        self.execute_terrain_command(command)
     }
     pub fn reorder_terrain_nodes(
         &mut self,
         id: &str,
         order: &[TerrainNodeId],
     ) -> Result<bool, SessionError> {
-        self.edit_terrain(id, |d| {
-            let mut nodes: BTreeMap<_, _> = d
-                .pipeline
-                .nodes
-                .iter()
-                .cloned()
-                .map(|n| (n.id, n))
-                .collect();
-            if order.len() != nodes.len() {
-                return Err(error("node order must list every node exactly once"));
-            }
-            let reordered = order
-                .iter()
-                .map(|id| {
-                    nodes
-                        .remove(id)
-                        .ok_or_else(|| error("node order has a duplicate or unknown node"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            d.pipeline.nodes = reordered;
-            Ok(())
-        })
+        let command = self.prepare_terrain_node_order(id, order)?;
+        self.execute_terrain_command(command)
     }
     pub fn set_terrain_node_enabled(
         &mut self,
@@ -904,27 +898,16 @@ impl Session {
         enabled: bool,
         bypass: Option<TerrainInput>,
     ) -> Result<bool, SessionError> {
-        self.edit_terrain(id, |d| {
-            let target = d
-                .pipeline
-                .nodes
-                .iter_mut()
-                .find(|n| n.id == node)
-                .ok_or_else(|| error("terrain node not found"))?;
-            target.enabled = enabled;
-            target.bypass = bypass;
-            Ok(())
-        })
+        let command = self.prepare_terrain_node_enabled(id, node, enabled, bypass)?;
+        self.execute_terrain_command(command)
     }
     pub fn set_terrain_settings(
         &mut self,
         id: &str,
         settings: TerrainSettings,
     ) -> Result<bool, SessionError> {
-        self.edit_terrain(id, |d| {
-            d.map_scale_denominator = Some(settings.map_scale_denominator);
-            Ok(())
-        })
+        let command = self.prepare_terrain_scale(id, settings.map_scale_denominator)?;
+        self.execute_terrain_command(command)
     }
     pub fn remove_terrain_layer(&mut self, id: &str) -> Result<(), SessionError> {
         self.terrain_writable()?;
@@ -1098,49 +1081,24 @@ impl Session {
         id: &str,
         name: &str,
     ) -> Result<bool, SessionError> {
-        let preset = self
-            .project
+        let preset = self.terrain_preset(name)?;
+        self.apply_terrain_preset(id, &preset)
+    }
+    /// The project preset `name`.
+    pub(crate) fn terrain_preset(&self, name: &str) -> Result<TerrainPreset, SessionError> {
+        self.project
             .terrain_presets
             .get(name)
             .cloned()
-            .ok_or_else(|| error("terrain preset not found"))?;
-        self.apply_terrain_preset(id, &preset)
+            .ok_or_else(|| error("terrain preset not found"))
     }
     pub fn apply_terrain_preset(
         &mut self,
         id: &str,
         preset: &TerrainPreset,
     ) -> Result<bool, SessionError> {
-        preset.validate().map_err(diagnostics)?;
-        self.edit_terrain(id, |document| {
-            let mut pipeline = preset.pipeline.clone();
-            let ids: BTreeMap<_, _> = pipeline
-                .nodes
-                .iter()
-                .enumerate()
-                .map(|(i, n)| {
-                    (
-                        n.id,
-                        document
-                            .pipeline
-                            .nodes
-                            .get(i)
-                            .map_or_else(TerrainNodeId::new, |n| n.id),
-                    )
-                })
-                .collect();
-            for node in &mut pipeline.nodes {
-                node.id = ids[&node.id];
-                if let Some(input) = &mut node.bypass {
-                    remap_input(input, &ids);
-                }
-                remap_operation(&mut node.operation, &ids);
-            }
-            remap_input(&mut pipeline.output, &ids);
-            document.pipeline = pipeline;
-            document.map_scale_denominator = Some(preset.map_scale_denominator);
-            Ok(())
-        })
+        let command = self.prepare_terrain_preset_apply(id, preset)?;
+        self.execute_terrain_command(command)
     }
 }
 fn remap_input(input: &mut TerrainInput, ids: &BTreeMap<TerrainNodeId, TerrainNodeId>) {

@@ -88,6 +88,9 @@ pub enum JobKind {
     Export,
     TerrainRender,
     Import,
+    /// Terrain work that is neither an import nor a canvas render: mask and
+    /// source verification, pipeline runs and benchmarks (#328).
+    Terrain,
 }
 
 /// Where a job is. Terminal: `completed`, `failed`, `cancelled`,
@@ -153,6 +156,7 @@ impl JobKind {
             JobKind::Export => "export",
             JobKind::TerrainRender => "terrain_render",
             JobKind::Import => "import",
+            JobKind::Terrain => "terrain",
         }
     }
 }

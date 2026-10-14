@@ -496,14 +496,19 @@ impl Engine {
         &self,
         layer_id: String,
     ) -> Result<Vec<TerrainEditorNodeSummarySpec>, EngineError> {
-        let document = self.with(|s| s.terrain_document(&layer_id))?;
-        let catalog = core::terrain_operation_catalog().map_err(failed)?;
-        document.pipeline.nodes.iter().map(|node|{
-            let key=core::terrain_operation_key(node).map_err(failed)?;
-            let title=catalog.iter().find(|entry|entry.key==key).map_or_else(||"Unresolved legacy operation".into(),|entry|entry.title.clone());
-            let diagnostic=matches!(node.operation,core::TerrainOperation::LegacyUnresolved{..}|core::TerrainOperation::LegacyUnresolvedPipeline{..}).then(||"Legacy parameters are preserved. Resolve the terrain source and choose a versioned replacement explicitly before editing this graph.".into());
-            Ok(TerrainEditorNodeSummarySpec{id:node.id.0.to_string(),key,title,algorithm_id:node.operation.algorithm_id().into(),output_type:node.operation.output_type().into(),enabled:node.enabled,diagnostic})
-        }).collect()
+        let nodes = self.with(|s| s.terrain_editor_node_summaries(&layer_id))?;
+        Ok(nodes
+            .into_iter()
+            .map(|node| TerrainEditorNodeSummarySpec {
+                id: node.id,
+                key: node.key,
+                title: node.title,
+                algorithm_id: node.algorithm_id,
+                output_type: node.output_type.into(),
+                enabled: node.enabled,
+                diagnostic: node.diagnostic,
+            })
+            .collect())
     }
 }
 
