@@ -57,6 +57,12 @@ pub enum CapabilityAction {
         /// runs only when the id is that of this call now (#322).
         #[arg(long = "approval")]
         approval: Option<String>,
+        /// A JSON file holding one host context (`schemas/context.schema.json#/$defs/HostContext`:
+        /// selection, view extent, canvas size), applied before the operation as
+        /// the app pushes its own (#323). Another document's context is the one
+        /// `failed` outcome line.
+        #[arg(long)]
+        host_context: Option<PathBuf>,
     },
     /// Print what the policy (#322) decides for one call without running it
     /// (`capability.policy.check`): `{"decision": "allow"}`,
@@ -173,6 +179,7 @@ pub fn run(action: CapabilityAction, events: bool) -> Result<()> {
             expected_revision,
             idempotency_key,
             approval,
+            host_context,
         } => {
             let text = arguments_text(args)?;
             let request = InvokeRequest::from_json(&id, &text, expected_revision)
@@ -186,21 +193,27 @@ pub fn run(action: CapabilityAction, events: bool) -> Result<()> {
                     Err(e) => Outcome::Failed {
                         message: format!("{e:#}"),
                     },
-                    Ok(mut s) => {
-                        let before = s.revision();
-                        let outcome = invoke_approved(&mut s, request, approval);
-                        // `--events` prints the commit lines before the outcome.
-                        if matches!(outcome, Outcome::Success { .. }) && s.revision() != before {
-                            match save_cli_session(&mut s, &package, events) {
-                                Ok(()) => outcome,
-                                Err(e) => Outcome::Failed {
-                                    message: format!("{e:#}"),
-                                },
+                    Ok(mut s) => match apply_host_context(&mut s, host_context.as_deref()) {
+                        Err(e) => Outcome::Failed {
+                            message: format!("{e:#}"),
+                        },
+                        Ok(()) => {
+                            let before = s.revision();
+                            let outcome = invoke_approved(&mut s, request, approval);
+                            // `--events` prints the commit lines before the outcome.
+                            if matches!(outcome, Outcome::Success { .. }) && s.revision() != before
+                            {
+                                match save_cli_session(&mut s, &package, events) {
+                                    Ok(()) => outcome,
+                                    Err(e) => Outcome::Failed {
+                                        message: format!("{e:#}"),
+                                    },
+                                }
+                            } else {
+                                outcome
                             }
-                        } else {
-                            outcome
                         }
-                    }
+                    },
                 },
             };
             finish(&outcome.to_json(), outcome.is_ok());
@@ -224,6 +237,22 @@ pub fn run(action: CapabilityAction, events: bool) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// Push the host context of `--host-context` into the session.
+fn apply_host_context(
+    s: &mut carto_session::Session,
+    path: Option<&std::path::Path>,
+) -> Result<()> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("reading the host context {}", path.display()))?;
+    let context: carto_session::HostContext = serde_json::from_str(&text)
+        .with_context(|| format!("{} is not a host context", path.display()))?;
+    s.set_host_context(context)?;
     Ok(())
 }
 

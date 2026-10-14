@@ -47,11 +47,21 @@ fn check(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(json!(null), "The revision is current"))
 }
 
+/// The delivered events kept in the ring (#323), oldest first; reading
+/// them drains nothing.
+fn changes(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let since = args.opt_u64("since_revision")?;
+    let events = s.recent_changes(since);
+    let summary = format!("{} change event(s)", events.len());
+    Ok(Reply::value(result_json(&events)?, summary))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("document.identity.get", identity),
     ("document.info.describe", info),
     ("document.revision.check", check),
     ("document.revision.get", revision),
+    ("document.changes.observe", changes),
 ];
 
 #[cfg(test)]
@@ -144,5 +154,39 @@ mod tests {
         };
         assert_eq!(errors[0].code, "missing_target");
         assert_eq!(errors[0].path, "/layer_id");
+    }
+
+    #[test]
+    fn document_changes_observe_lists_delivered_events_since_revision() {
+        let (mut s, _dir, layer) = conformance::session_with_layer();
+        // The import was drained by session_with_layer: delivered, kept.
+        s.set_layer_opacity(&layer, 0.5).unwrap();
+        // Not drained yet: not listed (the observer has not seen it).
+        assert_eq!(s.recent_changes(None).len(), 1, "only the import");
+        let delivered = s.take_change_events();
+        assert_eq!(delivered.len(), 1);
+        let all = result_json(&s.recent_changes(None)).unwrap();
+        assert_eq!(all[1]["revision"], 2);
+        assert_eq!(all[1]["label"], "Change opacity");
+        assert_inspect_matches(&mut s, "document.changes.observe", json!({}), all.clone());
+        // Calling it again lists the same: nothing was drained.
+        assert_inspect_matches(&mut s, "document.changes.observe", json!({}), all.clone());
+        let since = json!({"since_revision": 1});
+        assert_inspect_matches(
+            &mut s,
+            "document.changes.observe",
+            since.clone(),
+            json!([all[1].clone()]),
+        );
+        conformance::assert_reads_every_argument(&mut s, "document.changes.observe", since);
+        // At most RECENT_CHANGES, the newest.
+        for i in 0..70 {
+            s.set_layer_opacity(&layer, if i % 2 == 0 { 0.3 } else { 0.7 })
+                .unwrap();
+        }
+        s.take_change_events();
+        let kept = s.recent_changes(None);
+        assert_eq!(kept.len(), crate::RECENT_CHANGES);
+        assert_eq!(kept.last().unwrap().revision, s.revision());
     }
 }

@@ -6,8 +6,10 @@
 
 use super::registry::Handler;
 
+mod agent;
 mod document;
 mod eval;
+mod host;
 mod layer;
 mod meta;
 mod policy;
@@ -18,4 +20,6 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     layer::HANDLERS,
     meta::HANDLERS,
     policy::HANDLERS,
+    host::HANDLERS,
+    agent::HANDLERS,
 ];

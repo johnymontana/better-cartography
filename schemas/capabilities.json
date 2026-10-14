@@ -36,6 +36,315 @@
   ],
   "operations": [
     {
+      "id": "agent.constraint.add",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Record a constraint the user stated or confirmed (provenance user_explicit or user_confirmed; there is no agent source): an empty id is assigned. Session state, restored by the runtime on reopen; not undoable.",
+      "arguments": [
+        {
+          "name": "record",
+          "type": "json",
+          "schema": "context.schema.json#/$defs/ConstraintRecord",
+          "unit": "none",
+          "required": true,
+          "doc": "The constraint; scope.document_id must be this document's."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "context.schema.json#/$defs/ConstraintRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "settings_change",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#323",
+      "tests": [
+        "constraint_provenance_is_user_only",
+        "constraints_round_trip_json_and_survive_replace"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_constraint",
+          "Session.replace_constraints"
+        ],
+        "ffi": [],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "agent.constraint.list",
+      "version": 1,
+      "domain": "agent",
+      "kind": "inspect",
+      "summary": "The user's constraints (preserve manual labels, units, palette, region, free text) with scope, provenance and lifetime.",
+      "arguments": [
+        {
+          "name": "active_only",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Only active, unexpired constraints; true when not given."
+        }
+      ],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "context.schema.json#/$defs/ConstraintRecord"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#323",
+      "tests": [
+        "constraints_round_trip_json_and_survive_replace"
+      ],
+      "bindings": {
+        "session": [
+          "Session.constraints"
+        ],
+        "ffi": [],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "agent.constraint.remove",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Remove a constraint at the user's request.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The constraint's id, as agent.constraint.list reports it."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "settings_change",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#323",
+      "tests": [
+        "constraints_round_trip_json_and_survive_replace"
+      ],
+      "bindings": {
+        "session": [
+          "Session.remove_constraint"
+        ],
+        "ffi": [],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "agent.constraint.set",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Revise a constraint at the user's request: its text, value, scope, lifetime or whether it is active.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The constraint's id, as agent.constraint.list reports it."
+        },
+        {
+          "name": "patch",
+          "type": "json",
+          "schema": "context.schema.json#/$defs/ConstraintPatch",
+          "unit": "none",
+          "required": true,
+          "doc": "The fields to change; the others are kept."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "context.schema.json#/$defs/ConstraintRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "settings_change",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#323",
+      "tests": [
+        "constraints_round_trip_json_and_survive_replace"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_constraint"
+        ],
+        "ffi": [],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "agent.context.get",
+      "version": 1,
+      "domain": "agent",
+      "kind": "inspect",
+      "summary": "The compact project card: document, view, selection (and stale selections), locks, active user constraints, warnings and jobs, never shortened; then layers and recent changes within the budget, each shortened section listed in omitted with the agent.context.list call that pages it. chars and an estimated token count are reported; over_budget is true when the sections that are never shortened alone exceed it.",
+      "arguments": [
+        {
+          "name": "max_chars",
+          "type": "integer",
+          "unit": "bytes",
+          "required": false,
+          "doc": "The card's budget in characters, 200 to 65536; 2175 (about 1500 tokens of the MLX text model) when not given."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "context.schema.json#/$defs/ProjectCard"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#323",
+      "tests": [
+        "card_never_drops_locks_constraints_or_selection",
+        "agent_context_get_matches_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.project_card"
+        ],
+        "ffi": [
+          "Engine.project_card_json"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "agent.context.list",
+      "version": 1,
+      "domain": "agent",
+      "kind": "inspect",
+      "summary": "One page of a context section in a fixed order: layers (drawing order), features of a layer (by feature id, attribute values marked untrusted imported data), placed labels of a layer, warnings, recent changes (oldest first), constraints, jobs or locks.",
+      "arguments": [
+        {
+          "name": "section",
+          "type": "enum",
+          "values": [
+            "layers",
+            "features",
+            "labels",
+            "warnings",
+            "changes",
+            "constraints",
+            "jobs",
+            "locks"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "The section to page."
+        },
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": false,
+          "doc": "The layer whose features or labels to page; required for those sections."
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "The page, from 1; 1 when not given."
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Items per page, 1 to 200; 50 when not given."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "context.schema.json#/$defs/ContextPage"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#323",
+      "tests": [
+        "context_list_pages_layers_and_features_deterministically",
+        "context_reports_running_jobs"
+      ],
+      "bindings": {
+        "session": [
+          "Session.context_page",
+          "Session.context_snapshot"
+        ],
+        "ffi": [
+          "Engine.context_snapshot_json"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "agent.diagnostics.export",
       "version": 1,
       "domain": "agent",
@@ -312,6 +621,100 @@
           "MapDocument.manageConversationHistory",
           "ConversationHistorySheet"
         ]
+      }
+    },
+    {
+      "id": "agent.reference.query",
+      "version": 1,
+      "domain": "agent",
+      "kind": "inspect",
+      "summary": "Resolve the user's words (this layer, these rivers, only this valley, the previous variant) to one target scoped to this document and revision, from the host selection, layer names, the active restrict_region constraint and the conversation's references; duplicate names, a removed selection or nothing to go on are one needs_input question naming each candidate as name (id), never a guess. A stale expected revision is stale_revision.",
+      "arguments": [
+        {
+          "name": "phrase",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The user's words, e.g. \"this layer\"."
+        },
+        {
+          "name": "kind",
+          "type": "enum",
+          "values": [
+            "layer",
+            "feature",
+            "label",
+            "region",
+            "variant"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "What the phrase names."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "A name the phrase carries (\"Rivers\"), matched case-insensitively."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": false,
+          "doc": "The project revision the request was built at."
+        },
+        {
+          "name": "expected_layer_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": false,
+          "doc": "The resolved layer's revision the request expects."
+        },
+        {
+          "name": "conversation_refs",
+          "type": "array",
+          "of": {
+            "type": "json",
+            "schema": "context.schema.json#/$defs/ConversationRef"
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "What the conversation named earlier (proposal variants), newest last; supplied by the runtime."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "context.schema.json#/$defs/ReferenceTarget"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#323",
+      "tests": [
+        "duplicate_rivers_asks_which_layer",
+        "this_layer_resolves_the_single_selection",
+        "deleted_selection_asks_instead_of_guessing",
+        "only_this_valley_resolves_selected_features_then_region_constraint_then_asks",
+        "manual_edit_during_inference_is_stale_revision",
+        "previous_variant_resolves_in_this_document_only"
+      ],
+      "bindings": {
+        "session": [
+          "Session.resolve_reference"
+        ],
+        "ffi": [],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
       }
     },
     {
@@ -1622,8 +2025,16 @@
       "version": 1,
       "domain": "document",
       "kind": "inspect",
-      "summary": "The change events of committed steps, in revision order: revision, declared origin (manual, agent or cli), kind (apply, undo or redo), label, changed document facets and changed layers with their revisions and facets. The CLI prints them with the global --events flag.",
-      "arguments": [],
+      "summary": "The change events of committed steps, in revision order: revision, declared origin (manual, agent or cli), kind (apply, undo or redo), label, changed document facets and changed layers with their revisions and facets. The CLI prints them with the global --events flag. This inspection lists the events already delivered (the FFI observer drains after every call, the CLI when it saves), at most 64, oldest first, without draining them: the FFI change observer stays the push channel and still sees each event once. A package the CLI has just opened has none.",
+      "arguments": [
+        {
+          "name": "since_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": false,
+          "doc": "Only events with a revision above this one; every kept event when not given."
+        }
+      ],
       "result": {
         "type": "array",
         "of": {
@@ -1632,8 +2043,7 @@
         }
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#323"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -1648,11 +2058,13 @@
         "a_commit_from_inside_the_observer_is_delivered_in_order",
         "concurrent_commits_are_delivered_in_revision_order",
         "reopening_the_same_document_is_one_event",
-        "events_print_each_commit_before_the_saved_line_and_describe_reports_revisions"
+        "events_print_each_commit_before_the_saved_line_and_describe_reports_revisions",
+        "document_changes_observe_lists_delivered_events_since_revision"
       ],
       "bindings": {
         "session": [
-          "Session.take_change_events"
+          "Session.take_change_events",
+          "Session.recent_changes"
         ],
         "ffi": [
           "Engine.set_change_observer"
@@ -2845,6 +3257,95 @@
       }
     },
     {
+      "id": "host.context.get",
+      "version": 1,
+      "domain": "host",
+      "kind": "inspect",
+      "summary": "The host context last pushed, with selected ids whose layer was removed taken out; null before any push.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "context.schema.json#/$defs/HostContext"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#323",
+      "tests": [
+        "host_selection_get_reports_the_pushed_context"
+      ],
+      "bindings": {
+        "session": [
+          "Session.host_context"
+        ],
+        "ffi": [
+          "Engine.host_context_json"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "HostContextSync"
+        ]
+      }
+    },
+    {
+      "id": "host.context.set",
+      "version": 1,
+      "domain": "host",
+      "kind": "action",
+      "summary": "Push what the host shows the user: document id, the revision it read, selected layers, attribute-table features and Labels-tool label, view extent and canvas size. The app pushes it on every selection or view change, the CLI from --host-context, #331 from a task's host_context turn. Session state: nothing is committed or undoable; a context for another document is refused.",
+      "arguments": [
+        {
+          "name": "context",
+          "type": "json",
+          "schema": "context.schema.json#/$defs/HostContext",
+          "unit": "none",
+          "required": true,
+          "doc": "The host context; document_id must be this document's."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "context.schema.json#/$defs/HostContext"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "settings_change",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#323",
+      "tests": [
+        "host_context_set_refuses_another_document",
+        "host_selection_get_reports_the_pushed_context"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_host_context",
+          "Session.clear_host_context"
+        ],
+        "ffi": [
+          "Engine.set_host_context"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "HostContextSync"
+        ]
+      }
+    },
+    {
       "id": "host.document.close",
       "version": 1,
       "domain": "host",
@@ -3152,11 +3653,10 @@
       "arguments": [],
       "result": {
         "type": "object",
-        "shape": "selected_layer_ids (layer ids), selected_feature_ids ([layer_id, feature_id] pairs) and selected_label_ids ([layer_id, feature_id] pairs)."
+        "shape": "selected_layer_ids (layer ids), selected_feature_ids ([layer_id, feature_id] pairs), selected_label_ids ([layer_id, feature_id] pairs), revision (the project revision the host read them at; null before any push) and stale (selected layers, features and labels whose layer a commit removed: kind, layer_id, feature_id, last_name, removed_at_revision)."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#323"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -3165,15 +3665,25 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#323",
-      "tests": [],
+      "tests": [
+        "host_selection_get_reports_the_pushed_context",
+        "deleted_selection_asks_instead_of_guessing"
+      ],
       "bindings": {
-        "session": [],
-        "ffi": [],
-        "cli": [],
+        "session": [
+          "Session.host_context"
+        ],
+        "ffi": [
+          "Engine.host_context_json"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
         "native": [
           "DocumentState",
           "NativeAttributeTable",
-          "CanvasLabelEditor"
+          "CanvasLabelEditor",
+          "HostContextSync"
         ]
       }
     },

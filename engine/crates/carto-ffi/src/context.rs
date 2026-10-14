@@ -1,0 +1,129 @@
+//! Shared document context through the FFI (#323): the app pushes its
+//! host context (selection, view, canvas size) on every change, and reads
+//! the snapshot and the project card. JSON text, as `capability.rs` passes
+//! outcomes: Swift encodes `HostContextPayload` with the Rust field names.
+//! Constraints and reference resolution go through `Engine.invoke` only.
+
+use carto_session::HostContext;
+
+use crate::{Engine, EngineError};
+
+#[uniffi::export]
+impl Engine {
+    /// Store the host context (`schemas/context.schema.json#/$defs/HostContext`).
+    /// Fails for JSON that is not one, or for another document's context.
+    /// Commits nothing and emits no change event.
+    pub fn set_host_context(&self, json: String) -> Result<(), EngineError> {
+        let context: HostContext = serde_json::from_str(&json)
+            .map_err(|e| EngineError::Failed(format!("not a host context: {e}")))?;
+        self.with(|s| s.set_host_context(context))
+    }
+
+    /// The host context last pushed (stale ids removed), or `None`.
+    pub fn host_context_json(&self) -> Option<String> {
+        self.with_infallible(|s| s.host_context().and_then(|h| serde_json::to_string(h).ok()))
+    }
+
+    /// The context snapshot (`#/$defs/ContextSnapshot`).
+    pub fn context_snapshot_json(&self) -> String {
+        self.with_infallible(|s| serde_json::to_string(&s.context_snapshot()).unwrap_or_default())
+    }
+
+    /// The project card within `max_chars` characters (`#/$defs/ProjectCard`).
+    pub fn project_card_json(&self, max_chars: u32) -> String {
+        self.with_infallible(|s| {
+            serde_json::to_string(&s.project_card(max_chars as usize)).unwrap_or_default()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::{Value, json};
+
+    use crate::{ChangeEvent, ChangeObserver, Engine};
+
+    #[derive(Default)]
+    struct Events(Mutex<Vec<ChangeEvent>>);
+
+    impl ChangeObserver for Events {
+        fn document_changed(&self, event: ChangeEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+
+    fn outcome(text: &str) -> Value {
+        serde_json::from_str(text).unwrap_or_else(|e| panic!("{text}: {e}"))
+    }
+
+    /// The pushed context reaches `host.selection.get`; observing changes
+    /// through `invoke` drains nothing, so the observer still sees each
+    /// event exactly once.
+    #[test]
+    fn host_context_reaches_invoke_and_observe_leaves_the_observer_its_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("square.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+            "geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}]}"#,
+        )
+        .unwrap();
+        let engine = Engine::new();
+        let events = Arc::new(Events::default());
+        engine.set_change_observer(Some(events.clone()));
+        let layer = engine
+            .import_vector(path.to_string_lossy().into_owned(), Some("Square".into()))
+            .unwrap()
+            .id;
+        assert!(engine.host_context_json().is_none());
+        let context = json!({
+            "document_id": engine.document_id(),
+            "revision": engine.revision(),
+            "selected_layer_ids": [layer],
+            "selected_feature_ids": [[layer, 0]],
+            "selected_label_ids": [],
+            "view_extent": {"min_x": 0.0, "min_y": 0.0, "max_x": 1.0, "max_y": 1.0},
+            "canvas_size": [640, 480],
+        });
+        engine.set_host_context(context.to_string()).unwrap();
+        let back: Value = serde_json::from_str(&engine.host_context_json().unwrap()).unwrap();
+        assert_eq!(back, context);
+        let selection = outcome(
+            &engine
+                .invoke("host.selection.get".into(), "{}".into(), None, None)
+                .unwrap(),
+        );
+        assert_eq!(selection["outcome"], "success");
+        assert_eq!(selection["result"]["selected_layer_ids"], json!([layer]));
+        // Another document's context and malformed JSON are refused.
+        let mut other = context.clone();
+        other["document_id"] = json!(Engine::new().document_id());
+        assert!(engine.set_host_context(other.to_string()).is_err());
+        assert!(engine.set_host_context("{}".into()).is_err());
+
+        engine.set_layer_opacity(layer.clone(), 0.5).unwrap();
+        let seen = |events: &Events| events.0.lock().unwrap().len();
+        assert_eq!(seen(&events), 2, "the import and the opacity change");
+        for _ in 0..2 {
+            let observed = outcome(
+                &engine
+                    .invoke("document.changes.observe".into(), "{}".into(), None, None)
+                    .unwrap(),
+            );
+            assert_eq!(observed["result"].as_array().unwrap().len(), 2);
+        }
+        assert_eq!(seen(&events), 2, "observing redelivers nothing");
+        let snapshot: Value = serde_json::from_str(&engine.context_snapshot_json()).unwrap();
+        assert_eq!(snapshot["selection"]["layers"][0]["id"], json!(layer));
+        assert_eq!(snapshot["host_is_stale"], true);
+        assert_eq!(snapshot["recent_changes"].as_array().unwrap().len(), 2);
+        let card: Value = serde_json::from_str(&engine.project_card_json(2175)).unwrap();
+        assert!(card["text"].as_str().unwrap().contains(&layer));
+        assert!(card["chars"].as_u64().unwrap() <= 2175);
+        // The context is not document state: no revision moved.
+        assert_eq!(engine.revision(), 2);
+    }
+}

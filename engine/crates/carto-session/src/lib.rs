@@ -1287,6 +1287,8 @@ pub struct Session {
     /// Calls staged for approval, granted ones and scope grants (#322): in
     /// memory only, never in `project.json`.
     approvals: policy::Approvals,
+    /// The host context, user constraints and recent changes (#323).
+    context: host_context::ContextState,
 }
 
 impl Session {
@@ -1314,6 +1316,7 @@ impl Session {
             change_origin: ChangeOrigin::Manual,
             jobs: std::sync::Arc::new(JobRegistry::new()),
             approvals: policy::Approvals::default(),
+            context: host_context::ContextState::default(),
         }
     }
 
@@ -9851,3 +9854,11 @@ impl Drop for Session {
 }
 
 pub mod eval;
+mod host_context;
+pub use host_context::{
+    CARD_TOKENS, CHARS_PER_TOKEN, ConstraintKind, ConstraintPatch, ConstraintProvenance,
+    ConstraintRecord, ConstraintScope, ConstraintSource, ContextPage, ContextPageQuery,
+    ContextSection, ContextSnapshot, ConversationRef, DEFAULT_CARD_CHARS, HostContext, JobCard,
+    LayerCard, Lifetime, LifetimeKind, LockCard, Omitted, ProjectCard, RECENT_CHANGES, RefKind,
+    ReferenceQuery, ReferenceResolution, ReferenceTarget, SelectionCard, StaleRef, ViewCard,
+};

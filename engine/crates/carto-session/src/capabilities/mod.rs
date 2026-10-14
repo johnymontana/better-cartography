@@ -33,6 +33,7 @@ mod adapters;
 mod asset;
 #[cfg(test)]
 pub(crate) mod conformance;
+mod context;
 mod data;
 mod document;
 mod eval;
@@ -469,6 +470,7 @@ pub fn manifest() -> &'static [Capability] {
     ROWS.get_or_init(|| {
         let mut rows: Vec<Capability> = [
             asset::ROWS,
+            context::ROWS,
             data::ROWS,
             document::ROWS,
             eval::ROWS,
@@ -784,8 +786,22 @@ pub fn schema_file_contents() -> String {
     s
 }
 
+/// `schemas/context.schema.json`: the draft 2020-12 JSON Schema whose
+/// `$defs` hold the shared document context's types (#323): `HostContext`,
+/// `ContextSnapshot`, `ProjectCard`, `ContextPage`, `ConstraintRecord`,
+/// `ConstraintPatch`, `ReferenceQuery`, `ReferenceTarget`,
+/// `ConversationRef`, `StaleRef` and the rest.
+pub fn context_schema_file_contents() -> String {
+    let schema = schemars::generate::SchemaSettings::draft2020_12()
+        .into_generator()
+        .into_root_schema_for::<crate::host_context::ContextSchemas>();
+    let mut s = serde_json::to_string_pretty(&schema).expect("a schema serializes");
+    s.push('\n');
+    s
+}
+
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 3] {
+pub fn files() -> [(&'static str, String); 4] {
     [
         ("capabilities.json", to_file_contents()),
         ("capabilities.schema.json", schema_file_contents()),
@@ -794,6 +810,7 @@ pub fn files() -> [(&'static str, String); 3] {
             "jobs.schema.json",
             crate::JobRegistry::schema_file_contents(),
         ),
+        ("context.schema.json", context_schema_file_contents()),
     ]
 }
 

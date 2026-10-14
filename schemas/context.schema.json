@@ -1,0 +1,1342 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ContextSchemas",
+  "description": "The definitions of `schemas/context.schema.json`.",
+  "type": "object",
+  "properties": {
+    "host_context": {
+      "$ref": "#/$defs/HostContext"
+    },
+    "snapshot": {
+      "$ref": "#/$defs/ContextSnapshot"
+    },
+    "card": {
+      "$ref": "#/$defs/ProjectCard"
+    },
+    "page_query": {
+      "$ref": "#/$defs/ContextPageQuery"
+    },
+    "page": {
+      "$ref": "#/$defs/ContextPage"
+    },
+    "constraint": {
+      "$ref": "#/$defs/ConstraintRecord"
+    },
+    "patch": {
+      "$ref": "#/$defs/ConstraintPatch"
+    },
+    "reference_query": {
+      "$ref": "#/$defs/ReferenceQuery"
+    },
+    "target": {
+      "$ref": "#/$defs/ReferenceTarget"
+    },
+    "resolution": {
+      "$ref": "#/$defs/ReferenceResolution"
+    },
+    "conversation_ref": {
+      "$ref": "#/$defs/ConversationRef"
+    },
+    "stale_ref": {
+      "$ref": "#/$defs/StaleRef"
+    }
+  },
+  "required": [
+    "host_context",
+    "snapshot",
+    "card",
+    "page_query",
+    "page",
+    "constraint",
+    "patch",
+    "reference_query",
+    "target",
+    "resolution",
+    "conversation_ref",
+    "stale_ref"
+  ],
+  "$defs": {
+    "HostContext": {
+      "description": "What the host shows the user, pushed by the app, the CLI or #331.",
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "description": "Must equal the session's document id.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "The project revision the host read its state at.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "selected_layer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "selected_feature_ids": {
+          "description": "`[layer_id, feature_id]` pairs: attribute-table rows.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "int64"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "selected_label_ids": {
+          "description": "`[layer_id, feature_id]` pairs: the label the Labels tool holds.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "int64"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "view_extent": {
+          "description": "The visible extent, in map CRS units.",
+          "$ref": "#/$defs/Bbox"
+        },
+        "canvas_size": {
+          "description": "`[width, height]` of the canvas, in points.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "document_id",
+        "revision",
+        "selected_layer_ids",
+        "selected_feature_ids",
+        "selected_label_ids",
+        "view_extent",
+        "canvas_size"
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "ContextSnapshot": {
+      "description": "Everything the agent may ground on, from engine state plus the host\ncontext.",
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string"
+        },
+        "parent_document_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "crs": {
+          "type": "string"
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "view": {
+          "$ref": "#/$defs/ViewCard"
+        },
+        "host": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostContext"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "host_is_stale": {
+          "description": "The host context was read at another revision than the project's.",
+          "type": "boolean"
+        },
+        "selection": {
+          "$ref": "#/$defs/SelectionCard"
+        },
+        "layers": {
+          "description": "Drawing order, as `layer.tree.list`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LayerCard"
+          }
+        },
+        "locks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LockCard"
+          }
+        },
+        "warnings": {
+          "description": "The warnings of the last scene drawn.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobCard"
+          }
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConstraintRecord"
+          }
+        },
+        "recent_changes": {
+          "description": "Newest last, at most [`RECENT_CHANGES`].",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangeEvent"
+          }
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "name",
+        "crs",
+        "schema_version",
+        "view",
+        "host_is_stale",
+        "selection",
+        "layers",
+        "locks",
+        "warnings",
+        "jobs",
+        "constraints",
+        "recent_changes"
+      ]
+    },
+    "ViewCard": {
+      "type": "object",
+      "properties": {
+        "extent": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "canvas_size": {
+          "description": "From the host context; `None` before any push.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "prefixItems": [
+            {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "scale_denominator": {
+          "description": "1 : N at `canvas_size`; `None` without a canvas size.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "rotation_deg": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "extent",
+        "rotation_deg"
+      ]
+    },
+    "SelectionCard": {
+      "type": "object",
+      "properties": {
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LayerCard"
+          }
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "int64"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "int64"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "stale": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StaleRef"
+          }
+        }
+      },
+      "required": [
+        "layers",
+        "features",
+        "labels",
+        "stale"
+      ]
+    },
+    "LayerCard": {
+      "description": "One layer of the tree, as the context reports it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "parent_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "locked": {
+          "description": "Locked itself; a layer in a locked group is listed under `locks`.",
+          "type": "boolean"
+        },
+        "opacity": {
+          "type": "number",
+          "format": "float"
+        },
+        "revision": {
+          "description": "The revision of the last commit that touched it.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "hidden_by": {
+          "description": "The id of the layer whose scale range hides it at the host's canvas\nsize (itself or a group it is in).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selected": {
+          "description": "In the host's selection.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "depth",
+        "visible",
+        "locked",
+        "opacity",
+        "revision",
+        "selected"
+      ]
+    },
+    "StaleRef": {
+      "description": "A selected layer, feature or label whose layer a commit removed.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/RefKind"
+        },
+        "layer_id": {
+          "type": "string"
+        },
+        "feature_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "last_name": {
+          "description": "The layer's name when it was last seen.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removed_at_revision": {
+          "description": "The revision at which the removal was observed.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind",
+        "layer_id",
+        "removed_at_revision"
+      ]
+    },
+    "RefKind": {
+      "description": "What a reference names.",
+      "type": "string",
+      "enum": [
+        "layer",
+        "feature",
+        "label",
+        "region",
+        "variant"
+      ]
+    },
+    "LockCard": {
+      "description": "A layer the engine refuses to edit, and the layer whose lock holds it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "holder_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "holder_id"
+      ]
+    },
+    "JobCard": {
+      "description": "A job of the session's registry (#497): its id, kind (`export`,\n`terrain_render`, `import`), the row that started it, its state and\nprogress in counts.",
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "operation_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "stage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "done": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "job_id",
+        "kind",
+        "state"
+      ]
+    },
+    "ConstraintRecord": {
+      "description": "An explicit user constraint.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "A UUID; empty on add, and the engine assigns one.",
+          "type": "string",
+          "default": ""
+        },
+        "kind": {
+          "$ref": "#/$defs/ConstraintKind"
+        },
+        "text": {
+          "description": "The user's wording.",
+          "type": "string"
+        },
+        "value": {
+          "default": null
+        },
+        "scope": {
+          "$ref": "#/$defs/ConstraintScope"
+        },
+        "provenance": {
+          "$ref": "#/$defs/ConstraintProvenance"
+        },
+        "lifetime": {
+          "$ref": "#/$defs/Lifetime"
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "text",
+        "scope",
+        "provenance",
+        "lifetime",
+        "active"
+      ]
+    },
+    "ConstraintKind": {
+      "description": "What a constraint asks for.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "free_text"
+          ]
+        },
+        {
+          "description": "Keep the labels the user placed by hand (label overrides).",
+          "type": "string",
+          "const": "preserve_manual_labels"
+        },
+        {
+          "description": "`value: {\"unit\": \"metres\"}`.",
+          "type": "string",
+          "const": "units"
+        },
+        {
+          "description": "`value: [\"#rrggbb\", …]`.",
+          "type": "string",
+          "const": "maintain_palette"
+        },
+        {
+          "description": "`value` (or `scope.region`): the bbox to stay within, map CRS units.",
+          "type": "string",
+          "const": "restrict_region"
+        }
+      ]
+    },
+    "ConstraintScope": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string"
+        },
+        "layer_ids": {
+          "description": "Empty: the whole document.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "region": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bbox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stale_layer_ids": {
+          "description": "Ids of `layer_ids` a commit removed, moved here by the engine.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "required": [
+        "document_id"
+      ]
+    },
+    "ConstraintProvenance": {
+      "description": "Where a constraint came from (named apart from #322's\n`policy::Provenance` of untrusted content).",
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/ConstraintSource"
+        },
+        "event_id": {
+          "description": "The conversation event (#324) that stated or confirmed it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "default": null
+        },
+        "stated_at_revision": {
+          "description": "The project revision when it was stated; 0 on add is the current one.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "default": 0
+        }
+      },
+      "required": [
+        "source"
+      ]
+    },
+    "ConstraintSource": {
+      "description": "Who stated a constraint: `user_explicit` (the user said it in their\nown message) or `user_confirmed` (the agent proposed it and the user\nconfirmed it). There is no agent value: a model's guess is never a\ndurable user preference.",
+      "type": "string",
+      "enum": [
+        "user_explicit",
+        "user_confirmed"
+      ]
+    },
+    "Lifetime": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/LifetimeKind"
+        },
+        "expires_at_revision": {
+          "description": "No longer in force after this project revision.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "LifetimeKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "until_revoked"
+          ]
+        },
+        {
+          "description": "Until the conversation ends (the runtime removes it).",
+          "type": "string",
+          "const": "conversation"
+        },
+        {
+          "description": "While the document is open.",
+          "type": "string",
+          "const": "document"
+        }
+      ]
+    },
+    "ChangeEvent": {
+      "description": "One committed change (an apply, an undo or a redo) and what it touched.",
+      "type": "object",
+      "properties": {
+        "revision": {
+          "description": "The project revision the commit produced.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "origin": {
+          "$ref": "#/$defs/ChangeOrigin"
+        },
+        "kind": {
+          "$ref": "#/$defs/ChangeKind"
+        },
+        "label": {
+          "description": "The undo step's label.",
+          "type": "string"
+        },
+        "document": {
+          "description": "Document facets changed; all of them when a command did not say.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangeFacet"
+          }
+        },
+        "layers": {
+          "description": "Layers changed, in id order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangedLayer"
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "origin",
+        "kind",
+        "label",
+        "document",
+        "layers"
+      ]
+    },
+    "ChangeOrigin": {
+      "description": "Who made a change: declared by the caller, never inferred.",
+      "oneOf": [
+        {
+          "description": "The user, through the app's own controls.",
+          "type": "string",
+          "const": "manual"
+        },
+        {
+          "description": "The in-app agent.",
+          "type": "string",
+          "const": "agent"
+        },
+        {
+          "description": "The `carto` command line.",
+          "type": "string",
+          "const": "cli"
+        }
+      ]
+    },
+    "ChangeKind": {
+      "description": "How a commit came about.",
+      "type": "string",
+      "enum": [
+        "apply",
+        "undo",
+        "redo"
+      ]
+    },
+    "ChangeFacet": {
+      "description": "What part of a layer or of the document a commit changed.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "style"
+          ]
+        },
+        {
+          "description": "The layer tree: a layer's existence, position, name, visibility,\nopacity, blend mode, lock or scale range.",
+          "type": "string",
+          "const": "tree"
+        },
+        {
+          "description": "Label overrides.",
+          "type": "string",
+          "const": "labels"
+        },
+        {
+          "description": "A terrain layer's document.",
+          "type": "string",
+          "const": "terrain"
+        },
+        {
+          "description": "The rows or columns a layer reads from the database.",
+          "type": "string",
+          "const": "data"
+        },
+        {
+          "description": "The committed view.",
+          "type": "string",
+          "const": "view"
+        },
+        {
+          "description": "Document-wide state: the CRS, terrain presets, the identity.",
+          "type": "string",
+          "const": "document"
+        }
+      ]
+    },
+    "ChangedLayer": {
+      "description": "A layer a commit touched, with its new revision (the commit's).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "facets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangeFacet"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "facets"
+      ]
+    },
+    "ProjectCard": {
+      "description": "The compact project card: deterministic text within a character budget.\nSelection, locks, constraints, warnings and jobs are never shortened;\nlayers, then recent changes, are, each recorded in `omitted`.",
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string"
+        },
+        "chars": {
+          "description": "Characters (Unicode scalar values) of `text`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "estimated_tokens": {
+          "description": "`ceil(chars / chars_per_token)`: an estimate, not a tokenizer count.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "chars_per_token": {
+          "type": "number",
+          "format": "double"
+        },
+        "over_budget": {
+          "description": "The sections that are never shortened exceed the budget alone.",
+          "type": "boolean"
+        },
+        "omitted": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Omitted"
+          }
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "text",
+        "chars",
+        "estimated_tokens",
+        "chars_per_token",
+        "over_budget",
+        "omitted"
+      ]
+    },
+    "Omitted": {
+      "description": "A section the card shortened, and the call that pages the rest.",
+      "type": "object",
+      "properties": {
+        "section": {
+          "type": "string"
+        },
+        "shown": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "next": {
+          "description": "E.g. `agent.context.list section=layers page=2 page_size=7`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "section",
+        "shown",
+        "total",
+        "next"
+      ]
+    },
+    "ContextPageQuery": {
+      "type": "object",
+      "properties": {
+        "section": {
+          "$ref": "#/$defs/ContextSection"
+        },
+        "layer_id": {
+          "description": "Required for `features` and `labels`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "page": {
+          "description": "From 1.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "page_size": {
+          "description": "1 to [`MAX_PAGE_SIZE`].",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "section",
+        "page",
+        "page_size"
+      ]
+    },
+    "ContextSection": {
+      "type": "string",
+      "enum": [
+        "layers",
+        "features",
+        "labels",
+        "warnings",
+        "changes",
+        "constraints",
+        "jobs",
+        "locks"
+      ]
+    },
+    "ContextPage": {
+      "type": "object",
+      "properties": {
+        "section": {
+          "$ref": "#/$defs/ContextSection"
+        },
+        "page": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "page_size": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": true
+        }
+      },
+      "required": [
+        "section",
+        "page",
+        "page_size",
+        "total",
+        "revision",
+        "items"
+      ]
+    },
+    "ConstraintPatch": {
+      "description": "Fields of a constraint to change; `None` keeps the field.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "value": {
+          "default": null
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConstraintScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "lifetime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Lifetime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "active": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "ReferenceQuery": {
+      "type": "object",
+      "properties": {
+        "phrase": {
+          "description": "The user's words: \"this layer\", \"these rivers\", \"only this valley\".",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RefKind"
+        },
+        "name": {
+          "description": "A name the phrase carries (\"Rivers\").",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "expected_revision": {
+          "description": "The project revision the query was built at; stale is refused.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "default": null
+        },
+        "expected_layer_revision": {
+          "description": "The resolved layer's revision the query expects; stale is refused.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "default": null
+        },
+        "conversation_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConversationRef"
+          },
+          "default": []
+        }
+      },
+      "required": [
+        "phrase",
+        "kind"
+      ]
+    },
+    "ConversationRef": {
+      "description": "Something the conversation named earlier (a proposal variant, a layer\nthe agent made), supplied by the runtime from its history (#324, #330).",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RefKind"
+        },
+        "document_id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "layer_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "target": {
+          "default": null
+        }
+      },
+      "required": [
+        "label",
+        "kind",
+        "document_id",
+        "revision"
+      ]
+    },
+    "ReferenceTarget": {
+      "description": "One object, scoped to the document and revision it was resolved at.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/RefKind"
+        },
+        "document_id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "layer_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layer_revision": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "feature_ids": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "region": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bbox"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "The layer's name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "description": "A conversation reference's or constraint's label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "document_id",
+        "revision",
+        "feature_ids"
+      ]
+    },
+    "ReferenceResolution": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "target": {
+              "$ref": "#/$defs/ReferenceTarget"
+            },
+            "resolution": {
+              "type": "string",
+              "const": "resolved"
+            }
+          },
+          "required": [
+            "resolution",
+            "target"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "candidates": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ReferenceTarget"
+              }
+            },
+            "field": {
+              "type": "string"
+            },
+            "question": {
+              "type": "string"
+            },
+            "resolution": {
+              "type": "string",
+              "const": "ambiguous"
+            }
+          },
+          "required": [
+            "resolution",
+            "candidates",
+            "field",
+            "question"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "removed": {
+              "$ref": "#/$defs/StaleRef"
+            },
+            "question": {
+              "type": "string"
+            },
+            "resolution": {
+              "type": "string",
+              "const": "stale"
+            }
+          },
+          "required": [
+            "resolution",
+            "removed",
+            "question"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "question": {
+              "type": "string"
+            },
+            "resolution": {
+              "type": "string",
+              "const": "unresolved"
+            }
+          },
+          "required": [
+            "resolution",
+            "field",
+            "question"
+          ]
+        }
+      ]
+    }
+  }
+}

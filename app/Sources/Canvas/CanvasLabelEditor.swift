@@ -58,6 +58,7 @@ final class CanvasLabelEditor: NSObject {
         selectedID = nil
         drag = nil
         overlay.clear()
+        if document.state.selectedLabel != nil { document.state.selectedLabel = nil }
     }
 
     func mouseDown(at point: CGPoint, clickCount: Int) {
@@ -144,6 +145,8 @@ final class CanvasLabelEditor: NSObject {
 
     private func select(_ label: PlacedLabel) {
         selectedID = LabelID(label)
+        // The engine's host context names the label (#323).
+        document.state.selectedLabel = SelectedLabel(layerID: label.layerId, featureID: label.featureId)
         readOverride(for: label)
         drawSelection()
         overlay.setAccessibilityLabel("Selected label: \(label.text)\(locked ? ", locked" : "")")

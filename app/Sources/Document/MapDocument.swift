@@ -22,6 +22,8 @@ final class MapDocument: DraftAwareDocument {
     private let identitySaves = DocumentIdentitySaves()
     @MainActor lazy var state = DocumentState()
     @MainActor lazy var terrainRequests = DocumentRequests()
+    /// Pushes the selection and view into the engine as host context (#323).
+    @MainActor private lazy var hostContextSync = HostContextSync(state: state, engine: engine)
 
     /// Only one clipboard render at a time; closing the document discards
     /// its result even if the engine is still finishing the render.
@@ -53,6 +55,7 @@ final class MapDocument: DraftAwareDocument {
 
     override func makeWindowControllers() {
         state.refresh(from: engine)
+        hostContextSync.start()
         addWindowController(MapWindowController(document: self))
         #if DEBUG
         ProviderProbe.runIfRequested(engine: engine)
@@ -68,6 +71,7 @@ final class MapDocument: DraftAwareDocument {
         terrainRequests.close()
         try? engine.closeTerrainAuthoring()
         copySVGTask?.cancel()
+        hostContextSync.stop()
         super.close()
     }
 
