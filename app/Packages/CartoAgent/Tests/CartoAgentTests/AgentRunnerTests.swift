@@ -22,9 +22,10 @@ struct AgentRunnerTests {
         let provider: FakeModelProvider
     }
 
-    static func harness(_ script: [FakeTurn], outcomes: [String: [Outcome]] = [:], manifestGate: RunnerManifestGate? = nil) async throws -> Harness {
+    static func harness(_ script: [FakeTurn], outcomes: [String: [Outcome]] = [:], manifestGate: RunnerManifestGate? = nil,
+                        boundInvocationHook: (@Sendable (Engine) throws -> Void)? = nil) async throws -> Harness {
         let directory = try TemporaryDirectory()
-        let host = RunnerHost(outcomes: outcomes, manifestGate: manifestGate)
+        let host = RunnerHost(outcomes: outcomes, manifestGate: manifestGate, boundInvocationHook: boundInvocationHook)
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), host.documentID())
         let conversation = try store.createConversation(title: "Protocol runner")
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
@@ -65,6 +66,25 @@ struct AgentRunnerTests {
         #expect(fixture.host.manifestReads == 1)
         #expect((await fixture.coordinator.snapshot()).leases.isEmpty)
         #expect((await fixture.coordinator.snapshot()).reservations.filter { if case .kvCache = $0.request.kind { true } else { false } }.isEmpty)
+    }
+
+    @Test func replacementAtTheSameRevisionAfterPreflightCannotRetargetTheEngineCall() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "projection_crs_set", argumentsJSON: #"{"crs":"EPSG:4326"}"#)]),
+            FakeTurn(steps: [.text("Must not turn a refused call into a completed edit.")]),
+        ], boundInvocationHook: { engine in try engine.newProject(name: "Same revision replacement") })
+        let original = fixture.host.documentID()
+        let stream = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Set the map CRS", profile: Self.profile)
+        let (summary, events) = try await Self.ended(stream)
+        #expect(fixture.host.documentID() != original)
+        #expect(fixture.host.engine.revision() == 0)
+        #expect(fixture.host.engine.crs() != "EPSG:4326")
+        #expect(!fixture.host.engine.canUndo())
+        #expect(fixture.host.engine.pendingApprovalsJson() == "[]")
+        #expect(summary.toolCompletions.first?.outcome == .denied(reasonCode: "host.document_closed_or_replaced", scope: "projection.crs.set"))
+        #expect(events.allSatisfy { $0.documentID == original })
+        #expect(summary.stage != .completed)
     }
 
     @Test func stopDuringTheFirstManifestReadRevokesPreparationBeforeInference() async throws {
@@ -693,9 +713,12 @@ final class RunnerHost: AgentRunHost, Sendable {
     let engine = Engine()
     private let state: Mutex<State>
     private let manifestGate: RunnerManifestGate?
-    init(outcomes: [String: [Outcome]] = [:], manifestGate: RunnerManifestGate? = nil) {
+    private let boundInvocationHook: (@Sendable (Engine) throws -> Void)?
+    init(outcomes: [String: [Outcome]] = [:], manifestGate: RunnerManifestGate? = nil,
+         boundInvocationHook: (@Sendable (Engine) throws -> Void)? = nil) {
         state = Mutex(State(outcomes: outcomes))
         self.manifestGate = manifestGate
+        self.boundInvocationHook = boundInvocationHook
     }
     var manifestReads: Int { state.withLock { $0.manifestReads } }
     var calls: [Call] { state.withLock { $0.calls } }
@@ -733,6 +756,24 @@ final class RunnerHost: AgentRunHost, Sendable {
                           expectedRevision: revision, idempotencyKey: request["idempotency_key"]?.stringValue)
     }
     func cancel(jobID: String) throws -> Bool { true }
+    func invokeForDocument(documentID: String, operationID: String, argumentsJSON: String,
+                           expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
+        try boundInvocationHook?(engine)
+        guard documentID == engine.documentId() else {
+            return try engine.invokeAgentForDocument(documentId: documentID, operationId: operationID,
+                                                     argumentsJson: argumentsJSON, expectedRevision: expectedRevision,
+                                                     idempotencyKey: idempotencyKey)
+        }
+        return try invoke(operationID: operationID, argumentsJSON: argumentsJSON,
+                          expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
+    }
+    func invokeAuthorizedForDocument(documentID: String, requestJSON: String) throws -> String {
+        try boundInvocationHook?(engine)
+        guard documentID == engine.documentId() else {
+            return try engine.invokeAgentRequestForDocument(documentId: documentID, requestJson: requestJSON)
+        }
+        return try invokeAuthorized(requestJSON: requestJSON)
+    }
 }
 
 /// Holds synchronous host metadata on its GCD worker while the test issues Stop.

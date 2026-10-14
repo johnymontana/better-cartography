@@ -204,7 +204,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
                                           expectedRevision: expectedRevision, key: key) { return refusal.jsonText }
         let value = snapshot
         if value.stopped || value.pending != nil { return Outcome.cancelled(jobID: nil).jsonText }
-        let raw = try host.invoke(operationID: operationID, argumentsJSON: argumentsJSON,
+        let raw = try host.invokeForDocument(documentID: documentID, operationID: operationID, argumentsJSON: argumentsJSON,
                                   expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
         if control, let key = idempotencyKey {
             resolved(operationID: operationID, argumentsJSON: argumentsJSON, expectedRevision: expectedRevision,

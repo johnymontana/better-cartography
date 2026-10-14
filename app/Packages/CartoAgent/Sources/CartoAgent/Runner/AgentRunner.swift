@@ -435,6 +435,7 @@ public actor AgentRunner {
         let host = host
         let monitor = current.monitor
         let turn = current.bridge.turn
+        let documentID = documentID
         let outcome = await turn.withActionSlot { _ -> Outcome in
             let outcome: Outcome = {
             if monitor.snapshot.stopped { return .cancelled(jobID: nil) }
@@ -447,7 +448,7 @@ public actor AgentRunner {
                     guard revision <= UInt64(Int64.max) else { return .failed(message: "The expected revision cannot be encoded by this runtime.") }
                     request["expected_revision"] = .integer(Int64(revision))
                 }
-                return Outcome.decode(try host.invokeAuthorized(requestJSON: JSONValue.object(request).jsonText))
+                return Outcome.decode(try host.invokeAuthorizedForDocument(documentID: documentID, requestJSON: JSONValue.object(request).jsonText))
             } catch { return .failed(message: String(describing: error)) }
             }()
             monitor.resolved(operationID: pending.operationID, argumentsJSON: pending.arguments.jsonText,
@@ -515,7 +516,7 @@ public actor AgentRunner {
                         result = .cancelled(jobID: nil)
                     } else {
                         request["approval_id"] = .string(id)
-                        result = Outcome.decode(try host.invokeAuthorized(requestJSON: JSONValue.object(request).jsonText))
+                        result = Outcome.decode(try host.invokeAuthorizedForDocument(documentID: documentID, requestJSON: JSONValue.object(request).jsonText))
                     }
                 } catch { result = .failed(message: String(describing: error)) }
             }
