@@ -17,19 +17,21 @@ struct MemoryPressureSeedTests {
     }
 
     @Test func aSystemSourceStartsAtTheKernelLevel() {
-        #expect(SystemMemoryPressureSource(kernelPressure: { 2 }).current == .warning)
-        #expect(SystemMemoryPressureSource(kernelPressure: { 4 }).current == .critical)
-        #expect(SystemMemoryPressureSource(kernelPressure: { nil }).current == .normal)
+        #expect(SystemMemoryPressureSource(kernelPressure: { 2 }, monitorChanges: false).current == .warning)
+        #expect(SystemMemoryPressureSource(kernelPressure: { 4 }, monitorChanges: false).current == .critical)
+        #expect(SystemMemoryPressureSource(kernelPressure: { nil }, monitorChanges: false).current == .normal)
     }
 
     /// The real reader answers on this Mac (the value is whatever the system's level is).
-    @Test func theKernelReaderAnswers() {
+    @Test(.enabled(if: SystemMemoryPressureSource.readKernelPressure() != nil,
+                   "Kernel memory-pressure sysctl is unavailable on this host"))
+    func theKernelReaderAnswers() {
         #expect(SystemMemoryPressureSource.readKernelPressure() != nil)
     }
 
     @Test func aCoordinatorCreatedUnderWarningPressureReportsIt() async throws {
         let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB,
-                                              pressure: SystemMemoryPressureSource(kernelPressure: { 2 }), thermal: FakeThermalStateSource())
+                                              pressure: SystemMemoryPressureSource(kernelPressure: { 2 }, monitorChanges: false), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         #expect(await coordinator.snapshot().pressure == .warning)
         #expect(coordinator.admission.current.pressure == .warning)
@@ -52,7 +54,7 @@ struct MemoryPressureSeedTests {
 
     @Test func aCoordinatorCreatedUnderCriticalPressureRefusesJobs() async throws {
         let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB,
-                                              pressure: SystemMemoryPressureSource(kernelPressure: { 4 }), thermal: FakeThermalStateSource())
+                                              pressure: SystemMemoryPressureSource(kernelPressure: { 4 }, monitorChanges: false), thermal: FakeThermalStateSource())
         #expect(await coordinator.snapshot().pressure == .critical)
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)

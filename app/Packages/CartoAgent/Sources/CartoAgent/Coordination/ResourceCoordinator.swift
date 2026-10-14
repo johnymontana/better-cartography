@@ -90,7 +90,19 @@ public actor ResourceCoordinator {
     private struct HeldJob: Equatable {
         let bridge: EngineJobBridge.ID
         let jobID: String
+        var sequence: UInt64 = .max
+        var admittedAt: ContinuousClock.Instant = .now
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.bridge == rhs.bridge && lhs.jobID == rhs.jobID
+        }
     }
+
+    /// A visible render may delay an export/import by this much at warning pressure.
+    /// Afterward exports/imports remain serialized with each other, and may overlap
+    /// the existing render rather than cancelling or degrading the visible canvas.
+    public static let renderHoldLimit = Duration.seconds(1)
+    private var renderHoldWake: Task<Void, Never>?
 
     private enum WaitTarget {
         case generations(Set<GenerationHandle.ID>)
@@ -121,7 +133,7 @@ public actor ResourceCoordinator {
     private var pressureUnloadRunning = false
     private var downgradeProfiles: [ModelProfile.ID] = []
     private var bridges: [EngineJobBridge.ID: BridgeEntry] = [:]
-    /// Held exports and imports of every bridge, in hold order: released oldest first.
+    /// Held exports and imports of every bridge, sorted by shared admission sequence.
     private var held: [HeldJob] = []
     private var waits: [PendingWait] = []
     private var gateBusy = false
@@ -162,6 +174,7 @@ public actor ResourceCoordinator {
     deinit {
         pressureWatch.withLock { $0?.cancel() }
         thermalWatch.withLock { $0?.cancel() }
+        renderHoldWake?.cancel()
         broadcaster.finish()
     }
 
@@ -459,8 +472,10 @@ public actor ResourceCoordinator {
         switch message {
         case .attached(let control, let bridge):
             bridges[id] = BridgeEntry(control: control, bridge: bridge)
-        case .event(let event, let held):
-            jobChanged(id, event, held: held)
+        case .event(let event, let held, let admission):
+            jobChanged(id, event, held: held, admission: admission)
+        case .admissionsChanged:
+            releaseHeld()
         case .refused(let kind, let reason):
             guard bridges[id] != nil else { return }
             emit(.jobRefused(kind: kind, reason: reason))
@@ -481,11 +496,13 @@ public actor ResourceCoordinator {
         }
     }
 
-    private func jobChanged(_ id: EngineJobBridge.ID, _ event: JobEvent, held isHeld: Bool) {
+    private func jobChanged(_ id: EngineJobBridge.ID, _ event: JobEvent, held isHeld: Bool,
+                            admission stamp: AdmissionBox.Decision? = nil) {
         // Events of a detached (or never attached) bridge are stale.
         guard var entry = bridges[id] else { return }
         let job = event.job
-        let key = HeldJob(bridge: id, jobID: job.id)
+        let key = HeldJob(bridge: id, jobID: job.id,
+                          sequence: stamp?.sequence ?? .max, admittedAt: stamp?.admittedAt ?? .now)
         if job.state.isTerminal {
             entry.live.removeValue(forKey: job.id)
             entry.liveOrder.removeAll { $0 == job.id }
@@ -495,6 +512,7 @@ public actor ResourceCoordinator {
             entry.live[job.id] = job
             if isHeld, !held.contains(key) {
                 held.append(key)
+                held.sort { $0.sequence < $1.sequence }
                 let cause = pressureLevel == .normal && thermalLevel >= .serious
                     ? "thermal state \(thermalLevel)" : "memory pressure \(pressureLevel)"
                 emit(.jobHeld(jobID: job.id, reason: "\(cause): waiting for the running export, import or terrain render"))
@@ -507,64 +525,76 @@ public actor ResourceCoordinator {
         if job.state.isTerminal { checkWaits() }
     }
 
-    /// Whether heavy work is in flight in any attached engine: an export or import that
-    /// is live and not held (admitted or released, so also one that has not reported
-    /// `running` yet), or a running terrain render.
-    private var heavyWorkInFlight: Bool {
+    private var exportOrImportInFlight: Bool {
         bridges.contains { id, entry in
             entry.live.values.contains { job in
-                if job.kind == .terrainRender { return job.state.isRunning }
-                return job.kind.isHeavy && !held.contains(HeldJob(bridge: id, jobID: job.id))
+                job.kind.isHeavy && !held.contains(HeldJob(bridge: id, jobID: job.id))
             }
         }
     }
 
-    /// Let held jobs start, across every engine: all of them at normal pressure; at
-    /// warning the oldest one, once no heavy work is in flight anywhere (a released job
-    /// counts as in flight from its release, so a later event before its `running` one
-    /// does not release a second); none at critical.
-    ///
-    /// At warning both views must agree that nothing heavy is in flight (#565): this
-    /// actor's (it still has a job whose end event it has not handled) and the bridges'
-    /// `AdmissionBox` (it already counts a job admitted on another engine whose `queued`
-    /// event has not reached this actor). The box's held count is not part of the check:
-    /// it includes the job being released.
-    private func releaseHeld() {
-        guard !held.isEmpty else { return }
-        let releasing: [HeldJob]
-        let schedulingPressure = pressureLevel == .normal && thermalLevel >= .serious ? MemoryPressureLevel.warning : pressureLevel
-        switch schedulingPressure {
-        case .normal: releasing = held
-        case .warning:
-            let counts = admission.current
-            let busy = heavyWorkInFlight || counts.runningExportOrImportCount > 0 || counts.runningTerrainRenderCount > 0
-            releasing = busy ? [] : [held[0]]
-        case .critical: releasing = []
+    private var terrainWorkInFlight: Bool {
+        bridges.values.contains { entry in
+            entry.live.values.contains { $0.kind == .terrainRender && $0.state.isRunning }
         }
-        guard !releasing.isEmpty else { return }
-        held.removeAll { releasing.contains($0) }
-        for job in releasing {
+    }
+
+    /// FIFO is based on the sequence stamped under the shared admission lock, including
+    /// earlier requests whose queued event has not reached this actor. A missing pending
+    /// registration expires and wakes us; a later matching held event remains releasable.
+    private func releaseHeld() {
+        while let job = held.first {
+            let counts = admission.current
+            if let oldest = admission.oldestHeldSequence, oldest < job.sequence { return }
+            let constrained = pressureLevel == .warning || thermalLevel >= .serious
+            if pressureLevel == .critical { return }
+            if constrained {
+                // Both views must agree: one may still be waiting for an end/queued
+                // event the other already handled. Render-only holds are bounded.
+                if exportOrImportInFlight || counts.runningExportOrImportCount > 0 { return }
+                if terrainWorkInFlight || counts.runningTerrainRenderCount > 0 {
+                    let deadline = job.admittedAt + Self.renderHoldLimit
+                    if clock.now < deadline {
+                        scheduleRenderHoldWake(deadline)
+                        return
+                    }
+                }
+            }
+            held.removeFirst()
+            renderHoldWake?.cancel()
+            renderHoldWake = nil
             let entry = bridges[job.bridge]
-            // Counted in flight before it can start, in the bridge's admission count too.
             entry?.bridge?.markReleased(job.jobID)
             if entry?.control?.releaseJob(jobId: job.jobID) == true {
                 emit(.jobReleased(jobID: job.jobID))
+                if constrained { return }
             } else {
-                // Cancelled meanwhile, or its session gone: not in flight. A terminal
-                // event, if one comes, finds nothing to remove.
                 entry?.bridge?.forget(job.jobID)
                 if var entry {
                     entry.live.removeValue(forKey: job.jobID)
                     entry.liveOrder.removeAll { $0 == job.jobID }
                     bridges[job.bridge] = entry
                 }
+                checkWaits()
             }
         }
-        if releasing.contains(where: { bridges[$0.bridge]?.live[$0.jobID] == nil }) {
-            checkWaits()
-            // A forgotten job freed the slot it was given: the next one may go.
-            releaseHeld()
+        renderHoldWake?.cancel()
+        renderHoldWake = nil
+    }
+
+    private func scheduleRenderHoldWake(_ deadline: ContinuousClock.Instant) {
+        // A newly arrived earlier admission must also shorten an existing timer.
+        renderHoldWake?.cancel()
+        renderHoldWake = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: ContinuousClock()) }
+            catch { return }
+            await self?.renderHoldElapsed()
         }
+    }
+
+    private func renderHoldElapsed() {
+        renderHoldWake = nil
+        releaseHeld()
     }
 
     // MARK: - Pressure
