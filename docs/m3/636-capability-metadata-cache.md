@@ -49,6 +49,10 @@ claim that native/engine effects already issued can be rolled back.
 - Eight independent real Engine documents repeat the FFI metadata reads, mutate
   their owned parsed description and verify the exact original JSON/text remains.
 
+These Rust receipts were measured on base d8cd931 plus the cache change, before
+a clean rebase onto verified CI11 main 3485c85. The rebased code has no conflict
+and requires its current exact-merge CI gate.
+
 Focused session metadata regressions: **5 passed**, zero failures. Required
 `cargo fmt --all --check` and workspace clippy with `-D warnings` pass.
 GPU-required full workspace tests pass: **1711 passed**, zero failures, **8 ignored**
