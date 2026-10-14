@@ -16,6 +16,9 @@ public struct RoutingRequest: Sendable {
     }
 }
 
+/// Equal requests rank equally: `PhaseSwitch` carries the request its answer was ranked for.
+extension RoutingRequest: Equatable {}
+
 /// Ranks a phase's manifest tools for a request (#502). The candidates are the rows of
 /// the phase's domains and its pinned `defaults`; in order: explicitly requested
 /// operation ids; tool names or ids cited in the text; rows a request word names directly

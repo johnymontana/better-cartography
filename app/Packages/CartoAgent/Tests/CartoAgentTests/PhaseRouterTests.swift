@@ -69,7 +69,7 @@ struct PhaseRouterTests {
         #expect(answer.hasPrefix("phase output is active from the next turn; tools: discover_capabilities, inspect, switch_phase, ask_user, finish, "))
         #expect(answer.contains("export_raster_run"))
         let next = try #require(bridge.controls.takePhaseSwitch())
-        #expect(next == PhaseSwitch(phase: .output, reason: "export a PNG"))
+        #expect(next.phase == .output && next.reason == "export a PNG")
         #expect(bridge.controls.takePhaseSwitch() == nil)
         let after = Self.names(bridge.generationTools(phase: next.phase, request: RoutingRequest(text: next.reason)))
         #expect(after.contains("export_raster_run"))

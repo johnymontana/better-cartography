@@ -46,4 +46,17 @@ public struct ToolBridge: Sendable {
     public func generationTools(phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
         router.tools(for: phase, request: request)
     }
+
+    /// The tools a `switch_phase` answer promised: their names equal
+    /// `phaseSwitch.toolNames`, ranked for the same request (#564).
+    public func generationTools(for phaseSwitch: PhaseSwitch) -> [any Tool] {
+        router.tools(for: phaseSwitch.phase, request: phaseSwitch.request)
+    }
+
+    /// The next turn's tools: a pending `switch_phase` wins (taken, so it applies once),
+    /// else `phase` and `request`.
+    public func nextTurnTools(phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
+        if let phaseSwitch = controls.takePhaseSwitch() { return generationTools(for: phaseSwitch) }
+        return generationTools(phase: phase, request: request)
+    }
 }

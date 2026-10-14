@@ -41,11 +41,21 @@ public struct DiscoverCapabilitiesTool: Tool, Sendable {
     let invoker: any CapabilityInvoker
     let turn: TurnContext
 
+    /// Runs in the run's action slot, like every engine call of the run (#564).
     public func call(arguments: Arguments) async throws -> String {
-        list(domain: arguments.domain, state: arguments.state, query: arguments.query)
+        let (domain, state, query) = (arguments.domain, arguments.state, arguments.query)
+        let tool = self
+        return await turn.withActionSlot { _ in tool.unslottedList(domain: domain, state: state, query: query) }
     }
 
+    /// `call`, blocking: takes the run's action slot, so no other call of the run runs an
+    /// engine operation meanwhile (#564). Must not be called from inside a slot.
     public func list(domain: String?, state: String?, query: String?) -> String {
+        turn.withActionSlotSync { _ in unslottedList(domain: domain, state: state, query: query) }
+    }
+
+    /// The body; the caller holds the action slot.
+    func unslottedList(domain: String?, state: String?, query: String?) -> String {
         let key = turn.nextKey(operationID: name)
         var args: [String: JSONValue] = [:]
         if let domain = domain?.trimmingCharacters(in: .whitespaces).lowercased(), !domain.isEmpty {
@@ -116,11 +126,21 @@ public struct InspectTool: Tool, Sendable {
     let manifest: CapabilityManifest
     let turn: TurnContext
 
+    /// Runs in the run's action slot, like every engine call of the run (#564).
     public func call(arguments: Arguments) async throws -> String {
-        inspect(toolName: arguments.tool_name)
+        let toolName = arguments.tool_name
+        let tool = self
+        return await turn.withActionSlot { _ in tool.unslottedInspect(toolName: toolName) }
     }
 
+    /// `call`, blocking: takes the run's action slot, so no other call of the run runs an
+    /// engine operation meanwhile (#564). Must not be called from inside a slot.
     public func inspect(toolName: String) -> String {
+        turn.withActionSlotSync { _ in unslottedInspect(toolName: toolName) }
+    }
+
+    /// The body; the caller holds the action slot.
+    func unslottedInspect(toolName: String) -> String {
         let key = turn.nextKey(operationID: name)
         let trimmed = toolName.trimmingCharacters(in: .whitespacesAndNewlines)
         if ControlToolName.all.contains(trimmed) {
@@ -202,10 +222,12 @@ public struct SwitchPhaseTool: Tool, Sendable {
         guard let phase = ToolPhase(rawValue: raw.trimmingCharacters(in: .whitespaces).lowercased()) else {
             return "Unknown phase \(raw). Phases: \(ToolPhase.allCases.map(\.rawValue).joined(separator: ", "))."
         }
-        state.record(PhaseSwitch(phase: phase, reason: reason))
-        let names = ranking.domainTools(for: phase, request: RoutingRequest(text: reason)).map(\.name)
-        return "phase \(phase.rawValue) is active from the next turn; tools: "
-            + (ControlToolName.all + names).joined(separator: ", ")
+        // Ranked once: the answer and the next turn's tools come from the same request
+        // (`ToolBridge.generationTools(for:)`, #564).
+        let request = RoutingRequest(text: reason)
+        let names = ControlToolName.all + ranking.domainTools(for: phase, request: request).map(\.name)
+        state.record(PhaseSwitch(phase: phase, reason: reason, request: request, toolNames: names))
+        return "phase \(phase.rawValue) is active from the next turn; tools: " + names.joined(separator: ", ")
     }
 }
 

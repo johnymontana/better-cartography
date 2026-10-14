@@ -168,3 +168,5 @@ header comment and the covered-directory list, which otherwise fails on a new di
   `-AgentProbe` evidence (#41) keeps its meaning. The manifest-built `layer_tree_list` tool
   carries `id` and `parent_id` (round-trip test), so the layer list stays reachable with ids
   when the probe's tool is retired. No in-app check is required: no app source changed.
+
+> Revisions, unions, fences, fallbacks and the #329 handoff were hardened by #564; see `docs/m3/564-tool-bridge-hardening.md`.

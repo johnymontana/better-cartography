@@ -5,7 +5,8 @@ public enum ToolCatalogError: Error, Equatable {
     /// Two rows (or a row and a control tool) would get this tool name, so a call could
     /// reach the wrong operation.
     case duplicateName(String)
-    /// The engine could not describe a row its manifest lists.
+    /// The engine could not describe a row its manifest lists, or described it without a
+    /// parsable `argument_schema` object.
     case unknownOperation(String)
 }
 
@@ -34,7 +35,12 @@ public struct ToolCatalog: Sendable {
             } catch {
                 throw ToolCatalogError.unknownOperation(row.id)
             }
-            let schema = (try? JSONValue.parse(description))?["argument_schema"] ?? .object([:])
+            // A description without an `argument_schema` object is an engine bug: say so,
+            // never bridge it as a row without arguments (#564).
+            guard let schema = (try? JSONValue.parse(description))?["argument_schema"], case .object = schema else {
+                throw ToolCatalogError.unknownOperation(row.id)
+            }
+            // Never refused for its shape: the last fallback is every argument as JSON text.
             let bridged = try SchemaBridge.generationSchema(argumentSchema: schema, row: row)
             fallbacks += bridged.fallbacks.map { (row.id, $0.argument, $0.reason) }
             tools[name] = ManifestTool(row: row, bridged: bridged, invoker: invoker, turn: turn)

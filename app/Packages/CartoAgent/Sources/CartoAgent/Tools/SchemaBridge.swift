@@ -23,6 +23,14 @@ public struct BridgedSchema: Sendable {
 /// is ever rejected: an argument the SDK cannot take becomes a documented JSON-text
 /// string and is listed in `BridgedSchema.fallbacks`.
 public enum SchemaBridge {
+    /// What builds a whole row's `GenerationSchema`; tests replace it to reach the
+    /// fallbacks the macOS 27.0 SDK never takes on the real manifest.
+    typealias Assemble = (DynamicGenerationSchema, [DynamicGenerationSchema]) throws -> GenerationSchema
+
+    static func sdkAssemble(_ root: DynamicGenerationSchema, _ dependencies: [DynamicGenerationSchema]) throws -> GenerationSchema {
+        try GenerationSchema(root: root, dependencies: dependencies)
+    }
+
     public static func generationSchema(argumentSchema: JSONValue, row: CapabilityRow) throws -> BridgedSchema {
         try generationSchema(argumentSchema: argumentSchema, rowID: row.id, summary: row.summary,
                              order: row.arguments.map(\.name))
@@ -30,8 +38,24 @@ public enum SchemaBridge {
 
     /// `order` lists argument names in the row's order; properties it omits follow in
     /// name order.
+    ///
+    /// Never throws for a shape the SDK refuses (#564). Level 1: every argument typed,
+    /// except one the SDK refuses alone (JSON text). Level 2, when the whole row is
+    /// refused: every argument with dependencies becomes JSON text. Level 3, when that is
+    /// refused too: every argument is JSON text with no dependencies (reasons prefixed
+    /// "whole schema:"), a schema of string properties only. Level 4, if the SDK refuses
+    /// even that: a schema with no properties from `@Generable`, which cannot throw; every
+    /// argument is listed in `fallbacks` ("whole schema: no arguments could be bridged")
+    /// and a call sends `{}`, so the engine names what is missing. The engine still
+    /// validates every value; Swift never does.
     public static func generationSchema(argumentSchema: JSONValue, rowID: String, summary: String? = nil,
                                         order: [String] = []) throws -> BridgedSchema {
+        try generationSchema(argumentSchema: argumentSchema, rowID: rowID, summary: summary, order: order,
+                             assemble: sdkAssemble)
+    }
+
+    static func generationSchema(argumentSchema: JSONValue, rowID: String, summary: String? = nil,
+                                 order: [String] = [], assemble: Assemble) throws -> BridgedSchema {
         let properties = argumentSchema["properties"]?.objectValue ?? [:]
         let required = Set(argumentSchema["required"]?.arrayValue?.compactMap(\.stringValue) ?? [])
         let defs = argumentSchema["$defs"]?.objectValue ?? [:]
@@ -67,27 +91,57 @@ public enum SchemaBridge {
             for entry in converted { dependencies.merge(entry.dependencies) { first, _ in first } }
             let root = DynamicGenerationSchema(name: rootName, description: summary ?? argumentSchema["description"]?.stringValue,
                                                properties: converted.map(\.property))
-            return try GenerationSchema(root: root, dependencies: Array(dependencies.values))
+            return try assemble(root, Array(dependencies.values))
+        }
+        func bridged(_ schema: GenerationSchema) -> BridgedSchema {
+            BridgedSchema(rowID: rowID, schema: schema, jsonTextProperties: jsonText, fallbacks: fallbacks,
+                          argumentSchema: argumentSchema)
+        }
+        func fallBack(_ index: Int, reason: String) {
+            let name = converted[index].name
+            jsonText.insert(name)
+            fallbacks.append((name, reason))
+            converted[index] = (name, jsonTextProperty(name: name, schema: properties[name] ?? .object([:]),
+                                                       isRequired: required.contains(name)), [:])
         }
 
+        // Level 1: every argument typed that the SDK takes alone.
         do {
-            return BridgedSchema(rowID: rowID, schema: try build(), jsonTextProperties: jsonText, fallbacks: fallbacks,
-                                 argumentSchema: argumentSchema)
+            return bridged(try build())
         } catch {
-            // Arguments that compile alone but not together (a dependency name two of
-            // them define differently): every argument with dependencies falls back.
+            // Level 2. Arguments that compile alone but not together (a dependency name
+            // two of them define differently): every argument with dependencies falls back.
             let combined = reason(error)
-            for (index, entry) in converted.enumerated() where !entry.dependencies.isEmpty {
-                jsonText.insert(entry.name)
-                fallbacks.append((entry.name, "combined schema: \(combined)"))
-                let schema = properties[entry.name] ?? .object([:])
-                converted[index] = (entry.name, jsonTextProperty(name: entry.name, schema: schema,
-                                                                 isRequired: required.contains(entry.name)), [:])
+            for index in converted.indices where !converted[index].dependencies.isEmpty {
+                fallBack(index, reason: "combined schema: \(combined)")
             }
-            return BridgedSchema(rowID: rowID, schema: try build(), jsonTextProperties: jsonText, fallbacks: fallbacks,
+        }
+        do {
+            return bridged(try build())
+        } catch {
+            // Level 3: every argument is JSON text, with no dependencies.
+            let whole = reason(error)
+            for index in converted.indices where !jsonText.contains(converted[index].name) {
+                fallBack(index, reason: "whole schema: \(whole)")
+            }
+        }
+        do {
+            return bridged(try build())
+        } catch {
+            // Level 4, which no row of the real manifest reaches: the SDK refused even
+            // string properties (an odd root name, say). The tool takes no arguments; a
+            // call reaches the engine with `{}` and its validation error names what is
+            // missing, so one row's schema still never fails the bridge (#564).
+            let last = reason(error)
+            return BridgedSchema(rowID: rowID, schema: UnbridgedArguments.generationSchema, jsonTextProperties: [],
+                                 fallbacks: names.map { ($0, "whole schema: no arguments could be bridged: \(last)") },
                                  argumentSchema: argumentSchema)
         }
     }
+
+    /// The level-4 schema: no properties, from `@Generable`, so building it cannot throw.
+    @Generable
+    struct UnbridgedArguments {}
 
     /// A GenerationSchema name for an id: letters, digits and underscores.
     static func schemaName(_ id: String) -> String {

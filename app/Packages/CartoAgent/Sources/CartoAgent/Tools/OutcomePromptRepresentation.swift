@@ -37,7 +37,9 @@ public struct OutcomeRepresentation: PromptRepresentable, Sendable, Equatable {
 
     /// The lines in order; `text` joins them.
     public var lines: [String] {
-        var lines = ["outcome: \(outcome.tag)", "operation: \(operationID)"]
+        // Even the engine- and manifest-sourced tag and id go through `oneLine`, so the
+        // one-line, no-`</` invariant does not rest on where a value came from.
+        var lines = ["outcome: \(Self.oneLine(outcome.tag))", "operation: \(Self.oneLine(operationID))"]
         func add(_ key: String, _ value: String?) {
             guard let value else { return }
             lines.append("\(key): \(Self.oneLine(value))")
@@ -50,7 +52,8 @@ public struct OutcomeRepresentation: PromptRepresentable, Sendable, Equatable {
             add("revision", String(revision))
         case .validationError(let problems):
             for problem in problems {
-                lines.append("error: \(problem.path.isEmpty ? "\"\"" : problem.path) \(problem.code) \(Self.oneLine(problem.message))")
+                let path = problem.path.isEmpty ? "\"\"" : problem.path
+                lines.append("error: " + Self.oneLine("\(path) \(problem.code) \(problem.message)"))
             }
         case .staleRevision(let expected, let actual):
             add("expected", String(expected))
@@ -93,7 +96,9 @@ public struct OutcomeRepresentation: PromptRepresentable, Sendable, Equatable {
 
     public var promptRepresentation: Prompt { Prompt(text) }
 
+    /// A value as one line that cannot open or close a fence: every line break becomes a
+    /// space, then `Untrusted.defuse` (#564). Every `key: value` line goes through it.
     static func oneLine(_ s: String) -> String {
-        s.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
+        Untrusted.defuse(s.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: " "))
     }
 }
