@@ -30,6 +30,7 @@ enum MainMenu {
                   action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Settings…", action: nil, keyEquivalent: ",")
+        m.addItem(withTitle: "Models…", action: #selector(AppDelegate.showModels(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Hide Better Cartography", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = m.addItem(withTitle: "Hide Others",
