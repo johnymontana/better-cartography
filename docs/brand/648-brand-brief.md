@@ -1,6 +1,6 @@
 # Better Cartography — brand foundation
 
-Issue: #648 · Prepared 2026-10-14 · Status: **D + G visual direction selected by founder**
+Issue: #648 · Prepared 2026-10-14 · Status: **D + G visual direction and combined landing-page mockup approved**
 
 ## Expanded options
 
@@ -184,3 +184,25 @@ Remaining milestone dependencies: final identity (#649), approved content (#650)
 actual operator/domain and email-provider contract (#652), tested provider signup
 (#653), eligible alpha artifact (#654), site build (#655), and verified rollout (#656).
 Brand approval alone authorizes none of the external account or release actions.
+
+
+## Combined mockup approval — 2026-10-14
+
+After reviewing the combined D + G landing-page mockup, the founder said:
+“This loooks good. Let’s move on”. Treat the layout and overall visual treatment as
+approved for the next implementation phase. The mockup uses an editorial serif hero,
+warm paper, teal calls to action, detailed natural-color relief art, a three-column
+product introduction and compact FAQ. The original generated image remains in the
+project conversation; this document records the design decision, not an exact binary
+asset or a claim of app-rendered imagery.
+
+Retain the approved hierarchy and feeling while implementing responsive layouts and
+accessible controls. Refine the contour-landform symbol as editable vector artwork
+under #649. Production copy must correct the mockup's AI answer: Agents v1 is local
+models only, not optional local inference “where it makes sense”. Public alpha timing
+is unannounced; replace “soon” with availability verified against #654. Concept art
+must remain labeled or be replaced with verified product imagery under #650.
+
+Next: finish #648 review/merge, then #649 reusable identity assets and #650 website
+content. Approval of the mockup does not claim passing CI, a live signup provider,
+public distribution approval or completion of M2.1.
