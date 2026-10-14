@@ -1,0 +1,1 @@
+- Hugging Face model downloads resume from the interrupted offset: an install cancelled or killed mid-file asks for the rest of the staged file (`Range`) instead of starting it again, and every file is still checked against the catalog SHA-256 before it goes live (#541).
