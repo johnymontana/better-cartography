@@ -3409,9 +3409,10 @@ impl Session {
         id: &str,
         style: VectorStyle,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
-        style.validate()?;
+        // A stale layer, then a locked one, then the style's own problems.
         let current = self.vector_style(id)?;
         self.check_unlocked(Self::parse_id(id)?)?;
+        style.validate()?;
         if *current == style {
             return Ok(None);
         }
@@ -3632,12 +3633,15 @@ impl Session {
 
     /// [`apply_style_preset`](Self::apply_style_preset)'s checks and
     /// command. An unknown preset is a [`SessionError::Validation`]
-    /// `missing_target` at `/preset_id`.
+    /// `missing_target` at `/preset_id`, after the layer is found and
+    /// unlocked.
     pub(crate) fn prepare_style_preset(
         &self,
         id: &str,
         preset_id: &str,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        self.vector_style(id)?;
+        self.check_unlocked(Self::parse_id(id)?)?;
         let preset = library::preset(preset_id).ok_or_else(|| {
             let ids: Vec<&str> = library::presets().iter().map(|p| p.id.as_str()).collect();
             SessionError::Validation(vec![ValidationProblem {
@@ -3730,13 +3734,15 @@ impl Session {
     /// then prepared as [`set_style`](Self::set_style) prepares it (locks,
     /// unchanged). Fields the ops do not touch keep their values. The
     /// problems are a [`SessionError::Validation`]: each at its JSON
-    /// pointer under `/style` (in the patched document) or `/patch/<i>`.
+    /// pointer under `/style` (in the patched document) or `/patch/<i>`,
+    /// after the layer is found and unlocked.
     pub(crate) fn prepare_style_patch(
         &self,
         id: &str,
         ops: &[style_patch::StylePatchOp],
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let current = serde_json::to_value(self.vector_style(id)?)?;
+        self.check_unlocked(Self::parse_id(id)?)?;
         let patched =
             style_patch::apply_style_patch(&current, ops).map_err(SessionError::Validation)?;
         self.prepare_style(id, serde_json::from_value(patched)?)

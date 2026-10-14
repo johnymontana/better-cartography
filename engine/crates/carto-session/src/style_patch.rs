@@ -7,8 +7,9 @@
 //! is validated as every style surface validates a style: against
 //! `schemas/style.schema.json` (the registry's codes, each problem at
 //! `/style<pointer>`, a symbol layer without its `"type"` tag a `type`
-//! problem at the layer), for field names the style schema does not know
-//! (`unknown_field`, since the serde model would drop them), then as
+//! problem at the layer), for members the style model does not have where
+//! they are (`unknown_field`, since serde would drop them: a misspelling,
+//! or a stroke's `width` on a fill), then as
 //! [`VectorStyle`] with [`VectorStyle::validate`]. Nothing is committed
 //! here: [`Session::prepare_style_patch`](crate::Session) turns the result
 //! into the same command `layer.style.set` records, with its lock checks.
@@ -47,9 +48,20 @@ pub struct StylePatchOp {
     /// An RFC 6901 JSON pointer into the style document, such as
     /// `/rules/0/symbol/layers/1/width`; `""` is the whole document.
     pub path: String,
-    /// The new value, for `replace` and `add`; absent for `remove`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The new value, for `replace` and `add` (`null` is a value); absent
+    /// for `remove`.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub value: Option<Value>,
+}
+
+/// A member that is there, `null` included, is `Some`: only an absent
+/// `value` is `None` (serde's default).
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
 }
 
 /// The `$defs` of `schemas/style-patch.schema.json`.
@@ -228,51 +240,111 @@ fn style_validator() -> Result<&'static jsonschema::Validator, String> {
         .map_err(Clone::clone)
 }
 
-/// Every property name the style schema declares, anywhere.
-fn known_fields() -> &'static BTreeSet<String> {
-    static FIELDS: OnceLock<BTreeSet<String>> = OnceLock::new();
-    FIELDS.get_or_init(|| {
-        fn collect(v: &Value, out: &mut BTreeSet<String>) {
-            match v {
-                Value::Object(map) => {
-                    if let Some(Value::Object(props)) = map.get("properties") {
-                        out.extend(props.keys().cloned());
-                    }
-                    map.values().for_each(|v| collect(v, out));
+/// `schema` with every object schema closed (`unevaluatedProperties:
+/// false`), so a member serde would drop without a word is an error in the
+/// branch the value belongs to. A `$defs` entry that some schema extends
+/// with its own `properties` beside the `$ref` (a tagged symbol layer adds
+/// `"type"` to `FillSymbol`) stays open; the extending schema, and any
+/// other that refers to it (a marker's `stroke`), is closed instead: in
+/// draft 2020-12 it sees the properties the `$ref` evaluated.
+fn closed(mut schema: Value) -> Value {
+    fn extended(v: &Value, out: &mut BTreeSet<String>) {
+        match v {
+            Value::Object(map) => {
+                if map.contains_key("properties")
+                    && let Some(Value::String(r)) = map.get("$ref")
+                    && let Some(name) = r.strip_prefix("#/$defs/")
+                {
+                    out.insert(name.to_string());
                 }
-                Value::Array(items) => items.iter().for_each(|v| collect(v, out)),
-                _ => {}
+                map.values().for_each(|v| extended(v, out));
+            }
+            Value::Array(items) => items.iter().for_each(|v| extended(v, out)),
+            _ => {}
+        }
+    }
+    fn close(v: &mut Value, open_here: bool, open: &BTreeSet<String>) {
+        match v {
+            Value::Object(map) => {
+                let refers_to_open = matches!(
+                    map.get("$ref"),
+                    Some(Value::String(r))
+                        if r.strip_prefix("#/$defs/").is_some_and(|n| open.contains(n))
+                );
+                if !open_here
+                    && (map.contains_key("properties") || refers_to_open)
+                    && !map.contains_key("additionalProperties")
+                    && !map.contains_key("unevaluatedProperties")
+                {
+                    map.insert("unevaluatedProperties".into(), Value::Bool(false));
+                }
+                map.values_mut().for_each(|v| close(v, false, open));
+            }
+            Value::Array(items) => items.iter_mut().for_each(|v| close(v, false, open)),
+            _ => {}
+        }
+    }
+    let mut open = BTreeSet::new();
+    extended(&schema, &mut open);
+    if let Value::Object(map) = &mut schema {
+        for (key, v) in map.iter_mut() {
+            if key == "$defs" {
+                if let Value::Object(defs) = v {
+                    for (name, def) in defs.iter_mut() {
+                        close(def, open.contains(name), &open);
+                    }
+                }
+            } else {
+                close(v, false, &open);
             }
         }
-        let mut out = BTreeSet::new();
-        if let Ok(schema) = serde_json::to_value(carto_core::schema::style()) {
-            collect(&schema, &mut out);
+        if map.contains_key("properties") && !map.contains_key("unevaluatedProperties") {
+            map.insert("unevaluatedProperties".into(), Value::Bool(false));
         }
-        out
-    })
+    }
+    schema
 }
 
-/// The members of objects in `v` (at `pointer`) whose name the style schema
-/// does not know: what serde would drop without a word.
-fn unknown_fields(v: &Value, pointer: &str, out: &mut Vec<ValidationProblem>) {
-    match v {
-        Value::Object(map) => {
-            for (k, child) in map {
-                let p = format!("{pointer}/{}", k.replace('~', "~0").replace('/', "~1"));
-                if known_fields().contains(k) {
-                    unknown_fields(child, &p, out);
-                } else {
-                    out.push(problem(p, "unknown_field", format!("unknown field {k:?}")));
-                }
-            }
-        }
-        Value::Array(items) => {
-            for (i, child) in items.iter().enumerate() {
-                unknown_fields(child, &format!("{pointer}/{i}"), out);
-            }
-        }
-        _ => {}
+/// The style schema with every object closed ([`closed`]): what finds, in a
+/// document the style schema accepts, the members serde would drop: a field
+/// no style has, or one of another kind of value (`width` on a fill).
+fn closed_style_validator() -> Result<&'static jsonschema::Validator, String> {
+    static VALIDATOR: OnceLock<Result<jsonschema::Validator, String>> = OnceLock::new();
+    VALIDATOR
+        .get_or_init(|| {
+            let schema =
+                serde_json::to_value(carto_core::schema::style()).map_err(|e| e.to_string())?;
+            jsonschema::validator_for(&closed(schema)).map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+/// `doc` validated as a vector style document, each problem at
+/// `/style<pointer>`: against the style schema, then (when that passes)
+/// for members the style model does not have where they are
+/// (`unknown_field`), then as [`VectorStyle`] with
+/// [`VectorStyle::validate`] (a `range` problem at `/style`).
+pub(crate) fn validate_style_document(doc: &Value) -> Result<VectorStyle, Vec<ValidationProblem>> {
+    let engine = |e: String| vec![problem("/style".into(), "engine", e)];
+    let mut problems = schema_problems(style_validator().map_err(engine)?, doc, "/style");
+    if problems.is_empty() {
+        problems = schema_problems(closed_style_validator().map_err(engine)?, doc, "/style");
     }
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    let style: VectorStyle = serde_json::from_value(doc.clone()).map_err(|e| {
+        vec![problem(
+            "/style".into(),
+            "type",
+            StyleError::from(e).to_string(),
+        )]
+    })?;
+    style
+        .validate()
+        .map_err(|e| vec![problem("/style".into(), "range", e.to_string())])?;
+    Ok(style)
 }
 
 /// The style document `current` with `ops` applied in order, validated as a
@@ -291,24 +363,7 @@ pub fn apply_style_patch(
     for (i, op) in ops.iter().enumerate() {
         apply_op(&mut doc, i, op).map_err(|p| vec![p])?;
     }
-    let validator = style_validator().map_err(|e| vec![problem("/style".into(), "engine", e)])?;
-    let mut problems = schema_problems(validator, &doc, "/style");
-    if problems.is_empty() {
-        unknown_fields(&doc, "/style", &mut problems);
-    }
-    if !problems.is_empty() {
-        return Err(problems);
-    }
-    let style: VectorStyle = serde_json::from_value(doc.clone()).map_err(|e| {
-        vec![problem(
-            "/style".into(),
-            "type",
-            StyleError::from(e).to_string(),
-        )]
-    })?;
-    style
-        .validate()
-        .map_err(|e| vec![problem("/style".into(), "range", e.to_string())])?;
+    validate_style_document(&doc)?;
     Ok(doc)
 }
 
@@ -400,6 +455,10 @@ mod tests {
                 ("/patch/0/value", "unknown_field"),
             ),
             (vec![op(Remove, "", None)], ("/patch/0/path", "range")),
+            (
+                vec![op(Remove, "/rules/0/name", Some(Value::Null))],
+                ("/patch/0/value", "unknown_field"),
+            ),
         ] {
             let problems = apply_style_patch(&current, &ops).unwrap_err();
             assert_eq!(codes(&problems), [expected], "{ops:?}");
@@ -464,6 +523,153 @@ mod tests {
         // The whole document's shape.
         let problems = refused(vec![op(Replace, "/rules", Some(json!(3)))]);
         assert_eq!(codes(&problems), [("/style/rules", "type")]);
+    }
+
+    #[test]
+    fn a_null_value_is_a_value() {
+        use StylePatchKind::*;
+        // JSON null is what an absent value looks like to plain serde; the
+        // op tells them apart.
+        let parsed: StylePatchOp =
+            serde_json::from_value(json!({"op": "replace", "path": "/a", "value": null})).unwrap();
+        assert_eq!(parsed.value, Some(Value::Null));
+        let parsed: StylePatchOp =
+            serde_json::from_value(json!({"op": "remove", "path": "/a"})).unwrap();
+        assert_eq!(parsed.value, None);
+        let patched = apply_style_patch(
+            &polygon(),
+            &[
+                op(Add, "/rules/0/filter", Some(json!("pop > 1"))),
+                op(Replace, "/rules/0/filter", Some(Value::Null)),
+                op(Add, "/rules/0/max_scale", Some(Value::Null)),
+            ],
+        )
+        .unwrap();
+        assert_eq!(patched["rules"][0]["filter"], Value::Null);
+        let style: VectorStyle = serde_json::from_value(patched).unwrap();
+        assert_eq!(style.rules[0].filter, None);
+    }
+
+    #[test]
+    fn nested_problems_are_at_the_leaf() {
+        use StylePatchKind::*;
+        let current = polygon();
+        let refused = |value: Value| {
+            apply_style_patch(
+                &current,
+                &[op(Add, "/rules/0/symbol/layers/-", Some(value))],
+            )
+            .unwrap_err()
+        };
+        let layer = "/style/rules/0/symbol/layers/2";
+        for (value, path, code) in [
+            // An Option<LabelHalo>: neither the null branch nor a tag.
+            (
+                json!({"type": "label", "text": "x", "halo": {"color": "#ffffff", "width": "x"}}),
+                format!("{layer}/halo/width"),
+                "type",
+            ),
+            // A tagged Placement inside an Option.
+            (
+                json!({"type": "label", "text": "x", "placement": {"type": "point", "offset": "bad"}}),
+                format!("{layer}/placement/offset"),
+                "type",
+            ),
+            // An Option<StrokeSymbol> of a marker.
+            (
+                json!({"type": "marker", "shape": "circle", "size": 4, "fill": "#000000",
+                       "stroke": {"color": "#000000", "width": "x"}}),
+                format!("{layer}/stroke/width"),
+                "type",
+            ),
+            // An expression object without its sql.
+            (
+                json!({"type": "fill", "color": {"sqll": "'#ff0000'"}}),
+                format!("{layer}/color/sql"),
+                "missing_required",
+            ),
+        ] {
+            let problems = refused(value.clone());
+            assert_eq!(codes(&problems), [(path.as_str(), code)], "{value}");
+            assert!(!problems[0].message.contains("tag"), "{problems:?}");
+        }
+        // A placement of a kind there is not: the tag wording, at the value.
+        let problems = refused(json!({"type": "label", "text": "x", "placement": {"type": "arc"}}));
+        assert_eq!(
+            codes(&problems),
+            [(format!("{layer}/placement").as_str(), "type")]
+        );
+        assert!(problems[0].message.contains("not a kind"), "{problems:?}");
+    }
+
+    #[test]
+    fn a_field_of_another_kind_is_not_dropped() {
+        use StylePatchKind::*;
+        let current = polygon();
+        let refused = |ops: Vec<StylePatchOp>| apply_style_patch(&current, &ops).unwrap_err();
+        // Layer 0 of the default polygon style is a fill: width is a stroke's.
+        let problems = refused(vec![op(
+            Add,
+            "/rules/0/symbol/layers/0/width",
+            Some(json!(2)),
+        )]);
+        assert_eq!(
+            codes(&problems),
+            [("/style/rules/0/symbol/layers/0/width", "unknown_field")]
+        );
+        let problems = refused(vec![op(Add, "/rules/0/spacing", Some(json!(3)))]);
+        assert_eq!(
+            codes(&problems),
+            [("/style/rules/0/spacing", "unknown_field")]
+        );
+        let problems = refused(vec![op(
+            Add,
+            "/rules/0/symbol/layers/-",
+            Some(json!({"type": "fill", "color": "#ff0000", "width": 2})),
+        )]);
+        assert_eq!(
+            codes(&problems),
+            [("/style/rules/0/symbol/layers/2/width", "unknown_field")]
+        );
+        // A marker's stroke is a StrokeSymbol without the tag.
+        let problems = refused(vec![op(
+            Add,
+            "/rules/0/symbol/layers/-",
+            Some(
+                json!({"type": "marker", "shape": "circle", "size": 4, "fill": "#000000",
+                        "stroke": {"color": "#000000", "width": 1, "colour": "#ffffff"}}),
+            ),
+        )]);
+        assert_eq!(
+            codes(&problems),
+            [(
+                "/style/rules/0/symbol/layers/2/stroke/colour",
+                "unknown_field"
+            )]
+        );
+        // Every field a style has still passes: the defaults of every kind.
+        use carto_core::library::{self, SymbolLayerKind as K};
+        for kind in [
+            K::Fill,
+            K::Hatch,
+            K::Pattern,
+            K::Stroke,
+            K::Marker,
+            K::Label,
+        ] {
+            let layer = serde_json::to_value(library::new_symbol_layer(kind, &["name"])).unwrap();
+            apply_style_patch(
+                &current,
+                &[op(Add, "/rules/0/symbol/layers/-", Some(layer))],
+            )
+            .unwrap_or_else(|p| panic!("{kind:?}: {p:?}"));
+        }
+        // And every preset's whole style.
+        for preset in library::presets() {
+            let style = serde_json::to_value(library::fit_preset(preset, &["name"])).unwrap();
+            apply_style_patch(&current, &[op(Replace, "", Some(style))])
+                .unwrap_or_else(|p| panic!("{}: {p:?}", preset.id));
+        }
     }
 
     #[test]

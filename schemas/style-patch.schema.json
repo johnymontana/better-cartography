@@ -24,7 +24,7 @@
           "type": "string"
         },
         "value": {
-          "description": "The new value, for `replace` and `add`; absent for `remove`."
+          "description": "The new value, for `replace` and `add` (`null` is a value); absent\nfor `remove`."
         }
       },
       "additionalProperties": false,

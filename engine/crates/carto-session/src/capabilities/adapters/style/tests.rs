@@ -758,6 +758,50 @@ fn style_edits_refuse_stale_and_locked_layers() {
         ),
         labels
     );
+    // A bad argument is the layer's problem first: stale, then locked.
+    let bad: Vec<(&str, ArgsOf)> = vec![
+        (
+            "style.preset.apply",
+            Box::new(|id| json!({"layer_id": id, "preset_id": "no-such-preset"})),
+        ),
+        (
+            "layer.style.set_patch",
+            Box::new(|id| {
+                json!({"layer_id": id, "patch": [
+                    {"op": "replace", "path": "/rules/0/symbol/layers/1/width", "value": "x"}]})
+            }),
+        ),
+        (
+            "layer.style.set_patch",
+            Box::new(
+                |id| json!({"layer_id": id, "patch": [{"op": "replace", "path": "/nope", "value": 1}]}),
+            ),
+        ),
+    ];
+    for (row, args) in &bad {
+        let stale = invoke(&mut s, row, args(STALE));
+        assert_eq!(
+            problems(&stale),
+            [("/layer_id".into(), "missing_target".into())],
+            "{row}"
+        );
+        let locked = invoke(&mut s, row, args(&b));
+        assert_eq!(
+            locked,
+            Outcome::Denied {
+                reason_code: "prerequisite.unlocked".into(),
+                scope: (*row).into()
+            },
+            "{row}"
+        );
+        let refused = invoke(&mut s, row, args(&a));
+        assert!(
+            matches!(refused, Outcome::ValidationError { .. }),
+            "{row}: {}",
+            refused.to_json()
+        );
+        assert_eq!(s.revision(), revision, "{row}");
+    }
     assert!(s.take_change_events().is_empty());
     // The unlocked twin with the same name takes each edit.
     for (row, args) in &edits {

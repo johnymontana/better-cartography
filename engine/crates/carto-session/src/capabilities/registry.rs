@@ -529,10 +529,13 @@ fn problem(path: String, code: &str, message: String) -> ValidationProblem {
 /// Every problem `validator` finds in `instance`, each at `prefix` and the
 /// JSON pointer of the value it is about, with the registry's codes:
 /// `unknown_field`, `missing_required`, `type`, `range`, `enum` or
-/// `format`. A value matching no branch of a `oneOf`/`anyOf` (a tagged
-/// union such as a style's symbol layer) is reported inside the one branch
-/// whose `"type"` tag it carries; with no such branch (the tag missing or
-/// unknown) it is a `type` problem at the value itself.
+/// `format`. A value matching no branch of a `oneOf`/`anyOf` is reported
+/// inside the one branch it was meant for: branches for another JSON type
+/// (an `Option`'s `null`, an expression's constant beside its `{"sql"}`
+/// object) are left out, and of a tagged union (a style's symbol layer, a
+/// label placement) the branch whose `"type"` tag the value carries. With
+/// no such branch it is a `type` problem at the value itself, saying the
+/// tag is missing or unknown when every branch it could be is tagged.
 pub(crate) fn schema_problems(
     validator: &jsonschema::Validator,
     instance: &Value,
@@ -586,21 +589,33 @@ fn push_problems(
         K::OneOfNotValid { context } | K::AnyOf { context } => {
             let at = e.instance_path().to_string();
             let tag = format!("{at}/type");
-            let has_tag = e.instance().get("type").is_some();
-            // The branches whose tag the value carries: none of their
-            // problems is about the tag.
-            let matching: Vec<&Vec<jsonschema::ValidationError<'static>>> = context
+            // A problem about the `"type"` tag: the branch is for another
+            // kind of value (or the value has no tag).
+            let about_tag = |b: &jsonschema::ValidationError<'_>| {
+                let p = b.instance_path().to_string();
+                p == tag
+                    || (p == at
+                        && matches!(b.kind(), K::Required { property } if property == "type"))
+            };
+            // Branches for another JSON type altogether (an Option's
+            // `null`, an expression's number or string beside its `{sql}`
+            // object) say nothing about the value; leave them out.
+            let candidates: Vec<&Vec<jsonschema::ValidationError<'static>>> = context
                 .iter()
                 .filter(|branch| {
-                    has_tag
-                        && !branch.iter().any(|b| {
-                            let p = b.instance_path().to_string();
-                            p == tag
-                                || (p == at
-                                    && matches!(b.kind(), K::Required { property } if property == "type"))
-                        })
+                    !branch.iter().all(|b| {
+                        matches!(b.kind(), K::Type { .. }) && b.instance_path().to_string() == at
+                    })
                 })
                 .collect();
+            // The branches whose tag the value carries (every candidate,
+            // when the union is not tagged).
+            let matching: Vec<_> = candidates
+                .iter()
+                .filter(|branch| !branch.iter().any(about_tag))
+                .collect();
+            let tagged = !candidates.is_empty()
+                && candidates.iter().all(|branch| branch.iter().any(about_tag));
             if let [branch] = matching.as_slice()
                 && !branch.is_empty()
             {
@@ -608,13 +623,13 @@ fn push_problems(
                     push_problems(b, prefix, problems);
                 }
             } else {
-                let message = match e.instance().get("type") {
-                    None if e.instance().is_object() => format!(
+                let message = match (tagged, e.instance().get("type")) {
+                    (true, None) => format!(
                         "{} has no \"type\" tag saying which kind it is",
                         e.instance()
                     ),
-                    Some(t) => format!("{t} is not a kind this value may be ({message})"),
-                    None => message,
+                    (true, Some(t)) => format!("{t} is not a kind this value may be ({message})"),
+                    (false, _) => message,
                 };
                 problems.push(problem(path, "type", message));
             }
