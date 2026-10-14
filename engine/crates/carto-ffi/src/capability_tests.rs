@@ -144,6 +144,16 @@ const EXCLUDED: &[(&str, &str)] = &[
         "Engine.grant_scope_json",
         "authorization is granted by the host from the user's own act; an agent never calls it",
     ),
+    (
+        "Engine.set_job_admission",
+        "app plumbing: installs the resource coordinator's admission hook (#325); policy, not a \
+         user operation, like the excluded Session.set_job_admission",
+    ),
+    (
+        "Engine.release_job",
+        "app plumbing: the resource coordinator lets a job it held start (#325) when the running \
+         work ends or pressure eases; an agent never releases a hold",
+    ),
 ];
 
 #[test]

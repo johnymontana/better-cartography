@@ -638,6 +638,8 @@ pub struct Engine {
     change_observer: Mutex<Option<std::sync::Arc<dyn ChangeObserver>>>,
     /// What `set_job_observer` set; kept across sessions like `observer`.
     job_observer: Mutex<Option<std::sync::Arc<dyn JobObserver>>>,
+    /// What `set_job_admission` set; kept across sessions like `job_observer`.
+    job_admission: Mutex<Option<std::sync::Arc<dyn jobs::JobAdmission>>>,
     /// The current session's job registry, replaced with the session, so
     /// `cancel_job` and the export jobs reach it without the engine lock.
     jobs: jobs::CurrentRegistry,
@@ -671,6 +673,9 @@ impl Engine {
         }
         if let Ok(root) = self.job_journal_directory.lock() {
             session.set_job_journal_directory(root.clone());
+        }
+        if let Ok(admission) = self.job_admission.lock() {
+            session.set_job_admission(jobs::admission_relay(admission.clone()));
         }
         if let Ok(mut s) = self.session.lock() {
             // Revert reopens the same document: its revision moves on, with
@@ -822,6 +827,7 @@ impl Engine {
             observer: Mutex::new(None),
             change_observer: Mutex::new(None),
             job_observer: Mutex::new(None),
+            job_admission: Mutex::new(None),
             jobs: jobs::CurrentRegistry::new(jobs),
             outbox: Mutex::new(Outbox::default()),
             job_journal_directory: Mutex::new(None),
