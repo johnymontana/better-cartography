@@ -1048,3 +1048,67 @@ Terrain v2 rows (`terrain.retouch.apply|remove`, `terrain.source.set`,
 - `terrain.node.list` is `Session::terrain_editor_node_summaries` (moved from the FFI,
   which now maps it), `terrain.catalog.list` returns `{"catalog", "default_node"}` and
   `terrain.node.describe` `{"key", "parameters", "ports", "effective_details"}`.
+
+**Amended 2026-10-14 (#327).** Style editing and feature-level label control are
+`implemented` through `invoke`, one `Session` call each (handlers in
+`capabilities/adapters/style.rs` and `adapters/label.rs`), with no Swift style logic.
+
+- Rows flipped to `implemented` (ids, arguments and versions unchanged):
+  `style.simple.get`/`set`, `style.sql.check`, `style.sql_helper.list`,
+  `style.preset.list`/`apply`, `style.ramp.list`, `style.swatch.list`,
+  `style.symbol_default.get` (a tagged `SymbolLayer`), `style.raster.get`/`set`,
+  `layer.style.get` (exactly `Session::style_json`: a vector style, or a raster layer's
+  raster style), `layer.style.set` (vector layers only; its summary says so and it gains
+  the `vector_layer` prerequisite; a raster layer is `denied prerequisite.vector_layer`
+  and takes `style.raster.set`), `label.override.list`/`set`/`remove`,
+  `label.layer_overrides.remove`, `label.placed.list` (`[]` before a canvas frame) and
+  `label.anchor.get` (`denied prerequisite.metal_device` before a frame). `SimpleStyle`
+  serializes as `{"fill", "stroke", "width"}`.
+- New row `layer.style.set_patch {layer_id, patch: [StylePatchOp]}` (action,
+  `reversible_edit`, version 1): `{"op": "replace"|"add"|"remove", "path": <RFC 6901
+  pointer into the style document>, "value"?}`, schema
+  `schemas/style-patch.schema.json#/$defs/StylePatchOp`. The ops apply in order to the
+  style JSON (`carto_session::style_patch::apply_style_patch`); the result is validated
+  against `schemas/style.schema.json`, for field names the style schema does not declare
+  (serde would drop them), and as `VectorStyle` with `validate()`, then goes through
+  `Session::prepare_style_patch` → `prepare_style` (locks, the unchanged test). Values
+  the patch does not touch serialize byte for byte as before.
+- New row `view.feature.query {layer_ids?, point?: [x, y], tolerance?, rect?: Bbox,
+  limit? (default 100, 1–1000)}` (inspect) → `{"features": [{"layer_id", "feature_id"}],
+  "truncated"}`, from `Session::features_at(layer_ids, FeatureProbe, limit) ->
+  FeatureHits` and `Database::features_at`: coordinates in the map CRS (the host
+  context's `view_extent` space), geometry reprojected to it, `ST_DWithin` for a point,
+  `ST_Intersects` for a rectangle, bound parameters only; layer tree order top-most first
+  (named layers whatever their visibility, otherwise every visible vector layer of the
+  project database), then `rowid` ascending. Feature ids are the `rowid`s that
+  `table.page.query`, `label.override.*`, the host context and `view.feature_extent.get`
+  use. Exactly one of `point`/`rect`, else `missing_required` at `/point`.
+- Error contract shared by every style surface: a problem inside a style document is a
+  `validation_error` at `/style<pointer>` with the registry's codes; a value matching no
+  branch of a tagged union (`oneOf`/`anyOf`) is reported inside the branch whose `"type"`
+  tag it carries, and with no such branch (the tag missing or unknown, e.g. an untagged
+  symbol layer) it is `type` at the value itself
+  (`/style/rules/<r>/symbol/layers/<i>`). This mapping (`registry::schema_problems`)
+  serves every row's argument validation. `VectorStyle::validate_with_path` supplies
+  the same semantic checks as `validate`
+  and preserves the failing field (including rule/symbol indexes, nested marker
+  strokes, gradient stop indexes and expression `/sql` members). Semantic refusals
+  are `range` at `/style<pointer>` for whole-style, simple-style and patch edits;
+  change-set preparation retains them under `/steps/<i>/arguments`. Legacy
+  `SessionError::Style` maps to `type` (JSON that is no style) or `range` at `/style`; the new
+  `SessionError::Validation(Vec<ValidationProblem>)` carries engine-side problems at
+  their pointers (an unknown preset is `missing_target` at `/preset_id`, a patch op
+  problem is at `/patch/<i>/path`). Stale `layer_id` → `missing_target`; locked →
+  `denied prerequisite.unlocked`; nothing commits in any of these cases. A change-set
+  step's such problems are reported at `/steps/<i>/arguments<pointer>`.
+- Change-set steps (#44): `STEP_ROWS`/`STEP_PREPARERS` gain, at the end and in this
+  order, `style.simple.set`, `style.raster.set`, `style.preset.apply`,
+  `label.layer_overrides.remove`, `layer.style.set_patch` (preparers
+  `Session::prepare_simple_style`, `prepare_raster_style`, `prepare_style_preset`,
+  `prepare_clear_label_overrides`, `prepare_style_patch`). Step paths: `/style` (value:
+  the whole style JSON), `/raster_style` (the `RasterStyle` JSON), `/labels` (the
+  layer's whole override map `{"<feature_id>": LabelOverride}`). `inverse` returns
+  `Vec<(row, arguments)>`: `/style` reverts as one `layer.style.set`, `/raster_style` as
+  `style.raster.set`, `/labels` as one `label.override.set` per recorded override.
+- `style.raster.set` reads raster metadata (file or network I/O) inside `invoke`, under
+  the engine lock, as `Session::set_raster_style` does; it is not a job.

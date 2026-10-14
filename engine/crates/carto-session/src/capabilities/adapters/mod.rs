@@ -11,9 +11,11 @@ mod changeset;
 mod document;
 mod eval;
 mod host;
+mod label;
 mod layer;
 mod meta;
 mod policy;
+mod style;
 mod terrain;
 
 pub(super) const LISTS: &[&[(&str, Handler)]] = &[
@@ -26,4 +28,6 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     agent::HANDLERS,
     changeset::HANDLERS,
     terrain::HANDLERS,
+    style::HANDLERS,
+    label::HANDLERS,
 ];

@@ -360,36 +360,45 @@ impl VectorStyle {
     /// ranges are ordered, and gradients have 2 to 8 stops at ascending
     /// offsets in 0..1 and a finite angle.
     pub fn validate(&self) -> Result<(), StyleError> {
-        for rule in &self.rules {
+        self.validate_with_path()
+            .map_err(|problem| StyleError::Invalid(problem.message))
+    }
+
+    /// The same semantic checks as [`validate`](Self::validate), with the
+    /// offending field's RFC 6901 pointer relative to this style document.
+    /// Rule and symbol indexes identify the field even when names repeat.
+    pub fn validate_with_path(&self) -> Result<(), StyleValidationProblem> {
+        for (r, rule) in self.rules.iter().enumerate() {
             let name = rule.name.as_str();
             if let (Some(min), Some(max)) = (rule.min_scale, rule.max_scale)
                 && min > max
             {
-                return Err(StyleError::invalid(
+                return Err(StyleValidationProblem::invalid(
                     name,
+                    format!("/rules/{r}/min_scale"),
                     format!("min_scale {min} is larger than max_scale {max}"),
                 ));
             }
-            for layer in &rule.symbol.layers {
-                match layer {
-                    SymbolLayer::Fill(f) => {
-                        check_sql(name, "fill color", &f.color)?;
-                        if let Some(g) = &f.gradient {
-                            g.validate(name, "fill")?;
-                        }
-                    }
-                    SymbolLayer::Hatch(h) => h.validate(name)?,
-                    SymbolLayer::Pattern(p) => p.validate(name)?,
+            for (i, layer) in rule.symbol.layers.iter().enumerate() {
+                let result = match layer {
+                    SymbolLayer::Fill(f) => check_sql(name, "fill color", &f.color, "/color")
+                        .and_then(|()| match &f.gradient {
+                            Some(g) => g.validate(name, "fill").map_err(|e| e.at("/gradient")),
+                            None => Ok(()),
+                        }),
+                    SymbolLayer::Hatch(h) => h.validate(name),
+                    SymbolLayer::Pattern(p) => p.validate(name),
                     SymbolLayer::Stroke(s) => {
-                        check_stroke(name, s)?;
-                        if let Some(g) = &s.gradient {
-                            g.validate(name, "stroke")?;
-                        }
+                        check_stroke(name, s).and_then(|()| match &s.gradient {
+                            Some(g) => g.validate(name, "stroke").map_err(|e| e.at("/gradient")),
+                            None => Ok(()),
+                        })
                     }
-                    SymbolLayer::Marker(m) => m.validate(name)?,
-                    SymbolLayer::SvgMarker(m) => m.validate(name)?,
-                    SymbolLayer::Label(l) => l.validate(name)?,
-                }
+                    SymbolLayer::Marker(m) => m.validate(name),
+                    SymbolLayer::SvgMarker(m) => m.validate(name),
+                    SymbolLayer::Label(l) => l.validate(name),
+                };
+                result.map_err(|e| e.at(&format!("/rules/{r}/symbol/layers/{i}")))?;
             }
         }
         Ok(())
@@ -497,62 +506,100 @@ fn first_marker_mut(layers: &mut [SymbolLayer]) -> Option<&mut MarkerSymbol> {
     })
 }
 
-fn check_sql<T>(rule: &str, what: &str, e: &Expr<T>) -> Result<(), StyleError> {
+fn check_sql<T>(
+    rule: &str,
+    what: &str,
+    e: &Expr<T>,
+    path: &str,
+) -> Result<(), StyleValidationProblem> {
     match e.sql() {
-        Some(sql) if sql.trim().is_empty() => Err(StyleError::invalid(
+        Some(sql) if sql.trim().is_empty() => Err(StyleValidationProblem::invalid(
             rule,
+            format!("{path}/sql"),
             format!("{what} has an empty SQL expression"),
         )),
         _ => Ok(()),
     }
 }
 
-fn check_length(rule: &str, what: &str, e: &Expr<f64>) -> Result<(), StyleError> {
-    check_sql(rule, what, e)?;
+fn check_length(
+    rule: &str,
+    what: &str,
+    e: &Expr<f64>,
+    path: &str,
+) -> Result<(), StyleValidationProblem> {
+    check_sql(rule, what, e, path)?;
     match e.constant() {
-        Some(v) if !v.is_finite() || *v < 0.0 => Err(StyleError::invalid(
+        Some(v) if !v.is_finite() || *v < 0.0 => Err(StyleValidationProblem::invalid(
             rule,
+            path,
             format!("{what} must be a non-negative number, got {v}"),
         )),
         _ => Ok(()),
     }
 }
 
-fn check_stroke(rule: &str, s: &StrokeSymbol) -> Result<(), StyleError> {
-    check_sql(rule, "stroke color", &s.color)?;
-    check_length(rule, "stroke width", &s.width)?;
+fn check_stroke(rule: &str, s: &StrokeSymbol) -> Result<(), StyleValidationProblem> {
+    check_sql(rule, "stroke color", &s.color, "/color")?;
+    check_length(rule, "stroke width", &s.width, "/width")?;
     if let Some(dash) = &s.dash
-        && dash.iter().any(|d| !d.is_finite() || *d < 0.0)
+        && let Some(i) = dash.iter().position(|d| !d.is_finite() || *d < 0.0)
     {
-        return Err(StyleError::invalid(
+        return Err(StyleValidationProblem::invalid(
             rule,
+            format!("/dash/{i}"),
             "dash lengths must be non-negative numbers",
         ));
     }
-    check_sql(rule, "stroke offset", &s.offset)?;
+    check_sql(rule, "stroke offset", &s.offset, "/offset")?;
     if let Some(v) = s.offset.constant()
         && !v.is_finite()
     {
-        return Err(StyleError::invalid(
+        return Err(StyleValidationProblem::invalid(
             rule,
+            "/offset",
             format!("stroke offset must be a finite number, got {v}"),
         ));
     }
     if s.smooth > MAX_SMOOTH {
-        return Err(StyleError::invalid(
+        return Err(StyleValidationProblem::invalid(
             rule,
+            "/smooth",
             format!("stroke smooth must be 0 to {MAX_SMOOTH}, got {}", s.smooth),
         ));
     }
     if let Some(arrows) = &s.arrows
         && !(arrows.size.is_finite() && arrows.size > 0.0)
     {
-        return Err(StyleError::invalid(
+        return Err(StyleValidationProblem::invalid(
             rule,
+            "/arrows/size",
             format!("arrow size must be a positive number, got {}", arrows.size),
         ));
     }
     Ok(())
+}
+
+/// A semantic style problem, with its field's RFC 6901 pointer.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid style: {message}")]
+pub struct StyleValidationProblem {
+    pub path: String,
+    pub message: String,
+}
+
+impl StyleValidationProblem {
+    fn invalid(rule: &str, path: impl Into<String>, message: impl fmt::Display) -> Self {
+        Self {
+            path: path.into(),
+            message: format!("rule “{rule}”: {message}"),
+        }
+    }
+
+    fn at(mut self, prefix: &str) -> Self {
+        self.path.insert_str(0, prefix);
+        self
+    }
 }
 
 /// Why a style could not be parsed or applied.
@@ -564,22 +611,20 @@ pub enum StyleError {
     Invalid(String),
 }
 
-impl StyleError {
-    fn invalid(rule: &str, message: impl fmt::Display) -> Self {
-        StyleError::Invalid(format!("rule “{rule}”: {message}"))
-    }
-}
-
 /// The fill colour, stroke colour and stroke width of a style's first rule:
 /// the part of a style the app's sidebar inspector and `carto style set
 /// --fill/--stroke/--width` edit. Read with [`VectorStyle::simple_style`],
 /// where `None` means the rule has no such property; written with
 /// [`VectorStyle::set_simple_style`], where `None` leaves it unchanged.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+///
+/// Serialized as `{"fill", "stroke", "width"}` (colours as `#rrggbb[aa]`,
+/// `null` where absent), as `style.simple.get` returns it.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
 pub struct SimpleStyle {
     pub fill: Option<Color>,
     pub stroke: Option<Color>,
     /// Points, like [`StrokeSymbol::width`].
+    #[serde(rename = "width")]
     pub stroke_width: Option<f64>,
 }
 
@@ -667,20 +712,25 @@ pub struct HatchSymbol {
 }
 
 impl HatchSymbol {
-    fn validate(&self, rule: &str) -> Result<(), StyleError> {
-        check_sql(rule, "hatch color", &self.color)?;
-        check_length(rule, "hatch width", &self.width)?;
+    fn validate(&self, rule: &str) -> Result<(), StyleValidationProblem> {
+        check_sql(rule, "hatch color", &self.color, "/color")?;
+        check_length(rule, "hatch width", &self.width, "/width")?;
         if !self.spacing.is_finite() || self.spacing <= 0.0 {
-            return Err(StyleError::invalid(
+            return Err(StyleValidationProblem::invalid(
                 rule,
+                "/spacing",
                 "hatch spacing must be positive and finite",
             ));
         }
         if !self.angle_deg.is_finite() {
-            return Err(StyleError::invalid(rule, "hatch angle must be finite"));
+            return Err(StyleValidationProblem::invalid(
+                rule,
+                "/angle_deg",
+                "hatch angle must be finite",
+            ));
         }
         if let Some(background) = &self.background {
-            check_sql(rule, "hatch background", background)?;
+            check_sql(rule, "hatch background", background, "/background")?;
         }
         Ok(())
     }
@@ -701,22 +751,25 @@ fn one() -> f64 {
 }
 
 impl PatternSymbol {
-    fn validate(&self, rule: &str) -> Result<(), StyleError> {
+    fn validate(&self, rule: &str) -> Result<(), StyleValidationProblem> {
         if !crate::assets::is_plain_name(&self.asset) {
-            return Err(StyleError::invalid(
+            return Err(StyleValidationProblem::invalid(
                 rule,
+                "/asset",
                 "pattern asset must be a plain file name",
             ));
         }
         if !self.scale.is_finite() || self.scale <= 0.0 {
-            return Err(StyleError::invalid(
+            return Err(StyleValidationProblem::invalid(
                 rule,
+                "/scale",
                 "pattern scale must be positive and finite",
             ));
         }
         if !(0.0..=1.0).contains(&self.opacity) {
-            return Err(StyleError::invalid(
+            return Err(StyleValidationProblem::invalid(
                 rule,
+                "/opacity",
                 "pattern opacity must be between 0 and 1",
             ));
         }
@@ -865,11 +918,12 @@ impl GradientSpec {
     /// The most stops a gradient takes.
     pub const MAX_STOPS: usize = 8;
 
-    fn validate(&self, rule: &str, what: &str) -> Result<(), StyleError> {
+    fn validate(&self, rule: &str, what: &str) -> Result<(), StyleValidationProblem> {
         let n = self.stops.len();
         if !(2..=Self::MAX_STOPS).contains(&n) {
-            return Err(StyleError::invalid(
+            return Err(StyleValidationProblem::invalid(
                 rule,
+                "/stops",
                 format!(
                     "{what} gradient needs 2 to {} stops, got {n}",
                     Self::MAX_STOPS
@@ -879,8 +933,9 @@ impl GradientSpec {
         if let GradientShape::Linear { angle_deg } = self.kind
             && !angle_deg.is_finite()
         {
-            return Err(StyleError::invalid(
+            return Err(StyleValidationProblem::invalid(
                 rule,
+                "/kind/angle_deg",
                 format!("{what} gradient angle must be a finite number, got {angle_deg}"),
             ));
         }
@@ -888,8 +943,9 @@ impl GradientSpec {
         for (i, stop) in self.stops.iter().enumerate() {
             let offset = stop.offset;
             if !(0.0..=1.0).contains(&offset) {
-                return Err(StyleError::invalid(
+                return Err(StyleValidationProblem::invalid(
                     rule,
+                    format!("/stops/{i}/offset"),
                     format!(
                         "{what} gradient stop {} offset must be 0 to 1, got {offset}",
                         i + 1
@@ -897,8 +953,9 @@ impl GradientSpec {
                 ));
             }
             if offset < previous {
-                return Err(StyleError::invalid(
+                return Err(StyleValidationProblem::invalid(
                     rule,
+                    format!("/stops/{i}/offset"),
                     format!(
                         "{what} gradient stop offsets must ascend: stop {} at {offset} \
                          comes after {previous}",
@@ -911,6 +968,7 @@ impl GradientSpec {
                 rule,
                 &format!("{what} gradient stop {} color", i + 1),
                 &stop.color,
+                &format!("/stops/{i}/color"),
             )?;
         }
         Ok(())
@@ -998,45 +1056,58 @@ impl MarkerSymbol {
         rotation.constant() == Some(&0.0)
     }
 
-    fn validate(&self, rule: &str) -> Result<(), StyleError> {
-        check_length(rule, "marker size", &self.size)?;
-        check_sql(rule, "marker fill", &self.fill)?;
+    fn validate(&self, rule: &str) -> Result<(), StyleValidationProblem> {
+        check_length(rule, "marker size", &self.size, "/size")?;
+        check_sql(rule, "marker fill", &self.fill, "/fill")?;
         if let Some(s) = &self.stroke {
-            check_stroke(rule, s)?;
+            check_stroke(rule, s).map_err(|e| e.at("/stroke"))?;
             if s.gradient.is_some() {
-                return Err(StyleError::invalid(
+                return Err(StyleValidationProblem::invalid(
                     rule,
+                    "/stroke/gradient",
                     "a marker's stroke takes no gradient",
                 ));
             }
         }
         check_rotation(rule, &self.rotation)?;
         check_marker_reshape(rule, &self.offset, self.smooth)?;
-        self.placement.validate(rule)
+        self.placement
+            .validate(rule)
+            .map_err(|e| e.at("/placement"))
     }
 }
 
-fn check_marker_reshape(rule: &str, offset: &Expr<f64>, smooth: u8) -> Result<(), StyleError> {
-    check_sql(rule, "marker offset", offset)?;
+fn check_marker_reshape(
+    rule: &str,
+    offset: &Expr<f64>,
+    smooth: u8,
+) -> Result<(), StyleValidationProblem> {
+    check_sql(rule, "marker offset", offset, "/offset")?;
     if offset.constant().is_some_and(|v| !v.is_finite()) {
-        return Err(StyleError::invalid(rule, "marker offset must be finite"));
+        return Err(StyleValidationProblem::invalid(
+            rule,
+            "/offset",
+            "marker offset must be finite",
+        ));
     }
     if smooth > MAX_SMOOTH {
-        return Err(StyleError::invalid(
+        return Err(StyleValidationProblem::invalid(
             rule,
+            "/smooth",
             format!("marker smooth must be 0 to {MAX_SMOOTH}"),
         ));
     }
     Ok(())
 }
 
-fn check_rotation(rule: &str, rotation: &Expr<f64>) -> Result<(), StyleError> {
-    check_sql(rule, "marker rotation", rotation)?;
+fn check_rotation(rule: &str, rotation: &Expr<f64>) -> Result<(), StyleValidationProblem> {
+    check_sql(rule, "marker rotation", rotation, "/rotation")?;
     if let Some(r) = rotation.constant()
         && !r.is_finite()
     {
-        return Err(StyleError::invalid(
+        return Err(StyleValidationProblem::invalid(
             rule,
+            "/rotation",
             format!("marker rotation must be a number, got {r}"),
         ));
     }
@@ -1101,10 +1172,11 @@ impl SvgMarkerSymbol {
         }
     }
 
-    fn validate(&self, rule: &str) -> Result<(), StyleError> {
+    fn validate(&self, rule: &str) -> Result<(), StyleValidationProblem> {
         if !crate::assets::is_plain_name(&self.asset) {
-            return Err(StyleError::invalid(
+            return Err(StyleValidationProblem::invalid(
                 rule,
+                "/asset",
                 format!(
                     "SVG marker asset “{}” must be the plain file name of an asset in the \
                      package, such as “pin.svg”",
@@ -1112,16 +1184,18 @@ impl SvgMarkerSymbol {
                 ),
             ));
         }
-        check_length(rule, "SVG marker size", &self.size)?;
+        check_length(rule, "SVG marker size", &self.size, "/size")?;
         check_rotation(rule, &self.rotation)?;
         if let Some(fill) = &self.fill {
-            check_sql(rule, "SVG marker fill", fill)?;
+            check_sql(rule, "SVG marker fill", fill, "/fill")?;
         }
         if let Some(stroke) = &self.stroke {
-            check_sql(rule, "SVG marker stroke", stroke)?;
+            check_sql(rule, "SVG marker stroke", stroke, "/stroke")?;
         }
         check_marker_reshape(rule, &self.offset, self.smooth)?;
-        self.placement.validate(rule)
+        self.placement
+            .validate(rule)
+            .map_err(|e| e.at("/placement"))
     }
 }
 
@@ -1174,20 +1248,22 @@ impl MarkerPlacement {
         *self == MarkerPlacement::Point
     }
 
-    fn validate(&self, rule: &str) -> Result<(), StyleError> {
+    fn validate(&self, rule: &str) -> Result<(), StyleValidationProblem> {
         if let MarkerPlacement::Interval {
             spacing, offset, ..
         } = *self
         {
             if !(spacing.is_finite() && spacing > 0.0) {
-                return Err(StyleError::invalid(
+                return Err(StyleValidationProblem::invalid(
                     rule,
+                    "/spacing",
                     format!("marker spacing must be a positive number, got {spacing}"),
                 ));
             }
             if !(offset.is_finite() && offset >= 0.0) {
-                return Err(StyleError::invalid(
+                return Err(StyleValidationProblem::invalid(
                     rule,
+                    "/offset",
                     format!("marker offset must be a non-negative number, got {offset}"),
                 ));
             }
@@ -1258,22 +1334,24 @@ impl LabelSymbol {
         }
     }
 
-    fn validate(&self, rule: &str) -> Result<(), StyleError> {
-        check_sql(rule, "label text", &self.text)?;
-        check_length(rule, "label size", &self.size)?;
-        check_sql(rule, "label color", &self.color)?;
-        check_sql(rule, "label priority", &self.priority)?;
+    fn validate(&self, rule: &str) -> Result<(), StyleValidationProblem> {
+        check_sql(rule, "label text", &self.text, "/text")?;
+        check_length(rule, "label size", &self.size, "/size")?;
+        check_sql(rule, "label color", &self.color, "/color")?;
+        check_sql(rule, "label priority", &self.priority, "/priority")?;
         if let Some(p) = self.priority.constant()
             && !p.is_finite()
         {
-            return Err(StyleError::invalid(
+            return Err(StyleValidationProblem::invalid(
                 rule,
+                "/priority",
                 format!("label priority must be a number, got {p}"),
             ));
         }
         if !(1..=1000).contains(&self.font.weight) {
-            return Err(StyleError::invalid(
+            return Err(StyleValidationProblem::invalid(
                 rule,
+                "/font/weight",
                 format!("font weight must be 1 to 1000, got {}", self.font.weight),
             ));
         }
@@ -1283,21 +1361,26 @@ impl LabelSymbol {
             .as_deref()
             .is_some_and(|f| f.trim().is_empty())
         {
-            return Err(StyleError::invalid(rule, "font family is empty"));
+            return Err(StyleValidationProblem::invalid(
+                rule,
+                "/font/family",
+                "font family is empty",
+            ));
         }
-        let distance = |what: &str, v: f64| {
+        let distance = |what: &str, path: &str, v: f64| {
             if v.is_finite() && v >= 0.0 {
                 Ok(())
             } else {
-                Err(StyleError::invalid(
+                Err(StyleValidationProblem::invalid(
                     rule,
+                    path,
                     format!("{what} must be a non-negative number, got {v}"),
                 ))
             }
         };
         if let Some(halo) = &self.halo {
-            check_sql(rule, "halo color", &halo.color)?;
-            check_length(rule, "halo width", &halo.width)?;
+            check_sql(rule, "halo color", &halo.color, "/halo/color")?;
+            check_length(rule, "halo width", &halo.width, "/halo/width")?;
         }
         match self.placement {
             Some(Placement::Point {
@@ -1306,16 +1389,16 @@ impl LabelSymbol {
                 leader_width,
                 ..
             }) => {
-                distance("label offset", offset)?;
+                distance("label offset", "/placement/offset", offset)?;
                 if let Some(leader) = leader {
-                    distance("leader length", leader)?;
+                    distance("leader length", "/placement/leader", leader)?;
                 }
-                distance("leader width", leader_width)?;
+                distance("leader width", "/placement/leader_width", leader_width)?;
             }
             Some(Placement::Line {
                 repeat: Some(repeat),
                 ..
-            }) => distance("label repeat", repeat)?,
+            }) => distance("label repeat", "/placement/repeat", repeat)?,
             Some(Placement::Line { repeat: None, .. } | Placement::Polygon { .. }) | None => {}
         }
         Ok(())
@@ -2478,6 +2561,29 @@ mod tests {
         assert!(
             error.contains("fill gradient angle must be a finite number"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn semantic_validation_paths_preserve_legacy_errors_and_nonfinite_checks() {
+        let mut style = VectorStyle::simple(Symbol::default());
+        style.rules[0].min_scale = Some(10.0);
+        style.rules[0].max_scale = Some(5.0);
+        let problem = style.validate_with_path().unwrap_err();
+        assert_eq!(problem.path, "/rules/0/min_scale");
+        assert!(
+            matches!(style.validate(), Err(StyleError::Invalid(message)) if message == problem.message)
+        );
+        style.rules[0].min_scale = None;
+        style.rules[0].max_scale = None;
+        style.rules[0].symbol.layers = vec![SymbolLayer::Stroke(StrokeSymbol {
+            width: Expr::Constant(f64::NAN),
+            ..StrokeSymbol::default()
+        })];
+        let problem = style.validate_with_path().unwrap_err();
+        assert_eq!(problem.path, "/rules/0/symbol/layers/0/width");
+        assert!(
+            matches!(style.validate(), Err(StyleError::Invalid(message)) if message == problem.message)
         );
     }
 }

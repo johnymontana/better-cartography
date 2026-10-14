@@ -1461,7 +1461,7 @@ mod tests {
         let mut t = task(&sha);
         t.expected.assertions = vec![
             engine("layer.tree.lst", ""),
-            engine("style.simple.get", ""),
+            engine("view.feature_extent.get", ""),
             engine("layer.opacity.set", ""),
         ];
         t.preconditions = vec![engine("render.png.render", "")];
@@ -1481,7 +1481,7 @@ mod tests {
         let m = |i: usize| report.problems[i].message.as_str();
         assert!(m(0).contains("#506"), "{}", m(0));
         assert!(m(1).contains("carto capability list"), "{}", m(1));
-        assert!(m(2).contains("#327"), "{}", m(2));
+        assert!(m(2).contains("#326"), "{}", m(2));
         assert!(m(2).contains(LIST_IMPLEMENTED), "{}", m(2));
         assert!(m(3).contains("not an inspection"), "{}", m(3));
     }
@@ -1637,7 +1637,7 @@ mod tests {
                 name: None,
             },
             RecipeStep::Invoke {
-                operation_id: "style.simple.set".into(),
+                operation_id: "layer.opacity.set".into(),
                 arguments: Value::Null,
             },
         ]);

@@ -1,4 +1,5 @@
-//! Label overrides and placed-label diagnostics: #327.
+//! Label overrides, placed-label diagnostics and the feature hit-test
+//! (`view.feature.query`): #327.
 
 use super::prelude::*;
 
@@ -13,13 +14,14 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "An array of {feature_id, override}.",
         },
-        availability: pending("#327"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
         cancellable: false,
         undoable: false,
         owner: "#327",
         tests: &[
+            "label_override_list_matches_session",
             "label_overrides_are_undoable_edits",
             "label_overrides_round_trip_through_the_engine",
         ],
@@ -54,7 +56,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Boolean,
-        availability: pending("#327"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -65,6 +67,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#327",
         tests: &[
+            "label_override_set_and_remove_match_session",
             "natural_earth_label_override",
             "label_overrides_are_undoable_edits",
             "label_overrides_round_trip_through_the_engine",
@@ -92,7 +95,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Boolean,
-        availability: pending("#327"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -103,6 +106,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#327",
         tests: &[
+            "label_override_set_and_remove_match_session",
             "natural_earth_label_override",
             "label_overrides_are_undoable_edits",
             "label_overrides_round_trip_through_the_engine",
@@ -122,7 +126,7 @@ pub(super) const ROWS: &[Capability] = &[
         summary: "Put every label of a layer back to automatic placement.",
         arguments: &[LAYER],
         result: ValueType::Boolean,
-        availability: pending("#327"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -133,6 +137,8 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#327",
         tests: &[
+            "label_layer_overrides_remove_matches_session",
+            "style_and_label_step_rows_commit_and_revert",
             "label_overrides_are_undoable_edits",
             "label_overrides_round_trip_through_the_engine",
         ],
@@ -153,17 +159,20 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "An array of PlacedLabel: layer_id, feature_id, text, box.",
         },
-        availability: pending("#327"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::MetalDevice],
         cancellable: false,
         undoable: false,
         owner: "#327",
-        tests: &["placed_labels_and_anchors_come_from_the_last_canvas_frame"],
+        tests: &[
+            "label_placed_and_anchor_need_a_drawn_frame",
+            "placed_labels_and_anchors_come_from_the_last_canvas_frame",
+        ],
         bindings: Bindings {
             session: &["Session.placed_labels"],
             ffi: &["Engine.placed_labels"],
-            cli: &[],
+            cli: &["capability invoke"],
             native: &["CanvasLabelEditor"],
         },
     },
@@ -181,7 +190,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "[x, y] in the layer's CRS.",
         },
-        availability: pending("#327"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -191,12 +200,80 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: false,
         owner: "#327",
-        tests: &["placed_labels_and_anchors_come_from_the_last_canvas_frame"],
+        tests: &[
+            "label_placed_and_anchor_need_a_drawn_frame",
+            "placed_labels_and_anchors_come_from_the_last_canvas_frame",
+        ],
         bindings: Bindings {
             session: &["Session.label_anchor_from_canvas"],
             ffi: &["Engine.label_anchor_from_canvas"],
-            cli: &[],
+            cli: &["capability invoke"],
             native: &["CanvasLabelEditor"],
+        },
+    },
+    Capability {
+        id: "view.feature.query",
+        version: 1,
+        domain: Domain::View,
+        kind: Kind::Inspect,
+        summary: "The features under a point or inside a rectangle of the map, in the map CRS (the host context's view_extent space): {layer_id, feature_id} pairs, top-most layer first, then by feature id. Without layer_ids, every visible vector layer of the project database.",
+        arguments: &[
+            opt(
+                "layer_ids",
+                ValueType::Array {
+                    of: &ValueType::LayerId,
+                },
+                Unit::None,
+                "Only these vector layers (whatever their visibility).",
+            ),
+            opt(
+                "point",
+                ValueType::Array {
+                    of: &ValueType::Number,
+                },
+                Unit::MapUnits,
+                "[x, y] in the map CRS; give point or rect.",
+            ),
+            opt(
+                "tolerance",
+                ValueType::Number,
+                Unit::MapUnits,
+                "How far from the point a feature may be; default 0 (under it).",
+            ),
+            opt(
+                "rect",
+                ValueType::Json {
+                    schema: "project.schema.json#/$defs/Bbox",
+                },
+                Unit::MapUnits,
+                "A rectangle in the map CRS; features that intersect it.",
+            ),
+            opt(
+                "limit",
+                ValueType::Integer,
+                Unit::None,
+                "The most features returned, 1 to 1000; default 100.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "{features: [{layer_id, feature_id}], truncated}: feature ids are rowids, as table.page.query, label.override.* and view.feature_extent.get take them.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#327",
+        tests: &[
+            "view_feature_query_finds_features_in_tree_order",
+            "features_at_finds_the_square_by_point_and_rect",
+            "features_at_finds_points_and_rectangles_in_rowid_order",
+        ],
+        bindings: Bindings {
+            session: &["Session.features_at"],
+            ffi: &[],
+            cli: &["capability invoke"],
+            native: &[],
         },
     },
 ];

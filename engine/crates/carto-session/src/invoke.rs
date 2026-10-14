@@ -296,6 +296,30 @@ fn path_of_id(arguments: &Value, id: &str) -> String {
     "/layer_id".into()
 }
 
+/// The caller's problems an engine error stands for, at their JSON
+/// pointers: a [`SessionError::Validation`]'s own, and a style the engine
+/// refused (#327). Semantic checks retain the field's `/style<pointer>`
+/// in `SessionError::Validation`; a legacy `StyleError` without a pointer
+/// reports at `/style` (`type` for JSON, `range` for semantic errors).
+/// Any other error is not the caller's input.
+pub(crate) fn validation_problems(e: SessionError) -> Result<Vec<ValidationProblem>, SessionError> {
+    match e {
+        SessionError::Validation(problems) => Ok(problems),
+        SessionError::Style(e) => {
+            let code = match e {
+                carto_core::StyleError::Json(_) => "type",
+                carto_core::StyleError::Invalid(_) => "range",
+            };
+            Ok(vec![ValidationProblem {
+                path: "/style".into(),
+                code: code.into(),
+                message: e.to_string(),
+            }])
+        }
+        other => Err(other),
+    }
+}
+
 /// The outcome of a handler's error.
 pub(crate) fn outcome_of_error(row: &Capability, arguments: &Value, e: SessionError) -> Outcome {
     match e {
@@ -313,6 +337,14 @@ pub(crate) fn outcome_of_error(row: &Capability, arguments: &Value, e: SessionEr
         SessionError::NotVectorLayer(_) => denied(row, Prerequisite::VectorLayer),
         SessionError::NotRasterLayer(_) => denied(row, Prerequisite::RasterLayer),
         SessionError::Cancelled => Outcome::Cancelled { job_id: None },
+        e @ (SessionError::Validation(_) | SessionError::Style(_)) => {
+            match validation_problems(e) {
+                Ok(problems) => Outcome::validation(problems),
+                Err(other) => Outcome::Failed {
+                    message: other.to_string(),
+                },
+            }
+        }
         other => Outcome::Failed {
             message: other.to_string(),
         },

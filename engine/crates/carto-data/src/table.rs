@@ -295,6 +295,130 @@ impl Database {
         }
         Ok(union)
     }
+
+    /// The `rowid`s of the features of `table` that `probe` hits, in
+    /// ascending order: the geometry is reprojected from `source_crs` to
+    /// `target_crs` (the map CRS, where the probe's coordinates are) as
+    /// [`features_extent`](Self::features_extent) reprojects it, then a
+    /// point probe keeps the features within its tolerance of the point
+    /// (`ST_DWithin`) and a rectangle the features that intersect it
+    /// (`ST_Intersects`). At most `limit + 1` ids are returned, so that a
+    /// caller keeping `limit` knows more were found. The probe and the limit
+    /// are bound as parameters.
+    ///
+    /// Only the features that can reach the probe are reprojected and
+    /// tested: the probe's rectangle, padded, is mapped into the layer's CRS
+    /// as a render maps its view ([`layer_window`](crate::layer_window)), and
+    /// DuckDB answers `ST_Intersects` of the column and that constant
+    /// rectangle from the table's R-tree index. A probe the window cannot be
+    /// mapped for (one reaching beyond the map projection's valid area)
+    /// reprojects and tests every row, as a render of such a view reads the
+    /// whole table.
+    pub fn features_at(
+        &self,
+        table: &str,
+        geometry_column: &str,
+        probe: FeatureProbe,
+        source_crs: &str,
+        target_crs: &str,
+        limit: usize,
+    ) -> Result<Vec<i64>, DataError> {
+        let (sql, params) = features_at_sql(table, geometry_column, probe, source_crs, target_crs);
+        let limit = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
+        let mut bound: Vec<&dyn duckdb::ToSql> =
+            params.iter().map(|v| v as &dyn duckdb::ToSql).collect();
+        bound.push(&limit);
+        self.run(|conn| {
+            conn.prepare(&sql)?
+                .query_map(bound.as_slice(), |r| r.get::<_, i64>(0))?
+                .collect()
+        })
+    }
+}
+
+/// [`Database::features_at`]'s statement and its parameters before the
+/// limit, its last `?`.
+fn features_at_sql(
+    table: &str,
+    geometry_column: &str,
+    probe: FeatureProbe,
+    source_crs: &str,
+    target_crs: &str,
+) -> (String, Vec<f64>) {
+    {
+        let (t, g) = (quote_ident(table), quote_ident(geometry_column));
+        let expr = transform_expr(&g, source_crs, target_crs);
+        let (test, params): (&str, Vec<f64>) = match probe {
+            FeatureProbe::Point { x, y, tolerance } => (
+                "ST_DWithin(g::GEOMETRY, ST_Point(?, ?), ?)",
+                vec![x, y, tolerance],
+            ),
+            FeatureProbe::Rect(b) => (
+                "ST_Intersects(g::GEOMETRY, ST_MakeEnvelope(?, ?, ?, ?))",
+                vec![b.min_x, b.min_y, b.max_x, b.max_y],
+            ),
+        };
+        let window = probe_window(probe)
+            .and_then(|rect| crate::layer_window(rect, source_crs, target_crs))
+            .map(|w| {
+                let d = |v: f64| format!("{v:e}");
+                // Literals, not parameters: the index scan needs a constant.
+                // The window is a materialized CTE of its own: inlined, the
+                // `ORDER BY rowid LIMIT` becomes a late-materialization join
+                // that scans the table instead.
+                format!(
+                    " WHERE ST_Intersects({g}, ST_MakeEnvelope({}, {}, {}, {}))",
+                    d(w.min_x),
+                    d(w.min_y),
+                    d(w.max_x),
+                    d(w.max_y)
+                )
+            })
+            .unwrap_or_default();
+        let sql = format!(
+            "WITH near AS MATERIALIZED (SELECT rowid AS id, {g} FROM {t}{window}) \
+             SELECT id FROM (SELECT id, {expr} AS g FROM near) \
+             WHERE g IS NOT NULL AND NOT ST_IsEmpty(g) AND {test} \
+             ORDER BY id LIMIT ?"
+        );
+        (sql, params)
+    }
+}
+
+/// The rectangle in the map CRS that holds everything `probe` can hit,
+/// padded well past the last digits GDAL's PROJ and DuckDB's may differ in
+/// (and so that a point has an area); `None` when it is not finite.
+fn probe_window(probe: FeatureProbe) -> Option<Bbox> {
+    let rect = match probe {
+        FeatureProbe::Point { x, y, tolerance } => {
+            let t = tolerance.max(0.0);
+            Bbox::new(x - t, y - t, x + t, y + t)
+        }
+        FeatureProbe::Rect(b) => b,
+    };
+    let reach = [rect.min_x, rect.min_y, rect.max_x, rect.max_y]
+        .iter()
+        .fold(1.0_f64, |m, v| m.max(v.abs()));
+    let pad = rect.width().max(rect.height()) / 16.0 + reach * 1e-6;
+    let padded = Bbox::new(
+        rect.min_x - pad,
+        rect.min_y - pad,
+        rect.max_x + pad,
+        rect.max_y + pad,
+    );
+    [padded.min_x, padded.min_y, padded.max_x, padded.max_y]
+        .iter()
+        .all(|v| v.is_finite())
+        .then_some(padded)
+}
+
+/// What [`Database::features_at`] looks for, in the map CRS.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FeatureProbe {
+    /// Features within `tolerance` map units of the point (0: under it).
+    Point { x: f64, y: f64, tolerance: f64 },
+    /// Features that intersect the rectangle.
+    Rect(Bbox),
 }
 
 /// Prepare `sql`, which [`one_select`] has passed with no parameters. A
@@ -568,6 +692,76 @@ mod tests {
             )
             .unwrap();
         assert_eq!(p.total, 1);
+    }
+
+    #[test]
+    fn features_at_finds_points_and_rectangles_in_rowid_order() {
+        let Some((db, _tmp)) = strips() else {
+            return;
+        };
+        let at = |probe, target, limit| {
+            db.features_at("strips", "geom", probe, "EPSG:4326", target, limit)
+                .unwrap()
+        };
+        let point = |x, y, tolerance| FeatureProbe::Point { x, y, tolerance };
+        assert_eq!(at(point(2.5, 0.5, 0.0), "EPSG:4326", 10), [1]);
+        // Between two strips: nothing under the point, both within 0.6.
+        assert!(at(point(1.5, 0.5, 0.0), "EPSG:4326", 10).is_empty());
+        assert_eq!(at(point(1.5, 0.5, 0.6), "EPSG:4326", 10), [0, 1]);
+        let rect = FeatureProbe::Rect(Bbox::new(0.5, 0.0, 4.5, 1.0));
+        assert_eq!(at(rect, "EPSG:4326", 10), [0, 1, 2]);
+        // One more than the limit: the caller sees that more were found.
+        assert_eq!(at(rect, "EPSG:4326", 1), [0, 1]);
+        assert_eq!(at(rect, "EPSG:4326", 0), [0]);
+        assert!(
+            at(
+                FeatureProbe::Rect(Bbox::new(20.0, 20.0, 21.0, 21.0)),
+                "EPSG:4326",
+                10
+            )
+            .is_empty()
+        );
+        // In another map CRS the probe is in that CRS's units.
+        let mercator = db
+            .features_extent("strips", "geom", &[2], "EPSG:4326", "EPSG:3857")
+            .unwrap()
+            .unwrap();
+        let (cx, cy) = (
+            (mercator.min_x + mercator.max_x) / 2.0,
+            (mercator.min_y + mercator.max_y) / 2.0,
+        );
+        assert_eq!(at(point(cx, cy, 0.0), "EPSG:3857", 10), [2]);
+        // (4.5, 0.5) is metres from the origin there: inside the first strip.
+        assert_eq!(at(point(4.5, 0.5, 0.0), "EPSG:3857", 10), [0]);
+        // A point exactly on a strip's edge, and within a tolerance of it
+        // only: the window around the probe keeps them.
+        assert_eq!(at(point(1.0, 0.5, 0.0), "EPSG:4326", 10), [0]);
+        assert_eq!(at(point(1.25, 0.5, 0.25), "EPSG:4326", 10), [0]);
+        // The rows reprojected and tested are those the R-tree index finds
+        // near the probe, not the whole table.
+        for (probe, target) in [
+            (point(2.5, 0.5, 0.0), "EPSG:4326"),
+            (point(cx, cy, 0.0), "EPSG:3857"),
+            (rect, "EPSG:4326"),
+            (rect, "EPSG:8857"),
+        ] {
+            let (sql, params) = features_at_sql("strips", "geom", probe, "EPSG:4326", target);
+            let mut bound: Vec<&dyn duckdb::ToSql> =
+                params.iter().map(|v| v as &dyn duckdb::ToSql).collect();
+            let limit = 10_i64;
+            bound.push(&limit);
+            let mut stmt = db.conn().prepare(&format!("EXPLAIN {sql}")).unwrap();
+            let plan: Vec<String> = stmt
+                .query_map(bound.as_slice(), |r| r.get::<_, String>(1))
+                .unwrap()
+                .collect::<duckdb::Result<_>>()
+                .unwrap();
+            let plan = plan.join("\n");
+            assert!(
+                plan.contains("RTREE_INDEX_SCAN"),
+                "{target} {probe:?}: {plan}"
+            );
+        }
     }
 
     #[test]

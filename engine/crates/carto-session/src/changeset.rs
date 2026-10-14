@@ -101,6 +101,11 @@ pub const STEP_ROWS: &[&str] = &[
     "terrain.output.set",
     "terrain.preset.apply",
     "terrain.builtin_preset.apply",
+    "style.simple.set",
+    "style.raster.set",
+    "style.preset.apply",
+    "label.layer_overrides.remove",
+    "layer.style.set_patch",
 ];
 
 /// How many records the ledger keeps.
@@ -541,6 +546,11 @@ pub(crate) const STEP_PREPARERS: &[(&str, Preparer)] = &[
         "terrain.builtin_preset.apply",
         prepare_terrain_builtin_preset_apply,
     ),
+    ("style.simple.set", prepare_simple_style),
+    ("style.raster.set", prepare_raster_style),
+    ("style.preset.apply", prepare_style_preset),
+    ("label.layer_overrides.remove", prepare_label_layer_clear),
+    ("layer.style.set_patch", prepare_style_patch),
 ];
 
 /// The preparer of step row `id`.
@@ -812,6 +822,77 @@ fn prepare_terrain_builtin_preset_apply(
     })
 }
 
+/// `style.simple.set`'s arguments as a [`SimpleStyle`](carto_core::SimpleStyle):
+/// at least one of `fill`, `stroke` and `width`, the width finite and not
+/// negative; the invoke handler and the step read them the same way.
+pub(crate) fn simple_style_arguments(
+    a: &mut Arguments,
+) -> Result<carto_core::SimpleStyle, SessionError> {
+    let fill: Option<carto_core::Color> = a.opt("fill")?;
+    let stroke: Option<carto_core::Color> = a.opt("stroke")?;
+    let width = a.opt_f64("width")?;
+    if fill.is_none() && stroke.is_none() && width.is_none() {
+        return Err(SessionError::Validation(vec![ValidationProblem {
+            path: String::new(),
+            code: "missing_required".into(),
+            message: "give at least one of fill, stroke and width".into(),
+        }]));
+    }
+    if let Some(w) = width
+        && !(w.is_finite() && w >= 0.0)
+    {
+        return Err(a.refuse(
+            "width",
+            "range",
+            format!("a stroke width is a finite number of points, 0 or more, not {w}"),
+        ));
+    }
+    Ok(carto_core::SimpleStyle {
+        fill,
+        stroke,
+        stroke_width: width,
+    })
+}
+
+fn prepare_simple_style(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let simple = simple_style_arguments(a)?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    let command = s.prepare_simple_style(&id, &simple)?;
+    prepared(s, target, "/style", command)
+}
+
+fn prepare_raster_style(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let style: carto_core::RasterStyle = a.get("style")?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    let command = s.prepare_raster_style(&id, style)?;
+    prepared(s, target, "/raster_style", command)
+}
+
+fn prepare_style_preset(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let preset_id = a.str("preset_id")?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    let command = s.prepare_style_preset(&id, &preset_id)?;
+    prepared(s, target, "/style", command)
+}
+
+fn prepare_label_layer_clear(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    let command = s.prepare_clear_label_overrides(&id)?;
+    prepared(s, target, "/labels", command)
+}
+
+fn prepare_style_patch(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let ops: Vec<crate::style_patch::StylePatchOp> = a.get("patch")?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    let command = s.prepare_style_patch(&id, &ops)?;
+    prepared(s, target, "/style", command)
+}
+
 /// A value as `invoke` results show it (an `f32` opacity of 0.6 is `0.6`).
 fn json<T: Serialize>(value: &T) -> Result<Value, SessionError> {
     registry::result_json(value)
@@ -857,15 +938,54 @@ pub(crate) fn current_value(
                         "map_scale_denominator": document.map_scale_denominator,
                     }))
                 }
+                "/raster_style" => json(&s.raster_style(&id.to_string())?),
+                "/labels" => json(s.overrides_of(&id.to_string())?),
                 _ => Err(SessionError::Other(format!("no layer value at {path}"))),
             }
         }
     }
 }
 
-/// The step that puts `step`'s value `before` back: the row and its
-/// arguments.
-fn inverse(step: &StepRecord) -> (&'static str, Value) {
+/// The steps that put `step`'s value `before` back: rows and their
+/// arguments, in order (one per label override for `/labels`).
+fn inverse(step: &StepRecord) -> Vec<(&'static str, Value)> {
+    let args = step.arguments.as_object().cloned().unwrap_or_default();
+    let layer_id = args.get("layer_id").cloned().unwrap_or(Value::Null);
+    match step.path.as_str() {
+        "/style" => {
+            return vec![(
+                "layer.style.set",
+                json!({"layer_id": layer_id, "style": step.before}),
+            )];
+        }
+        "/raster_style" => {
+            return vec![(
+                "style.raster.set",
+                json!({"layer_id": layer_id, "style": step.before}),
+            )];
+        }
+        "/labels" => {
+            let before = step.before.as_object().cloned().unwrap_or_default();
+            return before
+                .into_iter()
+                .map(|(feature_id, label_override)| {
+                    let feature_id: Value =
+                        feature_id.parse::<i64>().map_or(Value::Null, Value::from);
+                    (
+                        "label.override.set",
+                        json!({"layer_id": layer_id, "feature_id": feature_id,
+                               "override": label_override}),
+                    )
+                })
+                .collect();
+        }
+        _ => {}
+    }
+    vec![inverse_value(step)]
+}
+
+/// The step that puts a single value `before` back.
+fn inverse_value(step: &StepRecord) -> (&'static str, Value) {
     let args = step.arguments.as_object().cloned().unwrap_or_default();
     let layer_id = args.get("layer_id").cloned().unwrap_or(Value::Null);
     let before = step.before.clone();
@@ -1198,6 +1318,20 @@ impl Session {
                             ..p
                         }]));
                     }
+                    let e = match crate::invoke::validation_problems(e) {
+                        Ok(found) => {
+                            return Err(ChangeSetError::Invalid(
+                                found
+                                    .into_iter()
+                                    .map(|p| ValidationProblem {
+                                        path: format!("/steps/{i}/arguments{}", p.path),
+                                        ..p
+                                    })
+                                    .collect(),
+                            ));
+                        }
+                        Err(e) => e,
+                    };
                     if let SessionError::LayerNotFound(id) = &e {
                         return Err(ChangeSetError::Invalid(vec![problem(
                             format!("/steps/{i}/arguments/layer_id"),
@@ -1458,14 +1592,15 @@ impl Session {
         let steps = self.changesets.entries[index].record.steps.clone();
         let mut commands = Vec::new();
         for i in to_revert {
-            let (operation, arguments) = inverse(&steps[i]);
-            let command = if steps[i].operation.starts_with("terrain.") {
-                self.prepare_terrain_inverse(&arguments)?
-            } else {
-                self.prepare_step(operation, &arguments)?.command
-            };
-            if let Some(command) = command {
-                commands.push(self.changesets.wrap(operation_id, i, command));
+            for (operation, arguments) in inverse(&steps[i]) {
+                let command = if steps[i].operation.starts_with("terrain.") {
+                    self.prepare_terrain_inverse(&arguments)?
+                } else {
+                    self.prepare_step(operation, &arguments)?.command
+                };
+                if let Some(command) = command {
+                    commands.push(self.changesets.wrap(operation_id, i, command));
+                }
             }
         }
         let label = format!("Revert {}", self.changesets.entries[index].record.label);
@@ -3096,12 +3231,14 @@ mod tests {
         // terrain.pipeline.set.
         for row in STEP_ROWS.iter().filter(|r| r.starts_with("terrain.")) {
             assert!(preparer(row).is_some(), "{row}");
-            let (operation, args) = inverse(&StepRecord {
+            let inverses = inverse(&StepRecord {
                 operation: (*row).into(),
                 arguments: json!({"layer_id": layer}),
                 ..record.steps[0].clone()
             });
-            assert_eq!(operation, "terrain.pipeline.set", "{row}");
+            assert_eq!(inverses.len(), 1);
+            let (operation, args) = &inverses[0];
+            assert_eq!(*operation, "terrain.pipeline.set", "{row}");
             assert_eq!(args["pipeline"], before["pipeline"]);
             assert_eq!(
                 args["map_scale_denominator"], before["map_scale_denominator"],
@@ -3164,7 +3301,7 @@ mod tests {
             assert!(s.change_set("op-legacy").is_none(), "{row}");
         }
         assert_eq!(s.revision(), revision);
-        let (operation, args) = inverse(&StepRecord {
+        let inverses = inverse(&StepRecord {
             operation: "terrain.scale.set".into(),
             arguments: json!({"layer_id": layer}),
             layer_id: Some(layer.clone()),
@@ -3174,7 +3311,9 @@ mod tests {
             after: None,
             noop: false,
         });
-        assert_eq!(operation, "terrain.pipeline.set");
+        assert_eq!(inverses.len(), 1);
+        let (operation, args) = &inverses[0];
+        assert_eq!(*operation, "terrain.pipeline.set");
         assert_eq!(args["map_scale_denominator"], Value::Null);
         assert_eq!(args["pipeline"], before["pipeline"]);
     }
@@ -3209,5 +3348,76 @@ mod tests {
             }
         );
         assert!(s.change_set("op-ro").is_none());
+    }
+
+    /// Integration of the terrain inverse and the multi-command label inverse:
+    /// both restoration paths run in the same compensation transaction.
+    #[test]
+    fn mixed_terrain_style_and_bulk_label_steps_revert_together() {
+        let (_terrain_dir, mut s, terrain_id) = crate::terrain::test_support::terrain_session();
+        let vector_dir = tempfile::tempdir().unwrap();
+        let source = vector_dir.path().join("two-points.geojson");
+        std::fs::write(&source, r#"{"type":"FeatureCollection","features":[
+            {"type":"Feature","properties":{"name":"a"},"geometry":{"type":"Point","coordinates":[0,0]}},
+            {"type":"Feature","properties":{"name":"b"},"geometry":{"type":"Point","coordinates":[1,0]}}
+        ]}"#).unwrap();
+        let vector_id = s.import_vector(&source, None).unwrap().id;
+        for feature_id in [0, 1] {
+            s.set_label_override(
+                &vector_id,
+                feature_id,
+                LabelOverride {
+                    position: Some([feature_id as f64, 0.5]),
+                    ..LabelOverride::default()
+                },
+            )
+            .unwrap();
+        }
+        let terrain_before = current_value(
+            &s,
+            StepTarget::Layer(s.existing_layer(&terrain_id).unwrap()),
+            "/terrain",
+        )
+        .unwrap();
+        let style_before = s.style_json(&vector_id).unwrap();
+        let labels_before = s.label_overrides(&vector_id).unwrap();
+        let scale = terrain_before["map_scale_denominator"].as_f64().unwrap() * 2.0;
+        s.begin_change_set(spec(
+            "mixed-inverses",
+            "Restyle and generalize",
+            vec![
+                (
+                    "terrain.scale.set",
+                    json!({"layer_id": terrain_id, "map_scale_denominator": scale}),
+                ),
+                (
+                    "style.simple.set",
+                    json!({"layer_id": vector_id, "width": 3.0}),
+                ),
+                (
+                    "label.layer_overrides.remove",
+                    json!({"layer_id": vector_id}),
+                ),
+            ],
+        ))
+        .unwrap();
+        s.commit_change_set("mixed-inverses").unwrap();
+        assert!(s.label_overrides(&vector_id).unwrap().is_empty());
+        assert_ne!(s.style_json(&vector_id).unwrap(), style_before);
+        let revision = s.revision();
+        let reverted = s.revert_change_set("mixed-inverses").unwrap();
+        assert!(matches!(reverted, ChangeSetOutcome::Committed(_)));
+        assert_eq!(s.revision(), revision + 1, "one compensation transaction");
+        assert_eq!(s.style_json(&vector_id).unwrap(), style_before);
+        assert_eq!(s.label_overrides(&vector_id).unwrap(), labels_before);
+        assert_eq!(
+            current_value(
+                &s,
+                StepTarget::Layer(s.existing_layer(&terrain_id).unwrap()),
+                "/terrain"
+            )
+            .unwrap(),
+            terrain_before
+        );
     }
 }
