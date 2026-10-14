@@ -394,7 +394,7 @@ impl PackageContents {
         Ok(manifest)
     }
 }
-fn exchange(candidate: &Path, destination: &Path) -> Result<(), SessionError> {
+pub(crate) fn exchange(candidate: &Path, destination: &Path) -> Result<(), SessionError> {
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::ffi::OsStrExt;

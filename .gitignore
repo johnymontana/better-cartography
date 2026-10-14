@@ -69,6 +69,8 @@ testdata/downloads/
 # Eval fixture packages: generated from evals/fixtures/*.fixture.yaml by
 # carto eval fixture (#498); the recipe and its recorded hash are committed.
 evals/fixtures/*.bcarto/
+# Staging directories of an interrupted generation (#553).
+evals/fixtures/.carto-*/
 
 # ---------------------------------------------------------------- Models and ML artifacts (ml/)
 models/

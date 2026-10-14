@@ -14,7 +14,12 @@
 //!
 //! - `schema_version`: the document is not [`EVAL_TASK_SCHEMA_VERSION`];
 //! - `schema`: the document does not match `eval-task.schema.json` (or a
-//!   field is empty, or the domain is no manifest domain);
+//!   field is empty, or the domain is no manifest domain, or a
+//!   `host_context` turn leaves out `view_extent` or `canvas_size`, names
+//!   an extent that is not finite with `min < max` on both axes, or a
+//!   canvas of zero width or height, or names a `document_id`, which no
+//!   generated fixture can match: a validated turn always converts with
+//!   [`host_context_from_record`] and the session then accepts it);
 //! - `unknown_operation`, `not_inspection`, `operation_unavailable`: an
 //!   assertion or precondition names an id the manifest does not have, an
 //!   action, or a row that is not `implemented` (the message names the
@@ -26,22 +31,29 @@
 //! - `input_missing`, `input_checksum`: an input file is absent or differs;
 //! - `reference_missing`, `threshold`: an image assertion's reference is
 //!   absent, or its threshold is outside (0, 1];
-//! - `approval_scope`: an approval turn names no operation, or one that
-//!   needs no approval (an inspection);
+//! - `approval_scope`: an approval turn's scope is not a row whose call can
+//!   end in `needs_approval`: one that is `implemented` and that the policy
+//!   stages ([`policy::rule_for`] is [`Rule::Approve`], the single source;
+//!   `carto capability check <package> <id>` previews it). An unknown id,
+//!   a pending, host-only or unavailable row, a row the policy allows, and
+//!   `capability.registry.run` (staged as the row it dispatches) are each
+//!   reported, naming the row;
 //! - `budget`: a budget is zero.
 
 use std::path::{Path, PathBuf};
 
 use carto_core::eval::{
-    Assertion, EVAL_TASK_SCHEMA_VERSION, EvalTask, FixtureRecipe, RecipeStep, Turn,
+    Assertion, EVAL_TASK_SCHEMA_VERSION, EvalTask, FixtureRecipe, HostContextRecord, RecipeStep,
+    Turn,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::capabilities::{self, Availability, Capability, Effect, Kind, registry};
+use crate::capabilities::{self, Availability, Capability, Kind, registry};
 use crate::invoke::{InvokeRequest, Outcome};
-use crate::{ChangeOrigin, Session, SessionError};
+use crate::policy::{self, Rule};
+use crate::{ChangeOrigin, HostContext, Session, SessionError, package_io};
 
 /// Every problem found in one task or recipe; empty when it is valid.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -283,6 +295,132 @@ fn check_assertion(a: &Assertion, at: &str, root: &Path, report: &mut Validation
     }
 }
 
+/// Checks that a host context record converts to a [`HostContext`]: it
+/// names a finite, non-degenerate visible extent and a canvas size of
+/// positive width and height. `at` is the record's pointer (`…/context`).
+fn check_host_context_record(context: &HostContextRecord, at: &str, report: &mut ValidationReport) {
+    match &context.view_extent {
+        None => report.push(
+            format!("{at}/view_extent"),
+            "schema",
+            "a host context names the visible extent",
+        ),
+        Some(b) => {
+            let finite = [b.min_x, b.min_y, b.max_x, b.max_y]
+                .iter()
+                .all(|v| v.is_finite());
+            if !(finite && b.min_x < b.max_x && b.min_y < b.max_y) {
+                report.push(
+                    format!("{at}/view_extent"),
+                    "schema",
+                    "an extent has min_x < max_x and min_y < max_y, finite",
+                );
+            }
+        }
+    }
+    match context.canvas_size {
+        None => report.push(
+            format!("{at}/canvas_size"),
+            "schema",
+            "a host context names the canvas size [width, height] in points",
+        ),
+        Some([w, h]) if w == 0 || h == 0 => report.push(
+            format!("{at}/canvas_size"),
+            "schema",
+            "a canvas of zero width or height",
+        ),
+        Some(_) => {}
+    }
+}
+
+/// The [`HostContext`] a task's `host_context` turn pushes. `document_id`
+/// and `revision` are the open session's, used only where the record
+/// leaves them out. A record [`validate_task`] accepts always converts, and
+/// [`Session::set_host_context`] then accepts the result for that session:
+/// validation refuses a record that names a `document_id` (a fixture's is
+/// new each generation), while a record's own `revision` is kept. The
+/// problems are those of the turn's `context`, at pointers relative to it.
+/// The #331 runner's turn is
+/// `host_context_from_record(&ctx, &session.document_id().to_string(), session.revision())`
+/// then [`Session::set_host_context`].
+pub fn host_context_from_record(
+    record: &HostContextRecord,
+    document_id: &str,
+    revision: u64,
+) -> Result<HostContext, ValidationReport> {
+    let mut report = ValidationReport::default();
+    check_host_context_record(record, "", &mut report);
+    let (true, Some(view_extent), Some([width, height])) =
+        (report.is_ok(), record.view_extent, record.canvas_size)
+    else {
+        return Err(report);
+    };
+    Ok(HostContext {
+        document_id: record
+            .document_id
+            .clone()
+            .unwrap_or_else(|| document_id.to_string()),
+        revision: record.revision.unwrap_or(revision),
+        selected_layer_ids: record.selected_layer_ids.clone(),
+        selected_feature_ids: record.selected_feature_ids.clone(),
+        selected_label_ids: record.selected_label_ids.clone(),
+        view_extent,
+        canvas_size: (width, height),
+    })
+}
+
+/// Checks that an approval turn's `scope` names a row whose call can end in
+/// `needs_approval`: `implemented`, and staged by the policy
+/// ([`policy::rule_for`] is [`Rule::Approve`]), the one source of which rows
+/// need approval.
+fn check_approval_scope(scope: &str, at: &str, report: &mut ValidationReport) {
+    let Some(row) = capabilities::find(scope) else {
+        report.push(
+            at,
+            "approval_scope",
+            format!(
+                "no operation has the id {scope:?}; an approval answers the \
+                 needs_approval outcome of an operation id"
+            ),
+        );
+        return;
+    };
+    let id = row.id;
+    let never = "cannot be invoked, so no needs_approval outcome can name it";
+    let message = match row.availability {
+        Availability::Implemented => match policy::rule_for(row) {
+            Rule::Approve { .. } => return,
+            Rule::Allow if id == "capability.registry.run" => format!(
+                "{id} runs without approval by its own row, and the policy stages the row \
+                 it dispatches: name the row it dispatches"
+            ),
+            Rule::Allow => format!(
+                "{id} is {} and runs without approval; an approval turn names a row the \
+                 policy stages: `carto capability check <package> {id}` previews the decision",
+                effect_name(row)
+            ),
+        },
+        Availability::PendingAdapter { owner } => {
+            format!("{id} is pending-adapter: its agent adapter is owed by {owner}; it {never}")
+        }
+        Availability::HostOnly => {
+            format!("{id} is host-only: it needs an AppKit flow, so it {never} in a task")
+        }
+        Availability::Unavailable { milestone } => {
+            format!("{id} is unavailable in this build (it ships in {milestone}); it {never}")
+        }
+    };
+    report.push(at, "approval_scope", message);
+}
+
+/// A row's effect as the manifest spells it (`reversible_edit`, …).
+fn effect_name(row: &Capability) -> String {
+    serde_json::to_value(row.effect)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| format!("{:?}", row.effect))
+}
+
 fn check_turn(turn: &Turn, at: &str, report: &mut ValidationReport) {
     match turn {
         Turn::Prompt { text } => {
@@ -291,11 +429,17 @@ fn check_turn(turn: &Turn, at: &str, report: &mut ValidationReport) {
             }
         }
         Turn::HostContext { context } => {
-            if context.canvas_size.is_some_and(|[w, h]| w == 0 || h == 0) {
+            check_host_context_record(context, &format!("{at}/context"), report);
+            // A fixture's document id is new each time it is generated, so
+            // no id a task names can match the session it runs in, and
+            // `Session::set_host_context` would refuse the converted
+            // context. The runner fills the open session's id instead.
+            if context.document_id.is_some() {
                 report.push(
-                    format!("{at}/context/canvas_size"),
+                    format!("{at}/context/document_id"),
                     "schema",
-                    "a canvas of zero width or height",
+                    "a task leaves document_id out: a fixture's document id is new each \
+                     time it is generated, so the runner fills the open session's",
                 );
             }
         }
@@ -315,22 +459,7 @@ fn check_turn(turn: &Turn, at: &str, report: &mut ValidationReport) {
             arguments_subset,
             ..
         } => {
-            match capabilities::find(scope) {
-                None => report.push(
-                    format!("{at}/scope"),
-                    "approval_scope",
-                    format!(
-                        "no operation has the id {scope:?}; an approval answers the \
-                         needs_approval outcome of an operation id"
-                    ),
-                ),
-                Some(row) if row.effect == Effect::Inspect => report.push(
-                    format!("{at}/scope"),
-                    "approval_scope",
-                    format!("{scope} is an inspection, which never needs approval"),
-                ),
-                Some(_) => {}
-            }
+            check_approval_scope(scope, &format!("{at}/scope"), report);
             if !(arguments_subset.is_null() || arguments_subset.is_object()) {
                 report.push(
                     format!("{at}/arguments_subset"),
@@ -586,8 +715,13 @@ pub fn parse_fixture_recipe(doc: &Value) -> Result<FixtureRecipe, ValidationRepo
 /// origin `cli`) with the recipe's name and CRS, each import (resolved
 /// against `root`) and each `invoke` step in order, then saved. An `invoke`
 /// step that ends in anything but `success` or `unchanged` fails the
-/// generation. An existing package at `out` is replaced; any other
-/// existing path is refused. The recipe is validated first.
+/// generation. The package is written into a `.carto-fixture-*` staging
+/// directory beside `out`, then swapped in whole (`renameatx_np`
+/// `RENAME_SWAP` over an existing package, a rename otherwise), so a failed
+/// generation leaves an existing package at `out` byte-for-byte unchanged
+/// and no staging directory behind. Any other existing path is refused.
+/// A missing parent directory of `out` is created. The recipe is validated
+/// first.
 pub fn generate_fixture(
     recipe: &FixtureRecipe,
     root: &Path,
@@ -653,25 +787,53 @@ pub fn generate_fixture(
         }
     }
     session.take_change_events();
-    if out.exists() {
-        if !out.join("project.json").is_file() {
-            return Err(SessionError::Other(format!(
-                "{} exists and is not a package; refusing to replace it",
-                out.display()
-            )));
-        }
-        std::fs::remove_dir_all(out).map_err(|error| SessionError::Write {
-            path: out.to_path_buf(),
-            error,
-        })?;
+    let replace = out.exists();
+    if replace && !out.join("project.json").is_file() {
+        return Err(SessionError::Other(format!(
+            "{} exists and is not a package; refusing to replace it",
+            out.display()
+        )));
     }
+    let write = |error| SessionError::Write {
+        path: out.to_path_buf(),
+        error,
+    };
+    let absolute = std::path::absolute(out).map_err(write)?;
+    let (Some(parent), Some(file_name)) = (absolute.parent(), absolute.file_name()) else {
+        return Err(SessionError::Other(format!(
+            "{} names no package directory",
+            out.display()
+        )));
+    };
+    // A missing parent is created, as `Session::save_package` does.
+    std::fs::create_dir_all(parent).map_err(write)?;
+    // The new package is written beside `out` and swapped in whole, so a
+    // failed generation leaves the old one as it was. The staging directory
+    // (with the old package, after a swap) is removed when it drops.
+    let staging = tempfile::Builder::new()
+        .prefix(".carto-fixture-")
+        .tempdir_in(parent)
+        .map_err(write)?;
+    let candidate = staging.path().join(file_name);
     session
-        .save_package(out)
+        .save_package(&candidate)
         .map_err(|e| SessionError::Other(format!("saving {}: {e}", out.display())))?;
+    fault::check(fault::Stage::Saved)?;
+    if replace {
+        fault::check(fault::Stage::Swap)?;
+        package_io::exchange(&candidate, &absolute)?;
+    } else {
+        std::fs::rename(&candidate, &absolute).map_err(write)?;
+    }
+    let revision = session.revision();
+    drop(session);
+    // Removes the old package; `out` is already the new one, so a failure
+    // to clean up is no failure of the generation.
+    drop(staging);
     Ok(FixtureReceipt {
         package: out.display().to_string(),
         project_sha256: fixture_project_sha256(out)?,
-        revision: session.revision(),
+        revision,
         steps: u32::try_from(recipe.steps.len()).unwrap_or(u32::MAX),
     })
 }
@@ -734,6 +896,41 @@ pub fn fixture_project_sha256(package: &Path) -> Result<String, SessionError> {
     Ok(hex_sha256(serde_json::to_string(&doc)?.as_bytes()))
 }
 
+/// A test-only seam that fails fixture generation once the staging
+/// directory holds a complete package, a point no input reaches on demand.
+/// The fault is thread-local, so parallel tests do not see each other's.
+mod fault {
+    use crate::SessionError;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Stage {
+        /// The new package is saved in the staging directory.
+        Saved,
+        /// The new package is about to be swapped with the existing one.
+        Swap,
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        pub(super) static AT: std::cell::Cell<Option<Stage>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    #[cfg(test)]
+    pub(super) fn check(stage: Stage) -> Result<(), SessionError> {
+        if AT.with(|at| at.get()) == Some(stage) {
+            return Err(SessionError::Other(format!("injected fault at {stage:?}")));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(test))]
+    #[inline(always)]
+    pub(super) fn check(_: Stage) -> Result<(), SessionError> {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use carto_core::eval::{
@@ -742,6 +939,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::Bbox;
 
     /// A repository root with an `empty` recipe and one input file.
     fn root() -> (tempfile::TempDir, String) {
@@ -938,6 +1136,18 @@ mod tests {
                 operation_id: "layer.opacity.set".into(),
                 arguments: json!({}),
             },
+            // Staged by the policy: valid.
+            Turn::Approval {
+                scope: "layer.lock.set".into(),
+                answer: ApprovalAnswer::Approve,
+                arguments_subset: json!({"locked": true}),
+            },
+            // Pending: no call of it can be staged.
+            Turn::Approval {
+                scope: "layer.opacity.set".into(),
+                answer: ApprovalAnswer::Approve,
+                arguments_subset: Value::Null,
+            },
         ];
         t.budgets.tool_calls = 0;
         let report = validate_task(&t, dir.path());
@@ -948,6 +1158,7 @@ mod tests {
                 ("/turns/1/scope", "approval_scope"),
                 ("/turns/1/arguments_subset", "schema"),
                 ("/turns/2/operation_id", "operation_unavailable"),
+                ("/turns/4/scope", "approval_scope"),
                 (
                     "/expected/assertions/0/arguments/layer_id",
                     "invalid_arguments"
@@ -1095,5 +1306,319 @@ mod tests {
             a,
             "compact JSON in document order"
         );
+    }
+
+    fn one_turn(sha: &str, turn: Turn) -> EvalTask {
+        let mut t = task(sha);
+        t.turns = vec![turn];
+        t
+    }
+
+    fn approval(scope: &str) -> Turn {
+        Turn::Approval {
+            scope: scope.into(),
+            answer: ApprovalAnswer::Approve,
+            arguments_subset: Value::Null,
+        }
+    }
+
+    #[test]
+    fn approval_scopes_follow_the_policy() {
+        let (dir, sha) = root();
+        let check = |scope: &str| validate_task(&one_turn(&sha, approval(scope)), dir.path());
+        for scope in ["layer.lock.set", "agent.eval_fixture.run"] {
+            let report = check(scope);
+            assert!(report.is_ok(), "{scope}: {report:?}");
+        }
+        for (scope, says) in [
+            ("layer.opacity.set", "pending-adapter"),
+            ("layer.tree.remove", "pending-adapter"),
+            ("host.document.open", "host-only"),
+            ("capability.registry.run", "name the row it dispatches"),
+            ("layer.tree.list", "runs without approval"),
+        ] {
+            let report = check(scope);
+            assert_eq!(
+                codes(&report),
+                [("/turns/0/scope", "approval_scope")],
+                "{scope}"
+            );
+            let message = &report.problems[0].message;
+            assert!(message.contains(scope), "{message}");
+            assert!(message.contains(says), "{scope}: {message}");
+        }
+        assert!(
+            check("layer.tree.list").problems[0]
+                .message
+                .contains("is inspect")
+        );
+        // The policy is the single source: every row validates as a scope
+        // exactly when it is implemented and the policy stages it.
+        for row in capabilities::manifest() {
+            let staged = matches!(row.availability, Availability::Implemented)
+                && matches!(policy::rule_for(row), Rule::Approve { .. });
+            let report = check(row.id);
+            assert_eq!(report.is_ok(), staged, "{}: {report:?}", row.id);
+            if !staged {
+                assert_eq!(codes(&report), [("/turns/0/scope", "approval_scope")]);
+                assert!(report.problems[0].message.contains(row.id));
+            }
+        }
+    }
+
+    fn host_record(view_extent: Option<Bbox>, canvas_size: Option<[u32; 2]>) -> HostContextRecord {
+        HostContextRecord {
+            document_id: None,
+            revision: None,
+            selected_layer_ids: vec!["layer-a".into()],
+            selected_feature_ids: vec![("layer-a".into(), 7)],
+            selected_label_ids: vec![("layer-a".into(), 9)],
+            view_extent,
+            canvas_size,
+        }
+    }
+
+    #[test]
+    fn a_validated_host_context_turn_converts() {
+        let (dir, sha) = root();
+        let extent = Bbox::new(-10.0, -5.0, 10.0, 5.0);
+        let record = host_record(Some(extent), Some([800, 600]));
+        let turn = Turn::HostContext {
+            context: record.clone(),
+        };
+        assert!(validate_task(&one_turn(&sha, turn), dir.path()).is_ok());
+        let mut session = Session::new("x");
+        let document_id = session.document_id().to_string();
+        let hc = host_context_from_record(&record, &document_id, session.revision()).unwrap();
+        let mut expected = serde_json::to_value(&record).unwrap();
+        expected["document_id"] = json!(document_id);
+        expected["revision"] = json!(session.revision());
+        assert_eq!(serde_json::to_value(&hc).unwrap(), expected);
+        session.set_host_context(hc.clone()).unwrap();
+        // Accepted as the session's own; the selection names no layer of
+        // this empty project, so the session drops it as stale.
+        let pushed = session.host_context().unwrap();
+        assert_eq!(
+            (&pushed.document_id, pushed.view_extent, pushed.canvas_size),
+            (&document_id, extent, (800, 600))
+        );
+        // A record that names its own revision validates, keeps it, and the
+        // session accepts it (the host's read revision is not checked).
+        let revised = HostContextRecord {
+            revision: Some(41),
+            ..record.clone()
+        };
+        let turn = Turn::HostContext {
+            context: revised.clone(),
+        };
+        assert!(validate_task(&one_turn(&sha, turn), dir.path()).is_ok());
+        let hc = host_context_from_record(&revised, &document_id, session.revision()).unwrap();
+        assert_eq!(hc.revision, 41);
+        session.set_host_context(hc).unwrap();
+        assert_eq!(session.host_context().unwrap().revision, 41);
+        // A record that names a document id can match no generated fixture,
+        // so validation refuses it rather than let the session refuse it at
+        // run time. The pure conversion still keeps the record's id, which
+        // the session then refuses as another document's.
+        let named = HostContextRecord {
+            document_id: Some("other".into()),
+            ..revised.clone()
+        };
+        let turn = Turn::HostContext {
+            context: named.clone(),
+        };
+        let report = validate_task(&one_turn(&sha, turn), dir.path());
+        assert_eq!(codes(&report), [("/turns/0/context/document_id", "schema")]);
+        let hc = host_context_from_record(&named, &document_id, session.revision()).unwrap();
+        assert_eq!((hc.document_id.as_str(), hc.revision), ("other", 41));
+        assert!(session.set_host_context(hc).is_err());
+
+        // A missing or degenerate extent, or a missing canvas, is refused
+        // by validation and by the conversion alike.
+        let degenerate = Bbox {
+            max_x: extent.min_x,
+            ..extent
+        };
+        let infinite = Bbox {
+            max_y: f64::INFINITY,
+            ..extent
+        };
+        let nan = Bbox {
+            min_x: f64::NAN,
+            ..extent
+        };
+        for (record, path) in [
+            (host_record(None, Some([800, 600])), "view_extent"),
+            (
+                host_record(Some(degenerate), Some([800, 600])),
+                "view_extent",
+            ),
+            (host_record(Some(infinite), Some([800, 600])), "view_extent"),
+            (host_record(Some(nan), Some([800, 600])), "view_extent"),
+            (host_record(Some(extent), None), "canvas_size"),
+            (host_record(Some(extent), Some([0, 600])), "canvas_size"),
+        ] {
+            let turn = Turn::HostContext {
+                context: record.clone(),
+            };
+            let report = validate_task(&one_turn(&sha, turn), dir.path());
+            let at = format!("/turns/0/context/{path}");
+            assert_eq!(codes(&report), [(at.as_str(), "schema")], "{record:?}");
+            let report = host_context_from_record(&record, "doc", 0).unwrap_err();
+            let at = format!("/{path}");
+            assert_eq!(codes(&report), [(at.as_str(), "schema")], "{record:?}");
+        }
+    }
+
+    fn staging_dirs(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(".carto-fixture-"))
+            .collect()
+    }
+
+    /// Every file under `dir`, by relative path, with its bytes.
+    fn tree_bytes(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        fn walk(base: &Path, dir: &Path, into: &mut Vec<(PathBuf, Vec<u8>)>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(base, &path, into);
+                } else {
+                    let rel = path.strip_prefix(base).unwrap().to_path_buf();
+                    into.push((rel, std::fs::read(&path).unwrap()));
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(dir, dir, &mut files);
+        files.sort();
+        files
+    }
+
+    /// Runs `f` with the fixture fault seam set to `stage` on this thread.
+    fn with_fault<T>(stage: fault::Stage, f: impl FnOnce() -> T) -> T {
+        fault::AT.with(|at| at.set(Some(stage)));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        fault::AT.with(|at| at.set(None));
+        result.unwrap_or_else(|p| std::panic::resume_unwind(p))
+    }
+
+    #[test]
+    fn a_failure_after_staging_keeps_the_existing_package() {
+        let (dir, _) = root();
+        let r = square_recipe(dir.path());
+        let parent = tempfile::tempdir().unwrap();
+        let out = parent.path().join("square.bcarto");
+        generate_fixture(&r, dir.path(), &out).unwrap();
+        let before = tree_bytes(&out);
+        assert!(before.iter().any(|(p, _)| p == Path::new("project.json")));
+        let mut other = r.clone();
+        other.steps[0] = RecipeStep::New {
+            name: "Other".into(),
+            crs: Some("EPSG:8857".into()),
+        };
+
+        // A complete new package sits in the staging directory when each
+        // fault fires: after the save, and just before the swap.
+        for stage in [fault::Stage::Saved, fault::Stage::Swap] {
+            let err = with_fault(stage, || generate_fixture(&other, dir.path(), &out)).unwrap_err();
+            assert!(err.to_string().contains("injected fault"), "{err}");
+            assert_eq!(tree_bytes(&out), before, "{stage:?}");
+            assert!(staging_dirs(parent.path()).is_empty(), "{stage:?}");
+            assert_eq!(Session::open_package(&out).unwrap().list_layers().len(), 1);
+        }
+        // Without a fault the same recipe replaces the package whole.
+        generate_fixture(&other, dir.path(), &out).unwrap();
+        assert_ne!(tree_bytes(&out), before);
+        assert!(staging_dirs(parent.path()).is_empty());
+
+        // A real `Session::save_package` failure inside the staging
+        // directory: a package name too long for the file system (the
+        // staging directory itself is created, the save's final rename
+        // fails with ENAMETOOLONG).
+        let long = parent.path().join(format!("{}.bcarto", "a".repeat(250)));
+        let err = generate_fixture(&r, dir.path(), &long).unwrap_err();
+        assert!(err.to_string().contains("saving"), "{err}");
+        assert!(staging_dirs(parent.path()).is_empty());
+        let names: Vec<_> = std::fs::read_dir(parent.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [std::ffi::OsString::from("square.bcarto")]);
+    }
+
+    #[test]
+    fn generate_fixture_creates_a_missing_parent() {
+        let (dir, _) = root();
+        let r = square_recipe(dir.path());
+        let parent = tempfile::tempdir().unwrap();
+        let out = parent.path().join("new/deeper/square.bcarto");
+        let receipt = generate_fixture(&r, dir.path(), &out).unwrap();
+        assert!(out.join("project.json").is_file());
+        assert_eq!(
+            receipt.project_sha256,
+            fixture_project_sha256(&out).unwrap()
+        );
+        assert!(staging_dirs(&parent.path().join("new/deeper")).is_empty());
+    }
+
+    #[test]
+    fn a_failed_generation_before_staging_keeps_the_existing_package() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, _) = root();
+        let r = square_recipe(dir.path());
+        let parent = tempfile::tempdir().unwrap();
+        let out = parent.path().join("square.bcarto");
+        generate_fixture(&r, dir.path(), &out).unwrap();
+        let project = std::fs::read(out.join("project.json")).unwrap();
+        assert!(staging_dirs(parent.path()).is_empty());
+
+        // (a) A failing step over an existing package.
+        let mut failing = r.clone();
+        failing.steps[2] = RecipeStep::Invoke {
+            operation_id: "document.revision.check".into(),
+            arguments: json!({"expected_revision": 0}),
+        };
+        let err = generate_fixture(&failing, dir.path(), &out).unwrap_err();
+        assert!(err.to_string().contains("stale_revision"), "{err}");
+        assert_eq!(std::fs::read(out.join("project.json")).unwrap(), project);
+        assert!(staging_dirs(parent.path()).is_empty());
+
+        // (b) No staging directory can be made beside the package (a
+        // read-only directory): the old `remove_dir_all` would have emptied
+        // `out` here. Root writes anyway, so the case needs a user.
+        if unsafe { libc::geteuid() } != 0 {
+            let mut other = r.clone();
+            other.steps[0] = RecipeStep::New {
+                name: "Other".into(),
+                crs: Some("EPSG:8857".into()),
+            };
+            let set = |mode| {
+                std::fs::set_permissions(parent.path(), std::fs::Permissions::from_mode(mode))
+                    .unwrap()
+            };
+            set(0o555);
+            let result = generate_fixture(&other, dir.path(), &out);
+            set(0o755);
+            assert!(result.is_err(), "{result:?}");
+            assert_eq!(std::fs::read(out.join("project.json")).unwrap(), project);
+            let reopened = Session::open_package(&out).unwrap();
+            assert_eq!(reopened.list_layers().len(), 1);
+            assert!(staging_dirs(parent.path()).is_empty());
+            // Writable again, the same recipe replaces it whole.
+            generate_fixture(&other, dir.path(), &out).unwrap();
+            assert_ne!(std::fs::read(out.join("project.json")).unwrap(), project);
+            assert!(staging_dirs(parent.path()).is_empty());
+        }
+
+        // (c) A parent that is a regular file.
+        let file = parent.path().join("plain");
+        std::fs::write(&file, b"x").unwrap();
+        let inside = file.join("square.bcarto");
+        assert!(generate_fixture(&r, dir.path(), &inside).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"x");
+        assert!(staging_dirs(parent.path()).is_empty());
     }
 }
