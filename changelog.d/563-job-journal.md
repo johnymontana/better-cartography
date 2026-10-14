@@ -1,0 +1,1 @@
+- Job journal fixes: journal files are staged as `.tmp`, locked and renamed, so another process never reads a live job as `unknown_effect`; `job list` parses only the lines appended since the last call; host-context job cards show other processes' live jobs only; a job running at a Save As keeps reporting under the original document id until it ends (#563).

@@ -800,14 +800,17 @@ impl Session {
             .collect()
     }
 
-    /// The session's jobs (#497), as `job.registry.list` reports them.
+    /// The session's jobs (#497) plus other processes' live jobs of the
+    /// document (#538, #563). Other processes' history (their terminal and
+    /// `unknown_effect` records) stays in `job.registry.list`, so a card is
+    /// never filled with up to 64 foreign outcomes.
     fn job_cards(&self) -> Vec<JobCard> {
         let name = |v: Result<Value, serde_json::Error>| {
             v.ok()
                 .and_then(|v| v.as_str().map(str::to_string))
                 .unwrap_or_default()
         };
-        self.job_list()
+        self.job_list_in(crate::jobs::JobListScope::ForeignLive)
             .into_iter()
             .map(|j| JobCard {
                 job_id: j.id.to_string(),

@@ -389,6 +389,17 @@ pub trait JobObserver: Send + Sync {
     fn job_event(&self, event: &JobEvent);
 }
 
+/// Which records [`JobRegistry::list_in`] returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JobListScope {
+    /// This registry's jobs only; no journal is read.
+    Own,
+    /// This registry's jobs, then other processes' live ones.
+    ForeignLive,
+    /// [`JobRegistry::list`]: also other processes' terminal records.
+    All,
+}
+
 struct Entry {
     record: JobRecord,
     on_cancel: Option<CancelHook>,
@@ -416,6 +427,10 @@ struct Table {
     /// Where the events also go for other processes (#538); see
     /// [`JobRegistry::set_journal`].
     journal: Option<Arc<JobJournal>>,
+    /// Journals replaced while jobs that started in them were live (#563),
+    /// with those jobs: their events, the terminal one included, still go
+    /// there, and an entry is dropped once its last job ended.
+    retired: Vec<(Arc<JobJournal>, HashSet<JobId>)>,
     admission: Option<Arc<dyn JobAdmission>>,
     outbox: VecDeque<(Arc<dyn JobObserver>, JobEvent)>,
     delivering: bool,
@@ -431,19 +446,36 @@ impl Table {
             return;
         };
         self.sequence += 1;
-        if self.observer.is_none() && self.journal.is_none() {
+        // A job's events go to the journal it started in, never to two.
+        let retired = self.retired.iter().position(|(_, ids)| ids.contains(id));
+        let journal = match retired {
+            Some(index) => Some(self.retired[index].0.clone()),
+            None => self.journal.clone(),
+        };
+        if self.observer.is_none() && journal.is_none() {
             return;
         }
         let event = JobEvent {
             sequence: self.sequence,
             job: entry.record.clone(),
         };
+        if let Some(index) = retired
+            && event.job.state.is_terminal()
+        {
+            // The outbox keeps the journal (and its file lock) until this
+            // last event is written.
+            let ids = &mut self.retired[index].1;
+            ids.remove(id);
+            if ids.is_empty() {
+                self.retired.swap_remove(index);
+            }
+        }
         if let Some(observer) = &self.observer {
             self.outbox.push_back((observer.clone(), event.clone()));
         }
-        if let Some(journal) = &self.journal {
+        if let Some(journal) = journal {
             self.outbox
-                .push_back((journal.clone() as Arc<dyn JobObserver>, event));
+                .push_back((journal as Arc<dyn JobObserver>, event));
         }
     }
 
@@ -691,20 +723,27 @@ impl JobRegistry {
     /// same document (see [`JobJournal::read_others`]), read outside the
     /// registry lock; an id this registry holds is listed once, as its own.
     pub fn list(&self) -> Vec<JobRecord> {
+        self.list_in(JobListScope::All)
+    }
+
+    /// [`list`](Self::list) narrowed to `scope`: [`JobListScope::Own`]
+    /// reads no journal; [`JobListScope::ForeignLive`] adds only other
+    /// processes' live jobs (#563).
+    pub(crate) fn list_in(&self, scope: JobListScope) -> Vec<JobRecord> {
         let (mut out, journal) = {
             let table = self.shared.lock();
             let mut out = table.live_records();
             out.extend(table.terminal_records());
             (out, table.journal.clone())
         };
+        if scope == JobListScope::Own {
+            return out;
+        }
         if let Some(journal) = journal {
             let own: HashSet<JobId> = out.iter().map(|r| r.id.clone()).collect();
-            out.extend(
-                journal
-                    .read_others()
-                    .into_iter()
-                    .filter(|r| !own.contains(&r.id)),
-            );
+            out.extend(journal.read_others().into_iter().filter(|r| {
+                !own.contains(&r.id) && (scope == JobListScope::All || !r.state.is_terminal())
+            }));
         }
         out
     }
@@ -860,8 +899,10 @@ impl JobRegistry {
             table.closed = true;
             table.observer = None;
             // The outbox keeps the journal (and its file lock) until the
-            // close events above are written.
+            // close events above are written; retired journals too, the
+            // events above having gone to the one each job started in.
             table.journal = None;
+            table.retired.clear();
             table.admission = None;
         }
         self.shared.changed.notify_all();
@@ -1073,11 +1114,37 @@ impl JobRegistry {
 
     /// Append every later event to `journal` too, for other processes
     /// (#538); `None` stops it. A closed registry keeps none.
+    ///
+    /// Replacing the journal (Save As, adopt, another project: a new
+    /// document id) while exports or imports are live retires the old one
+    /// for exactly those jobs (#563): their later events, the terminal one
+    /// included, are still written to the file they started in, which stays
+    /// locked until the last of them is written, so other processes keep
+    /// seeing them live under the original document id and then read their
+    /// real outcome. Jobs registered afterwards go to `journal` only. The
+    /// same journal passed back is a no-op.
     pub fn set_journal(&self, journal: Option<Arc<JobJournal>>) {
         let mut table = self.shared.lock();
-        if !table.closed {
-            table.journal = journal;
+        if table.closed {
+            return;
         }
+        if let Some(old) = table.journal.clone()
+            && !journal.as_ref().is_some_and(|new| Arc::ptr_eq(&old, new))
+        {
+            let ids: HashSet<JobId> = table
+                .live
+                .iter()
+                .filter(|id| {
+                    table.jobs.get(*id).is_some_and(|e| e.terrain.is_none())
+                        && !table.retired.iter().any(|(_, ids)| ids.contains(*id))
+                })
+                .cloned()
+                .collect();
+            if !ids.is_empty() {
+                table.retired.push((old, ids));
+            }
+        }
+        table.journal = journal;
     }
 
     pub(crate) fn journal(&self) -> Option<Arc<JobJournal>> {
@@ -1408,6 +1475,13 @@ impl Session {
     pub fn job_list(&self) -> Vec<JobRecord> {
         self.reconcile_terrain_jobs();
         self.jobs.list()
+    }
+
+    /// [`job_list`](Self::job_list) narrowed to `scope` (see
+    /// [`JobRegistry::list_in`]).
+    pub(crate) fn job_list_in(&self, scope: JobListScope) -> Vec<JobRecord> {
+        self.reconcile_terrain_jobs();
+        self.jobs.list_in(scope)
     }
 
     pub fn job_record(&self, id: &str) -> Option<JobRecord> {

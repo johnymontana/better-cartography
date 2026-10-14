@@ -20,7 +20,11 @@
 //!
 //! One file per (process, session), created on the first event and written
 //! only by its owner, which holds `flock(LOCK_EX)` on it until the journal is
-//! dropped (the session closes). A reader that obtains `LOCK_SH | LOCK_NB`
+//! dropped (the session closes). The file is staged as `<stem>.tmp` (created
+//! exclusively, locked, header written) and only then renamed to
+//! `<stem>.jsonl` (#563): the lock rides the inode, so no reader ever sees a
+//! `.jsonl` whose writer has not locked it yet, and readers never open a
+//! `.tmp`. A reader that obtains `LOCK_SH | LOCK_NB`
 //! knows the writer is gone (the kernel releases the lock when a process
 //! dies, so pid reuse does not matter): its jobs that never reported an end
 //! read `unknown_effect`, #497's crash contract. The header's pid and start
@@ -30,15 +34,18 @@
 //! calling process (another process's live job is refused, naming its pid);
 //! two processes racing the same new idempotency key both run (there is no
 //! cross-process lock); `flock` on a network home directory may misreport
-//! liveness; a Save As while a job runs leaves the job's earlier events under
-//! the old document id. Mirrored canvas terrain renders are not journaled:
+//! liveness; a job running at a Save As stays under the old document id: it
+//! keeps writing to the journal it started in until it ends (#563). Readers
+//! cache each file's parsed records and parse only the lines appended since
+//! their previous call; liveness is rechecked on every call. Mirrored canvas
+//! terrain renders are not journaled:
 //! they write nothing, carry no key, are cancelled through the render
 //! controller only, and their churn (a job per pan or zoom) would grow the
 //! file without bound.
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -115,6 +122,8 @@ pub struct JobJournal {
     pid: u32,
     started: SystemTime,
     writer: Mutex<Writer>,
+    /// Other files' parsed records, for [`others`](Self::others).
+    cache: Mutex<ReadCache>,
 }
 
 impl std::fmt::Debug for JobJournal {
@@ -148,6 +157,7 @@ impl JobJournal {
             pid: std::process::id(),
             started: SystemTime::now(),
             writer: Mutex::new(Writer::default()),
+            cache: Mutex::new(ReadCache::default()),
         })
     }
 
@@ -192,10 +202,16 @@ impl JobJournal {
     /// nothing dropped. What a later reader of recorded job outcomes (#540)
     /// reads.
     pub fn read_all(root: &Path, document_id: DocumentId) -> Vec<JobRecord> {
-        read_directory(&root.join(document_id.to_string()), document_id, None)
-            .into_iter()
-            .flat_map(|f| f.live.into_iter().chain(f.terminal))
-            .collect()
+        let mut cache = ReadCache::default();
+        read_directory(
+            &root.join(document_id.to_string()),
+            document_id,
+            None,
+            &mut cache,
+        )
+        .into_iter()
+        .flat_map(|f| f.live.into_iter().chain(f.terminal))
+        .collect()
     }
 
     /// Cancel of a job this registry does not hold: a terminal journaled job
@@ -238,7 +254,23 @@ impl JobJournal {
             .unwrap_or_else(PoisonError::into_inner)
             .name
             .clone();
-        read_directory(&self.directory, self.document_id, own.as_deref())
+        let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        read_directory(
+            &self.directory,
+            self.document_id,
+            own.as_deref(),
+            &mut cache,
+        )
+    }
+
+    /// How many times this journal's reads parsed bytes of a file (a whole
+    /// file, or the lines appended since the previous read).
+    #[cfg(test)]
+    pub(crate) fn parses(&self) -> usize {
+        self.cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .parses
     }
 
     fn append(&self, writer: &mut Writer, event: &JobEvent) -> std::io::Result<()> {
@@ -254,21 +286,40 @@ impl JobJournal {
     }
 
     /// Create this journal's file, lock it for the writer's lifetime and
-    /// write its header.
+    /// write its header: [`stage`](Self::stage), then
+    /// [`publish`](Self::publish). A staged file that another process's
+    /// [`prune`] removed in the instant between its creation and its lock
+    /// fails to publish (`NotFound`); that is retried under a new name.
     fn create(&self) -> std::io::Result<(File, String)> {
+        let mut attempts = 0;
+        loop {
+            let (file, tmp) = self.stage()?;
+            match Self::publish(&tmp) {
+                Ok(name) => return Ok((file, name)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound && attempts < 3 => {
+                    attempts += 1;
+                }
+                Err(error) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    /// Create `<stem>.tmp` exclusively, take `flock(LOCK_EX)` on it and
+    /// write the header. No reader opens a `.tmp`, so the file stays
+    /// invisible until [`publish`](Self::publish) renames it.
+    fn stage(&self) -> std::io::Result<(File, PathBuf)> {
         std::fs::create_dir_all(&self.directory)?;
         let since = self.started.duration_since(UNIX_EPOCH).unwrap_or_default();
         let nonce = uuid::Uuid::new_v4().simple().to_string();
-        let name = format!(
-            "{:013}-{}-{}.jsonl",
-            since.as_millis(),
-            self.pid,
-            &nonce[..8]
-        );
+        let stem = format!("{:013}-{}-{}", since.as_millis(), self.pid, &nonce[..8]);
+        let tmp = self.directory.join(format!("{stem}.tmp"));
         let mut file = OpenOptions::new()
             .append(true)
             .create_new(true)
-            .open(self.directory.join(&name))?;
+            .open(&tmp)?;
         // Blocking: a reader holds its shared lock only for the instant it
         // checks liveness.
         lock(&file, libc::LOCK_EX)?;
@@ -281,7 +332,19 @@ impl JobJournal {
                 started_unix: since.as_secs(),
             },
         )?;
-        Ok((file, name))
+        Ok((file, tmp))
+    }
+
+    /// Rename a staged file to `<stem>.jsonl` and return that name. The lock
+    /// and the header ride the inode: the file becomes visible already
+    /// locked and with its header.
+    fn publish(tmp: &Path) -> std::io::Result<String> {
+        let published = tmp.with_extension("jsonl");
+        std::fs::rename(tmp, &published)?;
+        published
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .ok_or_else(|| std::io::Error::other("a journal file has no name"))
     }
 }
 
@@ -344,13 +407,18 @@ fn writer_gone(file: &File) -> bool {
 }
 
 /// The journal files of a document directory, in name order (oldest first).
+/// A staged `.tmp` is never one.
 fn journal_files(directory: &Path) -> Vec<PathBuf> {
+    files_with_extension(directory, "jsonl")
+}
+
+fn files_with_extension(directory: &Path, extension: &str) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return Vec::new();
     };
     let mut files: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .filter(|p| p.extension().is_some_and(|x| x == extension))
         .collect();
     files.sort();
     files
@@ -360,58 +428,128 @@ fn read_directory(
     directory: &Path,
     document_id: DocumentId,
     skip: Option<&str>,
+    cache: &mut ReadCache,
 ) -> Vec<FileRecords> {
-    journal_files(directory)
+    let paths: Vec<PathBuf> = journal_files(directory)
         .into_iter()
         .filter(|p| skip.is_none_or(|own| p.file_name().is_none_or(|n| n != own)))
-        .filter_map(|p| read_file(&p, document_id))
+        .collect();
+    // A file no longer listed (pruned, or this journal's own) leaves the
+    // cache.
+    cache.files.retain(|path, _| paths.contains(path));
+    paths
+        .iter()
+        .filter_map(|p| read_file(p, document_id, cache))
         .collect()
+}
+
+/// What a reader parsed of one journal file. Journal files are append-only,
+/// so the file's length validates the entry: a longer file is parsed from
+/// `parsed_len` on, a shorter one (replaced) from scratch. Memory is the
+/// last record per job id, not per line.
+#[derive(Default)]
+struct Parsed {
+    /// `None` until a complete header of the document was read. A file whose
+    /// header is foreign, of another version or incomplete stays `None` and
+    /// is ignored until its length changes, then read again from the start.
+    header: Option<JournalHeader>,
+    /// The byte after the last complete line parsed.
+    parsed_len: u64,
+    /// The bytes read so far (`parsed_len` plus an incomplete last line);
+    /// `None` before the first read.
+    seen_len: Option<u64>,
+    /// Event lines parsed: the ordering key of the next one.
+    lines: usize,
+    /// id → (first line, last line, sequence, record)
+    jobs: HashMap<JobId, (usize, usize, u64, JobRecord)>,
+}
+
+impl Parsed {
+    /// Parse `bytes`, the file's content from `parsed_len` on: complete
+    /// lines only, since the writer may be in the middle of the last one.
+    fn parse(&mut self, bytes: &[u8], document_id: DocumentId) {
+        let Some(end) = bytes.iter().rposition(|b| *b == b'\n') else {
+            return;
+        };
+        let mut lines = bytes[..end].split(|b| *b == b'\n');
+        if self.header.is_none() {
+            let header = lines
+                .next()
+                .and_then(|line| serde_json::from_slice::<JournalHeader>(line).ok())
+                .filter(|h| h.journal == JOURNAL_VERSION && h.document_id == document_id);
+            let Some(header) = header else {
+                return;
+            };
+            self.header = Some(header);
+        }
+        for line in lines {
+            let index = self.lines;
+            self.lines += 1;
+            let Ok(event) = serde_json::from_slice::<JobEvent>(line) else {
+                continue;
+            };
+            match self.jobs.get_mut(&event.job.id) {
+                Some(entry) if event.sequence < entry.2 => {}
+                Some(entry) => {
+                    entry.1 = index;
+                    entry.2 = event.sequence;
+                    entry.3 = event.job;
+                }
+                None => {
+                    self.jobs.insert(
+                        event.job.id.clone(),
+                        (index, index, event.sequence, event.job),
+                    );
+                }
+            }
+        }
+        self.parsed_len += end as u64 + 1;
+    }
+}
+
+/// A journal's parsed files, by path.
+#[derive(Default)]
+struct ReadCache {
+    files: HashMap<PathBuf, Parsed>,
+    /// Reads that parsed bytes of a file.
+    #[cfg(test)]
+    parses: usize,
 }
 
 /// A file's records, `None` when it has no complete header of
 /// `document_id`. Liveness is checked before reading: a writer seen alive
 /// may still append, which only makes the read older, never wrong; reading
 /// first could see a job running, then its writer finish it and exit, and
-/// call it lost.
-fn read_file(path: &Path, document_id: DocumentId) -> Option<FileRecords> {
+/// call it lost. Liveness is checked on every call; only the parse is
+/// cached (see [`Parsed`]), so a call reads just the bytes appended since
+/// the previous one.
+fn read_file(path: &Path, document_id: DocumentId, cache: &mut ReadCache) -> Option<FileRecords> {
     let mut file = File::open(path).ok()?;
     let gone = writer_gone(&file);
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
-    // Only complete lines: the writer may be in the middle of the last one.
-    let complete = &text[..text.rfind('\n')?];
-    let mut lines = complete.split('\n');
-    let header: JournalHeader = serde_json::from_str(lines.next()?).ok()?;
-    if header.journal != JOURNAL_VERSION || header.document_id != document_id {
-        return None;
-    }
-    // id → (first line, last line, sequence, record)
-    let mut jobs: HashMap<JobId, (usize, usize, u64, JobRecord)> = HashMap::new();
-    for (index, line) in lines.enumerate() {
-        let Ok(event) = serde_json::from_str::<JobEvent>(line) else {
-            continue;
-        };
-        match jobs.get_mut(&event.job.id) {
-            Some(entry) if event.sequence < entry.2 => {}
-            Some(entry) => {
-                entry.1 = index;
-                entry.2 = event.sequence;
-                entry.3 = event.job;
-            }
-            None => {
-                jobs.insert(
-                    event.job.id.clone(),
-                    (index, index, event.sequence, event.job),
-                );
-            }
+    let len = file.metadata().ok()?.len();
+    let parsed = cache.files.entry(path.to_path_buf()).or_default();
+    if parsed.seen_len != Some(len) {
+        if parsed.header.is_none() || parsed.parsed_len > len {
+            *parsed = Parsed::default();
+        }
+        file.seek(SeekFrom::Start(parsed.parsed_len)).ok()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        parsed.seen_len = Some(parsed.parsed_len + bytes.len() as u64);
+        parsed.parse(&bytes, document_id);
+        #[cfg(test)]
+        {
+            cache.parses += 1;
         }
     }
+    let parsed = cache.files.get(path)?;
+    let header = parsed.header.clone()?;
     let mut live = Vec::new();
     let mut terminal = Vec::new();
-    for (first, last, _, mut record) in jobs.into_values() {
+    for (first, last, _, record) in parsed.jobs.values() {
+        let mut record = record.clone();
         if record.state.is_terminal() {
-            terminal.push((last, record));
+            terminal.push((*last, record));
         } else if gone {
             record.state = JobState::UnknownEffect;
             record.diagnostic = Some(format!(
@@ -420,9 +558,9 @@ fn read_file(path: &Path, document_id: DocumentId) -> Option<FileRecords> {
                 header.pid,
                 utc(header.started_unix)
             ));
-            terminal.push((last, record));
+            terminal.push((*last, record));
         } else {
-            live.push((first, record));
+            live.push((*first, record));
         }
     }
     live.sort_by_key(|(order, _)| *order);
@@ -435,8 +573,15 @@ fn read_file(path: &Path, document_id: DocumentId) -> Option<FileRecords> {
 }
 
 /// Remove the files of gone writers that are older than [`KEEP_FOR`] or
-/// beyond the [`KEEP_FILES`] newest. Best effort.
+/// beyond the [`KEEP_FILES`] newest, and every staged `.tmp` whose writer is
+/// gone (a crash between staging and publishing), whatever its age. Best
+/// effort.
 fn prune(directory: &Path, now: SystemTime) {
+    for path in files_with_extension(directory, "tmp") {
+        if File::open(&path).is_ok_and(|file| writer_gone(&file)) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
     let files = journal_files(directory);
     let beyond = files.len().saturating_sub(KEEP_FILES);
     for (index, path) in files.iter().enumerate() {

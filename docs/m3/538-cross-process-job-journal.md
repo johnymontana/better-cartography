@@ -1,10 +1,12 @@
 # #538 Cross-process job visibility: carto job list/cancel and idempotency keys across processes
 
-Closes the two unticked #497 items ("the CLI lists and cancels a running export", "Expose
-through an FFI observer and `carto job list|cancel`") as far as #538 delivers them: listing
-and idempotency keys across processes; cancel across processes is refused and documented,
-not transported. The mechanism is recorded in ADR 0012, "Jobs and cancellation",
-**Amended 2026-10-14 (#538)**.
+Delivers cross-process listing and idempotency keys for #497; cross-process cancel is
+refused (naming the owning pid) and documented, not delivered. So of #497's two unticked
+items, the task "Expose through an FFI observer and `carto job list|cancel`" is met, and
+the acceptance item "Retried operation ids yield one job and one output; the CLI lists and
+cancels a running export" is met except its cancel half for another process's export,
+which stays unticked (corrected 2026-10-14, #563). The mechanism is recorded in ADR 0012,
+"Jobs and cancellation", **Amended 2026-10-14 (#538)**.
 
 ## What shipped
 
@@ -162,6 +164,25 @@ From `engine/`:
 - New: `JobJournal`, `Session::set_job_journal_directory`, `Engine.set_job_journal_directory`
   (app calls it in `MapDocument.init()`), manifest row
   `host.settings.set_job_journal_directory`; ADR 0012 amended 2026-10-14.
-- #497's remaining acceptance items can be ticked (comment on #497). Native check pending
+- #497: the task "Expose through an FFI observer and `carto job list|cancel`" is met; the
+  acceptance item "… the CLI lists and cancels a running export" is met except cross-process
+  cancel, which is refused, so it stays unticked (corrected by #563). Native check pending
   (steps in docs/m3/538-cross-process-job-journal.md).
 ```
+
+## Corrections — 2026-10-14 (#563)
+
+- The opening paragraph and the `docs/m3-status.md` snippet above said #497's remaining
+  items could be ticked. Cross-process listing and keys are delivered; cross-process cancel
+  is refused, not delivered, so #497's acceptance item "the CLI lists and cancels a running
+  export" stays unticked for its cancel half. Both passages are corrected in place.
+- The Save As limit under "Deferred / known limits" is superseded: a job running at a Save
+  As (or adopt, or another project) keeps writing to the journal it started in until it
+  ends, so other processes see it `running` under the original document id and then its
+  real outcome, never a false `unknown_effect`; a keyed retry against the original returns
+  it as `Existing`. It is not listed under the copy's id by other processes (the app's own
+  list has it). See ADR 0012, **Amended 2026-10-14 (#563)**, and
+  `docs/m3/563-job-journal-race-cost-rekey.md`.
+- Also fixed by #563: a reader that opened a journal file between its creation and its lock
+  read the live writer as gone (files are now staged as `.tmp` and renamed once locked),
+  and every list re-parsed every file (reads are now incremental).
