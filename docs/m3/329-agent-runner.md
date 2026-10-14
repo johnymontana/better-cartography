@@ -120,7 +120,9 @@ On the actual host/toolchain, against main `0c50f64a` plus both reviewed #625 co
   without a model load, inference, capability invocation or claimed effect. The
   gated regression fails on the previous implementation: it completed, ran two fake
   inference turns and invoked `layer.tree.list` despite Stop. The corrected 27-test
-  runner suite passes. Scripted inference is state-machine evidence only.
+  runner suite passes. The current-main hostless Xcode scheme also passes all 156
+  app tests and 317 agent tests (79.820 seconds for the agent suite), TEST SUCCEEDED.
+  Scripted inference is state-machine evidence only.
 - No new native chat/command-bar UI is added here. GUI checks of consuming clients
   are required when #45/#507/#331/#629 wire the shared runtime. The package tests are
   not evidence of a GUI click-through or real local-model/hardware qualification.
