@@ -12,7 +12,7 @@ struct ResourceCoordinatorRaceTests {
     /// An acquisition queued behind a `register` loads the new provider, never the one it
     /// replaced.
     @Test func anAcquisitionQueuedBehindRegisterLoadsTheNewProvider() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let old = ScriptedProvider(role: .text, repo: "test/old")
         let new = ScriptedProvider(role: .text, repo: "test/new")
         let vision = ScriptedProvider(role: .vision)
@@ -38,7 +38,7 @@ struct ResourceCoordinatorRaceTests {
     /// While `register`'s wait for the old model's generation is held, the old model is
     /// not leased again and other roles still load; once it ends, the new provider loads.
     @Test func registerWaitsOutsideTheGateAndNeverReleasesTheOldModel() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let old = ScriptedProvider(role: .text, repo: "test/old")
         let new = ScriptedProvider(role: .text, repo: "test/new")
         let vision = ScriptedProvider(role: .vision)
@@ -71,7 +71,7 @@ struct ResourceCoordinatorRaceTests {
     /// The model manager's unload waits for a generation that does not end without
     /// holding the coordinator.
     @Test func unloadForRemovalDoesNotBlockVisibleUI() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let text = ScriptedProvider(role: .text)
         let vision = ScriptedProvider(role: .vision)
         await coordinator.register(text, role: .text)
@@ -94,7 +94,7 @@ struct ResourceCoordinatorRaceTests {
     /// eviction refuse before anything changes: a less important lease on the same model
     /// keeps its lease and nothing is cancelled.
     @Test func anEvictionThatCannotSucceedChangesNothing() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let text = ScriptedProvider(role: .text)
         let vision = ScriptedProvider(role: .vision)
@@ -127,7 +127,7 @@ struct ResourceCoordinatorRaceTests {
     /// `ResourceRefusal` documents): the lease is revoked, the generation was reported
     /// cancelled, the model stays resident.
     @Test func aCommittedEvictionThatTimesOutKeepsItsCancellation() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let text = ScriptedProvider(role: .text)
         let vision = ScriptedProvider(role: .vision)
@@ -159,7 +159,7 @@ struct ResourceCoordinatorRaceTests {
 
     /// The init-time `events` stream nobody reads keeps only the newest events.
     @Test func theUnreadEventsStreamIsBounded() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         for index in 0..<(ResourceCoordinator.eventsBufferLimit + 100) {
             let reservation = try await coordinator.reserve(ReservationRequest(kind: .preview, bytes: 1, priority: .userRequest,
                                                                                label: "preview \(index)"))
@@ -179,7 +179,7 @@ struct ResourceCoordinatorRaceTests {
     /// An admitted export whose `queued` event arrives after a later, identical export was
     /// held is not taken for the held one.
     @Test func anAdmittedAndAHeldJobWithIdenticalLabelsAreTold() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning))
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning), thermal: FakeThermalStateSource())
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)
         let observer = try #require(engine.observer)
@@ -209,7 +209,7 @@ struct ResourceCoordinatorRaceTests {
     /// A held request whose `queued` event never arrives does not keep later holds from
     /// being recorded and released.
     @Test func aStaleHoldDoesNotWedgeLaterOnes() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning))
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning), thermal: FakeThermalStateSource())
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)
         let observer = try #require(engine.observer)

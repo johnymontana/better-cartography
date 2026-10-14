@@ -11,7 +11,7 @@ struct ResourceCoordinatorTests {
     // MARK: - Models
 
     @Test func sixteenGBSerializesTextAndVisionWithVisibleReload() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let text = ScriptedProvider(role: .text)
         let vision = ScriptedProvider(role: .vision)
@@ -45,7 +45,7 @@ struct ResourceCoordinatorTests {
     }
 
     @Test func higherProfileKeepsTextAndVisionResident() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let text = ScriptedProvider(role: .text)
         let vision = ScriptedProvider(role: .vision)
@@ -63,7 +63,7 @@ struct ResourceCoordinatorTests {
     }
 
     @Test func aResidentModelIsLeasedWithoutReloading() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let text = ScriptedProvider(role: .text)
         await coordinator.register(text, role: .text)
         let a = try await coordinator.acquireModel(role: .text, priority: .background)
@@ -73,7 +73,7 @@ struct ResourceCoordinatorTests {
     }
 
     @Test func evictionCancelsBackgroundGenerationFirst() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let text = ScriptedProvider(role: .text)
         let vision = ScriptedProvider(role: .vision)
@@ -98,7 +98,7 @@ struct ResourceCoordinatorTests {
     }
 
     @Test func aUserRequestGenerationIsNeverEvictedByAnEqualPriorityRequest() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let text = ScriptedProvider(role: .text)
         let vision = ScriptedProvider(role: .vision)
         await coordinator.register(text, role: .text)
@@ -137,7 +137,7 @@ struct ResourceCoordinatorTests {
     }
 
     @Test func visibleUIOutranksAUserRequestLease() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let text = ScriptedProvider(role: .text)
         let vision = ScriptedProvider(role: .vision)
         await coordinator.register(text, role: .text)
@@ -149,7 +149,7 @@ struct ResourceCoordinatorTests {
     }
 
     @Test func unloadForRemovalCancelsAndEndsGenerationsFirst() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let text = ScriptedProvider(role: .text)
         await coordinator.register(text, role: .text)
@@ -167,7 +167,7 @@ struct ResourceCoordinatorTests {
     }
 
     @Test func registeringAnotherProviderUnloadsThePreviousOne() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let old = ScriptedProvider(role: .text, repo: "test/old")
         let new = ScriptedProvider(role: .text, repo: "test/new")
@@ -182,7 +182,7 @@ struct ResourceCoordinatorTests {
     }
 
     @Test func aFailedLoadIsRefusedWithLocalChoicesOnly() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         await coordinator.setDowngradeProfiles(["system-only"])
         let text = ScriptedProvider(role: .text)
         text.failLoads(.assetsMissing(repo: "test/text", expectedPath: "/models"))
@@ -204,7 +204,7 @@ struct ResourceCoordinatorTests {
     }
 
     @Test func staleLeasesAndCallbacksAreIgnored() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let text = ScriptedProvider(role: .text)
         await coordinator.register(text, role: .text)
         let lease = try await coordinator.acquireModel(role: .text, priority: .userRequest)
@@ -224,7 +224,7 @@ struct ResourceCoordinatorTests {
 
     @Test func criticalPressureUnloadsIdleModelsCancelsBackgroundAndNeverReloadsByItself() async throws {
         let pressure = FakeMemoryPressureSource()
-        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: pressure)
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: pressure, thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let text = ScriptedProvider(role: .text)
         let vision = ScriptedProvider(role: .vision)
@@ -274,7 +274,7 @@ struct ResourceCoordinatorTests {
 
     @Test func warningRefusesNewBackgroundWorkOnly() async throws {
         let pressure = FakeMemoryPressureSource(.warning)
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure)
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure, thermal: FakeThermalStateSource())
         let text = ScriptedProvider(role: .text)
         await coordinator.register(text, role: .text)
         let refusal = await #expect(throws: ResourceRefusal.self) {
@@ -296,7 +296,7 @@ struct ResourceCoordinatorTests {
         var profile = Coordination.sixteenGB
         profile.declaredBudgetBytes = 4 << 30
         profile.kvCacheBudgetBytes = 1 << 30
-        let coordinator = ResourceCoordinator(profile: profile, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: profile, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let export = try await coordinator.reserve(ReservationRequest(kind: .export, bytes: 3 << 30, priority: .userRequest, label: "export"))
         let preview = ReservationRequest(kind: .preview, bytes: 2 << 30, priority: .visibleUI, label: "preview")
@@ -318,7 +318,7 @@ struct ResourceCoordinatorTests {
     }
 
     @Test func loadingReservesWeightsAndEvictionReleasesThem() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let text = ScriptedProvider(role: .text, weightsBytes: 3 << 30)
         let system = ScriptedProvider(role: .vision, weightsBytes: nil, kind: .system)
@@ -380,7 +380,7 @@ struct ResourceCoordinatorTests {
 
     @Test func bridgeHoldsAnExportUnderWarningAndReleasesItWhenTheRunningOneEnds() async throws {
         let pressure = FakeMemoryPressureSource(.warning)
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure)
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure, thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)
@@ -410,7 +410,7 @@ struct ResourceCoordinatorTests {
 
     @Test func bridgeReleasesEveryHeldJobWhenPressureReturnsToNormal() async throws {
         let pressure = FakeMemoryPressureSource(.warning)
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure)
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure, thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)
@@ -435,7 +435,7 @@ struct ResourceCoordinatorTests {
 
     @Test func bridgeRefusesAtCriticalAndDetachIgnoresLaterEvents() async throws {
         let pressure = FakeMemoryPressureSource(.critical)
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure)
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure, thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)
@@ -458,7 +458,7 @@ struct ResourceCoordinatorTests {
     }
 
     @Test func waitForJobResolvesWhenTheJobEnds() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.critical))
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.critical), thermal: FakeThermalStateSource())
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)
         let observer = try #require(engine.observer)
@@ -479,7 +479,7 @@ struct ResourceCoordinatorTests {
     /// resident, every handle ends, loads balance unloads, nothing unloads under a
     /// running generation, and late callbacks (released leases) change nothing.
     @Test func alternatingTextAndVisionStress() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let text = ScriptedProvider(role: .text)
         let vision = ScriptedProvider(role: .vision)
         await coordinator.register(text, role: .text)

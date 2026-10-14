@@ -20,6 +20,7 @@ extension Engine: JobControl {}
 /// touching the engine or awaiting the actor.
 public struct AdmissionSnapshot: Sendable, Equatable {
     public var pressure: MemoryPressureLevel
+    public var thermal: ThermalStateLevel
     public var declaredBytes: Int64
     public var budgetBytes: Int64
     /// Exports and imports in flight in this process: admitted (or released) and not yet
@@ -32,8 +33,10 @@ public struct AdmissionSnapshot: Sendable, Equatable {
     public var heldExportOrImportCount: Int
 
     public init(pressure: MemoryPressureLevel, declaredBytes: Int64, budgetBytes: Int64, runningExportOrImportCount: Int,
-                runningTerrainRenderCount: Int = 0, heldExportOrImportCount: Int = 0) {
+                runningTerrainRenderCount: Int = 0, heldExportOrImportCount: Int = 0,
+                thermal: ThermalStateLevel = .nominal) {
         self.pressure = pressure
+        self.thermal = thermal
         self.declaredBytes = declaredBytes
         self.budgetBytes = budgetBytes
         self.runningExportOrImportCount = runningExportOrImportCount
@@ -75,7 +78,8 @@ public enum AdmissionDecider {
         let heavy = max(snapshot.runningExportOrImportCount, live.filter { $0.kind.isHeavy && $0.state.isRunning }.count)
         let terrain = max(snapshot.runningTerrainRenderCount,
                           live.filter { $0.kind == .terrainRender && $0.state.isRunning }.count)
-        if snapshot.pressure == .warning, heavy + terrain + snapshot.heldExportOrImportCount > 0 { return .hold }
+        if snapshot.pressure == .warning || snapshot.thermal >= .serious,
+           heavy + terrain + snapshot.heldExportOrImportCount > 0 { return .hold }
         return .admit
     }
 }
@@ -147,6 +151,7 @@ final class AdmissionBox: Sendable {
     func set(_ snapshot: AdmissionSnapshot) {
         value.withLock { state in
             state.base.pressure = snapshot.pressure
+            state.base.thermal = snapshot.thermal
             state.base.declaredBytes = snapshot.declaredBytes
             state.base.budgetBytes = snapshot.budgetBytes
         }

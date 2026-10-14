@@ -1,0 +1,1 @@
+The shared local resource coordinator now observes the Mac's thermal state separately from memory pressure, refuses new background work at serious heat, and cancels background generations at critical heat while preserving user work and selected models.

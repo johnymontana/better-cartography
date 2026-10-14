@@ -1302,3 +1302,16 @@ owned by #629; #326 remains open until that stage and combined acceptance comple
   paths, and use the existing settings approval gate. Omission chooses the session's
   default tile-cache root or disables its job journal. These settings emit an explicit
   success without adding a project revision or Undo step and do not redirect the database.
+
+**Amended 2026-10-14 (#562):** The shared resource coordinator observes thermal
+state independently of memory pressure. Nominal and fair retain existing behavior;
+serious refuses new background leases, generations and reservations and serializes
+further exports/imports through the warning-pressure admission rule. Critical also
+cancels active background generations. User-request and visible-UI work, resident
+models, selected profiles and terrain quality tiers remain unchanged. Snapshot and
+event reasons name thermal state, with explicit local recovery and retry. Notifications
+do not wait behind model loading; a late background load may retain weights but receives
+no generation lease after heat rises. Read, update and publication are serialized
+across concurrent notification callbacks. Measured hardware behavior remains #509;
+policy tests do not qualify unavailable 16 GB hardware. See
+`docs/m3/562-thermal-coordination.md`.

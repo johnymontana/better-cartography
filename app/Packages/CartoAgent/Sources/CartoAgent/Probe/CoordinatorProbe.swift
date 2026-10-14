@@ -132,6 +132,8 @@ enum CoordinatorProbe {
         switch event {
         case .pressureChanged(let level):
             ProbeEntry(provider: host, event: "coordinator.pressure", detail: ["level": "\(level)"])
+        case .thermalChanged(let level):
+            ProbeEntry(provider: host, event: "coordinator.thermal", detail: ["level": "\(level)"])
         case .modelLoading(let role, let progress):
             ProbeEntry(provider: host, event: "coordinator.modelLoading",
                        detail: ["role": role.rawValue, "stage": progress.stage.rawValue,
@@ -166,6 +168,7 @@ enum CoordinatorProbe {
     static func describe(_ reason: ResourceRefusal.Reason) -> String {
         switch reason {
         case .pressure(let level): "pressure:\(level)"
+        case .thermal(let level): "thermal:\(level)"
         case .budgetExceeded(let declared, let requested, let budget): "budget:\(declared)+\(requested)>\(budget)"
         case .residentLimit(let limit): "residentLimit:\(limit)"
         case .busy(let holder, let role): "busy:\(role.rawValue):\(holder)"
@@ -179,6 +182,7 @@ enum CoordinatorProbe {
         switch reason {
         case .serializedForRole(let role): "serializedFor:\(role.rawValue)"
         case .pressure(let level): "pressure:\(level)"
+        case .thermal(let level): "thermal:\(level)"
         case .released: "released"
         case .removed: "removed"
         case .profileChanged: "profileChanged"

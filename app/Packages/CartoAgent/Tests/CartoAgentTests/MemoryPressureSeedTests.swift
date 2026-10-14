@@ -29,7 +29,7 @@ struct MemoryPressureSeedTests {
 
     @Test func aCoordinatorCreatedUnderWarningPressureReportsIt() async throws {
         let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB,
-                                              pressure: SystemMemoryPressureSource(kernelPressure: { 2 }))
+                                              pressure: SystemMemoryPressureSource(kernelPressure: { 2 }), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         #expect(await coordinator.snapshot().pressure == .warning)
         #expect(coordinator.admission.current.pressure == .warning)
@@ -52,7 +52,7 @@ struct MemoryPressureSeedTests {
 
     @Test func aCoordinatorCreatedUnderCriticalPressureRefusesJobs() async throws {
         let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB,
-                                              pressure: SystemMemoryPressureSource(kernelPressure: { 4 }))
+                                              pressure: SystemMemoryPressureSource(kernelPressure: { 4 }), thermal: FakeThermalStateSource())
         #expect(await coordinator.snapshot().pressure == .critical)
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)
