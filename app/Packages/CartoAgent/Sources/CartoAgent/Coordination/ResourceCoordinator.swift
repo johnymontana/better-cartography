@@ -32,6 +32,9 @@ import Synchronization
 /// - Nothing is replaced silently: the coordinator never changes the selected model
 ///   profile or a terrain quality tier, and never reloads after pressure on its own.
 ///   Refusals carry `RecoveryChoice`s, applied only in `resolve(_:choice:)`.
+/// - Thermal state is a separate input: serious refuses new background work and
+///   serializes further heavy jobs; critical also cancels background generations.
+///   User-request and visible-UI work retain their priority and selected models.
 /// - Local only: no choice, provider or fallback leaves the Mac.
 /// - Job admission is process-wide (`AdmissionDecider`): at warning pressure one export,
 ///   import or terrain render is in flight across every open document, a new export or
@@ -52,10 +55,13 @@ public actor ResourceCoordinator {
     nonisolated let admission: AdmissionBox
     private nonisolated let pressureSource: any MemoryPressureSource
     private nonisolated let pressureWatch = Locked<Task<Void, Never>?>(nil)
+    private nonisolated let thermalSource: any ThermalStateSource
+    private nonisolated let thermalWatch = Locked<Task<Void, Never>?>(nil)
     private let clock: ContinuousClock
 
     public private(set) var profile: ResourceProfile
     private var pressureLevel: MemoryPressureLevel
+    private var thermalLevel: ThermalStateLevel
 
     private struct Resident {
         let provider: any AgentModelProvider
@@ -121,16 +127,21 @@ public actor ResourceCoordinator {
     private var gateBusy = false
     private var gateQueue: [CheckedContinuation<Void, Never>] = []
 
-    public init(profile: ResourceProfile, pressure: any MemoryPressureSource, clock: ContinuousClock = ContinuousClock()) {
+    public init(profile: ResourceProfile, pressure: any MemoryPressureSource,
+                thermal: any ThermalStateSource = SystemThermalStateSource(), clock: ContinuousClock = ContinuousClock()) {
         self.profile = profile
         self.pressureSource = pressure
+        self.thermalSource = thermal
         self.clock = clock
         let levels = pressure.levels
         let level = pressure.current
         self.pressureLevel = level
+        let thermalLevels = thermal.levels
+        let thermalLevel = thermal.current
+        self.thermalLevel = thermalLevel
         self.admission = AdmissionBox(AdmissionSnapshot(pressure: level, declaredBytes: 0,
                                                         budgetBytes: profile.declaredBudgetBytes,
-                                                        runningExportOrImportCount: 0))
+                                                        runningExportOrImportCount: 0, thermal: thermalLevel))
         self.events = broadcaster.stream(bufferingPolicy: .bufferingNewest(Self.eventsBufferLimit))
         let watch = Task { [weak self] in
             for await level in levels {
@@ -139,10 +150,18 @@ public actor ResourceCoordinator {
             }
         }
         pressureWatch.withLock { $0 = watch }
+        let thermalTask = Task { [weak self] in
+            for await level in thermalLevels {
+                guard let self else { return }
+                await self.thermalChanged(level)
+            }
+        }
+        thermalWatch.withLock { $0 = thermalTask }
     }
 
     deinit {
         pressureWatch.withLock { $0?.cancel() }
+        thermalWatch.withLock { $0?.cancel() }
         broadcaster.finish()
     }
 
@@ -215,6 +234,7 @@ public actor ResourceCoordinator {
         await enterGate()
         defer { leaveGate() }
         // Read again inside the gate: a `register` may have replaced it while this waited.
+        try refuseUnderThermal(priority: priority)
         guard let provider = providers[role], let token = providerTokens[role] else {
             throw ResourceRefusal(reason: .providerUnavailable(.modelNotReady), choices: [.retry] + profileChoices())
         }
@@ -228,6 +248,7 @@ public actor ResourceCoordinator {
             try refuseUnderPressure(priority: priority, needsLoad: true)
             try await load(role, provider: provider, token: token, priority: priority, makingRoom: makingRoom, progress: progress)
         }
+        try refuseUnderThermal(priority: priority)
         guard let loaded = resident[role] else {
             throw ResourceRefusal(reason: .providerUnavailable(.modelNotReady), choices: [.retry])
         }
@@ -248,6 +269,7 @@ public actor ResourceCoordinator {
         guard leases[lease.id] != nil, let loaded = resident[lease.role] else {
             throw ResourceRefusal(reason: .providerUnavailable(.modelNotReady), choices: [.retry])
         }
+        try refuseUnderThermal(priority: lease.priority)
         if lease.priority == .background, pressureLevel >= .warning {
             throw ResourceRefusal(reason: .pressure(pressureLevel), choices: pressureChoices())
         }
@@ -307,6 +329,7 @@ public actor ResourceCoordinator {
     }
 
     private func admitReservation(_ request: ReservationRequest) throws(ResourceRefusal) {
+        try refuseUnderThermal(priority: request.priority)
         if pressureLevel == .critical, request.priority != .visibleUI {
             throw ResourceRefusal(reason: .pressure(.critical), choices: pressureChoices())
         }
@@ -338,6 +361,11 @@ public actor ResourceCoordinator {
         guard refusal.choices.contains(choice) else { throw refusal }
         switch choice {
         case .retry:
+            let thermal = thermalSource.current
+            if thermal != thermalLevel { thermalChanged(thermal) }
+            if case .thermal = refusal.reason, thermalLevel >= .serious {
+                throw ResourceRefusal(reason: .thermal(thermalLevel), choices: pressureChoices())
+            }
             let now = pressureSource.current
             if now != pressureLevel { pressureChanged(now) }
             if pressureLevel == .critical {
@@ -404,7 +432,7 @@ public actor ResourceCoordinator {
     public func snapshot() async -> CoordinatorSnapshot {
         let order: [ModelRole] = [.text, .vision]
         return CoordinatorSnapshot(
-            profileID: profile.id, pressure: pressureLevel,
+            profileID: profile.id, pressure: pressureLevel, thermal: thermalLevel,
             residentModels: resident.mapValues(\.identity),
             leases: leases.values.sorted { (order.firstIndex(of: $0.role) ?? 0, $0.id.uuidString) < (order.firstIndex(of: $1.role) ?? 0, $1.id.uuidString) },
             reservations: reservations, declaredBytes: declaredBytes,
@@ -467,7 +495,9 @@ public actor ResourceCoordinator {
             entry.live[job.id] = job
             if isHeld, !held.contains(key) {
                 held.append(key)
-                emit(.jobHeld(jobID: job.id, reason: "memory pressure \(pressureLevel): waiting for the running export, import or terrain render"))
+                let cause = pressureLevel == .normal && thermalLevel >= .serious
+                    ? "thermal state \(thermalLevel)" : "memory pressure \(pressureLevel)"
+                emit(.jobHeld(jobID: job.id, reason: "\(cause): waiting for the running export, import or terrain render"))
             } else if job.state.isRunning {
                 held.removeAll { $0 == key }
             }
@@ -502,7 +532,8 @@ public actor ResourceCoordinator {
     private func releaseHeld() {
         guard !held.isEmpty else { return }
         let releasing: [HeldJob]
-        switch pressureLevel {
+        let schedulingPressure = pressureLevel == .normal && thermalLevel >= .serious ? MemoryPressureLevel.warning : pressureLevel
+        switch schedulingPressure {
         case .normal: releasing = held
         case .warning:
             let counts = admission.current
@@ -537,6 +568,32 @@ public actor ResourceCoordinator {
     }
 
     // MARK: - Pressure
+
+    /// Thermal changes never wait behind a model load. Serious blocks new background
+    /// work; critical also stops existing background generations. User/visible work,
+    /// resident models and selected model/terrain quality are preserved.
+    private func thermalChanged(_ level: ThermalStateLevel) {
+        guard level != thermalLevel else { return }
+        thermalLevel = level
+        emit(.thermalChanged(level))
+        refreshAdmission()
+        releaseHeld()
+        if level == .critical {
+            for tracked in generations.values where tracked.priority == .background {
+                tracked.handle.cancel()
+                emit(.generationCancelled(tracked.handle.id, reason: .thermal(level)))
+            }
+        }
+        if level >= .serious {
+            emit(.recoveryRequired(ResourceRefusal(reason: .thermal(level), choices: pressureChoices())))
+        }
+    }
+
+    private func refuseUnderThermal(priority: WorkPriority) throws(ResourceRefusal) {
+        if priority == .background, thermalLevel >= .serious {
+            throw ResourceRefusal(reason: .thermal(thermalLevel), choices: pressureChoices())
+        }
+    }
 
     /// A new level, applied at once and without suspending: the level, the admission
     /// snapshot, held-job releases and background cancellation never wait behind a model
@@ -593,6 +650,7 @@ public actor ResourceCoordinator {
     }
 
     private func refuseUnderPressure(priority: WorkPriority, needsLoad: Bool) throws(ResourceRefusal) {
+        try refuseUnderThermal(priority: priority)
         switch pressureLevel {
         case .critical where needsLoad || priority == .background:
             throw ResourceRefusal(reason: .pressure(.critical), choices: pressureChoices())
@@ -797,7 +855,8 @@ public actor ResourceCoordinator {
     /// (`AdmissionBox.set` keeps them).
     private func refreshAdmission() {
         admission.set(AdmissionSnapshot(pressure: pressureLevel, declaredBytes: declaredBytes,
-                                        budgetBytes: profile.declaredBudgetBytes, runningExportOrImportCount: 0))
+                                        budgetBytes: profile.declaredBudgetBytes, runningExportOrImportCount: 0,
+                                        thermal: thermalLevel))
     }
 
     private func profileChoices() -> [RecoveryChoice] { downgradeProfiles.map { .useProfile($0) } }

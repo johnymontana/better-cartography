@@ -8,6 +8,7 @@ import Foundation
 /// coordinator shows nothing itself.
 public enum CoordinatorEvent: Sendable, Equatable {
     case pressureChanged(MemoryPressureLevel)
+    case thermalChanged(ThermalStateLevel)
     case modelLoading(ModelRole, LoadProgress)
     case modelLoaded(ModelRole, ModelIdentity, in: Duration)
     case modelEvicted(ModelRole, reason: EvictionReason)
@@ -26,6 +27,7 @@ public enum CoordinatorEvent: Sendable, Equatable {
 public struct CoordinatorSnapshot: Sendable, Equatable {
     public var profileID: String
     public var pressure: MemoryPressureLevel
+    public var thermal: ThermalStateLevel
     public var residentModels: [ModelRole: ModelIdentity]
     public var leases: [ModelLease]
     public var reservations: [Reservation]

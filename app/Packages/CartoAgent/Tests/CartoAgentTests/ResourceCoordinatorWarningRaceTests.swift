@@ -12,7 +12,7 @@ struct ResourceCoordinatorWarningRaceTests {
     /// reported at all. The actor sees nothing in flight, but the bridges' box does, so B
     /// stays held until A ends.
     @Test func aHeldEventArrivingBeforeTheAdmittedOnesIsNotReleased() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning))
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning), thermal: FakeThermalStateSource())
         let first = FakeJobControl()
         let second = FakeJobControl()
         let bridgeA = coordinator.attach(to: first)
@@ -48,7 +48,7 @@ struct ResourceCoordinatorWarningRaceTests {
     /// actor handled that end. C is held behind the already-held B (no FIFO jumping), B is
     /// released alone, then C.
     @Test func aJobArrivingBeforeTheActorHandlesAnEndIsHeldBehindTheQueue() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning))
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning), thermal: FakeThermalStateSource())
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)
         let observer = try #require(engine.observer)

@@ -12,7 +12,7 @@ enum AgentResources {
 
     static let coordinator = ResourceCoordinator(
         profile: ResourceProfile.forProcess(store: ResourceProfileStore(store: modelStore)),
-        pressure: SystemMemoryPressureSource())
+        pressure: SystemMemoryPressureSource(), thermal: SystemThermalStateSource())
 
     /// The model manager (#42) for the native UI (#503) and the model-domain tools,
     /// unloading through the coordinator so a removed model's generations are cancelled

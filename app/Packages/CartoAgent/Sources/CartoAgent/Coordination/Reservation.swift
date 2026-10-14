@@ -72,10 +72,14 @@ public enum RecoveryChoice: Sendable, Equatable {
 /// evicts (all less important than the request, each reported with
 /// `.generationCancelled`) before waiting for them; if they do not end within the
 /// profile's `schedulingResponse` it is refused with `.busy`, that cancellation stands
-/// and the model stays resident with no lease.
+/// and the model stays resident with no lease. A model load admitted before a thermal
+/// transition may finish afterward: its weights remain resident, but a background
+/// acquisition is refused without a lease or generation. The model-loaded event still
+/// reports that actual work; retry never silently changes the selected profile.
 public struct ResourceRefusal: Error, Sendable, Equatable {
     public enum Reason: Sendable, Equatable {
         case pressure(MemoryPressureLevel)
+        case thermal(ThermalStateLevel)
         case budgetExceeded(declared: Int64, requested: Int64, budget: Int64)
         case residentLimit(limit: Int)
         /// A model the request needs room from is in use at `holder` priority or above.
@@ -99,6 +103,7 @@ public enum EvictionReason: Sendable, Equatable {
     /// Unloaded to make room for the other role (the 16 GB serialization, #499).
     case serializedForRole(ModelRole)
     case pressure(MemoryPressureLevel)
+    case thermal(ThermalStateLevel)
     /// The user chose it (an unload or cancel-background-work recovery).
     case released
     /// Its files are being removed (the model manager's unload, #42).

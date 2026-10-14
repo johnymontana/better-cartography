@@ -13,7 +13,7 @@ struct ResourceCoordinatorAdmissionTests {
     /// lease held or released.
     @Test func aStalePressureUnloadIsNotReloadedByAnUnrelatedRetry() async throws {
         let pressure = FakeMemoryPressureSource()
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure)
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure, thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let text = ScriptedProvider(role: .text)
         let vision = ScriptedProvider(role: .vision)
@@ -50,7 +50,7 @@ struct ResourceCoordinatorAdmissionTests {
     /// role, never one and then the other.
     @Test func retryReloadsOnlyTheMostRecentRoleWhenOneModelIsResident() async throws {
         let pressure = FakeMemoryPressureSource()
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure)
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure, thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let text = ScriptedProvider(role: .text)
         let vision = ScriptedProvider(role: .vision)
@@ -80,7 +80,7 @@ struct ResourceCoordinatorAdmissionTests {
     /// gate, critical then normal pressure reaches the snapshot and releases a held job.
     @Test func pressureChangesAreAppliedWhileALoadHoldsTheGate() async throws {
         let pressure = FakeMemoryPressureSource(.warning)
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure)
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure, thermal: FakeThermalStateSource())
         let text = ScriptedProvider(role: .text)
         await coordinator.register(text, role: .text)
         let engine = FakeJobControl()
@@ -116,7 +116,7 @@ struct ResourceCoordinatorAdmissionTests {
     /// terrain-render progress event (or any other event) in between does not release a
     /// second held job, and a new registration is held.
     @Test func aReleasedJobCountsAsRunningUntilItStarts() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning))
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)
@@ -156,7 +156,7 @@ struct ResourceCoordinatorAdmissionTests {
 
     /// A release that finds the job cancelled meanwhile frees the slot for the next one.
     @Test func aReleaseOfACancelledJobPassesTheSlotOn() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning))
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning), thermal: FakeThermalStateSource())
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)
         let observer = try #require(engine.observer)
@@ -180,7 +180,7 @@ struct ResourceCoordinatorAdmissionTests {
     /// Two documents: an export running in one holds the other's at warning, and the held
     /// one is released when the first ends.
     @Test func admissionAtWarningIsProcessWide() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning))
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning), thermal: FakeThermalStateSource())
         let first = FakeJobControl()
         let second = FakeJobControl()
         let bridgeA = coordinator.attach(to: first)
@@ -229,7 +229,7 @@ struct ResourceCoordinatorAdmissionTests {
 
     /// A running terrain render holds an export at warning; its end releases it.
     @Test func aRunningTerrainRenderHoldsExportsAtWarning() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning))
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning), thermal: FakeThermalStateSource())
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)
         let observer = try #require(engine.observer)
@@ -251,7 +251,7 @@ struct ResourceCoordinatorAdmissionTests {
 
     /// Detaching a bridge releases the jobs the coordinator still held for its engine.
     @Test func detachReleasesHeldJobs() async throws {
-        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning))
+        let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)
