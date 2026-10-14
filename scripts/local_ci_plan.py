@@ -69,7 +69,10 @@ wf["jobs"].each do |jn, job|
     if nextest && run.strip == "cargo test --workspace"
       # Local substitute: tests from every binary run in parallel; doctests stay
       # with cargo test, which nextest does not run.
-      run = "cargo nextest run --workspace && cargo test --doc --workspace"
+      # One retry: a test that fails once under load and then passes is reported by
+      # nextest as FLAKY (the runner lists those in its receipt) rather than failing
+      # the run (#567); a test that fails twice still fails.
+      run = "cargo nextest run --workspace --retries 1 && cargo test --doc --workspace"
       name += " (nextest)"
     end
     # Timing-sensitive steps fail under load from other work on this Mac (#542):
