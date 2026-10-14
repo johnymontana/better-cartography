@@ -34,8 +34,10 @@ import Synchronization
 ///   Refusals carry `RecoveryChoice`s, applied only in `resolve(_:choice:)`.
 /// - Local only: no choice, provider or fallback leaves the Mac.
 /// - Job admission is process-wide (`AdmissionDecider`): at warning pressure one export,
-///   import or terrain render is in flight across every open document, and held jobs are
-///   released oldest first across documents.
+///   import or terrain render is in flight across every open document, a new export or
+///   import never passes a held one, and held jobs are released oldest first across
+///   documents, only when both this actor and the bridges' `AdmissionBox` see nothing
+///   heavy in flight (#565).
 ///
 /// One coordinator per process; one `EngineJobBridge` per `Engine`, and its job events
 /// carry the bridge's id.
@@ -491,12 +493,21 @@ public actor ResourceCoordinator {
     /// warning the oldest one, once no heavy work is in flight anywhere (a released job
     /// counts as in flight from its release, so a later event before its `running` one
     /// does not release a second); none at critical.
+    ///
+    /// At warning both views must agree that nothing heavy is in flight (#565): this
+    /// actor's (it still has a job whose end event it has not handled) and the bridges'
+    /// `AdmissionBox` (it already counts a job admitted on another engine whose `queued`
+    /// event has not reached this actor). The box's held count is not part of the check:
+    /// it includes the job being released.
     private func releaseHeld() {
         guard !held.isEmpty else { return }
         let releasing: [HeldJob]
         switch pressureLevel {
         case .normal: releasing = held
-        case .warning: releasing = heavyWorkInFlight ? [] : [held[0]]
+        case .warning:
+            let counts = admission.current
+            let busy = heavyWorkInFlight || counts.runningExportOrImportCount > 0 || counts.runningTerrainRenderCount > 0
+            releasing = busy ? [] : [held[0]]
         case .critical: releasing = []
         }
         guard !releasing.isEmpty else { return }

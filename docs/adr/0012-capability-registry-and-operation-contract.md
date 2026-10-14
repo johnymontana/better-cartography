@@ -641,6 +641,49 @@ the app's resource coordinator (CartoAgent `Coordination/`), the single policy o
   heavy is in flight, all of them when pressure returns to normal, none at critical. A
   bridge's detach releases the jobs still held for its engine.
 
+**Amended 2026-10-14 (#565):** warning-pressure admission closes two races and the
+pressure level is seeded at launch. Swift only (CartoAgent `Coordination/`); no engine,
+FFI, CLI, JSON, operation-id or job-event change.
+
+- Held count: `AdmissionSnapshot.heldExportOrImportCount` (additive, init default 0) is
+  the process-wide number of exports and imports the hook held and the coordinator has
+  not released, including one whose `queued` event has not reached the coordinator yet.
+  `AdmissionBox.admit` counts a held export or import in the same critical section as an
+  admitted one, so two engines' hooks cannot interleave a hold and an admit. At warning
+  pressure `AdmissionDecider` holds a new export or import while
+  `runningExportOrImportCount + runningTerrainRenderCount + heldExportOrImportCount`
+  (each maxed with `live`) is above 0: a new job never passes a held one (FIFO across
+  engines, oldest released first). Critical still refuses; an inline job is still never
+  held.
+- Release rule: at warning the coordinator releases the oldest held job only when its
+  own view (no heavy job in flight in any bridge it has heard from) and the bridges'
+  `AdmissionBox.current` (`runningExportOrImportCount == 0 &&
+  runningTerrainRenderCount == 0`) agree. The box already counts a job admitted on
+  another engine whose `queued` event has not reached the actor; the actor still counts
+  a job whose end it has not handled. A released job counts in flight from its release.
+  All held jobs are released at normal, none at critical (unchanged).
+- Seed: `SystemMemoryPressureSource` starts at the kernel's current level, read in init
+  through an injectable reader (`init(queue:kernelPressure:)`, default
+  `readKernelPressure()` = `sysctlbyname("kern.memorystatus_vm_pressure_level")`): 1 →
+  normal, 2 → warning, 4 → critical, unknown or unreadable → normal. A coordinator
+  created over it starts at that level (`snapshot().pressure`, the admission snapshot)
+  without a `pressureChanged` event; `levels` still streams changes only.
+- Render-hold rule (provisional): At warning pressure a running terrain render holds new
+  exports and imports until that render ends; the coordinator never holds, refuses,
+  pre-empts or cancels a render. The delay bound is one render's duration; nothing
+  bounds a continuous stream of renders, which can starve a held export (its Cancel
+  still works). Provisional until the owner rules on the #325 terrain-render hook, which
+  may replace this rule.
+- Contract break already on main (PR #561, `4a7f6ce`): the foreign UniFFI trait
+  `ExportListener` (`carto-ffi/src/lib.rs`, `#[uniffi::export(with_foreign)]`) gained the
+  required `fn cancel_requested(&self) -> bool` (Swift `func cancelRequested() -> Bool`).
+  Every Swift conformer must implement it, returning its own Cancel flag; it is polled
+  about every 5 ms on the export thread only while the admission hook holds the job,
+  before any `progress`, and must not call the engine. Conformers on main:
+  `ExportProgressRelay` (`app/Sources/Export/ExportRunner.swift`) and `CancellingListener`
+  (`app/Tests/JobObserverTests.swift`); a branch adding a conformer (export UI, #329's
+  runner listeners) adds the method.
+
 ### Registry ownership and `invoke`
 
 The registry and the dispatcher are Rust-owned, in `carto-session`, so that `cargo
