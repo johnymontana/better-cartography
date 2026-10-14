@@ -3415,11 +3415,8 @@ impl Session {
     /// raster style as the layer is. See [`set_style`](Self::set_style) and
     /// [`set_raster_style`](Self::set_raster_style).
     pub fn set_style_json(&mut self, id: &str, json: &str) -> Result<bool, SessionError> {
-        if self.raster_style_ref(id).is_ok() {
-            let style: RasterStyle = serde_json::from_str(json).map_err(StyleError::from)?;
-            return self.set_raster_style(id, style);
-        }
-        self.set_style(id, VectorStyle::from_json(json)?)
+        let command = self.prepare_style_json(id, json)?;
+        self.execute_command(command)
     }
 
     /// [`set_style_json`](Self::set_style_json)'s checks and command. For a
@@ -3438,7 +3435,24 @@ impl Session {
         }
         self.vector_style(id)?;
         self.check_unlocked(Self::parse_id(id)?)?;
-        self.prepare_style(id, serde_json::from_str(json).map_err(StyleError::from)?)
+        let document = serde_json::from_str(json).map_err(StyleError::from)?;
+        self.prepare_vector_style_document(id, &document)
+    }
+
+    /// The shared full vector-style surface: find/unlock the target, then
+    /// validate the closed document and its semantic field constraints before
+    /// preparing a command. Capability calls, change-set steps and native JSON
+    /// edits cannot silently discard fields that serde does not represent (#613).
+    pub(crate) fn prepare_vector_style_document(
+        &self,
+        id: &str,
+        document: &serde_json::Value,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        self.vector_style(id)?;
+        self.check_unlocked(Self::parse_id(id)?)?;
+        let style =
+            style_patch::validate_style_document(document).map_err(SessionError::Validation)?;
+        self.prepare_style(id, style)
     }
 
     fn raster_style_ref(&self, id: &str) -> Result<&RasterStyle, SessionError> {
@@ -5570,10 +5584,13 @@ mod tests {
     #[test]
     fn invalid_styles_are_rejected_without_an_undo_step() {
         let (mut s, id) = session();
-        assert!(matches!(
-            s.set_style_json(&id, r#"{"rules": 3}"#),
-            Err(SessionError::Style(StyleError::Json(_)))
-        ));
+        let SessionError::Validation(problems) =
+            s.set_style_json(&id, r#"{"rules": 3}"#).unwrap_err()
+        else {
+            panic!("a native JSON edit has the shared style-document problems")
+        };
+        assert_eq!(problems[0].path, "/style/rules");
+        assert_eq!(problems[0].code, "type");
         let negative = SimpleStyle {
             stroke_width: Some(-2.0),
             ..Default::default()

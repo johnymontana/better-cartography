@@ -160,6 +160,9 @@ impl Engine {
 }
 
 #[cfg(test)]
+mod style_validation_tests;
+
+#[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
 

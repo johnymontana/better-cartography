@@ -670,7 +670,7 @@ fn prepare_style(s: &Session, a: &mut Arguments) -> Result<PreparedStep, Session
         .json("style")
         .ok_or_else(|| SessionError::Other("argument style: required but not given".into()))?;
     let target = StepTarget::Layer(layer_target(s, &id)?);
-    let command = s.prepare_style_json(&id, &serde_json::to_string(&style)?)?;
+    let command = s.prepare_vector_style_document(&id, &style)?;
     prepared(s, target, "/style", command)
 }
 
