@@ -162,7 +162,8 @@ The developer must be idle before driving the GUI.
 
 Record exact app/engine heads, build receipts and hardware for these checks. The
 manual native steps above are handoff instructions, not a claimed pass.
-# Integration with admission and native resource scheduling
+
+## Integration with admission and native resource scheduling
 
 The round-12 integration retains the checked `Session.replace_document` boundary
 alongside the registry admission snapshot and native frame accounting from #592
