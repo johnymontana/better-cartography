@@ -96,7 +96,7 @@ input unions (`oneOf`/`const`-heavy, nullable), the whole vector style schema an
   first phase alone does not; requested and cited ids rank first; `switch_phase` changes the
   next turn's set; defaults and hints name real rows; every manifest domain has a phase.
 - `FakeProviderRoutingTests` (`Fixtures.textProvider` + `FakeTurn` through a real
-  `LanguageModelSession`): `discover_capabilities` by domain/state/query; `layer_tree_list` ids
+  `LanguageModelSession`): in every phase a discovery and a routed domain tool invoked, unavailable ones explicitly; `discover_capabilities` by domain/state/query; `layer_tree_list` ids
   in the transcript's tool output; `terrain_retouch_apply` → `unavailable … M3.5`; `inspect`
   of `export_raster_run`; `ask_user`/`finish` land in `ControlState`; a `switch_phase` routes
   the next turn to `export_raster_run`.
@@ -123,7 +123,7 @@ not the bridge's: a `ManifestTool` never passes an approval id.
 ```sh
 make bindings                                   # Swift bindings with the 4-argument invoke
 make app                                        # ** BUILD SUCCEEDED **
-make app-test                                   # 137 app tests + 192 CartoAgent tests passed
+make app-test                                   # 137 app tests + 193 CartoAgent tests passed
 scripts/check-agent-local-only.sh               # agent local-only guard: ok (Tools/ scanned)
 cd engine && cargo fmt --all --check            # ok (no engine change)
 cd engine && cargo clippy --workspace --all-targets -- -D warnings   # ok

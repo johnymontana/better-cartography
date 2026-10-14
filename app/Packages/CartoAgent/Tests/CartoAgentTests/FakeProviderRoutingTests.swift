@@ -72,6 +72,31 @@ struct FakeProviderRoutingTests {
         #expect(result.toolCallNames == ["layer_tree_list"])
     }
 
+    /// In every phase the model can discover the phase's domain and invoke a routed
+    /// domain tool, and the outcome reaches the transcript, unavailable ones explicitly.
+    @Test func everyPhaseDiscoversAndInvokes() async throws {
+        let (engine, _, directory) = try BridgeFixtures.engineWithSquare()
+        _ = directory
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        for phase in ToolPhase.allCases {
+            let routed = bridge.router.domainTools(for: phase, request: RoutingRequest(text: ""))
+            let tool = try #require(routed.first, "\(phase)")
+            let domain = try #require(phase.domains.sorted().first)
+            let result = try await Self.run([("discover_capabilities", #"{"domain": "\#(domain)"}"#), (tool.name, "{}")],
+                                            bridge: bridge, phase: phase, text: "")
+            let outputs = Self.outputs(result)
+            #expect(outputs.map(\.tool) == ["discover_capabilities", tool.name], "\(phase)")
+            #expect(outputs.first?.text.isEmpty == false)
+            let text = try #require(outputs.last?.text)
+            #expect(text.hasPrefix("outcome: "), "\(phase): \(text)")
+            #expect(text.contains("operation: \(tool.row.id)"))
+            if !tool.row.isImplemented {
+                #expect(text.hasPrefix("outcome: unavailable"), "\(phase): \(text)")
+                #expect(text.contains("state: \(tool.row.availability.state)"))
+            }
+        }
+    }
+
     @Test func aTerrainV2ToolReportsItsMilestone() async throws {
         let (engine, layer, directory) = try BridgeFixtures.engineWithSquare()
         _ = directory
