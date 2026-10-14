@@ -122,13 +122,13 @@ extension InstallError: LocalizedError {
         case .sizeMismatch(let file, let expected, let actual):
             "\(file) has the wrong size (\(Self.bytes(actual)) instead of \(Self.bytes(expected))). It was discarded; install again to fetch it afresh."
         case .transport(let message):
-            "The download did not finish: \(message). Downloaded bytes are kept; install again to resume."
+            "The download did not finish: \(message). Files already downloaded are kept; install again to continue."
         case .bundleMismatch(let file):
             "The offline bundle does not match this app's model catalog (\(file)). Use a bundle made for this version of Better Cartography."
         case .notInCatalog(let id):
             "\(id) is not in this app's model catalog."
         case .cancelled:
-            "The install was cancelled. Downloaded bytes are kept; install again to resume."
+            "The install was cancelled. Files already downloaded are kept; install again to continue."
         case .io(let message):
             "The model could not be written to disk: \(message)."
         case .busy(let id):

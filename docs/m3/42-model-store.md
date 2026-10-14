@@ -54,18 +54,20 @@ orchestrator folds into `docs/m3-status.md`: a `### #42 install evidence` sectio
     `HubClient.downloadFile`. The client is built with the fixed host
     `https://huggingface.co` and no bearer token, so `HF_ENDPOINT`, `HF_TOKEN` and the
     saved token file are ignored. Its `HubCache` lives inside the entry's staging
-    directory. Resume over the network relies on Hugging Face's `.incomplete` file and
-    Range requests. **That path has not been exercised:** the resume tests use
-    `FakeTransport`, and each real-network run below was one uninterrupted download
-    per model. An interrupted real download is a #503 native check. Note that
-    `fetch` deletes `partial` before each call and relies entirely on
-    `HubClient.downloadFile` resuming from its `.incomplete` blob, so the installer
-    counts zero staged bytes for a Hub file (its free-space check and progress start
-    from zero on a retry). Whether `downloadFile` actually sends a Range request after a
-    cancel or a relaunch is unverified. #42's Task 2 ("explicit resumable download") is
-    therefore qualified: resume is proven for the installer's own staging
-    (`FakeTransport`, `DirectoryTransport`) only, and #503 owns the claim for Hugging
-    Face downloads. On a size or hash
+    directory. **Resume over Hugging Face is per file, not per byte**, measured in
+    "Interrupted Hugging Face download" below. A file that finished downloading stays
+    in that cache and is not fetched again after an interruption. A file interrupted
+    mid-transfer starts again from byte zero: swift-huggingface 0.9's URLSession path
+    (the Xet trait is off) keeps the partial bytes only in URLSession's own temporary
+    `CFNetworkDownload_*.tmp`, which a cancel discards, and fills its `.incomplete`
+    blob only when a Range response arrives, so no Range request is ever sent after a
+    cancel or a relaunch. `fetch` also deletes `partial` before each call, so the
+    installer counts zero staged bytes for a Hub file (its free-space check and
+    progress start from zero on a retry). #42's Task 2 ("explicit resumable download")
+    is therefore met for the installer's own staging (`FakeTransport`,
+    `DirectoryTransport`: byte-level) and only at file granularity for Hugging Face.
+    Byte-level resume of a Hugging Face file needs a transport that keeps the partial
+    bytes (resume data or its own Range request); that is not in this PR. On a size or hash
     mismatch, `discard` removes the cache's snapshot link and blob for that file; without
     this, `downloadFile`'s cached fast path would replay the same bad bytes on every
     retry.
@@ -165,8 +167,10 @@ newest commit on the branch at the time was `b2f4d4c` (21:13 local). Commit `770
 `HubClient(host: "https://huggingface.co", bearerToken: nil, cache:)` instead of
 `HubClient(cache:)`, which read `HF_ENDPOINT` and the saved token from the environment.
 The same commit added `discard()` and the installer's busy table and per-file discard.
-The `HubTransport` that ships has therefore **never downloaded a byte from Hugging
-Face**. It is verified by compilation and by mocks (`FakeTransport`) only. The runs
+The full install path (`ModelInstaller` driving the round-1 `HubTransport`) has
+therefore not downloaded from Hugging Face. The round-1 `HubTransport.fetch` itself has
+downloaded one file, the 2.26 GB text weights, in the interrupted-download check below
+(build `b5239ef` plus that check's test). The runs
 below show that the pinned files, hashes and sizes are right and that the
 store/verify/load path works on real models. They are not evidence for the round-1
 client construction. A re-run at head (step 2 of the native check, with a fresh
@@ -198,6 +202,37 @@ under the same denial reported `install.state` `missing` and `assetsMissing` for
 MLX models, and nothing was fetched: absent assets need an explicit install. Run 1
 took 949 s in total, the denied relaunch 35 s.
 
+### Interrupted Hugging Face download (review round 3)
+
+`Tests/CartoAgentTests/HubResumeTests.swift` is an opt-in test (skipped unless
+`CARTO_HUB_RESUME` is set). It calls the shipping `HubTransport.fetch` for one catalog
+file against `huggingface.co`, cancels it once the reported bytes pass a cut, lists what
+is left on disk, fetches the file again and checks its size and SHA-256 against the
+catalog. It used a temporary store under the session scratch directory, never the
+user's store. Run on 2026-10-14 (UTC) at `b5239ef` plus the test:
+
+```sh
+TEST_RUNNER_CARTO_HUB_RESUME=qwen3-4b-instruct-2507-4bit/model.safetensors \
+TEST_RUNNER_CARTO_HUB_RESUME_CUT=0.2 TEST_RUNNER_CARTO_HUB_RESUME_DIR=<empty dir> \
+xcodebuild … test -only-testing:CartoAgentTests/HubResumeTests
+```
+
+| Step | Result |
+|---|---|
+| File | `model.safetensors` of `mlx-community/Qwen3-4B-Instruct-2507-4bit@50d4277…`, 2 263 022 417 B |
+| First fetch | cancelled after 9.54 s at 469 333 381 B reported (20.7 %); `NSURLErrorDomain -999 cancelled`. The bytes came from the Xet bridge CDN (`us.aws.cdn.hf.co/xet-bridge-us/…`) through the plain HTTPS path, not the Xet client |
+| On disk after the cancel | the `.hub` cache held only the blob's 0-byte `.lock`: **no `.incomplete` blob**. The 469 333 381 B sat in URLSession's `CFNetworkDownload_*.tmp` in the runner's temporary directory, which was gone after the run |
+| Second fetch | 30.24 s for the whole file. Its first progress report was 64 619 B, so it started from byte zero rather than from 469 333 381 B. 2 263 022 417 B in 30.2 s is about 75 MB/s, consistent with a full transfer (the first fetch ran at about 49 MB/s) |
+| Result | 2 263 022 417 B, SHA-256 `2a73c6c2…eb44173f`: **matches the catalog** |
+| Re-run with the cache from the first run | the first fetch returned from the cache in 0.32 s with all 2 263 022 417 B and the second in 0.26 s: a file that completed is not fetched again. SHA-256 matches |
+
+So an interrupted Hugging Face install loses at most the file in flight: completed
+files are kept in the `.hub` cache and reused, and the interrupted file restarts from
+zero. Its final bytes are verified against the catalog either way. Byte-level resume is
+measured only for the installer's own staging (`FakeTransport`, `DirectoryTransport`).
+A process kill was not run; it can only leave less behind than a cancel, since the
+partial bytes are never in the store.
+
 ## Deferred (and why)
 
 - First-run choice, the management UI, the native delete-while-active check, a genuine
@@ -205,10 +240,10 @@ took 949 s in total, the denied relaunch 35 s.
 - Profile recommendation, the 16 GB hardware run and RAM estimates belong to
   #509/#325/#48. `recommended` stays false and `ram_estimate_bytes` is null.
 - Agent tool exposure of the five pending rows belongs to #502.
-- An interrupted real Hugging Face download that resumes (as opposed to the
-  `FakeTransport` resume test) has not been run. It belongs to #503's native checks
-  (optional step 6 below), and Task 2's "resumable" is qualified accordingly in the
-  issue.
+- Byte-level resume of a Hugging Face file. The interrupted-download check below shows
+  that an interrupted Hub file restarts from byte zero (completed files are kept). A
+  transport that keeps the partial bytes is a follow-up; Task 2 is qualified
+  accordingly in the issue.
 - A real-network install at the branch head, which would exercise the round-1
   `HubTransport` (fixed host, no token, `discard`), has not been run (see "Which build
   this evidence is for"). Step 2 of the native check does it.
@@ -266,8 +301,8 @@ There is no UI yet (#503). The check is the probe:
    `sandbox-exec -p '(version 1)(allow default)(deny network*)'`. Expect `network.loopback`
    `networkDenied: true`, both MLX models `provider.load` ok, and `generation.text` ok.
 5. Delete `/tmp/m42`.
-6. Optional resume check, not run yet: start step 2 against a fresh `/tmp/m42r` and
-   quit the app during the 3 GB vision download. Run it again. Expect `install.installed` and
-   `install.state` `verified`. The vision model's `install.download` should take
-   clearly less time than its 531 s full download, which shows the transfer resumed. Delete
-   `/tmp/m42r`.
+6. Optional interruption check: start step 2 against a fresh `/tmp/m42r` and quit the
+   app during the 3 GB vision download. Run it again. Expect `install.installed` and
+   `install.state` `verified`, the text model not downloaded again, and the vision
+   weights downloaded again from zero (see "Interrupted Hugging Face download"). Delete
+   `/tmp/m42r`. The transport-level version of this check is `HubResumeTests`, below.

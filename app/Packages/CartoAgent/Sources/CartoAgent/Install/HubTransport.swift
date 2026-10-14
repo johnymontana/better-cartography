@@ -5,11 +5,14 @@ import Synchronization
 
 /// Downloads catalog files from Hugging Face at the entry's pinned commit, never a
 /// branch (#42 source policy). Each file goes through `HubClient.downloadFile` with a
-/// `HubCache` inside the entry's staging directory, so Hugging Face's own
-/// `.incomplete` blob and HTTP Range request are what resume an interrupted transfer
-/// (the installer's resume tests use `FakeTransport`; this path's resume has not been
-/// exercised against the network, see docs/m3/42-model-store.md); the finished file is
-/// cloned to `partial` (APFS) and the cache is dropped when the install completes. A
+/// `HubCache` inside the entry's staging directory. A file that finished downloading
+/// stays in that cache, so an interrupted install does not fetch it again. A file
+/// interrupted mid-transfer starts again from byte zero: swift-huggingface 0.9's
+/// URLSession path keeps the partial bytes only in URLSession's own temporary file,
+/// which a cancel discards, and never writes them to its `.incomplete` blob, so no
+/// Range request follows (measured against Hugging Face, `HubResumeTests` and
+/// docs/m3/42-model-store.md). The finished file is cloned to `partial` (APFS) and the
+/// cache is dropped when the install completes. A
 /// file that fails verification is also dropped from the cache (`discard`), so a retry
 /// downloads it again rather than replaying the cached bytes. Nothing here is ever
 /// read by inference.
@@ -70,8 +73,9 @@ public struct HubTransport: ModelTransport {
         // Explicit host and no bearer token: the environment-detecting initializer would
         // honour HF_ENDPOINT and send HF_TOKEN or the saved token.
         let hub = HubClient(host: host, bearerToken: nil, cache: HubCache(cacheDirectory: cache))
-        // The resumable bytes live in the cache's .incomplete blob; a torn copy at
-        // `partial` (the clone was interrupted) is redone from the cache.
+        // A completed file lives in the cache and is cloned again from there; a torn
+        // copy at `partial` (the clone was interrupted) is redone from the cache. A file
+        // interrupted mid-download restarts from zero (see the type's comment).
         try? FileManager.default.removeItem(at: partial)
 
         let tracker = Progress(totalUnitCount: file.bytes)
