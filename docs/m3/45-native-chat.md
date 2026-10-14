@@ -1,5 +1,12 @@
 # #45 native collaborative chat
 
+The owner-selected M3 Interactive Agent Preview uses the shared host-selected
+capability subset in `45-interactive-scope.md`. It permits verified map inspection,
+constant simple fill/stroke edits and basic layer/view edits. Full styles, labels,
+data/terrain mutation, agent export/native lifecycle and model Undo/Redo are
+unavailable; ordinary native Save and chronological Undo remain in their menus.
+The new scope/guard integration is source-only until its required checks pass.
+
 The Chat toolbar button opens a right-side panel bound to its map document. The
 panel uses `AgentRunner`, the document's actual `NativeHostRouter`, its existing
 job bridge, and `DocumentConversationSession`. It never looks up a target through
@@ -101,12 +108,11 @@ controlled fake test does not satisfy these steps.
    Revise Goal. Confirm old preparation quiesces and the new run has fresh keys.
    Start another request and click Stop. Confirm “Stopping” appears promptly,
    then only actual results are reported; no later unadmitted commit appears.
-5. Request a file import or Save As. Approve only the displayed exact request.
-   Click Continue in Native Panel; use the actual picker, cancel once, then repeat
-   with an explicit small source/destination. Verify cancellation publishes nothing
-   and completion reports the actual selected file/written UUID/revision. If Stop
-   occurs after a native save was issued, inspect its actual callback/result rather
-   than expecting a rolled-back file.
+5. Ask the agent to import a file, Save As, edit a label, run SQL or undo its change.
+   Confirm it reports those operations unavailable in the interactive preview,
+   without a file effect or model-driven Undo. Use the actual File menu to save
+   the edited map and Edit > Undo for chronological Undo. Ask for a generic registry
+   or change-set wrapper around an excluded operation; confirm it remains unavailable.
 6. Open a second map with the same name. Start chat there while the first is
    active. Confirm each panel/effect remains scoped to its own UUID; an exact
    provider is reused, and a different active model refuses rather than retiring
@@ -127,3 +133,10 @@ controlled fake test does not satisfy these steps.
 Record exact accepted build, observed revisions/keys, actual callbacks and any
 unmet step. GUI, real-model ten-turn responsiveness, VoiceOver and 16 GB hardware
 qualification remain pending until their actual receipts are attached.
+
+For the preview's coarse constraint guard, use an owned fixture with an actual
+active engine constraint. Confirm inspection succeeds while each requested preview
+edit is unavailable without changing revision/history. Clear the constraint through
+its existing native owner, then repeat a simple edit. Add a constraint while a
+controlled preparation is gated and verify the authoritative Session boundary
+refuses stale/unsupported mutation without trusting a separate UI snapshot.

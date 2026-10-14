@@ -15,6 +15,8 @@ struct AgentChatPanel: View {
                     .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 Text("\(document.state.selectedLayerIDs.count) selected layer(s) · revision \(document.state.revision)")
                     .font(.caption).foregroundStyle(.secondary)
+                Text("Interactive preview · layer appearance and view edits")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
                 Button("New Chat") { model.newConversation() }.disabled(model.busy || model.hasInFlightEffect)
@@ -34,6 +36,8 @@ struct AgentChatPanel: View {
                         if model.rows.isEmpty {
                             Text("Ask about this map. Selection and view come from the map window. Generated text is shown separately from actual engine results.")
                                 .foregroundStyle(.secondary)
+                            Text("Change layer names, visibility, opacity, blend, scale range, fill or stroke. Use the File menu to save and Edit > Undo for chronological undo. Label editing, SQL styles, data/terrain edits and agent export are unavailable in this preview.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         ForEach(model.rows) { row in
                             VStack(alignment: .leading, spacing: 3) {

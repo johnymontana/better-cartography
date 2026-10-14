@@ -238,6 +238,9 @@ final class AgentChatModel {
             if [.planning, .inspecting, .preparing, .committing, .observing, .waitingForInput, .waitingForApproval, .cancelling].contains(value) { busy = true }
         case .loading(let value): if !stopping { activity = Self.loadingText(value) }
         case .model(let identity): modelName = identity.reference.repo
+        case .generationStarted:
+            streamingRowID = nil
+            if !stopping { activity = "Generating locally" }
         case .generation(let value):
             if !stopping { activity = Self.generationText(value) }
             if case .waitingForFirstOutput = value { streamingRowID = nil }
@@ -312,7 +315,20 @@ final class AgentChatModel {
         case .denied(let reason, _): "Refused: \(reason)"
         case .needsInput(_, let question): question
         case .needsApproval(_, let effect, let scope): "Approval needed: \(effect) · \(scope)"
-        case .unavailable(let state, let owner, _): "Unavailable: \(state)\(owner.map { " · \($0)" } ?? "")"
+        case .unavailable(let state, let owner, _):
+            if state == "outside-interactive-preview" {
+                if completion.operationID == "document.history.undo" || completion.operationID == "document.history.redo" {
+                    "Model Undo and Redo are unavailable in this preview. Use the Edit menu for chronological undo."
+                } else if completion.operationID == "document.package.save" {
+                    "Agent Save is unavailable in this preview. Save this map with the File menu."
+                } else {
+                    "Unavailable in this interactive preview."
+                }
+            } else if state == "preview-active-constraints" {
+                "This map has active constraints. The preview can inspect it but cannot edit it."
+            } else {
+                "Unavailable: \(state)\(owner.map { " · \($0)" } ?? "")"
+            }
         case .cancelled: "Cancelled"
         case .jobStarted(let id, let kind): "\(kind) job started: \(id)"
         case .jobProgress(_, let stage, let done, let total): "\(stage): \(done)\(total.map { " of \($0)" } ?? "")"

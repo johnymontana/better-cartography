@@ -69,7 +69,8 @@ final class NativeAgentChatBackend: AgentChatBackend {
         current?.runner.stop()
         let adapter = try document.nativeAgentHost()
         let runner = AgentRunner(documentID: id, host: adapter.router, coordinator: coordinator,
-                                 store: store, conversationID: conversation, jobBridge: document.agentJobBridge)
+                                 store: store, conversationID: conversation, jobBridge: document.agentJobBridge,
+                                 capabilityScope: .interactivePreview)
         current = (conversation, incarnation, runner)
         return (runner, conversation, profile, try await runner.continuationTranscript())
     }

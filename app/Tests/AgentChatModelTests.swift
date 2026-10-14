@@ -31,7 +31,7 @@ struct AgentChatModelTests {
         let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
         func send(_ value: AgentRunEvent.Value) { model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: value)) }
         send(.stage(.planning)); model.stop()
-        send(.stage(.preparing)); send(.loading(.loadingWeights)); send(.generation(.streaming))
+        send(.stage(.preparing)); send(.loading(.loadingWeights)); send(.generationStarted); send(.generation(.streaming))
         let old = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "document.package.save", arguments: .object([:]), expectedRevision: 0,
                                       outcome: .needsApproval(approvalID: "expired", effect: "external", scope: "saved file"))
         send(.approval(old))
@@ -54,6 +54,32 @@ struct AgentChatModelTests {
         #expect(model.rows.last?.kind == .verified)
         #expect(model.rows.last?.operationKey == completion.key.description)
         #expect(model.rows.last?.text.contains("Map changed") == true)
+    }
+
+    @Test func actualGenerationStartedShowsProgressWithoutInventingAnEffect() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        func send(_ value: AgentRunEvent.Value) { model.consume(.init(runID: run, documentID: backend.documentID, revision: 4, value: value)) }
+        send(.stage(.planning)); send(.generationStarted)
+        #expect(model.activity == "Generating locally" && model.rows.isEmpty)
+        send(.modelText("First response")); send(.generationStarted); send(.modelText("Another response"))
+        #expect(model.rows.map(\.text) == ["First response", "Another response"])
+        #expect(model.rows.allSatisfy { $0.kind == .generated })
+    }
+
+    @Test func previewUnavailableAnswersExplainActualScopeWithoutDebugCodes() {
+        let run = UUID()
+        let excluded = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "document.history.undo",
+                                           arguments: .object([:]), expectedRevision: 4,
+                                           outcome: .unavailable(state: "outside-interactive-preview", owner: nil, milestone: "M3.1 Full Agent"))
+        let scopeText = AgentChatModel.outcomeText(excluded)
+        #expect(scopeText.contains("preview") && scopeText.contains("chronological undo"))
+        #expect(!scopeText.contains("outside-interactive-preview"))
+        let constrained = AgentToolCompletion(key: .init(runID: run, index: 2), operationID: "style.simple.set",
+                                              arguments: .object([:]), expectedRevision: 4,
+                                              outcome: .unavailable(state: "preview-active-constraints", owner: "#602", milestone: "M3.1 Full Agent"))
+        let constraintText = AgentChatModel.outcomeText(constrained)
+        #expect(constraintText.contains("active constraints") && constraintText.contains("cannot edit"))
+        #expect(!constraintText.contains("preview-active-constraints") && !constraintText.contains("#602"))
     }
     @Test func duplicateNamesAndSameUUIDReplacementRejectStaleEventsAndRefreshHostPresentation() {
         let first = ChatPresentationBackend(); let second = ChatPresentationBackend()
