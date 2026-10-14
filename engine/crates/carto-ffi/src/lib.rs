@@ -672,28 +672,12 @@ struct Outbox {
 
 impl Engine {
     /// Make `session` the engine's, with the scene observer.
-    fn replace_session(&self, mut session: Session) {
-        if let Ok(observer) = self.observer.lock() {
-            session.set_scene_observer(observer.clone());
-        }
-        if let Ok(observer) = self.job_observer.lock() {
-            session.set_job_observer(jobs::relay(observer.clone()));
-        }
-        if let Ok(root) = self.job_journal_directory.lock() {
-            session.set_job_journal_directory(root.clone());
-        }
-        if let Ok(admission) = self.job_admission.lock() {
-            session.set_job_admission(jobs::admission_relay(admission.clone()));
-        }
-        if let Ok(mut s) = self.session.lock() {
-            // Revert reopens the same document: its revision moves on, with
-            // one whole-document event.
-            session.continue_revision(s.document_id(), s.revision());
-            self.jobs.set(session.jobs());
-            *s = session;
-            self.queue_events(&mut s);
-        }
-        self.deliver_pending();
+    fn replace_session(&self, session: Session) -> Result<(), EngineError> {
+        self.with(|s| {
+            s.replace_document(session)?;
+            self.jobs.set(s.jobs());
+            Ok(())
+        })
     }
 
     /// Only snapshot capture and warning publication take the mutex. The
@@ -846,13 +830,12 @@ impl Engine {
         env!("CARGO_PKG_VERSION").to_string()
     }
 
-    pub fn new_project(&self, name: String) {
-        self.replace_session(Session::new(name));
+    pub fn new_project(&self, name: String) -> Result<(), EngineError> {
+        self.replace_session(Session::new(name))
     }
 
     pub fn open_package(&self, path: String) -> Result<(), EngineError> {
-        self.replace_session(Session::open_package(Path::new(&path))?);
-        Ok(())
+        self.replace_session(Session::open_package(Path::new(&path))?)
     }
 
     pub fn save_package(&self, path: String) -> Result<(), EngineError> {

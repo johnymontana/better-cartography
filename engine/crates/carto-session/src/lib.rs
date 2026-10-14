@@ -1432,6 +1432,27 @@ impl Session {
         self.project.crs.to_auth_string()
     }
 
+    /// Replace the document after its contents were loaded/validated. Native
+    /// scene/job hooks and the journal root survive; jobs, history, prepared
+    /// edits and authorization from the old session do not. Reopening the
+    /// same identity advances its revision through the shared replacement rule.
+    pub fn replace_document(&mut self, mut replacement: Session) -> Result<(), SessionError> {
+        self.reconcile_terrain_jobs();
+        // Candidate loading/validation happens before this call. Refusal keeps
+        // the old document and admission active; successful retirement forbids
+        // an already-prepared export from registering against the old session.
+        self.jobs.retire_if_quiescent()?;
+        replacement.set_scene_observer(self.scene.observer());
+        let (observer, admission) = self.jobs.host_hooks();
+        replacement.set_job_observer(observer);
+        replacement.set_job_admission(admission);
+        replacement.set_job_journal_directory(self.job_journal_root.clone());
+        replacement.set_change_origin(self.change_origin());
+        replacement.continue_revision(self.document_id(), self.revision());
+        *self = replacement;
+        Ok(())
+    }
+
     pub fn open_package(dir: &Path) -> Result<Self, SessionError> {
         package_io::open_package(dir)
     }
@@ -10469,6 +10490,8 @@ pub use revision::{
     ChangeEvent, ChangeFacet, ChangeKind, ChangeOrigin, ChangedLayer, DocumentInfo, LayerRevision,
 };
 mod invoke;
+mod native_host;
+pub use native_host::NativeHostPreparation;
 pub use invoke::{InvokeRequest, Outcome, ValidationProblem};
 
 mod feature_hits;

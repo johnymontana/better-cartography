@@ -114,6 +114,15 @@ fn ffi_exports() -> BTreeSet<String> {
 /// Exports that are app plumbing rather than a user operation, with the
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
+    ("Engine.prepare_native_host_request", "native host schema/policy preparation; model dispatch still reports host-only unavailable"),
+    (
+        "Engine.invoke_agent",
+        "native runtime attribution wrapper over invoke; model arguments cannot select an origin",
+    ),
+    (
+        "Engine.invoke_agent_request",
+        "native authorized replay attribution wrapper; no new tool or authorization grant",
+    ),
     (
         "initialize_bundled_runtime",
         "app start-up plumbing: points PROJ/GDAL at the bundle's resources once, from main.swift",

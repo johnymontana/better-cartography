@@ -82,7 +82,45 @@ fn redo(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
     ))
 }
 
+fn absolute_package(args: &mut Arguments, key: &str) -> Result<std::path::PathBuf, SessionError> {
+    let path = std::path::PathBuf::from(args.local_path(key)?);
+    if !path.is_absolute() { return Err(args.refuse(key, "format", "package path must be absolute and local".into())); }
+    Ok(path)
+}
+fn open(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let path = absolute_package(args, "path")?;
+    let replacement = Session::open_package(&path)?;
+    s.replace_document(replacement)?;
+    // A different document may have the same revision; replacement still succeeded.
+    Ok(Reply::Outcome(crate::invoke::Outcome::Success { revision: s.revision(),
+        result: result_json(&s.document_info())?, summary: "Document package opened".into() }))
+}
+fn blank(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let name = args.opt_str("name")?.unwrap_or_else(|| "Untitled Map".into());
+    let crs = args.opt_str("crs")?;
+    let destination = args.opt_str("package_path")?;
+    let mut replacement = Session::new(name);
+    if let Some(crs) = crs { replacement.set_crs(&crs)?; }
+    if destination.is_some() {
+        let path = absolute_package(args, "package_path")?;
+        // Prepare and write before discarding the existing document on any error.
+        replacement.save_package(&path)?;
+    }
+    s.replace_document(replacement)?;
+    Ok(Reply::Outcome(crate::invoke::Outcome::Success { revision: s.revision(),
+        result: result_json(&s.document_info())?, summary: "Blank document opened".into() }))
+}
+fn save(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let path = absolute_package(args, "path")?;
+    let manifest = s.save_package(&path)?;
+    Ok(Reply::Outcome(crate::invoke::Outcome::Success { revision: s.revision(),
+        result: serde_json::from_str::<serde_json::Value>(&manifest.to_json()?)?, summary: "Document package saved".into() }))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("document.package.open", open),
+    ("document.package.save", save),
+    ("document.project.open_blank", blank),
     ("document.project.get", project),
     ("document.history.get", history),
     ("document.history.undo", undo),

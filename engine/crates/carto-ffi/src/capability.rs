@@ -39,6 +39,26 @@ impl Engine {
     /// `capability.registry.run`; a #497 job row maps it to
     /// `JobRequest.idempotency_key` and returns the existing job for a
     /// repeated key, and every other row ignores it.
+    /// Native agent runtime forwarding: declare Agent and queue its committed
+    /// events under the same session lock, then restore the previous caller.
+    /// No model argument selects an origin; policy and validation stay unchanged.
+    pub fn invoke_agent(
+        &self,
+        operation_id: String,
+        arguments_json: String,
+        expected_revision: Option<u64>,
+        idempotency_key: Option<String>,
+    ) -> Result<String, EngineError> {
+        let outcome =
+            match InvokeRequest::from_json(&operation_id, &arguments_json, expected_revision)
+                .map(|r| r.with_idempotency_key(idempotency_key))
+            {
+                Ok(request) => self.invoke_agent_call(request)?,
+                Err(invalid) => invalid,
+            };
+        Ok(outcome.to_json())
+    }
+
     pub fn invoke(
         &self,
         operation_id: String,
@@ -50,7 +70,7 @@ impl Engine {
             match InvokeRequest::from_json(&operation_id, &arguments_json, expected_revision)
                 .map(|r| r.with_idempotency_key(idempotency_key))
             {
-                Ok(request) => self.with(|s| Ok(s.invoke(request)))?,
+                Ok(request) => self.with(|s| { let outcome = s.invoke(request); self.jobs.set(s.jobs()); Ok(outcome) })?,
                 Err(invalid) => invalid,
             };
         Ok(Outcome::to_json(&outcome))
@@ -70,10 +90,31 @@ impl Engine {
     /// `validation_error` outcome.
     pub fn invoke_request(&self, request_json: String) -> Result<String, EngineError> {
         let outcome = match InvokeRequest::from_request_json(&request_json) {
-            Ok(request) => self.with(|s| Ok(s.invoke(request)))?,
+            Ok(request) => self.with(|s| { let outcome = s.invoke(request); self.jobs.set(s.jobs()); Ok(outcome) })?,
             Err(invalid) => invalid,
         };
         Ok(Outcome::to_json(&outcome))
+    }
+
+    /// Authorized replay through the same atomic agent attribution boundary.
+    /// The request retains its exact arguments, approval, revision and retry key.
+    pub fn invoke_agent_request(&self, request_json: String) -> Result<String, EngineError> {
+        let outcome = match InvokeRequest::from_request_json(&request_json) {
+            Ok(request) => self.invoke_agent_call(request)?,
+            Err(invalid) => invalid,
+        };
+        Ok(outcome.to_json())
+    }
+
+    /// Native-only schema/policy preparation of one host request. No AppKit
+    /// action or consent happens here; the model's manifest invocation stays
+    /// unavailable for these host-only rows.
+    pub fn prepare_native_host_request(&self, request_json: String) -> Result<String, EngineError> {
+        let request = match InvokeRequest::from_request_json(&request_json) {
+            Ok(request) => request,
+            Err(invalid) => return Ok(serde_json::json!({"outcome":invalid}).to_string()),
+        };
+        self.with(|s| Ok(serde_json::to_string(&s.prepare_native_host_request(request))?))
     }
 
     /// The calls waiting for the user's approval, oldest first, as a JSON
@@ -582,6 +623,183 @@ mod tests {
         assert_eq!(
             outcome(&engine.invoke_request(context.to_string()).unwrap())["reason_code"],
             "policy.approval_unknown"
+        );
+    }
+}
+
+impl Engine {
+    fn invoke_agent_call(&self, request: InvokeRequest) -> Result<Outcome, EngineError> {
+        self.with(|s| {
+            let previous = s.change_origin();
+            s.set_change_origin(carto_session::ChangeOrigin::Agent);
+            let result = s.invoke(request);
+            self.jobs.set(s.jobs());
+            // Event origins are stamped at drain time. Queue before restoring
+            // the previous caller; the enclosing with drains nothing again.
+            s.set_change_origin(carto_session::ChangeOrigin::Agent);
+            self.queue_events(s);
+            s.set_change_origin(previous);
+            Ok(result)
+        })
+    }
+}
+
+#[cfg(test)]
+mod agent_origin_tests {
+    use crate::{ChangeEvent, ChangeObserver, ChangeOrigin, Engine};
+    use serde_json::{Value, json};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Events(Mutex<Vec<ChangeEvent>>);
+    impl ChangeObserver for Events {
+        fn document_changed(&self, event: ChangeEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+    fn fixture() -> (Arc<Engine>, tempfile::TempDir, String, Arc<Events>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("square.geojson");
+        std::fs::write(&path,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[0,0]}}]}"#).unwrap();
+        let engine = Engine::new();
+        let events = Arc::new(Events::default());
+        engine.set_change_observer(Some(events.clone()));
+        let id = engine
+            .import_vector(path.to_string_lossy().into(), None)
+            .unwrap()
+            .id;
+        (engine, dir, id, events)
+    }
+    fn decode(text: String) -> Value {
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn atomic_agent_invocation_stamps_before_drain_and_restores_origin() {
+        let (engine, _dir, id, events) = fixture();
+        let result = decode(
+            engine
+                .invoke_agent(
+                    "layer.opacity.set".into(),
+                    json!({"layer_id":id,"opacity":0.5}).to_string(),
+                    Some(1),
+                    Some("agent-opacity".into()),
+                )
+                .unwrap(),
+        );
+        assert_eq!(result["outcome"], "success");
+        assert_eq!(engine.change_origin(), ChangeOrigin::Manual);
+        assert_eq!(
+            events.0.lock().unwrap().last().unwrap().origin,
+            ChangeOrigin::Agent
+        );
+        // Invalid arguments and staged approvals change neither the caller nor history.
+        let invalid = decode(
+            engine
+                .invoke_agent("layer.opacity.set".into(), "{".into(), None, None)
+                .unwrap(),
+        );
+        assert_eq!(invalid["outcome"], "validation_error");
+        let arguments = json!({"layer_id":id,"locked":true});
+        let staged = decode(
+            engine
+                .invoke_agent(
+                    "layer.lock.set".into(),
+                    arguments.to_string(),
+                    Some(2),
+                    Some("agent-lock".into()),
+                )
+                .unwrap(),
+        );
+        assert_eq!(staged["outcome"], "needs_approval");
+        assert_eq!(engine.change_origin(), ChangeOrigin::Manual);
+        assert_eq!(events.0.lock().unwrap().len(), 2);
+        let approval = staged["approval_id"].as_str().unwrap();
+        engine.grant_approval(approval.into()).unwrap();
+        let request = json!({"operation_id":"layer.lock.set","arguments":arguments,"expected_revision":2,"idempotency_key":"agent-lock","approval_id":approval});
+        let committed = decode(engine.invoke_agent_request(request.to_string()).unwrap());
+        assert_eq!(committed["outcome"], "success");
+        assert_eq!(
+            events.0.lock().unwrap().last().unwrap().origin,
+            ChangeOrigin::Agent
+        );
+        engine.set_layer_visibility(id.clone(), false).unwrap();
+        assert_eq!(
+            events.0.lock().unwrap().last().unwrap().origin,
+            ChangeOrigin::Manual
+        );
+        assert_eq!(engine.change_origin(), ChangeOrigin::Manual);
+        // A caller-declared CLI origin is restored as well.
+        engine.set_change_origin(ChangeOrigin::Cli);
+        let undone = decode(
+            engine
+                .invoke_agent_request(
+                    json!({"operation_id":"document.history.undo","arguments":{}}).to_string(),
+                )
+                .unwrap(),
+        );
+        assert_eq!(undone["outcome"], "success");
+        assert_eq!(
+            events.0.lock().unwrap().last().unwrap().origin,
+            ChangeOrigin::Agent
+        );
+        assert_eq!(engine.change_origin(), ChangeOrigin::Cli);
+    }
+
+    #[test]
+    fn concurrent_native_edits_never_inherit_agent_attribution() {
+        let (engine, _dir, id, events) = fixture();
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let native_engine = engine.clone();
+        let native_id = id.clone();
+        let native_gate = gate.clone();
+        let native = std::thread::spawn(move || {
+            native_gate.wait();
+            for i in 0..8 {
+                native_engine
+                    .set_layer_visibility(native_id.clone(), i % 2 == 0)
+                    .unwrap();
+            }
+        });
+        let agent = std::thread::spawn(move || {
+            gate.wait();
+            for i in 0..8 {
+                let outcome = decode(
+                    engine
+                        .invoke_agent(
+                            "layer.name.set".into(),
+                            json!({"layer_id":id,"name":format!("Agent {i}")}).to_string(),
+                            None,
+                            Some(format!("agent-{i}")),
+                        )
+                        .unwrap(),
+                );
+                assert_eq!(outcome["outcome"], "success");
+            }
+            assert_eq!(engine.change_origin(), ChangeOrigin::Manual);
+        });
+        native.join().unwrap();
+        agent.join().unwrap();
+        let events = events.0.lock().unwrap();
+        assert_eq!(events.len(), 17);
+        for event in events.iter().skip(1) {
+            if event.label == "Rename layer" {
+                assert_eq!(event.origin, ChangeOrigin::Agent);
+            } else {
+                assert_eq!(event.origin, ChangeOrigin::Manual);
+            }
+        }
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.origin == ChangeOrigin::Agent)
+                .count(),
+            8
+        );
+        assert!(
+            events
+                .windows(2)
+                .all(|pair| pair[0].revision < pair[1].revision)
         );
     }
 }
