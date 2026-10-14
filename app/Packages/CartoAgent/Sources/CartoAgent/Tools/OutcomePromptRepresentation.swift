@@ -50,7 +50,8 @@ public struct OutcomeRepresentation: PromptRepresentable, Sendable, Equatable {
             add("revision", String(revision))
         case .validationError(let problems):
             for problem in problems {
-                lines.append("error: \(problem.path.isEmpty ? "\"\"" : problem.path) \(problem.code) \(Self.oneLine(problem.message))")
+                let path = problem.path.isEmpty ? "\"\"" : problem.path
+                lines.append("error: " + Self.oneLine("\(path) \(problem.code) \(problem.message)"))
             }
         case .staleRevision(let expected, let actual):
             add("expected", String(expected))
@@ -93,7 +94,9 @@ public struct OutcomeRepresentation: PromptRepresentable, Sendable, Equatable {
 
     public var promptRepresentation: Prompt { Prompt(text) }
 
+    /// A value as one line that cannot open or close a fence: every line break becomes a
+    /// space, then `Untrusted.defuse` (#564). Every `key: value` line goes through it.
     static func oneLine(_ s: String) -> String {
-        s.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
+        Untrusted.defuse(s.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: " "))
     }
 }
