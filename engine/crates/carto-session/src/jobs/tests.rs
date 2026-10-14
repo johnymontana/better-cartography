@@ -9,7 +9,10 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
-const WAIT: Duration = Duration::from_secs(5);
+// A hang guard, not a latency bound: every wait on it is for a spawned worker
+// or an export strip that is deliberately held by the test. Under load from
+// other builds a worker has taken more than 5 s to reach its first strip (#567).
+const WAIT: Duration = Duration::from_secs(60);
 
 const SQUARE: &str = r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
     "properties": {}, "geometry": {"type": "Polygon",
