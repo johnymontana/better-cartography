@@ -80,7 +80,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Host,
         kind: Kind::Action,
-        summary: "Save the document to a location chosen in the save panel (File > Save As…).",
+        summary: "Save the document to a location chosen in the save panel (File > Save As…). The copy written gets a new document id with the original as its parent, adopted by the open document only when the write succeeds; Save To and Duplicate copies get their own id the same way.",
         arguments: &[],
         result: ValueType::Object {
             doc: "Nothing; success or an error.",
@@ -95,12 +95,25 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: false,
         owner: "#326",
-        tests: &[],
+        tests: &[
+            "save_as_contents_carry_a_new_identity_until_adopted",
+            "a_saved_copy_gets_its_own_identity_and_only_an_adopted_one_changes_the_session",
+            "forking_the_identity_keeps_the_old_one_as_parent",
+        ],
         bindings: Bindings {
-            session: &[],
-            ffi: &[],
+            session: &[
+                "Session.adopt_document_identity",
+                "Session.fork_document_identity",
+            ],
+            ffi: &[
+                "PreparedPackageContents.with_new_document_identity",
+                "PreparedPackageContents.document_id",
+                "PreparedPackageContents.parent_document_id",
+                "Engine.adopt_document_identity",
+                "Engine.fork_document_identity",
+            ],
             cli: &[],
-            native: &["NSDocument.saveAs"],
+            native: &["NSDocument.saveAs", "DocumentIdentitySaves", "MapDocument"],
         },
     },
     Capability {

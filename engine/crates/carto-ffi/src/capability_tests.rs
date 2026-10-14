@@ -113,10 +113,21 @@ fn ffi_exports() -> BTreeSet<String> {
 
 /// Exports that are app plumbing rather than a user operation, with the
 /// reason; every other export needs a row.
-const EXCLUDED: &[(&str, &str)] = &[(
-    "initialize_bundled_runtime",
-    "app start-up plumbing: points PROJ/GDAL at the bundle's resources once, from main.swift",
-)];
+const EXCLUDED: &[(&str, &str)] = &[
+    (
+        "initialize_bundled_runtime",
+        "app start-up plumbing: points PROJ/GDAL at the bundle's resources once, from main.swift",
+    ),
+    (
+        "Engine.set_change_origin",
+        "the caller declares who commits (the agent runtime around its own commits); an agent \
+         never sets it, so events cannot be attributed to someone else (#496)",
+    ),
+    (
+        "Engine.change_origin",
+        "reads the origin set_change_origin declared; events carry it (document.changes.observe)",
+    ),
+];
 
 #[test]
 fn ffi_exports_have_capability_rows() {
