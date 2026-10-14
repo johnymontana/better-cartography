@@ -338,6 +338,10 @@ fn engine_job_list_includes_journaled_jobs_of_another_engine() {
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].state, JobState::Running);
     assert_eq!(seen[0].label, "Export shared.png");
+    assert!(
+        b.job_admission_snapshot().jobs.is_empty(),
+        "host admission counts exclude another engine's journal records"
+    );
     let id = seen[0].id.clone();
     assert_eq!(a.job_record(id.clone()).unwrap().state, JobState::Running);
     let refused = b.cancel_job(id.clone()).unwrap_err().to_string();
@@ -417,6 +421,11 @@ fn admission_hook_holds_an_export_until_release_job() {
         assert_eq!(request.kind, JobKind::Export);
         assert_eq!(request.operation_id.as_deref(), Some("export.raster.run"));
         assert_eq!(request.label, "Export held.png");
+        assert_eq!(request.job_id, held.id);
+        assert_eq!(
+            request.registry_id,
+            engine.job_admission_snapshot().registry_id
+        );
         assert!(!request.inline);
         assert_eq!(*live, 0);
     }
@@ -433,6 +442,8 @@ fn admission_hook_holds_an_export_until_release_job() {
     );
     assert!(path.exists());
 }
+
+mod admission_snapshot;
 
 #[test]
 fn admission_hook_refuses_and_an_inline_hold_is_refused() {

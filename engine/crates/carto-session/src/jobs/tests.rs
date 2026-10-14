@@ -325,7 +325,12 @@ fn retried_idempotency_key_returns_the_existing_job_and_writes_one_file() {
 struct Gate;
 
 impl JobAdmission for Gate {
-    fn admit(&self, spec: &JobSpec, live: &[JobRecord]) -> Admission {
+    fn admit(
+        &self,
+        spec: &JobSpec,
+        live: &[JobRecord],
+        _identity: &JobAdmissionIdentity,
+    ) -> Admission {
         match spec.kind {
             JobKind::Import => Admission::Refuse {
                 reason: format!("{} jobs already live", live.len()),
@@ -1111,7 +1116,12 @@ fn closed_terrain_renderer_ends_live_terrain_jobs_on_the_next_list() {
 struct HoldAll;
 
 impl JobAdmission for HoldAll {
-    fn admit(&self, _spec: &JobSpec, _live: &[JobRecord]) -> Admission {
+    fn admit(
+        &self,
+        _spec: &JobSpec,
+        _live: &[JobRecord],
+        _identity: &JobAdmissionIdentity,
+    ) -> Admission {
         Admission::Hold
     }
 }

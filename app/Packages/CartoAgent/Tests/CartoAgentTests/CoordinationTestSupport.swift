@@ -147,6 +147,8 @@ final class FakeJobControl: JobControl {
         var released: [String] = []
         var cancelled: [String] = []
         var notHeld: Set<String> = []
+        var snapshot = JobAdmissionSnapshot(registryId: "test-registry", sequence: 0, closed: false, jobs: [])
+        var snapshotReader: (@Sendable () -> JobAdmissionSnapshot)?
     }
 
     private let state = Mutex(State())
@@ -155,6 +157,12 @@ final class FakeJobControl: JobControl {
     var admission: (any JobAdmission)? { state.withLock { $0.admission } }
     var released: [String] { state.withLock { $0.released } }
     var cancelled: [String] { state.withLock { $0.cancelled } }
+    func setAdmissionSnapshot(_ snapshot: JobAdmissionSnapshot) { state.withLock { $0.snapshot = snapshot } }
+    func setSnapshotReader(_ reader: @escaping @Sendable () -> JobAdmissionSnapshot) { state.withLock { $0.snapshotReader = reader } }
+    func jobAdmissionSnapshot() -> JobAdmissionSnapshot {
+        let (reader, snapshot) = state.withLock { ($0.snapshotReader, $0.snapshot) }
+        return reader?() ?? snapshot
+    }
 
     /// `releaseJob` answers false for these (cancelled meanwhile).
     func markNotHeld(_ id: String) { state.withLock { _ = $0.notHeld.insert(id) } }
@@ -232,7 +240,8 @@ enum Coordination {
     }
 
     static func admissionRequest(for job: JobRecord, inline: Bool = false) -> JobAdmissionRequest {
-        JobAdmissionRequest(kind: job.kind, operationId: job.operationId, idempotencyKey: job.idempotencyKey,
+        JobAdmissionRequest(registryId: "test-registry", jobId: job.id,
+                            kind: job.kind, operationId: job.operationId, idempotencyKey: job.idempotencyKey,
                             label: job.label, inline: inline)
     }
 
