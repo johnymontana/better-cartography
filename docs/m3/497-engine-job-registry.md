@@ -44,7 +44,7 @@ From `engine/`:
 
 - `cargo fmt --all --check` — clean.
 - `cargo clippy --workspace --all-targets -- -D warnings` — clean.
-- `cargo test -p carto-session --lib -- jobs:: terrain_render_statuses` — 18 passed (the 17
+- `cargo test -p carto-session --lib -- jobs:: terrain_render_statuses` — 20 passed (the 19
   `jobs::tests`, schema test included, and
   `terrain_render::tests::terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_controller`).
 - `cargo test -p carto-ffi --lib -- jobs::` — 4 passed.
@@ -101,6 +101,41 @@ Tests extended: `terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_
 (closed registry refuses and stays silent); added
 `carto-ffi jobs::tests::export_prepared_before_session_replacement_runs_in_the_current_registry`.
 
+## Review round 3 (fix attempt 3)
+
+- **Acceptance rescoping withdrawn.** Earlier rounds ticked the #497 acceptance item "the
+  CLI lists and cancels a running export" and added an "in-process" carve-out to the issue
+  text. That was not an owner decision. The issue's original wording is restored and the
+  item (and the matching `carto job list|cancel` task) is unticked. Cross-process listing
+  and cancel are not delivered here; #538 tracks them.
+- The in-process path that does exist is tested end to end:
+  `carto-cli jobs::tests::job_commands_list_and_cancel_a_running_export` starts a raster
+  export through the CLI's export entry point (`run_registered` with the request
+  `carto export` builds), lists it with the `carto job list` code (text and `--json`),
+  cancels it with the `carto job cancel` code (`acknowledged`, then `cancelling`, then
+  `cancelled` with no file), and shows that a second session opened from the same package,
+  as a second `carto` process would, lists `no jobs`.
+- **No `queued → completed`.** `JobState::can_become` encodes the state machine, and the
+  registry refuses any other change of state (the record and the events are unchanged). A
+  mirrored terrain render that went from queued to ready between two reconciles, or a
+  handle finished without `start`, now passes through `running` with its own event:
+  `queued, running, completed`. `queued → failed` and `queued → cancelled` stay direct, as
+  the state machine allows. Tests: `jobs::tests::the_state_machine_rejects_queued_to_completed`,
+  `jobs::tests::a_terrain_render_mirrored_from_queued_to_ready_passes_through_running`, and
+  `terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_controller` now
+  checks every state change it observed against `can_become`.
+
+## Acceptance status (#497)
+
+- Existing export and terrain render tests pass unchanged through the registry; cancel
+  tests at each boundary leave no late file or late state change: met.
+- Retried operation ids yield one job and one output: met. "The CLI lists and cancels a
+  running export": **not met.** Only a job started in the same process as `carto job
+  list|cancel` is visible to it. A running export of another `carto` process or of the app
+  cannot be listed or cancelled from the CLI. Tracked by #538.
+- Job events are consumed by one fake observer test in Rust and one in the app's unit
+  tests: met.
+
 ## Native check (human)
 
 The app does not show job events yet; nothing new is visible. Check that nothing regressed:
@@ -119,8 +154,8 @@ The app does not show job events yet; nothing new is visible. Check that nothing
 - Cross-process `carto job list|cancel` and cross-process idempotency keys: a CLI process
   has its own session, so `job list` prints `no jobs` for a freshly opened package and
   `job cancel` fails with `job not found`. The acceptance item "the CLI lists and cancels
-  a running export" is met in-process only
-  (`jobs::tests::job_commands_list_and_cancel_a_running_export`); follow-up #538.
+  a running export" is **not met** by this PR (see "Acceptance status" below); #538
+  tracks it.
 - `invoke` outcomes for jobs (`job_started`/`job_progress`) are #43's; resource policy in the
   admission hook is #325's; showing job events in the app is later UI work.
 - Vector imports (`import_vector`) are not prepared operations and are not jobs.

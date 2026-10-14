@@ -109,7 +109,7 @@ pub(crate) fn print_events(s: &Session, events: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use carto_session::{JobRequest, JobSpec, JobState, JobTicket, RasterExportOptions};
+    use carto_session::{JobRequest, JobState, RasterExportOptions};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -136,29 +136,39 @@ mod tests {
         }
     }
 
+    /// The request `carto export` builds for `out` (see `Command::Export`).
+    fn cli_request(out: &std::path::Path) -> JobRequest {
+        JobRequest {
+            idempotency_key: None,
+            label: Some(format!(
+                "Export {}",
+                out.file_name().unwrap().to_string_lossy()
+            )),
+        }
+    }
+
+    /// An export started through the CLI's export entry point
+    /// (`run_registered`, which `export_legacy` calls) is listed and
+    /// cancelled by the `carto job list|cancel` code (`list`, `cancel`) of
+    /// the same process, and ends cancelled with no file. A second
+    /// process's session sees none of it (#538).
     #[test]
     fn job_commands_list_and_cancel_a_running_export() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = session(dir.path());
+        let package = dir.path().join("jobs.carto");
+        s.save_package(&package).unwrap();
         assert_eq!(list(&s, false).unwrap(), ["no jobs"]);
         let job = s.prepare_raster_export(&tall()).unwrap();
-        let JobTicket::New(handle) = s
-            .register_job(
-                JobSpec::export("export.raster.run", JobRequest::default())
-                    .labelled("Export tall.png"),
-            )
-            .unwrap()
-        else {
-            panic!("a new job");
-        };
-        let id = handle.id().to_string();
+        let jobs = s.jobs();
         let path = dir.path().join("tall.png");
+        let request = cli_request(&path);
         let (reached, at_strip) = mpsc::channel();
         let (release, released) = mpsc::channel::<()>();
         let (done, finished) = mpsc::channel();
         let target = path.clone();
         std::thread::spawn(move || {
-            let result = job.run_job(handle, &target, &mut |p| {
+            let result = job.run_registered(&jobs, request, &target, &mut |p| {
                 if p.done_rows == 1 {
                     reached.send(()).unwrap();
                     released
@@ -167,26 +177,53 @@ mod tests {
                 }
                 true
             });
-            let _ = done.send(result);
+            let _ = done.send(result.map(|_| ()));
         });
         at_strip
             .recv_timeout(Duration::from_secs(5))
             .expect("the export runs");
+
+        // `carto job list`: one running export, as text and as JSON.
         let lines = list(&s, false).unwrap();
-        assert_eq!(lines.len(), 1);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let id = lines[0].split(' ').next().unwrap().to_string();
         assert!(
             lines[0].starts_with(&format!("{id} export running Export tall.png strips 1/")),
             "{lines:?}"
         );
+        let json: serde_json::Value = serde_json::from_str(&list(&s, true).unwrap()[0]).unwrap();
+        assert_eq!(json.as_array().unwrap().len(), 1);
+        assert_eq!(json[0]["id"], id.as_str());
+        assert_eq!(json[0]["operation_id"], "export.raster.run");
+        assert_eq!(json[0]["state"], "running");
+
+        // A second `carto` process opens the package in its own session and
+        // sees none of this process's jobs: cross-process listing and
+        // cancel are not delivered (#538).
+        let other = crate::open_cli_session(&package).unwrap();
+        assert_eq!(list(&other, false).unwrap(), ["no jobs"]);
+
+        // `carto job cancel`: acknowledged at once, teardown reported
+        // separately.
         assert_eq!(cancel(&mut s, &id).unwrap(), "acknowledged");
         let json: serde_json::Value = serde_json::from_str(&list(&s, true).unwrap()[0]).unwrap();
         assert_eq!(json[0]["state"], "cancelling");
+        assert_eq!(
+            cancel(&mut s, &id).unwrap(),
+            "acknowledged",
+            "still cancelling"
+        );
         release.send(()).unwrap();
         let result = finished
             .recv_timeout(Duration::from_secs(5))
             .expect("the export ends");
-        assert!(result.is_err());
-        assert!(!path.exists());
+        assert!(result.is_err(), "the cancelled export returns an error");
+        assert!(!path.exists(), "nothing is published");
+        let lines = list(&s, false).unwrap();
+        assert!(
+            lines[0].starts_with(&format!("{id} export cancelled Export tall.png")),
+            "{lines:?}"
+        );
         assert_eq!(cancel(&mut s, &id).unwrap(), "already finished");
         assert!(cancel(&mut s, "missing").is_err());
         assert_eq!(s.job_record(&id).unwrap().state, JobState::Cancelled);
