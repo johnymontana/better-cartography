@@ -1,5 +1,7 @@
 # M3 Agent v1 — execution and evidence
 
+Current correction/owner-ruling checkpoint: [2026-10-14 takeover](#rounds-57-and-codex-takeover--2026-10-14-620).
+
 **Skeleton created 2026-10-13 by [#321](https://github.com/johnymontana/better-cartography/issues/321); rounds 2–4 recorded 2026-10-14; acceptance open.**
 [#50](https://github.com/johnymontana/better-cartography/issues/50) is the M3 execution and
 acceptance index: a fully local, complete-capability collaborative agent. This file is the
@@ -508,3 +510,65 @@ From [ADR 0012](adr/0012-capability-registry-and-operation-contract.md):
   context pushed into the session (#323); `CartoAgent` package (#41); proposal staging in
   a shadow project (#501/#330).
 - No History transaction spans inference or a user wait; every mutation stays a `Command`.
+
+## Rounds 5–7 and Codex takeover — 2026-10-14 (#620)
+
+This dated entry supersedes earlier rows still marked open or awaiting owner
+decisions. It audits main `8cc37c1`; it does not claim new qualification. Exact
+heads, merge commits, full receipts and GitHub comment URLs are preserved in
+[620-rounds-5-7-receipts.json](m3/620-rounds-5-7-receipts.json).
+
+| PRs in merge order | Scope | Tested merge / base / final tree |
+|---|---|---|
+| #569, #573 | Rounds 2–4 evidence and local-CI receipt correction | `4d1c65bb` / `1a1a8580` / `8ee7fc20b9bf39cfd5aa5f92e08801080a129303` |
+| #570, #571, #572, #574, #580 | Resume implementation #541 (real measurement remains #576); launcher #518; manifest #519; eval #553; raster hang guard | `f477c110` / `a3f0d489` / `7d3c9dfa83fd0db114e01589aa7a876cf8a4209f` |
+| #575, #581 | Engine change-sets, part of #44; terrain HTTP hang guard | `47190d70` / `c5c68116` / `7649fdcf182ec64042feb4c9d9b0c29272f11897` |
+| #583, #584, #585, #586, #593 | Natural Earth #546; ordering/hang guards #567; pressure races #565; tool bridge #564 | `f77a8cd1` / `83603e52` / `218451b5bbd5f5981d681758d04680470e740ec3` |
+| #587 | Journal reader/re-key #563; remote cancel remains refused | `23cec2a7` / `825529f4` / `c6d78100646996b0a30b756f64fdb8ca6ef3e1c2` |
+
+The last main tree of the #580, #581, #593 and #587 trains was independently
+checked against its receipt. The #569/#573 receipt is retained as reported by
+GitHub; it was already indexed in the previous closeout. Engine change-sets are
+on main as `b9815485`, with [evidence](m3/44-agent-changesets.md). #44 stays open
+for #504 app undo, #578 revert hardening and #579 external effects. #502 retains
+#329 runtime wiring and #559 model rows; #323 retains #554. Partly delivered
+`blocked` issues do not make specific missing dependency work irrelevant.
+
+At this checkpoint the manifest has **207 rows: 30 implemented, 148 pending-adapter,
+22 host-only, 7 unavailable**. The handover PRs #594/#600/#601/#598/#597 are still
+unmerged. #619's missing `recipe` fallback pin reproduces with a fresh engine in
+both Swift and Xcode hosts. #601/#598/#597 must retain their unmet parent-issue
+items (#610; #602/#603; #605 respectively); no automatic close implies acceptance.
+
+### Owner rulings and unmet gates
+
+The owner approved these in the takeover chat; issue comments record the rulings:
+
+- [#556](https://github.com/johnymontana/better-cartography/issues/556#issuecomment-6171467435): trusted user-stated constraints need no second approval; runner host context uses a trusted session grant. Model-authored provenance is not proof of trust.
+- [#325](https://github.com/johnymontana/better-cartography/issues/325#issuecomment-6171467921): terrain and preview work participate in shared scheduling. The provisional observe-only rule is not final M3 scope.
+- [#595](https://github.com/johnymontana/better-cartography/issues/595#issuecomment-6171468444): column-set steps get snapshot-based selective revert, including manual-edit, lifetime, eviction and Save As checks.
+- [#576](https://github.com/johnymontana/better-cartography/issues/576#issuecomment-6171468964) and [#500](https://github.com/johnymontana/better-cartography/issues/500#issuecomment-6171469508): approximately 4.5 GB Hugging Face and 85 MB USGS qualification downloads are authorized. The proposed Tetons AOI, EPSG:26912, 1:100,000 and GNIS/NHD substitution are approved; final golden cartographic acceptance is still owed.
+- [#509](https://github.com/johnymontana/better-cartography/issues/509#issuecomment-6171470120): **actual 16 GB Apple Silicon qualification is UNMET**; no such machine is available. Continue all other work. A 64 GB machine or forced 16 GB scheduling profile cannot satisfy it, and #50 acceptance stays open.
+
+The ≥100-task/three-real-run/≥95%-each gate (#511), critical suites (#510), skills
+cartographer review (#46), visual qualification (#47), hardware/resource measures
+(#509) and owner acceptance (#50) remain open. No mock, skip or implementation
+completion waives those gates.
+
+### Native computer-use checkpoint
+
+Codex can inspect and operate the app; the previous Claude Accessibility limit
+is not this session's blocker. Preliminary native evidence used the retained
+local-CI Debug app from candidate `170cafb8d5d6ec07dbe81cec8b6744ecba340c92`, the
+unmerged #594/#600/#601 integration. Executable SHA-256:
+`6d4cdb24d63720f489f17416019d44682f38e4b8354e3973cadcd0f4226e199a`.
+This is candidate evidence, not acceptance of an unmerged build.
+
+File › New, Cmd-I import of 110m countries, Cmd-S to a temporary map,
+Option-Shift-Cmd-S Save As and Shift-Cmd-S Duplicate were exercised through the
+native UI. Window names and durable files agreed: A had its own id/revision 1,
+B a new id with A as parent/revision 2, C another id with B as parent/revision 3.
+A's identity remained unchanged. The Models window reported local profiles and
+missing assets honestly; the known Apple-model selection defect remains #596.
+Only copy identity paths are covered here. Full #496/#324 matrices, conversation
+privacy controls and accepted-build repetitions remain owed.
