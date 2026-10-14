@@ -163,89 +163,99 @@ impl FootprintCubicSampler {
         footprint: &MappedFootprint,
         policy: &FootprintCubicV1,
         control: &TerrainReadControl,
-        mut read: impl FnMut(i64, i64) -> Result<Option<f64>, TerrainReadError>,
+        read: impl FnMut(i64, i64) -> Result<Option<f64>, TerrainReadError>,
     ) -> Result<Option<f32>, TerrainReadError> {
-        control.check_cancelled()?;
-        let [ax, ay] = axes(footprint, policy)?;
-        let q = footprint.center[0] - 0.5;
-        let r = footprint.center[1] - 0.5;
-        let (x0, x1) = support(q, ax, policy.max_axis_samples)?;
-        let (y0, y1) = support(r, ay, policy.max_axis_samples)?;
-        let nx = (x1 - x0 + 1) as u64;
-        let ny = (y1 - y0 + 1) as u64;
-        if nx
-            .checked_mul(ny)
-            .is_none_or(|count| count > policy.max_contributors)
-        {
-            return Err(TerrainReadError::UnsupportedFootprint("cubic contributor count exceeds configured cap; choose a finer processing grid or explicit preprocessing".into()));
+        sample_with_scratch(self, footprint, policy, control, read)
+    }
+}
+
+fn sample_with_scratch(
+    sampler: &mut FootprintCubicSampler,
+    footprint: &MappedFootprint,
+    policy: &FootprintCubicV1,
+    control: &TerrainReadControl,
+    mut read: impl FnMut(i64, i64) -> Result<Option<f64>, TerrainReadError>,
+) -> Result<Option<f32>, TerrainReadError> {
+    control.check_cancelled()?;
+    let [ax, ay] = axes(footprint, policy)?;
+    let q = footprint.center[0] - 0.5;
+    let r = footprint.center[1] - 0.5;
+    let (x0, x1) = support(q, ax, policy.max_axis_samples)?;
+    let (y0, y1) = support(r, ay, policy.max_axis_samples)?;
+    let nx = (x1 - x0 + 1) as u64;
+    let ny = (y1 - y0 + 1) as u64;
+    if nx
+        .checked_mul(ny)
+        .is_none_or(|count| count > policy.max_contributors)
+    {
+        return Err(TerrainReadError::UnsupportedFootprint("cubic contributor count exceeds configured cap; choose a finer processing grid or explicit preprocessing".into()));
+    }
+    let center = read(
+        footprint.center[0].floor() as i64,
+        footprint.center[1].floor() as i64,
+    )?;
+    match center {
+        None => return Ok(None),
+        Some(value) if !value.is_finite() => {
+            return Err(TerrainReadError::InvalidSource(
+                "valid decoded elevation is not finite".into(),
+            ));
         }
-        let center = read(
-            footprint.center[0].floor() as i64,
-            footprint.center[1].floor() as i64,
-        )?;
-        match center {
-            None => return Ok(None),
-            Some(value) if !value.is_finite() => {
+        _ => {}
+    }
+    let scratch = sampler.weights(nx as usize, ny as usize, control)?;
+    let (xs, ys) = (&mut scratch.xs, &mut scratch.ys);
+    for x in x0..=x1 {
+        if (x - x0) % 4096 == 0 {
+            control.check_cancelled()?;
+        }
+        xs.push(kernel((q - x as f64) / ax) / ax);
+    }
+    for y in y0..=y1 {
+        if (y - y0) % 4096 == 0 {
+            control.check_cancelled()?;
+        }
+        ys.push(kernel((r - y as f64) / ay) / ay);
+    }
+    let denominator = xs.iter().sum::<f64>() * ys.iter().sum::<f64>();
+    if !denominator.is_finite() || denominator <= 0.0 {
+        return Err(TerrainReadError::UnsupportedFootprint(
+            "cubic normalization is nonpositive or nonfinite".into(),
+        ));
+    }
+    let mut sum = 0.0;
+    for (j, wy) in ys.iter().copied().enumerate() {
+        control.check_cancelled()?;
+        if wy == 0.0 {
+            continue;
+        }
+        let mut row = 0.0;
+        for (i, wx) in xs.iter().copied().enumerate() {
+            if i % 4096 == 0 {
+                control.check_cancelled()?;
+            }
+            if wx == 0.0 {
+                continue;
+            }
+            let Some(value) = read(x0 + i as i64, y0 + j as i64)? else {
+                return Ok(None);
+            };
+            if !value.is_finite() {
                 return Err(TerrainReadError::InvalidSource(
                     "valid decoded elevation is not finite".into(),
                 ));
             }
-            _ => {}
+            row += wx * value;
         }
-        let scratch = self.weights(nx as usize, ny as usize, control)?;
-        let (xs, ys) = (&mut scratch.xs, &mut scratch.ys);
-        for x in x0..=x1 {
-            if (x - x0) % 4096 == 0 {
-                control.check_cancelled()?;
-            }
-            xs.push(kernel((q - x as f64) / ax) / ax);
-        }
-        for y in y0..=y1 {
-            if (y - y0) % 4096 == 0 {
-                control.check_cancelled()?;
-            }
-            ys.push(kernel((r - y as f64) / ay) / ay);
-        }
-        let denominator = xs.iter().sum::<f64>() * ys.iter().sum::<f64>();
-        if !denominator.is_finite() || denominator <= 0.0 {
-            return Err(TerrainReadError::UnsupportedFootprint(
-                "cubic normalization is nonpositive or nonfinite".into(),
-            ));
-        }
-        let mut sum = 0.0;
-        for (j, wy) in ys.iter().copied().enumerate() {
-            control.check_cancelled()?;
-            if wy == 0.0 {
-                continue;
-            }
-            let mut row = 0.0;
-            for (i, wx) in xs.iter().copied().enumerate() {
-                if i % 4096 == 0 {
-                    control.check_cancelled()?;
-                }
-                if wx == 0.0 {
-                    continue;
-                }
-                let Some(value) = read(x0 + i as i64, y0 + j as i64)? else {
-                    return Ok(None);
-                };
-                if !value.is_finite() {
-                    return Err(TerrainReadError::InvalidSource(
-                        "valid decoded elevation is not finite".into(),
-                    ));
-                }
-                row += wx * value;
-            }
-            sum += wy * row;
-        }
-        let value = (sum / denominator) as f32;
-        if !value.is_finite() {
-            return Err(TerrainReadError::InvalidSource(
-                "resampled elevation is outside finite f32 range".into(),
-            ));
-        }
-        Ok(Some(value))
+        sum += wy * row;
     }
+    let value = (sum / denominator) as f32;
+    if !value.is_finite() {
+        return Err(TerrainReadError::InvalidSource(
+            "resampled elevation is outside finite f32 range".into(),
+        ));
+    }
+    Ok(Some(value))
 }
 
 /// Sample once. Callers traversing a source window should retain a sampler to
