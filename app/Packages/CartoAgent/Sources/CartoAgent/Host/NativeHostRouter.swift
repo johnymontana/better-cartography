@@ -435,5 +435,19 @@ public final class NativeHostRouterRun: CapabilityInvoker, Sendable {
     public func invokeAuthorized(requestJSON: String) throws -> String { try router.invokeAuthorized(requestJSON: requestJSON, owner: owner) }
     public func approve(approvalID: String) throws { try owner.invoker.approve(approvalID: approvalID) }
     public func revoke(approvalID: String) { owner.invoker.revoke(approvalID: approvalID) }
+    public func authorizeUserConstraintRequest(requestJSON: String, userEventID: Int64) throws -> String {
+        try owner.invoker.authorizeUserConstraintRequest(requestJSON: requestJSON, userEventID: userEventID)
+    }
+    public func authorizeHostContextRequest(requestJSON: String) throws -> String {
+        try owner.invoker.authorizeHostContextRequest(requestJSON: requestJSON)
+    }
+    public func invokeForDocument(documentID: String, operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
+        guard documentID == boundDocumentID else { throw CocoaError(.fileNoSuchFile) }
+        return try invoke(operationID:operationID,argumentsJSON:argumentsJSON,expectedRevision:expectedRevision,idempotencyKey:idempotencyKey)
+    }
+    public func invokeAuthorizedForDocument(documentID: String, requestJSON: String) throws -> String {
+        guard documentID == boundDocumentID else { throw CocoaError(.fileNoSuchFile) }
+        return try invokeAuthorized(requestJSON:requestJSON)
+    }
     public func cancel(jobID: String) throws -> Bool { try router.cancel(jobID: jobID) }
 }

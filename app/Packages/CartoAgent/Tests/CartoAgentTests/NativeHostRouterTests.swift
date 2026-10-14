@@ -63,6 +63,8 @@ private final class ScriptedNativeRun: NativeHostRunInvoker, Sendable {
     func prepareEffect(requestJSON:String,effectKey:String) throws -> any NativeHostEffectClaim { ScriptedNativeClaim(run:self,revision:engine.revision()) }
     func approve(approvalID:String) throws { _ = try engine.grantApproval(approvalId:approvalID) }
     func revoke(approvalID:String) { _ = engine.revokeApproval(approvalId:approvalID) }
+    func authorizeUserConstraintRequest(requestJSON:String,userEventID:Int64) throws -> String { throw CocoaError(.coderInvalidValue) }
+    func authorizeHostContextRequest(requestJSON:String) throws -> String { throw CocoaError(.coderInvalidValue) }
 }
 private final class ScriptedNativeClaim: NativeHostEffectClaim, Sendable {
     let run: ScriptedNativeRun
