@@ -36,6 +36,48 @@
   ],
   "operations": [
     {
+      "id": "agent.diagnostics.export",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Write a redacted diagnostics file of the document's conversation history: event kinds, counts, durations, capability ids, outcome kinds and model identity; never prompts, responses, tool payloads or full paths. Only on the user's request; nothing is uploaded.",
+      "arguments": [
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "The output file (JSON Lines)."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Nothing; success or an error."
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#324"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "file_write",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#324",
+      "tests": [],
+      "bindings": {
+        "session": [],
+        "ffi": [],
+        "cli": [],
+        "native": [
+          "MapDocument.manageConversationHistory",
+          "ConversationHistorySheet"
+        ]
+      }
+    },
+    {
       "id": "agent.history.export",
       "version": 1,
       "domain": "agent",
@@ -77,7 +119,10 @@
         "session": [],
         "ffi": [],
         "cli": [],
-        "native": []
+        "native": [
+          "MapDocument.manageConversationHistory",
+          "ConversationHistorySheet"
+        ]
       }
     },
     {
@@ -105,7 +150,10 @@
         "session": [],
         "ffi": [],
         "cli": [],
-        "native": []
+        "native": [
+          "MapDocument.manageConversationHistory",
+          "ConversationHistorySheet"
+        ]
       }
     },
     {
@@ -143,7 +191,51 @@
         "session": [],
         "ffi": [],
         "cli": [],
-        "native": []
+        "native": [
+          "MapDocument.manageConversationHistory",
+          "ConversationHistorySheet"
+        ]
+      }
+    },
+    {
+      "id": "agent.retention.set",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Set how long local conversation history is kept on this Mac, for every document: conversations unused for longer are deleted. An app setting, not a document edit.",
+      "arguments": [
+        {
+          "name": "days",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Days a conversation is kept after its last use; 0 or null keeps it forever."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Nothing; success or an error."
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#324"
+      },
+      "effect": "settings_change",
+      "prerequisites": [
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#324",
+      "tests": [],
+      "bindings": {
+        "session": [],
+        "ffi": [],
+        "cli": [],
+        "native": [
+          "MapDocument.manageConversationHistory",
+          "ConversationHistorySheet"
+        ]
       }
     },
     {

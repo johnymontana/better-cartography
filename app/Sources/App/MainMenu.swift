@@ -123,6 +123,7 @@ enum MainMenu {
         let m = NSMenu(title: "Map")
         m.addItem(item("Projection", projection))
         m.addItem(withTitle: "Projection…", action: #selector(MapDocument.chooseProjection(_:)), keyEquivalent: "P")
+        m.addItem(withTitle: "Conversation History…", action: #selector(MapDocument.manageConversationHistory(_:)), keyEquivalent: "")
         return item("Map", m)
     }
 

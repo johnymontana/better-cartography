@@ -1,0 +1,7 @@
+- Keep each map's agent conversation history in a private local SQLite store
+  (`~/Library/Application Support/Better Cartography/Conversations/<document_id>.sqlite`,
+  never in the package) with bounded tool payloads and thumbnails, operation provenance,
+  reopen reconciliation that never resumes work, retention, delete, history export,
+  metadata-only redacted diagnostics and Map › Conversation History…; a copy made by
+  Save As, Save To or Duplicate starts with an empty history and imports the original's
+  only on request (#324).

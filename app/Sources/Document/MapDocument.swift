@@ -256,6 +256,26 @@ final class MapDocument: DraftAwareDocument {
         }
     }
 
+    /// This Mac's conversation-history directory (#324); history is keyed by the
+    /// document id, never stored in the package.
+    var conversationService: ConversationService { .app }
+
+    /// Map › Conversation History…: the map's local conversation records, with
+    /// delete, export, diagnostics, retention and import-from-original (#324).
+    /// The document id is read at each use: it changes when a Save As is adopted.
+    @IBAction func manageConversationHistory(_ sender: Any?) {
+        guard let presenter = windowForSheet?.contentViewController else { return }
+        let controller = ConversationHistoryController(service: conversationService, engine: engine) { [weak self] in
+            self?.fileURL?.path
+        }
+        let model = ConversationHistoryModel(backend: controller)
+        controller.model = model
+        let sheet = NSHostingController(rootView: ConversationHistorySheet(model: model, controller: controller))
+        sheet.sizingOptions = .preferredContentSize
+        controller.host = sheet
+        presenter.presentAsSheet(sheet)
+    }
+
     // MARK: - Export
 
     /// File › Export…: the export sheet on the document window, for the

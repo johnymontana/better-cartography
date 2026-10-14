@@ -3,6 +3,18 @@
 
 use super::prelude::*;
 
+/// Map › Conversation History… (#324): the app's management sheet. The agent
+/// path stays pending until #43's `invoke` and #502's tools exist.
+const HISTORY_SHEET: Bindings = Bindings {
+    session: &[],
+    ffi: &[],
+    cli: &[],
+    native: &[
+        "MapDocument.manageConversationHistory",
+        "ConversationHistorySheet",
+    ],
+};
+
 pub(super) const ROWS: &[Capability] = &[
     Capability {
         id: "model.catalog.list",
@@ -275,7 +287,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: false,
         owner: "#324",
         tests: &[],
-        bindings: Bindings::NONE,
+        bindings: HISTORY_SHEET,
     },
     Capability {
         id: "agent.history.export",
@@ -302,7 +314,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: false,
         owner: "#324",
         tests: &[],
-        bindings: Bindings::NONE,
+        bindings: HISTORY_SHEET,
     },
     Capability {
         id: "agent.history.remove",
@@ -326,6 +338,54 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: false,
         owner: "#324",
         tests: &[],
-        bindings: Bindings::NONE,
+        bindings: HISTORY_SHEET,
+    },
+    Capability {
+        id: "agent.diagnostics.export",
+        version: 1,
+        domain: Domain::Agent,
+        kind: Kind::Action,
+        summary: "Write a redacted diagnostics file of the document's conversation history: event kinds, counts, durations, capability ids, outcome kinds and model identity; never prompts, responses, tool payloads or full paths. Only on the user's request; nothing is uploaded.",
+        arguments: &[arg(
+            "path",
+            ValueType::Path,
+            Unit::None,
+            "The output file (JSON Lines).",
+        )],
+        result: ValueType::Object {
+            doc: "Nothing; success or an error.",
+        },
+        availability: pending("#324"),
+        effect: Effect::FileOverwrite,
+        prerequisites: &[Prerequisite::FileWrite, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#324",
+        tests: &[],
+        bindings: HISTORY_SHEET,
+    },
+    Capability {
+        id: "agent.retention.set",
+        version: 1,
+        domain: Domain::Agent,
+        kind: Kind::Action,
+        summary: "Set how long local conversation history is kept on this Mac, for every document: conversations unused for longer are deleted. An app setting, not a document edit.",
+        arguments: &[opt(
+            "days",
+            ValueType::Integer,
+            Unit::None,
+            "Days a conversation is kept after its last use; 0 or null keeps it forever.",
+        )],
+        result: ValueType::Object {
+            doc: "Nothing; success or an error.",
+        },
+        availability: pending("#324"),
+        effect: Effect::SettingsChange,
+        prerequisites: &[Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#324",
+        tests: &[],
+        bindings: HISTORY_SHEET,
     },
 ];
