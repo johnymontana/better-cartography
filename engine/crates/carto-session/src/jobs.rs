@@ -374,7 +374,38 @@ pub enum Admission {
 /// `live` is this registry's live jobs only, never another process's
 /// journaled ones (#538).
 pub trait JobAdmission: Send + Sync {
-    fn admit(&self, spec: &JobSpec, live: &[JobRecord]) -> Admission;
+    fn admit(
+        &self,
+        spec: &JobSpec,
+        live: &[JobRecord],
+        identity: &JobAdmissionIdentity,
+    ) -> Admission;
+}
+
+/// Allocated by the registry before asking its admission hook. A granted
+/// registration uses this exact job id; request metadata is not an identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobAdmissionIdentity {
+    pub registry_id: String,
+    pub job_id: JobId,
+}
+
+/// One registry's coherent admission bookkeeping. No journal, render-controller
+/// reconciliation or observer callback runs while taking this snapshot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobAdmissionSnapshot {
+    pub registry_id: String,
+    /// Latest event sequence, not a revision for hold releases. Consumers
+    /// must prevent stale snapshots overwriting their local release state.
+    pub sequence: u64,
+    pub closed: bool,
+    pub jobs: Vec<JobAdmissionEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobAdmissionEntry {
+    pub job: JobRecord,
+    pub held: bool,
 }
 
 /// Hears every job change.
@@ -587,6 +618,8 @@ impl Table {
 }
 
 struct Shared {
+    /// Stable for this registry, including when an engine replaces its session.
+    registry_id: String,
     table: Mutex<Table>,
     /// Wakes `start` when a held job is released or cancelled.
     changed: Condvar,
@@ -644,6 +677,7 @@ impl Default for JobRegistry {
     fn default() -> Self {
         JobRegistry {
             shared: Arc::new(Shared {
+                registry_id: uuid::Uuid::new_v4().to_string(),
                 table: Mutex::new(Table::default()),
                 changed: Condvar::new(),
             }),
@@ -679,9 +713,13 @@ impl JobRegistry {
             {
                 return Ok(JobTicket::Existing(entry.record.clone()));
             }
+            let identity = JobAdmissionIdentity {
+                registry_id: self.shared.registry_id.clone(),
+                job_id: JobId::new(),
+            };
             let held = match table.admission.clone() {
                 None => false,
-                Some(admission) => match admission.admit(&spec, &table.live_records()) {
+                Some(admission) => match admission.admit(&spec, &table.live_records(), &identity) {
                     Admission::Admit => false,
                     Admission::Hold if spec.inline => {
                         return Err(SessionError::JobRefused {
@@ -695,7 +733,7 @@ impl JobRegistry {
                 },
             };
             let record = JobRecord {
-                id: JobId::new(),
+                id: identity.job_id,
                 kind: spec.kind,
                 operation_id: spec.operation_id.map(str::to_string),
                 idempotency_key: spec.request.idempotency_key,
@@ -728,6 +766,33 @@ impl JobRegistry {
     /// registry lock; an id this registry holds is listed once, as its own.
     pub fn list(&self) -> Vec<JobRecord> {
         self.list_in(JobListScope::All)
+    }
+
+    /// Read only this registry under its lock. Live records are in registration
+    /// order, followed by retained terminal records in terminal order. A snapshot
+    /// can prove absence only for its own `registry_id`, never a replaced registry.
+    /// `unknown_effect` retains the existing close semantics: it does not prove
+    /// that an export which outlives its session stopped working.
+    pub fn admission_snapshot(&self) -> JobAdmissionSnapshot {
+        let table = self.shared.lock();
+        let jobs = table
+            .live_records()
+            .into_iter()
+            .chain(table.terminal_records())
+            .map(|job| {
+                let held = table
+                    .jobs
+                    .get(&job.id)
+                    .is_some_and(|entry| entry.held && entry.record.state == JobState::Queued);
+                JobAdmissionEntry { job, held }
+            })
+            .collect();
+        JobAdmissionSnapshot {
+            registry_id: self.shared.registry_id.clone(),
+            sequence: table.sequence,
+            closed: table.closed,
+            jobs,
+        }
     }
 
     /// [`list`](Self::list) narrowed to `scope`: [`JobListScope::Own`]

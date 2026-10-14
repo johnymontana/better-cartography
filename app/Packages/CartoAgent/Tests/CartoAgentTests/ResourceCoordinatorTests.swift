@@ -441,7 +441,8 @@ struct ResourceCoordinatorTests {
         let bridge = coordinator.attach(to: engine)
         let admission = try #require(engine.admission)
         let observer = try #require(engine.observer)
-        let inline = JobAdmissionRequest(kind: .import, operationId: "data.raster.import", idempotencyKey: nil, label: "import", inline: true)
+        let inline = JobAdmissionRequest(registryId: "test-registry", jobId: "inline",
+                                         kind: .import, operationId: "data.raster.import", idempotencyKey: nil, label: "import", inline: true)
         #expect(admission.admit(request: inline, live: []) == .refuse(reason: AdmissionDecider.criticalReason))
         #expect(await recorder.wait { $0.contains(.jobRefused(kind: .import, reason: AdmissionDecider.criticalReason)) })
 

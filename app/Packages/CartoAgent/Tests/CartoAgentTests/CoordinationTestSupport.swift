@@ -232,7 +232,8 @@ enum Coordination {
     }
 
     static func admissionRequest(for job: JobRecord, inline: Bool = false) -> JobAdmissionRequest {
-        JobAdmissionRequest(kind: job.kind, operationId: job.operationId, idempotencyKey: job.idempotencyKey,
+        JobAdmissionRequest(registryId: "test-registry", jobId: job.id,
+                            kind: job.kind, operationId: job.operationId, idempotencyKey: job.idempotencyKey,
                             label: job.label, inline: inline)
     }
 
