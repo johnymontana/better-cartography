@@ -568,6 +568,7 @@ dependencies = [
  "carto-core",
  "carto-data",
  "carto-session",
+ "carto-terrain",
  "carto-testkit",
  "clap",
  "serde_json",

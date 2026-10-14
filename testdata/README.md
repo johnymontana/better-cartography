@@ -59,7 +59,9 @@ offline; downloaded sources and generated references use `downloads/terrain/`.
 
 - `tetons/` — `tetons-fixture-pack@1`, the M3 Tetons end-to-end pack (#500):
   committed GNIS towns and NHD rivers/lakes subsets (< 120 KB) with
-  `derived.json` checksums; the USGS 3DEP DEM window and source archives
-  (~85 MB) are fetched explicitly by `fetch.sh --tetons` (or
-  `python3 tetons/fetch.py --fetch all`) into `downloads/tetons/`. Recipe,
+  `derived.json` checksums. `fetch.sh --tetons` fetches only the pinned USGS
+  3DEP DEM tile (~51 MB) and derives its window into `downloads/tetons/`.
+  The committed vectors suffice for rendering. Re-deriving them explicitly needs
+  `python3 testdata/tetons/fetch.py --fetch gnis-wy nhd-17040101 nhd-17040103`
+  (~34 MB); republished upstream bytes refuse rather than changing the pin. Recipe,
   licences and golden: [docs/qa/tetons-fixture](../docs/qa/tetons-fixture/README.md).

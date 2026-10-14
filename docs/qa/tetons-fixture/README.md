@@ -10,9 +10,10 @@ any change to the AOI, CRS, sources or derived bytes.
 It uses accepted M1 vector import/styling/labels and M2 local terrain import and
 presets only. The recipe is the baseline a scripted agent run is compared with.
 
-> **Status: proposed.** The AOI, CRS, scale, output size, the substitution of USGS
-> GNIS/NHD for Natural Earth and the licence record await owner confirmation (the
-> checklist below is deliberately unticked; #500 keeps `needs-human`).
+> **Status: baseline approved.** The owner approved the proposed Tetons baseline,
+> USGS GNIS/NHD substitution and qualification download in the October 14, 2026
+> Codex takeover. Natural Earth was not used for these vectors. Cartographic sanity
+> and the real-agent demonstration remain #47/#50; baseline approval does not close them.
 
 ## Geography
 
@@ -52,7 +53,7 @@ Natural Earth 10m (public domain) has **no populated place within 100 km** of th
 AOI (the nearest are Idaho Falls and Pocatello) and **one river** in it: the Snake
 main stem, which `ne_10m_rivers_lake_centerlines` names "Columbia" (rivernum 103);
 `ne_10m_rivers_north_america` adds none. A "towns and rivers labeled" map cannot
-come from it. The pack therefore proposes USGS GNIS towns and NHD rivers/lakes
+come from it. The owner-approved pack therefore uses USGS GNIS towns and NHD rivers/lakes
 (also public domain, and the authoritative US sources). Natural Earth stays the
 documented fallback the owner may choose instead (one mislabelled river, no towns).
 
@@ -84,7 +85,8 @@ records every argv, the GDAL version, the inputs and each output's bytes and SHA
 
 ```sh
 python3 testdata/tetons/fetch.py                 # list pinned sources; no network
-python3 testdata/tetons/fetch.py --fetch all     # explicit network opt-in (or testdata/fetch.sh --tetons)
+testdata/fetch.sh --tetons                     # DEM only; vectors already committed
+python3 testdata/tetons/fetch.py --fetch gnis-wy nhd-17040101 nhd-17040103  # only to re-derive vectors
 python3 testdata/tetons/fetch.py --verify all    # offline identity checks; fails, never skips
 python3 testdata/tetons/fetch.py --derive        # offline: re-derive subsets, refuse drift from derived.json
 ```
@@ -129,9 +131,12 @@ and needs no external finishing:
 
 Layer ids are read from `carto layers` (field 2 is the name, the last field the
 id, as in `ci.yml`). The recipe writes `receipt.json` next to its outputs: argv
-(paths as `$REPO`/`$OUT`), exit codes and wall times per step, the carto commit and
-binary SHA-256, the observed processing grid, output checksums, label warnings and
-the shared export's terrain timings.
+(paths as `$REPO`/`$OUT`), exit codes and wall times per step, the binary SHA-256,
+actual chip/Metal device names, the observed processing grid, output checksums,
+label warnings and shared export timings. `CARTO_BUILD_COMMIT` and
+`CARTO_BUILD_TREE` explicitly identify an externally built binary from its build
+receipt; when omitted these fields are null. The recipe checkout commit and
+clean/dirty state are recorded separately and do not identify an overridden binary.
 
 **`carto render` is not used**: like `Session::render_png` it has no prepared
 terrain scene source and draws the map without the relief (warning "layer “Relief”
@@ -159,7 +164,7 @@ terrain-aware export (#315). Filed as #512.
   AOI, the `derived.json` checksums, and the download/metadata refusal paths. Offline.
 
 Both Rust tests skip and pass, printing `skipped tetons …: run python3
-testdata/tetons/fetch.py --fetch all`, when the DEM window is absent (hosted CI and
+testdata/tetons/fetch.py --fetch tetons-n44w111`, when the DEM window is absent (hosted CI and
 fresh worktrees). A skip is not acceptance; [`receipt.json`](receipt.json) is the
 record of an actual local run.
 
@@ -169,7 +174,7 @@ The shared export runs terrain with `Backend::Auto`. On the recorded M3 Max it r
 every node on Metal (`metal_nodes` 990, `cpu_nodes` 0 in the receipt's timings), so
 the golden is a Metal rendering. There is no switch that forces the CPU terrain
 backend for an export, so CPU agreement within 0.02 was **not measured** here (#513); a
-Mac without a Metal device would take the CPU path. Repeated Metal runs passed against the golden (the
+Mac without a usable Metal executor skips these Metal-golden comparisons with an explicit message (or fails when `CARTO_REQUIRE_GPU=1`). CPU export/golden parity remains #513. Repeated Metal runs passed against the golden (the
 Session test twice, the CLI recipe test once). On this machine the CLI recipe (four
 runs) and the Session example wrote byte-identical PNGs (SHA-256 `f5f9f12a…8d51`, in
 the receipt); the golden file holds a rendering re-encoded by `carto_testkit`, so its
@@ -188,14 +193,31 @@ relief), presumably the Swiss generalization filters' support at the grid edge.
 Vectors are clipped to the full AOI. This is a cartographic-review point, not
 changed here.
 
-## Owner confirmation (unticked on purpose)
+## Owner confirmation — October 14, 2026
 
-- [ ] AOI −111.00/43.45/−110.50/43.95, working CRS EPSG:26912, scale 1:100,000,
+- [x] AOI −111.00/43.45/−110.50/43.95, working CRS EPSG:26912, scale 1:100,000,
       30 m grid and 800 × 1000 px output
-- [ ] Substitute USGS GNIS towns and NHD rivers/lakes for Natural Earth (or choose
+- [x] Substitute USGS GNIS towns and NHD rivers/lakes for Natural Earth (or choose
       the Natural Earth fallback: one river, no towns)
-- [ ] Licence and attribution record for USGS 3DEP, GNIS and NHD (U.S. public
+- [x] Licence and attribution record for USGS 3DEP, GNIS and NHD (U.S. public
       domain) and Natural Earth (public domain)
 - [ ] Cartographic sanity of the golden (label choices, Colter Bay Village pin,
       edge effect)
-- [ ] Network fetch of ~85 MB from USGS for local runs
+- [x] Network fetch of ~85 MB from USGS for local runs
+
+## Reproduction — October 14, 2026
+
+[`receipt-2026-10-14.json`](receipt-2026-10-14.json) records a new actual run on
+**Apple M3 Max**, with Metal device **Apple M3 Max**, using accepted local CI train
+`ebd5ecaf1a2b2c14f9123517ad049e7dbba31fd2` (tree
+`f78d0533f1086d2ec3ca53bfa7a5a89bd69f1646`). All 17 recipe steps succeeded.
+The PNG has **zero differing RGBA pixels** against the retained golden at
+800 × 1000; its different file hash is the existing PNG encoding distinction.
+Terrain timings report 990 Metal nodes and zero CPU nodes. All 85.0 MB of
+USGS sources and the derived DEM window verified against their original pins;
+offline vector re-derivation matched `derived.json` byte for byte.
+
+The historic receipt remains unchanged. This reproduction attests the same
+golden pixels with measured hardware identity; CPU terrain parity remains
+#513, and cartographic/real-agent acceptance remains #47/#50. No 16 GB Mac was
+available, so this 64 GB machine does not satisfy #509's 16 GB gate.

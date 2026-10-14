@@ -6,7 +6,7 @@
 #
 # CARTO overrides the binary (default: engine/target/debug/carto; build it with
 # `cd engine && cargo build -p carto-cli`). Needs the fetched DEM window:
-# `python3 testdata/tetons/fetch.py --fetch all` (explicit network opt-in).
+# `python3 testdata/tetons/fetch.py --fetch tetons-n44w111` (explicit network opt-in).
 # OUT_DIR (default: a new temporary directory) must not already hold the
 # package. Writes tetons.bcarto, tetons-relief.png, tetons-relief.svg and
 # receipt.json (argv, exit codes, timings, binary SHA-256, observed grid).
@@ -21,7 +21,7 @@ PKG=$OUT/tetons.bcarto
 STEPS=$OUT/steps.jsonl
 
 [ -x "$CARTO" ] || { echo "no carto binary at $CARTO; cd engine && cargo build -p carto-cli" >&2; exit 2; }
-[ -f "$DEM" ] || { echo "no DEM window at $DEM; run: python3 testdata/tetons/fetch.py --fetch all" >&2; exit 2; }
+[ -f "$DEM" ] || { echo "no DEM window at $DEM; run: python3 testdata/tetons/fetch.py --fetch tetons-n44w111" >&2; exit 2; }
 mkdir -p "$OUT"
 [ ! -e "$PKG" ] || { echo "$PKG already exists; choose a new OUT_DIR" >&2; exit 2; }
 : > "$STEPS"
@@ -92,7 +92,7 @@ step terrain project "$PKG" show "$RELIEF"
 echo "$LAST" > "$OUT/relief-show.json"
 
 python3 - "$OUT" "$REPO" "$CARTO" "$PKG" <<'PY'
-import hashlib, json, platform, subprocess, sys
+import hashlib, json, os, platform, subprocess, sys
 from pathlib import Path
 out, repo, carto, pkg = map(Path, sys.argv[1:])
 sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
@@ -102,12 +102,22 @@ def git(*args):
         return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
     except (OSError, subprocess.CalledProcessError):
         return None
+def observed(command):
+    try:
+        return subprocess.check_output(command, text=True, stderr=subprocess.DEVNULL).strip() or None
+    except (OSError, subprocess.CalledProcessError):
+        return None
 receipt = {
     "pack": "tetons-fixture-pack@1",
-    "carto_commit": git("rev-parse", "HEAD"),
-    "carto_worktree_clean": git("status", "--porcelain") == "",
+    "carto_commit": os.environ.get("CARTO_BUILD_COMMIT"),
+    "carto_tree": os.environ.get("CARTO_BUILD_TREE"),
+    "recipe_commit": git("rev-parse", "HEAD"),
+    "recipe_worktree_clean": git("status", "--porcelain") == "",
     "carto_binary_sha256": sha(carto),
-    "machine": {"platform": platform.platform(), "processor": platform.processor()},
+    "machine": {"platform": platform.platform(), "processor": platform.processor(),
+                "chip_name": observed(["sysctl", "-n", "machdep.cpu.brand_string"]),
+                "metal_device_name": observed(["xcrun", "swift", "-e",
+                    "import Metal; print(MTLCreateSystemDefaultDevice()?.name ?? \"\")"])},
     "gdal": subprocess.check_output(["gdalinfo", "--version"], text=True).strip(),
     "observed_grid": {"crs": grid["crs"], "origin": grid["origin"],
                       "resolution_m": grid["resolution_m"],

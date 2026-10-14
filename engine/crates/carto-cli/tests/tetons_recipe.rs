@@ -22,7 +22,20 @@ fn cli_recipe_renders_the_labelled_relief_map_golden() {
         .join("testdata/downloads/tetons/tetons-n44w111.tif")
         .is_file()
     {
-        eprintln!("skipped tetons recipe: run `python3 testdata/tetons/fetch.py --fetch all`");
+        eprintln!("skipped tetons recipe: run `python3 testdata/tetons/fetch.py --fetch tetons-n44w111`");
+        return;
+    }
+    let gpu = carto_terrain::executor::TerrainExecutor::new(
+        carto_terrain::executor::Backend::RequireMetal,
+        0,
+    );
+    if !gpu.metal_available() {
+        assert!(
+            std::env::var_os("CARTO_REQUIRE_GPU").is_none_or(|value| value != "1"),
+            "Metal required for Tetons golden: {:?}",
+            gpu.metal_unavailable_reason()
+        );
+        eprintln!("skipped Tetons Metal golden: no usable Metal device; CPU parity remains #513");
         return;
     }
     let out = tempfile::tempdir().unwrap();
