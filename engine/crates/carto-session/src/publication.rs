@@ -283,9 +283,20 @@ pub(crate) fn rename_pinned(
     target: &PinnedDirectory,
     exchange: bool,
 ) -> Result<(), SessionError> {
+    rename_pinned_with(candidate, source, destination, target, exchange, || {})
+}
+fn rename_pinned_with(
+    candidate: &Path,
+    source: &PinnedDirectory,
+    destination: &Path,
+    target: &PinnedDirectory,
+    exchange: bool,
+    after_verify: impl FnOnce(),
+) -> Result<(), SessionError> {
     use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
     source.verify()?;
     target.verify()?;
+    after_verify();
     let name = |path: &Path| {
         std::ffi::CString::new(
             path.file_name()
@@ -486,9 +497,9 @@ impl PublicationStage {
             if self.basis.is_some() && basis(&self.candidate)? != self.basis {
                 return Err(SessionError::Other("Destination changed between verification and atomic exchange; the displaced contents are retained for recovery".into()));
             }
-            let parent = self.destination.parent().expect("absolute output parent");
             #[cfg(test)]
             if self.fail_sync {
+                let parent = self.destination.parent().expect("absolute output parent");
                 return Err(io(
                     parent,
                     std::io::Error::other("injected parent sync failure"),
@@ -920,6 +931,40 @@ mod tests {
         assert!(!failure.published);
         assert!(failure.recovery_directory.is_none());
         assert_eq!(fs::read(output).unwrap(), b"user output");
+    }
+    #[cfg(unix)]
+    #[test]
+    fn directory_descriptor_rename_never_follows_alias_changed_after_final_check() {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("first");
+        let second = directory.path().join("second");
+        let alias = directory.path().join("selected");
+        fs::create_dir(&first).unwrap();
+        fs::create_dir(&second).unwrap();
+        symlink(&first, &alias).unwrap();
+        let source = PinnedDirectory::open(directory.path()).unwrap();
+        let target = PinnedDirectory::open(&alias).unwrap();
+        let candidate = directory.path().join("private.bin");
+        fs::write(&candidate, b"prepared bytes").unwrap();
+        rename_pinned_with(
+            &candidate,
+            &source,
+            &alias.join("output.bin"),
+            &target,
+            false,
+            || {
+                fs::remove_file(&alias).unwrap();
+                symlink(&second, &alias).unwrap();
+            },
+        )
+        .unwrap();
+        assert!(target.verify().is_err());
+        assert_eq!(
+            fs::read(first.join("output.bin")).unwrap(),
+            b"prepared bytes"
+        );
+        assert!(!second.join("output.bin").exists());
     }
     #[cfg(unix)]
     #[test]

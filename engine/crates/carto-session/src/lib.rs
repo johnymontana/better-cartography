@@ -10603,7 +10603,9 @@ mod asset_import;
 mod external_export_tests;
 mod invoke;
 mod native_host;
-pub use agent_control::{AgentNativeEffectProof, AgentRunControl, NativeEffectAdmission};
+pub use agent_control::{
+    AgentNativeEffectProof, AgentRunControl, NativeEffectAdmission, NativeSaveEffectPreparation,
+};
 pub use invoke::{InvokeRequest, Outcome, ValidationProblem};
 pub use native_host::NativeHostPreparation;
 

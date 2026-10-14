@@ -50,7 +50,7 @@ pub(super) fn imported(
 
 /// The outcome of a retried import key: `success` with the recorded
 /// layer id when the job completed, else `failed` naming its state.
-fn existing(s: &Session, record: &JobRecord) -> Outcome {
+pub(super) fn existing(s: &Session, record: &JobRecord) -> Outcome {
     let layer_id = record.result.as_ref().and_then(|r| r.get("layer_id"));
     match (record.state, layer_id) {
         (JobState::Completed, Some(layer_id)) => Outcome::Success {

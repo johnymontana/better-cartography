@@ -119,12 +119,22 @@ final class DocumentNativeHostAdapter {
                 guard case .destination(let destination) = decision else { return .denied(reason: "host.destination_decision_required") }
                 if let exact = request.arguments["path"]?.stringValue, exact != destination.path { return .denied(reason: "host.destination_mismatch") }
                 let operation: NSDocument.SaveOperationType = request.operationID == "host.document.save_as" ? .saveAsOperation : .saveOperation
-                guard issuance?.beginEffect() == true else { return .cancelled }
-                return await save(document, request:request, destination: destination, operation: operation, issuance:issuance)
+                let saveIssue: NativeHostEffectHandle
+                switch try await handle.prepareSaveEffect(key:"save",destination:destination.path) {
+                case .existingOutcome(let text): return .engineOutcome(text)
+                case .prepared(let prepared): saveIssue=prepared
+                }
+                guard saveIssue.beginEffect() else { return .engineOutcome(await saveIssue.finishSave(result:nil,diagnostic:"Stop or a changed target prevented native save issuance")) }
+                return await save(document, request:request, destination: destination, operation: operation, issuance:saveIssue)
             case "host.document.close":
                 if case .saveThenClose(let destination) = decision {
-                    guard issuance?.beginEffect() == true else { return .cancelled }
-                    let saved = await save(document, request:request, destination: destination, operation: document.fileURL == nil ? .saveAsOperation : .saveOperation, issuance:issuance)
+                    let saveIssue: NativeHostEffectHandle
+                    switch try await handle.prepareSaveEffect(key:"save",destination:destination.path) {
+                    case .existingOutcome(let text): return .engineOutcome(text)
+                    case .prepared(let prepared): saveIssue=prepared
+                    }
+                    guard saveIssue.beginEffect() else { return .engineOutcome(await saveIssue.finishSave(result:nil,diagnostic:"Stop prevented native save issuance")) }
+                    let saved = await save(document, request:request, destination: destination, operation: document.fileURL == nil ? .saveAsOperation : .saveOperation, issuance:saveIssue)
                     guard case .completed(let receipt, _) = saved else { return saved }
                     if document.isDocumentEdited || receipt["document_id"]?.stringValue != document.engine.documentId() || receipt["written_revision"]?.stringValue != String(document.engine.revision()) {
                         return .completed(result: .object(["saved":.bool(true),"closed":.bool(false),"path":.string(destination.path)]), summary: "Saved package; newer unsaved edits kept the document open")
@@ -180,11 +190,17 @@ final class DocumentNativeHostAdapter {
                     if case .needsApproval(let approval,_,_) = Outcome.decode(text) {
                         // The concrete file was selected by the actual native
                         // user, so approve precisely this native-built child.
+                        do {
                         try await handle.approveChild(approvalID:approval)
                         struct Approved:Encodable { let operation_id:String;let arguments:JSONValue;let expected_revision:UInt64;let idempotency_key:String;let approval_id:String }
                         let approved=Approved(operation_id:operation,arguments:.object(["path":.string(file.path)]),expected_revision:expected,idempotency_key:key,approval_id:approval)
                         text=try await handle.invokeAuthorizedChild(requestJSON:String(decoding:try JSONEncoder().encode(approved),as:UTF8.self))
                         await handle.revokeChild(approvalID:approval)
+                        } catch {
+                            await handle.revokeChild(approvalID:approval)
+                            results.append(.object(["outcome":.string("failed"),"message":.string(error.localizedDescription)]))
+                            return .completed(result:.object(["outcomes":.array(results),"complete":.bool(false)]),summary:"The native child did not complete; earlier actual imports remain recorded")
+                        }
                     }
                     results.append(try JSONValue.parse(text))
                     guard case .success(let revision,let childResult,_) = Outcome.decode(text) else {
@@ -245,8 +261,9 @@ final class DocumentNativeHostAdapter {
         document.engine.jobList().contains { [.queued,.running,.cancelling].contains($0.state) }
     }
     private func save(_ document: MapDocument, request: NativeHostRequest, destination: URL, operation: NSDocument.SaveOperationType, issuance:NativeHostEffectHandle?) async -> NativeHostResult {
-        await withCheckedContinuation { continuation in
-            document.saveWithReceipt(to:destination,ofType:"com.bettercartography.bcarto.project",for:operation,nativeBinding:.init(documentID:request.documentID,revision:request.revision,operation:operation,prepareIssued:issuance.map { handle in { try handle.preparePackageWrite() } })) { receipt, error in
+        guard let issuance else { return .denied(reason:"host.native_writer_proof_required") }
+        let actual:NativeHostResult = await withCheckedContinuation { continuation in
+            document.saveWithReceipt(to:destination,ofType:"com.bettercartography.bcarto.project",for:operation,nativeBinding:.init(documentID:request.documentID,revision:request.revision,operation:operation,prepareIssued:{ try issuance.preparePackageWrite() })) { receipt, error in
                 if let error { continuation.resume(returning:.failed(message:error.localizedDescription)) }
                 else if let receipt {
                     struct Saved: Encodable { let path: String; let saved = true; let document_id: String; let written_revision: String }
@@ -257,6 +274,15 @@ final class DocumentNativeHostAdapter {
                     } catch { continuation.resume(returning:.failed(message:"The save completed but its written receipt could not be encoded")) }
                 } else { continuation.resume(returning:.failed(message:"The native save callback has no written document receipt; do not retry blindly")) }
             }
+        }
+        switch actual {
+        case .completed(let result,_):
+            _ = await issuance.finishSave(result:result,diagnostic:nil)
+            return actual
+        case .failed(let message): return .engineOutcome(await issuance.finishSave(result:nil,diagnostic:message))
+        case .denied(let reason): return .engineOutcome(await issuance.finishSave(result:nil,diagnostic:reason))
+        case .cancelled: return .engineOutcome(await issuance.finishSave(result:nil,diagnostic:"Native callback reported cancellation after issuance"))
+        case .engineOutcome(let text): return .engineOutcome(await issuance.finishSave(result:nil,diagnostic:text))
         }
     }
     private func saveDestination(_ document: MapDocument) -> URL? {

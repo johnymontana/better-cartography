@@ -34,17 +34,28 @@ public struct NativeHostPermission: Sendable {
     public let decision: NativeHostDecision
 }
 
+public enum NativeHostSaveEffectPreparation: Sendable {
+    case prepared(NativeHostEffectHandle)
+    case existingOutcome(String)
+}
+
 /// Native-only ownership of an admitted async action. Call beginEffect on the
 /// main actor immediately before issuing each AppKit effect. Stop wins while the
 /// callback is still queued; after issue the actual callback remains authoritative.
 public struct NativeHostEffectHandle: Sendable {
     fileprivate let begin: @Sendable () -> Bool
     fileprivate let prepare: @Sendable (String) async throws -> NativeHostEffectHandle
+    fileprivate let prepareSave: @Sendable (String,String) async throws -> NativeHostSaveEffectPreparation
     fileprivate let invoker: any NativeHostRunInvoker
     fileprivate let claim: (any NativeHostEffectClaim)?
     public func beginEffect() -> Bool { begin() }
     /// Prepare away from MainActor immediately before each native issuance.
     public func prepareEffect(key: String) async throws -> NativeHostEffectHandle { try await prepare(key) }
+    public func prepareSaveEffect(key:String,destination:String) async throws -> NativeHostSaveEffectPreparation { try await prepareSave(key,destination) }
+    public func finishSave(result:JSONValue?,diagnostic:String?) async -> String {
+        guard let claim else { return "{\"outcome\":\"failed\",\"message\":\"Native save proof is missing\"}" }
+        return await Task.detached { claim.finishSave(result:result,diagnostic:diagnostic) }.value
+    }
     public func invokeChild(operationID: String, argumentsJSON: String, expectedRevision: UInt64, idempotencyKey: String) async throws -> String {
         try await Task.detached { [invoker] in
             try invoker.invoke(operationID: operationID, argumentsJSON: argumentsJSON, expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
@@ -192,7 +203,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         }
     }
     public var pendingRequests: [NativeHostRequest] {
-        state.withLock { $0.entries.values.filter { $0.resultJSON == nil && !$0.running && !$0.revoked }.map(\.request).sorted { $0.operationKey < $1.operationKey } }
+        state.withLock { $0.entries.values.filter { $0.resultJSON == nil && !$0.running && !$0.revoked && !$0.owner.invoker.isStopped }.map(\.request).sorted { $0.operationKey < $1.operationKey } }
     }
 
     public func invoke(operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
@@ -235,7 +246,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         }
         return state.withLock { state in
             guard let key = state.entries.first(where: { $0.value.request.id == requestID })?.key,
-                  var entry = state.entries[key], entry.resultJSON == nil, !entry.running, !entry.revoked, entry.permission == nil else { return nil }
+                  var entry = state.entries[key], entry.resultJSON == nil, !entry.running, !entry.revoked, !entry.owner.invoker.isStopped, entry.permission == nil else { return nil }
             let nonce = UUID(); entry.permission = nonce; state.entries[key] = entry
             return NativeHostPermission(router: identity, request: requestID, nonce: nonce, decision: decision)
         }
@@ -284,7 +295,11 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
                     try owner.invoker.prepareEffect(requestJSON: request.requestJSON, effectKey: effectKey)
                 }.value
                 return effectHandle(key: key, request: request, owner: owner, proof: proof)
-            }, invoker: owner.invoker, claim: proof)
+            }, prepareSave: { [self] effectKey,destination in
+                try await saveEffectHandle(key:key,request:request,owner:owner,effectKey:effectKey,destination:destination)
+            }, prepareSave: { [self] effectKey,destination in
+            try await saveEffectHandle(key:key,request:request,owner:owner,effectKey:effectKey,destination:destination)
+        }, invoker: owner.invoker, claim: proof)
         }
         return prepared(nil)
     }
@@ -293,6 +308,13 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
             let next = try await Task.detached { try owner.invoker.prepareEffect(requestJSON: request.requestJSON, effectKey: effectKey) }.value
             return effectHandle(key: key, request: request, owner: owner, proof: next)
         }, invoker: owner.invoker, claim: proof)
+    }
+    private func saveEffectHandle(key:String,request:NativeHostRequest,owner:RunOwner,effectKey:String,destination:String) async throws -> NativeHostSaveEffectPreparation {
+        let prepared=try await Task.detached { try owner.invoker.prepareSaveEffect(requestJSON:request.requestJSON,effectKey:effectKey,destination:destination) }.value
+        switch prepared {
+        case .prepared(let proof): return .prepared(effectHandle(key:key,request:request,owner:owner,proof:proof))
+        case .existingOutcome(let outcome): return .existingOutcome(outcome)
+        }
     }
     fileprivate func stop(owner: RunOwner) {
         owner.invoker.stop()
@@ -373,7 +395,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
               let key = request.idempotency_key else { return denied("host.invalid_preparation", target) }
         return state.withLock { state in
             guard !state.closed else { return denied("host.document_closed_or_replaced", target) }
-            guard state.admissionGeneration == generation else { return denied("host.native_permission_revoked", request.operation_id) }
+            guard state.admissionGeneration == generation, !owner.invoker.isStopped else { return denied("host.native_permission_revoked", request.operation_id) }
             if let existing = state.entries[key] {
                 guard existing.owner.id == owner.id, existing.original.matches(original), existing.request.revision == revision else { return denied("host.operation_key_mismatch", request.operation_id) }
                 if existing.revoked && existing.resultJSON == nil { return denied("host.native_permission_revoked", request.operation_id) }

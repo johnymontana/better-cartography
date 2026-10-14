@@ -61,6 +61,7 @@ private final class ScriptedNativeRun: NativeHostRunInvoker, Sendable {
     func invokeAuthorized(requestJSON:String) throws -> String { try engine.invokeAgentRequestForDocument(documentId:documentID,requestJson:requestJSON) }
     func prepareNativeHostRequest(requestJSON:String) throws -> String { try engine.prepareNativeHostRequestForDocument(documentId:documentID,requestJson:requestJSON) }
     func prepareEffect(requestJSON:String,effectKey:String) throws -> any NativeHostEffectClaim { ScriptedNativeClaim(run:self,revision:engine.revision()) }
+    func prepareSaveEffect(requestJSON:String,effectKey:String,destination:String) throws -> NativeHostSavePreparation { .prepared(ScriptedNativeClaim(run:self,revision:engine.revision())) }
     func approve(approvalID:String) throws { _ = try engine.grantApproval(approvalId:approvalID) }
     func revoke(approvalID:String) { _ = engine.revokeApproval(approvalId:approvalID) }
     func authorizeUserConstraintRequest(requestJSON:String,userEventID:Int64) throws -> String { throw CocoaError(.coderInvalidValue) }
@@ -80,6 +81,7 @@ private final class ScriptedNativeClaim: NativeHostEffectClaim, Sendable {
     func applyDocumentEffect(path:String?) throws -> String { throw CocoaError(.coderInvalidValue) }
     func setHostContext(json:String) throws -> String { throw CocoaError(.coderInvalidValue) }
     func preparePackageWrite() throws -> PreparedPackageContents { throw CocoaError(.coderInvalidValue) }
+    func finishSave(result:JSONValue?,diagnostic:String?)->String { "{}" }
 }
 
 struct NativeHostRouterTests {
@@ -219,4 +221,21 @@ struct NativeHostRouterTests {
         let text=try #require(engine.state.withLock { $0.requests.last })
         #expect(try JSONDecoder().decode(Revision.self,from:Data(text.utf8)).expected_revision == UInt64.max)
     }
+    @Test func scopedRunStopNeverRevokesAnotherRunsPickerOrChildAuthority() async throws {
+        let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine);let stopped=try router.bindAgentRun(documentID:"document-a");let live=try router.bindAgentRun(documentID:"document-a")
+        _ = try stopped.invoke(operationID:"host.file.pick_import",argumentsJSON:"{}",expectedRevision:7,idempotencyKey:"stopped-run")
+        _ = try live.invoke(operationID:"host.file.pick_import",argumentsJSON:"{}",expectedRevision:7,idempotencyKey:"live-run")
+        let lost=try #require(router.pendingRequests.first(where:{$0.operationKey=="stopped-run"}));let pending=try #require(router.pendingRequests.first(where:{$0.operationKey=="live-run"}));
+        stopped.stopCommitAdmission();#expect(router.authorize(requestID:lost.id,decision:.perform)==nil)
+        let permission=try #require(router.authorize(requestID:pending.id,decision:.perform));
+        let actual=await router.completeAsync(permission:permission) {_,_,handle in let issued=try await handle.prepareEffect(key:"actual");#expect(issued.beginEffect());return .completed(result:.null,summary:"Other run remains admitted") }
+        #expect(Outcome.decode(actual).tag=="success");#expect(Outcome.decode(try stopped.invoke(operationID:"layer.tree.list",argumentsJSON:"{}",expectedRevision:7,idempotencyKey:"stopped-child")).tag=="cancelled")
+    }
+    @Test func scopedStopDuringPreparationCannotPublishALatePickerEntry() throws {
+        let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine);let run=try router.bindAgentRun(documentID:"document-a")
+        engine.state.withLock { $0.preparationHook={run.stopCommitAdmission()} }
+        let result=try run.invoke(operationID:"host.file.pick_import",argumentsJSON:"{}",expectedRevision:7,idempotencyKey:"late-scoped-picker")
+        #expect(result.contains("host.native_permission_revoked"));#expect(router.pendingRequests.isEmpty)
+    }
+
 }

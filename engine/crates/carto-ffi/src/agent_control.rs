@@ -21,6 +21,12 @@ pub enum NativeEffectAdmission {
     AlreadyIssued,
 }
 
+#[derive(uniffi::Enum)]
+pub enum NativeSaveEffectPreparation {
+    Prepared { proof: Arc<NativeEffectProof> },
+    Existing { outcome_json: String },
+}
+
 #[derive(uniffi::Object)]
 pub struct NativeEffectProof {
     pub(crate) proof: carto_session::AgentNativeEffectProof,
@@ -28,6 +34,16 @@ pub struct NativeEffectProof {
 
 #[uniffi::export]
 impl NativeEffectProof {
+    /// Actual NSDocument callback evidence; invoke only off MainActor.
+    pub fn finish_native_save(
+        &self,
+        result_json: Option<String>,
+        diagnostic: Option<String>,
+    ) -> String {
+        let result = result_json.and_then(|text| serde_json::from_str(&text).ok());
+        self.proof.finish_native_save(result, diagnostic).to_json()
+    }
+
     /// No document engine lock: safe for the last native action admission on
     /// MainActor. Issued callbacks report actual completion after this returns.
     pub fn claim(&self) -> NativeEffectAdmission {
@@ -102,6 +118,11 @@ impl Engine {
         serde_json::to_string(&receipt).map_err(|error| EngineError::Failed(error.to_string()))
     }
 
+    /// Actual native document close only; this is never a model operation.
+    pub fn invalidate_agent_document(&self) {
+        self.with_infallible(|session| session.invalidate_agent_document());
+    }
+
     pub fn prepare_native_host_request_controlled(
         &self,
         control: Arc<AgentRunControl>,
@@ -134,6 +155,44 @@ impl Engine {
             .map_err(|outcome| EngineError::Failed(outcome.to_json()))?;
         Ok(Arc::new(NativeEffectProof { proof }))
     }
+    pub fn prepare_native_save_effect(
+        &self,
+        control: Arc<AgentRunControl>,
+        request_json: String,
+        effect_key: String,
+        destination: String,
+    ) -> Result<NativeSaveEffectPreparation, EngineError> {
+        let request = match InvokeRequest::from_request_json(&request_json) {
+            Ok(request) => request,
+            Err(outcome) => {
+                return Ok(NativeSaveEffectPreparation::Existing {
+                    outcome_json: outcome.to_json(),
+                });
+            }
+        };
+        self.with(|session| {
+            Ok(
+                match session.prepare_native_save_effect(
+                    &control.control,
+                    request,
+                    &effect_key,
+                    std::path::Path::new(&destination),
+                ) {
+                    carto_session::NativeSaveEffectPreparation::Prepared(proof) => {
+                        NativeSaveEffectPreparation::Prepared {
+                            proof: Arc::new(NativeEffectProof { proof }),
+                        }
+                    }
+                    carto_session::NativeSaveEffectPreparation::Existing(outcome) => {
+                        NativeSaveEffectPreparation::Existing {
+                            outcome_json: outcome.to_json(),
+                        }
+                    }
+                },
+            )
+        })
+    }
+
     pub fn apply_native_document_effect(
         &self,
         proof: Arc<NativeEffectProof>,

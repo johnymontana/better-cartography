@@ -637,4 +637,56 @@ mod tests {
         );
         assert_eq!(result.files.len(), 3);
     }
+    #[test]
+    fn external_edit_between_proof_and_exchange_retains_displaced_export_owner() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in ["map.png", "map.pgw", "map.prj"] {
+            std::fs::write(directory.path().join(name), b"old").unwrap();
+        }
+        let done = staged(directory.path()).publish_with(
+            || false,
+            |rollback, index, target| {
+                if !rollback && index == 1 {
+                    std::fs::write(target, b"NEW").unwrap();
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(done.state, ExportCommitState::RecoveryRequired);
+        let recovery = done.recovery_directory.unwrap();
+        assert_eq!(
+            std::fs::read(recovery.join("payload/map.pgw")).unwrap(),
+            b"NEW"
+        );
+        assert_eq!(
+            std::fs::read(directory.path().join("map.png")).unwrap(),
+            b"old"
+        );
+        std::fs::remove_dir_all(recovery).unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn export_parent_alias_change_does_not_publish_into_the_new_target_directory() {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("first");
+        let second = directory.path().join("second");
+        let alias = directory.path().join("selected");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        symlink(&first, &alias).unwrap();
+        let done = staged(&alias).publish_with(
+            || false,
+            |rollback, index, _| {
+                if !rollback && index == 1 {
+                    std::fs::remove_file(&alias).unwrap();
+                    symlink(&second, &alias).unwrap();
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(done.state, ExportCommitState::Uncommitted);
+        assert_eq!(std::fs::read_dir(&first).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(&second).unwrap().count(), 0);
+    }
 }

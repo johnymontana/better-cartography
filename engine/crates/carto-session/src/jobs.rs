@@ -893,8 +893,8 @@ impl JobRegistry {
                 shared: self.shared.clone(),
                 id,
                 finished: false,
+                external_issued: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 agent_control: owner.map(|(_, control)| control.commit()),
-                external_issued: std::sync::atomic::AtomicBool::new(false),
             })
         };
         self.shared.deliver();
@@ -1488,8 +1488,8 @@ pub struct JobHandle {
     shared: Arc<Shared>,
     id: JobId,
     finished: bool,
+    external_issued: Arc<std::sync::atomic::AtomicBool>,
     agent_control: Option<carto_core::command::CommitControl>,
-    external_issued: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for JobHandle {
@@ -1674,6 +1674,26 @@ impl JobHandle {
         };
         self.shared.deliver();
         go_on
+    }
+
+    pub(crate) fn external_issued_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.external_issued.clone()
+    }
+    pub(crate) fn record_native_prepared(
+        &self,
+        outputs: Vec<JobOutput>,
+        binding: serde_json::Value,
+    ) {
+        self.shared.lock().advance(&self.id, |record| {
+            record.outputs = outputs;
+            record.result = Some(serde_json::json!({"native_binding":binding}));
+            record.progress = Some(JobProgress {
+                stage: "native-save-prepared".into(),
+                done: 0,
+                total: None,
+            });
+        });
+        self.shared.deliver();
     }
 
     /// Bounded in-memory issuance mark. The owner sets this under its commit

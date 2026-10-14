@@ -88,6 +88,7 @@ final class MapDocument: DraftAwareDocument {
     override func close() {
         nativeHostClosed = true
         nativeHostAdapter?.close()
+        engine.invalidateAgentDocument()
         discardPendingDocumentEdits()
         terrainRequests.close()
         try? engine.closeTerrainAuthoring()

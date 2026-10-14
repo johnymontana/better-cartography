@@ -13,6 +13,7 @@ use crate::jobs::JobTicket;
 use crate::{InvokeRequest, Outcome, Session, SessionError};
 
 mod native;
+pub use native::NativeSaveEffectPreparation;
 
 #[derive(Debug, Default)]
 pub(crate) struct AgentEpoch(Mutex<Vec<Weak<RunState>>>);
@@ -93,6 +94,7 @@ struct NativeEffectState {
     operation_id: String,
     issued: AtomicBool,
     applied: AtomicBool,
+    checkpoint: std::sync::OnceLock<Arc<native::NativeSaveCheckpoint>>,
 }
 
 /// Native-only proof prepared away from MainActor. Issuance is a one-use logical
@@ -134,6 +136,9 @@ impl AgentNativeEffectProof {
         }
         match self.clock.claim_once(self.version, &self.state.issued) {
             Ok(true) => {
+                if let Some(checkpoint) = self.state.checkpoint.get() {
+                    checkpoint.mark_issued();
+                }
                 permit.published();
                 NativeEffectAdmission::Issued
             }
@@ -260,6 +265,13 @@ impl AgentEpoch {
 impl Session {
     pub(crate) fn active_agent_run(&self) -> Option<AgentRunControl> {
         self.active_agent_control.clone()
+    }
+
+    /// Actual host document-close boundary. Retained immutable outputs may
+    /// finish, but a late writer capture/replacement cannot use the closed epoch.
+    pub fn invalidate_agent_document(&mut self) {
+        let old = std::mem::replace(&mut self.agent_epoch, Arc::new(AgentEpoch::default()));
+        old.invalidate();
     }
 
     pub(crate) fn check_agent_control(
@@ -514,6 +526,7 @@ const SAFE_ACTIONS: &[&str] = &[
     "data.file.import",
     "data.join.apply",
     "data.vector.import",
+    "document.package.save",
     "data.column.add",
     "data.column.remove",
     "data.column.set",
