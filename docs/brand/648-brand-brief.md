@@ -2,6 +2,13 @@
 
 Issue: #648 · Prepared 2026-10-14 · Status: **proposal for founder selection**
 
+## Expanded options
+
+The [research and second-round directions](648-cartographic-inspiration.md) add five
+options D–H based on Swiss, USGS, NPS, physical-atlas and panorama traditions.
+The A recommendation below is the original round, not a founder decision.
+Current shortlist: D — Alpine Atelier and G — Living Atlas.
+
 This brief defines the early brand, not a production-release announcement. The
 three original vector sketches in [the comparison board](concepts/directions.svg)
 are directional studies, not approved logos. No founder selection is recorded yet.
