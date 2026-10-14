@@ -128,6 +128,20 @@ class AgentLocalOnlyGuardTests(unittest.TestCase):
         result = self.run_guard()
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_cloud_model_spellings_in_install_fail(self):
+        planted = {
+            "Install/A.swift": "let model = PrivateCloudComputeLanguageModel()\n",
+            "Install/B.swift": "let useCase = SystemLanguageModel.UseCase.privateCloudComputeGeneral\n",
+            "Install/C.swift": "import AnthropicLanguageModel\n",
+            "Install/D.swift": "// falls back to anthropic\n",
+        }
+        for name, text in planted.items():
+            with self.subTest(name=name):
+                self.write(SOURCES / name, text)
+                self.assert_fails(name)
+                (self.root / SOURCES / name).unlink()
+        self.assertEqual(self.run_guard().returncode, 0)
+
     def test_installer_types_outside_install_probe_and_app_fail(self):
         planted = {
             "Providers/A.swift": "let i = ModelInstaller(store: s, transport: t)\n",

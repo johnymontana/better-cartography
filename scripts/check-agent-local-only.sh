@@ -8,6 +8,8 @@
 #     the Hugging Face download APIs (HubClient, HubDownloader, HubApi, downloadSnapshot,
 #     snapshot(from:, from(pretrained:, #hubDownloader), networking (URLSession,
 #     URLRequest, NWConnection), or `import HuggingFace|Hub|Network|MLXHuggingFace`;
+#   - Private Cloud Compute or Anthropic (any spelling above) in Install/: the release
+#     installer may download weights, never name a cloud model;
 #   - `ModelFetch` (the explicit test-prep download) outside Install/ and Probe/;
 #   - Install/ModelFetch.swift not wrapped in `#if DEBUG` (the probe's preparation is not
 #     in a release build; the rest of Install/ is the consent-gated release installer, #42);
@@ -46,6 +48,15 @@ for dir in "${SCANNED[@]}"; do
     status=1
   fi
 done
+# Install/ ships in release (#42) and may download, but never names a cloud model.
+INSTALL="$AGENT/Sources/CartoAgent/Install"
+if [[ -d "$ROOT/$INSTALL" ]]; then
+  if hits="$(grep -rnE --include='*.swift' 'PrivateCloudCompute|privateCloudCompute|[Aa]nthropic' "$ROOT/$INSTALL")"; then
+    echo "error: cloud-model reference in the release installer ($INSTALL):" >&2
+    echo "${hits//$ROOT\//}" >&2
+    status=1
+  fi
+fi
 # The test-prep download is reachable from the probe alone.
 for dir in "${SCANNED[@]}"; do
   [[ -d "$ROOT/$dir" && "$dir" != "$AGENT/Sources/CartoAgent/Probe" ]] || continue
