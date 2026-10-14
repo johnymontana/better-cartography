@@ -2169,23 +2169,25 @@ impl Session {
     }
 
     pub fn set_layer_visibility(&mut self, id: &str, visible: bool) -> Result<(), SessionError> {
-        let command = self.prepare_layer_visibility(id, visible)?;
-        self.history.execute(&mut self.project, command)?;
+        if let Some(command) = self.prepare_layer_visibility(id, visible)? {
+            self.history.execute(&mut self.project, command)?;
+        }
         self.terrain_model_changed();
         Ok(())
     }
 
     /// [`set_layer_visibility`](Self::set_layer_visibility)'s command. It
-    /// works on locked layers and records a step even when the visibility
-    /// is unchanged (the app registers one undo action per call); a
-    /// change-set step treats an unchanged visibility as a no-op itself.
+    /// works on locked layers and is always `Some`: the direct call records
+    /// a step even when the visibility is unchanged (the app registers one
+    /// undo action per call). A change-set step treats an unchanged
+    /// visibility as a no-op itself (`changeset::prepare_visibility`).
     pub(crate) fn prepare_layer_visibility(
         &self,
         id: &str,
         visible: bool,
-    ) -> Result<Box<dyn Command>, SessionError> {
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let id = Self::parse_id(id)?;
-        Ok(Box::new(SetLayerVisibility::new(id, visible)))
+        Ok(Some(Box::new(SetLayerVisibility::new(id, visible))))
     }
 
     /// Remove a layer, at any depth (a group with its children), as one undo
@@ -2253,20 +2255,25 @@ impl Session {
     }
 
     pub fn set_view_extent(&mut self, extent: Bbox) -> Result<(), SessionError> {
-        let command = self.prepare_view_extent(extent);
-        self.history.execute(&mut self.project, command)?;
+        if let Some(command) = self.prepare_view_extent(extent)? {
+            self.history.execute(&mut self.project, command)?;
+        }
         Ok(())
     }
 
-    /// [`set_view_extent`](Self::set_view_extent)'s command: a step even
-    /// when the extent is unchanged, as the canvas registers one undo
-    /// action per call; a change-set step treats that as a no-op itself.
-    pub(crate) fn prepare_view_extent(&self, extent: Bbox) -> Box<dyn Command> {
+    /// [`set_view_extent`](Self::set_view_extent)'s command, always `Some`:
+    /// a step even when the extent is unchanged, as the canvas registers
+    /// one undo action per call. A change-set step treats that as a no-op
+    /// and refuses a degenerate extent itself (`changeset::prepare_view`).
+    pub(crate) fn prepare_view_extent(
+        &self,
+        extent: Bbox,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let view = View {
             extent,
             ..self.project.view.clone()
         };
-        Box::new(SetView::new(view))
+        Ok(Some(Box::new(SetView::new(view))))
     }
 
     pub fn view_extent(&self) -> Bbox {

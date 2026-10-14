@@ -25,14 +25,19 @@ Engine lane of #44 (Amendments 2026-10-13). The contract is recorded in ADR 0012
   `prepare_view_extent`, plus `prepare_layer_edit` beside `edit_layer`. Behaviour of the
   direct calls is unchanged: `set_layer_visibility` and `set_view_extent` still record a
   step even when nothing changes, because the app registers one undo action per call. A
-  change-set step treats those as no-ops itself. There is one new `Session` field,
+  change-set step treats those as no-ops itself. Every `prepare_<name>` has the contract
+  signature `Result<Option<Box<dyn Command>>, SessionError>`; the visibility and view
+  ones always return `Some`. There is one new `Session` field,
   `changesets`.
 - `engine/crates/carto-session/src/changeset.rs` (new): `ChangeSetSpec`, `ChangeStep`,
   `ReadScope`, `Precondition`, `ConflictKind`, `Conflict`, `ChangeSetState`,
   `ReadRecord`, `StepRecord`, `ChangeSetRecord`, `ChangeSetOutcome::into_outcome`,
   `ChangeSetError`, `STEP_ROWS`, `STEP_PREPARERS`/`preparer`, `current_value` (the one
   value comparison), and `Session::{begin,commit,revert,cancel}_change_set`,
-  `change_set`, `change_sets`. The ledger holds 64 records and evicts settled ones first.
+  `change_set`, `change_sets`. The ledger holds 64 records and evicts settled ones first,
+  then applied ones; an evicted operation id is refused at `begin`
+  (`operation_id_reused`). The record's state follows the values through undo and redo,
+  and Save As carries applied records to the new document id.
   The test-only `inject_change_set_failure(op, step, FailWhen::{Apply, Revert})` wraps a
   command so that it fails.
 - Manifest: `capabilities/changeset.rs` holds 6 rows (`agent.changeset.begin|commit|revert|cancel|get|list`,
@@ -58,7 +63,23 @@ Engine lane of #44 (Amendments 2026-10-13). The contract is recorded in ADR 0012
 | Stale revision, changed lock, failed command, cancel and duplicate request have no late, duplicate or half-applied commit | `begin_refuses_rows_outside_the_step_vocabulary` (stale `expected_revision`), `unrelated_manual_edit_after_prepare_still_commits` (value conflict), `read_scopes_conflict_when_what_was_read_changed`, `lock_taken_after_prepare_refuses_the_commit`, `injected_apply_failure_leaves_nothing_applied`, `cancel_before_and_after_commit`, `duplicate_operation_id_returns_the_record_or_is_refused`, `replaced_document_is_a_conflict`, FFI `change_set_refusals_are_outcomes` |
 | Blue → agent red → user green → revert preserves green or reports a conflict | `revert_after_a_user_edit_of_the_same_value_is_a_conflict` (green kept, `value_changed` at `/style`, `stale_revision` outcome, no commit) |
 | No live History transaction across model/user waits; NSUndoManager and session history agree | engine half: `no_history_transaction_stays_open_across_a_model_wait` (`history_is_open()` false after begin, across a manual edit standing for the wait, and after commit). The NSUndoManager half is #504 |
+| Undo and redo of the commit or the revert keep revert truthful | `revert_follows_undo_and_redo` (commit → undo → revert is `unchanged` and the record stays `committed` → redo → revert restores `before`; undo of the revert → revert again; a user value after that is kept) |
 | Injected rollback failure is a recoverable integrity error with preserved evidence | `injected_revert_failure_is_an_integrity_error_with_evidence` (commit and revert paths; revision recorded, `after` values and diagnostic kept; a cleanly rolled-back revert stays committed) |
+
+## Task 7: Save, close, undo, cancel and injected failures
+
+| Boundary | Test |
+|---|---|
+| Save between begin and commit, and between commit and revert | `save_and_close_around_a_change_set` (the identity is kept, commit and revert work, the reopened package has the committed, then the reverted value) |
+| Close with a prepared change-set | `save_and_close_around_a_change_set` (the session is dropped; the reopened package has the saved value and revision, an empty ledger, no open transaction, no stray files) |
+| Save As | `save_as_keeps_committed_change_sets_revertible` (a committed one reverts under the new id; a prepared one is `document_replaced`), `replaced_document_is_a_conflict` |
+| Revert to saved | `replaced_document_is_a_conflict` |
+| Undo during preparation | `undo_during_preparation` (an undone edit of the written value is `value_changed`, of another layer is not); `no_history_transaction_stays_open_across_a_model_wait` |
+| Undo and redo after commit and after revert | `revert_follows_undo_and_redo` |
+| Cancel at each state | `cancel_at_each_boundary` (prepared and conflict → `cancelled`, never committing afterwards; unchanged → `unchanged`; committed and reverted → already committed; failed and integrity error → `failed`; no revision, project or event change in any) and `cancel_before_and_after_commit` |
+| Injected command and revert failure | `injected_apply_failure_leaves_nothing_applied`, `injected_revert_failure_is_an_integrity_error_with_evidence` |
+| Eviction and retry | `evicted_operation_ids_are_not_reused`, `ledger_keeps_the_latest_records_and_evicts_settled_ones_first` |
+| Degenerate view extents | `degenerate_view_extents_are_refused` |
 
 ## Verification (2026-10-14, M3 Max, macOS 27.0.1, Xcode 27.0)
 
@@ -66,7 +87,7 @@ From `engine/`:
 
 - `cargo fmt --all --check`: clean.
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
-- `cargo test --workspace`: exit 0 (69 test binaries ok; carto-session lib 435 tests including the 18 new `changeset::tests`).
+- `cargo test --workspace`: exit 0 (69 test binaries ok; carto-session lib 441 passed, 3 ignored, including the 25 `changeset::tests` after the review fixes).
 - `cargo run -p carto-core --example schemas -- --check`: up to date.
 - `cargo run -p carto-session --example capabilities -- --check`: `207 operations: implemented 30, pending-adapter 148, host-only 22, unavailable 7`. Every schema file is up to date.
 - `jq '[.operations[].availability.state]|group_by(.)|map({state:.[0],n:length})' schemas/capabilities.json`:
@@ -110,12 +131,34 @@ The `spec.json` used: steps `layer.opacity.set` 0.6, `layer.blend.set` multiply,
   at `begin` with `duplicate_target`.
 - **Conflicts are final.** A conflict record never commits; to re-prepare, use a new
   operation id. Revert conflicts leave the record `committed`, with `conflicts` filled in.
-- **Replacement detection.** A revert to the saved file (`continue_revision`) or a
-  different `document_id` (Save As identity fork included) is `document_replaced`. This is
-  the conservative choice.
+- **Replacement detection.** A revert to the saved file (`continue_revision`) is
+  `document_replaced` for every record. Save As keeps the session's history, so committed,
+  reverted and integrity-error records take the new document id and stay revertible
+  (review fix); a prepared one stays against the old id and is `document_replaced`, the
+  conservative choice for work not yet applied.
+- **State follows values (review fix).** A revert with nothing to revert leaves the state
+  alone; a `reverted` record whose values are the change-set's again reverts again.
+- **Step policy (review fix).** A step row must be `policy::rule_for` `Allow`, without
+  `user_consent` and not a protection row; `begin` refuses others and
+  `every_step_row_is_reversible_undoable_and_has_a_preparer` pins `STEP_ROWS` to them.
+- **`view.extent.set` steps are stricter than the direct call (review fix).** A non-finite
+  or empty extent is `range` at `/steps/<i>/arguments/extent`. `Session::set_view_extent`
+  keeps its behaviour (the canvas drives it); #326's handler may adopt the same check.
 - **Approval reuse after a payload change.** Step rows are `reversible_edit` rows, which
   the policy allows, so change-sets bind no approvals. A future staged step would use
   `ApprovalBinding::of` unchanged.
+
+## Contract deviations
+
+- `ChangeSetRecord.observed_revision` (additive; above).
+- `duplicate_target` refusal at `begin` (above).
+- Commit re-prepares every step (above).
+- `changeset::Preparer` returns `PreparedStep { command: Option<Box<dyn Command>>, target,
+  path, before }`, not a bare `Option<Box<dyn Command>>`: it wraps `prepare_<name>`
+  (which has the contract signature) and adds what the record needs. #326/#327 call
+  `prepare_<name>`; a new step row adds both.
+- A `reverted` record can revert again after the user undoes the revert, and Save As
+  rewrites applied records' `document_id` (above).
 
 ## Deferred
 

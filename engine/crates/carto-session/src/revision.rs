@@ -274,6 +274,10 @@ impl Session {
     /// commit [`fork_document_identity`](Self::fork_document_identity)
     /// and [`adopt_document_identity`](Self::adopt_document_identity) make.
     pub(crate) fn set_document_identity(&mut self, id: DocumentId) {
+        // The history stays, so committed change-sets stay revertible
+        // under the new identity (#44).
+        self.changesets
+            .document_forked(&self.project.document_id.to_string(), &id.to_string());
         self.project.parent_document_id = Some(self.project.document_id);
         self.project.document_id = id;
         self.history.note_external_change(

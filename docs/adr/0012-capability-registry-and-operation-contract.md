@@ -791,7 +791,19 @@ transaction held across a turn. `carto_session::changeset` holds the types (sche
   validated against that row's argument schema (problems at
   `/steps/<i>/arguments/<field>`), then the row's preparer runs the direct call's own
   checks (`Session::prepare_<name>`: ranges, parsing, style validation, locks, the
-  unchanged test). One step per value (`duplicate_target`). Other rows (data, tree moves,
+  unchanged test). Every `prepare_<name>` has the one signature `pub(crate) fn
+  prepare_<name>(&self, …) -> Result<Option<Box<dyn Command>>, SessionError>`;
+  `prepare_layer_visibility` and `prepare_view_extent` always return `Some`, because
+  their direct calls record a step even when nothing changes, and the change-set
+  preparer makes the unchanged test for them. The change-set preparer
+  (`changeset::Preparer = fn(&Session, &mut Arguments) -> Result<PreparedStep, _>`)
+  wraps `prepare_<name>` and adds the target, path and value before; `PreparedStep.command`
+  is that `Option<Box<dyn Command>>`. A `view.extent.set` step is stricter than the
+  direct call: an extent that is not finite with min < max on both axes is `range` at
+  `/steps/<i>/arguments/extent`. A step row must run without approval or consent of its
+  own (`policy::rule_for` is `Allow`, no `user_consent`, not a protection row), since it
+  commits under `agent.changeset.commit`'s policy; `begin` refuses any other row and a
+  test pins `STEP_ROWS` to such rows. One step per value (`duplicate_target`). Other rows (data, tree moves,
   grouping, CRS, terrain) are refused at `begin` (`enum` at `/steps/<i>/operation`) until
   their adapter adds a preparer and extends `STEP_ROWS`; the adapters' invoke handlers of
   these rows call the same `prepare_<name>`.
@@ -816,9 +828,20 @@ transaction held across a turn. `carto_session::changeset` holds the types (sche
   (all-or-nothing in v1; selective presentation is #330's). The compensation goes through
   the same preparers as one transaction labelled `Revert <label>`, operation id
   `<operation_id>/revert`, `CommitKind::Apply`.
+- The state follows the values: a revert that finds every value back at `before` (the
+  user undid the commit) reverts nothing and leaves the record `committed`, so after a
+  redo a revert still reverts; a `reverted` record with any value back at `after` (the
+  user undid the revert) reverts again, and one without is `unchanged`.
+- Save As (`fork_document_identity`, `adopt_document_identity`) keeps the session's
+  history, so records whose values may be live (`committed`, `reverted`,
+  `integrity_error`) take the new document id and stay revertible; a prepared one stays
+  against the old id and is `document_replaced` at commit. A revert to the saved file
+  (`continue_revision`) is `document_replaced` for every record.
 - `cancel` of a prepared change-set applies nothing (`cancelled`); of a committed one it
   reports the commit (stopping further work is the caller's).
-- The ledger is session memory, at most 64 records, settled ones evicted first.
+- The ledger is session memory, at most 64 records, settled ones evicted first, then
+  applied ones. An evicted record's operation id is remembered for the session: a `begin`
+  reusing it is `operation_id_reused`, so a retry never prepares and commits it again.
 - `carto_core::command::Committed` and `carto_session::ChangeEvent` gain `operation_id`
   (omitted from JSON when null; undo and redo of a tagged transaction carry it). The FFI
   `ChangeEvent` record is unchanged until #504; correlate by revision.

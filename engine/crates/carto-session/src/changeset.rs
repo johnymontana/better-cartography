@@ -38,14 +38,23 @@
 //!    is reverted: blue → agent red → user green keeps green. The
 //!    compensation is prepared through the same preparers and committed as
 //!    one transaction labelled `Revert <label>` with operation id
-//!    `<operation id>/revert`.
+//!    `<operation id>/revert`. The state follows the values, not the
+//!    calls: after the user undoes the commit by hand nothing is reverted
+//!    and the record stays `committed`, so a redo followed by a revert
+//!    still reverts; a `reverted` record whose revert the user undid
+//!    (its values are the change-set's again) reverts again.
 //!
 //! Operation ids make retries safe: a repeated `begin` with the same spec
 //! returns the existing record, with a different one is refused
 //! (`operation_id_reused`), and a repeated `commit` reports the committed
 //! record (`AlreadyCommitted`) without applying anything again. The ledger
 //! is session memory (never in `project.json`), bounded to
-//! [`LEDGER_CAPACITY`] records, terminal ones evicted first.
+//! [`LEDGER_CAPACITY`] records, terminal ones evicted first; an evicted
+//! record's operation id is remembered, and a `begin` that reuses it is
+//! refused (`operation_id_reused`) rather than prepared and committed a
+//! second time. Save As keeps the session's history, so it carries the
+//! committed records over to the new identity (they can still be
+//! reverted), while a prepared one is `document_replaced`.
 //!
 //! The step vocabulary ([`STEP_ROWS`]) is the project-only rows backed by
 //! one `Command` each. Data edits, tree moves and grouping, CRS and terrain
@@ -232,8 +241,16 @@ impl ChangeSetState {
             ChangeSetState::Unchanged
                 | ChangeSetState::Cancelled
                 | ChangeSetState::Conflict
-                | ChangeSetState::Reverted
                 | ChangeSetState::Failed
+        )
+    }
+
+    /// Whether the change-set's values may be live in the project: what
+    /// Save As carries over to the new document identity.
+    fn applied(self) -> bool {
+        matches!(
+            self,
+            ChangeSetState::Committed | ChangeSetState::Reverted | ChangeSetState::IntegrityError
         )
     }
 }
@@ -387,7 +404,7 @@ impl ChangeSetOutcome {
             },
             ChangeSetOutcome::Conflict(r) => Outcome::StaleRevision {
                 expected: match r.state {
-                    ChangeSetState::Committed => {
+                    ChangeSetState::Committed | ChangeSetState::Reverted => {
                         r.committed_revision.unwrap_or(r.prepared_revision)
                     }
                     _ => r.prepared_revision,
@@ -506,6 +523,17 @@ pub(crate) fn preparer(id: &str) -> Option<Preparer> {
         .map(|(_, p)| *p)
 }
 
+/// Whether `row` runs without approval or consent of its own, as a step
+/// must: a change-set step is applied under `agent.changeset.commit`'s
+/// policy and never with weaker rules than its direct call.
+pub(crate) fn step_policy_allows(row: &capabilities::Capability) -> bool {
+    matches!(crate::policy::rule_for(row), crate::policy::Rule::Allow)
+        && !row
+            .prerequisites
+            .contains(&capabilities::Prerequisite::UserConsent)
+        && !crate::policy::PROTECTION_ROWS.contains(&row.id)
+}
+
 fn layer_target(s: &Session, id: &str) -> Result<LayerId, SessionError> {
     s.existing_layer(id)
 }
@@ -550,7 +578,7 @@ fn prepare_visibility(s: &Session, a: &mut Arguments) -> Result<PreparedStep, Se
     // The direct call records a step even when unchanged; a change-set
     // does not.
     let unchanged = current_value(s, target, "/visible")? == json!(visible);
-    prepared(s, target, "/visible", (!unchanged).then_some(command))
+    prepared(s, target, "/visible", command.filter(|_| !unchanged))
 }
 
 fn prepare_name(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
@@ -605,13 +633,28 @@ fn prepare_label_remove(s: &Session, a: &mut Arguments) -> Result<PreparedStep, 
 
 fn prepare_view(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
     let extent: Bbox = a.get("extent")?;
-    let command = s.prepare_view_extent(extent);
+    // Stricter than the direct call, which the canvas drives: an agent's
+    // extent is finite with min < max on both axes, or it is refused.
+    let finite = [extent.min_x, extent.min_y, extent.max_x, extent.max_y]
+        .iter()
+        .all(|v| v.is_finite());
+    if !finite || extent.min_x >= extent.max_x || extent.min_y >= extent.max_y {
+        return Err(a.refuse(
+            "extent",
+            "range",
+            format!(
+                "an extent is finite with min_x < max_x and min_y < max_y, not [{}, {}, {}, {}]",
+                extent.min_x, extent.min_y, extent.max_x, extent.max_y
+            ),
+        ));
+    }
+    let command = s.prepare_view_extent(extent)?;
     let unchanged = current_value(s, StepTarget::View, "/view/extent")? == json(&extent)?;
     prepared(
         s,
         StepTarget::View,
         "/view/extent",
-        (!unchanged).then_some(command),
+        command.filter(|_| !unchanged),
     )
 }
 
@@ -771,6 +814,10 @@ pub(crate) struct ChangeSetLedger {
     /// Bumped whenever the document is replaced in place (a revert to the
     /// saved file): a change-set prepared before is `document_replaced`.
     generation: u64,
+    /// The operation ids of evicted records and the state each had: a
+    /// `begin` reusing one is refused, so a retry after an eviction never
+    /// prepares and commits the same edit again.
+    evicted: std::collections::HashMap<String, ChangeSetState>,
     #[cfg(test)]
     failures: Vec<(String, usize, FailWhen)>,
 }
@@ -781,6 +828,20 @@ impl ChangeSetLedger {
         self.generation += 1;
     }
 
+    /// The document took identity `new` in place of `old` (Save As,
+    /// `Session::set_document_identity`). The session's history goes with
+    /// it, so a change-set whose values may be live there (committed,
+    /// reverted, integrity error) follows it and can still be reverted; a
+    /// prepared one stays prepared against `old` and is
+    /// `document_replaced` at commit.
+    pub(crate) fn document_forked(&mut self, old: &str, new: &str) {
+        for entry in &mut self.entries {
+            if entry.record.state.applied() && entry.record.document_id == old {
+                entry.record.document_id = new.to_string();
+            }
+        }
+    }
+
     fn index(&self, operation_id: &str) -> Option<usize> {
         self.entries
             .iter()
@@ -789,19 +850,17 @@ impl ChangeSetLedger {
 
     fn insert(&mut self, entry: Entry) {
         if self.entries.len() >= LEDGER_CAPACITY {
-            // The oldest settled record, else the oldest committed one,
-            // else the oldest of any state.
+            // The oldest settled record, else the oldest applied one, else
+            // the oldest of any state.
             let victim = self
                 .entries
                 .iter()
                 .position(|e| e.record.state.is_settled())
-                .or_else(|| {
-                    self.entries
-                        .iter()
-                        .position(|e| e.record.state == ChangeSetState::Committed)
-                })
+                .or_else(|| self.entries.iter().position(|e| e.record.state.applied()))
                 .unwrap_or(0);
-            self.entries.remove(victim);
+            let gone = self.entries.remove(victim);
+            self.evicted
+                .insert(gone.record.operation_id, gone.record.state);
         }
         self.entries.push(entry);
     }
@@ -866,6 +925,19 @@ impl Session {
                 ),
             )]));
         }
+        if let Some(state) = self.changesets.evicted.get(&spec.operation_id) {
+            return Err(ChangeSetError::Invalid(vec![problem(
+                "/operation_id".into(),
+                "operation_id_reused",
+                format!(
+                    "the change-set {:?} ({}) was dropped from the session's ledger of \
+                     {LEDGER_CAPACITY}; its id is not reused, so a retry never applies it \
+                     twice: use a new id",
+                    spec.operation_id,
+                    state.name()
+                ),
+            )]));
+        }
         let mut problems = Vec::new();
         let op_chars = spec.operation_id.trim().chars().count();
         if op_chars == 0 || op_chars > MAX_OPERATION_ID_CHARS {
@@ -897,6 +969,10 @@ impl Session {
         let mut arguments = Vec::new();
         for (i, step) in spec.steps.iter().enumerate() {
             let row = capabilities::find(&step.operation);
+            // A step commits under agent.changeset.commit's policy, so a row
+            // that needs its own approval or the user's consent is never a
+            // step (STEP_ROWS is pinned to allowed rows by a test as well).
+            let row = row.filter(|row| step_policy_allows(row));
             let (Some(row), Some(_)) = (row, preparer(&step.operation)) else {
                 problems.push(problem(
                     format!("/steps/{i}/operation"),
@@ -1123,10 +1199,28 @@ impl Session {
         let entry = &self.changesets.entries[index];
         match entry.record.state {
             ChangeSetState::Committed => {}
+            // Reverted, and the user undid the revert (or redid the
+            // commit): where any value is the change-set's again, revert
+            // again; otherwise there is nothing to revert.
+            ChangeSetState::Reverted => {
+                let live = entry
+                    .record
+                    .steps
+                    .iter()
+                    .zip(&entry.targets)
+                    .any(|(step, target)| {
+                        !step.noop
+                            && step.after.is_some()
+                            && current_value(self, *target, &step.path).ok() == step.after
+                    });
+                if !live {
+                    return Ok(ChangeSetOutcome::Unchanged(entry.record.clone()));
+                }
+            }
             ChangeSetState::IntegrityError => {
                 return Ok(ChangeSetOutcome::IntegrityError(entry.record.clone()));
             }
-            // Reverted already, or never committed: nothing to revert.
+            // Never committed: nothing to revert.
             _ => return Ok(ChangeSetOutcome::Unchanged(entry.record.clone())),
         }
         let mut conflicts = Vec::new();
@@ -1173,8 +1267,10 @@ impl Session {
             return Ok(ChangeSetOutcome::Conflict(record.clone()));
         }
         if to_revert.is_empty() {
-            let record = &mut self.changesets.entries[index].record;
-            record.state = ChangeSetState::Reverted;
+            // Every value is back at `before` (the user undid the commit):
+            // nothing was reverted, so the state stays as it is and a redo
+            // followed by a revert still reverts.
+            let record = &self.changesets.entries[index].record;
             return Ok(ChangeSetOutcome::Unchanged(record.clone()));
         }
         let steps = self.changesets.entries[index].record.steps.clone();
@@ -1993,6 +2089,336 @@ mod tests {
         ));
     }
 
+    fn fade(layer: &str, to: f64) -> Vec<(&'static str, Value)> {
+        vec![(
+            "layer.opacity.set",
+            json!({"layer_id": layer, "opacity": to}),
+        )]
+    }
+
+    fn state(s: &Session, op: &str) -> ChangeSetState {
+        s.change_set(op).unwrap().state
+    }
+
+    /// The state follows the values through the user's undo and redo: a
+    /// revert that found nothing to do leaves the record committed, and a
+    /// revert the user undid can be made again.
+    #[test]
+    fn revert_follows_undo_and_redo() {
+        let (mut s, _dir, layer) = session_with_layer();
+        s.begin_change_set(spec("op-u", "Fade", fade(&layer, 0.5)))
+            .unwrap();
+        s.commit_change_set("op-u").unwrap();
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Fade"));
+        assert_eq!(opacity(&s, &layer), 1.0);
+        let revision = s.revision();
+        assert!(matches!(
+            s.revert_change_set("op-u").unwrap(),
+            ChangeSetOutcome::Unchanged(_)
+        ));
+        assert_eq!(s.revision(), revision, "nothing to revert, nothing done");
+        assert_eq!(state(&s, "op-u"), ChangeSetState::Committed);
+        // Redo: the agent's value is live again, and revert reverts it.
+        assert_eq!(s.redo().unwrap().as_deref(), Some("Fade"));
+        assert_eq!(opacity(&s, &layer), 0.5);
+        let ChangeSetOutcome::Committed(record) = s.revert_change_set("op-u").unwrap() else {
+            panic!("the redone commit was not reverted");
+        };
+        assert_eq!(record.state, ChangeSetState::Reverted);
+        assert_eq!(opacity(&s, &layer), 1.0);
+        assert_eq!(s.undo_label(), Some("Revert Fade"));
+        // A second revert has nothing to do.
+        assert!(matches!(
+            s.revert_change_set("op-u").unwrap(),
+            ChangeSetOutcome::Unchanged(_)
+        ));
+        // The user undoes the revert: the agent's value is back, and a
+        // revert reverts it again.
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Revert Fade"));
+        assert_eq!(opacity(&s, &layer), 0.5);
+        let ChangeSetOutcome::Committed(record) = s.revert_change_set("op-u").unwrap() else {
+            panic!("an undone revert could not be made again");
+        };
+        assert_eq!(record.state, ChangeSetState::Reverted);
+        assert_eq!(record.reverted_revision, Some(s.revision()));
+        assert_eq!(opacity(&s, &layer), 1.0);
+        // The user undoes it and edits the value: none of the change-set's
+        // values is live, so nothing is reverted and the user's value stays.
+        s.undo().unwrap();
+        s.set_layer_opacity(&layer, 0.8).unwrap();
+        let revision = s.revision();
+        assert!(matches!(
+            s.revert_change_set("op-u").unwrap(),
+            ChangeSetOutcome::Unchanged(_)
+        ));
+        assert_eq!((s.revision(), opacity(&s, &layer)), (revision, 0.8));
+        assert_eq!(state(&s, "op-u"), ChangeSetState::Reverted);
+        assert!(!s.history_is_open());
+    }
+
+    /// Save between begin and commit and between commit and revert keeps
+    /// the document's identity, so both still work, and what is saved is
+    /// what the package reopens with. Closing the session with a prepared
+    /// change-set leaves nothing behind.
+    #[test]
+    fn save_and_close_around_a_change_set() {
+        let (mut s, dir, layer) = session_with_layer();
+        let package = dir.path().join("doc.bcarto");
+        s.save_package(&package).unwrap();
+        let document = s.document_id();
+        s.begin_change_set(spec("op-save", "Fade", fade(&layer, 0.5)))
+            .unwrap();
+        // Save during preparation.
+        s.save_package(&package).unwrap();
+        assert_eq!(s.document_id(), document, "a save keeps the identity");
+        assert!(!s.history_is_open());
+        assert_eq!(state(&s, "op-save"), ChangeSetState::Prepared);
+        assert!(matches!(
+            s.commit_change_set("op-save").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        s.save_package(&package).unwrap();
+        let reopened = Session::open_package(&package).unwrap();
+        assert_eq!(opacity(&reopened, &layer), 0.5, "the commit is saved");
+        assert!(reopened.change_sets().is_empty(), "the ledger is memory");
+        drop(reopened);
+        // Save, then revert.
+        assert!(matches!(
+            s.revert_change_set("op-save").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        s.save_package(&package).unwrap();
+        let reopened = Session::open_package(&package).unwrap();
+        assert_eq!(opacity(&reopened, &layer), 1.0, "the revert is saved");
+        drop(reopened);
+
+        // Close with a prepared change-set: nothing applied, nothing kept.
+        s.begin_change_set(spec("op-close", "Fade", fade(&layer, 0.25)))
+            .unwrap();
+        let saved = s.revision();
+        drop(s);
+        let mut s = Session::open_package(&package).unwrap();
+        assert_eq!(opacity(&s, &layer), 1.0);
+        assert_eq!(s.revision(), saved);
+        assert!(s.change_sets().is_empty());
+        assert!(!s.history_is_open());
+        assert!(s.commit_change_set("op-close").is_err(), "unknown here");
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name != "doc.bcarto" && !name.ends_with(".geojson"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    /// An undo between begin and commit is a change like any other: an
+    /// undone edit of a written value is a conflict, of another layer it
+    /// is not.
+    #[test]
+    fn undo_during_preparation() {
+        let (mut s, dir, layer) = session_with_layer();
+        let other = second_layer(&mut s, &dir);
+        // The user's edit of the target, then the agent prepares against
+        // it, then the user undoes it.
+        s.set_layer_opacity(&layer, 0.8).unwrap();
+        s.begin_change_set(spec("op-target", "Fade", fade(&layer, 0.5)))
+            .unwrap();
+        s.undo().unwrap();
+        assert!(!s.history_is_open());
+        let revision = s.revision();
+        let ChangeSetOutcome::Conflict(record) = s.commit_change_set("op-target").unwrap() else {
+            panic!("committed over an undone value");
+        };
+        assert_eq!(record.conflicts[0].kind, ConflictKind::ValueChanged);
+        assert_eq!(record.conflicts[0].expected, Some(json!(0.8)));
+        assert_eq!((s.revision(), opacity(&s, &layer)), (revision, 1.0));
+        // An undone edit of another layer leaves the change-set to commit.
+        s.set_layer_opacity(&other, 0.8).unwrap();
+        s.begin_change_set(spec("op-other", "Fade", fade(&layer, 0.5)))
+            .unwrap();
+        s.undo().unwrap();
+        assert!(matches!(
+            s.commit_change_set("op-other").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert_eq!((opacity(&s, &layer), opacity(&s, &other)), (0.5, 1.0));
+        assert_eq!(s.undo_label(), Some("Fade"));
+    }
+
+    /// Cancel at every state a change-set can be in.
+    #[test]
+    fn cancel_at_each_boundary() {
+        let (mut s, _dir, layer) = session_with_layer();
+        // (operation id, how it got there, the state, cancel's outcome)
+        let mut cases: Vec<(&str, ChangeSetState, &str)> = Vec::new();
+
+        s.begin_change_set(spec("prepared", "Fade", fade(&layer, 0.5)))
+            .unwrap();
+        cases.push(("prepared", ChangeSetState::Cancelled, "cancelled"));
+
+        s.begin_change_set(spec("conflict", "Fade", fade(&layer, 0.5)))
+            .unwrap();
+        s.set_layer_opacity(&layer, 0.9).unwrap();
+        assert!(matches!(
+            s.commit_change_set("conflict").unwrap(),
+            ChangeSetOutcome::Conflict(_)
+        ));
+        cases.push(("conflict", ChangeSetState::Cancelled, "cancelled"));
+
+        s.begin_change_set(spec("unchanged", "Same", fade(&layer, 0.9)))
+            .unwrap();
+        assert!(matches!(
+            s.commit_change_set("unchanged").unwrap(),
+            ChangeSetOutcome::Unchanged(_)
+        ));
+        cases.push(("unchanged", ChangeSetState::Unchanged, "unchanged"));
+
+        s.begin_change_set(spec("committed", "Fade", fade(&layer, 0.5)))
+            .unwrap();
+        s.commit_change_set("committed").unwrap();
+        cases.push(("committed", ChangeSetState::Committed, "already"));
+
+        s.begin_change_set(spec("reverted", "Fade", fade(&layer, 0.4)))
+            .unwrap();
+        s.commit_change_set("reverted").unwrap();
+        assert!(matches!(
+            s.revert_change_set("reverted").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        cases.push(("reverted", ChangeSetState::Reverted, "already"));
+
+        s.begin_change_set(spec("failed", "Fade", fade(&layer, 0.3)))
+            .unwrap();
+        s.inject_change_set_failure("failed", 0, FailWhen::Apply);
+        assert!(matches!(
+            s.commit_change_set("failed").unwrap(),
+            ChangeSetOutcome::Failed(_)
+        ));
+        cases.push(("failed", ChangeSetState::Failed, "failed"));
+
+        s.set_layer_opacity(&layer, 1.0).unwrap();
+        let steps = style_steps(&s, &layer, "#ff0000");
+        s.begin_change_set(spec("integrity", "Style", steps))
+            .unwrap();
+        s.inject_change_set_failure("integrity", 0, FailWhen::Revert);
+        s.inject_change_set_failure("integrity", 1, FailWhen::Apply);
+        assert!(matches!(
+            s.commit_change_set("integrity").unwrap(),
+            ChangeSetOutcome::IntegrityError(_)
+        ));
+        cases.push(("integrity", ChangeSetState::IntegrityError, "failed"));
+
+        s.take_change_events();
+        for (op, after, expected) in cases {
+            let revision = s.revision();
+            let values = s.project_json().unwrap();
+            let outcome = s.cancel_change_set(op).unwrap();
+            let got = match &outcome {
+                ChangeSetOutcome::Cancelled(_) => "cancelled",
+                ChangeSetOutcome::Unchanged(_) => "unchanged",
+                ChangeSetOutcome::AlreadyCommitted(_) => "already",
+                ChangeSetOutcome::Failed(_) | ChangeSetOutcome::IntegrityError(_) => "failed",
+                other => panic!("{op}: {other:?}"),
+            };
+            assert_eq!(got, expected, "{op}");
+            assert_eq!(outcome.record().state, after, "{op}");
+            assert_eq!(state(&s, op), after, "{op}");
+            assert_eq!(s.revision(), revision, "{op}: cancel changes nothing");
+            assert_eq!(s.project_json().unwrap(), values, "{op}");
+            assert!(s.take_change_events().is_empty(), "{op}");
+            // A second cancel reports the same.
+            assert_eq!(s.cancel_change_set(op).unwrap().record().state, after);
+            // A cancelled one never commits afterwards.
+            if after == ChangeSetState::Cancelled {
+                assert!(matches!(
+                    s.commit_change_set(op).unwrap(),
+                    ChangeSetOutcome::Cancelled(_)
+                ));
+                assert_eq!(s.revision(), revision);
+            }
+        }
+        assert!(!s.history_is_open());
+    }
+
+    /// Save As keeps the session's history: a committed change-set stays
+    /// revertible under the copy's identity.
+    #[test]
+    fn save_as_keeps_committed_change_sets_revertible() {
+        let (mut s, _dir, layer) = session_with_layer();
+        s.begin_change_set(spec("op-copy", "Fade", fade(&layer, 0.5)))
+            .unwrap();
+        s.commit_change_set("op-copy").unwrap();
+        s.begin_change_set(spec("op-pending", "Fade", fade(&layer, 0.25)))
+            .unwrap();
+        let copy = s.fork_document_identity();
+        assert_eq!(
+            s.change_set("op-copy").unwrap().document_id,
+            copy.to_string()
+        );
+        let ChangeSetOutcome::Committed(record) = s.revert_change_set("op-copy").unwrap() else {
+            panic!("Save As made a committed change-set unrevertible");
+        };
+        assert_eq!(record.state, ChangeSetState::Reverted);
+        assert_eq!(opacity(&s, &layer), 1.0);
+        // A prepared one stays against the original.
+        let ChangeSetOutcome::Conflict(record) = s.commit_change_set("op-pending").unwrap() else {
+            panic!("a prepared change-set followed Save As");
+        };
+        assert_eq!(record.conflicts[0].kind, ConflictKind::DocumentReplaced);
+    }
+
+    /// A retry after its record was evicted is refused, never applied
+    /// twice.
+    #[test]
+    fn evicted_operation_ids_are_not_reused() {
+        let (mut s, _dir, layer) = session_with_layer();
+        s.begin_change_set(spec("first", "Fade", fade(&layer, 0.5)))
+            .unwrap();
+        s.commit_change_set("first").unwrap();
+        for i in 0..LEDGER_CAPACITY {
+            let op = format!("c{i}");
+            let to = if i % 2 == 0 { 0.25 } else { 0.5 };
+            s.begin_change_set(spec(&op, "Fade", fade(&layer, to)))
+                .unwrap();
+            assert!(matches!(
+                s.commit_change_set(&op).unwrap(),
+                ChangeSetOutcome::Committed(_)
+            ));
+        }
+        assert!(s.change_set("first").is_none(), "evicted");
+        let revision = s.revision();
+        let Err(ChangeSetError::Invalid(problems)) =
+            s.begin_change_set(spec("first", "Fade", fade(&layer, 0.5)))
+        else {
+            panic!("an evicted id was prepared again");
+        };
+        assert_eq!(problems[0].code, "operation_id_reused");
+        assert!(problems[0].message.contains("committed"), "{problems:?}");
+        assert_eq!(s.revision(), revision);
+        assert!(s.change_set("first").is_none());
+    }
+
+    #[test]
+    fn degenerate_view_extents_are_refused() {
+        let (mut s, _dir, _layer) = session_with_layer();
+        for extent in [
+            json!({"min_x": 2.0, "min_y": 0.0, "max_x": 2.0, "max_y": 1.0}),
+            json!({"min_x": 0.0, "min_y": 3.0, "max_x": 1.0, "max_y": 1.0}),
+        ] {
+            let Err(ChangeSetError::Invalid(problems)) = s.begin_change_set(spec(
+                "op-view",
+                "Zoom",
+                vec![("view.extent.set", json!({ "extent": extent }))],
+            )) else {
+                panic!("{extent} was accepted");
+            };
+            assert_eq!(problems[0].path, "/steps/0/arguments/extent");
+            assert_eq!(problems[0].code, "range");
+        }
+        assert!(s.change_sets().is_empty());
+    }
+
     #[test]
     fn replaced_document_is_a_conflict() {
         let (mut s, _dir, layer) = session_with_layer();
@@ -2234,6 +2660,19 @@ mod tests {
             let row = find(id).unwrap_or_else(|| panic!("{id} is no row"));
             assert_eq!(row.effect, Effect::ReversibleEdit, "{id}");
             assert!(row.undoable, "{id}");
+            // A step commits under agent.changeset.commit's policy: a row
+            // needing approval or consent of its own is never a step.
+            assert!(
+                matches!(crate::policy::rule_for(row), crate::policy::Rule::Allow),
+                "{id} needs approval"
+            );
+            assert!(
+                !row.prerequisites
+                    .contains(&crate::capabilities::Prerequisite::UserConsent),
+                "{id} needs consent"
+            );
+            assert!(!crate::policy::PROTECTION_ROWS.contains(id), "{id}");
+            assert!(step_policy_allows(row), "{id}");
             assert!(preparer(id).is_some(), "{id} has no preparer");
             assert!(begin.summary.contains(id), "begin's summary omits {id}");
         }
