@@ -18,6 +18,10 @@ tracing = { workspace = true }
 tempfile = { workspace = true }
 sha2 = "0.10"
 libc = "0.2"
+# Validates `invoke` arguments against each capability row's JSON Schema
+# (#43), and schemas/capabilities.json in tests. Every schema is embedded,
+# so no resolver feature is needed.
+jsonschema = { workspace = true }
 
 [features]
 # `Session::render_png_gpu` (`carto render --gpu`): draw through the Metal
@@ -27,8 +31,6 @@ offscreen = ["carto-render/offscreen"]
 
 [dev-dependencies]
 carto-testkit = { workspace = true }
-# Validates schemas/capabilities.json against its generated schema.
-jsonschema = { workspace = true }
 # Reads exported JPEGs and TIFFs back in tests; carto-data's revision.
 gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf" }
 carto-render = { workspace = true, features = ["offscreen"] }

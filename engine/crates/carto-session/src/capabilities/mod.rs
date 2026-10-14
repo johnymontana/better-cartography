@@ -29,15 +29,21 @@ use std::sync::OnceLock;
 use schemars::JsonSchema;
 use serde::Serialize;
 
+mod adapters;
 mod asset;
+#[cfg(test)]
+pub(crate) mod conformance;
 mod data;
 mod document;
 mod export;
+#[cfg(test)]
+pub(crate) mod fake;
 mod host;
 mod label;
 mod layer;
 mod meta;
 mod model;
+pub mod registry;
 mod render;
 mod style;
 mod terrain;

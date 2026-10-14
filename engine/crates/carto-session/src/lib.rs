@@ -9678,3 +9678,5 @@ mod revision;
 pub use revision::{
     ChangeEvent, ChangeFacet, ChangeKind, ChangeOrigin, ChangedLayer, DocumentInfo, LayerRevision,
 };
+mod invoke;
+pub use invoke::{InvokeRequest, Outcome, ValidationProblem};

@@ -1,0 +1,14 @@
+//! The handlers of the `implemented` rows, one file per domain (#43). A
+//! domain adapter issue adds `<domain>.rs` with
+//! `pub(super) const HANDLERS: &[(&str, Handler)]` and appends it to
+//! [`LISTS`]; `registry::handlers` concatenates them, as `manifest()`
+//! concatenates the row files, and refuses an id listed twice.
+
+use super::registry::Handler;
+
+mod document;
+mod layer;
+mod meta;
+
+pub(super) const LISTS: &[&[(&str, Handler)]] =
+    &[document::HANDLERS, layer::HANDLERS, meta::HANDLERS];

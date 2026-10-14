@@ -3247,3 +3247,6 @@ mod tests {
         assert!(svg.contains("</text>"), "the labels were placed");
     }
 }
+
+// The capability registry and `invoke` (#43).
+mod capability;

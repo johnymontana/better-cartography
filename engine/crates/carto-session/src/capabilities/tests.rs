@@ -570,21 +570,6 @@ fn edited_state_has_inspection_rows() {
     }
 }
 
-/// No row is `Implemented` before #43's `invoke` and the domain adapters
-/// exist; this test is deleted, not edited, when the first adapter lands.
-#[test]
-fn no_row_claims_an_agent_path_before_invoke_exists() {
-    let implemented: Vec<&str> = manifest()
-        .iter()
-        .filter(|r| r.availability == Availability::Implemented)
-        .map(|r| r.id)
-        .collect();
-    assert!(
-        implemented.is_empty(),
-        "implemented before #43: {implemented:?}"
-    );
-}
-
 #[test]
 fn committed_capabilities_json_is_up_to_date() {
     for (file, contents) in files() {
