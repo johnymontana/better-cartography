@@ -232,6 +232,7 @@ public actor AgentRunner {
     public func steer(goal: String) async throws {
         guard let current = context else { throw AgentRunnerError.noRun }
         current.monitor.stop(reason: "The user changed the goal; preparation was interrupted.")
+        host.revokeNativePermissions()
         current.task?.cancel()
         await current.task?.value
         _ = await current.nativeAction?.value
@@ -253,6 +254,7 @@ public actor AgentRunner {
         guard let current = context else { throw AgentRunnerError.noRun }
         guard current.monitor.snapshot.pendingJobIDs.isEmpty else { throw AgentRunnerError.recoveryRequiresInspection }
         current.monitor.stop(reason: "Interrupted for the selected model change.")
+        host.revokeNativePermissions()
         current.task?.cancel()
         await current.task?.value
         _ = await current.nativeAction?.value
@@ -729,6 +731,7 @@ public actor AgentRunner {
         current.finishing = true
         context = current
         current.monitor.stop(reason: message, kind: .closed)
+        host.revokeNativePermissions()
         _ = await current.nativeAction?.value
         let snapshot = current.monitor.snapshot
         if let pending = snapshot.pending, case .needsApproval(let id, _, _) = pending.outcome {

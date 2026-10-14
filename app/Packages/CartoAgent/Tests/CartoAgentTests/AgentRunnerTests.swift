@@ -486,6 +486,7 @@ struct AgentRunnerTests {
         #expect(summary.toolCompletions.map(\.outcome.tag) == ["needs_input", "success"])
         #expect(fixture.host.calls.count == 1)
         #expect(fixture.store.effects(runID: id).first?.status == .committed)
+        #expect(fixture.host.nativeRevocations > 0)
         let transcript = try #require(fixture.store.run(id)?.transcript)
         let prompts = transcript.compactMap { entry -> String? in
             guard case .prompt(let prompt) = entry else { return nil }
@@ -555,6 +556,30 @@ struct AgentRunnerTests {
         fixture.runner.stop()
     }
 
+    @Test func goalChangeRevokesNativePermissionsBeforeStartingTheReplacementRun() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "document_package_save", argumentsJSON: #"{"path":"/tmp/native-protocol.bcarto"}"#)]),
+            FakeTurn(steps: [.text("The replacement goal needs no native effect.")]),
+        ], outcomes: ["document.package.save": [.needsInput(field: "host_request_id", question: "Choose the native save target.")]])
+        let waiting = fixture.runner.subscribe()
+        let old = try await fixture.runner.start(goal: "Save the document", profile: Self.profile)
+        _ = try await Self.wait(waiting) { if case .question = $0.value { true } else { false } }
+        let replacement = fixture.runner.subscribe()
+        try await fixture.runner.steer(goal: "Inspect instead")
+        #expect(fixture.host.nativeRevocations > 0)
+        var replacementID: UUID?
+        for await event in replacement {
+            if case .ended(let summary) = event.value, event.runID != old {
+                #expect(summary.goal == "Inspect instead" && summary.stage == .completed)
+                replacementID = event.runID
+                break
+            }
+        }
+        #expect(replacementID != nil)
+        #expect(fixture.store.run(old)?.state == .cancelled)
+        #expect(fixture.host.calls.count == 1)
+    }
+
     @Test func modelSwitchQuiescesAndStartsANewRunWithoutReplayingOldCalls() async throws {
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Choose the model.","options":[]}"#)]),
@@ -569,6 +594,7 @@ struct AgentRunnerTests {
         await fixture.coordinator.register(replacement, role: .text)
         let stream = fixture.runner.subscribe()
         try await fixture.runner.switchModel(profile: ModelProfile(id: "replacement", name: "Replacement fake", text: reference, vision: nil))
+        #expect(fixture.host.nativeRevocations > 0)
         var newRun: UUID?
         for await event in stream {
             if event.runID != oldID, case .ended(let summary) = event.value {

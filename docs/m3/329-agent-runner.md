@@ -97,7 +97,8 @@ bounded `OutcomeRepresentation` with untrusted result data and its operation key
 no synthetic SDK call id or new user authorization is created.
 
 `AgentRunHost.revokeNativePermissions()` is a synchronous host-local hook, called
-from Stop/runner close after admission revocation. Its default is empty for hosts
+from Stop, goal/model replacement and every run finish/runner close after admission
+revocation. Its default is empty for hosts
 without native permissions. #629's router must revoke unconsumed permissions and
 unclaimed effect handles, including further batch actions, while preserving actual
 already-issued AppKit callback results. This hook must not wait on UI or acquire
@@ -155,7 +156,12 @@ repackaged. All **29 runner regressions pass** (17.573 seconds), including async
 native admission outside the action slot, exact bound callback/result prompting,
 and Stop during an issued callback with committed evidence and no resumed inference.
 The native effects here are protocol fakes; #629 owns actual AppKit integration.
-The final full current-main Xcode scheme is in progress.
+A final cleanup review extended the same native-permission revocation to goal/model
+replacement and normal/error finish paths. The goal-change regression confirms the
+old pending native request ends before the replacement run, and completion/model
+switch assertions retain the host hook. All **30 focused runner tests pass**
+(18.357 seconds). The final full current-main Xcode scheme passes **156 app tests**
+and **342 agent tests** (86.245 seconds for the agent suite), **TEST SUCCEEDED**.
 
 ## Acceptance still required
 
