@@ -92,6 +92,23 @@ class CacheTests(unittest.TestCase):
                 cache.publish(self.source)
         self.assertEqual((cache.CACHE / "current/engine/target/debug/artifact").read_text(), "warm")
 
+    def test_invalidation_cleans_every_profile(self):
+        self.invalidate.stop()
+        self.addCleanup(self.invalidate.start)
+        calls = []
+        with patch.object(cache.subprocess, "run", side_effect=lambda cmd, **kw: calls.append(cmd)):
+            cache.invalidate_local_artifacts(self.source, self.target / "engine/target")
+        workspace = [c for c in calls if "--workspace" in c]
+        skia = [c for c in calls if "skia-bindings" in c]
+        self.assertEqual(len(workspace), len(cache.PROFILES))
+        self.assertEqual(len(skia), len(cache.PROFILES))
+        self.assertTrue(any("--release" in c for c in workspace))
+        self.assertTrue(any("--release" not in c for c in workspace))
+        self.assertTrue(any("--release" in c for c in skia))
+        for command in calls:
+            self.assertEqual(command[:2], ["cargo", "clean"])
+            self.assertIn(str(self.target / "engine/target"), command)
+
 
 if __name__ == "__main__":
     unittest.main()
