@@ -1,0 +1,44 @@
+{
+  "base": "3485c85e99f126e2657312883f503b86a9429230",
+  "tested_merge": "d035b258f6571b54daca828ed33a10fb33f92d86",
+  "tested_tree": "5f9444c335d87ae4d9f9d83ea25f8f506888b4ff",
+  "merges": [
+    {
+      "pr": 641,
+      "head": "8afdc36487af547c9c74c6a67b194fe3df97dd73",
+      "merge": "066efc824a06bc31f24e213c23aa33d4e5b6fa9e"
+    },
+    {
+      "pr": 642,
+      "head": "20a0f304d86d5464dad779ede85984829f2f433b",
+      "merge": "8fccde651b31510425b84a051952a0527dae7c67"
+    },
+    {
+      "pr": 646,
+      "head": "86ef742c39563b767710ca1ba2ad275919e44e9c",
+      "merge": "adb1ea46a4472d98c6e080582eba601c42ee125f"
+    },
+    {
+      "pr": 657,
+      "head": "d31f9d86da062b6f98433856e92cd34349c3d6c5",
+      "merge": "399ad1ea0decaaffa6e3c6f5c1ee65952fa37f85"
+    },
+    {
+      "pr": 645,
+      "head": "ae48c729424078b6ad58f6c83e960e92a3e93413",
+      "merge": "e9a0edcee574be25fd1b4c789db43be97926069f"
+    },
+    {
+      "pr": 647,
+      "head": "1290a24fce67dc7f6fde58a5ce0b11a87b99baed",
+      "merge": "5018a9a5f505518895f17042a8257e5daeb39d23"
+    },
+    {
+      "pr": 651,
+      "head": "af205353ce85fc0e6d76afcd69d88ae026bab7f7",
+      "merge": "27ba40f95ebae7c96a48b34328b3604ad00afb17"
+    }
+  ],
+  "main": "27ba40f95ebae7c96a48b34328b3604ad00afb17",
+  "verified_tree": "5f9444c335d87ae4d9f9d83ea25f8f506888b4ff"
+}
