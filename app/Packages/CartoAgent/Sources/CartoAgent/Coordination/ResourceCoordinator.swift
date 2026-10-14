@@ -33,6 +33,9 @@ import Synchronization
 ///   profile or a terrain quality tier, and never reloads after pressure on its own.
 ///   Refusals carry `RecoveryChoice`s, applied only in `resolve(_:choice:)`.
 /// - Local only: no choice, provider or fallback leaves the Mac.
+/// - Job admission is process-wide (`AdmissionDecider`): at warning pressure one export,
+///   import or terrain render is in flight across every open document, and held jobs are
+///   released oldest first across documents.
 ///
 /// One coordinator per process; one `EngineJobBridge` per `Engine`, and its job events
 /// carry the bridge's id.
@@ -74,7 +77,11 @@ public actor ResourceCoordinator {
         weak var bridge: EngineJobBridge?
         var liveOrder: [String] = []
         var live: [String: JobRecord] = [:]
-        var held: [String] = []
+    }
+
+    private struct HeldJob: Equatable {
+        let bridge: EngineJobBridge.ID
+        let jobID: String
     }
 
     private enum WaitTarget {
@@ -98,9 +105,16 @@ public actor ResourceCoordinator {
     private var leases: [UUID: ModelLease] = [:]
     private var generations: [GenerationHandle.ID: Tracked] = [:]
     private var reservations: [Reservation] = []
+    /// Roles critical pressure unloaded, oldest first, that nothing loaded or unloaded
+    /// since: what `.retry` may reload.
     private var unloadedByPressure: [ModelRole] = []
+    /// A critical-pressure unload pass is wanted / running (`schedulePressureUnload`).
+    private var pressureUnloadRequested = false
+    private var pressureUnloadRunning = false
     private var downgradeProfiles: [ModelProfile.ID] = []
     private var bridges: [EngineJobBridge.ID: BridgeEntry] = [:]
+    /// Held exports and imports of every bridge, in hold order: released oldest first.
+    private var held: [HeldJob] = []
     private var waits: [PendingWait] = []
     private var gateBusy = false
     private var gateQueue: [CheckedContinuation<Void, Never>] = []
@@ -185,6 +199,13 @@ public actor ResourceCoordinator {
     /// acquisition gets its turn, never one a `register` replaced meanwhile.
     public func acquireModel(role: ModelRole, priority: WorkPriority,
                              progress: @Sendable @escaping (LoadProgress) -> Void = { _ in }) async throws(ResourceRefusal) -> ModelLease {
+        try await acquire(role: role, priority: priority, makingRoom: true, progress: progress)
+    }
+
+    /// `acquireModel`; with `makingRoom == false` a load that needs room is refused
+    /// (`.residentLimit` or `.budgetExceeded`) instead of making it.
+    private func acquire(role: ModelRole, priority: WorkPriority, makingRoom: Bool,
+                         progress: @Sendable @escaping (LoadProgress) -> Void) async throws(ResourceRefusal) -> ModelLease {
         try refuseUnderPressure(priority: priority, needsLoad: resident[role] == nil)
         guard providers[role] != nil else {
             throw ResourceRefusal(reason: .providerUnavailable(.modelNotReady), choices: [.retry] + profileChoices())
@@ -203,7 +224,7 @@ public actor ResourceCoordinator {
         }
         if resident[role] == nil {
             try refuseUnderPressure(priority: priority, needsLoad: true)
-            try await load(role, provider: provider, token: token, priority: priority, progress: progress)
+            try await load(role, provider: provider, token: token, priority: priority, makingRoom: makingRoom, progress: progress)
         }
         guard let loaded = resident[role] else {
             throw ResourceRefusal(reason: .providerUnavailable(.modelNotReady), choices: [.retry])
@@ -316,17 +337,13 @@ public actor ResourceCoordinator {
         switch choice {
         case .retry:
             let now = pressureSource.current
-            if now != pressureLevel { await pressureChanged(now) }
+            if now != pressureLevel { pressureChanged(now) }
             if pressureLevel == .critical {
                 throw ResourceRefusal(reason: .pressure(.critical), choices: pressureChoices())
             }
             // Explicit reload of what pressure unloaded; other refusals are retried by
             // the caller re-issuing its request.
-            while let role = unloadedByPressure.first {
-                let lease = try await acquireModel(role: role, priority: .userRequest)
-                unloadedByPressure.removeAll { $0 == role }
-                await release(lease)
-            }
+            try await reloadUnloadedByPressure()
         case .cancelBackgroundWork:
             await cancelBackgroundWork()
         case .unloadModel(let role):
@@ -342,6 +359,35 @@ public actor ResourceCoordinator {
             _ = await wait(for: .generations([id]), timeout: nil)
         case .useProfile:
             return
+        }
+    }
+
+    /// `.retry`'s reload: only roles pressure unloaded that are still unloaded, at most the
+    /// most recent one when one model is resident at a time, and only into free room. A
+    /// model loaded since (the user's choice) is never evicted for it: such a role is
+    /// dropped, as is one whose reload finds no room or no provider.
+    private func reloadUnloadedByPressure() async throws(ResourceRefusal) {
+        var roles = unloadedByPressure.filter { resident[$0] == nil }
+        if profile.residentModelLimit <= 1, let latest = roles.last { roles = [latest] }
+        unloadedByPressure = roles
+        for role in roles {
+            guard unloadedByPressure.contains(role), resident[role] == nil, let provider = providers[role],
+                  !needsRoom(for: Self.weights(of: provider.identity)) else {
+                unloadedByPressure.removeAll { $0 == role }
+                continue
+            }
+            do {
+                let lease = try await acquire(role: role, priority: .userRequest, makingRoom: false, progress: { _ in })
+                await release(lease)
+            } catch {
+                switch error.reason {
+                case .residentLimit, .budgetExceeded:
+                    // Room went to something else meanwhile: not this retry's to take.
+                    unloadedByPressure.removeAll { $0 == role }
+                default:
+                    throw error
+                }
+            }
         }
     }
 
@@ -361,7 +407,7 @@ public actor ResourceCoordinator {
             leases: leases.values.sorted { (order.firstIndex(of: $0.role) ?? 0, $0.id.uuidString) < (order.firstIndex(of: $1.role) ?? 0, $1.id.uuidString) },
             reservations: reservations, declaredBytes: declaredBytes,
             processFootprintBytes: pressureSource.processFootprintBytes(),
-            liveJobIDs: bridges.values.flatMap(\.liveOrder), heldJobIDs: bridges.values.flatMap(\.held))
+            liveJobIDs: bridges.values.flatMap(\.liveOrder), heldJobIDs: held.map(\.jobID))
     }
 
     // MARK: - Engine jobs
@@ -389,62 +435,107 @@ public actor ResourceCoordinator {
             guard bridges[id] != nil else { return }
             emit(.jobRefused(kind: kind, reason: reason))
         case .detached:
-            bridges.removeValue(forKey: id)
+            // Nobody would release this engine's held jobs any more: let them start (its
+            // admission slot is empty now, so they run uncoordinated, like any job
+            // registered after the detach). The entry's control is weak: an engine gone
+            // took its jobs with it.
+            let control = bridges.removeValue(forKey: id)?.control
+            let orphaned = held.filter { $0.bridge == id }
+            held.removeAll { $0.bridge == id }
+            for job in orphaned where control?.releaseJob(jobId: job.jobID) == true {
+                emit(.jobReleased(jobID: job.jobID))
+            }
+            // What that engine had in flight no longer counts against the others.
+            releaseHeld()
             checkWaits()
         }
     }
 
-    private func jobChanged(_ id: EngineJobBridge.ID, _ event: JobEvent, held: Bool) {
+    private func jobChanged(_ id: EngineJobBridge.ID, _ event: JobEvent, held isHeld: Bool) {
         // Events of a detached (or never attached) bridge are stale.
         guard var entry = bridges[id] else { return }
         let job = event.job
+        let key = HeldJob(bridge: id, jobID: job.id)
         if job.state.isTerminal {
             entry.live.removeValue(forKey: job.id)
             entry.liveOrder.removeAll { $0 == job.id }
-            entry.held.removeAll { $0 == job.id }
+            held.removeAll { $0 == key }
         } else {
             if entry.live[job.id] == nil { entry.liveOrder.append(job.id) }
             entry.live[job.id] = job
-            if held {
-                entry.held.append(job.id)
-                emit(.jobHeld(jobID: job.id, reason: "memory pressure \(pressureLevel): waiting for the running export or import"))
+            if isHeld, !held.contains(key) {
+                held.append(key)
+                emit(.jobHeld(jobID: job.id, reason: "memory pressure \(pressureLevel): waiting for the running export, import or terrain render"))
+            } else if job.state.isRunning {
+                held.removeAll { $0 == key }
             }
         }
         bridges[id] = entry
-        releaseHeld(id)
+        releaseHeld()
         if job.state.isTerminal { checkWaits() }
     }
 
-    /// Let held jobs start: all of them at normal pressure, one at warning once no export
-    /// or import runs; none at critical.
-    private func releaseHeld(_ id: EngineJobBridge.ID) {
-        guard var entry = bridges[id], !entry.held.isEmpty else { return }
-        let running = entry.live.values.contains { $0.kind.isHeavy && $0.state.isRunning }
-        let releasing: [String]
+    /// Whether heavy work is in flight in any attached engine: an export or import that
+    /// is live and not held (admitted or released, so also one that has not reported
+    /// `running` yet), or a running terrain render.
+    private var heavyWorkInFlight: Bool {
+        bridges.contains { id, entry in
+            entry.live.values.contains { job in
+                if job.kind == .terrainRender { return job.state.isRunning }
+                return job.kind.isHeavy && !held.contains(HeldJob(bridge: id, jobID: job.id))
+            }
+        }
+    }
+
+    /// Let held jobs start, across every engine: all of them at normal pressure; at
+    /// warning the oldest one, once no heavy work is in flight anywhere (a released job
+    /// counts as in flight from its release, so a later event before its `running` one
+    /// does not release a second); none at critical.
+    private func releaseHeld() {
+        guard !held.isEmpty else { return }
+        let releasing: [HeldJob]
         switch pressureLevel {
-        case .normal: releasing = entry.held
-        case .warning: releasing = running ? [] : [entry.held[0]]
+        case .normal: releasing = held
+        case .warning: releasing = heavyWorkInFlight ? [] : [held[0]]
         case .critical: releasing = []
         }
         guard !releasing.isEmpty else { return }
-        entry.held.removeAll { releasing.contains($0) }
-        bridges[id] = entry
-        for jobID in releasing {
-            // A job cancelled meanwhile (or of a replaced session) is no longer held.
-            if entry.control?.releaseJob(jobId: jobID) == true {
-                emit(.jobReleased(jobID: jobID))
+        held.removeAll { releasing.contains($0) }
+        for job in releasing {
+            let entry = bridges[job.bridge]
+            // Counted in flight before it can start, in the bridge's admission count too.
+            entry?.bridge?.markReleased(job.jobID)
+            if entry?.control?.releaseJob(jobId: job.jobID) == true {
+                emit(.jobReleased(jobID: job.jobID))
+            } else {
+                // Cancelled meanwhile, or its session gone: not in flight. A terminal
+                // event, if one comes, finds nothing to remove.
+                entry?.bridge?.forget(job.jobID)
+                if var entry {
+                    entry.live.removeValue(forKey: job.jobID)
+                    entry.liveOrder.removeAll { $0 == job.jobID }
+                    bridges[job.bridge] = entry
+                }
             }
+        }
+        if releasing.contains(where: { bridges[$0.bridge]?.live[$0.jobID] == nil }) {
+            checkWaits()
+            // A forgotten job freed the slot it was given: the next one may go.
+            releaseHeld()
         }
     }
 
     // MARK: - Pressure
 
-    private func pressureChanged(_ level: MemoryPressureLevel) async {
+    /// A new level, applied at once and without suspending: the level, the admission
+    /// snapshot, held-job releases and background cancellation never wait behind a model
+    /// load. The critical-pressure unload, which needs the gate, runs in its own task.
+    private func pressureChanged(_ level: MemoryPressureLevel) {
         guard level != pressureLevel else { return }
         pressureLevel = level
         emit(.pressureChanged(level))
         refreshAdmission()
-        for id in bridges.keys { releaseHeld(id) }
+        releaseHeld()
         guard level == .critical else { return }
         // Background work stops at once; visible UI and user requests are never cancelled
         // by pressure.
@@ -452,22 +543,42 @@ public actor ResourceCoordinator {
             tracked.handle.cancel()
             emit(.generationCancelled(tracked.handle.id, reason: .pressure(.critical)))
         }
-        await enterGate()
-        // Pressure may have eased while a load held the gate.
-        guard pressureLevel == .critical else {
+        schedulePressureUnload()
+    }
+
+    /// Coalesced: one pass runs at a time, and a request made while it runs gets one more.
+    private func schedulePressureUnload() {
+        pressureUnloadRequested = true
+        guard !pressureUnloadRunning else { return }
+        pressureUnloadRunning = true
+        Task { await self.runPressureUnloads() }
+    }
+
+    private func runPressureUnloads() async {
+        while pressureUnloadRequested {
+            pressureUnloadRequested = false
+            await enterGate()
+            // Pressure may have eased while a load held the gate.
+            guard pressureLevel == .critical else {
+                leaveGate()
+                continue
+            }
+            for role in residentRoles where !leases.values.contains(where: { $0.role == role }) {
+                let ids = Set(generations.values.filter { $0.role == role }.map(\.handle.id))
+                _ = await wait(for: .generations(ids), timeout: profile.targets.schedulingResponse)
+                guard pressureLevel == .critical, resident[role] != nil, !hasGenerations(role),
+                      !leases.values.contains(where: { $0.role == role }) else { continue }
+                await unloadResident(role, reason: .pressure(.critical))
+                unloadedByPressure.removeAll { $0 == role }
+                unloadedByPressure.append(role)
+            }
             leaveGate()
-            return
+            // Reloading is explicit: `.retry` once pressure eases.
+            if pressureLevel == .critical {
+                emit(.recoveryRequired(ResourceRefusal(reason: .pressure(.critical), choices: pressureChoices())))
+            }
         }
-        for role in residentRoles where !leases.values.contains(where: { $0.role == role }) {
-            let ids = Set(generations.values.filter { $0.role == role }.map(\.handle.id))
-            _ = await wait(for: .generations(ids), timeout: profile.targets.schedulingResponse)
-            guard resident[role] != nil, !hasGenerations(role), !leases.values.contains(where: { $0.role == role }) else { continue }
-            await unloadResident(role, reason: .pressure(.critical))
-            if !unloadedByPressure.contains(role) { unloadedByPressure.append(role) }
-        }
-        leaveGate()
-        // Reloading is explicit: `.retry` once pressure eases.
-        emit(.recoveryRequired(ResourceRefusal(reason: .pressure(.critical), choices: pressureChoices())))
+        pressureUnloadRunning = false
     }
 
     private func refuseUnderPressure(priority: WorkPriority, needsLoad: Bool) throws(ResourceRefusal) {
@@ -483,7 +594,7 @@ public actor ResourceCoordinator {
 
     // MARK: - Loading and eviction (inside the gate)
 
-    private func load(_ role: ModelRole, provider: any AgentModelProvider, token: UUID, priority: WorkPriority,
+    private func load(_ role: ModelRole, provider: any AgentModelProvider, token: UUID, priority: WorkPriority, makingRoom: Bool,
                       progress: @Sendable @escaping (LoadProgress) -> Void) async throws(ResourceRefusal) {
         let identity = provider.identity
         let weights = Self.weights(of: identity)
@@ -491,7 +602,7 @@ public actor ResourceCoordinator {
             throw ResourceRefusal(reason: .budgetExceeded(declared: weightsBytes, requested: weights, budget: profile.weightsBudgetBytes),
                                   choices: profileChoices())
         }
-        for victim in residentRoles where victim != role && needsRoom(for: weights) {
+        for victim in residentRoles where makingRoom && victim != role && needsRoom(for: weights) {
             try await evict(victim, priority: priority, reason: .serializedForRole(role))
         }
         if resident.count >= profile.residentModelLimit {
@@ -521,6 +632,8 @@ public actor ResourceCoordinator {
         reservations.append(reservation)
         emit(.reservationGranted(reservation))
         resident[role] = Resident(provider: provider, token: token, identity: loadedIdentity, weights: reservation)
+        // Loaded again (by anyone): a later `.retry` has nothing of this role to reload.
+        unloadedByPressure.removeAll { $0 == role }
         refreshAdmission()
         emit(.modelLoaded(role, loadedIdentity, in: elapsed))
     }
@@ -595,6 +708,9 @@ public actor ResourceCoordinator {
 
     private func unloadResident(_ role: ModelRole, reason: EvictionReason) async {
         guard let loaded = resident.removeValue(forKey: role) else { return }
+        // Unloaded for another reason (the user's choice, removal, a profile change): not
+        // pressure's to reload. The pressure pass records its own unload after this.
+        unloadedByPressure.removeAll { $0 == role }
         revokeLeases(of: role)
         releaseReservation(loaded.weights.id)
         await loaded.provider.unload()
@@ -666,6 +782,8 @@ public actor ResourceCoordinator {
             || declaredBytes > profile.declaredBudgetBytes
     }
 
+    /// The coordinator's part of the admission snapshot; the job counts are the bridges'
+    /// (`AdmissionBox.set` keeps them).
     private func refreshAdmission() {
         admission.set(AdmissionSnapshot(pressure: pressureLevel, declaredBytes: declaredBytes,
                                         budgetBytes: profile.declaredBudgetBytes, runningExportOrImportCount: 0))

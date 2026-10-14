@@ -197,6 +197,11 @@ struct ResourceCoordinatorRaceTests {
         observer.jobChanged(event: JobEvent(sequence: 3, job: b))
         #expect(await Coordination.eventually { await coordinator.snapshot().heldJobIDs == ["b"] })
         observer.jobChanged(event: JobEvent(sequence: 4, job: Coordination.job("run", kind: .import, state: .completed, label: "import")))
+        // The admitted export is still in flight (it has not reported `running` yet).
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(engine.released.isEmpty)
+        observer.jobChanged(event: JobEvent(sequence: 5, job: Coordination.job("a", state: .running, label: label)))
+        observer.jobChanged(event: JobEvent(sequence: 6, job: Coordination.job("a", state: .completed, label: label)))
         #expect(await Coordination.eventually { engine.released == ["b"] })
         bridge.detach()
     }
