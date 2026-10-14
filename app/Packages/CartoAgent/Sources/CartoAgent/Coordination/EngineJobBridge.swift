@@ -27,14 +27,18 @@ public struct AdmissionSnapshot: Sendable, Equatable {
     public var runningExportOrImportCount: Int
     /// Mirrored terrain renders running (or cancelling) in this process.
     public var runningTerrainRenderCount: Int
+    /// Exports and imports the hook held and the coordinator has not released, process-wide,
+    /// including one whose `queued` event has not arrived yet (#565).
+    public var heldExportOrImportCount: Int
 
     public init(pressure: MemoryPressureLevel, declaredBytes: Int64, budgetBytes: Int64, runningExportOrImportCount: Int,
-                runningTerrainRenderCount: Int = 0) {
+                runningTerrainRenderCount: Int = 0, heldExportOrImportCount: Int = 0) {
         self.pressure = pressure
         self.declaredBytes = declaredBytes
         self.budgetBytes = budgetBytes
         self.runningExportOrImportCount = runningExportOrImportCount
         self.runningTerrainRenderCount = runningTerrainRenderCount
+        self.heldExportOrImportCount = heldExportOrImportCount
     }
 }
 
@@ -46,14 +50,17 @@ public struct AdmissionSnapshot: Sendable, Equatable {
 ///   unless pressure is critical, then refused; it is never held, since holding it would
 ///   block every engine call (`Engine.cancelJob` included).
 /// - Any other job: refused at critical pressure; held at warning pressure while an
-///   export, an import or a terrain render is in flight (one heavy job at a time);
+///   export, an import or a terrain render is in flight (one heavy job at a time), or
+///   while an earlier export or import is still held: no job passes a held one (#565);
 ///   otherwise admitted. The coordinator releases held jobs, oldest first and across
-///   documents, once nothing heavy is in flight or pressure returns to normal.
+///   documents, once nothing heavy is in flight (in both its own view and this
+///   snapshot's) or pressure returns to normal.
 ///
 /// Mirrored terrain renders never reach the hook: the session inserts them in
 /// `reconcile_terrain_jobs` without `admit`, and the render controller's own
 /// `WaitingForCapacity` scheduling decides when they run. The coordinator counts the
-/// running ones (a running render holds exports and imports at warning) and offers them
+/// running ones (a running render holds exports and imports at warning until it ends; this
+/// rule is provisional until the owner rules on the #325 terrain-render hook) and offers them
 /// as `.waitForJob` choices; it never holds, refuses or cancels a render itself, and
 /// nothing reserves `.terrainRender` yet. A caller that must stop one uses
 /// `EngineJobBridge.cancel(jobID:)` (`Engine.cancelJob`). Scheduling renders against
@@ -68,7 +75,7 @@ public enum AdmissionDecider {
         let heavy = max(snapshot.runningExportOrImportCount, live.filter { $0.kind.isHeavy && $0.state.isRunning }.count)
         let terrain = max(snapshot.runningTerrainRenderCount,
                           live.filter { $0.kind == .terrainRender && $0.state.isRunning }.count)
-        if snapshot.pressure == .warning, heavy + terrain > 0 { return .hold }
+        if snapshot.pressure == .warning, heavy + terrain + snapshot.heldExportOrImportCount > 0 { return .hold }
         return .admit
     }
 }
@@ -94,6 +101,8 @@ final class AdmissionBox: Sendable {
     private struct Counts {
         var heavy: Int
         var terrain: Int
+        /// Held exports and imports, also those whose `queued` event has not arrived.
+        var held: Int
     }
 
     private struct State {
@@ -111,17 +120,24 @@ final class AdmissionBox: Sendable {
         var snapshot = state.base
         snapshot.runningExportOrImportCount = state.counts.values.reduce(0) { $0 + $1.heavy }
         snapshot.runningTerrainRenderCount = state.counts.values.reduce(0) { $0 + $1.terrain }
+        snapshot.heldExportOrImportCount = state.counts.values.reduce(0) { $0 + $1.held }
         return snapshot
     }
 
-    /// Decide from the process-wide snapshot and, for an admitted export or import, count
-    /// it in flight for `id` in the same critical section, so two engines registering at
-    /// once cannot both see nothing in flight. The bridge's next `setCounts` includes it.
+    /// Decide from the process-wide snapshot and, for an export or import, count it for
+    /// `id` in the same critical section: in flight when admitted, held when held. So two
+    /// engines registering at once cannot both see nothing in flight, and a registration
+    /// cannot pass one held an instant earlier on another engine. The bridge's next
+    /// `setCounts` includes it.
     func admit(_ id: EngineJobBridge.ID, heavy: Bool, decide: (AdmissionSnapshot) -> Admission) -> Admission {
         value.withLock { state in
             let decision = decide(Self.snapshot(state))
-            if decision == .admit, heavy {
-                state.counts[id, default: Counts(heavy: 0, terrain: 0)].heavy += 1
+            if heavy {
+                switch decision {
+                case .admit: state.counts[id, default: Counts(heavy: 0, terrain: 0, held: 0)].heavy += 1
+                case .hold: state.counts[id, default: Counts(heavy: 0, terrain: 0, held: 0)].held += 1
+                case .refuse: break
+                }
             }
             return decision
         }
@@ -136,12 +152,12 @@ final class AdmissionBox: Sendable {
         }
     }
 
-    func setCounts(_ id: EngineJobBridge.ID, heavy: Int, terrain: Int) {
+    func setCounts(_ id: EngineJobBridge.ID, heavy: Int, terrain: Int, held: Int) {
         value.withLock { state in
-            if heavy == 0, terrain == 0 {
+            if heavy == 0, terrain == 0, held == 0 {
                 state.counts.removeValue(forKey: id)
             } else {
-                state.counts[id] = Counts(heavy: heavy, terrain: terrain)
+                state.counts[id] = Counts(heavy: heavy, terrain: terrain, held: held)
             }
         }
     }
@@ -200,6 +216,12 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         /// Admitted heavy requests whose job has not reported yet count as in flight too.
         var heavyCount: Int {
             inFlight.count + pendingAdmissions.filter { !$0.held && $0.request.kind.isHeavy }.count
+        }
+
+        /// Held exports and imports, also a held request whose `queued` event has not
+        /// arrived: otherwise a registration in that gap would pass it (#565).
+        var heldCount: Int {
+            held.count + pendingAdmissions.filter { $0.held && $0.request.kind.isHeavy }.count
         }
     }
 
@@ -300,7 +322,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
 
     private func publish(_ state: State) {
         guard state.attached else { return }
-        admission.setCounts(id, heavy: state.heavyCount, terrain: state.terrainRunning.count)
+        admission.setCounts(id, heavy: state.heavyCount, terrain: state.terrainRunning.count, held: state.heldCount)
     }
 
     // MARK: - Engine callbacks (registry lock held)

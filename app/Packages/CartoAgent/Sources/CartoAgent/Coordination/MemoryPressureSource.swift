@@ -55,13 +55,24 @@ final class Broadcaster<Value: Sendable>: Sendable {
 
 /// `DispatchSource.makeMemoryPressureSource` for normal, warning and critical, and the
 /// process footprint from `task_info`.
+///
+/// The dispatch source reports changes only, so the level is seeded in init from the
+/// kernel's current one (`kern.memorystatus_vm_pressure_level`, #565): an app launched
+/// under existing warning or critical pressure starts there. A first dispatch event equal
+/// to the seed is not a change and is not streamed.
 public final class SystemMemoryPressureSource: MemoryPressureSource {
-    private let level = Mutex(MemoryPressureLevel.normal)
+    /// Reads the kernel's pressure level (`kern.memorystatus_vm_pressure_level`: 1 normal,
+    /// 2 warning, 4 critical), or nil when it cannot be read. Injectable for tests.
+    public typealias KernelPressureReader = @Sendable () -> Int32?
+
+    private let level: Mutex<MemoryPressureLevel>
     private let broadcaster = Broadcaster<MemoryPressureLevel>()
     /// Activated in init, cancelled in deinit.
     private let source: any DispatchSourceMemoryPressure
 
-    public init(queue: DispatchQueue = DispatchQueue(label: "com.bettercartography.memory-pressure")) {
+    public init(queue: DispatchQueue = DispatchQueue(label: "com.bettercartography.memory-pressure"),
+                kernelPressure: @escaping KernelPressureReader = SystemMemoryPressureSource.readKernelPressure) {
+        level = Mutex(Self.level(ofKernelPressure: kernelPressure()))
         source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: queue)
         source.setEventHandler { [weak self] in
             guard let self else { return }
@@ -85,6 +96,26 @@ public final class SystemMemoryPressureSource: MemoryPressureSource {
         if event.contains(.critical) { return .critical }
         if event.contains(.warning) { return .warning }
         return .normal
+    }
+
+    /// The kernel's current pressure level, `sysctlbyname("kern.memorystatus_vm_pressure_level")`,
+    /// or nil when the call fails. Unprivileged.
+    public static func readKernelPressure() -> Int32? {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &value, &size, nil, 0) == 0 else { return nil }
+        return value
+    }
+
+    /// The kernel's levels (`kVMPressureNormal` 1, `kVMPressureWarning` 2,
+    /// `kVMPressureCritical` 4) as dispatch levels; unknown or unreadable is normal, as the
+    /// source was before it was seeded.
+    static func level(ofKernelPressure value: Int32?) -> MemoryPressureLevel {
+        switch value {
+        case 2: .warning
+        case 4: .critical
+        default: .normal
+        }
     }
 
     public var current: MemoryPressureLevel { level.withLock { $0 } }
