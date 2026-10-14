@@ -1,6 +1,6 @@
 # #498 Eval task schema v1, validation and fixture generation: evidence
 
-Branch `issue-498-eval-task-schema`, from `origin/main` 1c928cb. Rust, schemas and
+Branch `issue-498-eval-task-schema`, from `origin/main` 1c928cb, rebased onto 5c69da2. Rust, schemas and
 `evals/` only; no Swift, no FFI export (so no `make bindings`/`make app`), no `ci.yml`
 step (the carto-cli integration test runs in CI and local CI as it is).
 
@@ -33,7 +33,7 @@ step (the carto-cli integration test runs in CI and local CI as it is).
   `agent.eval_fixture.run` (action, `file_overwrite`, prerequisite `file_write`, not
   undoable, `recipe` json `eval-fixture.schema.json`, `out` path, optional `root` →
   FixtureReceipt; returns an explicit `success` since the open document's revision does
-  not move). Matrix: 185 operations, implemented 11, pending-adapter 149, host-only 18,
+  not move). Matrix (on main 5c69da2): 187 operations, implemented 11, pending-adapter 147, host-only 22,
   unavailable 7. `capabilities/tests.rs` is unchanged.
 - `carto-cli/src/eval.rs` (+ `serde_yaml_ng = "0.10"`, `tempfile` as a normal
   dependency): `carto eval validate [<file>…] [--json] [--root]` and `carto eval fixture
