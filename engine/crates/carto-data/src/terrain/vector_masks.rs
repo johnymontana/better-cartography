@@ -1,5 +1,6 @@
 //! Immutable, bounded vector-mask snapshots. No display-style/visibility input.
 use super::{Result, invalid, projection};
+use crate::interrupt_guard::InterruptGuard;
 use crate::{Database, DatabaseReadSnapshot, quote_ident};
 use carto_core::terrain::*;
 use carto_core::{Crs, LayerId};
@@ -11,11 +12,6 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
 };
 
 const MAX_WKB: u64 = 4 * 1024 * 1024;
@@ -58,45 +54,6 @@ impl PreparedVectorMask {
 }
 fn io(e: impl std::fmt::Display) -> TerrainReadError {
     TerrainReadError::Io(e.to_string())
-}
-/// Per-worker query cancellation; the thread always joins before the connection
-/// or its snapshot transaction can be reused, so cancellation never leaks jobs.
-struct QueryCancellation {
-    done: Arc<AtomicBool>,
-    worker: Option<std::thread::JoinHandle<()>>,
-}
-impl QueryCancellation {
-    fn new(db: &Database, control: &TerrainReadControl) -> Result<Self> {
-        let done = Arc::new(AtomicBool::new(false));
-        let finish = Arc::clone(&done);
-        let control = control.clone();
-        let interrupt = db.conn().interrupt_handle();
-        let worker = std::thread::Builder::new()
-            .name("terrain-mask-query-cancel".into())
-            .spawn(move || {
-                while !finish.load(Ordering::Acquire) {
-                    if control.check_cancelled().is_err() {
-                        interrupt.interrupt();
-                        break;
-                    }
-                    std::thread::park_timeout(Duration::from_millis(5));
-                }
-            })
-            .map_err(io)?;
-        Ok(Self {
-            done,
-            worker: Some(worker),
-        })
-    }
-}
-impl Drop for QueryCancellation {
-    fn drop(&mut self) {
-        self.done.store(true, Ordering::Release);
-        if let Some(worker) = self.worker.take() {
-            worker.thread().unpark();
-            let _ = worker.join();
-        }
-    }
 }
 struct Transaction<'a>(&'a Database);
 impl Drop for Transaction<'_> {
@@ -161,7 +118,15 @@ fn prepare_in_transaction(
     if requests.len() > 4096 {
         return Err(invalid("too many vector mask dependencies"));
     }
-    let _cancel = QueryCancellation::new(db, control)?;
+    // Re-arms the interrupt while cancelled, so a cancel that lands before a
+    // statement's own setup clears DuckDB's flag still stops it (#529). It is
+    // dropped before the owner's ROLLBACK or snapshot validation runs.
+    let _cancel = InterruptGuard::new(
+        db.conn(),
+        control.cancellation_token().clone(),
+        "terrain-mask-query-cancel",
+    )
+    .map_err(io)?;
     let result = (|| {
         let mut masks = Vec::new();
         masks.try_reserve_exact(requests.len()).map_err(io)?;
@@ -246,6 +211,9 @@ ORDER BY id, part
     // The high-level Arrow iterator panics on a late fetch error. Initialize the
     // stream, drop that adapter, and use its public fallible step API instead.
     drop(statement.stream_arrow([]).map_err(io)?);
+    // The query is registered now; a cancel from before this point is either
+    // seen here or re-issued by the guard within one tick of the first fetch.
+    control.check_cancelled()?;
     while let Some(batch) = statement.step().map_err(io)? {
         control.check_cancelled()?;
         let ids = batch

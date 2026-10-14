@@ -1,6 +1,44 @@
 use carto_core::{Crs, LayerId, terrain::*};
 use carto_data::{Database, terrain::vector_masks::*};
 use carto_terrain::{TerrainReadControl, TerrainReadError};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+const BOUND: Duration = Duration::from_secs(5);
+/// `PREPARE_SCRATCH` in vector_masks.rs, reserved just before the mask SQL runs.
+const PREPARE_SCRATCH: u64 = 64 * 1024 * 1024;
+type WorkerResult = Result<PreparedVectorMask, TerrainReadError>;
+/// A 10^16-row cross join in the filter: the query only ends when interrupted.
+fn spawn_endless_filter(
+    db: Database,
+    mut r: VectorMaskRequest,
+    g: ProcessingGrid,
+    c: TerrainReadControl,
+) -> (std::thread::JoinHandle<()>, mpsc::Receiver<WorkerResult>) {
+    r.filter =
+        Some("keep AND (SELECT count(*) FROM range(100000000) a, range(100000000) b)>0".into());
+    let (tx, rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = tx.send(prepare_vector_mask(&db, r, g, &c));
+    });
+    (worker, rx)
+}
+/// Polls `ready` every 5 ms for at most 5 s.
+fn wait_until(ready: impl Fn() -> bool, failure: &str) {
+    let deadline = Instant::now() + BOUND;
+    while !ready() {
+        assert!(Instant::now() < deadline, "{failure} within 5 s");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+/// Bounded wait for the worker. On timeout the worker is deliberately leaked
+/// (never joined): the test fails with a message instead of hanging.
+fn await_worker(rx: &mpsc::Receiver<WorkerResult>) -> WorkerResult {
+    match rx.recv_timeout(BOUND) {
+        Ok(result) => result,
+        Err(_) => panic!("vector-mask worker did not observe cancellation within 5 s"),
+    }
+}
 fn setup() -> (Database, VectorMaskRequest, ProcessingGrid) {
     let db = Database::open_in_memory().unwrap();
     db.execute_batch("CREATE TABLE lakes (keep BOOLEAN, geom GEOMETRY('EPSG:3857')); INSERT INTO lakes VALUES (true,ST_GeomFromText('POLYGON((0 0,4 0,4 4,0 4,0 0),(1 1,1 2,2 2,2 1,1 1))')), (false,ST_GeomFromText('POLYGON((4 0,8 0,8 4,4 4,4 0))')); ").unwrap();
@@ -173,20 +211,44 @@ fn reprojection_uses_one_pinned_operation_and_polygon_union_is_order_independent
 
 #[test]
 fn cancel_interrupts_a_native_filter_without_committing_a_partial_snapshot() {
-    let (db, mut r, g) = setup();
+    let (db, r, g) = setup();
     let c = control();
     let cancel = c.clone();
-    r.filter =
-        Some("keep AND (SELECT count(*) FROM range(100000000) a, range(100000000) b)>0".into());
-    let started = std::time::Instant::now();
-    let worker = std::thread::spawn(move || prepare_vector_mask(&db, r, g, &c));
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    let (worker, rx) = spawn_endless_filter(db, r, g, c);
+    // The 64 MiB prepare scratch is charged right before the SQL is issued:
+    // cancel exactly in the window where the query is not registered yet.
+    wait_until(
+        || cancel.used_bytes() >= PREPARE_SCRATCH,
+        "the vector-mask worker never reached its SQL",
+    );
     cancel.cancel();
-    assert!(matches!(
-        worker.join().unwrap(),
-        Err(TerrainReadError::Cancelled)
-    ));
-    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    let cancelled_at = Instant::now();
+    let result = await_worker(&rx);
+    let latency = cancelled_at.elapsed();
+    worker.join().unwrap();
+    // Printed with --nocapture; docs/qa/terrain-mask-cancel-529.md records it.
+    eprintln!("cancel latency (during setup): {latency:?}");
+    assert!(matches!(result, Err(TerrainReadError::Cancelled)));
+    assert!(latency < BOUND);
+    assert_eq!(cancel.used_bytes(), 0);
+}
+
+#[test]
+fn cancel_before_the_native_filter_query_starts_returns_cancelled() {
+    let (db, r, g) = setup();
+    let c = control();
+    let cancel = c.clone();
+    let (worker, rx) = spawn_endless_filter(db, r, g, c);
+    // Lands anywhere from the first cancellation check to the stream.
+    cancel.cancel();
+    let cancelled_at = Instant::now();
+    let result = await_worker(&rx);
+    let latency = cancelled_at.elapsed();
+    worker.join().unwrap();
+    // Printed with --nocapture; docs/qa/terrain-mask-cancel-529.md records it.
+    eprintln!("cancel latency (before start): {latency:?}");
+    assert!(matches!(result, Err(TerrainReadError::Cancelled)));
+    assert!(latency < BOUND);
     assert_eq!(cancel.used_bytes(), 0);
 }
 
