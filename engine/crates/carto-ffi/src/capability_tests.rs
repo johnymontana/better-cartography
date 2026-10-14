@@ -127,6 +127,23 @@ const EXCLUDED: &[(&str, &str)] = &[
         "Engine.change_origin",
         "reads the origin set_change_origin declared; events carry it (document.changes.observe)",
     ),
+    (
+        "Engine.pending_approvals_json",
+        "authorization is granted by the host from the user's own act; an agent never calls \
+         it (#322: the approval sheet lists the staged calls)",
+    ),
+    (
+        "Engine.grant_approval",
+        "authorization is granted by the host from the user's own act; an agent never calls it",
+    ),
+    (
+        "Engine.revoke_approval",
+        "authorization is granted by the host from the user's own act; an agent never calls it",
+    ),
+    (
+        "Engine.grant_scope_json",
+        "authorization is granted by the host from the user's own act; an agent never calls it",
+    ),
 ];
 
 #[test]

@@ -11,7 +11,6 @@ use crate::invoke::Outcome;
 use crate::{Session, SessionError};
 
 pub(crate) const JOB_ID: &str = "00000000-0000-4000-8000-00000000f00b";
-pub(crate) const APPROVAL_ID: &str = "00000000-0000-4000-8000-0000000a9907";
 
 const fn fake(
     id: &'static str,
@@ -162,6 +161,53 @@ pub(crate) const ROWS: &[Capability] = &[
         &[LAYER],
         &[],
     ),
+    // #322's policy classes, over real engine calls where one exists.
+    fake(
+        "agent.fake_remove.remove",
+        Kind::Action,
+        Effect::StagedDestructiveEdit,
+        &[LAYER],
+        &[Prerequisite::Unlocked],
+    ),
+    fake(
+        "agent.fake_export.run",
+        Kind::Action,
+        Effect::FileOverwrite,
+        &[arg(
+            "path",
+            ValueType::Path,
+            Unit::None,
+            "The file written.",
+        )],
+        &[Prerequisite::FileWrite],
+    ),
+    fake(
+        "agent.fake_download.add",
+        Kind::Action,
+        Effect::Download,
+        &[
+            arg("url", ValueType::Url, Unit::None, "The source."),
+            opt("bytes", ValueType::Integer, Unit::Bytes, "Its size."),
+        ],
+        &[Prerequisite::Network],
+    ),
+    fake(
+        "agent.fake_setting.set",
+        Kind::Action,
+        Effect::SettingsChange,
+        &[arg("value", ValueType::String, Unit::None, "The setting.")],
+        &[],
+    ),
+    fake(
+        "agent.fake_lock.set",
+        Kind::Action,
+        Effect::ReversibleEdit,
+        &[
+            LAYER,
+            arg("locked", ValueType::Boolean, Unit::None, "Lock it."),
+        ],
+        &[Prerequisite::UserConsent],
+    ),
 ];
 
 pub(crate) fn find(id: &str) -> Option<&'static Capability> {
@@ -222,12 +268,47 @@ fn job(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     ))
 }
 
+/// Runs only once approved: the policy stages it (#322).
 fn approval(_: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
-    Ok(Reply::Outcome(Outcome::NeedsApproval {
-        approval_id: APPROVAL_ID.into(),
-        effect: Effect::StagedDestructiveEdit,
-        scope: "agent.fake_approval.set".into(),
-    }))
+    Ok(Reply::value(true, "Approved"))
+}
+
+fn remove(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    s.remove_layer(&id)?;
+    Ok(Reply::value(true, "Removed"))
+}
+
+/// Writes nothing (only the policy's handling of the path is under test),
+/// and fails while the path's directory does not exist, so that a test can
+/// fail a call and retry it at the same revision.
+fn export(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let path = args.str("path")?;
+    let parent = std::path::Path::new(&path).parent();
+    if !parent.is_some_and(std::path::Path::is_dir) {
+        return Err(SessionError::Other(format!("no directory for {path}")));
+    }
+    Ok(Reply::value(path, "Exported"))
+}
+
+/// Contacts nothing: only the policy's handling of the URL is under test.
+fn download(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let url = args.str("url")?;
+    let bytes = args.opt_u64("bytes")?;
+    Ok(Reply::value(
+        json!({"url": url, "bytes": bytes}),
+        "Downloaded",
+    ))
+}
+
+fn setting(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(args.str("value")?, "Set"))
+}
+
+fn lock(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let locked = args.bool("locked")?;
+    Ok(Reply::value(s.set_layer_locked(&id, locked)?, "Lock"))
 }
 
 fn database(_: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
@@ -243,6 +324,11 @@ pub(crate) const HANDLERS: &[(&str, Handler)] = &[
     ("agent.fake_input.get", input),
     ("agent.fake_job.run", job),
     ("agent.fake_target.set", target),
+    ("agent.fake_remove.remove", remove),
+    ("agent.fake_export.run", export),
+    ("agent.fake_download.add", download),
+    ("agent.fake_setting.set", setting),
+    ("agent.fake_lock.set", lock),
 ];
 
 #[cfg(test)]
