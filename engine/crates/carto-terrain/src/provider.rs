@@ -318,6 +318,9 @@ impl TerrainReadControl {
     pub fn same_job(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.cancelled, &other.cancelled) && Arc::ptr_eq(&self.memory, &other.memory)
     }
+    pub(crate) fn same_resource_owner(&self, other: &Self) -> bool {
+        self.same_job(other) && self.resource_context == other.resource_context
+    }
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
     }

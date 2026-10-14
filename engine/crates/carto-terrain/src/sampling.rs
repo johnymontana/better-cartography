@@ -127,7 +127,7 @@ impl FootprintCubicSampler {
         control: &TerrainReadControl,
     ) -> Result<&mut WeightScratch, TerrainReadError> {
         if self.scratch.as_ref().is_none_or(|scratch| {
-            !scratch.control.same_job(control)
+            !scratch.control.same_resource_owner(control)
                 || scratch.xs.capacity() < nx
                 || scratch.ys.capacity() < ny
         }) {

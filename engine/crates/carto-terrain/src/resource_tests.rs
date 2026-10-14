@@ -266,3 +266,52 @@ fn larger_sampling_support_retains_limits_and_releases_dead_scratch_before_admis
         "the native bound still rejects before host allocation"
     );
 }
+
+#[test]
+fn reusable_sampling_scratch_cannot_borrow_a_previous_job_or_native_scope() {
+    use crate::sampling::{FootprintCubicSampler, MappedFootprint};
+    use carto_core::terrain::FootprintCubicV1;
+    let host = Arc::new(Host::default());
+    let budget = budget(&host);
+    let control = budget.control();
+    let same_job_new_scope = control.with_resource_context(NativeResourceContext::preview());
+    let other_job = budget.control();
+    let footprint = MappedFootprint {
+        center: [8.5, 9.5],
+        corners: [[8., 9.], [9., 9.], [9., 10.], [8., 10.]],
+        edge_midpoints: [[8.5, 9.], [9., 9.5], [8.5, 10.], [8., 9.5]],
+    };
+    let mut sampler = FootprintCubicSampler::default();
+    for control in [&control, &same_job_new_scope, &other_job] {
+        assert_eq!(
+            sampler
+                .sample(
+                    &footprint,
+                    &FootprintCubicV1::default(),
+                    control,
+                    |_, _| Ok(Some(3.))
+                )
+                .unwrap(),
+            Some(3.)
+        );
+        assert_eq!(
+            budget.used_bytes(),
+            48,
+            "replace the dead previous owner's guard before admission"
+        );
+    }
+    let requests = host.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert_ne!(
+        requests[0].context.scope_id(),
+        requests[1].context.scope_id()
+    );
+    assert_ne!(
+        requests[1].context.scope_id(),
+        requests[2].context.scope_id()
+    );
+    drop(requests);
+    drop(sampler);
+    assert_eq!(budget.used_bytes(), 0);
+    assert_eq!(host.used.load(Ordering::Acquire), 0);
+}
