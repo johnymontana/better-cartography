@@ -116,7 +116,26 @@ added. The M4 catalog (`data.catalog.query`) stays `unavailable`.
 The takeover fix is rebased on `8cc37c1`. Current-source checks are recorded below; the
 older receipts describe their original source commits, not the current merge gate.
 
-### Takeover checks on `8cc37c1`
+### Integrated checks on main `3dfa909e` plus #598 `e48a718d`
+
+PR #597 is temporarily stacked on the verified style adapter head `e48a718d` for the
+598 → 597 → 624 merge train. Integration retains the terrain/style/data handler lists,
+step rows and preparers; scoped join values; style/raster/bulk-label inverses; terrain's
+special restore preparer and invalidation; and join rollback cleanup. ADR 0012 retains
+all three adapter amendments.
+
+Strict workspace Clippy, formatting and both schema `--check` commands pass.
+`CARTO_REQUIRE_GPU=1 cargo test --workspace --no-fail-fast`: **70 suites, 1,690 passed,
+zero failed, eight ignored**. The existing mixed terrain/style/bulk-label regression now
+also includes a computed column and a two-column join, and checks exact table-page
+restoration in the same compensation transaction. Join repeated-revert and private
+pinning regressions pass on this combined source.
+
+Logs: `/tmp/codex-505-integrated-clippy.log`, `/tmp/codex-505-integrated-schema-check.log`,
+`/tmp/codex-505-integrated-tests.log`. Exact-current-main local CI and the native handoff
+remain pending; this receipt does not claim them.
+
+### Historical takeover checks on `8cc37c1`
 
 - `cargo fmt --all --check`: passed.
 - `cargo clippy --workspace --all-targets -- -D warnings`: passed.

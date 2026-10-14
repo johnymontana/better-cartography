@@ -1105,10 +1105,19 @@ pub(crate) fn current_value(
 fn inverse(step: &StepRecord) -> Vec<(&'static str, Value)> {
     let args = step.arguments.as_object().cloned().unwrap_or_default();
     let layer_id = args.get("layer_id").cloned().unwrap_or(Value::Null);
-    if matches!(step.operation.as_str(), "data.column.add" | "data.join.apply") {
-        return added_columns(step).into_iter().map(|name| (
-            "data.column.remove", json!({"layer_id": layer_id, "name": name}),
-        )).collect();
+    if matches!(
+        step.operation.as_str(),
+        "data.column.add" | "data.join.apply"
+    ) {
+        return added_columns(step)
+            .into_iter()
+            .map(|name| {
+                (
+                    "data.column.remove",
+                    json!({"layer_id": layer_id, "name": name}),
+                )
+            })
+            .collect();
     }
     match step.path.as_str() {
         "/style" => {
@@ -3620,8 +3629,8 @@ mod tests {
         assert!(s.change_set("op-ro").is_none());
     }
 
-    /// Integration of the terrain inverse and the multi-command label inverse:
-    /// both restoration paths run in the same compensation transaction.
+    /// Terrain, style, bulk-label and data inverses share one compensation:
+    /// retain every adapter family's restoration path after integration.
     #[test]
     fn mixed_terrain_style_and_bulk_label_steps_revert_together() {
         let (_terrain_dir, mut s, terrain_id) = crate::terrain::test_support::terrain_session();
@@ -3651,6 +3660,13 @@ mod tests {
         .unwrap();
         let style_before = s.style_json(&vector_id).unwrap();
         let labels_before = s.label_overrides(&vector_id).unwrap();
+        let data_before = serde_json::to_value(
+            s.query_table(&vector_id, &crate::TableQuery::default())
+                .unwrap(),
+        )
+        .unwrap();
+        let csv = vector_dir.path().join("scores.csv");
+        std::fs::write(&csv, "code,score,rank\na,7,1\nb,8,2\n").unwrap();
         let scale = terrain_before["map_scale_denominator"].as_f64().unwrap() * 2.0;
         s.begin_change_set(spec(
             "mixed-inverses",
@@ -3668,6 +3684,14 @@ mod tests {
                     "label.layer_overrides.remove",
                     json!({"layer_id": vector_id}),
                 ),
+                (
+                    "data.column.add",
+                    json!({"layer_id": vector_id, "name": "twice", "expression": "name || name"}),
+                ),
+                (
+                    "data.join.apply",
+                    json!({"layer_id": vector_id, "path": csv, "key": "name", "other_key": "code"}),
+                ),
             ],
         ))
         .unwrap();
@@ -3680,6 +3704,14 @@ mod tests {
         assert_eq!(s.revision(), revision + 1, "one compensation transaction");
         assert_eq!(s.style_json(&vector_id).unwrap(), style_before);
         assert_eq!(s.label_overrides(&vector_id).unwrap(), labels_before);
+        assert_eq!(
+            serde_json::to_value(
+                s.query_table(&vector_id, &crate::TableQuery::default())
+                    .unwrap()
+            )
+            .unwrap(),
+            data_before
+        );
         assert_eq!(
             current_value(
                 &s,
