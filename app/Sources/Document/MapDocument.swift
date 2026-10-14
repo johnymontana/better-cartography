@@ -45,6 +45,9 @@ final class MapDocument: DraftAwareDocument {
         // Keep this audited boundary nonisolated despite its SDK warning.
         super.init()
         // Engine() creates the project; lazy UI helpers remain untouched.
+        // Journal this document's jobs where `carto job list` reads them
+        // (#538): the engine's default root, kept for every later session.
+        engine.setJobJournalDirectory(path: nil)
     }
 
     nonisolated override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool {

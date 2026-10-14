@@ -17,6 +17,10 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "default_job_journal_directory",
+        "where this Mac keeps job journals; the CLI's default root, the app passes its own",
+    ),
+    (
         "Session.database",
         "borrows the DuckDB handle for the CLI and tests",
     ),

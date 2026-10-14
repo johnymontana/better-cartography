@@ -3743,6 +3743,52 @@
       }
     },
     {
+      "id": "host.settings.set_job_journal_directory",
+      "version": 1,
+      "domain": "host",
+      "kind": "action",
+      "summary": "Set the root of the job journal (#538): this session's jobs are appended under <root>/<document_id>/, outside the package, and every other process's jobs of the same document are read from there (job.registry.list, idempotency keys); no root journals nothing.",
+      "arguments": [
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": false,
+          "doc": "The journal root; null for this Mac's default."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Nothing; success or an error."
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#326"
+      },
+      "effect": "settings_change",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#326",
+      "tests": [
+        "journal_writes_a_header_then_one_event_per_line",
+        "save_as_rekeys_the_journal_to_the_new_document_id",
+        "engine_job_list_includes_journaled_jobs_of_another_engine"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_job_journal_directory"
+        ],
+        "ffi": [
+          "Engine.set_job_journal_directory"
+        ],
+        "cli": [],
+        "native": []
+      }
+    },
+    {
       "id": "host.settings.set_package_location",
       "version": 1,
       "domain": "host",
@@ -4016,7 +4062,7 @@
       "version": 1,
       "domain": "job",
       "kind": "action",
-      "summary": "Request cancellation of a job: acknowledged at once (a queued job is cancelled, a running one cancelling), teardown reported by a later terminal event; a terrain render is cancelled through its controller. Process-local: carto job cancel reaches only jobs of its own process, so it cannot cancel the app's jobs until #538.",
+      "summary": "Request cancellation of a job: acknowledged at once (a queued job is cancelled, a running one cancelling), teardown reported by a later terminal event; a terrain render is cancelled through its controller. Cancel stays in the process that runs the job: a job of another process (the app's, another carto's; #538) is refused with its pid, so cancel it where it runs; once that job finished, cancel is false.",
       "arguments": [
         {
           "name": "job_id",
@@ -4044,7 +4090,9 @@
         "map_export_cancelled_through_the_registry_at_row_one_publishes_nothing",
         "cancel_job_is_acknowledged_while_the_engine_lock_is_held",
         "engine_job_observer_sees_export_lifecycle_and_cancel_job_acknowledges",
-        "job_commands_list_and_cancel_a_running_export"
+        "job_commands_list_and_cancel_a_running_export",
+        "cancel_of_another_processs_job_is_refused_live_and_already_finished_terminal",
+        "engine_job_list_includes_journaled_jobs_of_another_engine"
       ],
       "bindings": {
         "session": [
@@ -4064,7 +4112,7 @@
       "version": 1,
       "domain": "job",
       "kind": "inspect",
-      "summary": "The session's jobs (exports, prepared imports, canvas terrain renders): live ones in registration order, then the finished ones in the order they ended (the last 64 exports and imports and, separately, the last 64 terrain renders), each with its state, counted progress, outputs and outcome; always an array of records (one record with job_id). Process-local: the session of the calling process only; carto job list opens a fresh session and so lists no job of another process (the app included) until #538.",
+      "summary": "The session's jobs (exports, prepared imports, canvas terrain renders): live ones in registration order, then the finished ones in the order they ended (the last 64 exports and imports and, separately, the last 64 terrain renders), each with its state, counted progress, outputs and outcome; always an array of records (one record with job_id). Then all processes' jobs of this document through the job journal (#538: other carto processes, the app; at most 64 of their finished jobs); a gone process's unfinished jobs read unknown_effect.",
       "arguments": [
         {
           "name": "job_id",
@@ -4091,7 +4139,13 @@
         "raster_export_job_reports_queued_running_completed_with_outputs",
         "terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_controller",
         "terrain_churn_never_evicts_a_keyed_export_record",
-        "job_commands_list_and_cancel_a_running_export"
+        "job_commands_list_and_cancel_a_running_export",
+        "another_session_lists_a_live_job_of_this_process_as_running_then_completed",
+        "a_gone_process_journal_reads_live_records_as_unknown_effect",
+        "a_truncated_last_line_is_ignored",
+        "a_keyed_export_of_another_session_is_existing_and_starts_nothing",
+        "events_export_prints_job_lines_and_job_list_sees_other_processes",
+        "engine_job_list_includes_journaled_jobs_of_another_engine"
       ],
       "bindings": {
         "session": [

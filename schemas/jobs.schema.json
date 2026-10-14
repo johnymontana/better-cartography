@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Jobs",
-  "description": "The records of a session's job registry (#497): what `carto job list --json` and `Session::job_list` return. `JobEvent` is one event of `carto --events export` and of the job observer.",
+  "description": "The records of a session's job registry (#497): what `carto job list --json` and `Session::job_list` return. `JobEvent` is one event of `carto --events export` and of the job observer. `JournalHeader` is line 1 of a job journal file (#538), whose later lines are `JobEvent`s.",
   "type": "array",
   "items": {
     "$ref": "#/$defs/JobRecord"
@@ -240,6 +240,44 @@
         "outputs"
       ],
       "description": "A change of one job: the full record after it, stamped with the\nregistry's monotonic sequence number."
+    },
+    "JournalHeader": {
+      "type": "object",
+      "properties": {
+        "journal": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "[`JOURNAL_VERSION`]."
+        },
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "pid": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The writing process, for the `unknown_effect` diagnostic only:\nliveness is the file lock, never this pid."
+        },
+        "started_unix": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When the writer started journaling, in seconds since the Unix epoch."
+        }
+      },
+      "required": [
+        "journal",
+        "document_id",
+        "pid",
+        "started_unix"
+      ],
+      "description": "Line 1 of a journal file."
+    },
+    "DocumentId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "A document's stable identity. Assigned when a project is created (or\nwhen a package from before schema 5 is first opened) and kept across\nsaves; Save As forks it, recording the old id as the parent, so\nconversation history keyed by it is never silently shared (#496, #324)."
     }
   }
 }

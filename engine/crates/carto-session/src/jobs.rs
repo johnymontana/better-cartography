@@ -21,6 +21,10 @@
 //! jobs and the last [`TERMINAL_RECORDS`] terminal ones of each class
 //! (exports and imports; canvas terrain renders), so terrain churn on the
 //! canvas never evicts the recorded outcome an idempotency key returns.
+//! With a journal ([`JobRegistry::set_journal`], #538) the events are also
+//! appended to a file other processes read, and the registry's list, record
+//! lookups, keys and cancel answer for other processes' jobs of the same
+//! document too (see [`crate::JobJournal`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -30,6 +34,7 @@ use carto_core::LayerId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::job_journal::{JobJournal, JournalHeader};
 use crate::terrain_render::{TerrainRenderStage, TerrainRenderStatus};
 use crate::{Session, SessionError};
 
@@ -51,6 +56,11 @@ impl JobId {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// `id` as given, unchecked: a lookup key (an unknown id finds nothing).
+    pub(crate) fn from_raw(id: &str) -> Self {
+        JobId(id.to_string())
     }
 }
 
@@ -356,6 +366,9 @@ pub enum Admission {
 /// every engine call, `Engine.cancel_job` included, so the registry refuses
 /// it (`JobRefused`, naming the hold) rather than wait. #325 should decide
 /// such jobs with `Admit` or `Refuse`.
+///
+/// `live` is this registry's live jobs only, never another process's
+/// journaled ones (#538).
 pub trait JobAdmission: Send + Sync {
     fn admit(&self, spec: &JobSpec, live: &[JobRecord]) -> Admission;
 }
@@ -400,6 +413,9 @@ struct Table {
     /// Mirrored terrain renders by (layer, request id).
     terrain: HashMap<(LayerId, String), JobId>,
     observer: Option<Arc<dyn JobObserver>>,
+    /// Where the events also go for other processes (#538); see
+    /// [`JobRegistry::set_journal`].
+    journal: Option<Arc<JobJournal>>,
     admission: Option<Arc<dyn JobAdmission>>,
     outbox: VecDeque<(Arc<dyn JobObserver>, JobEvent)>,
     delivering: bool,
@@ -415,12 +431,19 @@ impl Table {
             return;
         };
         self.sequence += 1;
+        if self.observer.is_none() && self.journal.is_none() {
+            return;
+        }
+        let event = JobEvent {
+            sequence: self.sequence,
+            job: entry.record.clone(),
+        };
         if let Some(observer) = &self.observer {
-            let event = JobEvent {
-                sequence: self.sequence,
-                job: entry.record.clone(),
-            };
-            self.outbox.push_back((observer.clone(), event));
+            self.outbox.push_back((observer.clone(), event.clone()));
+        }
+        if let Some(journal) = &self.journal {
+            self.outbox
+                .push_back((journal.clone() as Arc<dyn JobObserver>, event));
         }
     }
 
@@ -600,6 +623,11 @@ impl JobRegistry {
     /// Register a job: `queued`, or the existing job of the same
     /// idempotency key. `Err(JobRefused)` when the admission hook refuses.
     pub fn register(&self, spec: JobSpec) -> Result<JobTicket, SessionError> {
+        if let Some(key) = &spec.request.idempotency_key
+            && let Some(record) = self.journaled_key(key)
+        {
+            return Ok(JobTicket::Existing(record));
+        }
         let ticket = {
             let mut table = self.shared.lock();
             if table.closed {
@@ -658,10 +686,26 @@ impl JobRegistry {
     /// Live jobs in registration order, then the terminal ones in the
     /// order they ended: the last [`TERMINAL_RECORDS`] exports and imports
     /// and the last [`TERMINAL_RECORDS`] terrain renders.
+    ///
+    /// With a journal, then the records of other processes' jobs of the
+    /// same document (see [`JobJournal::read_others`]), read outside the
+    /// registry lock; an id this registry holds is listed once, as its own.
     pub fn list(&self) -> Vec<JobRecord> {
-        let table = self.shared.lock();
-        let mut out = table.live_records();
-        out.extend(table.terminal_records());
+        let (mut out, journal) = {
+            let table = self.shared.lock();
+            let mut out = table.live_records();
+            out.extend(table.terminal_records());
+            (out, table.journal.clone())
+        };
+        if let Some(journal) = journal {
+            let own: HashSet<JobId> = out.iter().map(|r| r.id.clone()).collect();
+            out.extend(
+                journal
+                    .read_others()
+                    .into_iter()
+                    .filter(|r| !own.contains(&r.id)),
+            );
+        }
         out
     }
 
@@ -688,12 +732,16 @@ impl JobRegistry {
         self.register(JobSpec::export_to(operation_id, path, request))
     }
 
+    /// This registry's record of `id`, else another process's journaled one.
     pub fn record(&self, id: &str) -> Option<JobRecord> {
-        let table = self.shared.lock();
-        table
-            .jobs
-            .get(&JobId(id.to_string()))
-            .map(|e| e.record.clone())
+        let journal = {
+            let table = self.shared.lock();
+            if let Some(entry) = table.jobs.get(&JobId(id.to_string())) {
+                return Some(entry.record.clone());
+            }
+            table.journal.clone()
+        };
+        journal.and_then(|journal| journal.record(id))
     }
 
     /// Ask a job to stop. A queued job is `cancelled` at once; a running
@@ -701,14 +749,22 @@ impl JobRegistry {
     /// (also for a job already cancelling). `false` for a terminal job;
     /// `Err(JobNotFound)` for an unknown id. A terrain render is cancelled
     /// through `Session::cancel_job`, which routes it to the controller.
+    ///
+    /// A job of another process (in the journal) is not cancelled from
+    /// here (#538): `false` once it is terminal, else an error naming the
+    /// process that runs it.
     pub fn cancel(&self, id: &str) -> Result<bool, SessionError> {
         let id = JobId(id.to_string());
         let hook = {
             let mut table = self.shared.lock();
-            let entry = table
-                .jobs
-                .get(&id)
-                .ok_or_else(|| SessionError::JobNotFound(id.to_string()))?;
+            let Some(entry) = table.jobs.get(&id) else {
+                let journal = table.journal.clone();
+                drop(table);
+                return match journal {
+                    Some(journal) => journal.cancel(id.as_str()),
+                    None => Err(SessionError::JobNotFound(id.to_string())),
+                };
+            };
             if entry.terrain.is_some() && !entry.record.state.is_terminal() {
                 return Err(SessionError::Other(
                     "a terrain render job is cancelled through the session".into(),
@@ -802,6 +858,9 @@ impl JobRegistry {
             // once its session is replaced, emits nothing more.
             table.closed = true;
             table.observer = None;
+            // The outbox keeps the journal (and its file lock) until the
+            // close events above are written.
+            table.journal = None;
             table.admission = None;
         }
         self.shared.changed.notify_all();
@@ -993,6 +1052,7 @@ impl JobRegistry {
         let mut generator = schemars::generate::SchemaSettings::draft2020_12().into_generator();
         let record = generator.subschema_for::<JobRecord>();
         generator.subschema_for::<JobEvent>();
+        generator.subschema_for::<JournalHeader>();
         let mut defs = serde_json::Map::new();
         for (name, schema) in generator.take_definitions(true) {
             defs.insert(name, schema);
@@ -1000,7 +1060,7 @@ impl JobRegistry {
         let schema = serde_json::json!({
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "title": "Jobs",
-            "description": "The records of a session's job registry (#497): what `carto job list --json` and `Session::job_list` return. `JobEvent` is one event of `carto --events export` and of the job observer.",
+            "description": "The records of a session's job registry (#497): what `carto job list --json` and `Session::job_list` return. `JobEvent` is one event of `carto --events export` and of the job observer. `JournalHeader` is line 1 of a job journal file (#538), whose later lines are `JobEvent`s.",
             "type": "array",
             "items": record,
             "$defs": defs,
@@ -1008,6 +1068,37 @@ impl JobRegistry {
         let mut s = serde_json::to_string_pretty(&schema).expect("a schema serializes");
         s.push('\n');
         s
+    }
+
+    /// Append every later event to `journal` too, for other processes
+    /// (#538); `None` stops it. A closed registry keeps none.
+    pub fn set_journal(&self, journal: Option<Arc<JobJournal>>) {
+        let mut table = self.shared.lock();
+        if !table.closed {
+            table.journal = journal;
+        }
+    }
+
+    pub(crate) fn journal(&self) -> Option<Arc<JobJournal>> {
+        self.shared.lock().journal.clone()
+    }
+
+    /// Another process's job with idempotency key `key`, when this registry
+    /// has none (its own job wins, in `register`); read outside the lock.
+    fn journaled_key(&self, key: &str) -> Option<JobRecord> {
+        let journal = {
+            let table = self.shared.lock();
+            if table.closed
+                || table
+                    .jobs
+                    .values()
+                    .any(|e| e.record.idempotency_key.as_deref() == Some(key))
+            {
+                return None;
+            }
+            table.journal.clone()
+        }?;
+        journal.find_key(key)
     }
 }
 
@@ -1249,7 +1340,9 @@ impl Session {
     /// render controller (`cancel_terrain_render`) and returns its answer.
     pub fn cancel_job(&mut self, id: &str) -> Result<bool, SessionError> {
         self.reconcile_terrain_jobs();
-        if let Some((layer, request)) = self.jobs.terrain_target(id)? {
+        // An id this registry does not hold may be another process's
+        // journaled job: `JobRegistry::cancel` answers for it.
+        if let Ok(Some((layer, request))) = self.jobs.terrain_target(id) {
             let acknowledged = self.cancel_terrain_render(&layer.to_string(), &request)?;
             if acknowledged {
                 self.jobs.mark_cancelling(id);

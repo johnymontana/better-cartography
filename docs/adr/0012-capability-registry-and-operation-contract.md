@@ -544,6 +544,61 @@ Until then the ad hoc controls stay cited as they are (`MapExportControl.cancel`
   validator requires the owner to be the pending issue). `Session.set_job_admission`
   and `Session.jobs` are excluded as plumbing.
 
+**Amended 2026-10-14 (#538):** cross-process job visibility is a job journal, not an IPC
+endpoint.
+
+- Mechanism: an append-only JSONL journal per document, outside the `.bcarto` package
+  (ADR 0003: `NSDocument` writes packages atomically, so a journal inside one would be
+  replaced by the app's next save), keyed by #496's `document_id` as #324 keys
+  `Conversations/<id>.sqlite`:
+  `<root>/<document_id>/<started_unix_ms>-<pid>-<nonce8>.jsonl`, root
+  `~/Library/Application Support/Better Cartography/Jobs` (`default_job_journal_directory()`;
+  `CARTO_JOB_JOURNAL_DIR` set to a path overrides it, set to an empty value turns
+  journaling off). One file per (process, session), created on its first event, written
+  only by its owner, read by everyone. Line 1 is `JournalHeader {journal: 1, document_id,
+  pid, started_unix}` (`schemas/jobs.schema.json#/$defs/JournalHeader`); every later line
+  is one `JobEvent` exactly as `carto --events export` prints it. A file's records are its
+  last event per job id; unparsable and incomplete (no trailing newline) lines are
+  skipped.
+- Liveness: the writer holds `flock(LOCK_EX)` on its file until its session closes; a
+  reader that obtains `LOCK_SH | LOCK_NB` knows the writer is gone (the kernel releases
+  the lock when a process dies, so pid reuse does not matter), checked before the file is
+  read. A gone writer's non-terminal records read `unknown_effect` with diagnostic `the
+  process that ran this job (pid N, started T) is gone before it reported an end`, the
+  #497 crash contract; terminal records read as written. A session that closes normally
+  has already journaled its close events. Opening a journal prunes gone writers' files
+  older than 7 days and beyond the 64 newest of the document.
+- `carto_session::JobJournal` (module `job_journal`) is a `JobObserver` that the registry
+  feeds through its outbox, outside the registry lock, best effort (a failed write disables
+  it once with a warning and releases its lock), and a reader (`read_others`, `record`,
+  `find_key`, static `read_all(root, document_id)` for #540). `JobRegistry::set_journal`;
+  `Session::set_job_journal_directory(Option<PathBuf>)` (`None`, the default, journals
+  nothing, so tests stay hermetic) re-keys the journal when the document id changes
+  (`load_project_json`, `fork_document_identity`, `adopt_document_identity`). FFI:
+  `Engine.set_job_journal_directory(path: Option<String>)`, `None` = the default root,
+  applied to every later session; the app calls it once in `MapDocument.init()`. The
+  CLI applies `default_job_journal_directory()` in `open_cli_session`. Manifest row
+  `host.settings.set_job_journal_directory` (pending #326).
+- `JobRegistry::list` / `Session::job_list` / `Engine.job_list`: own live, own terminal
+  (unchanged), then other files' records (per file in name order: live, then terminal; at
+  most 64 others' terminal records), de-duplicated by id, own wins. `record` falls back to
+  the journal. `register` with an idempotency key: own table first, then the journal
+  (`JobTicket::Existing`, nothing started). The admission hook sees own live jobs only.
+- Cross-process cancel is **not supported**: cancel of a journaled id is `false` once it
+  is terminal; a live one is refused, `job <id> was started by another process (pid N);
+  cancelling it from here is not supported (#538): cancel it where it runs`; an unknown id
+  is `JobNotFound`. `carto job cancel --help` and the `job.registry.cancel` row say so.
+  `carto export --idempotency-key K` with a recorded K prints `existing job <id> <state>`
+  and `wrote <path>` per published output; exit 0 for completed/queued/running/cancelling,
+  exit 1 (diagnostic on stderr) for failed/cancelled/unknown_effect.
+- Not journaled: mirrored canvas terrain renders (no external effect, no key, cancelled
+  through the controller only; their per-pan churn would grow the file without bound).
+- Known limits: two processes racing the same new key both run (no cross-process lock);
+  `flock` on a network home directory may misreport liveness (a lock error other than
+  "would block" counts as alive, so no job is declared lost on a guess); a Save As while a
+  job runs leaves that job's earlier events under the old document id, where they read
+  `unknown_effect` once the old journal is closed.
+
 ### Registry ownership and `invoke`
 
 The registry and the dispatcher are Rust-owned, in `carto-session`, so that `cargo

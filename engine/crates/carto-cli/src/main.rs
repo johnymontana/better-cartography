@@ -243,9 +243,13 @@ enum Command {
         /// Includes partial spans on failure. Does not enable the legacy M1 path.
         #[arg(long)]
         timings: bool,
-        /// The export job's idempotency key (#497): within this process's
-        /// session, a second export with the key starts nothing. In-process
-        /// only: another `carto` process does not see the key (#538).
+        /// The export job's idempotency key (#497): a second export of the same
+        /// document with the key starts nothing, from this or any other process
+        /// (the app's included) that journals its jobs (#538). It prints
+        /// `existing job <id> <state>` and `wrote <path>` per published output;
+        /// exit 1, with the job's diagnostic, when that job failed, was
+        /// cancelled or ended with an unknown effect. Two processes racing the
+        /// same new key both run.
         #[arg(long)]
         idempotency_key: Option<String>,
         #[command(flatten)]
@@ -266,9 +270,13 @@ enum Command {
         #[command(subcommand)]
         action: capability::CapabilityAction,
     },
-    /// The jobs of this process's session (#497): `carto job list|cancel`.
-    /// In-process only: a new `carto` process opens a fresh session, so it
-    /// sees no job of another process, the app's included (#538).
+    /// The jobs of a package's document (#497): `carto job list|cancel`.
+    /// Every process's jobs are read from the job journal (#538,
+    /// `$CARTO_JOB_JOURNAL_DIR`, default `~/Library/Application
+    /// Support/Better Cartography/Jobs`); a job of a process that is gone
+    /// before it reported an end lists `unknown_effect`. Cancel reaches only
+    /// jobs of the process that runs them: cancelling another process's job
+    /// (the app's) is refused, naming its pid.
     Job {
         #[command(subcommand)]
         action: jobs::JobAction,
@@ -2008,35 +2016,36 @@ fn main() -> Result<()> {
                     .enable_timings()
                     .context("admitting export timings")?;
             }
-            let attempted = (|| -> Result<_> {
+            // `Existing`: the job of an earlier export with the same key,
+            // from this or another process (#538); nothing was started.
+            let attempted = (|| -> Result<carto_session::Started<_>> {
                 let capture = match s
                     .capture_map_export_job(options, &control, request)
                     .context("capturing durable map")?
                 {
                     carto_session::Started::New(capture) => capture,
                     carto_session::Started::Existing(record) => {
-                        bail!(
-                            "export job {} is already {}",
-                            record.id,
-                            record.state.as_str()
-                        )
+                        return Ok(carto_session::Started::Existing(record));
                     }
                 };
                 let prepared = capture.prepare().context("preparing map export")?;
                 let job = s
                     .finish_map_export(prepared)
                     .context("publishing map snapshot")?;
-                Ok(job.run(&out, &mut |p| {
+                Ok(carto_session::Started::New(job.run(&out, &mut |p| {
                     if raster.progress {
                         eprintln!("completed {}/{} export rows", p.done_rows, p.total_rows);
                     }
                     true
-                }))
+                })))
             })();
             if let Some(report) = control.timings() {
                 eprintln!("terrain-export-timings {}", serde_json::to_string(&report)?);
             }
-            let written = attempted?;
+            let written = match attempted? {
+                carto_session::Started::New(written) => written,
+                carto_session::Started::Existing(record) => return jobs::existing_export(&record),
+            };
             for warning in written.warnings {
                 eprintln!("warning: {warning}");
             }
@@ -2114,10 +2123,13 @@ fn export_legacy(
             for warning in session.last_render_warnings() {
                 eprintln!("warning: {warning}");
             }
-            let written = job
+            let written = match job
                 .run_registered(&jobs, request, out, &mut progress)
                 .context("exporting")?
-                .into_new()?;
+            {
+                carto_session::Started::New(written) => written,
+                carto_session::Started::Existing(record) => return jobs::existing_export(&record),
+            };
             println!(
                 "wrote {} ({}×{} px)",
                 out.display(),
@@ -2135,10 +2147,13 @@ fn export_legacy(
             for warning in session.last_render_warnings() {
                 eprintln!("warning: {warning}");
             }
-            let written = job
+            let written = match job
                 .run_registered(&jobs, request, out, &mut progress)
                 .context("exporting SVG")?
-                .into_new()?;
+            {
+                carto_session::Started::New(written) => written,
+                carto_session::Started::Existing(record) => return jobs::existing_export(&record),
+            };
             println!(
                 "wrote {} ({width}×{height}, {} linked image(s))",
                 written.svg.display(),
@@ -2150,9 +2165,22 @@ fn export_legacy(
 }
 
 /// Open a package for a command: its changes are the CLI's (#496).
+/// Its jobs are journaled under this Mac's job journal root
+/// (`default_job_journal_directory`), where it also sees other processes'
+/// jobs of the same document (#538).
 pub(crate) fn open_cli_session(package: &std::path::Path) -> Result<Session> {
+    open_cli_session_in(package, carto_session::default_job_journal_directory())
+}
+
+/// [`open_cli_session`] with the job journal under `journal` (`None`: no
+/// journal), for tests that must not write this Mac's.
+pub(crate) fn open_cli_session_in(
+    package: &std::path::Path,
+    journal: Option<std::path::PathBuf>,
+) -> Result<Session> {
     let mut s = Session::open_package(package).context("opening package")?;
     s.set_change_origin(carto_session::ChangeOrigin::Cli);
+    s.set_job_journal_directory(journal);
     Ok(s)
 }
 
