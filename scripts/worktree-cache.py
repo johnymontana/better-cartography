@@ -38,19 +38,30 @@ def clone(source, destination):
                    check=True, capture_output=True, text=True)
 
 
+# Every profile a snapshot may carry: the dev profile from `make engine`/`make
+# test` and the release profile from `scripts/build-engine.sh release`.
+PROFILES = ((), ("--release",))
+
+
 def invalidate_local_artifacts(checkout, target):
     # An older checkout may have source mtimes before the cloned outputs.
-    # Cargo's workspace artifacts must never be trusted across checkouts.
+    # Cargo's workspace artifacts must never be trusted across checkouts, and
+    # `cargo clean` only touches one profile per call: a release build-script
+    # output left behind (carto-terrain's Metal module cache, whose
+    # precompiled header is bound to the source checkout's absolute path)
+    # breaks the first release build in the clone (#524).
     manifest = checkout / "engine/Cargo.toml"
-    subprocess.run(["cargo", "clean", "--manifest-path", str(manifest),
-                    "--target-dir", str(target), "--offline", "--locked",
-                    "--workspace"], check=True, capture_output=True, text=True)
-    # This patched path dependency is outside the workspace, but also changes
-    # with Git. Registry/git dependencies remain warm.
-    subprocess.run(["cargo", "clean", "--manifest-path", str(manifest),
-                    "--target-dir", str(target), "--offline", "--locked",
-                    "--package", "skia-bindings"],
-                   check=True, capture_output=True, text=True)
+    for profile in PROFILES:
+        subprocess.run(["cargo", "clean", "--manifest-path", str(manifest),
+                        "--target-dir", str(target), "--offline", "--locked",
+                        "--workspace", *profile],
+                       check=True, capture_output=True, text=True)
+        # This patched path dependency is outside the workspace, but also
+        # changes with Git. Registry/git dependencies remain warm.
+        subprocess.run(["cargo", "clean", "--manifest-path", str(manifest),
+                        "--target-dir", str(target), "--offline", "--locked",
+                        "--package", "skia-bindings", *profile],
+                       check=True, capture_output=True, text=True)
 
 
 def publish(source):
