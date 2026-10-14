@@ -6,7 +6,7 @@
 //! every step after the first reads the package the previous one saved.
 //!
 //! The same sequence runs on the pinned Tetons DEM window when it has been
-//! fetched (`python3 testdata/tetons/fetch.py --fetch all`), and is skipped
+//! fetched (`python3 testdata/tetons/fetch.py --fetch tetons-n44w111`), and is skipped
 //! otherwise.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -150,6 +150,8 @@ fn sequence(dir: &Path, dem: &Dem) -> PathBuf {
         package.to_str().unwrap(),
         "-o",
         png.to_str().unwrap(),
+        "--extent",
+        "all",
         "--width",
         "320",
         "--height",
@@ -193,7 +195,7 @@ fn agent_tool_sequence_on_the_tetons_window() {
     let dem = repo().join("testdata/downloads/tetons/tetons-n44w111.tif");
     if !dem.is_file() {
         eprintln!(
-            "skipped agent_tool_sequence_on_the_tetons_window: run `python3 testdata/tetons/fetch.py --fetch all`"
+            "skipped agent_tool_sequence_on_the_tetons_window: run `python3 testdata/tetons/fetch.py --fetch tetons-n44w111`"
         );
         return;
     }
