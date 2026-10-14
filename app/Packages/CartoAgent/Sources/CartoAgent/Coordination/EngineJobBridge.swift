@@ -10,6 +10,7 @@ public protocol JobControl: AnyObject, Sendable {
     func setJobAdmission(admission: JobAdmission?)
     func releaseJob(jobId: String) -> Bool
     func cancelJob(jobId: String) throws -> Bool
+    func jobAdmissionSnapshot() -> JobAdmissionSnapshot
 }
 
 extension Engine: JobControl {}
@@ -52,23 +53,18 @@ public struct AdmissionSnapshot: Sendable, Equatable {
 /// - An inline job (it runs inside an engine call, under the engine lock) is admitted
 ///   unless pressure is critical, then refused; it is never held, since holding it would
 ///   block every engine call (`Engine.cancelJob` included).
-/// - Any other job: refused at critical pressure; held at warning pressure while an
-///   export, an import or a terrain render is in flight (one heavy job at a time), or
-///   while an earlier export or import is still held: no job passes a held one (#565);
-///   otherwise admitted. The coordinator releases held jobs, oldest first and across
-///   documents, once nothing heavy is in flight (in both its own view and this
-///   snapshot's) or pressure returns to normal.
+/// - Other exports/imports refuse at critical pressure. At warning pressure or serious
+///   thermal state, they hold behind running exports/imports, visible terrain, or an
+///   earlier held admission. Global admission stamps preserve FIFO across documents
+///   even when queued callbacks arrive out of order. Running visible terrain may hold
+///   the oldest export/import for at most one second; exports/imports remain serialized.
 ///
-/// Mirrored terrain renders never reach the hook: the session inserts them in
-/// `reconcile_terrain_jobs` without `admit`, and the render controller's own
-/// `WaitingForCapacity` scheduling decides when they run. The coordinator counts the
-/// running ones (a running render holds exports and imports at warning until it ends; this
-/// rule is provisional until the owner rules on the #325 terrain-render hook) and offers them
-/// as `.waitForJob` choices; it never holds, refuses or cancels a render itself, and
-/// nothing reserves `.terrainRender` yet. A caller that must stop one uses
-/// `EngineJobBridge.cancel(jobID:)` (`Engine.cancelJob`). Scheduling renders against
-/// model work and declaring terrain and render reservations at their call sites is
-/// #329's and M6 #70's (renderer and database budgets).
+/// Terrain render jobs are mirrored from the native controller and never reach this
+/// export/import hook. This policy never cancels the canvas or changes terrain quality.
+/// Native terrain/preview byte reservations are implemented separately under #639.
+/// Delayed registration evidence triggers an authoritative own-registry snapshot after
+/// five seconds; age alone cannot erase a granted or already-running job. Closed or
+/// replacement registry absence cannot prove completion.
 public enum AdmissionDecider {
     public static let criticalReason = "memory pressure critical: retry when it eases or cancel running work"
 
@@ -211,6 +207,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         /// `held` when the admission hook held this (newly registered) job.
         case event(JobEvent, held: Bool, admission: AdmissionBox.Decision?)
         case admissionsChanged
+        case registrationAbsent(String)
         case refused(JobKind, String)
         case detached
     }
@@ -218,14 +215,19 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
     private struct State {
         weak var control: (any JobControl)?
         var attached = true
-        /// Admitted requests awaiting their first event. Expiration removes their
-        /// admission counts and wakes the coordinator, even with no later callback.
+        /// Age triggers authoritative reconciliation, never blind grant removal.
         var pendingAdmissions: [PendingAdmission] = []
-        /// A bounded tombstone retains whether a late queued event was held. It never
-        /// counts as in flight or blocks another engine while its event is missing.
-        var expiredAdmissions: [PendingAdmission] = []
         var expiryTask: Task<Void, Never>?
+        var reconciling = false
+        var nextReconcileAfter: ContinuousClock.Instant = .now
         var heldAdmissions: [String: AdmissionBox.Decision] = [:]
+        var grants: [String: PendingAdmission] = [:]
+        var uncertain: Set<String> = []
+        /// Per-job epochs protect local release transitions, which emit no event.
+        var nextEpoch: UInt64 = 0
+        var epochs: [String: UInt64] = [:]
+        var sequences: [String: UInt64] = [:]
+        var terminalOrder: [String] = []
         /// Live jobs this bridge has seen; terminal ones leave.
         var live: Set<String> = []
         /// Exports and imports the hook held and the coordinator has not released.
@@ -328,6 +330,9 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         return try control.cancelJob(jobId: jobID)
     }
 
+    /// Internal scheduling diagnostic; observing it takes no engine/registry lock.
+    var isReconciling: Bool { state.withLock { $0.reconciling } }
+
     // MARK: - Coordinator bookkeeping
 
     /// The coordinator is about to release `jobID`: it counts as in flight from now,
@@ -338,17 +343,19 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
             state.held.remove(jobID)
             state.heldAdmissions.removeValue(forKey: jobID)
             state.inFlight.insert(jobID)
+            state.nextEpoch += 1
+            state.epochs[jobID] = state.nextEpoch
         }
     }
 
-    /// The release found nothing to release (cancelled meanwhile, or its session gone):
-    /// it is not in flight.
-    func forget(_ jobID: String) {
-        update { state in
-            state.held.remove(jobID)
-            state.heldAdmissions.removeValue(forKey: jobID)
-            state.inFlight.remove(jobID)
+    /// False may mean already released/running, not only cancelled. Retain its slot
+    /// until an authoritative same-registry snapshot or terminal callback proves end.
+    func releaseUncertain(_ jobID: String) {
+        state.withLock { state in
+            guard state.attached else { return }
+            state.uncertain.insert(jobID)
         }
+        beginReconciliation()
     }
 
     /// Mutate the state and publish this bridge's counts, under one lock so the counts
@@ -373,112 +380,186 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
     public func admit(request: JobAdmissionRequest, live: [JobRecord]) -> Admission {
         let decision = state.withLock { state -> Admission in
             guard state.attached else { return .admit }
-            expire(&state, now: .now)
+            guard state.pendingAdmissions.count < Self.pendingAdmissionLimit else {
+                return .refuse(reason: "pending registration limit reached: wait for job evidence or inspect the local registry")
+            }
             let decision = admission.admit(id, heavy: request.kind.isHeavy) { snapshot in
                 AdmissionDecider.decide(request, live: live, snapshot: snapshot)
             }
             switch decision.admission {
             case .hold, .admit:
                 state.pendingAdmissions.append(PendingAdmission(request: request, decision: decision))
-                if state.pendingAdmissions.count > Self.pendingAdmissionLimit {
-                    rememberExpired(state.pendingAdmissions.removeFirst(), in: &state)
-                }
                 publish(state)
                 scheduleExpiration(&state)
             case .refuse: break
             }
             return decision.admission
         }
-        // Expiration/overflow may free a slot on another engine with no further event.
-        inbox.yield(.admissionsChanged)
         if case .refuse(let reason) = decision { inbox.yield(.refused(request.kind, reason)) }
         return decision
     }
 
-    private func rememberExpired(_ pending: PendingAdmission, in state: inout State) {
-        state.expiredAdmissions.append(pending)
-        if state.expiredAdmissions.count > Self.pendingAdmissionLimit { state.expiredAdmissions.removeFirst() }
+    private struct Candidate: Sendable {
+        let grant: PendingAdmission
+        let epoch: UInt64
+        let pending: Bool
     }
 
-    private func expire(_ state: inout State, now: ContinuousClock.Instant) {
-        while let first = state.pendingAdmissions.first,
-              first.decision.admittedAt.duration(to: now) >= pendingMaxAge {
-            rememberExpired(state.pendingAdmissions.removeFirst(), in: &state)
-        }
-    }
-
-    /// One weakly capturing timer per bridge, bounded by the first pending request's
-    /// age. It never calls an engine while an admission/registry callback is locked.
     private func scheduleExpiration(_ state: inout State) {
-        guard state.expiryTask == nil, let first = state.pendingAdmissions.first else { return }
-        let deadline = first.decision.admittedAt + pendingMaxAge
+        guard state.expiryTask == nil, !state.reconciling,
+              let first = state.pendingAdmissions.first else { return }
+        let deadline = max(first.decision.admittedAt + pendingMaxAge, state.nextReconcileAfter)
         state.expiryTask = Task { [weak self] in
             do { try await Task.sleep(until: deadline, clock: ContinuousClock()) }
             catch { return }
-            self?.expirePendingAdmissions()
+            self?.beginReconciliation()
         }
     }
 
-    private func expirePendingAdmissions() {
-        state.withLock { state in
+    private func beginReconciliation() {
+        let captured = state.withLock { state -> ((any JobControl), [Candidate])? in
             state.expiryTask = nil
-            guard state.attached else { return }
-            expire(&state, now: .now)
-            publish(state)
-            scheduleExpiration(&state)
+            guard state.attached, !state.reconciling, let control = state.control else { return nil }
+            var candidates = state.pendingAdmissions.filter {
+                $0.decision.admittedAt.duration(to: .now) >= pendingMaxAge
+            }.map { Candidate(grant: $0, epoch: state.epochs[$0.request.jobId] ?? 0, pending: true) }
+            candidates += state.uncertain.compactMap { id in
+                state.grants[id].map { Candidate(grant: $0, epoch: state.epochs[id] ?? 0, pending: false) }
+            }
+            guard !candidates.isEmpty else { scheduleExpiration(&state); return nil }
+            state.reconciling = true
+            return (control, candidates)
         }
+        guard let (control, candidates) = captured else { return }
+        // Registry reads can wait behind admission callbacks. Never read under a
+        // bridge lock or on a cooperative actor worker: that would invert locks.
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let snapshot = control.jobAdmissionSnapshot()
+            self?.reconciled(snapshot, candidates: candidates)
+        }
+    }
+
+    private func reconciled(_ snapshot: JobAdmissionSnapshot, candidates: [Candidate]) {
+        var forwarding: [(JobEvent, Bool, AdmissionBox.Decision, [any JobObserver])] = []
+        var absent: [String] = []
+        state.withLock { state in
+            state.reconciling = false
+            guard state.attached else { return }
+            for candidate in candidates {
+                let request = candidate.grant.request
+                let id = request.jobId
+                guard request.registryId == snapshot.registryId,
+                      (state.epochs[id] ?? 0) == candidate.epoch,
+                      (state.sequences[id] ?? 0) <= snapshot.sequence else { continue }
+                if candidate.pending {
+                    guard state.pendingAdmissions.contains(where: { $0.decision.sequence == candidate.grant.decision.sequence }) else { continue }
+                } else {
+                    guard state.uncertain.contains(id) else { continue }
+                }
+                let entry = snapshot.jobs.first { $0.job.id == id }
+                if snapshot.closed && (entry == nil || entry?.job.state == .unknownEffect) {
+                    // Closing a registry can leave an already-started export working.
+                    // Missing records in a replacement/closed registry cannot erase it.
+                    continue
+                }
+                state.pendingAdmissions.removeAll { $0.decision.sequence == candidate.grant.decision.sequence }
+                if let entry {
+                    let event = JobEvent(sequence: snapshot.sequence, job: entry.job)
+                    let isHeld = entry.held && entry.job.state == .queued
+                    observe(&state, event: event, grant: candidate.grant, held: isHeld)
+                    forwarding.append((event, isHeld, candidate.grant.decision, state.observers))
+                } else {
+                    // Matching open registry, read after atomic insertion, proves the
+                    // registration absent or already ended and pruned. No fake terminal.
+                    remove(&state, id: id)
+                    state.nextEpoch += 1
+                    state.epochs[id] = state.nextEpoch
+                    state.sequences[id] = snapshot.sequence
+                    state.terminalOrder.append(id)
+                    trimTerminals(&state)
+                    absent.append(id)
+                }
+                state.uncertain.remove(id)
+            }
+            publish(state)
+            state.nextReconcileAfter = .now + pendingMaxAge
+            scheduleExpiration(&state)
+            if !state.uncertain.isEmpty, state.expiryTask == nil {
+                let deadline = state.nextReconcileAfter
+                state.expiryTask = Task { [weak self] in
+                    do { try await Task.sleep(until: deadline, clock: ContinuousClock()) }
+                    catch { return }
+                    self?.beginReconciliation()
+                }
+            }
+        }
+        for (event, held, stamp, observers) in forwarding {
+            for observer in observers { observer.jobChanged(event: event) }
+            inbox.yield(.event(event, held: held, admission: stamp))
+        }
+        for id in absent { inbox.yield(.registrationAbsent(id)) }
         inbox.yield(.admissionsChanged)
     }
 
-    public func jobChanged(event: JobEvent) {
+    private func remove(_ state: inout State, id: String) {
+        state.live.remove(id)
+        state.held.remove(id)
+        state.heldAdmissions.removeValue(forKey: id)
+        state.inFlight.remove(id)
+        state.terrainRunning.remove(id)
+        state.grants.removeValue(forKey: id)
+        state.uncertain.remove(id)
+    }
+
+    private func trimTerminals(_ state: inout State) {
+        while state.terminalOrder.count > Self.pendingAdmissionLimit {
+            let old = state.terminalOrder.removeFirst()
+            state.epochs.removeValue(forKey: old)
+            state.sequences.removeValue(forKey: old)
+        }
+    }
+
+    private func observe(_ state: inout State, event: JobEvent, grant: PendingAdmission?, held: Bool) {
         let job = event.job
+        state.nextEpoch += 1
+        state.epochs[job.id] = state.nextEpoch
+        state.sequences[job.id] = event.sequence
+        if job.state.isTerminal {
+            remove(&state, id: job.id)
+            state.terminalOrder.append(job.id)
+            trimTerminals(&state)
+        } else {
+            state.live.insert(job.id)
+            if let grant { state.grants[job.id] = grant }
+            if job.kind.isHeavy {
+                if held {
+                    state.held.insert(job.id)
+                    state.heldAdmissions[job.id] = grant?.decision
+                    state.inFlight.remove(job.id)
+                } else {
+                    state.held.remove(job.id)
+                    state.heldAdmissions.removeValue(forKey: job.id)
+                    state.inFlight.insert(job.id)
+                }
+            }
+            if job.kind == .terrainRender, job.state.isRunning { state.terrainRunning.insert(job.id) }
+            else { state.terrainRunning.remove(job.id) }
+        }
+    }
+
+    public func jobChanged(event: JobEvent) {
         let (forward, held, stamp, observers) = state.withLock { state -> (Bool, Bool, AdmissionBox.Decision?, [any JobObserver]) in
-            guard state.attached else { return (false, false, nil, []) }
-            var stamp: AdmissionBox.Decision?
-            if !state.live.contains(job.id) {
-                if job.kind != .terrainRender, job.state == .queued {
-                    if let index = state.pendingAdmissions.firstIndex(where: { Self.matches($0.request, job) }) {
-                        stamp = state.pendingAdmissions[index].decision
-                        for earlier in state.pendingAdmissions.prefix(index) { rememberExpired(earlier, in: &state) }
-                        state.pendingAdmissions.removeSubrange(...index)
-                    } else if let index = state.expiredAdmissions.firstIndex(where: { Self.matches($0.request, job) }) {
-                        stamp = state.expiredAdmissions.remove(at: index).decision
-                    }
-                }
-                if !job.state.isTerminal {
-                    state.live.insert(job.id)
-                    if job.kind.isHeavy {
-                        if stamp?.admission == .hold {
-                            state.held.insert(job.id)
-                            state.heldAdmissions[job.id] = stamp
-                        } else { state.inFlight.insert(job.id) }
-                    }
-                }
-            } else if job.state.isTerminal {
-                state.live.remove(job.id)
-            }
-            if job.state.isTerminal {
-                state.held.remove(job.id)
-                state.heldAdmissions.removeValue(forKey: job.id)
-                state.inFlight.remove(job.id)
-            } else if job.kind.isHeavy, job.state.isRunning {
-                state.held.remove(job.id)
-                state.heldAdmissions.removeValue(forKey: job.id)
-                state.inFlight.insert(job.id)
-            }
-            if job.kind == .terrainRender, job.state.isRunning {
-                state.terrainRunning.insert(job.id)
-            } else { state.terrainRunning.remove(job.id) }
+            guard state.attached, (state.sequences[event.job.id] ?? 0) < event.sequence else { return (false, false, nil, []) }
+            let index = state.pendingAdmissions.firstIndex { $0.request.jobId == event.job.id }
+            let grant = index.map { state.pendingAdmissions.remove(at: $0) } ?? state.grants[event.job.id]
+            let held = event.job.state == .queued && (grant?.held ?? state.held.contains(event.job.id))
+            observe(&state, event: event, grant: grant, held: held)
             publish(state)
-            return (true, stamp?.admission == .hold, stamp, state.observers)
+            return (true, held, grant?.decision, state.observers)
         }
         guard forward else { return }
         for observer in observers { observer.jobChanged(event: event) }
         inbox.yield(.event(event, held: held, admission: stamp))
     }
 
-    static func matches(_ request: JobAdmissionRequest, _ job: JobRecord) -> Bool {
-        request.kind == job.kind && request.label == job.label && request.operationId == job.operationId
-            && request.idempotencyKey == job.idempotencyKey
-    }
 }

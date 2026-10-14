@@ -1315,3 +1315,27 @@ no generation lease after heat rises. Read, update and publication are serialize
 across concurrent notification callbacks. Measured hardware behavior remains #509;
 policy tests do not qualify unavailable 16 GB hardware. See
 `docs/m3/562-thermal-coordination.md`.
+
+**Amended 2026-10-14 (#592):** Export/import release order uses a monotonically
+stamped admission sequence shared across document bridges, rather than callback
+arrival order. The oldest pending held request participates before its first
+queued event arrives. Normal-pressure recovery preserves that order too.
+
+- A five-second registration delay triggers an authoritative own-registry
+  snapshot outside bridge, admission and engine locks. Age never discards a
+  grant. Each callback carries an engine-generated registry UUID and job UUID;
+  snapshots match both identity and current event sequence, then revalidate a
+  per-candidate local mutation epoch because release does not emit an event.
+- Pending registrations are bounded to 64 per bridge. Saturation refuses new
+  requests instead of dropping existing counts. A matching open registry can
+  prove an old registration absent; a different or closed registry cannot.
+  A failed hold release remains counted until the authoritative state shows
+  completion or absence; already-running work keeps its slot.
+- The provisional unbounded render hold above is superseded: warning pressure
+  and serious thermal state may hold the oldest export/import behind visible
+  terrain for at most one second. After that it may overlap the visible render,
+  while exports/imports remain serialized. No render cancellation, quality
+  change or memory-cap waiver follows from that bound. Actual native resource
+  reservations and recovery remain #639.
+
+See `docs/m3/592-admission-order.md` and `592-registry-snapshot.md`.

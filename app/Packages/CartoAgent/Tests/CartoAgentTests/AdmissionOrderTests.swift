@@ -5,6 +5,10 @@ import Testing
 @testable import CartoAgent
 
 struct AdmissionOrderTests {
+    private static func wait(_ semaphore: DispatchSemaphore) -> Bool {
+        semaphore.wait(timeout: .now() + 2) == .success
+    }
+
     @Test(arguments: [MemoryPressureLevel.warning, .normal])
     func reverseInboxDeliveryCannotReleaseTheLaterAdmission(_ pressure: MemoryPressureLevel) async throws {
         let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(pressure),
@@ -72,7 +76,7 @@ struct AdmissionOrderTests {
         #expect(stale.released.isEmpty)
     }
 
-    @Test func aLateHeldEventAfterExpiryIsStillReleasedAfterCurrentWork() async throws {
+    @Test func aRealHeldRegistrationSurvivesDelayedDeliveryAndPreservesFIFO() async throws {
         let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(.warning),
                                               thermal: FakeThermalStateSource())
         let controls = [FakeJobControl(), FakeJobControl(), FakeJobControl()]
@@ -83,19 +87,137 @@ struct AdmissionOrderTests {
         let c = coordinator.attach(to: controls[2])
         defer { a.detach(); b.detach(); c.detach() }
         let jobs = ["a", "b", "c"].map { Coordination.job($0, state: .queued) }
+        controls[1].setAdmissionSnapshot(JobAdmissionSnapshot(registryId: "test-registry", sequence: 10, closed: false,
+                                                             jobs: [JobAdmissionEntry(job: jobs[1], held: true)]))
         #expect(a.admit(request: Coordination.admissionRequest(for: jobs[0]), live: []) == .admit)
         a.jobChanged(event: JobEvent(sequence: 1, job: jobs[0]))
         #expect(b.admit(request: Coordination.admissionRequest(for: jobs[1]), live: []) == .hold)
         #expect(c.admit(request: Coordination.admissionRequest(for: jobs[2]), live: []) == .hold)
         c.jobChanged(event: JobEvent(sequence: 1, job: jobs[2]))
-        #expect(await Coordination.eventually { coordinator.admission.current.heldExportOrImportCount == 1 })
+        #expect(await Coordination.eventually { await coordinator.snapshot().heldJobIDs == ["b", "c"] })
+        #expect(coordinator.admission.current.heldExportOrImportCount == 2)
         a.jobChanged(event: JobEvent(sequence: 2, job: Coordination.job("a", state: .completed)))
-        #expect(await Coordination.eventually { controls[2].released == ["c"] })
-        b.jobChanged(event: JobEvent(sequence: 1, job: jobs[1]))
-        #expect(await Coordination.eventually { await coordinator.snapshot().heldJobIDs == ["b"] })
-        #expect(controls[1].released.isEmpty)
-        c.jobChanged(event: JobEvent(sequence: 2, job: Coordination.job("c", state: .completed)))
         #expect(await Coordination.eventually { controls[1].released == ["b"] })
+        #expect(controls[2].released.isEmpty)
+        b.jobChanged(event: JobEvent(sequence: 1, job: jobs[1])) // actual delayed old queued callback
+        #expect(coordinator.admission.current.runningExportOrImportCount == 1)
+        #expect(coordinator.admission.current.heldExportOrImportCount == 1)
+        b.jobChanged(event: JobEvent(sequence: 11, job: Coordination.job("b", state: .completed)))
+        #expect(await Coordination.eventually { controls[2].released == ["c"] })
+    }
+
+    @Test func aRealRunningRegistrationIsNeverExpiredByAge() async throws {
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(.warning),
+                                              thermal: FakeThermalStateSource())
+        let first = FakeJobControl()
+        let second = FakeJobControl()
+        let a = EngineJobBridge(coordinator: coordinator, control: first, admission: coordinator.admission,
+                                pendingAdmissionMaxAge: .milliseconds(100))
+        a.start(control: first)
+        let b = coordinator.attach(to: second)
+        defer { a.detach(); b.detach() }
+        first.setAdmissionSnapshot(JobAdmissionSnapshot(registryId: "test-registry", sequence: 10, closed: false,
+                                                        jobs: [JobAdmissionEntry(job: Coordination.job("a", state: .running), held: false)]))
+        #expect(a.admit(request: Coordination.admissionRequest(for: Coordination.job("a", state: .queued)), live: []) == .admit)
+        let waiting = Coordination.job("b", state: .queued)
+        #expect(b.admit(request: Coordination.admissionRequest(for: waiting), live: []) == .hold)
+        b.jobChanged(event: JobEvent(sequence: 1, job: waiting))
+        #expect(await Coordination.eventually { await coordinator.snapshot().liveJobIDs.contains("a") })
+        #expect(second.released.isEmpty && coordinator.admission.current.runningExportOrImportCount == 1)
+        a.jobChanged(event: JobEvent(sequence: 11, job: Coordination.job("a", state: .completed)))
+        #expect(await Coordination.eventually { second.released == ["b"] })
+    }
+
+    @Test func aReplacementRegistryCannotProveAnOlderGrantedRequestAbsent() async throws {
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(.warning),
+                                              thermal: FakeThermalStateSource())
+        let first = FakeJobControl()
+        first.setAdmissionSnapshot(JobAdmissionSnapshot(registryId: "replacement", sequence: 10, closed: false, jobs: []))
+        let a = EngineJobBridge(coordinator: coordinator, control: first, admission: coordinator.admission,
+                                pendingAdmissionMaxAge: .milliseconds(50))
+        a.start(control: first)
+        defer { a.detach() }
+        #expect(a.admit(request: Coordination.admissionRequest(for: Coordination.job("old", state: .queued)), live: []) == .admit)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(coordinator.admission.current.runningExportOrImportCount == 1)
+        first.setAdmissionSnapshot(JobAdmissionSnapshot(registryId: "test-registry", sequence: 10, closed: true, jobs: []))
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(coordinator.admission.current.runningExportOrImportCount == 1)
+    }
+
+    @Test func pendingSaturationRefusesWithoutDiscardingGrantedWork() async throws {
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let control = FakeJobControl()
+        let bridge = coordinator.attach(to: control)
+        defer { bridge.detach() }
+        for index in 0..<EngineJobBridge.pendingAdmissionLimit {
+            #expect(bridge.admit(request: Coordination.admissionRequest(for: Coordination.job("pending-\(index)", state: .queued)), live: []) == .admit)
+        }
+        let refused = bridge.admit(request: Coordination.admissionRequest(for: Coordination.job("overflow", state: .queued)), live: [])
+        guard case .refuse(let reason) = refused else { Issue.record("overflow must refuse new work"); return }
+        #expect(reason.contains("pending registration limit"))
+        #expect(coordinator.admission.current.runningExportOrImportCount == EngineJobBridge.pendingAdmissionLimit)
+    }
+
+    @Test func aFalseReleaseForAlreadyRunningWorkKeepsItsSlot() async throws {
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(.warning),
+                                              thermal: FakeThermalStateSource())
+        let control = FakeJobControl()
+        let bridge = coordinator.attach(to: control)
+        defer { bridge.detach() }
+        #expect(bridge.admit(request: Coordination.admissionRequest(for: Coordination.job("a", state: .queued)), live: []) == .admit)
+        bridge.jobChanged(event: JobEvent(sequence: 1, job: Coordination.job("a", state: .queued)))
+        #expect(bridge.admit(request: Coordination.admissionRequest(for: Coordination.job("b", state: .queued)), live: []) == .hold)
+        bridge.jobChanged(event: JobEvent(sequence: 2, job: Coordination.job("b", state: .queued)))
+        #expect(await Coordination.eventually { await coordinator.snapshot().heldJobIDs == ["b"] })
+        control.markNotHeld("b")
+        control.setAdmissionSnapshot(JobAdmissionSnapshot(registryId: "test-registry", sequence: 10, closed: false,
+                                                          jobs: [JobAdmissionEntry(job: Coordination.job("b", state: .running), held: false)]))
+        bridge.jobChanged(event: JobEvent(sequence: 3, job: Coordination.job("a", state: .completed)))
+        #expect(await Coordination.eventually { await coordinator.snapshot().heldJobIDs.isEmpty })
+        #expect(coordinator.admission.current.runningExportOrImportCount == 1)
+        #expect(bridge.admit(request: Coordination.admissionRequest(for: Coordination.job("c", state: .queued)), live: []) == .hold)
+        bridge.jobChanged(event: JobEvent(sequence: 11, job: Coordination.job("c", state: .queued)))
+        #expect(await Coordination.eventually { await coordinator.snapshot().heldJobIDs == ["c"] })
+        #expect(control.released.isEmpty)
+        bridge.jobChanged(event: JobEvent(sequence: 12, job: Coordination.job("b", state: .completed)))
+        #expect(await Coordination.eventually { control.released == ["c"] })
+    }
+
+    @Test func aStaleHeldSnapshotCannotOverwriteALocalReleaseWithoutAnEvent() async throws {
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(.warning),
+                                              thermal: FakeThermalStateSource())
+        let control = FakeJobControl()
+        let bridge = coordinator.attach(to: control)
+        defer { bridge.detach() }
+        let entered = DispatchSemaphore(value: 0)
+        let returning = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        defer { returning.signal() }
+        let stale = JobAdmissionSnapshot(registryId: "test-registry", sequence: 2, closed: false,
+                                         jobs: [JobAdmissionEntry(job: Coordination.job("b", state: .queued), held: true)])
+        control.setSnapshotReader {
+            entered.signal()
+            returning.wait()
+            finished.signal()
+            return stale
+        }
+        #expect(bridge.admit(request: Coordination.admissionRequest(for: Coordination.job("a", state: .queued)), live: []) == .admit)
+        bridge.jobChanged(event: JobEvent(sequence: 1, job: Coordination.job("a", state: .queued)))
+        #expect(bridge.admit(request: Coordination.admissionRequest(for: Coordination.job("b", state: .queued)), live: []) == .hold)
+        bridge.jobChanged(event: JobEvent(sequence: 2, job: Coordination.job("b", state: .queued)))
+        control.markNotHeld("b")
+        bridge.jobChanged(event: JobEvent(sequence: 3, job: Coordination.job("a", state: .completed)))
+        #expect(await Task.detached { Self.wait(entered) }.value)
+        // A release changes held->in-flight without an engine event/sequence change.
+        bridge.markReleased("b")
+        returning.signal()
+        #expect(await Task.detached { Self.wait(finished) }.value)
+        #expect(await Coordination.eventually { !bridge.isReconciling })
+        #expect(coordinator.admission.current.runningExportOrImportCount == 1)
+        #expect(coordinator.admission.current.heldExportOrImportCount == 0)
+        #expect(await coordinator.snapshot().heldJobIDs.isEmpty)
     }
 
     @Test func repeatedVisibleRendersCannotStarveAnExportOrCancelTheCanvas() async throws {

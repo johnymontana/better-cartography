@@ -85,6 +85,8 @@ public actor ResourceCoordinator {
         weak var bridge: EngineJobBridge?
         var liveOrder: [String] = []
         var live: [String: JobRecord] = [:]
+        var sequences: [String: UInt64] = [:]
+        var terminalOrder: [String] = []
     }
 
     private struct HeldJob: Equatable {
@@ -476,6 +478,19 @@ public actor ResourceCoordinator {
             jobChanged(id, event, held: held, admission: admission)
         case .admissionsChanged:
             releaseHeld()
+        case .registrationAbsent(let jobID):
+            if var entry = bridges[id] {
+                entry.live.removeValue(forKey: jobID)
+                entry.liveOrder.removeAll { $0 == jobID }
+                entry.terminalOrder.append(jobID)
+                while entry.terminalOrder.count > EngineJobBridge.pendingAdmissionLimit {
+                    entry.sequences.removeValue(forKey: entry.terminalOrder.removeFirst())
+                }
+                bridges[id] = entry
+            }
+            held.removeAll { $0.bridge == id && $0.jobID == jobID }
+            releaseHeld()
+            checkWaits()
         case .refused(let kind, let reason):
             guard bridges[id] != nil else { return }
             emit(.jobRefused(kind: kind, reason: reason))
@@ -501,9 +516,15 @@ public actor ResourceCoordinator {
         // Events of a detached (or never attached) bridge are stale.
         guard var entry = bridges[id] else { return }
         let job = event.job
+        guard (entry.sequences[job.id] ?? 0) < event.sequence else { return }
+        entry.sequences[job.id] = event.sequence
         let key = HeldJob(bridge: id, jobID: job.id,
                           sequence: stamp?.sequence ?? .max, admittedAt: stamp?.admittedAt ?? .now)
         if job.state.isTerminal {
+            entry.terminalOrder.append(job.id)
+            while entry.terminalOrder.count > EngineJobBridge.pendingAdmissionLimit {
+                entry.sequences.removeValue(forKey: entry.terminalOrder.removeFirst())
+            }
             entry.live.removeValue(forKey: job.id)
             entry.liveOrder.removeAll { $0 == job.id }
             held.removeAll { $0 == key }
@@ -540,8 +561,9 @@ public actor ResourceCoordinator {
     }
 
     /// FIFO is based on the sequence stamped under the shared admission lock, including
-    /// earlier requests whose queued event has not reached this actor. A missing pending
-    /// registration expires and wakes us; a later matching held event remains releasable.
+    /// earlier requests whose queued event has not reached this actor. Authoritative
+    /// own-registry reconciliation can prove an absent registration and wake us; delayed
+    /// or running registrations retain their slots. A later held event stays releasable.
     private func releaseHeld() {
         while let job = held.first {
             let counts = admission.current
@@ -569,13 +591,10 @@ public actor ResourceCoordinator {
                 emit(.jobReleased(jobID: job.jobID))
                 if constrained { return }
             } else {
-                entry?.bridge?.forget(job.jobID)
-                if var entry {
-                    entry.live.removeValue(forKey: job.jobID)
-                    entry.liveOrder.removeAll { $0 == job.jobID }
-                    bridges[job.bridge] = entry
-                }
-                checkWaits()
+                entry?.bridge?.releaseUncertain(job.jobID)
+                // A false release may be already-running work. Its slot remains
+                // occupied until snapshot reconciliation proves otherwise.
+                return
             }
         }
         renderHoldWake?.cancel()
