@@ -84,9 +84,40 @@ then fitted via the shared CLI capability (revision 11); its stored view is
 Full logs additionally include `/private/tmp/carto-659-clippy.log`,
 `/private/tmp/carto-659-workspace.log`, `/private/tmp/carto-659-bindings.log`,
 `/private/tmp/carto-659-app-build.log`, and
-`/private/tmp/carto-659-swift-full.log`. Actual native Tetons relief/refusal is
-pending the root agent's computer-use run. The issue remains open until exact
-merge CI/native receipt. No speculative failed-request eligibility policy changed.
+`/private/tmp/carto-659-swift-full.log`. The original failed full-Agent receipt is retained; the separate #662 correction
+passes 27 focused and the full 163-native/343-Agent suites. Integration of both
+branches still needs exact merge CI. No speculative failed-request eligibility
+policy changed.
+
+## Actual native computer-use receipt
+
+The root agent tested the frozen fresh app above on the actual **M3 Max, 64 GiB**,
+preserving **Better Cartography/com.bettercartography.app** identity. Only the
+existing approved DEBUG profile fixture key and ad-hoc signing were used in QA
+copies. The before/after debug dylib digest is identical; the full structured
+receipt is [`659-native-observations.json`](659-native-observations.json).
+
+The owned fitted Tetons map showed vectors and white terrain at the 33,986 ms
+observation. At 132,076 ms, its actual screenshot showed gray relief/vector
+layers and **Final relief ready**. This is an observed upper bound; exact
+completion time was not measured. Some combined accessibility caption text
+remained stale while the screenshot showed Final; no cause is inferred. Pan,
+explicit Zoom to Fit, native window zoom/restore retained compatible Final
+pixels with truthful “showing previous Final” rendering text. Undoing only the
+QA fit/pan returned the title clean; closing the owned map reduced its process
+CPU to 0.3%. Restored unknown documents were untouched.
+
+A separate owned Natural Earth vector fixture showed the typed Preview paused
+banner and Retry under the refused profile; explicit Retry stayed refused.
+Opening the same package in a recovery-profile process drew the vector map and
+removed the banner. This is separate-process recovery, not automatic in-process
+profile recovery. Model selection was unchanged and no inference occurred.
+
+Native functional acceptance passes with those limits. The real-core/provider
+regressions supply physical-lifetime proof; the GUI alone does not measure
+reservation release. Exact merge CI remains pending. Actual-model, human
+cartographic, formal latency/memory and **physical 16 GiB** qualification remain
+unmet by this receipt.
 
 ## Native steps
 

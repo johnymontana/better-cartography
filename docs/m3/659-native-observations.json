@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "source_head": "7aa1aba12a67d6aa75f69ed73d9c11c03105323a",
+  "source_tree": "f751d5f356d40ce38b5fc8a661518e9016d7cfc8",
+  "hardware": {
+    "chip": "Apple M3 Max",
+    "physical_memory_bytes": 68719476736,
+    "macos": "27.0.1"
+  },
+  "application_identity_preserved": {
+    "name": "Better Cartography",
+    "bundle_id": "com.bettercartography.app"
+  },
+  "build": {
+    "source_head": "7aa1aba12a67d6aa75f69ed73d9c11c03105323a",
+    "source_tree": "f751d5f356d40ce38b5fc8a661518e9016d7cfc8",
+    "app": "/private/tmp/bcarto-659-native-qa/Better Cartography.app",
+    "bundle_id": "com.bettercartography.app",
+    "name": "Better Cartography",
+    "executable": "Better Cartography",
+    "resource_fixture": null,
+    "debug": true,
+    "engine_static_sha256": "23a8b3649e5e8c7ece88c1579363905a961f35d20658155ff1d20c08c0a6802b",
+    "app_binary_sha256": {
+      "Better Cartography": "64568c4caa51da175f606d1bd34bb3bb1a2efcbe865df176dd655bd68ba1b5fd",
+      "Better Cartography.debug.dylib": "ed65c115f822ccd111fdc2fa37b4121771798a95a68da1791e3e6cee91638bb9",
+      "__preview.dylib": "879e56ab46b431e8ecf840a4a4822b16574958f30ebbc7b8f02fed82c74596f5"
+    },
+    "rust_checks": {
+      "top_level_passed": 1756,
+      "retained_ignored": 6,
+      "ignored_doctests": 2,
+      "strict_clippy": true
+    },
+    "native_tests_passed": 164,
+    "agent_full_status": "342 pass; 1 existing five-second reconciliation deadline race at ResourceCoordinatorRaceTests.swift:227",
+    "fixture_package": "/private/tmp/bcarto-659-native-qa/tetons.bcarto"
+  },
+  "recovery_bundle": {
+    "source": "/private/tmp/bcarto-659-native-qa/Better Cartography.app",
+    "app": "/private/tmp/bcarto-659-native-recovery/Better Cartography.app",
+    "source_receipt": "/private/tmp/bcarto-659-native-qa/build-receipt.json",
+    "bundle_id": "com.bettercartography.app",
+    "bundle_name": "Better Cartography",
+    "debug_profile_fixture": "/private/tmp/bcarto-639-qa/recovered.json",
+    "debug_dylib_sha256_before_resigning": "ed65c115f822ccd111fdc2fa37b4121771798a95a68da1791e3e6cee91638bb9",
+    "debug_dylib_sha256_after_resigning": "ed65c115f822ccd111fdc2fa37b4121771798a95a68da1791e3e6cee91638bb9",
+    "changes": "Only DEBUG CartoResourceProfileFixture Info.plist entry; ad-hoc re-signing changes embedded signatures; original application identity preserved."
+  },
+  "refusal_bundle": {
+    "app": "/private/tmp/bcarto-659-native-refusal/Better Cartography.app",
+    "source_receipt": "/private/tmp/bcarto-659-native-qa/build-receipt.json",
+    "bundle_name": "Better Cartography",
+    "bundle_id": "com.bettercartography.app",
+    "debug_profile_fixture": "/private/tmp/bcarto-639-qa/refused.json",
+    "debug_dylib_sha256": "ed65c115f822ccd111fdc2fa37b4121771798a95a68da1791e3e6cee91638bb9"
+  },
+  "vector_fixture": {
+    "cli": "/private/tmp/bcarto-659-native-qa/carto",
+    "cli_sha256": "f0596a0334e1f4093cb0ada280975e3b021fd17ae430d2d23de9a81897c7f360",
+    "steps": [
+      {
+        "argv": [
+          "new",
+          "/private/tmp/bcarto-659-native-qa/vector.bcarto",
+          "--name",
+          "M3 Native Vector",
+          "--crs",
+          "EPSG:8857"
+        ],
+        "exit": 0,
+        "stdout": "created /private/tmp/bcarto-659-native-qa/vector.bcarto\n"
+      },
+      {
+        "argv": [
+          "add",
+          "/private/tmp/bcarto-659-native-qa/vector.bcarto",
+          "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-659-native-capacity-recovery/testdata/natural-earth/ne_110m_admin_0_countries.geojson"
+        ],
+        "exit": 0,
+        "stdout": "added layer \u201cne_110m_admin_0_countries\u201d (vector) id=7b15757a-d2d8-4a23-b67f-8a99f102a00b\n"
+      },
+      {
+        "argv": [
+          "capability",
+          "invoke",
+          "/private/tmp/bcarto-659-native-qa/vector.bcarto",
+          "view.extent.set_to_data"
+        ],
+        "exit": 0,
+        "stdout": "{\"outcome\":\"success\",\"revision\":3,\"result\":true,\"summary\":\"View fitted to data\"}\n"
+      }
+    ]
+  },
+  "observations": [
+    {
+      "action": "Open fitted owned Tetons; select Relief",
+      "package": "/private/tmp/bcarto-659-native-qa/tetons.bcarto",
+      "observed_at_ms_after_open": 8328,
+      "visual": "vectors visible; white terrain; Rendering final relief",
+      "cell_m": 30,
+      "scale_denominator": 100000
+    },
+    {
+      "action": "Observe actual canvas",
+      "observed_at_ms_after_open": 33986,
+      "visual": "vectors visible; white terrain; Rendering final relief"
+    },
+    {
+      "action": "Observe actual canvas",
+      "observed_at_ms_after_open": 132076,
+      "visual": "gray Tetons relief with vector overlays; Final relief ready",
+      "timing_interpretation": "Ready first observed at this upper bound, after last not-ready observation; exact completion time not measured",
+      "accessibility_limit": "Combined AX inspector caption remained Rendering final relief while the screenshot visibly showed Final relief ready; no cause inferred"
+    },
+    {
+      "action": "Select Lakes then Relief",
+      "visual": "retained previous Final pixels during new rendering; inspector Rendering final relief showing previous Final"
+    },
+    {
+      "action": "Pan then native View > Zoom to Fit",
+      "visual": "map moved and fitted; previous compatible Final relief remained visible while work continued"
+    },
+    {
+      "action": "Native window zoom then restore",
+      "visual": "previous compatible relief remained visible at changed canvas size; no quality/profile downgrade"
+    },
+    {
+      "action": "Undo fit and pan",
+      "visual": "owned Tetons title returned clean; no save or discard prompt"
+    },
+    {
+      "action": "Close clean owned Tetons while superseded work existed",
+      "visual": "owned window closed; unrelated restored i518 left untouched",
+      "read_only_process_cpu_percent_after_close": 0.3,
+      "pid": 33329
+    },
+    {
+      "action": "Forced refusal; open owned vector package",
+      "visual": "white canvas; typed Preview paused banner with shared resources explanation and Retry Preview"
+    },
+    {
+      "action": "Click Retry Preview under same refused profile",
+      "visual": "same actionable refusal remains; no selected model or quality changed"
+    },
+    {
+      "action": "Open same owned vector package in recovery-profile process",
+      "visual": "world vector map visible; no resource banner",
+      "recovery_kind": "different process with recovered profile; not in-process automatic recovery"
+    },
+    {
+      "action": "Close owned QA packages",
+      "visual": "clean closes; unrelated restored i518 left untouched"
+    }
+  ],
+  "qualification": {
+    "native_functional": "passed with stated timing/accessibility limits",
+    "mock_model": false,
+    "actual_model_run": false,
+    "human_aesthetic_acceptance": false,
+    "physical_16gb_reference": "UNMET",
+    "formal_latency_or_memory_qualification": false,
+    "in_process_profile_recovery_tested": false,
+    "exact_merge_ci": "pending"
+  },
+  "proof_limits": "Physical allocation lifetime through cancellation is covered by real-provider/core tests; the GUI observations alone do not measure ledger release. No real-model, human aesthetic, or 16 GB qualification is inferred."
+}
