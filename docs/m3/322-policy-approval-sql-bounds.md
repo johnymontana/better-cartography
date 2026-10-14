@@ -76,10 +76,35 @@ ADR 0012 gains the dated block "Amended 2026-10-13 (#322)" under "Effect classes
 
 ## Verification
 
-See the PR body for the final command list and results (fmt, clippy, workspace tests,
-`cargo test -p carto-session policy`, `cargo test -p carto-data one_select`, the schema
-checks, `make bench-scene-ab BASE=1c928cb`, the CLI smoke and `make bindings && make app &&
-make app-test`).
+Run on the M3 Max dev machine (macOS 27.0.1, Xcode 27.0), rebased on `origin/main` a0771af
+(#533 and #543 merged):
+
+- From `engine/`: `cargo fmt --all --check` (clean); `cargo clippy --workspace
+  --all-targets -- -D warnings` (clean); `cargo test --workspace` (exit 0, every test
+  binary ok); `cargo test -p carto-session policy` (13 passed);
+  `cargo test -p carto-data one_select` (3 passed: `one_select_ast_nodes_are_pinned`,
+  `one_select_refuses_external_reads_and_other_tables`,
+  `one_select_guards_every_user_sql_caller`); `cargo run -p carto-session --example
+  capabilities -- --check` and `cargo run -p carto-core --example schemas -- --check`
+  (up to date).
+- `make bench-scene-ab BASE=a0771af` (the rebased base; 1c928cb's successor on main): all
+  four ok, build_scene 110m +3.4 %, render_rgba −0.3 %, build_scene 1M lines +1.4 %, first
+  frame 1M points −0.5 % (tolerance +10 %).
+- CLI smoke: `carto new /tmp/p322.bcarto --name Demo --crs EPSG:8857`, `carto add`
+  Natural Earth 110m countries; `carto capability check … layer.lock.set --args
+  '{"layer_id":…,"locked":true}'` → `needs_approval`, `policy.protection_change`, a 64-hex
+  id; `invoke` without `--approval` → the same `needs_approval` (exit 1, nothing saved);
+  `--approval 0000` → `needs_approval` again (exit 1); `--approval <id>` → `success`,
+  revision 3, and `layer.tree.list` reads `locked: true` from the saved package;
+  `carto sql --db …/data.duckdb "SELECT * FROM read_csv('/etc/passwd')"` → refused ("SQL can
+  only read the layer's own tables: it reads the table function read_csv()"), `FROM
+  '/etc/passwd'` refused, `INSTALL httpfs` refused, `SELECT count(*) … FROM
+  ne_110m_admin_0_countries` → 177; `carto render` and `carto export` wrote the PNG (looked
+  at: Equal Earth world, as before) and SVG.
+- From the root: `make bindings` (exit 0), `make app` (`BUILD SUCCEEDED`; the generated Swift
+  has `invokeRequest`, `pendingApprovalsJson`, `grantApproval`, `revokeApproval`,
+  `grantScopeJson`), `make app-test` (`TEST SUCCEEDED`).
+- Not run here: `scripts/local-ci.sh` (the orchestrator runs it before merging).
 
 ## Deferred (not done here, by design)
 
