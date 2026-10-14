@@ -679,12 +679,9 @@ impl Engine {
     fn replace_session(&self, session: Session) -> Result<(), EngineError> {
         self.with(|s| {
             s.replace_document(session)?;
-            // A failed preflight preserves the previous visible-frame receipt.
-            self.begin_native_frame();
             // Legacy native New/Open starts a manual caller, as before. Shared
             // registry replacement retains its CLI/agent invocation origin.
             s.set_change_origin(carto_session::ChangeOrigin::Manual);
-            self.jobs.set(s.jobs());
             Ok(())
         })
     }
@@ -741,7 +738,16 @@ impl Engine {
         mut s: std::sync::MutexGuard<'_, Session>,
         f: impl FnOnce(&mut Session) -> T,
     ) -> T {
+        let previous_registry = s.jobs();
         let result = f(&mut s);
+        let current_registry = s.jobs();
+        if !std::sync::Arc::ptr_eq(&previous_registry, &current_registry) {
+            // Every replacement route, including shared JSON adapters and
+            // same-UUID Revert, invalidates old frame completion and recovery.
+            // A rejected replacement keeps both the registry and receipt.
+            self.begin_native_frame();
+            self.jobs.set(current_registry);
+        }
         // No history transaction is ever open between two engine calls.
         debug_assert!(!s.history_is_open(), "a transaction outlived its call");
         self.queue_events(&mut s);

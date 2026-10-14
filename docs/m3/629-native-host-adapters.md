@@ -172,6 +172,12 @@ a successful replacement clears it. The added FFI regression holds a running
 job, verifies that both document identity and refusal receipt survive rejection,
 then completes the job and verifies a quiescent replacement clears the receipt.
 The two existing replacement tests now check the returned `Result` explicitly.
+Peer review caught shared JSON replacement routes bypassing the legacy native
+replacement helper. Frame invalidation and the registry mirror now update at the
+common locked engine boundary when the actual registry instance changes. Six
+invocation routes are covered for rejected and successful blank replacement,
+with late old-frame completion rejected; a separate same-UUID package reopen
+regression prevents document identity alone from hiding an incarnation change.
 
 The hostless test target compiles the actual native source dependencies,
 including the resource status view, while excluding the application entry point

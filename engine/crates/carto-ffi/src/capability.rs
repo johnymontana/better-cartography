@@ -92,7 +92,6 @@ impl Engine {
             {
                 Ok(request) => self.with(|s| {
                     let outcome = s.invoke(request);
-                    self.jobs.set(s.jobs());
                     Ok(outcome)
                 })?,
                 Err(invalid) => invalid,
@@ -116,7 +115,6 @@ impl Engine {
         let outcome = match InvokeRequest::from_request_json(&request_json) {
             Ok(request) => self.with(|s| {
                 let outcome = s.invoke(request);
-                self.jobs.set(s.jobs());
                 Ok(outcome)
             })?,
             Err(invalid) => invalid,
@@ -746,7 +744,6 @@ impl Engine {
                 Some(target) => s.invoke_for_document(target, request),
                 None => s.invoke(request),
             };
-            self.jobs.set(s.jobs());
             // Event origins are stamped at drain time. Queue before restoring
             // the previous caller; the enclosing with drains nothing again.
             s.set_change_origin(carto_session::ChangeOrigin::Agent);
