@@ -1,8 +1,224 @@
 # Agent evals
 
-Task files in `tasks/` describe a prompt, a fixture project and assertions.
-`carto eval --provider <name>` (M3) runs them headless; CI gates on the
-bundled model's pass rate. See `tasks/001-import-and-style.yaml` for the shape.
+An eval task describes a fixture project, the files a run reads, what the user says and
+does, and what must hold when the run ends. Tasks are data: every assertion is an
+inspection of the capability manifest with a JSON pointer and an expected value, a file
+check, or an image scored by a named perceptual metric. No task contains code.
+
+- `tasks/*.yaml`: tasks, schema [`schemas/eval-task.schema.json`](../schemas/eval-task.schema.json).
+- `fixtures/*.fixture.yaml`: fixture recipes, schema
+  [`schemas/eval-fixture.schema.json`](../schemas/eval-fixture.schema.json). Each one
+  generates a package `fixtures/<id>.bcarto`, which is never committed.
+
+Both schemas are generated from the Rust types in `engine/crates/carto-core/src/eval.rs`
+(`cargo run -p carto-core --example schemas`); the checks beyond the schema live in
+`engine/crates/carto-session/src/eval.rs`. The split follows `docs/m3-readiness-review.md`
+§3.7: `carto eval` (Rust) owns the schema, the fixtures and the assertions; the headless
+runner (#331) owns inference only and never evaluates an assertion.
+
+## Commands
+
+From `engine/`:
+
+```sh
+cargo run -p carto-cli -- eval validate                  # every task and recipe
+cargo run -p carto-cli -- eval validate ../evals/tasks/001-import-and-style.yaml
+cargo run -p carto-cli -- eval validate --json           # [{"file": …, "problems": […]}]
+cargo run -p carto-cli -- eval fixture                   # every recipe → evals/fixtures/<id>.bcarto
+cargo run -p carto-cli -- eval fixture empty --out /tmp  # → /tmp/empty.bcarto
+cargo run -p carto-cli -- eval fixture --check           # regenerate in a temp dir, compare hashes
+```
+
+The repository root is found above the first path (or the current directory); pass
+`--root <dir>` to name it. `validate` prints one line per problem,
+`<file>:<pointer> <code> <message>`, and exits 1 on any. `fixture` prints
+`wrote <package> project_sha256 <hex>`; `--check` prints `ok <id> project_sha256 <hex>`
+or the differing hashes and exits 1 when a regeneration differs from the recipe's record.
+The same checks are manifest operations, so the agent and `carto capability invoke`
+reach them too: `agent_eval_task_check` (an inspection; it reads no document state) and
+`agent_eval_fixture_run` (writes a package, effect file overwrite).
+
+## Task schema, version 1
+
+```yaml
+schema_version: 1                 # anything else is refused (code schema_version)
+id: 001-import-and-style          # = the file name without .yaml
+title: One line saying what the task exercises
+domain: style                     # a manifest domain: an operation id's first segment
+fixture: empty                    # recipe id: evals/fixtures/empty.fixture.yaml
+inputs:                           # files the run reads, relative to the repository root
+  - path: testdata/natural-earth/ne_110m_admin_0_countries.geojson
+    sha256: "6866c877…"           # quote it: YAML reads an all-digit hash as a number
+preconditions: []                 # assertions that hold on the fixture before turn 0
+turns: […]                        # the user's side of the run, in order
+expected:
+  outcome: completed              # completed | clarification | proposal | refused | unavailable
+  assertions: […]                 # what holds on the saved package afterwards
+budgets:
+  wall_seconds: 120               # positive
+  tool_calls: 20                  # positive
+  repairs: 2                      # optional: argument repairs the runner may make
+provenance:
+  established_by: conformance     # conformance | cli_recipe
+  reference: layer_tree_list_matches_session   # the test name, or the docs path of the recipe
+```
+
+**inputs** pin each file by SHA-256. The Natural Earth files come from
+`testdata/fetch.sh`, which reads an unpinned upstream: when the file changes, validation
+fails with input_checksum on purpose, and the task is updated deliberately.
+
+### Turns
+
+```yaml
+turns:
+  - turn: prompt                  # the user's message
+    text: Import the countries file and colour countries by population.
+  - turn: host_context            # the app's selection and view change (#323)
+    context:
+      selected_layer_ids: ["0b6f1c3e-6f4e-4c55-9d43-2a1c7b1f8e10"]
+      selected_feature_ids: [["0b6f1c3e-6f4e-4c55-9d43-2a1c7b1f8e10", 12]]   # [layer_id, feature_id]
+      selected_label_ids: []                                               # [layer_id, feature_id]
+      view_extent: {min_x: -2.0e7, min_y: -1.0e7, max_x: 2.0e7, max_y: 1.0e7}  # map CRS units
+      canvas_size: [1200, 800]                                             # points
+      # document_id and revision are optional: left out, the runner fills them from
+      # the open session (a fixture's document id is new each time it is generated).
+  - turn: manual                  # the user edits through the app's own controls
+    operation_id: layer.opacity.set
+    arguments: {layer_id: "…", opacity: 0.5}
+  - turn: approval                # the answer to an approval prompt (#322)
+    scope: export.map.export      # the operation id of the needs_approval outcome
+    answer: approve               # approve | deny
+    arguments_subset: {format: png}   # optional: the call's arguments must contain these
+```
+
+A **host_context** record serializes as #323's HostContext does (pairs for feature and
+label ids, an extent object, a two-element canvas size), so the runner pushes it with
+Session::set_host_context after filling the document id and revision. A **manual** turn
+is applied by the harness through invoke with change origin manual, between model turns;
+its operation must be implemented. An **approval** turn answers the first needs_approval
+outcome whose scope is the turn's operation id (and whose arguments contain
+arguments_subset, when given); approvals are named by operation id, never by an approval
+id, which is a hash of the call and unknown until it happens. Its scope must be an
+operation that can need approval (not an inspection).
+
+### Assertions
+
+Three kinds, used in preconditions and in expected assertions:
+
+```yaml
+- assert: engine                  # engine state
+  operation_id: layer.tree.list   # an implemented inspection
+  arguments: {}                   # optional; validated against the row
+  pointer: /0/kind                # RFC 6901 JSON pointer into the success result; "" = all
+  expect:
+    equals: {value: vector}       # or count: {count: 1} | exists: {exists: true} | contains: {text: "…"}
+- assert: file                    # a file the run wrote, relative to its output directory
+  path: map.png
+  exists: true                    # default true; false asserts absence
+  sha256: "…"                     # optional
+  min_bytes: 1000                 # optional
+- assert: image                   # a rendering
+  operation_id: render.png.render # an implemented inspection that renders
+  arguments: {width: 1200, height: 800}
+  reference: golden/001.png       # relative to evals/
+  metric: dssim
+  threshold: 0.02                 # pass when the score is at most this; in (0, 1]
+```
+
+After a run, `carto eval` opens the saved package and evaluates each **engine** assertion
+by invoking the inspection and resolving the pointer in its success result: equals compares
+JSON, count is an array's length (or an object's field count), exists is whether the
+pointer resolves, contains is a substring of a string. **file** assertions are checked in
+the run's output directory. **image** assertions render through the named inspection and
+score the image with dssim, carto_testkit::golden::dssim over unpremultiplied RGBA8 at the
+reference's size (0 for identical images), exactly as the golden-image tests do; the
+golden convention, carto_testkit::golden::THRESHOLD, is 0.02.
+
+Validation refuses an operation id the manifest does not have, an action used as an
+assertion, and any row that is not implemented: a pending-adapter row names the issue that
+owes its adapter, an unavailable one its milestone, and `carto capability list --state
+implemented` lists what a task can use today. A task never asserts over an operation that
+does not exist yet; the assertion is added when its operation ships.
+
+### Problem codes
+
+schema_version, schema, unknown_operation, not_inspection, operation_unavailable,
+invalid_arguments, pointer, fixture_missing, fixture_hash, input_missing,
+input_checksum, reference_missing, threshold, approval_scope, budget. Each problem carries
+a JSON pointer into the document (for example /expected/assertions/0/operation_id).
+
+## Fixtures
+
+```yaml
+schema_version: 1
+id: empty
+package: fixtures/empty.bcarto    # always fixtures/<id>.bcarto, relative to evals/
+steps:                            # run in order on a new session (change origin cli)
+  - op: new                       # first, and only first: name and map CRS
+    name: Empty
+    crs: "EPSG:3857"
+  # - op: import                  # a file relative to the repository root
+  #   path: testdata/natural-earth/ne_110m_admin_0_countries.geojson
+  #   name: Countries
+  # - op: invoke                  # an implemented manifest operation; anything but
+  #   operation_id: …             # success or unchanged fails the generation
+  #   arguments: {}
+project_sha256: "eb549630…"       # what carto eval fixture prints
+```
+
+The recorded hash is reproducible by definition: the SHA-256 (lower-case hex) of the
+package's project.json, parsed, without document_id and parent_document_id, with every
+other UUID (layer ids, new in each generation) renumbered uuid-1, uuid-2, … in order of
+appearance, written as compact JSON in document order. The DuckDB file is never hashed:
+its bytes are not reproducible. A recipe that imports a raster records the raster's
+absolute path, so its hash is reproducible on one checkout only; vector imports are copied
+into the database and hash the same everywhere. Generation is fast (the empty fixture
+takes well under a second) and runs in CI through the carto-cli integration tests.
+
+## Where expected values come from
+
+Expected outcomes and values are established deterministically, never by a model:
+
+- **conformance**: a registry conformance test shows that the inspection an assertion
+  uses returns what the engine holds (for 001, layer_tree_list_matches_session in
+  carto-session's capability adapters);
+- **cli_recipe**: a recorded carto command line produces the expected state, for
+  example, for 001: generate the empty fixture, `carto add` the countries file, and
+  `carto capability invoke <package> layer.tree.list` reports one layer of kind vector.
+
+A real-model run (#511 qualification, the #48 corpus) is evidence about a model, scored
+against these expectations; its output is never the source of an expectation, and a task
+is never edited to match what a model did.
+
+## The runner contract: `carto eval run` (#331)
+
+Not implemented here; #331 adds it, with this protocol (version 1). The harness prepares
+the fixture, runs the turns through a runner executable, then evaluates the assertions
+itself:
+
+```sh
+carto eval run --runner <executable> --task <file> [--out <dir>]
+```
+
+The harness generates the task's fixture, spawns the runner with the package path, and
+exchanges JSON lines, each an object with "protocol": 1 and a "type":
+
+```text
+harness → runner (stdin)
+  {"protocol":1,"type":"start","task_id":"001-import-and-style","package":"/…/empty.bcarto","out_dir":"/…/out"}
+  {"protocol":1,"type":"turn","index":0,"turn":{"turn":"prompt","text":"…"}}
+  {"protocol":1,"type":"stop"}
+runner → harness (stdout)
+  {"protocol":1,"type":"event","kind":"tool_call","revision":3,"operation_id":"layer.tree.list","payload":{…}}
+      kind: text | tool_call | tool_result | needs_approval | job; revision, operation_id and
+      approval_scope are present when they apply
+  {"protocol":1,"type":"done","outcome":"completed","revision":5,"tool_calls":7,"wall_ms":41250}
+      outcome: completed | clarification | proposal | refused | unavailable
+```
+
+Turns are sent in order. The harness never sends weights, prompts beyond the task's turns,
+or network access; the runner never evaluates assertions. The done outcome is compared with
+expected.outcome; refused and unavailable tasks never count as successes in #48's rate.
 
 ## Fixture packs
 
