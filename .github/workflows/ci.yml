@@ -122,8 +122,9 @@ jobs:
       - name: Scene regression gate
         if: github.event_name == 'pull_request'
         run: |
-          # The checkout is GitHub's merge commit; its first parent is the base.
-          base=$(git cat-file -p HEAD | awk '/^parent /{ print $2; exit }')
+          # Hosted CI tests one merge. Local CI may test a train, whose original
+          # main precedes every merge, including an engine change before a docs PR.
+          base=${CARTO_LOCAL_CI_BASE_SHA:-$(git cat-file -p HEAD | awk '/^parent /{ print $2; exit }')}
           git fetch --no-tags --depth=1 origin "$base"
           if git diff --quiet "$base" HEAD -- engine vendor; then
             echo "The engine is unchanged against $base: nothing to compare."

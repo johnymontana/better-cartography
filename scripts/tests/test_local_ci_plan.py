@@ -1,6 +1,8 @@
 """Decisions made by scripts/local-ci.sh: app-job skipping and generated job scripts."""
 import importlib.util
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -104,6 +106,62 @@ class GeneratedSteps(unittest.TestCase):
         self.assertNotIn("\ncargo test --workspace\n", engine)
         self.assertIn("engine: Test (nextest)", engine)
         self.assertIn("scripts/bench-scene-ab.sh", engine)
+
+
+class WholeTrainSceneBase(unittest.TestCase):
+    """Execute the actual generated gate against real merge parents, without builds."""
+
+    def test_an_engine_change_before_a_final_docs_pr_uses_original_main(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+            git("init", "-q", "-b", "main")
+            git("config", "user.name", "CI fixture")
+            git("config", "user.email", "ci-fixture@example.invalid")
+            (root / "engine").mkdir()
+            (root / "engine/value").write_text("before\n")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            git("checkout", "-qb", "engine-pr")
+            (root / "engine/value").write_text("after\n")
+            git("commit", "-qam", "engine change")
+            git("checkout", "-q", "main")
+            git("merge", "-q", "--no-ff", "-m", "first PR", "engine-pr")
+            first_merge = git("rev-parse", "HEAD")
+            git("checkout", "-qb", "docs-pr", base)
+            (root / "docs.md").write_text("documentation\n")
+            git("add", "docs.md")
+            git("commit", "-qm", "docs change")
+            git("checkout", "-q", "main")
+            git("merge", "-q", "--no-ff", "-m", "final PR", "docs-pr")
+            self.assertEqual(git("rev-parse", "HEAD^"), first_merge)
+            # The old gate would skip: the last PR changes no engine file.
+            self.assertEqual(subprocess.run(["git", "diff", "--quiet", "HEAD^", "HEAD", "--", "engine"], cwd=root).returncode, 0)
+            git("remote", "add", "origin", str(root))
+            scripts = root / "scripts"
+            scripts.mkdir()
+            receipt = root / "comparison-base"
+            bench = scripts / "bench-scene-ab.sh"
+            bench.write_text('#!/bin/bash\nset -eu\nprintf "%s\\n" "$1" > comparison-base\n')
+            bench.chmod(0o755)
+            workflow = Path(__file__).parents[2] / ".github/workflows/ci.yml"
+            out = root / "generated"
+            plan.generate_steps(workflow, out)
+            engine_script = (out / "steps-engine.sh").read_text()
+            start = 'echo "::group::engine: Scene regression gate"'
+            end = 'echo "::endgroup:: engine: Scene regression gate'
+            gate = engine_script.split(start, 1)[1].split(end, 1)[0]
+            prefix = 'set -euo pipefail\nROOT="$PWD"\nwait_for_quiet() { :; }\n'
+            env = {**os.environ, "RUNNER_TEMP": str(root), "CARTO_LOCAL_CI_BASE_SHA": base}
+            subprocess.run(["bash", "-c", prefix + gate], cwd=root, env=env, check=True, capture_output=True, text=True)
+            self.assertEqual(receipt.read_text().strip(), base)
+            # Without the local override, hosted CI keeps the immediate merge base.
+            receipt.unlink()
+            env.pop("CARTO_LOCAL_CI_BASE_SHA")
+            subprocess.run(["bash", "-c", prefix + gate], cwd=root, env=env, check=True, capture_output=True, text=True)
+            self.assertFalse(receipt.exists())
 
 
 if __name__ == "__main__":
