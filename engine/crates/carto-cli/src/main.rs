@@ -3243,3 +3243,110 @@ mod pmtiles_cli_tests {
         }
     }
 }
+
+/// Every `carto` subcommand has a row in the capability manifest (#321, ADR
+/// 0012), and every CLI path a row cites exists: a new subcommand fails here
+/// until a row in `carto-session/src/capabilities/` cites it.
+#[cfg(test)]
+mod capability_coverage {
+    use std::collections::BTreeSet;
+
+    use clap::CommandFactory;
+
+    use super::Cli;
+
+    /// Collects every subcommand path into `all`, and into `needed` the ones
+    /// that need a row: each leaf, and each node that also runs on its own
+    /// (`carto crs <package>`, `carto layer <package> <layer> --opacity …`).
+    fn walk(
+        cmd: &clap::Command,
+        prefix: &str,
+        needed: &mut BTreeSet<String>,
+        all: &mut BTreeSet<String>,
+    ) {
+        for sub in cmd.get_subcommands().filter(|s| s.get_name() != "help") {
+            let path = if prefix.is_empty() {
+                sub.get_name().to_string()
+            } else {
+                format!("{prefix} {}", sub.get_name())
+            };
+            all.insert(path.clone());
+            let leaf = sub.get_subcommands().all(|s| s.get_name() == "help");
+            if leaf || sub.is_args_conflicts_with_subcommands_set() {
+                needed.insert(path.clone());
+            }
+            walk(sub, &path, needed, all);
+        }
+    }
+
+    #[test]
+    fn walk_needs_leaves_and_runnable_groups() {
+        let cmd = clap::Command::new("carto")
+            .subcommand(clap::Command::new("leaf"))
+            .subcommand(clap::Command::new("group").subcommand(clap::Command::new("child")))
+            .subcommand(
+                clap::Command::new("both")
+                    .args_conflicts_with_subcommands(true)
+                    .arg(clap::Arg::new("package"))
+                    .subcommand(
+                        clap::Command::new("sub")
+                            .subcommand(clap::Command::new("deep"))
+                            .subcommand(clap::Command::new("deeper")),
+                    ),
+            )
+            .subcommand(clap::Command::new("help"));
+        let mut needed = BTreeSet::new();
+        let mut all = BTreeSet::new();
+        walk(&cmd, "", &mut needed, &mut all);
+        assert_eq!(
+            needed.iter().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "both",
+                "both sub deep",
+                "both sub deeper",
+                "group child",
+                "leaf"
+            ]
+        );
+        assert_eq!(
+            all.iter().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "both",
+                "both sub",
+                "both sub deep",
+                "both sub deeper",
+                "group",
+                "group child",
+                "leaf"
+            ]
+        );
+    }
+
+    #[test]
+    fn cli_subcommands_have_capability_rows() {
+        let mut needed = BTreeSet::new();
+        let mut all = BTreeSet::new();
+        walk(&Cli::command(), "", &mut needed, &mut all);
+        for path in ["layer", "crs", "layer move", "terrain project parameter"] {
+            assert!(needed.contains(path), "{path} is not enumerated");
+        }
+        let cited: BTreeSet<&str> = carto_session::capabilities::manifest()
+            .iter()
+            .flat_map(|row| row.bindings.cli.iter().copied())
+            .collect();
+        let missing: Vec<&String> = needed
+            .iter()
+            .filter(|p| !cited.contains(p.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "carto subcommands without a capability row (cite them in a row's bindings.cli in \
+             carto-session/src/capabilities/): {missing:?}"
+        );
+        let unknown: Vec<&&str> = cited.iter().filter(|p| !all.contains(**p)).collect();
+        assert!(
+            unknown.is_empty(),
+            "capability rows cite carto subcommands that do not exist: {unknown:?}"
+        );
+    }
+}

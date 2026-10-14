@@ -9,6 +9,8 @@ the same definitions the engine uses:
 | `project.schema.json` | `project.json` in a `.bcarto` package |
 | `style.schema.json` | a vector layer's style, as `carto style get|set` reads and writes it |
 | `preset.schema.json` | a style preset file, `engine/crates/carto-core/assets/presets/*.json` |
+| `capabilities.json` | the capability manifest (#321, [ADR 0012](../docs/adr/0012-capability-registry-and-operation-contract.md)): every app operation with its stable id, arguments, units, availability, effect class and bindings |
+| `capabilities.schema.json` | the shape of `capabilities.json` |
 
 Do not edit them by hand. After changing a type they are derived from, run
 
@@ -18,6 +20,18 @@ cd engine && cargo run -p carto-core --example schemas
 
 and commit the result. `cargo test -p carto-core` and CI fail while a committed
 schema is stale; `--check` reports staleness without writing.
+
+`capabilities.json` and its schema come from the rows in
+`engine/crates/carto-session/src/capabilities/`; after changing a row, run
+
+```sh
+cd engine && cargo run -p carto-session --example capabilities
+```
+
+(`make schemas` runs both generators). `cargo test -p carto-session` fails while
+they are stale, and the capability tests in `carto-session`, `carto-ffi` and
+`carto-cli` fail while a Session method, FFI export, CLI subcommand or app menu
+action has no row.
 
 A schema checks shape, not meaning: most of what the engine checks beyond
 deserialization (`VectorStyle::validate`'s non-negative constant widths and

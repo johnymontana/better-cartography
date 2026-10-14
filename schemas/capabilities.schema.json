@@ -1,0 +1,921 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ManifestDocument",
+  "description": "The `schemas/capabilities.json` document.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "generated_by": {
+      "type": "string"
+    },
+    "units": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Unit"
+      }
+    },
+    "effects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Effect"
+      }
+    },
+    "availability_states": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "operations": {
+      "description": "Sorted by id.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Capability"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "generated_by",
+    "units",
+    "effects",
+    "availability_states",
+    "operations"
+  ],
+  "$defs": {
+    "Unit": {
+      "description": "The unit of a numeric argument or result. Ambiguous units are split into\nseparate arguments (`interval_m`, `interval_ft`) rather than a unit flag.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "none",
+            "millimetres",
+            "dpi",
+            "degrees",
+            "metres",
+            "international_feet",
+            "us_survey_feet",
+            "bytes",
+            "seconds"
+          ]
+        },
+        {
+          "description": "Device pixels of an image.",
+          "type": "string",
+          "const": "pixels"
+        },
+        {
+          "description": "Typographic points (1/72 inch): style lengths, canvas coordinates.",
+          "type": "string",
+          "const": "points"
+        },
+        {
+          "description": "Units of the map CRS (metres for most projected CRSs).",
+          "type": "string",
+          "const": "map_units"
+        },
+        {
+          "description": "The N of a scale 1 : N.",
+          "type": "string",
+          "const": "scale_denominator"
+        },
+        {
+          "description": "0 to 1.",
+          "type": "string",
+          "const": "fraction"
+        },
+        {
+          "description": "A web-map tile zoom level.",
+          "type": "string",
+          "const": "zoom_level"
+        }
+      ]
+    },
+    "Effect": {
+      "description": "What a row does to the user's work and machine: the policy classes #322\nenforces inside `invoke`.",
+      "oneOf": [
+        {
+          "description": "Reads only; no document, file or setting changes.",
+          "type": "string",
+          "const": "inspect"
+        },
+        {
+          "description": "A `Command` on the document's history: one undo step.",
+          "type": "string",
+          "const": "reversible_edit"
+        },
+        {
+          "description": "Removes or replaces user work, staged for approval under #322's\npolicy: an undoable edit that removes layers, columns or presets, or a\nsession replacement (open a package, start a blank project) that\ndiscards unsaved edits and history and is not undoable.",
+          "type": "string",
+          "const": "staged_destructive_edit"
+        },
+        {
+          "description": "Writes or replaces files outside the document's history (save,\nexport, package assets, deleting downloaded models).",
+          "type": "string",
+          "const": "file_overwrite"
+        },
+        {
+          "description": "Contacts the network (tiles, remote rasters, PMTiles, model weights).",
+          "type": "string",
+          "const": "download"
+        },
+        {
+          "description": "Changes session or app state outside the document's history and\nwrites no file: a setting, the selection, the comparison the canvas\nshows, or a running job or render (cancel, retry). Never undoable.",
+          "type": "string",
+          "const": "settings_change"
+        },
+        {
+          "description": "Needs the user in an AppKit flow: a picker, a panel, OS consent.",
+          "type": "string",
+          "const": "host_mediated"
+        }
+      ]
+    },
+    "Capability": {
+      "description": "One user-visible operation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "`domain.object.verb`; see [`ID_PATTERN`].",
+          "type": "string"
+        },
+        "version": {
+          "description": "Bumped only on an incompatible change of `arguments` or `result`.",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "domain": {
+          "$ref": "#/$defs/Domain"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Parameter"
+          }
+        },
+        "result": {
+          "$ref": "#/$defs/ValueType"
+        },
+        "availability": {
+          "$ref": "#/$defs/Availability"
+        },
+        "effect": {
+          "$ref": "#/$defs/Effect"
+        },
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Prerequisite"
+          }
+        },
+        "cancellable": {
+          "description": "Whether a started run can be cancelled (only `Job` rows).",
+          "type": "boolean"
+        },
+        "undoable": {
+          "description": "Whether a successful run is one undo step of the document.",
+          "type": "boolean"
+        },
+        "owner": {
+          "description": "The issue that owns this row's agent path (`#326`).",
+          "type": "string"
+        },
+        "tests": {
+          "description": "Names of existing Rust tests that exercise the operation's engine\npath; empty where none is known. Conformance tests (#43) add to it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "bindings": {
+          "$ref": "#/$defs/Bindings"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "domain",
+        "kind",
+        "summary",
+        "arguments",
+        "result",
+        "availability",
+        "effect",
+        "prerequisites",
+        "cancellable",
+        "undoable",
+        "owner",
+        "tests",
+        "bindings"
+      ]
+    },
+    "Domain": {
+      "description": "What part of the app a row belongs to; the first segment of its id.",
+      "type": "string",
+      "enum": [
+        "document",
+        "layer",
+        "view",
+        "projection",
+        "data",
+        "table",
+        "style",
+        "label",
+        "asset",
+        "render",
+        "export",
+        "terrain",
+        "tile",
+        "host",
+        "model",
+        "agent",
+        "job",
+        "capability"
+      ]
+    },
+    "Kind": {
+      "description": "How a row is used: read state, change it (or start a host flow), or\nstart work that reports progress and can outlive the call.",
+      "type": "string",
+      "enum": [
+        "inspect",
+        "action",
+        "job"
+      ]
+    },
+    "Parameter": {
+      "description": "One argument of a row.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "unit": {
+          "$ref": "#/$defs/Unit"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "doc": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "unit",
+        "required",
+        "doc"
+      ],
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "string"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "integer"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "number"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "boolean"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "`#rrggbb` or `#rrggbbaa`.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "color"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "An absolute local file path.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "path"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "An `http(s)://` URL or URL template.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "url"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A CRS definition: `EPSG:8857`, `ESRI:54030`, a PROJ string or WKT.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "crs"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A layer's UUID, as `layer.tree.list` reports it.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "layer_id"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A vector feature's id (its `rowid`), as `table.page.query` reports it.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "feature_id"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A terrain pipeline node's stable id.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "node_id"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A style or terrain preset id or name.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "preset_id"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "DuckDB SQL: an expression or condition, never a statement.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "sql"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "bytes"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "JSON valid against `schema`: a file under `schemas/`, optionally with\na `#/$defs/<Name>` fragment.",
+          "type": "object",
+          "properties": {
+            "schema": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "json"
+            }
+          },
+          "required": [
+            "type",
+            "schema"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "enum"
+            }
+          },
+          "required": [
+            "type",
+            "values"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "of": {
+              "$ref": "#/$defs/ValueType"
+            },
+            "type": {
+              "type": "string",
+              "const": "array"
+            }
+          },
+          "required": [
+            "type",
+            "of"
+          ]
+        },
+        {
+          "description": "A record without a published schema yet; `doc` describes its fields.\nSerialized as `shape` so that it never collides with a parameter's\nown `doc`.",
+          "type": "object",
+          "properties": {
+            "shape": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "object"
+            }
+          },
+          "required": [
+            "type",
+            "shape"
+          ]
+        }
+      ]
+    },
+    "ValueType": {
+      "description": "The type of an argument or result.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "string"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "integer"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "number"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "boolean"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "`#rrggbb` or `#rrggbbaa`.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "color"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "An absolute local file path.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "path"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "An `http(s)://` URL or URL template.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "url"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A CRS definition: `EPSG:8857`, `ESRI:54030`, a PROJ string or WKT.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "crs"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A layer's UUID, as `layer.tree.list` reports it.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "layer_id"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A vector feature's id (its `rowid`), as `table.page.query` reports it.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "feature_id"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A terrain pipeline node's stable id.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "node_id"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A style or terrain preset id or name.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "preset_id"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "DuckDB SQL: an expression or condition, never a statement.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "sql"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "bytes"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "JSON valid against `schema`: a file under `schemas/`, optionally with\na `#/$defs/<Name>` fragment.",
+          "type": "object",
+          "properties": {
+            "schema": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "json"
+            }
+          },
+          "required": [
+            "type",
+            "schema"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "enum"
+            }
+          },
+          "required": [
+            "type",
+            "values"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "of": {
+              "$ref": "#/$defs/ValueType"
+            },
+            "type": {
+              "type": "string",
+              "const": "array"
+            }
+          },
+          "required": [
+            "type",
+            "of"
+          ]
+        },
+        {
+          "description": "A record without a published schema yet; `doc` describes its fields.\nSerialized as `shape` so that it never collides with a parameter's\nown `doc`.",
+          "type": "object",
+          "properties": {
+            "shape": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "object"
+            }
+          },
+          "required": [
+            "type",
+            "shape"
+          ]
+        }
+      ]
+    },
+    "Availability": {
+      "description": "Whether the agent can call a row today, and who makes it callable.\n\n`Implemented` means an agent path through #43's `invoke` exists and is\ncovered by conformance tests; no row is `Implemented` until #43 and the\ndomain adapters land. #50 requires zero `PendingAdapter` rows.",
+      "oneOf": [
+        {
+          "description": "Callable through `invoke`, with conformance tests (#43).",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "implemented"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "description": "The operation exists in the engine, CLI or app; its agent adapter is\nowed by `owner` (an issue such as `#326`).",
+          "type": "object",
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "pending-adapter"
+            }
+          },
+          "required": [
+            "state",
+            "owner"
+          ]
+        },
+        {
+          "description": "Exists only through AppKit (a file picker, a window toggle): reached\nthrough the narrow native-host adapter (#326), never by simulated\nclicks, and reported to the user as a host step.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "host-only"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "description": "Not implemented in this build; `milestone` names where it ships. The\nagent reports it as unavailable and never fabricates it.",
+          "type": "object",
+          "properties": {
+            "milestone": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "unavailable"
+            }
+          },
+          "required": [
+            "state",
+            "milestone"
+          ]
+        }
+      ]
+    },
+    "Prerequisite": {
+      "description": "What must hold before a row can run; `invoke` (#43) reports an unmet one\nas `unavailable` or `needs_input`, never by trying.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "open_document",
+            "vector_layer",
+            "raster_layer",
+            "terrain_layer",
+            "metal_device",
+            "network",
+            "file_read",
+            "file_write"
+          ]
+        },
+        {
+          "description": "The document has a vector database (a vector layer was imported).",
+          "type": "string",
+          "const": "database"
+        },
+        {
+          "description": "The target layer, and every group it is in, is unlocked.",
+          "type": "string",
+          "const": "unlocked"
+        },
+        {
+          "description": "The document permits terrain authoring (not read-only or locked).",
+          "type": "string",
+          "const": "terrain_writable"
+        },
+        {
+          "description": "An explicit user decision in the app (a picker, a consent prompt).",
+          "type": "string",
+          "const": "user_consent"
+        }
+      ]
+    },
+    "Bindings": {
+      "description": "Where a row is reachable today, as strings the completeness tests check:\n\n- `session`: `\"Session.set_layer_opacity\"` or a free function\n  `\"search_crs\"` of `carto_session`;\n- `ffi`: `\"Engine.set_layer_opacity\"`, `\"PreparedClasses.feature_count\"`\n  or a free export `\"fit_view_extent\"` of `carto-ffi`;\n- `cli`: the space-joined `carto` subcommand path, `\"layer move\"`;\n- `native`: an app selector `\"MapDocument.importData\"`, a view/sheet\n  type `\"ExportSheet\"`, or for top-level code a Swift file `\"main.swift\"`.",
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ffi": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cli": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "native": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "session",
+        "ffi",
+        "cli",
+        "native"
+      ]
+    }
+  }
+}

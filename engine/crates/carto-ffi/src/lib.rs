@@ -27,6 +27,8 @@ pub use tiles::{
     TileUrlSpec, VectorTileSpec,
 };
 #[cfg(test)]
+mod capability_tests;
+#[cfg(test)]
 mod import_tests;
 mod style;
 mod table;
