@@ -1442,3 +1442,186 @@ impl crate::JobObserver for RecordingJobs {
         self.0.lock().unwrap().push(event.clone());
     }
 }
+
+#[derive(Default)]
+struct ResourceHost {
+    used: Arc<AtomicU64>,
+    worker_output: Arc<AtomicU64>,
+    refused: std::sync::atomic::AtomicBool,
+    epoch: AtomicU64,
+}
+#[derive(Debug)]
+struct ResourceGrant {
+    used: Arc<AtomicU64>,
+    worker_output: Arc<AtomicU64>,
+    bytes: u64,
+}
+impl carto_terrain::NativeResourceGrant for ResourceGrant {}
+impl Drop for ResourceGrant {
+    fn drop(&mut self) {
+        self.used.fetch_sub(self.bytes, Ordering::AcqRel);
+        if self.bytes == 4096 {
+            self.worker_output.fetch_sub(self.bytes, Ordering::AcqRel);
+        }
+    }
+}
+impl carto_terrain::NativeResourceAdmission for ResourceHost {
+    fn reserve(
+        &self,
+        request: carto_terrain::NativeResourceRequest,
+    ) -> Result<Arc<dyn carto_terrain::NativeResourceGrant>> {
+        if self.refused.load(Ordering::Acquire) {
+            return Err(TerrainReadError::ResourceRefused {
+                reason: "model weights occupy shared budget".into(),
+                scope_id: request.context.scope_id(),
+                capacity_epoch: self.epoch.load(Ordering::Acquire),
+            });
+        }
+        self.used.fetch_add(request.bytes, Ordering::AcqRel);
+        if request.bytes == 4096 {
+            self.worker_output
+                .fetch_add(request.bytes, Ordering::AcqRel);
+        }
+        Ok(Arc::new(ResourceGrant {
+            used: self.used.clone(),
+            worker_output: self.worker_output.clone(),
+            bytes: request.bytes,
+        }))
+    }
+    fn capacity_epoch(&self, _: u64) -> u64 {
+        self.epoch.load(Ordering::Acquire)
+    }
+}
+fn resource_scheduler(host: &Arc<ResourceHost>) -> Arc<TerrainScheduler> {
+    let budget = carto_terrain::TerrainMemoryBudget::new(8 << 20, 256 << 20).unwrap();
+    budget.install_resources(host.clone()).unwrap();
+    Arc::new(TerrainScheduler::with_budget(Backend::Cpu, budget, 8, 0).unwrap())
+}
+
+#[test]
+fn host_refusal_waits_for_capacity_and_covers_recovery_before_publication() {
+    bounded(|| {
+        let host = Arc::new(ResourceHost::default());
+        let scheduler = resource_scheduler(&host);
+        let (session, controller, id) = setup(scheduler.clone());
+        let context = carto_terrain::NativeResourceContext::preview();
+        let (wakeup, woke) = mpsc::channel();
+        controller.set_observer(Some(Arc::new(move || {
+            let _ = wakeup.send(());
+        })));
+        let refusal = || TerrainReadError::ResourceRefused {
+            reason: "model weights retained".into(),
+            scope_id: context.scope_id(),
+            capacity_epoch: 0,
+        };
+        controller.finish_error(id, channel(&controller, id), 0, refusal());
+        assert_eq!(
+            controller.statuses()[0].stage,
+            TerrainRenderStage::WaitingForCapacity
+        );
+        scheduler.budget().capacity_notifier().notify();
+        assert!(
+            woke.try_recv().is_err(),
+            "own cleanup cannot spin failed redraws"
+        );
+        host.epoch.store(1, Ordering::Release);
+        scheduler.budget().capacity_notifier().notify();
+        woke.recv_timeout(Duration::from_secs(2)).unwrap();
+        controller.finish_error(id, channel(&controller, id), 0, refusal());
+        woke.recv_timeout(Duration::from_secs(2)).unwrap();
+        controller
+            .synchronize(&session, TerrainQuality::Preview)
+            .unwrap();
+        while woke.try_recv().is_ok() {}
+        scheduler.budget().capacity_notifier().notify();
+        assert!(woke.try_recv().is_err());
+        assert!(
+            controller.state.lock().unwrap().entries[&id]
+                .blocked_resource_epoch
+                .is_none()
+        );
+    });
+}
+
+#[test]
+fn closed_document_cannot_free_host_accounting_of_stalled_physical_worker() {
+    bounded(|| {
+        let host = Arc::new(ResourceHost::default());
+        let scheduler = resource_scheduler(&host);
+        let (_session, controller, id) = setup(scheduler.clone());
+        let baseline = host.used.load(Ordering::Acquire);
+        let (started, running) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let handle = scheduler
+            .submit_preview_task(channel(&controller, id), 1, move |_, control| {
+                let physical_output = control.reserve_bytes(4096)?;
+                started.send(()).unwrap();
+                gate.recv().unwrap();
+                control.check_cancelled()?;
+                Ok(physical_output)
+            })
+            .unwrap();
+        running.recv_timeout(Duration::from_secs(2)).unwrap();
+        let during = host.used.load(Ordering::Acquire);
+        assert!(during >= baseline + 4096);
+        controller.close();
+        assert_eq!(
+            host.worker_output.load(Ordering::Acquire),
+            4096,
+            "logical channel cancellation cannot release the physical worker output"
+        );
+        release.send(()).unwrap();
+        assert!(matches!(handle.wait(), Err(TerrainReadError::Cancelled)));
+        assert_eq!(host.worker_output.load(Ordering::Acquire), 0);
+        assert!(host.used.load(Ordering::Acquire) <= baseline);
+    });
+}
+
+#[test]
+fn actual_controller_admission_arbitrates_with_retained_host_weights() {
+    bounded(|| {
+        let host = Arc::new(ResourceHost::default());
+        let scheduler = resource_scheduler(&host);
+        let (session, controller, id) = setup(scheduler.clone());
+        let baseline = host.used.load(Ordering::Acquire);
+        let layer = session.project.layer(id).unwrap();
+        let (wakeup, woke) = mpsc::channel();
+        controller.set_observer(Some(Arc::new(move || {
+            let _ = wakeup.send(());
+        })));
+        host.refused.store(true, Ordering::Release);
+        controller.request(&session.project, layer, grid(), None);
+        let refused = controller.statuses()[0].clone();
+        assert_eq!(refused.stage, TerrainRenderStage::WaitingForCapacity);
+        assert!(
+            refused
+                .diagnostic
+                .as_deref()
+                .unwrap()
+                .contains("model weights occupy shared budget")
+        );
+        assert_eq!(
+            host.used.load(Ordering::Acquire),
+            baseline,
+            "failed allocation rolls back both ledgers"
+        );
+        for _ in 0..10 {
+            controller.request(&session.project, layer, grid(), None);
+        }
+        assert_eq!(controller.statuses()[0].generation, refused.generation);
+        assert!(woke.try_recv().is_err());
+        host.refused.store(false, Ordering::Release);
+        host.epoch.store(1, Ordering::Release);
+        scheduler.budget().capacity_notifier().notify();
+        woke.recv_timeout(Duration::from_secs(2)).unwrap();
+        controller.request(&session.project, layer, grid(), None);
+        assert!(controller.statuses()[0].generation > refused.generation);
+        assert_eq!(
+            controller.state.lock().unwrap().entries[&id]
+                .snapshot
+                .quality,
+            TerrainQuality::Final
+        );
+        controller.close();
+    });
+}

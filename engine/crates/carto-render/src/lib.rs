@@ -47,6 +47,16 @@ pub enum RenderError {
     Geometry(String),
     #[error("GPU: {0}")]
     Gpu(String),
+    /// Preserve host recovery identity through the renderer; opaque scopes
+    /// never appear in user-facing diagnostics.
+    #[error(
+        "native resources unavailable: {reason}; free resources or retry when capacity recovers"
+    )]
+    NativeResourceRefused {
+        reason: String,
+        scope_id: u64,
+        capacity_epoch: u64,
+    },
     /// A canvas scene the render thread could not build (`cache`): its
     /// error, as text.
     #[error("{0}")]

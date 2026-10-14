@@ -37,6 +37,8 @@ mod table;
 pub use raster::*;
 mod jobs;
 pub use jobs::*;
+mod native_resources;
+pub use native_resources::*;
 pub use style::*;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -657,6 +659,8 @@ pub struct Engine {
     /// What `set_job_journal_directory` resolved (#538); applied to every
     /// later session like `job_observer`. `None`: no journal.
     job_journal_directory: Mutex<Option<std::path::PathBuf>>,
+    native_frame_request: std::sync::atomic::AtomicU64,
+    native_refusal: Mutex<Option<native_resources::NativeResourceRefusalReceipt>>,
 }
 
 /// Change events waiting for the observer. Events go in while the session
@@ -673,6 +677,7 @@ struct Outbox {
 impl Engine {
     /// Make `session` the engine's, with the scene observer.
     fn replace_session(&self, mut session: Session) {
+        self.begin_native_frame();
         if let Ok(observer) = self.observer.lock() {
             session.set_scene_observer(observer.clone());
         }
@@ -839,6 +844,8 @@ impl Engine {
             jobs: jobs::CurrentRegistry::new(jobs),
             outbox: Mutex::new(Outbox::default()),
             job_journal_directory: Mutex::new(None),
+            native_frame_request: std::sync::atomic::AtomicU64::new(0),
+            native_refusal: Mutex::new(None),
         })
     }
 
@@ -1170,6 +1177,7 @@ impl Engine {
         extent: ViewExtent,
         frame: CanvasFrame,
     ) -> Result<(), EngineError> {
+        let request = self.begin_native_frame();
         if device == 0 || queue == 0 || texture == 0 {
             return Err(EngineError::Failed("null Metal object".into()));
         }
@@ -1183,7 +1191,12 @@ impl Engine {
         };
         // SAFETY: the Swift caller passes live Metal objects as documented
         // above; UniFFI cannot express that contract in the signature.
-        self.with(|s| unsafe { s.render_into_texture(&target, scale, extent.into(), frame.into()) })
+        self.with(|s| {
+            let result =
+                unsafe { s.render_into_texture(&target, scale, extent.into(), frame.into()) };
+            self.finish_native_frame(request, result.as_ref().err());
+            result
+        })
     }
 
     /// Whether the last `render_into_texture` frame drew an older scene (or

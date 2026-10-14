@@ -97,6 +97,7 @@ impl MetalRenderer {
     /// `id<MTLCommandQueue>` pointers, the queue created by the device. Both
     /// are retained until the renderer is dropped.
     pub unsafe fn new(device: Handle, queue: Handle) -> Result<Self, RenderError> {
+        carto_terrain::mark_native_runtime_started();
         if device.is_null() || queue.is_null() {
             return Err(RenderError::Gpu("null Metal device or queue".into()));
         }
@@ -178,15 +179,18 @@ impl MetalRenderer {
         if target.texture.is_null() || target.width == 0 || target.height == 0 {
             return Err(RenderError::Surface(target.width, target.height));
         }
-        if self.terrain_cache.is_none() && submission::uses_terrain(dl) {
+        if self.terrain_cache.is_none()
+            && (submission::uses_terrain(dl) || carto_terrain::native_resources_installed())
+        {
             self.terrain_cache = Some(
                 carto_terrain::process_terrain_budget()
                     .and_then(|budget| {
                         budget
                             .control()
+                            .with_resource_context(carto_terrain::NativeResourceContext::preview())
                             .reserve_bytes(submission::CACHE_ALLOWANCE as u64)
                     })
-                    .map_err(|e| RenderError::Gpu(e.to_string()))?,
+                    .map_err(submission::resource_error)?,
             );
         }
         let mut context = self.take_context()?;

@@ -150,6 +150,8 @@ enum CoordinatorProbe {
                        detail: ["kind": "\(reservation.request.kind)", "bytes": String(reservation.request.bytes)])
         case .reservationReleased:
             ProbeEntry(provider: host, event: "coordinator.reservationReleased")
+        case .nativeCapacityChanged(let epoch):
+            ProbeEntry(provider: host, event: "coordinator.nativeCapacityChanged", detail: ["epoch": String(epoch)])
         case .reservationRefused(let request, let refusal):
             ProbeEntry(provider: host, event: "coordinator.reservationRefused",
                        detail: ["kind": "\(request.kind)", "bytes": String(request.bytes), "reason": describe(refusal.reason)])
@@ -171,6 +173,7 @@ enum CoordinatorProbe {
         case .thermal(let level): "thermal:\(level)"
         case .budgetExceeded(let declared, let requested, let budget): "budget:\(declared)+\(requested)>\(budget)"
         case .residentLimit(let limit): "residentLimit:\(limit)"
+        case .reservationLimit(let limit): "reservationLimit:\(limit)"
         case .busy(let holder, let role): "busy:\(role.rawValue):\(holder)"
         case .providerUnavailable(let why): "unavailable:\(ProviderProbe.describe(.unavailable(why)))"
         case .loadFailed(let error): "loadFailed:\(ProviderProbe.describe(error))"

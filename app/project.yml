@@ -110,6 +110,7 @@ targets:
       - path: Sources/Export/ExportOptions.swift
       - path: Sources/Export/ExportOutcome.swift
       - path: Sources/Export/ExportRunner.swift
+      - path: Sources/Canvas/CanvasResourceStatusView.swift
       - path: Sources/Document/DocumentState.swift
       - path: Sources/Document/HostContextSync.swift
       - path: Sources/Inspectors/ExpressionField.swift

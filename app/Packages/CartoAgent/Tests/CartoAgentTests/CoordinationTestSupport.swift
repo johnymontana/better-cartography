@@ -49,6 +49,8 @@ final class ScriptedProvider: AgentModelProvider {
         var active = 0
         var unloadsWhileGenerating = 0
         var loadGate: Latch?
+        var unloadGate: Latch?
+        var unloading = false
         var loadFailure: ProviderError?
         var ignoresCancellation = false
         var generations: [GenerationHandle.ID: Latch] = [:]
@@ -66,12 +68,19 @@ final class ScriptedProvider: AgentModelProvider {
     var unloads: Int { state.withLock { $0.unloads } }
     var isLoaded: Bool { state.withLock { $0.loaded } }
     var active: Int { state.withLock { $0.active } }
+    var isUnloading: Bool { state.withLock { $0.unloading } }
     var unloadsWhileGenerating: Int { state.withLock { $0.unloadsWhileGenerating } }
 
     /// The next loads wait until the returned latch opens.
     func holdLoads() -> Latch {
         let latch = Latch()
         state.withLock { $0.loadGate = latch }
+        return latch
+    }
+
+    func holdUnloads() -> Latch {
+        let latch = Latch()
+        state.withLock { $0.unloadGate = latch }
         return latch
     }
 
@@ -107,7 +116,10 @@ final class ScriptedProvider: AgentModelProvider {
     func warmUp() async throws {}
 
     func unload() async {
+        let gate = state.withLock { state in state.unloading = true; return state.unloadGate }
+        if let gate { await gate.wait() }
         state.withLock {
+            $0.unloading = false
             if $0.active > 0 { $0.unloadsWhileGenerating += 1 }
             $0.unloads += 1
             $0.loaded = false

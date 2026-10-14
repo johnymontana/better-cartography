@@ -279,6 +279,7 @@ impl Engine {
         extent: crate::ViewExtent,
         frame: crate::CanvasFrame,
     ) -> Result<TerrainCanvasReportSpec, EngineError> {
+        let request = self.begin_native_frame();
         if device == 0 || queue == 0 || texture == 0 {
             return Err(EngineError::Failed("null Metal object".into()));
         }
@@ -292,10 +293,11 @@ impl Engine {
         };
         self.with(|session| {
             // SAFETY: the native caller retains the live Metal objects throughout this call.
-            unsafe {
+            let result = unsafe {
                 session.render_into_texture_with_report(&target, scale, extent.into(), frame.into())
-            }
-            .map(Into::into)
+            };
+            self.finish_native_frame(request, result.as_ref().err());
+            result.map(Into::into)
         })
     }
 }

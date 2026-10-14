@@ -17,6 +17,10 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "install_process_native_resources",
+        "#639 host-only process startup installs shared native resource admission before engines or canvases; never model callable",
+    ),
+    (
         "default_job_journal_directory",
         "where this Mac keeps job journals; the CLI's default root, the app passes its own",
     ),

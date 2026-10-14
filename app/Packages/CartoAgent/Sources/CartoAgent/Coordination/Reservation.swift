@@ -81,6 +81,7 @@ public struct ResourceRefusal: Error, Sendable, Equatable {
         case pressure(MemoryPressureLevel)
         case thermal(ThermalStateLevel)
         case budgetExceeded(declared: Int64, requested: Int64, budget: Int64)
+        case reservationLimit(limit: Int)
         case residentLimit(limit: Int)
         /// A model the request needs room from is in use at `holder` priority or above.
         case busy(holder: WorkPriority, role: ModelRole)

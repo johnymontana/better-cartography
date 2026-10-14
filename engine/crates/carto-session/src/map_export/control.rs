@@ -20,7 +20,13 @@ pub struct MapExportControl(Arc<State>);
 impl MapExportControl {
     pub fn new() -> Result<Self, SessionError> {
         Ok(Self::from_terrain(
-            carto_terrain::process_terrain_budget()?.control(),
+            carto_terrain::process_terrain_budget()?
+                .control()
+                .with_resource_context(carto_terrain::NativeResourceContext::new(
+                    carto_terrain::NativeResourceKind::TerrainRender,
+                    carto_terrain::NativeResourcePriority::UserRequest,
+                    "map export",
+                )),
         ))
     }
     pub fn from_terrain(terrain: TerrainReadControl) -> Self {
