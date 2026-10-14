@@ -78,6 +78,46 @@ struct NativeAgentChatTests {
         #expect(document.state.crs == "EPSG:4326")
     }
 
+    @Test func tenDeterministicTurnsRetainManualEditAndScopedSavedHistory() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); let other = MapDocument(); defer { document.close(); other.close() }
+        try document.engine.newProject(name: "Duplicate name"); try other.engine.newProject(name: "Duplicate name")
+        var script: [FakeTurn] = []
+        for index in 0..<10 {
+            script.append(FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]))
+            script.append(FakeTurn(steps: [.text("Turn \(index + 1) checked actual layers.")]))
+        }
+        let historyRoot = root.appendingPathComponent("history")
+        let model = try await model(document: document, root: historyRoot, script: script)
+        for index in 0..<10 {
+            if index == 4 {
+                _ = try document.engine.setCrs(crs: "EPSG:4326")
+                document.registerEngineUndo(actionName: "Manual projection")
+                document.changed()
+            }
+            model.composer = "List this map's layers, turn \(index + 1)"; model.send()
+            try await eventually { !model.busy }
+            #expect(model.stage == .completed)
+        }
+        let evidence = model.rows.filter { $0.kind == .verified }
+        #expect(evidence.count == 10)
+        #expect(Set(evidence.compactMap(\.operationKey)).count == 10)
+        #expect(document.state.crs == "EPSG:4326" && document.engine.canUndo())
+        #expect(other.engine.crs() == "EPSG:3857" && other.engine.revision() == 0)
+        let package = root.appendingPathComponent("saved.bcarto")
+        try document.engine.savePackage(path: package.path)
+        let reopened = Engine(); try reopened.openPackage(path: package.path)
+        #expect(reopened.documentId() == document.engine.documentId())
+        #expect(reopened.crs() == "EPSG:4326")
+        let service = ConversationService(rootDirectory: historyRoot)
+        let (store, _) = try service.store(for: reopened.documentId(), parentDocumentID: reopened.parentDocumentId(),
+                                          currentRevision: reopened.revision(), jobs: NoJobOutcomes(), packagePath: package.path)
+        let conversation = try #require(model.conversationID)
+        #expect(store.runs(conversationID: conversation).count == 10)
+        #expect(store.runs(conversationID: conversation).allSatisfy { $0.state == .completed })
+        #expect(store.recentEvents(conversationID: conversation).filter { $0.kind == .toolResult }.count == 10)
+    }
+
     @Test func sameUUIDReadRefreshesActualNativeHostAndChat() throws {
         let document = MapDocument(); defer { document.close() }
         let original = try document.nativeAgentHost(); let id = document.engine.documentId()

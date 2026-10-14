@@ -48,14 +48,13 @@ final class NativeAgentChatBackend: AgentChatBackend {
         let incarnation = document.documentModelIncarnation
         let engine = document.engine; let id = engine.documentId()
         let session = session; let path = document.fileURL?.path
-        let (store, conversation, history) = try await Self.offMain {
+        let (store, conversation) = try await Self.offMain {
             guard let store = try session.store(documentID: id, parentDocumentID: engine.parentDocumentId(),
                                                 currentRevision: engine.revision(), packagePath: path, create: true) else { throw AgentRunnerError.wrongDocument }
             let conversation: UUID
             if let conversationID, store.conversations().contains(where: { $0.id == conversationID }) { conversation = conversationID }
             else { conversation = try store.createConversation(title: String(title.prefix(160))) }
-            let transcript = store.runs(conversationID: conversation).last(where: { $0.state != .running })?.transcript
-            return (store, conversation, transcript)
+            return (store, conversation)
         }
         let profile: ModelProfile
         if let prepareProfile { profile = try await prepareProfile(coordinator) }
@@ -65,14 +64,14 @@ final class NativeAgentChatBackend: AgentChatBackend {
         // No model-authored source/event_id is interpreted as a user constraint.
         document.synchronizeAgentContext()
         if let current, current.conversationID == conversation, current.incarnation == incarnation {
-            return (current.runner, conversation, profile, history)
+            return (current.runner, conversation, profile, try await current.runner.continuationTranscript())
         }
         current?.runner.stop()
         let adapter = try document.nativeAgentHost()
         let runner = AgentRunner(documentID: id, host: adapter.router, coordinator: coordinator,
                                  store: store, conversationID: conversation, jobBridge: document.agentJobBridge)
         current = (conversation, incarnation, runner)
-        return (runner, conversation, profile, history)
+        return (runner, conversation, profile, try await runner.continuationTranscript())
     }
 
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool {

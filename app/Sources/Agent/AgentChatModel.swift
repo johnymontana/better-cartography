@@ -199,6 +199,8 @@ final class AgentChatModel {
         runner?.stop(); detachRunner(); sessionID = UUID(); closed = closing
         busy = false; stopping = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
         hasInFlightEffect = false; conversationID = nil; rows = []; recoveryRuns = []; stage = .idle
+        modelName = "Selected local profile"; unavailable = nil
+        activity = closing ? "Map closed" : "Map replaced; start a fresh run for the current map"
         boundDocumentID = backend.documentID; boundIncarnation = backend.incarnation
         if !closing { reload() }
     }
