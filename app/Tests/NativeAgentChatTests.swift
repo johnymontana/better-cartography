@@ -66,7 +66,7 @@ struct NativeAgentChatTests {
         let document = MapDocument(); defer { document.close() }
         let model = try await model(document: document, root: root, script: [FakeTurn(steps: [.text("Starting"), .delay(.seconds(30)), .text("Late text")])])
         model.composer = "Inspect this map"; model.send()
-        try await eventually { model.rows.contains { $0.kind == .generated } }
+        try await eventually { model.busy && model.activity.contains("local model output") }
         let revision = document.engine.revision()
         _ = try document.engine.setCrs(crs: "EPSG:4326")
         document.changed()
@@ -115,7 +115,7 @@ struct NativeAgentChatTests {
         let conversation = try #require(model.conversationID)
         #expect(store.runs(conversationID: conversation).count == 10)
         #expect(store.runs(conversationID: conversation).allSatisfy { $0.state == .completed })
-        #expect(store.recentEvents(conversationID: conversation).filter { $0.kind == .toolResult }.count == 10)
+        #expect(store.recentEvents(conversationID: conversation).filter { $0.kind == .toolResult && $0.capabilityID == "layer.tree.list" }.count == 10)
     }
 
     @Test func sameUUIDReadRefreshesActualNativeHostAndChat() throws {

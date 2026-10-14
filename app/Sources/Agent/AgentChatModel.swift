@@ -278,7 +278,7 @@ final class AgentChatModel {
         case .agentResponse, .agentRationale:
             return .init(kind: .generated, text: bounded(event.text ?? ""), runID: event.runID)
         case .toolResult:
-            guard let payload = event.payload else { return nil }
+            guard let payload = event.payload, event.capabilityID != nil else { return nil }
             let details: String
             if payload.truncated { details = "Recorded result details were truncated; inspect History and the map. No outcome is inferred from partial JSON." }
             else if let outcome = try? JSONDecoder().decode(Outcome.self, from: Data(payload.json.utf8)) { details = outcome.tag }
@@ -291,7 +291,7 @@ final class AgentChatModel {
     }
     static func outcomeText(_ completion: AgentToolCompletion) -> String {
         let prefix = completion.operationID + ": "
-        return prefix + (switch completion.outcome {
+        let details = switch completion.outcome {
         case .success(let revision, _, let summary): "\(summary.isEmpty ? "Succeeded" : summary) (revision \(revision))"
         case .unchanged: "No change"
         case .validationError(let problems): problems.map { "\($0.path): \($0.message)" }.joined(separator: "; ")
@@ -304,7 +304,8 @@ final class AgentChatModel {
         case .jobStarted(let id, let kind): "\(kind) job started: \(id)"
         case .jobProgress(_, let stage, let done, let total): "\(stage): \(done)\(total.map { " of \($0)" } ?? "")"
         case .failed(let message): "Failed: \(message)"
-        })
+        }
+        return prefix + details
     }
     static func errorText(_ error: Error) -> String {
         if let refusal = error as? ResourceRefusal {

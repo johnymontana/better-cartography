@@ -17,7 +17,7 @@ struct AgentChatPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
-                Button("New Chat") { model.newConversation() }.disabled(model.busy)
+                Button("New Chat") { model.newConversation() }.disabled(model.busy || model.hasInFlightEffect)
                 Button("History…") { document.manageConversationHistory(nil) }
                 Button("Models…") { NSApp.sendAction(#selector(AppDelegate.showModels(_:)), to: nil, from: nil) }
             }.controlSize(.small)
@@ -25,7 +25,7 @@ struct AgentChatPanel: View {
                 Picker("Conversation", selection: Binding(get: { model.conversationID }, set: { if let id = $0 { model.reload(conversationID: id) } else { model.newConversation() } })) {
                     Text("New conversation").tag(nil as UUID?)
                     ForEach(model.conversations) { Text($0.title).tag(Optional($0.id)) }
-                }.disabled(model.busy)
+                }.disabled(model.busy || model.hasInFlightEffect)
             }
             Divider()
             ScrollViewReader { proxy in

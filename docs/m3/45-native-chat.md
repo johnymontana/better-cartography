@@ -46,8 +46,15 @@ is still rejected by the runner.
 
 ## Verification status
 
-Source implementation and regression coverage are drafted. Builds are held for
-the coordinator's CI12 run, so no compiled/test/native pass is claimed yet.
+The draft compiles against accepted CI12's frozen generated CartoEngine package
+(tested merge `d035b258f6571b54daca828ed33a10fb33f92d86`, tree
+`5f9444c335d87ae4d9f9d83ea25f8f506888b4ff`) and the published Runner prerequisite.
+Focused Xcode verification passed **19 tests**: 11 native/presentation tests and
+8 provider/history/SDK continuation tests. First-run harness corrections retained
+the actual nonstreaming SDK stage path and filtered separate correlation records
+from engine outcomes. The selected test suites actually ran; no zero-test pass is
+claimed. Broad Swift verification and final guard/observer integration remain
+pending.
 Presentation tests cover cumulative text, separate turns, verified stale outcomes,
 operation keys, duplicate document names, same-UUID invalidation, native-only
 continuations, bounded rows/text and truthful incomplete-effect summaries.
