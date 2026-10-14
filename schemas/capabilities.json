@@ -36,6 +36,334 @@
   ],
   "operations": [
     {
+      "id": "agent.changeset.begin",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Prepare a change-set: steps of layer.opacity.set, layer.blend.set, layer.visibility.set, layer.name.set, layer.scale_range.set, layer.style.set, label.override.set, label.override.remove and view.extent.set, each with exactly that row's arguments, checked as the direct call checks them and recorded with the values they replace. Nothing is applied and nothing is undoable until agent.changeset.commit; the same operation_id and steps again return the same record.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Your id for this edit, 1 to 128 characters; reuse it only to retry the same steps."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The Undo menu's name for the edit, 1 to 80 characters."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": false,
+          "doc": "The project revision the steps were built against."
+        },
+        {
+          "name": "reads",
+          "type": "array",
+          "of": {
+            "type": "json",
+            "schema": "changeset.schema.json#/$defs/ReadScope"
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "What the steps were decided from: the document, or layers; a change to them since makes commit a conflict."
+        },
+        {
+          "name": "steps",
+          "type": "array",
+          "of": {
+            "type": "json",
+            "schema": "changeset.schema.json#/$defs/ChangeStep"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "The edits, 1 to 64, each {operation, arguments}; one step per value."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "changeset.schema.json#/$defs/ChangeSetRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "settings_change",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#44",
+      "tests": [
+        "changeset_rows_read_every_argument",
+        "duplicate_operation_id_returns_the_record_or_is_refused",
+        "begin_refuses_rows_outside_the_step_vocabulary"
+      ],
+      "bindings": {
+        "session": [
+          "Session.begin_change_set"
+        ],
+        "ffi": [
+          "Engine.begin_change_set"
+        ],
+        "cli": [
+          "changeset apply"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "agent.changeset.cancel",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Cancel a change-set: a prepared one is never applied (cancelled); a committed one stays committed and is reported as such.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The change-set's operation id, as agent.changeset.begin was given it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "changeset.schema.json#/$defs/ChangeSetRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "settings_change",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#44",
+      "tests": [
+        "cancel_before_and_after_commit"
+      ],
+      "bindings": {
+        "session": [
+          "Session.cancel_change_set"
+        ],
+        "ffi": [
+          "Engine.cancel_change_set"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "agent.changeset.commit",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Commit a prepared change-set as one undo step labelled with its label, after checking that the document, its read scopes and every value it replaces are still as prepared; otherwise stale_revision, nothing applied, and agent.changeset.get shows the conflicts. A repeated commit applies nothing again.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The change-set's operation id, as agent.changeset.begin was given it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "changeset.schema.json#/$defs/ChangeSetRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#44",
+      "tests": [
+        "changeset_commit_through_invoke_is_one_undo_step",
+        "three_style_steps_commit_as_one_undo_step_and_revert_keeps_manual_edits",
+        "unrelated_manual_edit_after_prepare_still_commits",
+        "lock_taken_after_prepare_refuses_the_commit",
+        "injected_apply_failure_leaves_nothing_applied"
+      ],
+      "bindings": {
+        "session": [
+          "Session.commit_change_set"
+        ],
+        "ffi": [
+          "Engine.commit_change_set"
+        ],
+        "cli": [
+          "changeset apply"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "agent.changeset.get",
+      "version": 1,
+      "domain": "agent",
+      "kind": "inspect",
+      "summary": "One change-set's record: state, the revisions it was prepared, committed and reverted at, its steps with the values before and after, and the conflicts of its last commit or revert.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The change-set's operation id, as agent.changeset.begin was given it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "changeset.schema.json#/$defs/ChangeSetRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#44",
+      "tests": [
+        "changeset_get_matches_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.change_set"
+        ],
+        "ffi": [
+          "Engine.change_set_json"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "agent.changeset.list",
+      "version": 1,
+      "domain": "agent",
+      "kind": "inspect",
+      "summary": "The change-sets this session keeps (the latest 64), oldest first, optionally only those in one state.",
+      "arguments": [
+        {
+          "name": "state",
+          "type": "enum",
+          "values": [
+            "prepared",
+            "committed",
+            "unchanged",
+            "cancelled",
+            "conflict",
+            "reverted",
+            "failed",
+            "integrity_error"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Only change-sets in this state."
+        }
+      ],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "changeset.schema.json#/$defs/ChangeSetRecord"
+        }
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#44",
+      "tests": [
+        "changeset_get_matches_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.change_sets"
+        ],
+        "ffi": [
+          "Engine.change_sets_json"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "agent.changeset.revert",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Undo a committed change-set's own effect, one undo step labelled “Revert <label>”: each value goes back only where it is still the one the change-set wrote. A value changed since is a conflict (stale_revision) and nothing is reverted, so a later manual edit is never lost.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The change-set's operation id, as agent.changeset.begin was given it."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "changeset.schema.json#/$defs/ChangeSetRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#44",
+      "tests": [
+        "revert_after_a_user_edit_of_the_same_value_is_a_conflict",
+        "injected_revert_failure_is_an_integrity_error_with_evidence"
+      ],
+      "bindings": {
+        "session": [
+          "Session.revert_change_set"
+        ],
+        "ffi": [
+          "Engine.revert_change_set"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "agent.constraint.add",
       "version": 1,
       "domain": "agent",

@@ -16,6 +16,7 @@ use carto_session::{
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
 mod capability;
+mod changeset;
 mod eval;
 mod jobs;
 mod terrain;
@@ -269,6 +270,13 @@ enum Command {
     Capability {
         #[command(subcommand)]
         action: capability::CapabilityAction,
+    },
+    /// Agent change-sets (#44): `carto changeset apply` prepares a set of
+    /// edits and commits them as one undo step after checking that they
+    /// still apply.
+    Changeset {
+        #[command(subcommand)]
+        action: changeset::ChangesetAction,
     },
     /// The jobs of a package's document (#497): `carto job list|cancel`.
     /// Every process's jobs are read from the job journal (#538,
@@ -2089,6 +2097,7 @@ fn main() -> Result<()> {
         }
         Command::Eval { action } => eval::run(action)?,
         Command::Capability { action } => capability::run(action, events)?,
+        Command::Changeset { action } => changeset::run(action, events)?,
         Command::Job { action } => jobs::run(action)?,
     }
     Ok(())

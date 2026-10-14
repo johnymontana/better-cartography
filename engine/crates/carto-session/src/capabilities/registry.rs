@@ -146,6 +146,16 @@ impl Arguments {
         }
     }
 
+    /// Refuse given argument `name` as the caller's problem: the call ends
+    /// in a `validation_error` at `/<name>` with `code`, as a value that
+    /// did not decode does.
+    pub(crate) fn refuse(&mut self, name: &str, code: &str, message: String) -> SessionError {
+        let error = SessionError::Other(format!("argument {name}: {message}"));
+        self.decode_problem
+            .get_or_insert_with(|| problem(format!("/{}", pointer_segment(name)), code, message));
+        error
+    }
+
     /// The problem of the first given argument that did not decode.
     pub(crate) fn take_decode_problem(&mut self) -> Option<ValidationProblem> {
         self.decode_problem.take()
@@ -306,6 +316,9 @@ fn schema_file(file: &str) -> Option<Value> {
         }
         "context.schema.json" => {
             return serde_json::from_str(&super::context_schema_file_contents()).ok();
+        }
+        "changeset.schema.json" => {
+            return serde_json::from_str(&super::changeset_schema_file_contents()).ok();
         }
         _ => return None,
     };

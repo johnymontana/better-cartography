@@ -20,7 +20,8 @@
 //! permission: [`PROTECTION_ROWS`]) and a row needing user consent need an
 //! explicit user decision; a staged destructive edit, a file overwrite, a
 //! download (or any row contacting the network) and a settings change other
-//! than cancel, retry, toggle or the selection are staged for approval.
+//! than cancel, retry, toggle, the selection or an agent change-set are
+//! staged for approval.
 //!
 //! # Approval
 //!
@@ -235,7 +236,8 @@ pub enum Rule {
 /// - `staged_destructive_edit`: `policy.staged_destructive_edit`;
 /// - `file_overwrite`: `policy.file_overwrite`;
 /// - `settings_change`: allowed when the verb is cancel, retry or toggle or
-///   the object is the selection, else `policy.settings_change`;
+///   the object is the selection or an agent change-set (#44), else
+///   `policy.settings_change`;
 /// - any other row needing user consent: `policy.user_consent`;
 /// - `inspect`, `reversible_edit` and the rest: allowed.
 ///
@@ -262,7 +264,11 @@ pub fn rule_for(row: &Capability) -> Rule {
                 .next()
                 .and_then(|last| last.split('_').next())
                 .unwrap_or_default();
-            if !(FREE_SETTINGS_VERBS.contains(&verb) || object == "selection") {
+            // The selection and agent change-sets (#44) are session memory:
+            // no file, no commit (a change-set commits through its own
+            // `reversible_edit` row).
+            if !(FREE_SETTINGS_VERBS.contains(&verb) || matches!(object, "selection" | "changeset"))
+            {
                 return approve("policy.settings_change");
             }
         }

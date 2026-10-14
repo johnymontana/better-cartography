@@ -31,6 +31,7 @@ use serde::Serialize;
 
 mod adapters;
 mod asset;
+mod changeset;
 #[cfg(test)]
 pub(crate) mod conformance;
 mod context;
@@ -478,6 +479,7 @@ pub fn manifest() -> &'static [Capability] {
     ROWS.get_or_init(|| {
         let mut rows: Vec<Capability> = [
             asset::ROWS,
+            changeset::ROWS,
             context::ROWS,
             data::ROWS,
             document::ROWS,
@@ -836,8 +838,21 @@ pub fn context_schema_file_contents() -> String {
     s
 }
 
+/// `schemas/changeset.schema.json`: the draft 2020-12 JSON Schema whose
+/// `$defs` hold the agent change-set types (#44): `ChangeSetSpec`,
+/// `ChangeStep`, `ReadScope`, `Precondition`, `Conflict`,
+/// `ChangeSetRecord` and `ChangeSetState`.
+pub fn changeset_schema_file_contents() -> String {
+    let schema = schemars::generate::SchemaSettings::draft2020_12()
+        .into_generator()
+        .into_root_schema_for::<crate::changeset::ChangeSetSchemas>();
+    let mut s = serde_json::to_string_pretty(&schema).expect("a schema serializes");
+    s.push('\n');
+    s
+}
+
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 4] {
+pub fn files() -> [(&'static str, String); 5] {
     [
         ("capabilities.json", to_file_contents()),
         ("capabilities.schema.json", schema_file_contents()),
@@ -847,6 +862,7 @@ pub fn files() -> [(&'static str, String); 4] {
             crate::JobRegistry::schema_file_contents(),
         ),
         ("context.schema.json", context_schema_file_contents()),
+        ("changeset.schema.json", changeset_schema_file_contents()),
     ]
 }
 

@@ -7,6 +7,7 @@
 use super::registry::Handler;
 
 mod agent;
+mod changeset;
 mod document;
 mod eval;
 mod host;
@@ -22,4 +23,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     policy::HANDLERS,
     host::HANDLERS,
     agent::HANDLERS,
+    changeset::HANDLERS,
 ];

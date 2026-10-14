@@ -1327,6 +1327,8 @@ pub struct Session {
     context: host_context::ContextState,
     /// The job journal root (#538); `None` journals nothing.
     job_journal_root: Option<PathBuf>,
+    /// Prepared and recent agent change-sets (#44): in memory only.
+    changesets: changeset::ChangeSetLedger,
 }
 
 impl Session {
@@ -1356,6 +1358,7 @@ impl Session {
             approvals: policy::Approvals::default(),
             context: host_context::ContextState::default(),
             job_journal_root: None,
+            changesets: changeset::ChangeSetLedger::default(),
         }
     }
 
@@ -1711,14 +1714,40 @@ impl Session {
         unchanged: impl FnOnce(&Layer) -> bool,
         command: impl FnOnce(LayerId) -> Box<dyn Command>,
     ) -> Result<bool, SessionError> {
+        let command = self.prepare_layer_edit(id, respect_lock, unchanged, command)?;
+        self.execute_prepared(command)
+    }
+
+    /// The checks of [`edit_layer`](Self::edit_layer) without running
+    /// anything: the command to record, or `None` when the edit would
+    /// change nothing. A change-set step (#44) prepares through this, so it
+    /// is never checked more loosely than the direct call.
+    pub(crate) fn prepare_layer_edit(
+        &self,
+        id: &str,
+        respect_lock: bool,
+        unchanged: impl FnOnce(&Layer) -> bool,
+        command: impl FnOnce(LayerId) -> Box<dyn Command>,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let layer_id = self.existing_layer(id)?;
         if respect_lock {
             self.check_unlocked(layer_id)?;
         }
         if self.project.layer(layer_id).is_some_and(unchanged) {
-            return Ok(false);
+            return Ok(None);
         }
-        self.history.execute(&mut self.project, command(layer_id))?;
+        Ok(Some(command(layer_id)))
+    }
+
+    /// Record a prepared layer edit as one undo step; `false` for `None`.
+    fn execute_prepared(
+        &mut self,
+        command: Option<Box<dyn Command>>,
+    ) -> Result<bool, SessionError> {
+        let Some(command) = command else {
+            return Ok(false);
+        };
+        self.history.execute(&mut self.project, command)?;
         self.terrain_model_changed();
         Ok(true)
     }
@@ -1726,11 +1755,21 @@ impl Session {
     /// Rename a layer as one undo step. Leading and trailing spaces are
     /// dropped; returns `false` when the name is unchanged.
     pub fn rename_layer(&mut self, id: &str, name: &str) -> Result<bool, SessionError> {
+        let command = self.prepare_rename_layer(id, name)?;
+        self.execute_prepared(command)
+    }
+
+    /// [`rename_layer`](Self::rename_layer)'s checks and command.
+    pub(crate) fn prepare_rename_layer(
+        &self,
+        id: &str,
+        name: &str,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let name = name.trim();
         if name.is_empty() {
             return Err(SessionError::Other("a layer name cannot be empty".into()));
         }
-        self.edit_layer(
+        self.prepare_layer_edit(
             id,
             true,
             |l| l.name == name,
@@ -1812,12 +1851,22 @@ impl Session {
     /// group it applies to the group drawn as a whole. Returns `false` when
     /// unchanged.
     pub fn set_layer_opacity(&mut self, id: &str, opacity: f32) -> Result<bool, SessionError> {
+        let command = self.prepare_layer_opacity(id, opacity)?;
+        self.execute_prepared(command)
+    }
+
+    /// [`set_layer_opacity`](Self::set_layer_opacity)'s checks and command.
+    pub(crate) fn prepare_layer_opacity(
+        &self,
+        id: &str,
+        opacity: f32,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         if !(0.0..=1.0).contains(&opacity) {
             return Err(SessionError::Other(format!(
                 "opacity must be between 0 and 1, not {opacity}"
             )));
         }
-        self.edit_layer(
+        self.prepare_layer_edit(
             id,
             true,
             |l| l.opacity == opacity,
@@ -1829,8 +1878,18 @@ impl Session {
     /// what is below it, by name (see [`blend_modes`]), as one undo step.
     /// Returns `false` when unchanged.
     pub fn set_layer_blend(&mut self, id: &str, blend: &str) -> Result<bool, SessionError> {
+        let command = self.prepare_layer_blend(id, blend)?;
+        self.execute_prepared(command)
+    }
+
+    /// [`set_layer_blend`](Self::set_layer_blend)'s checks and command.
+    pub(crate) fn prepare_layer_blend(
+        &self,
+        id: &str,
+        blend: &str,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let blend: BlendMode = blend.parse().map_err(SessionError::Other)?;
-        self.edit_layer(
+        self.prepare_layer_edit(
             id,
             true,
             |l| l.blend == blend,
@@ -1848,6 +1907,18 @@ impl Session {
         min_scale: Option<f64>,
         max_scale: Option<f64>,
     ) -> Result<bool, SessionError> {
+        let command = self.prepare_layer_scale_range(id, min_scale, max_scale)?;
+        self.execute_prepared(command)
+    }
+
+    /// [`set_layer_scale_range`](Self::set_layer_scale_range)'s checks and
+    /// command.
+    pub(crate) fn prepare_layer_scale_range(
+        &self,
+        id: &str,
+        min_scale: Option<f64>,
+        max_scale: Option<f64>,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         if let Some(bad) = [min_scale, max_scale]
             .into_iter()
             .flatten()
@@ -1865,7 +1936,7 @@ impl Session {
                  denominator (zoomed in) comes first"
             )));
         }
-        self.edit_layer(
+        self.prepare_layer_edit(
             id,
             true,
             |l| l.min_scale == min_scale && l.max_scale == max_scale,
@@ -2098,13 +2169,25 @@ impl Session {
     }
 
     pub fn set_layer_visibility(&mut self, id: &str, visible: bool) -> Result<(), SessionError> {
-        let id = Self::parse_id(id)?;
-        self.history.execute(
-            &mut self.project,
-            Box::new(SetLayerVisibility::new(id, visible)),
-        )?;
+        if let Some(command) = self.prepare_layer_visibility(id, visible)? {
+            self.history.execute(&mut self.project, command)?;
+        }
         self.terrain_model_changed();
         Ok(())
+    }
+
+    /// [`set_layer_visibility`](Self::set_layer_visibility)'s command. It
+    /// works on locked layers and is always `Some`: the direct call records
+    /// a step even when the visibility is unchanged (the app registers one
+    /// undo action per call). A change-set step treats an unchanged
+    /// visibility as a no-op itself (`changeset::prepare_visibility`).
+    pub(crate) fn prepare_layer_visibility(
+        &self,
+        id: &str,
+        visible: bool,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        let id = Self::parse_id(id)?;
+        Ok(Some(Box::new(SetLayerVisibility::new(id, visible))))
     }
 
     /// Remove a layer, at any depth (a group with its children), as one undo
@@ -2172,13 +2255,25 @@ impl Session {
     }
 
     pub fn set_view_extent(&mut self, extent: Bbox) -> Result<(), SessionError> {
+        if let Some(command) = self.prepare_view_extent(extent)? {
+            self.history.execute(&mut self.project, command)?;
+        }
+        Ok(())
+    }
+
+    /// [`set_view_extent`](Self::set_view_extent)'s command, always `Some`:
+    /// a step even when the extent is unchanged, as the canvas registers
+    /// one undo action per call. A change-set step treats that as a no-op
+    /// and refuses a degenerate extent itself (`changeset::prepare_view`).
+    pub(crate) fn prepare_view_extent(
+        &self,
+        extent: Bbox,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let view = View {
             extent,
             ..self.project.view.clone()
         };
-        self.history
-            .execute(&mut self.project, Box::new(SetView::new(view)))?;
-        Ok(())
+        Ok(Some(Box::new(SetView::new(view))))
     }
 
     pub fn view_extent(&self) -> Bbox {
@@ -3063,6 +3158,23 @@ impl Session {
         self.set_style(id, VectorStyle::from_json(json)?)
     }
 
+    /// [`set_style_json`](Self::set_style_json)'s checks and command. For a
+    /// raster layer this reads the raster's metadata (file or network I/O)
+    /// to validate the style against its band count, as
+    /// [`set_raster_style`](Self::set_raster_style) does.
+    pub(crate) fn prepare_style_json(
+        &self,
+        id: &str,
+        json: &str,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        if self.raster_style_ref(id).is_ok() {
+            let style: RasterStyle = serde_json::from_str(json).map_err(StyleError::from)?;
+            let prepared = self.raster_source_snapshot(id)?.prepare_style(style)?;
+            return self.prepare_raster_style_command(id, prepared);
+        }
+        self.prepare_style(id, VectorStyle::from_json(json)?)
+    }
+
     fn raster_style_ref(&self, id: &str) -> Result<&RasterStyle, SessionError> {
         let layer = self
             .project
@@ -3117,6 +3229,17 @@ impl Session {
         id: &str,
         prepared: PreparedRasterStyle,
     ) -> Result<bool, SessionError> {
+        let command = self.prepare_raster_style_command(id, prepared)?;
+        self.execute_command(command)
+    }
+
+    /// [`apply_prepared_raster_style`](Self::apply_prepared_raster_style)'s
+    /// checks and command, without I/O.
+    fn prepare_raster_style_command(
+        &self,
+        id: &str,
+        prepared: PreparedRasterStyle,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let current = self.raster_source_snapshot(id)?;
         if current != prepared.source {
             return Err(SessionError::Other(
@@ -3126,12 +3249,20 @@ impl Session {
         let layer_id = Self::parse_id(id)?;
         self.check_unlocked(layer_id)?;
         if current.style == prepared.style {
-            return Ok(false);
+            return Ok(None);
         }
-        self.history.execute(
-            &mut self.project,
-            Box::new(SetRasterStyle::new(layer_id, prepared.style)),
-        )?;
+        Ok(Some(Box::new(SetRasterStyle::new(
+            layer_id,
+            prepared.style,
+        ))))
+    }
+
+    /// Record a prepared command as one undo step; `false` for `None`.
+    fn execute_command(&mut self, command: Option<Box<dyn Command>>) -> Result<bool, SessionError> {
+        let Some(command) = command else {
+            return Ok(false);
+        };
+        self.history.execute(&mut self.project, command)?;
         Ok(true)
     }
 
@@ -3139,17 +3270,23 @@ impl Session {
     /// records nothing, when the style is unchanged. Refused when the layer
     /// is locked.
     pub fn set_style(&mut self, id: &str, style: VectorStyle) -> Result<bool, SessionError> {
+        let command = self.prepare_style(id, style)?;
+        self.execute_command(command)
+    }
+
+    /// [`set_style`](Self::set_style)'s checks and command.
+    pub(crate) fn prepare_style(
+        &self,
+        id: &str,
+        style: VectorStyle,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         style.validate()?;
         let current = self.vector_style(id)?;
         self.check_unlocked(Self::parse_id(id)?)?;
         if *current == style {
-            return Ok(false);
+            return Ok(None);
         }
-        self.history.execute(
-            &mut self.project,
-            Box::new(SetStyle::new(Self::parse_id(id)?, style)),
-        )?;
-        Ok(true)
+        Ok(Some(Box::new(SetStyle::new(Self::parse_id(id)?, style))))
     }
 
     /// A vector layer's label overrides.
@@ -3188,6 +3325,18 @@ impl Session {
         feature_id: i64,
         label_override: LabelOverride,
     ) -> Result<bool, SessionError> {
+        let command = self.prepare_label_override(id, feature_id, label_override)?;
+        self.execute_command(command)
+    }
+
+    /// [`set_label_override`](Self::set_label_override)'s checks and
+    /// command.
+    pub(crate) fn prepare_label_override(
+        &self,
+        id: &str,
+        feature_id: i64,
+        label_override: LabelOverride,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let finite = label_override
             .position
             .is_none_or(|p| p.iter().all(|v| v.is_finite()))
@@ -3198,7 +3347,7 @@ impl Session {
             ));
         }
         let next = (!label_override.is_empty()).then_some(label_override);
-        self.edit_label_override(id, feature_id, next)
+        self.prepare_label_override_edit(id, feature_id, next)
     }
 
     /// Remove the label override of one feature of a vector layer, as one
@@ -3209,26 +3358,35 @@ impl Session {
         id: &str,
         feature_id: i64,
     ) -> Result<bool, SessionError> {
-        self.edit_label_override(id, feature_id, None)
+        let command = self.prepare_clear_label_override(id, feature_id)?;
+        self.execute_command(command)
     }
 
-    fn edit_label_override(
-        &mut self,
+    /// [`clear_label_override`](Self::clear_label_override)'s checks and
+    /// command.
+    pub(crate) fn prepare_clear_label_override(
+        &self,
+        id: &str,
+        feature_id: i64,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        self.prepare_label_override_edit(id, feature_id, None)
+    }
+
+    fn prepare_label_override_edit(
+        &self,
         id: &str,
         feature_id: i64,
         next: Option<LabelOverride>,
-    ) -> Result<bool, SessionError> {
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let current = self.overrides_of(id)?.get(&feature_id).cloned();
         let layer = Self::parse_id(id)?;
         self.check_unlocked(layer)?;
         if current == next {
-            return Ok(false);
+            return Ok(None);
         }
-        self.history.execute(
-            &mut self.project,
-            Box::new(SetLabelOverride::new(layer, feature_id, next)),
-        )?;
-        Ok(true)
+        Ok(Some(Box::new(SetLabelOverride::new(
+            layer, feature_id, next,
+        ))))
     }
 
     /// Remove every label override of a vector layer, as one undo step.
@@ -9924,7 +10082,12 @@ impl Drop for Session {
     }
 }
 
+mod changeset;
 pub mod eval;
+pub use changeset::{
+    ChangeSetError, ChangeSetOutcome, ChangeSetRecord, ChangeSetSpec, ChangeSetState, ChangeStep,
+    Conflict, ConflictKind, Precondition, ReadRecord, ReadScope, StepRecord,
+};
 mod host_context;
 pub use host_context::{
     CARD_TOKENS, CHARS_PER_TOKEN, ConstraintKind, ConstraintPatch, ConstraintProvenance,
