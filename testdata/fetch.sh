@@ -4,8 +4,8 @@
 #   testdata/fetch.sh         # Natural Earth 1:110 m (what the tests use, ~2 MB)
 #   testdata/fetch.sh --10m   # also 1:10 m countries, rivers and places (~40 MB), the
 #                             # canvas performance case of #10 (canvas_frame_time, benches)
-#   testdata/fetch.sh --tetons  # also tetons-fixture-pack@1 (~85 MB from USGS: 3DEP DEM tile,
-#                             # GNIS and NHD archives) via testdata/tetons/fetch.py; see
+#   testdata/fetch.sh --tetons  # also the pinned 3DEP DEM tile (~51 MB) for
+#                             # tetons-fixture-pack@1; vectors are committed subsets. See
 #                             # docs/qa/tetons-fixture/README.md
 #
 # Natural Earth is pinned (#546): the files come from one immutable natural-earth-vector
@@ -101,6 +101,6 @@ for f in $FILES; do
 done
 echo "fixtures in $NE"
 if [ -n "$TETONS" ]; then
-  echo "running: python3 testdata/tetons/fetch.py --fetch all"
-  python3 "$HERE/tetons/fetch.py" --fetch all
+  echo "running: python3 testdata/tetons/fetch.py --fetch tetons-n44w111"
+  python3 "$HERE/tetons/fetch.py" --fetch tetons-n44w111
 fi

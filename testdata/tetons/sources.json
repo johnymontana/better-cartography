@@ -2,14 +2,22 @@
   "schema_version": 1,
   "pack": "tetons-fixture-pack",
   "pack_version": 1,
-  "status": "proposed: AOI, CRS, scale, output size, the GNIS/NHD substitution and the licence record await owner confirmation (#500)",
+  "status": "owner-approved baseline, GNIS/NHD substitution and qualification download in the October 14, 2026 Codex takeover; cartographic review remains #47/#50",
   "gdal_reference_version": "3.13.1",
   "maximum_source_bytes": 52428800,
-  "aoi_wgs84": [-111.0, 43.45, -110.5, 43.95],
+  "aoi_wgs84": [
+    -111.0,
+    43.45,
+    -110.5,
+    43.95
+  ],
   "working_crs": "EPSG:26912",
   "map_scale_denominator": 100000,
   "processing_resolution_m": 30.0,
-  "output_size_px": [800, 1000],
+  "output_size_px": [
+    800,
+    1000
+  ],
   "dem": {
     "id": "tetons-n44w111",
     "region": "Teton Range and Jackson Hole, Wyoming: Jackson to Colter Bay, crest included",
@@ -21,26 +29,52 @@
     "source_last_modified": "2025-01-29T19:50:33Z",
     "fetched_date": "2026-10-13",
     "source_crs": "EPSG:4269",
-    "source_affine": [-111.00166666698249, 0.000277777777787, 0.0, 44.00166666708395, 0.0, -0.000277777778036],
-    "source_dimensions": [3612, 3612],
-    "srcwin": [6, 186, 1800, 1800],
+    "source_affine": [
+      -111.00166666698249,
+      0.000277777777787,
+      0.0,
+      44.00166666708395,
+      0.0,
+      -0.000277777778036
+    ],
+    "source_dimensions": [
+      3612,
+      3612
+    ],
+    "srcwin": [
+      6,
+      186,
+      1800,
+      1800
+    ],
     "window_filename": "tetons-n44w111.tif",
     "window_bytes": 12971409,
     "window_sha256": "9183eb1f6939633ed425e91941e9cb2aa5f9f58ce5bcf915ba15bb45a8ae171f",
-    "window_affine": [-111.00000000031577, 0.000277777777787, 0.0, 43.95000000036926, 0.0, -0.000277777778036],
+    "window_affine": [
+      -111.00000000031577,
+      0.000277777777787,
+      0.0,
+      43.95000000036926,
+      0.0,
+      -0.000277777778036
+    ],
     "nodata": -999999.0,
     "vertical_unit": "metres",
     "vertical_reference": "NAVD88 orthometric heights; preserved, not transformed",
     "surface_kind": "bare-earth DTM",
-    "observed_elevation_range_m": [1852.831, 4184.204],
+    "observed_elevation_range_m": [
+      1852.831,
+      4184.204
+    ],
     "observed_valid_fraction": 1.0,
     "license_review": {
-      "status": "proposed_pending_owner_confirmation",
+      "status": "owner_approved_baseline",
       "reviewed_date": "2026-10-13",
       "basis": "USGS-authored or -produced data are in the U.S. public domain: no restriction on use, reproduction or adaptation. Attribution is requested, not required.",
       "license_url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
       "product_description": "https://www.usgs.gov/3d-elevation-program",
-      "attribution": "U.S. Geological Survey, 3D Elevation Program 1 arc-second DEM, tile n44w111"
+      "attribution": "U.S. Geological Survey, 3D Elevation Program 1 arc-second DEM, tile n44w111",
+      "owner_confirmation_date": "2026-10-14"
     }
   },
   "vectors": [
@@ -56,12 +90,13 @@
       "member": "Text/DomesticNames_WY.txt",
       "source_crs": "EPSG:4269",
       "license_review": {
-        "status": "proposed_pending_owner_confirmation",
+        "status": "owner_approved_baseline",
         "reviewed_date": "2026-10-13",
         "basis": "USGS GNIS data are in the U.S. public domain. USGS republishes this file monthly at an unversioned URL, so the pinned SHA-256 can stop matching; the derived subset is committed for that reason.",
         "license_url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
         "product_description": "https://www.usgs.gov/tools/geographic-names-information-system-gnis",
-        "attribution": "U.S. Geological Survey, Geographic Names Information System (GNIS), Domestic Names, Wyoming"
+        "attribution": "U.S. Geological Survey, Geographic Names Information System (GNIS), Domestic Names, Wyoming",
+        "owner_confirmation_date": "2026-10-14"
       }
     },
     {
@@ -77,12 +112,13 @@
       "huc8": "17040101",
       "source_crs": "EPSG:4269",
       "license_review": {
-        "status": "proposed_pending_owner_confirmation",
+        "status": "owner_approved_baseline",
         "reviewed_date": "2026-10-13",
         "basis": "USGS NHD data are in the U.S. public domain. The 'current' HU8 staged products are republished without versioned URLs; the pinned SHA-256 enforces identity.",
         "license_url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
         "product_description": "https://www.usgs.gov/national-hydrography/national-hydrography-dataset",
-        "attribution": "U.S. Geological Survey, National Hydrography Dataset (NHD), HU8 17040101"
+        "attribution": "U.S. Geological Survey, National Hydrography Dataset (NHD), HU8 17040101",
+        "owner_confirmation_date": "2026-10-14"
       }
     },
     {
@@ -98,12 +134,13 @@
       "huc8": "17040103",
       "source_crs": "EPSG:4269",
       "license_review": {
-        "status": "proposed_pending_owner_confirmation",
+        "status": "owner_approved_baseline",
         "reviewed_date": "2026-10-13",
         "basis": "USGS NHD data are in the U.S. public domain. The 'current' HU8 staged products are republished without versioned URLs; the pinned SHA-256 enforces identity.",
         "license_url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
         "product_description": "https://www.usgs.gov/national-hydrography/national-hydrography-dataset",
-        "attribution": "U.S. Geological Survey, National Hydrography Dataset (NHD), HU8 17040103"
+        "attribution": "U.S. Geological Survey, National Hydrography Dataset (NHD), HU8 17040103",
+        "owner_confirmation_date": "2026-10-14"
       }
     }
   ],
@@ -112,5 +149,6 @@
     "finding": "ne_10m_populated_places has no feature within 100 km of the AOI (nearest: Idaho Falls); ne_10m_rivers_lake_centerlines has one feature in the AOI, the Snake main stem, named 'Columbia' (rivernum 103); ne_10m_rivers_north_america adds none",
     "license_url": "https://www.naturalearthdata.com/about/terms-of-use/",
     "attribution": "Made with Natural Earth (public domain)"
-  }
+  },
+  "owner_confirmation_date": "2026-10-14"
 }

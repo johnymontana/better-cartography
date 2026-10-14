@@ -3,6 +3,8 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -157,14 +159,43 @@ class TetonsAcquisitionTests(unittest.TestCase):
                   "source_sha256": hashlib.sha256(payload).hexdigest()}
         pack = {"maximum_source_bytes": 1024}
         with tempfile.TemporaryDirectory() as directory:
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "identity mismatch"):
                 FETCH.acquire_vector(recipe, pack, Path(directory),
-                                     lambda url, timeout: Response(b"tampered data", 13))
+                                     lambda url, timeout: Response(b"tampered data!", len(payload)))
             self.assertEqual(list((Path(directory) / "sources").iterdir()), [])
         with tempfile.TemporaryDirectory() as directory:
             FETCH.acquire_vector(recipe, pack, Path(directory),
                                  lambda url, timeout: Response(payload, len(payload)))
             self.assertEqual((Path(directory) / "sources/a.zip").read_bytes(), payload)
+
+    def test_shell_default_fetch_ignores_republished_vector_archives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ne = root / "natural-earth"
+            ne.mkdir()
+            names = ["ne_110m_admin_0_countries", "ne_110m_populated_places",
+                     "ne_110m_rivers_lake_centerlines", "ne_110m_lakes"]
+            payload = b'{"type":"FeatureCollection","features":[]}\n'
+            for name in names:
+                (ne / (name + ".geojson")).write_bytes(payload)
+            sums = root / "sums"
+            sums.write_text("".join(hashlib.sha256(payload).hexdigest() + "  " + name + ".geojson\n" for name in names))
+            binaries = root / "bin"
+            binaries.mkdir()
+            # The old --fetch all route fails exactly as after a monthly GNIS
+            # republish. The intended DEM-only route needs no upstream archive.
+            python = binaries / "python3"
+            python.write_text('#!/bin/sh\n'
+                              'if [ "$2" = "--fetch" ] && [ "$3" = "tetons-n44w111" ] && [ "$#" = 3 ]; then\n'
+                              '  exit 0\nfi\n'
+                              'echo "upstream GNIS republished: pinned archive refused" >&2\nexit 19\n')
+            python.chmod(0o755)
+            env = dict(os.environ, PATH=str(binaries) + os.pathsep + os.environ["PATH"],
+                       NATURAL_EARTH_DIR=str(ne), NATURAL_EARTH_SUMS=str(sums))
+            result = subprocess.run(["bash", str(ROOT / "testdata/fetch.sh"), "--tetons"],
+                                    env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("--fetch tetons-n44w111", result.stdout)
 
     def test_over_budget_and_plain_http_sources_never_reach_the_network(self):
         def refuse(*args, **kwargs):
