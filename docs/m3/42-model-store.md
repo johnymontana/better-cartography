@@ -57,7 +57,15 @@ orchestrator folds into `docs/m3-status.md`: a `### #42 install evidence` sectio
     directory. Resume over the network relies on Hugging Face's `.incomplete` file and
     Range requests. **That path has not been exercised:** the resume tests use
     `FakeTransport`, and each real-network run below was one uninterrupted download
-    per model. An interrupted real download is a #503 native check. On a size or hash
+    per model. An interrupted real download is a #503 native check. Note that
+    `fetch` deletes `partial` before each call and relies entirely on
+    `HubClient.downloadFile` resuming from its `.incomplete` blob, so the installer
+    counts zero staged bytes for a Hub file (its free-space check and progress start
+    from zero on a retry). Whether `downloadFile` actually sends a Range request after a
+    cancel or a relaunch is unverified. #42's Task 2 ("explicit resumable download") is
+    therefore qualified: resume is proven for the installer's own staging
+    (`FakeTransport`, `DirectoryTransport`) only, and #503 owns the claim for Hugging
+    Face downloads. On a size or hash
     mismatch, `discard` removes the cache's snapshot link and blob for that file; without
     this, `downloadFile`'s cached fast path would replay the same bad bytes on every
     retry.
@@ -76,6 +84,24 @@ orchestrator folds into `docs/m3-status.md`: a `### #42 install evidence` sectio
   `running` table (`ModelInstaller.install(_:consent:transport:)`). `remove` reserves
   the entry before it awaits `unload`, so an install or import that reaches the actor
   during that await is refused with `.busy`.
+
+  Round 2 changes:
+  - `verify` holds the entry too: an install, import, removal or second verification
+    of it fails with `.busy` while it runs. The hashing runs on a detached task, so
+    `list`, `cancel` and the other entry's operations still answer during the 4.3 s
+    the vision model takes.
+  - `remove` and `deletionImpact` also cover superseded snapshots. These are snapshots
+    of the entry's repository at commits no catalog entry pins, left behind when an
+    update re-pinned the entry. `DeleteConsent.supersededCommits` lists them, and their
+    unique blobs are counted in `bytesReclaimed`.
+  - A record that `verify` writes for a snapshot that had none uses the new
+    `InstallRecord.Source.unknown`; it no longer claims `.huggingFace`.
+  - `providers()` (`model.provider.list`) reports
+    `.unavailable(.unverified(repo:))` for a catalog-pinned model whose files are
+    present but which has no record. That covers a model never verified and one whose
+    record `verify` withdrew because of corrupt bytes. `MLXModelProvider` itself still
+    loads any complete snapshot. Callers that build a provider to run it (#502, #503)
+    must check `providers()` first.
 - **Error wording.** `InstallError` is a `LocalizedError`. Its `errorDescription` says
   what went wrong and what to do, for example "Not enough disk space: free 1.2 GB
   more …" or "model.safetensors is corrupt … install again". #503 and the #502 tool
@@ -118,6 +144,8 @@ orchestrator folds into `docs/m3-status.md`: a `### #42 install evidence` sectio
 | Review fixes, round 1: `make app-test` | `TEST SUCCEEDED`. App suite 124 tests; CartoAgent suite 72 tests. The 4 new tests: a removal whose `unload` starts a Hub install and a bundle import of the same entry (both refused with `.busy`); a Hub install and an import of one entry never running together; a corrupt cached file discarded so the retry succeeds; the error wording |
 | Review fixes, round 1: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` | clean, clean, 1 374 passed / 0 failed (no engine change in this round) |
 | Review fixes, round 1: `python3 -m unittest scripts/tests/test_agent_local_only.py`, `scripts/check-agent-local-only.sh` | 21 tests OK (new: cloud-model spellings planted in Install/ fail); `agent local-only guard: ok` |
+| Review fixes, round 2: `make bindings && make app`, `make app-test` | `BUILD SUCCEEDED`; `TEST SUCCEEDED`. App suite 124 tests; CartoAgent suite 76 tests. The 4 new tests: repair of a corrupt installed blob (same size, wrong hash) fetches only that file, swaps a new snapshot directory live and rewrites the record; `providers()` reports a corrupt active model `unverified`; a held verification refuses install, import, removal and a second verify of the entry with `.busy` while `list()` and the other entry's verify answer; removing an updated entry also removes the superseded commit and reclaims its bytes. An existing test now checks that a re-created record's source is `.unknown`. All mocked (FakeTransport) |
+| Review fixes, round 2: `scripts/check-agent-local-only.sh`, `python3 -m unittest discover -s scripts/tests`, `pin.py --check`, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` | ok; 63 tests OK; matches receipts; clean; clean; 1 374 passed, 0 failed (no engine change in this round) |
 | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` | clean |
 | `cargo test -p carto-session -p carto-ffi -p carto-cli -- capabilit` | ok |
 | `cargo run -p carto-session --example capabilities -- --check` | 185 operations: implemented 0, pending-adapter 156, host-only 22, unavailable 7 |
@@ -130,6 +158,20 @@ known-good commit kept, consent mismatch, a repair that fetches nothing, a good 
 tampered offline bundle, and a refused bundle manifest. They are not model qualification.
 
 ### #42 install evidence (real network and real models, this Mac)
+
+**Which build this evidence is for.** The three runs below were made between 03:37Z
+and 03:54Z on 2026-10-14 (21:37–21:54 local). The build predates review round 1: the
+newest commit on the branch at the time was `b2f4d4c` (21:13 local). Commit `770062b` then changed `HubTransport`: the client is now
+`HubClient(host: "https://huggingface.co", bearerToken: nil, cache:)` instead of
+`HubClient(cache:)`, which read `HF_ENDPOINT` and the saved token from the environment.
+The same commit added `discard()` and the installer's busy table and per-file discard.
+The `HubTransport` that ships has therefore **never downloaded a byte from Hugging
+Face**. It is verified by compilation and by mocks (`FakeTransport`) only. The runs
+below show that the pinned files, hashes and sizes are right and that the
+store/verify/load path works on real models. They are not evidence for the round-1
+client construction. A re-run at head (step 2 of the native check, with a fresh
+`-AgentProbeModels` store, about 5.4 GB) is still owed. It was not run in round 2,
+because a multi-gigabyte download needs the owner's go-ahead in this session.
 
 Logs: `docs/qa/agent-providers/10-42-install-prepare-all.jsonl`,
 `11-42-network-denied-verified.jsonl` and `12-42-network-denied-store-empty.jsonl`. Each
@@ -164,7 +206,15 @@ took 949 s in total, the denied relaunch 35 s.
   #509/#325/#48. `recommended` stays false and `ram_estimate_bytes` is null.
 - Agent tool exposure of the five pending rows belongs to #502.
 - An interrupted real Hugging Face download that resumes (as opposed to the
-  `FakeTransport` resume test) has not been run. It belongs to #503's native checks.
+  `FakeTransport` resume test) has not been run. It belongs to #503's native checks
+  (optional step 6 below), and Task 2's "resumable" is qualified accordingly in the
+  issue.
+- A real-network install at the branch head, which would exercise the round-1
+  `HubTransport` (fixed host, no token, `discard`), has not been run (see "Which build
+  this evidence is for"). Step 2 of the native check does it.
+- Gating `MLXModelProvider.load` on the install record is left to the callers that
+  build providers to run (#502, #503), through `providers()`. The provider itself
+  stays record-agnostic, so the #41 preparation and tests keep loading.
 - Measured capabilities in the catalog are not recorded until #509 measures them.
 - #42's Task 3 (UI) and Task 6 (offline recipe/DMG) are #503's, per the 2026-10-13
   amendment.
@@ -172,6 +222,12 @@ took 949 s in total, the denied relaunch 35 s.
 ## Contract deviations from the round's #42 contract
 
 - `InstallError` has one more case, `io(String)`, for local file failures.
+- Round 2 additions:
+  - `DeleteConsent.supersededCommits: [String]` (an init parameter that defaults to
+    `[]`).
+  - `InstallRecord.Source.unknown`.
+  - `ProviderAvailability.UnavailableReason.unverified(repo:)`.
+  - `.busy` now also covers a running `verify`.
 - `ModelTransport` requires `var source: InstallRecord.Source`, because the record
   must say where its bytes came from.
 - `VerificationReport.files` holds `FileResult` structs instead of tuples, so the
