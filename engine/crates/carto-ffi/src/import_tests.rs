@@ -6,6 +6,12 @@ use std::sync::{
 };
 use std::time::Duration;
 
+/// How long the HTTP handler holds the metadata response and the test waits
+/// for the worker or the probe: a hang guard only. The awaited work is
+/// microseconds; the property is that the probe finishes while the response
+/// is still held, so the hold never timed out (#567).
+const HOLD: Duration = Duration::from_secs(60);
+
 use crate::{
     Engine, EngineError, LayerSummary, PmtilesSpec, PreparedPmtilesImport, PreparedRasterImport,
 };
@@ -57,14 +63,13 @@ fn interleaved_import(pmtiles: bool) {
     let (release_tx, release_rx) = mpsc::channel();
     let release_rx = Mutex::new(release_rx);
     let first = AtomicBool::new(true);
+    let timed_out = Arc::new(AtomicBool::new(false));
+    let gave_up = timed_out.clone();
     let server = carto_testkit::tiles::TileServer::start(move |_| {
         if first.swap(false, Ordering::SeqCst) {
             started_tx.send(()).unwrap();
-            release_rx
-                .lock()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(15))
-                .unwrap();
+            let elapsed = release_rx.lock().unwrap().recv_timeout(HOLD).is_err();
+            gave_up.store(elapsed, Ordering::SeqCst);
         }
         Some((mime, bytes.clone()))
     });
@@ -98,7 +103,7 @@ fn interleaved_import(pmtiles: bool) {
         }
     });
     started
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(HOLD)
         .expect("metadata reached HTTP gate");
     let probe_engine = engine.clone();
     let (finished_tx, finished) = mpsc::channel();
@@ -109,10 +114,16 @@ fn interleaved_import(pmtiles: bool) {
             .send(probe_engine.project_json().unwrap())
             .unwrap();
     });
-    let edited = finished.recv_timeout(Duration::from_secs(2));
+    let edited = finished.recv_timeout(HOLD + Duration::from_secs(5));
     drop(release);
     probe.join().unwrap();
     let prepared = worker.join().unwrap().unwrap();
+    // A held lock lets the probe finish only after the handler gave up, so
+    // both must hold: the probe finished and the hold did not time out.
+    assert!(
+        !timed_out.load(Ordering::SeqCst),
+        "metadata preparation must release engine lock"
+    );
     let edited = edited.expect("metadata preparation must release engine lock");
     assert_eq!(
         engine.project_json().unwrap(),

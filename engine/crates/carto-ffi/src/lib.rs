@@ -3169,11 +3169,13 @@ mod tests {
     /// once on another: neither scene preparation nor writing holds the
     /// engine lock. The export is held mid-write by its listener until the
     /// canvas has drawn, so with the lock still held the frame would wait
-    /// out the listener's timeout and fail the budget. Skipped without the
-    /// fixtures (`make fixtures`).
+    /// out the listener's ceiling (60 s or 100 warm frames) and the test
+    /// fails on the hold's timeout (#567). Skipped without the fixtures
+    /// (`make fixtures`).
     #[test]
     fn the_canvas_draws_while_an_svg_export_is_written() {
         use carto_render::metal::offscreen::Offscreen;
+        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex as StdMutex, mpsc};
         use std::time::{Duration, Instant};
 
@@ -3202,66 +3204,14 @@ mod tests {
             {"type": "label", "text": {"sql": "NAME"}, "size": 9}]}}]}"##;
         engine.set_style(layer.id, labelled.into()).unwrap();
 
-        /// Tells the test the export is mid-write, then holds it there
-        /// until the canvas has drawn.
-        struct Hold {
-            reached: StdMutex<Option<mpsc::Sender<()>>>,
-            resume: StdMutex<mpsc::Receiver<()>>,
-        }
-        impl ExportListener for Hold {
-            fn progress(&self, done: u32, _total: u32) -> bool {
-                if done == 1
-                    && let Some(reached) = self.reached.lock().unwrap().take()
-                {
-                    reached.send(()).unwrap();
-                    let _ = self
-                        .resume
-                        .lock()
-                        .unwrap()
-                        .recv_timeout(Duration::from_secs(10));
-                }
-                true
-            }
-            fn cancel_requested(&self) -> bool {
-                false
-            }
-        }
-        let (reached_tx, reached_rx) = mpsc::channel();
-        let (resume_tx, resume_rx) = mpsc::channel();
-        let hold = Arc::new(Hold {
-            reached: StdMutex::new(Some(reached_tx)),
-            resume: StdMutex::new(resume_rx),
-        });
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("world.svg");
-        let options = SvgExportOptions {
-            precision: 2,
-            unit: SvgUnit::Px,
-            illustrator: false,
-            link_images: false,
-            outline_text: false,
-            extent: None,
-        };
-        let export = {
-            let (engine, path) = (engine.clone(), path.to_string_lossy().into_owned());
-            std::thread::spawn(move || {
-                let started = Instant::now();
-                let job = engine.prepare_svg_export(1600, 1000, options)?;
-                let locked = started.elapsed();
-                job.run(path, Some(hold)).map(|e| (e, locked))
-            })
-        };
-        reached_rx
-            .recv_timeout(Duration::from_secs(300))
-            .expect("the export reaches its first step");
-
+        // The canvas draws once before the export starts: the first draw
+        // builds the scene, the second is the warm frame the canvas repeats
+        // while the export runs, and its time is the tick the ceiling scales.
         let gpu = Offscreen::for_test("the_canvas_draws_while_an_svg_export_is_written");
-        let started = Instant::now();
-        match &gpu {
-            Some(gpu) => {
-                let tex = gpu.texture(64, 32);
-                let t = gpu.target(&tex);
+        let target = gpu.as_ref().map(|gpu| (gpu, gpu.texture(64, 32)));
+        let draw = || match &target {
+            Some((gpu, tex)) => {
+                let t = gpu.target(tex);
                 let handle = |p: *const std::ffi::c_void| p.expose_provenance() as u64;
                 engine
                     .render_into_texture(
@@ -3277,17 +3227,92 @@ mod tests {
                     .unwrap();
             }
             None => drop(engine.view_extent()),
+        };
+        draw();
+        let started = Instant::now();
+        draw();
+        let tick = started.elapsed();
+        // A hang guard, not the property under test: with the engine lock
+        // held by the export, the canvas cannot draw until the hold below
+        // gives up after `ceiling`, and the test fails on `timed_out`.
+        let ceiling = (tick * 100).max(Duration::from_secs(60));
+
+        /// Tells the test the export is mid-write, then holds it there
+        /// until the canvas has drawn, recording whether it gave up first.
+        struct Hold {
+            reached: StdMutex<Option<mpsc::Sender<()>>>,
+            resume: StdMutex<mpsc::Receiver<()>>,
+            ceiling: Duration,
+            timed_out: AtomicBool,
         }
+        impl ExportListener for Hold {
+            fn progress(&self, done: u32, _total: u32) -> bool {
+                if done == 1
+                    && let Some(reached) = self.reached.lock().unwrap().take()
+                {
+                    let _ = reached.send(());
+                    // A disconnect (the test thread panicked) also releases
+                    // the export; only an elapsed ceiling is a timeout.
+                    let waited = self.resume.lock().unwrap().recv_timeout(self.ceiling);
+                    if let Err(mpsc::RecvTimeoutError::Timeout) = waited {
+                        self.timed_out.store(true, Ordering::SeqCst);
+                    }
+                }
+                true
+            }
+            fn cancel_requested(&self) -> bool {
+                false
+            }
+        }
+        let (reached_tx, reached_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        let hold = Arc::new(Hold {
+            reached: StdMutex::new(Some(reached_tx)),
+            resume: StdMutex::new(resume_rx),
+            ceiling,
+            timed_out: AtomicBool::new(false),
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("world.svg");
+        let options = SvgExportOptions {
+            precision: 2,
+            unit: SvgUnit::Px,
+            illustrator: false,
+            link_images: false,
+            outline_text: false,
+            extent: None,
+        };
+        let export = {
+            let (engine, path) = (engine.clone(), path.to_string_lossy().into_owned());
+            let hold = hold.clone();
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                let job = engine.prepare_svg_export(1600, 1000, options)?;
+                let locked = started.elapsed();
+                job.run(path, Some(hold)).map(|e| (e, locked))
+            })
+        };
+        reached_rx
+            .recv_timeout(Duration::from_secs(300))
+            .expect("the export reaches its first step");
+
+        // The export is parked mid-write in `progress` until `resume_tx`
+        // sends: a frame that completes now drew while the export ran.
+        let started = Instant::now();
+        draw();
         let frame = started.elapsed();
         resume_tx.send(()).unwrap();
         let (written, locked) = export.join().unwrap().unwrap();
         eprintln!(
-            "{}: scene preparation took {locked:?}; the canvas frame took {frame:?}",
+            "{}: scene preparation took {locked:?}; the canvas frame took {frame:?} \
+             (warm tick {tick:?}, ceiling {ceiling:?})",
             countries.display()
         );
         assert!(
-            frame < Duration::from_millis(500),
-            "the canvas waited {frame:?} for the export"
+            !hold.timed_out.load(Ordering::SeqCst),
+            "the canvas waited {frame:?} for the export: the export's hold timed out \
+             ({ceiling:?}) before the canvas drew"
         );
         let svg = std::fs::read_to_string(&written.svg).unwrap();
         assert!(svg.contains("</text>"), "the labels were placed");

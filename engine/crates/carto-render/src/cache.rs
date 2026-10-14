@@ -1283,6 +1283,32 @@ mod tests {
         assert_eq!(f.transform, ViewTransform::IDENTITY);
     }
 
+    /// The longest a test waits for the render or raster thread: a hang
+    /// guard, never the property under test (#567).
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
+    /// 100 times a measured build of the same scene, or [`HANG_GUARD`] when
+    /// that is longer. The floor stays: a tick measured in a quiet moment
+    /// cannot see load that arrives afterwards; the multiple only matters
+    /// on an already loaded machine, where a 0.6 s tick already raises the
+    /// ceiling.
+    fn build_bound(tick: Duration) -> Duration {
+        (tick * 100).max(HANG_GUARD)
+    }
+
+    /// How long a fresh cache takes to settle `viewport` here and now,
+    /// through the same path the bound covers: the render thread's spawn,
+    /// its database clones, the parallel layer builds and the observer. The
+    /// probe has its own worker, raster loader and build counters
+    /// (`caches_never_share_layer_pictures`), so it leaves the cache under
+    /// test untouched.
+    fn measured_build(db: &Database, project: &Project, viewport: Viewport) -> Duration {
+        let mut probe = SceneCache::new();
+        let start = Instant::now();
+        probe.settled_scene(db, project, viewport).unwrap();
+        start.elapsed()
+    }
+
     #[test]
     fn raster_only_group_renders_without_a_database_and_applies_opacity_once() {
         use carto_core::display_list::{ImageItem, Item};
@@ -1400,7 +1426,7 @@ mod tests {
             carto_core::RasterStyle::default(),
         );
         loader.request(&project, &blocker, &view, 1, None);
-        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        started.recv_timeout(HANG_GUARD).unwrap();
         let mut layers = LayerCache {
             rasters: loader.clone(),
             ..LayerCache::default()
@@ -1476,10 +1502,19 @@ mod tests {
     #[test]
     fn a_slow_raster_does_not_delay_vectors_or_warn_while_pending() {
         use carto_core::display_list::{ImageItem, Item};
+        use std::sync::atomic::AtomicBool;
         use std::sync::mpsc;
         let Some((db, mut project, _tmp)) = three_layers() else {
             return;
         };
+        let [x0, y0] = mercator(-2.0, -2.0);
+        let [x1, y1] = mercator(32.0, 32.0);
+        let view = vp(Bbox::new(x0, y0, x1, y1));
+        // Measured before the raster joins, so the probe builds only the
+        // three vectors and the cache under test still builds them itself.
+        let tick = measured_build(&db, &project, view);
+        let bound = build_bound(tick);
+        eprintln!("measured scene build {tick:?}, hang bound {bound:?}");
         project.layers.push(Layer::raster(
             "slow",
             carto_core::RasterSource::File {
@@ -1489,15 +1524,19 @@ mod tests {
         ));
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
         let blocked = gate.clone();
+        let parked = Arc::new(AtomicBool::new(false));
+        let reading = parked.clone();
         let (started_tx, started) = mpsc::channel();
         let mut cache = SceneCache::new();
         cache.rasters = RasterLoader::with_test_reader(move |_| {
-            started_tx.send(()).unwrap();
             let (ready, wake) = &*blocked;
             let mut ready = lock(ready);
+            reading.store(true, Ordering::SeqCst);
+            started_tx.send(()).unwrap();
             while !*ready {
                 ready = wake.wait(ready).unwrap();
             }
+            reading.store(false, Ordering::SeqCst);
             Fragment {
                 items: vec![Item::Image(ImageItem {
                     width: 1,
@@ -1522,18 +1561,18 @@ mod tests {
         cache.set_observer(Some(Arc::new(move || {
             let _ = changed_tx.send(());
         })));
-        let [x0, y0] = mercator(-2.0, -2.0);
-        let [x1, y1] = mercator(32.0, 32.0);
-        let view = vp(Bbox::new(x0, y0, x1, y1));
         assert!(cache.frame(&db, &project, view, Settled).unwrap().stale);
-        // The waits only bound how long the test can hang; the property under
-        // test is the order of events (a scene arrives while the raster is
-        // still blocked), not the latency. Under load from other builds the
-        // render thread has taken more than 5 s to start (#567).
-        let wait = Duration::from_secs(60);
-        started.recv_timeout(wait).unwrap();
+        // The assertions below prove ordering: the vectors are drawn, with no
+        // image and no warning, while the raster read is still parked. The
+        // bound only stops a broken build from hanging the suite; under load
+        // the render thread has taken more than 5 s to start (#567).
+        started.recv_timeout(bound).unwrap();
         // A scene arrives while the raster is deliberately blocked.
-        changed.recv_timeout(wait).unwrap();
+        changed.recv_timeout(bound).unwrap();
+        assert!(
+            parked.load(Ordering::SeqCst),
+            "the scene was published while the raster read was still parked"
+        );
         let frame = cache.frame(&db, &project, view, Settled).unwrap();
         fn counts(items: &[Item]) -> (usize, usize) {
             items
@@ -1553,7 +1592,7 @@ mod tests {
         assert!(counts(&frame.list.root.items).0 > 0, "vectors already draw");
         assert_eq!(counts(&frame.list.root.items).1, 0);
         drop(release);
-        changed.recv_timeout(Duration::from_secs(5)).unwrap();
+        changed.recv_timeout(bound).unwrap();
         let frame = cache.settled_scene(&db, &project, view).unwrap();
         assert!(!frame.stale);
         assert_eq!(counts(&frame.list.root.items).1, 1);
@@ -1614,7 +1653,12 @@ mod tests {
                 ..Fragment::default()
             }
         });
+        let start = Instant::now();
         cache.settled_scene(&db, &project, old_view).unwrap();
+        let tick = start.elapsed();
+        // A hang guard only: the assertions below prove the order of events.
+        let bound = build_bound(tick);
+        eprintln!("measured scene build {tick:?}, hang bound {bound:?}");
         let raster_id = project.layers.last().unwrap().id.to_string();
         // Opacity is current scene state, not baked into the fallback image.
         project.layers.last_mut().unwrap().opacity = 0.4;
@@ -1623,8 +1667,8 @@ mod tests {
             let _ = changed_tx.send(());
         })));
         cache.frame(&db, &project, new_view, Settled).unwrap();
-        started.recv_timeout(Duration::from_secs(5)).unwrap();
-        changed.recv_timeout(Duration::from_secs(5)).unwrap();
+        started.recv_timeout(bound).unwrap();
+        changed.recv_timeout(bound).unwrap();
         let frame = cache.frame(&db, &project, new_view, Settled).unwrap();
         assert!(frame.stale);
         assert_eq!(frame.transform, ViewTransform::IDENTITY);

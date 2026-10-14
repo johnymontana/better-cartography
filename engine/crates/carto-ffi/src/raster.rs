@@ -474,11 +474,16 @@ mod tests {
     #[test]
     fn remote_raster_metadata_and_style_validation_release_engine_lock() {
         use std::sync::{
-            Mutex,
+            Arc, Mutex,
             atomic::{AtomicBool, Ordering},
             mpsc,
         };
         use std::time::Duration;
+        // How long the handler holds the response and the test waits for
+        // the worker or the probe: a hang guard only. The awaited work is
+        // microseconds; the property is that the probe finishes while the
+        // response is still held, so the hold never timed out (#567).
+        const HOLD: Duration = Duration::from_secs(60);
 
         for edit_style in [false, true] {
             let dir = tempfile::tempdir().unwrap();
@@ -489,14 +494,13 @@ mod tests {
             let (release_tx, release_rx) = mpsc::channel();
             let release_rx = Mutex::new(release_rx);
             let first = AtomicBool::new(true);
+            let timed_out = Arc::new(AtomicBool::new(false));
+            let gave_up = timed_out.clone();
             let server = carto_testkit::tiles::TileServer::start(move |_| {
                 if first.swap(false, Ordering::SeqCst) {
                     started_tx.send(()).unwrap();
-                    release_rx
-                        .lock()
-                        .unwrap()
-                        .recv_timeout(Duration::from_secs(15))
-                        .unwrap();
+                    let elapsed = release_rx.lock().unwrap().recv_timeout(HOLD).is_err();
+                    gave_up.store(elapsed, Ordering::SeqCst);
                 }
                 Some(("image/tiff", bytes.clone()))
             });
@@ -532,7 +536,7 @@ mod tests {
                 }
             });
             started
-                .recv_timeout(Duration::from_secs(5))
+                .recv_timeout(HOLD)
                 .expect("metadata read reached HTTP gate");
             let probe_engine = engine.clone();
             let probe_id = layer.id.clone();
@@ -542,12 +546,15 @@ mod tests {
                 probe_engine.set_layer_visibility(probe_id, false).unwrap();
                 finished_tx.send(()).unwrap();
             });
-            let responsive = finished.recv_timeout(Duration::from_secs(2)).is_ok();
+            let responsive = finished.recv_timeout(HOLD + Duration::from_secs(5));
             drop(release);
             probe.join().unwrap();
             work.join().unwrap().unwrap();
+            // A held lock lets the probe finish only after the handler gave
+            // up, so both must hold: the probe finished and the hold did not
+            // time out.
             assert!(
-                responsive,
+                responsive.is_ok() && !timed_out.load(Ordering::SeqCst),
                 "engine lock held during metadata HTTP (style edit: {edit_style})"
             );
             assert!(!engine.list_layers()[0].visible);
