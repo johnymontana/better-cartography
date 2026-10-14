@@ -30,6 +30,7 @@ fn cli_recipe_renders_the_labelled_relief_map_golden() {
         .arg(repo().join("docs/qa/tetons-fixture/recipe.sh"))
         .arg(out.path())
         .env("CARTO", env!("CARGO_BIN_EXE_carto"))
+        .env("CARTO_JOB_JOURNAL_DIR", "")
         .output()
         .expect("run the recipe");
     assert!(

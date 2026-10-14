@@ -4,6 +4,7 @@ use std::process::Command;
 
 fn carto(args: &[&str]) -> Vec<String> {
     let output = Command::new(env!("CARGO_BIN_EXE_carto"))
+        .env("CARTO_JOB_JOURNAL_DIR", "")
         .args(args)
         .output()
         .unwrap();

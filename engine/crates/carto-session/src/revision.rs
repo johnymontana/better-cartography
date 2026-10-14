@@ -262,6 +262,8 @@ impl Session {
             "New document identity",
             ChangeSet::document(ChangeFacet::Document),
         );
+        // A copy's jobs are journaled under its own id (#538).
+        self.sync_job_journal();
     }
 }
 

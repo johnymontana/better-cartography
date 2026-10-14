@@ -644,6 +644,9 @@ pub struct Engine {
     /// Change events not yet delivered, in commit order; see
     /// [`Engine::deliver_pending`].
     outbox: Mutex<Outbox>,
+    /// What `set_job_journal_directory` resolved (#538); applied to every
+    /// later session like `job_observer`. `None`: no journal.
+    job_journal_directory: Mutex<Option<std::path::PathBuf>>,
 }
 
 /// Change events waiting for the observer. Events go in while the session
@@ -665,6 +668,9 @@ impl Engine {
         }
         if let Ok(observer) = self.job_observer.lock() {
             session.set_job_observer(jobs::relay(observer.clone()));
+        }
+        if let Ok(root) = self.job_journal_directory.lock() {
+            session.set_job_journal_directory(root.clone());
         }
         if let Ok(mut s) = self.session.lock() {
             // Revert reopens the same document: its revision moves on, with
@@ -818,6 +824,7 @@ impl Engine {
             job_observer: Mutex::new(None),
             jobs: jobs::CurrentRegistry::new(jobs),
             outbox: Mutex::new(Outbox::default()),
+            job_journal_directory: Mutex::new(None),
         })
     }
 

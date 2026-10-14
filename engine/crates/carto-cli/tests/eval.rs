@@ -8,6 +8,7 @@ fn repo() -> PathBuf {
 
 fn carto(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_carto"))
+        .env("CARTO_JOB_JOURNAL_DIR", "")
         .args(args)
         .current_dir(repo().join("engine"))
         .output()

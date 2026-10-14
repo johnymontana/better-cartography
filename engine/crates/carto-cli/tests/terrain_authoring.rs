@@ -18,6 +18,7 @@ use std::{
 
 fn run(package: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_carto"))
+        .env("CARTO_JOB_JOURNAL_DIR", "")
         .args(["terrain", "project"])
         .arg(package)
         .args(args)
@@ -124,6 +125,7 @@ fn actual_cli_add_and_edits_equal_shared_commands_with_exact_durable_ids() {
     }
     let before_info = files(&package);
     let inspected = Command::new(env!("CARGO_BIN_EXE_carto"))
+        .env("CARTO_JOB_JOURNAL_DIR", "")
         .args(["terrain", "info"])
         .arg(&raster)
         .args(["--vertical-unit", "metres", "--stats", "none", "--json"])

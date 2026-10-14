@@ -40,6 +40,7 @@ fn actual_cli_relief_export_matches_session_pixels_georeferencing_and_preserves_
     fixture::shared_png(&session, &expected);
     let actual = dir.path().join("cli.png");
     let output = Command::new(env!("CARGO_BIN_EXE_carto"))
+        .env("CARTO_JOB_JOURNAL_DIR", "")
         .arg("export")
         .arg(&package)
         .arg("--out")
@@ -87,6 +88,7 @@ fn actual_cli_relief_export_matches_session_pixels_georeferencing_and_preserves_
 
 fn export_command(package: &Path, output: &Path, args: &[&str]) {
     let result = Command::new(env!("CARGO_BIN_EXE_carto"))
+        .env("CARTO_JOB_JOURNAL_DIR", "")
         .arg("export")
         .arg(package)
         .arg("--out")

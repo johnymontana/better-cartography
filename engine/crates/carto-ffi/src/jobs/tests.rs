@@ -282,3 +282,59 @@ fn export_prepared_before_session_replacement_runs_in_the_current_registry() {
     prepared.run(out.to_string_lossy().into(), None).unwrap();
     assert_eq!(recorder.0.lock().unwrap().len(), before);
 }
+
+/// Two engines (two app documents, or the app and another process) of the
+/// same package under one journal root (#538): B lists A's export while it
+/// runs and once it completed, and B's `cancel_job` of it is refused while it
+/// runs and `false` once it is terminal. B's root is set before it opens the
+/// package: the journal applies to later sessions.
+#[test]
+fn engine_job_list_includes_journaled_jobs_of_another_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Jobs");
+    let a = engine_with_square(dir.path());
+    let package = dir.path().join("shared.bcarto");
+    a.save_package(package.to_string_lossy().into()).unwrap();
+    a.set_job_journal_directory(Some(root.to_string_lossy().into()));
+    let b = Engine::new();
+    b.set_job_journal_directory(Some(root.to_string_lossy().into()));
+    b.open_package(package.to_string_lossy().into()).unwrap();
+    assert_eq!(a.document_id(), b.document_id());
+    assert!(b.job_list().is_empty());
+
+    let path = dir.path().join("shared.png");
+    let job = a.prepare_raster_export(tall_png()).unwrap();
+    let (reached_tx, reached) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel();
+    let listener: Arc<dyn ExportListener> = Arc::new(Gated {
+        reached: Mutex::new(Some(reached_tx)),
+        release: Mutex::new(release_rx),
+    });
+    let (done_tx, outcome) = mpsc::channel();
+    let target = path.to_string_lossy().into_owned();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(job.run(target, Some(listener)));
+    });
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the export starts");
+    let seen = b.job_list();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].state, JobState::Running);
+    assert_eq!(seen[0].label, "Export shared.png");
+    let id = seen[0].id.clone();
+    assert_eq!(a.job_record(id.clone()).unwrap().state, JobState::Running);
+    let refused = b.cancel_job(id.clone()).unwrap_err().to_string();
+    assert!(refused.contains("another process"), "{refused}");
+
+    release.send(()).unwrap();
+    outcome
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the export ends")
+        .unwrap();
+    let record = b.job_record(id.clone()).expect("B reads A's record");
+    assert_eq!(record.state, JobState::Completed);
+    assert_eq!(record.outputs[0].path, path.to_string_lossy());
+    assert_eq!(b.job_list().len(), 1);
+    assert!(!b.cancel_job(id).unwrap(), "already finished");
+}

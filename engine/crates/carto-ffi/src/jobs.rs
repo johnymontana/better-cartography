@@ -275,5 +275,27 @@ pub(crate) fn run_svg(
         .into())
 }
 
+#[uniffi::export]
+impl Engine {
+    /// Journal this engine's jobs, and read other processes' jobs of the
+    /// same document, under a job journal root (#538): `None` is this Mac's
+    /// default (`~/Library/Application Support/Better Cartography/Jobs`, or
+    /// `$CARTO_JOB_JOURNAL_DIR`), `Some` that directory. Applied to the
+    /// current session and every later one (open, revert, new). Never
+    /// called: no journal. `job_list`, `job_record` and `cancel_job` then
+    /// also see the jobs `carto` and other app processes run on the same
+    /// document; a job of another process is not cancelled from here.
+    pub fn set_job_journal_directory(&self, path: Option<String>) {
+        let root = match path {
+            Some(path) => Some(std::path::PathBuf::from(path)),
+            None => core::default_job_journal_directory(),
+        };
+        if let Ok(mut current) = self.job_journal_directory.lock() {
+            current.clone_from(&root);
+        }
+        self.with_infallible(|s| s.set_job_journal_directory(root));
+    }
+}
+
 #[cfg(test)]
 mod tests;

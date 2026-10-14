@@ -1289,6 +1289,8 @@ pub struct Session {
     approvals: policy::Approvals,
     /// The host context, user constraints and recent changes (#323).
     context: host_context::ContextState,
+    /// The job journal root (#538); `None` journals nothing.
+    job_journal_root: Option<PathBuf>,
 }
 
 impl Session {
@@ -1317,6 +1319,7 @@ impl Session {
             jobs: std::sync::Arc::new(JobRegistry::new()),
             approvals: policy::Approvals::default(),
             context: host_context::ContextState::default(),
+            job_journal_root: None,
         }
     }
 
@@ -1519,6 +1522,7 @@ impl Session {
         self.project = project;
         self.continue_revision(document, revision);
         self.scene.invalidate();
+        self.sync_job_journal();
         Ok(())
     }
 
@@ -9845,6 +9849,37 @@ pub use jobs::{
     Admission, JobAdmission, JobEvent, JobHandle, JobId, JobKind, JobObserver, JobOutput,
     JobProgress, JobRecord, JobRegistry, JobRequest, JobSpec, JobState, JobTicket, Started,
 };
+
+mod job_journal;
+pub use job_journal::{
+    JOB_JOURNAL_DIR_ENV, JOURNAL_VERSION, JobJournal, JournalHeader, default_job_journal_directory,
+};
+
+impl Session {
+    /// Journal this session's jobs under `root`, keyed by the document id,
+    /// and see other processes' jobs of the same document there (#538, see
+    /// [`JobJournal`]); `None` (the default) journals nothing. The journal
+    /// follows the document id: opening another project, Save As
+    /// (`fork_document_identity`) and `adopt_document_identity` re-key it.
+    pub fn set_job_journal_directory(&mut self, root: Option<PathBuf>) {
+        self.job_journal_root = root;
+        self.sync_job_journal();
+    }
+
+    /// Point the registry at the journal of the current document id, keeping
+    /// the one it has when that is already it.
+    fn sync_job_journal(&self) {
+        let document = self.project.document_id;
+        let journal = self
+            .job_journal_root
+            .as_deref()
+            .map(|root| match self.jobs.journal() {
+                Some(current) if current.is_at(root, document) => current,
+                _ => JobJournal::open(root, document),
+            });
+        self.jobs.set_journal(journal);
+    }
+}
 
 impl Drop for Session {
     /// Every job the session still knows gets a terminal record (#497).

@@ -1,0 +1,481 @@
+//! The job journal: every process's jobs of one document, readable by every
+//! other process (#538, ADR 0012 "Jobs and cancellation").
+//!
+//! A [`JobRegistry`](crate::JobRegistry) lives in one process. So that
+//! `carto job list` sees the app's export, and a retried
+//! `carto export --idempotency-key K` from a second process starts nothing,
+//! each registry with a journal appends its job events to a file of its own:
+//!
+//! ```text
+//! <root>/<document_id>/<started_unix_ms>-<pid>-<nonce8>.jsonl
+//! ```
+//!
+//! `<root>` is [`default_job_journal_directory`] (`~/Library/Application
+//! Support/Better Cartography/Jobs`) unless a caller passes another one. It is
+//! outside the `.bcarto` package on purpose: `NSDocument` writes packages
+//! atomically (ADR 0003), so a journal inside one would be replaced by the
+//! app's next save. Line 1 is a [`JournalHeader`]; every later line is one
+//! [`JobEvent`] exactly as `carto --events export` prints it. Events are full
+//! snapshots, so a file's records are its last event per job id.
+//!
+//! One file per (process, session), created on the first event and written
+//! only by its owner, which holds `flock(LOCK_EX)` on it until the journal is
+//! dropped (the session closes). A reader that obtains `LOCK_SH | LOCK_NB`
+//! knows the writer is gone (the kernel releases the lock when a process
+//! dies, so pid reuse does not matter): its jobs that never reported an end
+//! read `unknown_effect`, #497's crash contract. The header's pid and start
+//! time only name the process in that diagnostic.
+//!
+//! Limits, stated rather than hidden: cancel reaches only the jobs of the
+//! calling process (another process's live job is refused, naming its pid);
+//! two processes racing the same new idempotency key both run (there is no
+//! cross-process lock); `flock` on a network home directory may misreport
+//! liveness; a Save As while a job runs leaves the job's earlier events under
+//! the old document id. Mirrored canvas terrain renders are not journaled:
+//! they write nothing, carry no key, are cancelled through the render
+//! controller only, and their churn (a job per pan or zoom) would grow the
+//! file without bound.
+
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use carto_core::DocumentId;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::SessionError;
+use crate::jobs::{JobEvent, JobId, JobKind, JobObserver, JobRecord, JobState, TERMINAL_RECORDS};
+
+/// The journal format version a header carries.
+pub const JOURNAL_VERSION: u32 = 1;
+
+/// Overrides [`default_job_journal_directory`]: a path, or empty for no
+/// journal.
+pub const JOB_JOURNAL_DIR_ENV: &str = "CARTO_JOB_JOURNAL_DIR";
+
+/// How many journal files of gone processes a document keeps (newest by
+/// name), and for how long.
+const KEEP_FILES: usize = 64;
+const KEEP_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Line 1 of a journal file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JournalHeader {
+    /// [`JOURNAL_VERSION`].
+    pub journal: u32,
+    pub document_id: DocumentId,
+    /// The writing process, for the `unknown_effect` diagnostic only:
+    /// liveness is the file lock, never this pid.
+    pub pid: u32,
+    /// When the writer started journaling, in seconds since the Unix epoch.
+    pub started_unix: u64,
+}
+
+/// Where this Mac keeps job journals: `$CARTO_JOB_JOURNAL_DIR` when it is set
+/// (an empty value turns journaling off: `None`), else
+/// `$HOME/Library/Application Support/Better Cartography/Jobs`; `None`
+/// without a home directory. The CLI's default root; the app passes it
+/// through `Engine.set_job_journal_directory(nil)`.
+pub fn default_job_journal_directory() -> Option<PathBuf> {
+    match std::env::var_os(JOB_JOURNAL_DIR_ENV) {
+        Some(value) if value.is_empty() => None,
+        Some(value) => Some(PathBuf::from(value)),
+        None => std::env::var_os("HOME")
+            .filter(|home| !home.is_empty())
+            .map(|home| {
+                PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("Better Cartography")
+                    .join("Jobs")
+            }),
+    }
+}
+
+#[derive(Default)]
+struct Writer {
+    file: Option<File>,
+    /// The file's name once created; a reader skips it.
+    name: Option<String>,
+    /// A write failed: the journal writes nothing more.
+    disabled: bool,
+}
+
+/// One registry's journal for one document: the writer of its own file and
+/// the reader of every other process's. See the module documentation.
+pub struct JobJournal {
+    root: PathBuf,
+    document_id: DocumentId,
+    directory: PathBuf,
+    pid: u32,
+    started: SystemTime,
+    writer: Mutex<Writer>,
+}
+
+impl std::fmt::Debug for JobJournal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JobJournal")
+            .field("directory", &self.directory)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The records of one journal file.
+struct FileRecords {
+    header: JournalHeader,
+    /// Live jobs in the order they first appear.
+    live: Vec<JobRecord>,
+    /// Terminal jobs in the order they ended.
+    terminal: Vec<JobRecord>,
+}
+
+impl JobJournal {
+    /// The journal of `document_id` under `root`. Creates nothing until the
+    /// first event; removes the files of gone processes older than seven
+    /// days, and those beyond the 64 newest.
+    pub fn open(root: &Path, document_id: DocumentId) -> Arc<JobJournal> {
+        let directory = root.join(document_id.to_string());
+        prune(&directory, SystemTime::now());
+        Arc::new(JobJournal {
+            root: root.to_path_buf(),
+            document_id,
+            directory,
+            pid: std::process::id(),
+            started: SystemTime::now(),
+            writer: Mutex::new(Writer::default()),
+        })
+    }
+
+    /// Whether this is the journal of `document_id` under `root`.
+    pub(crate) fn is_at(&self, root: &Path, document_id: DocumentId) -> bool {
+        self.document_id == document_id && self.root == root
+    }
+
+    /// The records of every other journal file of this document (other
+    /// processes, earlier sessions): per file in name order (oldest first),
+    /// its live jobs, then its terminal ones; at most [`TERMINAL_RECORDS`]
+    /// terminal records in all, the oldest dropped first. A gone writer's
+    /// unfinished jobs read `unknown_effect`.
+    pub fn read_others(&self) -> Vec<JobRecord> {
+        let files = self.others();
+        let terminal: usize = files.iter().map(|f| f.terminal.len()).sum();
+        let mut skip = terminal.saturating_sub(TERMINAL_RECORDS);
+        let mut out = Vec::new();
+        for file in files {
+            out.extend(file.live);
+            let dropped = skip.min(file.terminal.len());
+            skip -= dropped;
+            out.extend(file.terminal.into_iter().skip(dropped));
+        }
+        out
+    }
+
+    /// Another process's record of `id`.
+    pub fn record(&self, id: &str) -> Option<JobRecord> {
+        self.owner_of(id).map(|(record, _)| record)
+    }
+
+    /// Another process's job with idempotency key `key` (the newest, should
+    /// two processes have raced it).
+    pub fn find_key(&self, key: &str) -> Option<JobRecord> {
+        self.find(|r| r.idempotency_key.as_deref() == Some(key))
+            .map(|(record, _)| record)
+    }
+
+    /// Every journaled record of `document_id` under `root`, this process's
+    /// files included: per file in name order, live jobs then terminal ones,
+    /// nothing dropped. What a later reader of recorded job outcomes (#540)
+    /// reads.
+    pub fn read_all(root: &Path, document_id: DocumentId) -> Vec<JobRecord> {
+        read_directory(&root.join(document_id.to_string()), document_id, None)
+            .into_iter()
+            .flat_map(|f| f.live.into_iter().chain(f.terminal))
+            .collect()
+    }
+
+    /// Cancel of a job this registry does not hold: a terminal journaled job
+    /// is `Ok(false)`; a live one is refused, naming the process that runs
+    /// it; anything else is `JobNotFound`.
+    pub(crate) fn cancel(&self, id: &str) -> Result<bool, SessionError> {
+        match self.owner_of(id) {
+            Some((record, _)) if record.state.is_terminal() => Ok(false),
+            Some((_, header)) => Err(SessionError::Other(format!(
+                "job {id} was started by another process (pid {}); cancelling it from here \
+                 is not supported (#538): cancel it where it runs",
+                header.pid
+            ))),
+            None => Err(SessionError::JobNotFound(id.to_string())),
+        }
+    }
+
+    fn owner_of(&self, id: &str) -> Option<(JobRecord, JournalHeader)> {
+        let id = JobId::from_raw(id);
+        self.find(|r| r.id == id)
+    }
+
+    /// The newest record matching `matches`, with its file's header.
+    fn find(&self, matches: impl Fn(&JobRecord) -> bool) -> Option<(JobRecord, JournalHeader)> {
+        self.others().into_iter().rev().find_map(|file| {
+            let header = file.header;
+            file.live
+                .into_iter()
+                .chain(file.terminal)
+                .rev()
+                .find(|r| matches(r))
+                .map(|r| (r, header))
+        })
+    }
+
+    fn others(&self) -> Vec<FileRecords> {
+        let own = self
+            .writer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .name
+            .clone();
+        read_directory(&self.directory, self.document_id, own.as_deref())
+    }
+
+    fn append(&self, writer: &mut Writer, event: &JobEvent) -> std::io::Result<()> {
+        if writer.file.is_none() {
+            let (file, name) = self.create()?;
+            writer.file = Some(file);
+            writer.name = Some(name);
+        }
+        let Some(file) = writer.file.as_mut() else {
+            return Ok(());
+        };
+        write_line(file, event)
+    }
+
+    /// Create this journal's file, lock it for the writer's lifetime and
+    /// write its header.
+    fn create(&self) -> std::io::Result<(File, String)> {
+        std::fs::create_dir_all(&self.directory)?;
+        let since = self.started.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let nonce = uuid::Uuid::new_v4().simple().to_string();
+        let name = format!(
+            "{:013}-{}-{}.jsonl",
+            since.as_millis(),
+            self.pid,
+            &nonce[..8]
+        );
+        let mut file = OpenOptions::new()
+            .append(true)
+            .create_new(true)
+            .open(self.directory.join(&name))?;
+        // Blocking: a reader holds its shared lock only for the instant it
+        // checks liveness.
+        lock(&file, libc::LOCK_EX)?;
+        write_line(
+            &mut file,
+            &JournalHeader {
+                journal: JOURNAL_VERSION,
+                document_id: self.document_id,
+                pid: self.pid,
+                started_unix: since.as_secs(),
+            },
+        )?;
+        Ok((file, name))
+    }
+}
+
+impl JobObserver for JobJournal {
+    /// Append the event, best effort: a failed write disables the journal
+    /// (once, with a warning) and closes its file, so readers then see the
+    /// writer gone rather than a job that never ends. Never touches the
+    /// engine.
+    fn job_event(&self, event: &JobEvent) {
+        if event.job.kind == JobKind::TerrainRender {
+            return;
+        }
+        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        if writer.disabled {
+            return;
+        }
+        if let Err(error) = self.append(&mut writer, event) {
+            writer.disabled = true;
+            writer.file = None;
+            tracing::warn!(
+                directory = %self.directory.display(),
+                %error,
+                "job journal write failed; this session's jobs are no longer journaled"
+            );
+        }
+    }
+}
+
+fn write_line(file: &mut File, value: &impl Serialize) -> std::io::Result<()> {
+    let mut line = serde_json::to_vec(value)?;
+    line.push(b'\n');
+    file.write_all(&line)?;
+    file.flush()
+}
+
+fn lock(file: &File, operation: libc::c_int) -> std::io::Result<()> {
+    loop {
+        // SAFETY: `flock` on a descriptor `file` owns for the call.
+        if unsafe { libc::flock(file.as_raw_fd(), operation) } == 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+/// Whether the file's writer is gone: nobody holds its exclusive lock. Any
+/// error other than "would block" (a file system without `flock`) counts as
+/// alive, so a job is never declared lost on a guess.
+fn writer_gone(file: &File) -> bool {
+    match lock(file, libc::LOCK_SH | libc::LOCK_NB) {
+        Ok(()) => {
+            let _ = lock(file, libc::LOCK_UN);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// The journal files of a document directory, in name order (oldest first).
+fn journal_files(directory: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .collect();
+    files.sort();
+    files
+}
+
+fn read_directory(
+    directory: &Path,
+    document_id: DocumentId,
+    skip: Option<&str>,
+) -> Vec<FileRecords> {
+    journal_files(directory)
+        .into_iter()
+        .filter(|p| skip.is_none_or(|own| p.file_name().is_none_or(|n| n != own)))
+        .filter_map(|p| read_file(&p, document_id))
+        .collect()
+}
+
+/// A file's records, `None` when it has no complete header of
+/// `document_id`. Liveness is checked before reading: a writer seen alive
+/// may still append, which only makes the read older, never wrong; reading
+/// first could see a job running, then its writer finish it and exit, and
+/// call it lost.
+fn read_file(path: &Path, document_id: DocumentId) -> Option<FileRecords> {
+    let mut file = File::open(path).ok()?;
+    let gone = writer_gone(&file);
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    // Only complete lines: the writer may be in the middle of the last one.
+    let complete = &text[..text.rfind('\n')?];
+    let mut lines = complete.split('\n');
+    let header: JournalHeader = serde_json::from_str(lines.next()?).ok()?;
+    if header.journal != JOURNAL_VERSION || header.document_id != document_id {
+        return None;
+    }
+    // id → (first line, last line, sequence, record)
+    let mut jobs: HashMap<JobId, (usize, usize, u64, JobRecord)> = HashMap::new();
+    for (index, line) in lines.enumerate() {
+        let Ok(event) = serde_json::from_str::<JobEvent>(line) else {
+            continue;
+        };
+        match jobs.get_mut(&event.job.id) {
+            Some(entry) if event.sequence < entry.2 => {}
+            Some(entry) => {
+                entry.1 = index;
+                entry.2 = event.sequence;
+                entry.3 = event.job;
+            }
+            None => {
+                jobs.insert(
+                    event.job.id.clone(),
+                    (index, index, event.sequence, event.job),
+                );
+            }
+        }
+    }
+    let mut live = Vec::new();
+    let mut terminal = Vec::new();
+    for (first, last, _, mut record) in jobs.into_values() {
+        if record.state.is_terminal() {
+            terminal.push((last, record));
+        } else if gone {
+            record.state = JobState::UnknownEffect;
+            record.diagnostic = Some(format!(
+                "the process that ran this job (pid {}, started {}) is gone before it \
+                 reported an end",
+                header.pid,
+                utc(header.started_unix)
+            ));
+            terminal.push((last, record));
+        } else {
+            live.push((first, record));
+        }
+    }
+    live.sort_by_key(|(order, _)| *order);
+    terminal.sort_by_key(|(order, _)| *order);
+    Some(FileRecords {
+        header,
+        live: live.into_iter().map(|(_, r)| r).collect(),
+        terminal: terminal.into_iter().map(|(_, r)| r).collect(),
+    })
+}
+
+/// Remove the files of gone writers that are older than [`KEEP_FOR`] or
+/// beyond the [`KEEP_FILES`] newest. Best effort.
+fn prune(directory: &Path, now: SystemTime) {
+    let files = journal_files(directory);
+    let beyond = files.len().saturating_sub(KEEP_FILES);
+    for (index, path) in files.iter().enumerate() {
+        let Ok(file) = File::open(path) else {
+            continue;
+        };
+        let old = file
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age > KEEP_FOR);
+        if (index < beyond || old) && writer_gone(&file) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// `secs` since the Unix epoch as `YYYY-MM-DDTHH:MM:SSZ`.
+fn utc(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rest = secs % 86_400;
+    // Howard Hinnant's civil-from-days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3_600,
+        rest % 3_600 / 60,
+        rest % 60
+    )
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,30 +1,35 @@
 //! `carto job list|cancel` and the job events `carto --events export`
 //! prints (#497). The registry is the session's (`Session::job_list`,
-//! `Session::cancel_job`); a CLI process has its own session, so `job list`
-//! lists only the jobs of this process, which for a freshly opened package
-//! is none. Listing or cancelling the jobs of another process (the app's)
-//! is not supported yet (#538).
+//! `Session::cancel_job`); a CLI process has its own session, which reads
+//! every other process's jobs of the same document from the job journal
+//! (#538, `carto_session::JobJournal`). Cancel stays with the process that
+//! runs a job: cancelling another process's live job is refused.
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
-use carto_session::{JobEvent, JobObserver, JobRecord, Session};
+use carto_session::{JobEvent, JobObserver, JobRecord, JobState, Session};
 use clap::Subcommand;
 
 #[derive(Subcommand)]
 pub(crate) enum JobAction {
-    /// List the session's jobs: `<id> <kind> <state> <label> [stage done/total]`,
-    /// or with --json the records as a JSON array (schemas/jobs.schema.json).
-    /// Only this process's jobs: a package opened here has none yet.
+    /// List the jobs of the package's document, from every process that
+    /// journals them (other `carto` processes, the app):
+    /// `<id> <kind> <state> <label> [stage done/total]`, or with --json the
+    /// records as a JSON array (schemas/jobs.schema.json). A job whose process
+    /// is gone before it reported an end is `unknown_effect`.
     List {
         package: PathBuf,
         #[arg(long)]
         json: bool,
     },
-    /// Ask a job of this session to stop; prints `acknowledged` or
-    /// `already finished`.
+    /// Ask a job to stop; prints `acknowledged` or `already finished`.
+    /// Cancel stays in the process that runs the job: a running job of
+    /// another process (the app's, another `carto`) is not cancelled from
+    /// here (cross-process cancel is not supported, #538): the command fails
+    /// naming that process's pid, so cancel it where it runs. A finished one prints `already finished`.
     Cancel { package: PathBuf, job_id: String },
 }
 
@@ -82,6 +87,27 @@ pub(crate) fn cancel(s: &mut Session, job_id: &str) -> Result<&'static str> {
     })
 }
 
+/// The job an export with an already recorded idempotency key returned
+/// (#538): `existing job <id> <state>`, then `wrote <path>` per published
+/// output. A failed, cancelled or unknown-effect job is an error (exit 1)
+/// with its diagnostic; a queued, running, cancelling or completed one is
+/// not.
+pub(crate) fn existing_export(record: &JobRecord) -> Result<()> {
+    println!("existing job {} {}", record.id, record.state.as_str());
+    for output in record.outputs.iter().filter(|o| o.published) {
+        println!("wrote {}", output.path.display());
+    }
+    match record.state {
+        JobState::Failed | JobState::Cancelled | JobState::UnknownEffect => anyhow::bail!(
+            "export job {} {}: {}",
+            record.id,
+            record.state.as_str(),
+            record.diagnostic.as_deref().unwrap_or("no diagnostic")
+        ),
+        _ => Ok(()),
+    }
+}
+
 /// Prints each job event as one JSON line (`carto --events export`). Job
 /// events have an `id` and a `sequence`, change events a `revision`.
 pub(crate) struct EventLines<W: Write + Send>(pub(crate) Mutex<W>);
@@ -109,7 +135,7 @@ pub(crate) fn print_events(s: &Session, events: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use carto_session::{JobRequest, JobState, RasterExportOptions};
+    use carto_session::{JobRequest, RasterExportOptions};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -151,13 +177,16 @@ mod tests {
     /// (`run_registered`, which `export_legacy` calls) is listed and
     /// cancelled by the `carto job list|cancel` code (`list`, `cancel`) of
     /// the same process, and ends cancelled with no file. A second
-    /// process's session sees none of it (#538).
+    /// process's session (same journal root) lists it running and cannot
+    /// cancel it (#538).
     #[test]
     fn job_commands_list_and_cancel_a_running_export() {
         let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("Jobs");
         let mut s = session(dir.path());
         let package = dir.path().join("jobs.carto");
         s.save_package(&package).unwrap();
+        s.set_job_journal_directory(Some(journal.clone()));
         assert_eq!(list(&s, false).unwrap(), ["no jobs"]);
         let job = s.prepare_raster_export(&tall()).unwrap();
         let jobs = s.jobs();
@@ -198,10 +227,20 @@ mod tests {
         assert_eq!(json[0]["state"], "running");
 
         // A second `carto` process opens the package in its own session and
-        // sees none of this process's jobs: cross-process listing and
-        // cancel are not delivered (#538).
-        let other = crate::open_cli_session(&package).unwrap();
-        assert_eq!(list(&other, false).unwrap(), ["no jobs"]);
+        // lists the running export from the journal (#538); its cancel is
+        // refused, naming this process.
+        let mut other = crate::open_cli_session_in(&package, Some(journal)).unwrap();
+        let seen = list(&other, false).unwrap();
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert!(
+            seen[0].starts_with(&format!("{id} export running Export tall.png strips 1/")),
+            "{seen:?}"
+        );
+        let refused = format!("{:#}", cancel(&mut other, &id).unwrap_err());
+        assert!(
+            refused.contains(&format!("another process (pid {})", std::process::id())),
+            "{refused}"
+        );
 
         // `carto job cancel`: acknowledged at once, teardown reported
         // separately.
@@ -225,6 +264,11 @@ mod tests {
             "{lines:?}"
         );
         assert_eq!(cancel(&mut s, &id).unwrap(), "already finished");
+        assert_eq!(cancel(&mut other, &id).unwrap(), "already finished");
+        assert!(
+            list(&other, false).unwrap()[0]
+                .starts_with(&format!("{id} export cancelled Export tall.png"))
+        );
         assert!(cancel(&mut s, "missing").is_err());
         assert_eq!(s.job_record(&id).unwrap().state, JobState::Cancelled);
     }
