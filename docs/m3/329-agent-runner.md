@@ -104,7 +104,9 @@ On the actual host/toolchain, against main `0c50f64a` plus both reviewed #625 co
   metadata repeatedly rebuilds; #636 owns its production cache. No timers/assertions
   were weakened. The release Engine package matching local CI passes all 316 Swift
   tests in 48 suites (26.272 seconds), including the 26 final runner regressions.
-  The final full hostless Xcode scheme check is running; not yet claimed passed.
+  Full hostless Xcode scheme passes: 156 app tests (5.577 seconds) and 316 agent
+  tests (71.469 seconds), TEST SUCCEEDED. These checks ran before rebasing the core
+  onto verified main d8cd931; the final exact-merge local-CI gate remains required.
 - No new native chat/command-bar UI is added here. GUI checks of consuming clients
   are required when #45/#507/#331/#629 wire the shared runtime. The package tests are
   not evidence of a GUI click-through or real local-model/hardware qualification.
