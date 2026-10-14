@@ -37,6 +37,14 @@ impl PreparedPackageContents {
         self.contents.project().document_id.to_string()
     }
 
+    /// The project revision these contents write: what a reopened document
+    /// reports as its revision. The conversation store records it as the
+    /// saved revision (#324), so it must be the snapshot's, not the live
+    /// engine's (an edit can land while the write runs).
+    pub fn revision(&self) -> u64 {
+        self.contents.project().revision
+    }
+
     /// The parent document id these contents write, if any.
     pub fn parent_document_id(&self) -> Option<String> {
         self.contents
@@ -61,6 +69,19 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prepared_contents_report_the_revision_they_write() {
+        let engine = Engine::new();
+        engine.fork_document_identity();
+        let pending = engine.prepare_package_write().unwrap();
+        let written = engine.revision();
+        assert_eq!(pending.revision(), written);
+        // A change after the snapshot is not in it.
+        engine.fork_document_identity();
+        assert!(engine.revision() > written);
+        assert_eq!(pending.revision(), written);
+    }
+
     #[test]
     fn save_as_carries_original_unknown_content_and_updates_only_its_session() {
         let directory = tempfile::tempdir().unwrap();

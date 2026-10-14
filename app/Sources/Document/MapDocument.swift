@@ -77,6 +77,12 @@ final class MapDocument: DraftAwareDocument {
     // The session privately owns its database and managed files after a read.
     nonisolated override func read(from url: URL, ofType typeName: String) throws {
         try DocumentPackageIO.read(engine: engine, from: url)
+        // Reconciliation compares effects with this revision, however late the
+        // history store is first opened (#324).
+        // A re-read (revert, a restored version) while the history is open starts
+        // a new session in it.
+        conversationSession.documentOpened(documentID: engine.documentId(), revision: engine.revision(),
+                                           packagePath: url.path)
         documentModelDidRead()
     }
 
@@ -86,7 +92,17 @@ final class MapDocument: DraftAwareDocument {
         // A copy gets its own identity, adopted only once a Save As
         // succeeded (#496, #324; DocumentIdentitySaves).
         identitySaves.willSave(saveOperation, hasSavedLocation: fileURL != nil)
+        let conversationSession = conversationSession
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
+            // Records the save in this map's conversation history, if it has one, so
+            // a later reopening can prove which agent effects reached the file. Off
+            // the main actor: it may open the history store.
+            if let written = conversationSession.takeWrittenSave(), error == nil {
+                Task.detached(priority: .utility) {
+                    conversationSession.recordSave(documentID: written.documentID, revision: written.revision,
+                                                   packagePath: url.path)
+                }
+            }
             MainActor.assumeIsolated {
                 if let self, self.identitySaves.didSave(error: error, engine: self.engine) {
                     self.state.refresh(from: self.engine)
@@ -115,6 +131,12 @@ final class MapDocument: DraftAwareDocument {
         // Never dispatch synchronously to MainActor from a document writer.
         unblockUserInteraction()
         try DocumentPackageIO.write(contents: contents, to: url, original: original)
+        // The revision this package holds, for the conversation history's record of
+        // saves; `save(to:)` confirms it once the save succeeded (#324). A Save To
+        // writes a copy, and an autosave elsewhere a temporary one, not this document.
+        if saveOperation != .saveToOperation, saveOperation != .autosaveElsewhereOperation {
+            conversationSession.documentWritten(documentID: contents.documentId(), revision: contents.revision())
+        }
     }
 
     override func canAsynchronouslyWrite(to url: URL, ofType typeName: String,
@@ -254,6 +276,34 @@ final class MapDocument: DraftAwareDocument {
             else { presentEngineError(error, title: "“\(actionName)” couldn’t be done.") }
             return false
         }
+    }
+
+    /// This Mac's conversation-history directory (#324); history is keyed by the
+    /// document id, never stored in the package.
+    var conversationService: ConversationService { .app }
+
+    /// This document session's handle on its history: the store is opened and
+    /// reconciled once per document id (again only after a Save As adopts a new id),
+    /// however often the sheet opens. #329's runner uses the same handle, and must
+    /// ask it for the store before reading approvals or run states (reconciliation
+    /// happens on that first call). `read(from:)` records the revision the map was
+    /// opened at, which reconciliation compares effects with.
+    nonisolated let conversationSession = DocumentConversationSession(service: .app, jobs: NoJobOutcomes())
+
+    /// Map › Conversation History…: the map's local conversation records, with
+    /// delete, export, diagnostics, retention and import-from-original (#324).
+    /// The document id is read at each use: it changes when a Save As is adopted.
+    @IBAction func manageConversationHistory(_ sender: Any?) {
+        guard let presenter = windowForSheet?.contentViewController else { return }
+        let controller = ConversationHistoryController(session: conversationSession, engine: engine) { [weak self] in
+            self?.fileURL?.path
+        }
+        let model = ConversationHistoryModel(backend: controller)
+        controller.model = model
+        let sheet = NSHostingController(rootView: ConversationHistorySheet(model: model, controller: controller))
+        sheet.sizingOptions = .preferredContentSize
+        controller.host = sheet
+        presenter.presentAsSheet(sheet)
     }
 
     // MARK: - Export

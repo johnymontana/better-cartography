@@ -112,6 +112,7 @@ targets:
       - path: Sources/Export/ExportRunner.swift
       - path: Sources/Document/DocumentState.swift
       - path: Sources/Inspectors/ExpressionField.swift
+      - path: Sources/Document/ConversationHistoryModel.swift
     dependencies:
       - package: CartoEngine
         product: CartoEngine
