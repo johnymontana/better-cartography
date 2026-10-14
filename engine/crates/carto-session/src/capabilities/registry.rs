@@ -90,6 +90,10 @@ impl Registry {
 pub struct Arguments {
     values: Map<String, Value>,
     read: BTreeSet<String>,
+    /// The first given argument that did not decode as the handler asked
+    /// (`dispatch` reports it as a `validation_error`).
+    decode_problem: Option<ValidationProblem>,
+    idempotency_key: Option<String>,
     pub(crate) registry: Registry,
 }
 
@@ -102,7 +106,7 @@ impl std::fmt::Debug for Arguments {
     }
 }
 
-/// A validated argument that does not decode as the handler asks: a
+/// A declared argument a handler requires but its row makes optional: a
 /// handler and its row disagree, which is a bug, not the caller's error.
 fn mismatch(name: &str, e: impl std::fmt::Display) -> SessionError {
     SessionError::Other(format!("argument {name}: {e}"))
@@ -113,19 +117,47 @@ impl Arguments {
         Arguments {
             values,
             read: BTreeSet::new(),
+            decode_problem: None,
+            idempotency_key: None,
             registry,
         }
     }
 
     /// An optional argument, decoded; `None` when it was not given.
+    ///
+    /// A given value the schema accepted but the handler's type cannot hold
+    /// (`-1` or `1e30` for a `u64`, a `u8` above 255) is the caller's
+    /// problem: the call ends in a `validation_error` at `/<name>` (`range`
+    /// for a number, `type` otherwise), not in `failed`.
     pub fn opt<T: DeserializeOwned>(&mut self, name: &str) -> Result<Option<T>, SessionError> {
         self.read.insert(name.to_string());
         match self.values.get(name) {
             None => Ok(None),
-            Some(v) => serde_json::from_value(v.clone())
-                .map(Some)
-                .map_err(|e| mismatch(name, e)),
+            Some(v) => serde_json::from_value(v.clone()).map(Some).map_err(|e| {
+                let code = if v.is_number() { "range" } else { "type" };
+                let message = format!("{v} is not accepted here: {e}");
+                self.decode_problem.get_or_insert_with(|| {
+                    problem(format!("/{}", pointer_segment(name)), code, message)
+                });
+                SessionError::Other(format!("argument {name}: {e}"))
+            }),
         }
+    }
+
+    /// The problem of the first given argument that did not decode.
+    pub(crate) fn take_decode_problem(&mut self) -> Option<ValidationProblem> {
+        self.decode_problem.take()
+    }
+
+    /// The caller's retry key ([`InvokeRequest::idempotency_key`]), for a
+    /// row that starts a #497 job (`JobRequest.idempotency_key`); rows that
+    /// start no job ignore it.
+    pub fn idempotency_key(&self) -> Option<&str> {
+        self.idempotency_key.as_deref()
+    }
+
+    pub(crate) fn set_idempotency_key(&mut self, key: Option<String>) {
+        self.idempotency_key = key;
     }
 
     /// A required argument, decoded.
@@ -384,7 +416,7 @@ fn parameter_schema(p: &Parameter, defs: &mut Map<String, Value>) -> Value {
         Unit::Dpi | Unit::ScaleDenominator => {
             s.insert("exclusiveMinimum".into(), 0.into());
         }
-        Unit::ZoomLevel | Unit::Bytes => {
+        Unit::ZoomLevel | Unit::Bytes | Unit::Revision => {
             s.insert("minimum".into(), 0.into());
         }
         _ => {}
@@ -520,12 +552,52 @@ pub(crate) fn validate_in(
         return Err(problems);
     }
     match arguments {
-        Value::Object(map) => Ok(Arguments::new(map.clone(), registry)),
+        Value::Object(map) => {
+            let mut map = map.clone();
+            for p in row.arguments {
+                if let Some(v) = map.get_mut(p.name) {
+                    integral_floats_to_integers(&p.value, v);
+                }
+            }
+            Ok(Arguments::new(map, registry))
+        }
         _ => Err(vec![problem(
             String::new(),
             "type",
             "arguments are not a JSON object".into(),
         )]),
+    }
+}
+
+/// JSON Schema (draft 2020-12) counts `1.0` and `1e2` as integers, serde
+/// does not decode them as one: an integer argument the schema accepted is
+/// rewritten as the integer it is, so a handler's `u64` reads `1.0` as 1.
+fn integral_floats_to_integers(ty: &ValueType, value: &mut Value) {
+    match (ty, value) {
+        (ValueType::Integer | ValueType::FeatureId, v @ Value::Number(_)) => {
+            let Some(f) = v
+                .as_f64()
+                .filter(|_| v.as_i64().is_none() && v.as_u64().is_none())
+            else {
+                return;
+            };
+            // The schema passed, so `f` is integral; ±2^63 bounds what an
+            // `i64`/`u64` round-trips without saturating.
+            const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+            if f.fract() == 0.0 && (-LIMIT..2.0 * LIMIT).contains(&f) {
+                *v = if f < 0.0 {
+                    Value::from(f as i64)
+                } else {
+                    Value::from(f as u64)
+                };
+            }
+        }
+        (ValueType::Array { of }, Value::Array(items)) => {
+            for item in items {
+                integral_floats_to_integers(of, item);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -748,12 +820,51 @@ pub(crate) mod tests {
             validate_arguments(echo, &json!({"text": "x", "page_width": 800.5})).unwrap_err();
         assert_eq!(codes(&problems), [("/page_width", "type")]);
         assert!(validate_arguments(echo, &json!({"text": "x", "page_width": 800})).is_ok());
+        // An integral float is the integer it is (the schema accepts 1.0 as
+        // an integer, serde would not decode it as u64), arrays too.
+        let check = crate::capabilities::find("document.revision.check").unwrap();
+        for given in [json!(1.0), json!(1e2), json!(3)] {
+            let mut args = validate_arguments(check, &json!({ "expected_revision": given }))
+                .unwrap_or_else(|p| panic!("{given}: {p:?}"));
+            let expected = given.as_f64().unwrap() as u64;
+            assert_eq!(args.opt_u64("expected_revision").unwrap(), Some(expected));
+        }
+        let mut args =
+            validate_arguments(echo, &json!({"text": "x", "page_width": 800.0})).unwrap();
+        assert_eq!(args.u64("page_width").unwrap(), 800);
+        assert!(args.take_decode_problem().is_none());
+        // A revision is never negative: a range problem, not a failure.
+        let schema = argument_schema(check);
+        assert_eq!(
+            schema["properties"]["expected_revision"]["x-unit"],
+            "revision"
+        );
+        assert_eq!(schema["properties"]["expected_revision"]["minimum"], 0);
+        for given in [json!(-1), json!(-1.0)] {
+            let problems =
+                validate_arguments(check, &json!({ "expected_revision": given })).unwrap_err();
+            assert_eq!(
+                codes(&problems),
+                [("/expected_revision", "range")],
+                "{given}"
+            );
+        }
+        // A value the schema accepts but the handler's type cannot hold is
+        // the caller's problem, at its pointer (the handler sees an error).
+        let mut args = validate_arguments(echo, &json!({"text": "x", "page_width": -5})).unwrap();
+        assert!(args.opt_u64("page_width").is_err());
+        let problem = args.take_decode_problem().expect("a decode problem");
+        assert_eq!(
+            (problem.path.as_str(), problem.code.as_str()),
+            ("/page_width", "range")
+        );
         // Every unit's bounds.
         for (field, value, code) in [
             ("dpi", json!(0), "range"),
             ("scale", json!(-1), "range"),
             ("zoom", json!(-1), "range"),
             ("size", json!(-1), "range"),
+            ("size", json!(1.5), "type"),
             ("fraction", json!(-0.1), "range"),
             ("color", json!("#12345"), "format"),
             ("url", json!("ftp://x"), "format"),

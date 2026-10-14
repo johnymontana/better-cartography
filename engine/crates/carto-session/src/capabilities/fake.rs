@@ -200,18 +200,22 @@ fn cancel(_: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
     Err(SessionError::Cancelled)
 }
 
+/// A job whose id is the caller's idempotency key when one was given, so
+/// that tests see the key reach a handler (as #497 maps it to
+/// `JobRequest.idempotency_key`).
 fn job(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let job_id = args.idempotency_key().unwrap_or(JOB_ID).to_string();
     Ok(Reply::Outcome(
         if args.opt_bool("progress")? == Some(true) {
             Outcome::JobProgress {
-                job_id: JOB_ID.into(),
+                job_id,
                 stage: "tiles".into(),
                 done: 12,
                 total: None,
             }
         } else {
             Outcome::JobStarted {
-                job_id: JOB_ID.into(),
+                job_id,
                 kind: "agent.fake_job.run".into(),
             }
         },

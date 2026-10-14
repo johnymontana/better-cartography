@@ -28,6 +28,15 @@ fn describe(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError
 
 /// One level only: `run` never runs `run`, so a call cannot hide behind
 /// nested dispatches.
+///
+/// The inner call is a full `invoke` of the target row: validated, gated
+/// and revision-checked as that row. Two revision checks may apply, both
+/// against the same revision (`run` commits nothing before it dispatches):
+/// the outer request's `expected_revision`, checked before `run` is
+/// entered, and the `expected_revision` argument, checked by the inner
+/// dispatch. Either one stale is `stale_revision`. The outer request's
+/// `idempotency_key` is the inner call's, so a job started through `run`
+/// keeps the caller's retry key (#497, #324).
 fn run(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let id = args.str("id")?;
     let arguments = args.json("arguments").unwrap_or_else(|| json!({}));
@@ -41,6 +50,7 @@ fn run(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     }
     let request = InvokeRequest {
         expected_revision,
+        idempotency_key: args.idempotency_key().map(str::to_string),
         ..InvokeRequest::new(id, arguments)
     };
     Ok(Reply::Outcome(s.dispatch(request, args.registry).0))

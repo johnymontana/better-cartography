@@ -347,7 +347,7 @@ pub(super) const ROWS: &[Capability] = &[
             opt(
                 "expected_revision",
                 ValueType::Integer,
-                Unit::None,
+                Unit::Revision,
                 "The revision the caller last read; no check when left out.",
             ),
             opt(

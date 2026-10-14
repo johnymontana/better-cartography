@@ -99,7 +99,7 @@ pub(super) const ROWS: &[Capability] = &[
             opt(
                 "expected_revision",
                 ValueType::Integer,
-                Unit::None,
+                Unit::Revision,
                 "The document revision the arguments were built against.",
             ),
         ],
@@ -114,6 +114,8 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#43",
         tests: &[
             "registry_run_dispatches_one_level_only",
+            "integer_arguments_decode_or_are_validation_errors",
+            "idempotency_key_reaches_the_handler_through_run",
             "routing_discovers_and_invokes_across_phases",
             "outcomes_serialize_as_adr_0012_shows",
             "fake_edit_bumps_revision_undoes_and_reports_unchanged",

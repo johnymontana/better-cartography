@@ -316,6 +316,7 @@ impl Session {
             Ok(arguments) => arguments,
             Err(errors) => return (Outcome::validation(errors), None),
         };
+        arguments.set_idempotency_key(request.idempotency_key.clone());
         // #322 policy gate: the one call site.
         if let Some(refused) = registry::policy_gate(row, &request) {
             return (refused, Some(arguments));
@@ -346,7 +347,12 @@ impl Session {
                 }
             }
             Ok(Reply::Outcome(outcome)) => outcome,
-            Err(e) => outcome_of_error(row, &request.arguments, e),
+            // A given argument the handler's type cannot hold is the
+            // caller's error, reported where it is.
+            Err(e) => match arguments.take_decode_problem() {
+                Some(problem) => Outcome::validation(vec![problem]),
+                None => outcome_of_error(row, &request.arguments, e),
+            },
         };
         (outcome, Some(arguments))
     }
@@ -750,6 +756,84 @@ mod tests {
         assert_eq!(
             (errors[0].path.as_str(), errors[0].code.as_str()),
             ("/layer_id", "format")
+        );
+    }
+
+    /// Integer arguments end in `success` or `validation_error`, never in
+    /// `failed`: `1.0` is 1, `-1` and values beyond `u64` are range errors.
+    #[test]
+    fn integer_arguments_decode_or_are_validation_errors() {
+        let mut s = Session::new("Integers");
+        let check = |s: &mut Session, args: Value| {
+            s.invoke(InvokeRequest::new("document.revision.check", args))
+        };
+        for given in [json!(0), json!(0.0), json!(0e3)] {
+            assert_eq!(
+                check(&mut s, json!({ "expected_revision": given })),
+                Outcome::Success {
+                    revision: 0,
+                    result: Value::Null,
+                    summary: "The revision is current".into()
+                },
+                "{given}"
+            );
+        }
+        assert_eq!(
+            check(&mut s, json!({"expected_revision": 1e2})),
+            Outcome::StaleRevision {
+                expected: 100,
+                actual: 0
+            }
+        );
+        for given in [json!(-1), json!(1e30)] {
+            let Outcome::ValidationError { errors } =
+                check(&mut s, json!({ "expected_revision": given }))
+            else {
+                panic!("{given} was not refused");
+            };
+            assert_eq!(
+                (errors[0].path.as_str(), errors[0].code.as_str()),
+                ("/expected_revision", "range"),
+                "{given}: {errors:?}"
+            );
+        }
+        // Through run, both the inner argument and run's own.
+        let outcome = s.invoke(InvokeRequest::new(
+            "capability.registry.run",
+            json!({"id": "document.revision.get", "arguments": {}, "expected_revision": 0.0}),
+        ));
+        assert!(outcome.is_ok(), "{}", outcome.to_json());
+        let outcome = s.invoke(InvokeRequest::new(
+            "capability.registry.run",
+            json!({"id": "document.revision.check", "arguments": {"expected_revision": -1}}),
+        ));
+        assert_eq!(outcome.name(), "validation_error", "{}", outcome.to_json());
+    }
+
+    #[test]
+    fn idempotency_key_reaches_the_handler_through_run() {
+        let mut s = Session::new("Keys");
+        let key = "op:3f0c1b2a-0000-4000-8000-000000000001:1";
+        let started = |job_id: &str| Outcome::JobStarted {
+            job_id: job_id.into(),
+            kind: "agent.fake_job.run".into(),
+        };
+        let mut direct = InvokeRequest::new("agent.fake_job.run", json!({}));
+        direct.idempotency_key = Some(key.into());
+        assert_eq!(s.dispatch(direct, Registry::with_fakes()).0, started(key));
+        let mut through_run = InvokeRequest::new(
+            "capability.registry.run",
+            json!({"id": "agent.fake_job.run", "arguments": {}}),
+        );
+        through_run.idempotency_key = Some(key.into());
+        assert_eq!(
+            s.dispatch(through_run, Registry::with_fakes()).0,
+            started(key)
+        );
+        // No key: the handler sees none.
+        assert_eq!(
+            call(&mut s, "agent.fake_job.run", json!({})),
+            started(fake::JOB_ID)
         );
     }
 

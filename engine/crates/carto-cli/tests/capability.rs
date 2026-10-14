@@ -130,6 +130,34 @@ fn capability_list_describe_and_invoke_round_trip() {
     ))
     .clone();
     assert_eq!(lines(&revision)[0]["result"], serde_json::Value::Null);
+    // An integral float is an integer (small models write 0.0); a negative
+    // revision is the caller's range error, not an engine failure.
+    let float = ok(&carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "document.revision.check",
+            "--args",
+            r#"{"expected_revision": 0.0}"#,
+        ],
+        None,
+    ))
+    .clone();
+    assert_eq!(lines(&float)[0]["outcome"], "success");
+    let negative = carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "document.revision.check",
+            "--args",
+            r#"{"expected_revision": -1}"#,
+        ],
+        None,
+    );
+    assert_eq!(negative.status.code(), Some(1));
+    assert_eq!(lines(&negative)[0]["errors"][0]["code"], "range");
 
     // A stale expected revision: exit 1 and the outcome.
     let stale = carto(
@@ -191,4 +219,35 @@ fn capability_list_describe_and_invoke_round_trip() {
     );
     assert_eq!(pending.status.code(), Some(1));
     assert_eq!(lines(&pending)[0]["state"], "pending-adapter");
+}
+
+/// Whatever goes wrong, opening the package included, stdout holds one
+/// outcome line: a caller parsing it never gets only stderr. (The save
+/// branch has the same mapping; it gets a test with the first action row
+/// that commits, #326/#327.)
+#[test]
+fn invoke_failures_are_still_one_outcome_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing.bcarto");
+    let output = carto(
+        &[
+            "capability",
+            "invoke",
+            missing.to_str().unwrap(),
+            "document.revision.get",
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let outcome = lines(&output);
+    assert_eq!(outcome.len(), 1, "{outcome:?}");
+    assert_eq!(outcome[0]["outcome"], "failed");
+    assert!(
+        outcome[0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("opening package"),
+        "{}",
+        outcome[0]
+    );
 }

@@ -1236,7 +1236,7 @@ pub(super) const ROWS: &[Capability] = &[
             arg(
                 "expected_revision",
                 ValueType::Integer,
-                Unit::None,
+                Unit::Revision,
                 "The preset revision read before.",
             ),
         ],
@@ -1266,7 +1266,7 @@ pub(super) const ROWS: &[Capability] = &[
             arg(
                 "expected_revision",
                 ValueType::Integer,
-                Unit::None,
+                Unit::Revision,
                 "The revision read before.",
             ),
             arg("new_name", ValueType::String, Unit::None, "The new name."),
@@ -1300,7 +1300,7 @@ pub(super) const ROWS: &[Capability] = &[
             arg(
                 "expected_revision",
                 ValueType::Integer,
-                Unit::None,
+                Unit::Revision,
                 "The revision read before.",
             ),
             arg(

@@ -234,6 +234,8 @@ pub enum Unit {
     Seconds,
     /// A web-map tile zoom level.
     ZoomLevel,
+    /// A document or preset revision: a non-negative integer (#43).
+    Revision,
 }
 
 impl Unit {
@@ -253,6 +255,7 @@ impl Unit {
         Unit::Bytes,
         Unit::Seconds,
         Unit::ZoomLevel,
+        Unit::Revision,
     ];
 }
 

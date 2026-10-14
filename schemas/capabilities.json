@@ -16,7 +16,8 @@
     "fraction",
     "bytes",
     "seconds",
-    "zoom_level"
+    "zoom_level",
+    "revision"
   ],
   "effects": [
     "inspect",
@@ -390,7 +391,7 @@
         {
           "name": "expected_revision",
           "type": "integer",
-          "unit": "none",
+          "unit": "revision",
           "required": false,
           "doc": "The document revision the arguments were built against."
         }
@@ -409,6 +410,8 @@
       "owner": "#43",
       "tests": [
         "registry_run_dispatches_one_level_only",
+        "integer_arguments_decode_or_are_validation_errors",
+        "idempotency_key_reaches_the_handler_through_run",
         "routing_discovers_and_invokes_across_phases",
         "outcomes_serialize_as_adr_0012_shows",
         "fake_edit_bumps_revision_undoes_and_reports_unchanged",
@@ -1807,7 +1810,7 @@
         {
           "name": "expected_revision",
           "type": "integer",
-          "unit": "none",
+          "unit": "revision",
           "required": false,
           "doc": "The revision the caller last read; no check when left out."
         },
@@ -7865,7 +7868,7 @@
         {
           "name": "expected_revision",
           "type": "integer",
-          "unit": "none",
+          "unit": "revision",
           "required": true,
           "doc": "The revision read before."
         },
@@ -8119,7 +8122,7 @@
         {
           "name": "expected_revision",
           "type": "integer",
-          "unit": "none",
+          "unit": "revision",
           "required": true,
           "doc": "The revision read before."
         },
@@ -8243,7 +8246,7 @@
         {
           "name": "expected_revision",
           "type": "integer",
-          "unit": "none",
+          "unit": "revision",
           "required": true,
           "doc": "The preset revision read before."
         }

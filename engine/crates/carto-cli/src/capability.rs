@@ -105,16 +105,29 @@ pub fn run(action: CapabilityAction, events: bool) -> Result<()> {
             };
             let outcome = match InvokeRequest::from_json(&id, &text, expected_revision) {
                 Err(invalid) => invalid,
-                Ok(request) => {
-                    let mut s = open_cli_session(&package)?;
-                    let before = s.revision();
-                    let outcome = s.invoke(request);
-                    // `--events` prints the commit lines before the outcome.
-                    if matches!(outcome, Outcome::Success { .. }) && s.revision() != before {
-                        save_cli_session(&mut s, &package, events)?;
+                // Every failure, opening and saving the package included, is
+                // still one outcome line on stdout: a caller parsing it
+                // never gets only stderr.
+                Ok(request) => match open_cli_session(&package) {
+                    Err(e) => Outcome::Failed {
+                        message: format!("{e:#}"),
+                    },
+                    Ok(mut s) => {
+                        let before = s.revision();
+                        let outcome = s.invoke(request);
+                        // `--events` prints the commit lines before the outcome.
+                        if matches!(outcome, Outcome::Success { .. }) && s.revision() != before {
+                            match save_cli_session(&mut s, &package, events) {
+                                Ok(()) => outcome,
+                                Err(e) => Outcome::Failed {
+                                    message: format!("{e:#}"),
+                                },
+                            }
+                        } else {
+                            outcome
+                        }
                     }
-                    outcome
-                }
+                },
             };
             println!("{}", outcome.to_json());
             if !outcome.is_ok() {
