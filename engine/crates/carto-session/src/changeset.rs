@@ -295,7 +295,8 @@ pub struct StepRecord {
     /// That layer's revision at `begin`.
     pub layer_revision: Option<u64>,
     /// What it writes: `/opacity`, `/blend`, `/visible`, `/name`,
-    /// `/scale_range`, `/style`, `/labels/<feature id>` or `/view/extent`.
+    /// `/scale_range`, `/style`, `/labels/<feature id>`, `/view/extent`,
+    /// `/columns/<name>` (one column) or `/columns` (joined columns).
     pub path: String,
     /// The value there at `begin`.
     pub before: Value,
@@ -516,6 +517,9 @@ pub(crate) struct PreparedStep {
     pub(crate) command: Option<Box<dyn Command>>,
     pub(crate) target: StepTarget,
     pub(crate) path: String,
+    /// The exact columns of a join's `/columns` value. Kept in the
+    /// session ledger rather than encoded into its public value path.
+    pub(crate) columns: Option<Vec<String>>,
     /// The target's value now.
     pub(crate) before: Value,
 }
@@ -603,6 +607,7 @@ fn prepared(
         command,
         target,
         path,
+        columns: None,
         before,
     })
 }
@@ -957,24 +962,15 @@ fn prepare_join(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionE
         Some(&sources),
         prefix.as_deref(),
     )?;
-    let names: Vec<&str> = joined.iter().map(|(_, target)| target.as_str()).collect();
-    prepared(s, target, joined_path(&names), command)
-}
-
-/// The step path of the columns a join adds: `/columns/{a,b}` (a column
-/// name has no brace or comma), so that its value is theirs alone and an
-/// edit of another column of the layer is no conflict of the join's.
-fn joined_path(names: &[&str]) -> String {
-    format!("/columns/{{{}}}", names.join(","))
-}
-
-/// The column names of a step path below `/columns/`: `{a,b}` (a join's)
-/// or one name (an added column's), and whether it was a list.
-fn path_columns(rest: &str) -> (Vec<&str>, bool) {
-    match rest.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
-        Some(list) => (list.split(',').collect(), true),
-        None => (vec![rest], false),
-    }
+    let names: Vec<String> = joined.into_iter().map(|(_, target)| target).collect();
+    let before = Value::Array(column_values(s, layer_target(s, &id)?, &names)?);
+    Ok(PreparedStep {
+        command,
+        target,
+        path: "/columns".into(),
+        columns: Some(names),
+        before,
+    })
 }
 
 /// A revert's step only (`REVERT_PREPARERS`): drop a column the change-set
@@ -993,18 +989,21 @@ fn column_path(name: &str) -> String {
 }
 
 /// `{name, data_type, digest}` of the columns `names` of layer `id` that
-/// exist (its geometry never), in table order. The digest folds each
+/// exist (its geometry never), in the pinned name order. Undo can restore
+/// columns in another table order without changing their values. The digest folds each
 /// feature's `hash(rowid, value)` with `bit_xor`, read through the guarded
 /// `Database::query_json`: one pass and a fixed-size state per column, so a
 /// value edited since is a different value without the column's values
 /// ever held as one string (#505).
-fn column_values(s: &Session, id: LayerId, names: &[&str]) -> Result<Vec<Value>, SessionError> {
+fn column_values(s: &Session, id: LayerId, names: &[String]) -> Result<Vec<Value>, SessionError> {
     let schema = s.describe_layer(&id.to_string())?;
-    let columns: Vec<_> = schema
-        .columns
+    let columns: Vec<_> = names
         .iter()
-        .filter(|c| c.name != schema.geometry_column)
-        .filter(|c| names.iter().any(|n| c.name.eq_ignore_ascii_case(n.trim())))
+        .filter_map(|name| {
+            schema.columns.iter().find(|c| {
+                c.name != schema.geometry_column && c.name.eq_ignore_ascii_case(name.trim())
+            })
+        })
         .collect();
     if columns.is_empty() {
         return Ok(Vec::new());
@@ -1089,9 +1088,8 @@ pub(crate) fn current_value(
                 }
                 "/raster_style" => json(&s.raster_style(&id.to_string())?),
                 "/labels" => json(s.overrides_of(&id.to_string())?),
-                _ => match path.strip_prefix("/columns/").map(path_columns) {
-                    Some((names, true)) => Ok(Value::Array(column_values(s, id, &names)?)),
-                    Some((names, false)) => Ok(column_values(s, id, &names)?
+                _ => match path.strip_prefix("/columns/") {
+                    Some(name) => Ok(column_values(s, id, &[name.to_string()])?
                         .into_iter()
                         .next()
                         .unwrap_or(Value::Null)),
@@ -1283,6 +1281,21 @@ struct Entry {
     /// The ledger's replacement generation at `begin`.
     generation: u64,
     targets: Vec<StepTarget>,
+    /// Each join's resolved destination names at `begin`; all other
+    /// steps use the ordinary value identified by their path.
+    columns: Vec<Option<Vec<String>>>,
+}
+
+impl Entry {
+    fn current_value(&self, session: &Session, index: usize) -> Result<Value, SessionError> {
+        let target = self.targets[index];
+        match (&self.columns[index], target) {
+            (Some(names), StepTarget::Layer(id)) => {
+                Ok(Value::Array(column_values(session, id, names)?))
+            }
+            _ => current_value(session, target, &self.record.steps[index].path),
+        }
+    }
 }
 
 /// The session's change-sets (#44): in memory only.
@@ -1488,6 +1501,7 @@ impl Session {
         self.check_revision(spec.expected_revision)?;
         let mut steps = Vec::new();
         let mut targets: Vec<StepTarget> = Vec::new();
+        let mut columns = Vec::new();
         for (i, mut args) in arguments {
             let step = &spec.steps[i];
             let prepare = preparer(&step.operation).expect("validated above");
@@ -1552,6 +1566,7 @@ impl Session {
                 noop: prepared.command.is_none(),
             });
             targets.push(prepared.target);
+            columns.push(prepared.columns);
         }
         let revision = self.revision();
         let reads = spec
@@ -1587,6 +1602,7 @@ impl Session {
             canonical,
             generation: self.changesets.generation,
             targets,
+            columns,
         });
         Ok(record)
     }
@@ -1636,13 +1652,14 @@ impl Session {
             // A step that would now write another value than the one its
             // record names (a join whose columns would get other names)
             // is a conflict: its revert could not take back what it wrote.
-            if prepared.path != step.path {
+            let columns = &self.changesets.entries[index].columns[i];
+            if prepared.path != step.path || &prepared.columns != columns {
                 moved.push(Conflict {
                     step: Some(i),
                     kind: ConflictKind::ValueChanged,
                     path: Some(step.path.clone()),
-                    expected: Some(json!(step.path)),
-                    actual: Some(json!(prepared.path)),
+                    expected: Some(json!({"path": step.path, "columns": columns})),
+                    actual: Some(json!({"path": prepared.path, "columns": prepared.columns})),
                     revision: now,
                 });
                 continue;
@@ -1725,16 +1742,11 @@ impl Session {
             // commit): where any value is the change-set's again, revert
             // again; otherwise there is nothing to revert.
             ChangeSetState::Reverted => {
-                let live = entry
-                    .record
-                    .steps
-                    .iter()
-                    .zip(&entry.targets)
-                    .any(|(step, target)| {
-                        !step.noop
-                            && step.after.is_some()
-                            && current_value(self, *target, &step.path).ok() == step.after
-                    });
+                let live = entry.record.steps.iter().enumerate().any(|(i, step)| {
+                    !step.noop
+                        && step.after.is_some()
+                        && entry.current_value(self, i).ok() == step.after
+                });
                 if !live {
                     return Ok(ChangeSetOutcome::Unchanged(entry.record.clone()));
                 }
@@ -1751,11 +1763,11 @@ impl Session {
         }
         let mut to_revert = Vec::new();
         if conflicts.is_empty() {
-            for (i, (step, target)) in entry.record.steps.iter().zip(&entry.targets).enumerate() {
+            for (i, step) in entry.record.steps.iter().enumerate() {
                 if step.noop {
                     continue;
                 }
-                let current = match current_value(self, *target, &step.path) {
+                let current = match entry.current_value(self, i) {
                     Ok(v) => v,
                     Err(_) => {
                         conflicts.push(Conflict {
@@ -2011,8 +2023,8 @@ impl Session {
             .record
             .steps
             .iter()
-            .zip(&entry.targets)
-            .map(|(step, target)| current_value(self, *target, &step.path).ok())
+            .enumerate()
+            .map(|(i, _)| entry.current_value(self, i).ok())
             .collect()
     }
 
@@ -2076,7 +2088,7 @@ impl Session {
                     continue;
                 }
             }
-            match current_value(self, *target, &step.path) {
+            match entry.current_value(self, i) {
                 Ok(v) if v == step.before => {}
                 Ok(v) => out.push(Conflict {
                     step: Some(i),
@@ -3760,7 +3772,7 @@ mod data_step_tests {
         assert_eq!(snapshots(&s), 0, "begin imports nothing");
         assert_eq!(record.steps[0].path, "/columns/twice");
         assert_eq!(record.steps[0].before, Value::Null);
-        assert_eq!(record.steps[1].path, "/columns/{score}");
+        assert_eq!(record.steps[1].path, "/columns");
         assert_eq!(record.steps[1].before, json!([]), "the joined columns only");
 
         let ChangeSetOutcome::Committed(record) = s.commit_change_set("op-data").unwrap() else {
@@ -3848,7 +3860,19 @@ mod data_step_tests {
             )],
         );
         let record = s.begin_change_set(join).unwrap();
-        assert_eq!(record.steps[0].path, "/columns/{x_score,x_rank}");
+        assert_eq!(record.steps[0].path, "/columns");
+        assert_eq!(
+            record.preconditions()[1],
+            Precondition::Value {
+                step: 0,
+                layer_id: Some(layer.clone()),
+                path: "/columns".into(),
+                expected: json!([]),
+            }
+        );
+        // An unrelated column created before commit does not expand the
+        // join's value or its compensating removal.
+        s.add_column(&layer, "before_commit", None, "1").unwrap();
         s.commit_change_set("op-join").unwrap();
         s.add_column(&layer, "mine", None, "1").unwrap();
         s.set_column(&layer, "name", "'b'").unwrap();
@@ -3858,16 +3882,53 @@ mod data_step_tests {
             panic!("no conflict");
         };
         assert_eq!(record.conflicts[0].kind, ConflictKind::ValueChanged);
-        assert_eq!(
-            record.conflicts[0].path.as_deref(),
-            Some("/columns/{x_score,x_rank}")
-        );
+        assert_eq!(record.conflicts[0].path.as_deref(), Some("/columns"));
         // With that edit undone, the other columns' edits do not block it.
         s.undo().unwrap();
         let ChangeSetOutcome::Committed(_) = s.revert_change_set("op-join").unwrap() else {
             panic!("not reverted");
         };
-        assert_eq!(columns(&s, &layer), ["geom", "mine", "name"]);
+        assert_eq!(
+            columns(&s, &layer),
+            ["before_commit", "geom", "mine", "name"]
+        );
+        // Undoing the compensation makes the same scoped value live;
+        // another revert still removes exactly the joined columns.
+        s.undo().unwrap();
+        assert!(matches!(
+            s.revert_change_set("op-join").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert_eq!(
+            columns(&s, &layer),
+            ["before_commit", "geom", "mine", "name"]
+        );
+    }
+
+    #[test]
+    fn two_join_steps_on_one_layer_are_duplicate_columns_targets() {
+        let (mut s, dir, layer) = session_with_layer();
+        let csv = dir.path().join("extra.csv");
+        std::fs::write(&csv, "code,score,rank\na,7,1\n").unwrap();
+        let arguments = |column| {
+            json!({
+                "layer_id": layer, "path": csv, "key": "name", "other_key": "code",
+                "columns": [column],
+            })
+        };
+        let Err(ChangeSetError::Invalid(problems)) = s.begin_change_set(spec(
+            "op-two-joins",
+            vec![
+                ("data.join.apply", arguments("score")),
+                ("data.join.apply", arguments("rank")),
+            ],
+        )) else {
+            panic!("two steps wrote the same /columns value");
+        };
+        assert_eq!(problems[0].path, "/steps/1");
+        assert_eq!(problems[0].code, "duplicate_target");
+        assert_eq!(columns(&s, &layer), ["geom", "name"]);
+        assert_eq!(snapshots(&s), 0);
     }
 
     /// `data.column.remove` (a staged destructive edit) and `data.column.set`
@@ -3955,7 +4016,7 @@ mod data_step_tests {
             )],
         );
         let record = s.begin_change_set(join).unwrap();
-        assert_eq!(record.steps[0].path, "/columns/{score}");
+        assert_eq!(record.steps[0].path, "/columns");
         assert_eq!(record.steps[0].arguments["columns"], json!(["score"]));
         // The file gains a column before the user approves.
         std::fs::write(&csv, "code,score,rank\na,7,1\n").unwrap();
@@ -3991,10 +4052,10 @@ mod data_step_tests {
     /// A step whose column would get another name at commit than the one
     /// its record names (and its revert would remove) is a conflict: here
     /// the value check finds the user's column at the step's path first;
-    /// the path check at commit is the backstop for any change that leaves
+    /// the pinned-target check at commit is the backstop for any change that leaves
     /// the recorded value alone.
     #[test]
-    fn a_step_whose_path_moved_since_begin_is_a_conflict() {
+    fn a_step_whose_column_targets_moved_since_begin_is_a_conflict() {
         let (mut s, dir, layer) = session_with_layer();
         let csv = dir.path().join("stats.csv");
         std::fs::write(&csv, "code,score\na,7\n").unwrap();
@@ -4012,11 +4073,45 @@ mod data_step_tests {
         let ChangeSetOutcome::Conflict(record) = s.commit_change_set("op-moved").unwrap() else {
             panic!("committed under another name");
         };
-        assert_eq!(
-            record.conflicts[0].path.as_deref(),
-            Some("/columns/{score}")
-        );
+        assert_eq!(record.conflicts[0].path.as_deref(), Some("/columns"));
         assert_eq!(columns(&s, &layer), ["geom", "name", "score"]);
+    }
+
+    #[test]
+    fn a_join_step_refuses_changed_target_names_with_the_same_public_path() {
+        let (mut s, dir, layer) = session_with_layer();
+        let csv = dir.path().join("stats.csv");
+        std::fs::write(&csv, "code,score\na,7\n").unwrap();
+        s.begin_change_set(spec(
+            "op-target-names",
+            vec![(
+                "data.join.apply",
+                json!({"layer_id": layer, "path": csv, "key": "name", "other_key": "code"}),
+            )],
+        ))
+        .unwrap();
+        // File columns resolve case-insensitively, but the resulting
+        // column's spelling is part of the approved destination names.
+        // Neither the public /columns path nor its empty before value
+        // changes, so this exercises the separate pinned-target check.
+        std::fs::write(&csv, "code,SCORE\na,7\n").unwrap();
+        let revision = s.revision();
+        let ChangeSetOutcome::Conflict(record) = s.commit_change_set("op-target-names").unwrap()
+        else {
+            panic!("committed with changed destination names");
+        };
+        assert_eq!(record.conflicts[0].path.as_deref(), Some("/columns"));
+        assert_eq!(
+            record.conflicts[0].expected.as_ref().unwrap()["columns"],
+            json!(["score"])
+        );
+        assert_eq!(
+            record.conflicts[0].actual.as_ref().unwrap()["columns"],
+            json!(["SCORE"])
+        );
+        assert_eq!(s.revision(), revision);
+        assert_eq!(columns(&s, &layer), ["geom", "name"]);
+        assert_eq!(snapshots(&s), 0);
     }
 
     /// A join step's file keys are checked at `begin`, as `join_table`

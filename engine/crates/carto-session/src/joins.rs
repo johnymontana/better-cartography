@@ -101,7 +101,7 @@ impl Session {
     /// The `(file column, layer column)` names of the join
     /// [`prepare_join_table`](Self::prepare_join_table) prepares on the
     /// same arguments, in order, after the same layer, lock and column
-    /// checks: what a change-set step pins and names its path after.
+    /// checks: the destination columns a change-set step pins in its ledger.
     pub(crate) fn join_targets(
         &self,
         id: &str,

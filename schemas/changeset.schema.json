@@ -448,7 +448,7 @@
           "minimum": 0
         },
         "path": {
-          "description": "What it writes: `/opacity`, `/blend`, `/visible`, `/name`,\n`/scale_range`, `/style`, `/labels/<feature id>` or `/view/extent`.",
+          "description": "What it writes: `/opacity`, `/blend`, `/visible`, `/name`,\n`/scale_range`, `/style`, `/labels/<feature id>`, `/view/extent`,\n`/columns/<name>` (one column) or `/columns` (joined columns).",
           "type": "string"
         },
         "before": {

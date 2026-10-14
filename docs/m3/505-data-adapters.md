@@ -66,13 +66,13 @@ subcommand changed. Swift derives the tools from `schemas/capabilities.json` (#5
   `current_value` reads `/columns/<name>`, which is `null` or
   `{"name", "data_type", "digest"}`. The digest is `bit_xor(hash(rowid, value))` over the
   column (a fixed-size aggregate, not the column's values as one string), read through the
-  guarded `query_json`. A join step's path is `/columns/{a,b}`, the columns it adds (a
-  column name has no brace or comma), and its value the list of theirs: `[]` before, so an
-  edit of another column of the layer never blocks the join's revert. Review fix 2: the
-  join step pins the file columns it resolved at `begin` into its `columns` argument, so
-  the commit joins exactly those; a re-prepared step whose path differs from its record
-  ends the change-set as a `value_changed` conflict; and a commit rolled back after a
-  join imported its snapshot drops the snapshot (`join_snapshots`,
+  guarded `query_json`. A join step's path is `/columns`, and the session ledger privately
+  pins its resolved destination column names. Its value is the list of those columns:
+  `[]` before, so an edit of another column of the layer never blocks the join's revert.
+  Review fix 2: the join step pins the file columns it resolved at `begin` into its `columns` argument, so
+  the commit joins exactly those; a re-prepared step whose path or destination column
+  names differ from its record ends the change-set as a `value_changed` conflict; and
+  a commit rolled back after a join imported its snapshot drops the snapshot (`join_snapshots`,
   `drop_join_snapshots_since`). The `agent.changeset.begin` summary lists both rows. The pin test also checks
   that every `REVERT_PREPARERS` id is an undoable row that `begin` refuses.
 - `capabilities/registry.rs`: `Arguments::local_path`. A `path` argument that is a URL, a
@@ -111,9 +111,29 @@ subcommand changed. Swift derives the tools from `schemas/capabilities.json` (#5
 (`data.column.add`/`set`) and joins. The manifest has no derived-layer row, so none was
 added. The M4 catalog (`data.catalog.query`) stays `unavailable`.
 
-## Verification (headless, this branch on `d9a1b6f`, still current `main`)
+## Verification
 
-After review fix 2, from `engine/`, on the final commit: `cargo fmt --all --check` and
+The takeover fix is rebased on `8cc37c1`. Current-source checks are recorded below; the
+older receipts describe their original source commits, not the current merge gate.
+
+### Takeover checks on `8cc37c1`
+
+- `cargo fmt --all --check`: passed.
+- `cargo clippy --workspace --all-targets -- -D warnings`: passed.
+- Both `carto-session` capability and `carto-core` schema generators with `--check`:
+  passed. The change-set schema changes only the description of the existing path field.
+- `CARTO_REQUIRE_GPU=1 cargo test --workspace --no-fail-fast`: 69 suites, **1,594 passed,
+  zero failed, eight ignored**. The session suite has 495 passed and three ignored.
+- The first takeover workspace run exposed the new multi-column repeated-revert
+  regression after Undo. Ordering the digest list by the pinned destination names fixed
+  it; the final full run above includes that regression and both new contract tests.
+- Logs: `/tmp/codex-505-clippy-final.log`, `/tmp/codex-505-schema-final.log`,
+  `/tmp/codex-505-tests-final.log`. No new app build or GUI check is claimed for this delta.
+  Exact-current-main merge CI and the PR's native join handoff remain pending.
+
+### Historical checks on `d9a1b6f`
+
+After review fix 2, from `engine/`, on `88129e1`: `cargo fmt --all --check` and
 `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace
 --no-fail-fast` 69 suites, **1592 passed, 0 failed, 8 ignored**; `cargo run -p
 carto-session --example capabilities -- --check` and `cargo run -p carto-core --example
@@ -215,14 +235,20 @@ New tests, all in `carto-session`:
     refused at `/steps/0/arguments/expression` (`format`), and a locked layer is refused
     (`Locked`, also when its expression is bad: the lock is checked first, as invoke does).
   - `a_join_revert_ignores_edits_of_other_columns`: the join step's path is
-    `/columns/{x_score,x_rank}`; an edit of a joined value is `value_changed`, while an
+    `/columns`; an edit of a joined value is `value_changed`, while an
     added column and an edit of another column do not block the revert, which removes only
-    the joined columns.
+    the joined columns. The takeover extends it with an unrelated precommit column,
+    a `/columns` precondition assertion, and Undo of the revert followed by another
+    revert. `two_join_steps_on_one_layer_are_duplicate_columns_targets` verifies one
+    join per `/columns` value without importing anything.
   - Review fix 2: `a_join_step_commits_the_columns_it_was_begun_with` (stats.csv gains
     `rank` between begin and commit: the step's arguments hold `columns: ["score"]`, the
     commit adds only `score`, and the revert leaves the layer as it was; a pinned column
     the file lost fails the commit with nothing applied),
-    `a_step_whose_path_moved_since_begin_is_a_conflict`,
+    `a_step_whose_column_targets_moved_since_begin_is_a_conflict`,
+    `a_join_step_refuses_changed_target_names_with_the_same_public_path` (the source
+    changes a joined column's spelling without changing the `/columns` path or its
+    empty before value; the separately pinned destination list catches it),
     `a_join_step_with_duplicate_file_keys_is_refused_at_begin` (duplicate keys and keys
     that collide after conversion: `begin` refuses with `join_table`'s own message and
     imports nothing) and `a_rolled_back_join_step_leaves_no_snapshot` (a three-step set
@@ -284,7 +310,8 @@ directory), from `engine/` with `target/debug/carto`:
   `import completed Import ne_110m_admin_0_countries.geojson commit 0/?` and the SVG
   export: the plain `add` is a journaled import job now.
 - `changeset apply --dry-run` of a `data.join.apply` step on a CSV `code,score` with
-  `columns` omitted records path `/columns/{score}` and arguments `columns: ["score"]`.
+  `columns` omitted historically recorded path `/columns/{score}` and arguments
+  `columns: ["score"]`. The takeover fix now records `/columns`.
   Without `--dry-run` it is `committed`.
 - The same step on a CSV with the key `France` twice is refused at once (`failed`, "the
   file key “code” has duplicate values after conversion to the layer key type; make the
@@ -316,11 +343,12 @@ Everything below is in the ADR 0012 #505 block too.
 - **`prepare_join_table` has the #44 signature (conformed in review fix 2).** It returns
   `Result<Option<Box<dyn Command>>, SessionError>`; the joined names come out of band from
   `Session::join_targets`.
-- **The join step path is `/columns/{a,b}`, not `/columns`.** With `/columns` the step's
-  value would have to be every column of the layer, so a user's edit of any other column
-  would block the join's revert (review fix 1). The path stays below `/columns`, and the
-  value shape (a list of `{name, data_type, digest}`) is the contract's. This is the one
-  contract difference left for the owner to confirm.
+- **Join step path conformed in takeover.** `data.join.apply` records `/columns`.
+  The ledger privately holds the resolved destination names, so its before/after values
+  and conflict checks still cover only the joined columns. A re-prepared join that would
+  write other destination names is refused even though the public path stays `/columns`.
+  Two joins on one layer in one change-set are refused as `duplicate_target`: one step
+  per `/columns` value.
 - **`tile.pmtiles.describe` is local-only.** This changes the behaviour of the row #321
   declared (`path_or_url` → `PmtilesInfo`, an inspection with no network prerequisite). An
   `http(s)` URL or a GDAL network path is refused with `validation_error format` at
@@ -357,4 +385,3 @@ this issue needs the GUI, a model, Metal or the network.
 - A snapshot-based change-set revert for `data.column.set` (#595, owner decision).
 - Keyed job records evicted by unkeyed import jobs (#604).
 - A row cap for `data.database.query` and import warnings for the agent (#605).
-- Owner confirmation of the `/columns/{a,b}` join step path (see Deviations).

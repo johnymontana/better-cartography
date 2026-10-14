@@ -1172,28 +1172,28 @@ reported by `data.layer.describe`).
 - `data.database.import` and `asset.file.import` change files, not the document: their
   `success` is reported at the unchanged revision instead of `unchanged`.
 - Change-sets: `STEP_ROWS` and `STEP_PREPARERS` gain `data.column.add` (path
-  `/columns/<name>`) and `data.join.apply` (path `/columns/{a,b}`, the columns it adds),
+  `/columns/<name>`) and `data.join.apply` (path `/columns`, the columns it adds),
   preparers `Session::prepare_add_column` (beside `prepare_set_column` and
   `prepare_drop_column`) and `prepare_join_table`, all with the #44 `Option<Box<dyn
   Command>>` signature. The join step reads the joined names out of band, from
   `Session::join_targets` (the same checks on the same arguments), and pins the file
   columns it resolved into the step's `columns` argument, so the commit (which prepares
   the step again) joins exactly the columns the user approved, not a column the file
-  gained meanwhile; a step whose path would differ at commit is a `value_changed`
-  conflict. `prepare_join_table` checks the file's keys where the file is
+  gained meanwhile; a step whose path or resolved destination names would differ at
+  commit is a `value_changed` conflict. `prepare_join_table` checks the file's keys
+  where the file is
   (`Database::check_join_file_keys`), so duplicate keys are refused at `begin` as
   `join_table` refuses them. A commit rolled back after a join imported its snapshot
-  drops that snapshot. The join path `/columns/{a,b}` is narrower than the contract's
-  `/columns` (review fix 1 of PR #597): with `/columns` the step's value would be every
-  column of the layer, and any edit of another column would block its revert. The path
-  stays below `/columns`, and the value shape (a list of `{name, data_type, digest}`) is
-  the contract's. A column's value is `null` or `{"name", "data_type", "digest"}`, the
-  digest `bit_xor(hash(rowid, value))` over the column (one pass, fixed-size state) read
-  through the guarded `query_json`; a join's value is the list of its own columns' (`[]`
-  before), so an edit of another column of the layer never blocks its revert. A column
-  name has no brace or comma (`check_column_name`), so the path is unambiguous. A
-  `data.column.add` step checks the lock before the expression, as the invoke adapter
-  does. A join step imports nothing at `begin`: its command snapshots the
+  drops that snapshot. The join path is `/columns` as required by #505. The session
+  ledger privately pins the destination column names at `begin`, separately from that
+  public path; no public record field or argument is added. A column's value is `null`
+  or `{"name", "data_type", "digest"}`, the digest `bit_xor(hash(rowid, value))` over the
+  column (one pass, fixed-size state) read through the guarded `query_json`; a join's
+  value is the list of its own columns' (`[]` before), so an edit of another column of
+  the layer never blocks its commit or revert. Its precondition and conflict paths are
+  `/columns` too. Two joins on the same layer in one change-set are `duplicate_target`,
+  consistent with one step per value. A `data.column.add` step checks the lock before
+  the expression, as the invoke adapter does. A join step imports nothing at `begin`: its command snapshots the
   file when it first runs. `changeset::REVERT_PREPARERS` holds `data.column.remove`, which
   a revert uses and `begin` refuses (an explicit `STEP_ROWS` check, and a staged
   destructive edit is never a step); `inverse` returns a list of steps, one
