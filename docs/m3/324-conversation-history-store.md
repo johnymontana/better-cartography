@@ -27,7 +27,15 @@ and a minimal app entry point); the only Rust change is the manifest rows.
   bound by `bindingSHA256`, constraints/questions with their source event (provenance).
   Credentials are redacted before anything is written to the file: event text and payloads,
   run and conversation goals, conversation titles, and every string of a stored transcript
-  (prompts, tool arguments, tool outputs; structure kept so it still decodes). Hidden
+  (prompts, tool arguments, tool outputs; structure kept so it still decodes). What is
+  stored is the user's own text: `DiagnosticsRedactor.redactCredentials` matches credential
+  syntax only (URL userinfo, an `Authorization:`/`Proxy-Authorization:` value, a bare
+  `Bearer <token>`, `token=`/`api_key=`/`password=` pairs, JSON `"password": "…"` pairs,
+  `X-Api-Key:` headers, JWTs, `hf_`/`ghp_`/`sk-`/`xox?-` keys, AWS key ids), and a value
+  must look like a credential (a digit or `+/=` in it, or 24+ characters), so prose such as
+  "Authorization: pending approval" or "basic information about the token budget" is kept
+  exactly. The looser "any word after bearer/basic/token" heuristic is applied only to
+  diagnostics export output (`redact(text:)`), never to what is stored. Hidden
   reasoning is never stored. The stored transcript bounds tool data like the events do: a
   tool call's arguments over 8 KiB become `{"truncated": true, "bytes", "sha256", "prefix"}`,
   and a tool output's segments share one 16 KiB budget, cut with
@@ -47,16 +55,30 @@ and a minimal app entry point); the only Rust change is the manifest rows.
   after the history is deleted), so showing the sheet again never interrupts a live run,
   expires a current approval or adds a `sessions` row. Transient opens (retention, eviction)
   reuse an open store or skip the full-file `quick_check`; cross-document eviction opens
-  nothing while the directory's total size is within the budget. Reconciliation compares
-  effects with the revision the map was *opened* at: `MapDocument.read(from:)` reports it
-  with `DocumentConversationSession.documentOpened(documentID:revision:)`, so edits made
-  before the history is first opened do not hide an earlier session's unsaved effects; the
-  `sessions.revision` row records the same value. Reconciliation only records: running →
-  `interrupted`; pending approval → `expired("reopened")` (and can never be granted
-  afterwards); prepared without job → flagged `abandoned`; prepared with job → completed
-  `committed`, failed/cancelled `failed`, anything else `unknown` + `requiresInspection`
-  (never retried, not changed by a later open); committed above the reopened revision →
-  `notInDocument`. A newer schema is `incompatibleSchema`, a damaged/foreign file `corrupt`;
+  nothing while the directory's total size is within the budget. Reconciliation only
+  records: running → `interrupted`; pending approval → `expired("reopened")` (and can never
+  be granted afterwards); prepared without job → flagged `abandoned`; prepared with job →
+  completed `committed`, failed/cancelled `failed`, anything else `unknown` +
+  `requiresInspection` (never retried, not changed by a later open).
+- **Is a committed effect in the document?** Revision numbers alone cannot say: a session
+  that reopens an older save numbers its edits from there, so an unsaved effect at 11 and a
+  file saved at 12 by a later session that never opened the history look "in". The store
+  therefore keeps the document's own facts: it is keyed by `document_id`; each session row
+  records the revision the map was *opened* at (`MapDocument.read(from:)` →
+  `DocumentConversationSession.documentOpened`) and its last save's revision
+  (`MapDocument.write` takes it from the written contents, `PreparedPackageContents.revision()`,
+  and the save's completion records it once the save succeeded, via
+  `DocumentConversationSession.recordSave`, off the main actor; a session that saves a map
+  with history opens the store for that even if the agent was never used); each committed
+  effect records the session that committed it. On reopen, a committed effect stays
+  `committed`, flagged `inDocument`, only if the most recent recorded save is at exactly the
+  reopened revision and, walking back, the save before each session in that chain opened is
+  at exactly that session's opening revision, and the effect's session is in the chain with
+  a last save at or above the effect's revision. Otherwise it becomes `unknown` +
+  `requiresInspection`, plus `notInDocument` when its session recorded no save that includes
+  it (event detail `proof: not_saved`), or `proof: unverified_lineage` when it did but no
+  recorded chain leads to the reopened file (an unrecorded save, an older copy, another
+  Mac). A newer schema is `incompatibleSchema`, a damaged/foreign file `corrupt`;
   both leave the file byte-for-byte unchanged and never touch the engine.
 - **Save As / duplicate / relink policy**: history is keyed by `document_id`. Every in-app
   copy path (Save As, Save To, Duplicate) already forks the id (#496/#520), so a copy starts
@@ -96,12 +118,12 @@ and a minimal app entry point); the only Rust change is the manifest rows.
 
 | Command | Result |
 |---|---|
-| `make bindings && make app-test` | BetterCartographyTests 130 tests in 19 suites, CartoAgentTests 99 tests in 17 suites, all pass (round 2) |
+| `make bindings && make app-test` | BetterCartographyTests 130 tests in 19 suites, CartoAgentTests 107 tests in 18 suites, all pass (round 3) |
 | `cd engine && cargo fmt --all --check` | clean |
 | `cd engine && cargo clippy --workspace --all-targets -- -D warnings` | clean |
 | `cd engine && cargo test -p carto-session capabilities` | 18 passed |
 | `cd engine && cargo run -p carto-session --example capabilities -- --check` | up to date |
-| `cd engine && cargo test --workspace` | see PR |
+| `cd engine && cargo nextest run --workspace` | 1375 passed, 6 skipped (round 3; adds `prepared_contents_report_the_revision_they_write`) |
 | `scripts/check-agent-local-only.sh` | `agent local-only guard: ok` |
 
 New Swift tests: `ConversationStoreTests`, `HistoryIsolationTests` (uses the real
@@ -112,6 +134,10 @@ which are stripped rather than whole files skipped), `StoreReviewFixTests` (raw-
 redaction, once-per-session open, import provenance, export mode, empty files),
 `StoreReviewRound2Tests` (opening-revision reconciliation, scheduled retention of an
 unopened store, import normalisation, bounded transcript tool data, eviction order),
+`StoreReviewRound3Tests` (prose kept exactly in every stored column, credential syntax
+redacted, the loose heuristic diagnostics-only; an effect stays unknown when a later
+session never opened the store or an unrecorded save breaks the chain, and is proven by a
+recorded chain of saves),
 `TranscriptPersistenceTests`, `BoundedPayloadTests`, and app
 `ConversationHistoryModelTests`.
 
@@ -143,7 +169,10 @@ Debug build (`make app`); `APP` is `app/build/Build/Products/Debug/Better Cartog
    A still edits, undoes and saves normally.
 8a. Open B; show and close Map › Conversation History… three times; then
    `sqlite3 "$CONV/<B id>.sqlite" 'SELECT COUNT(*) FROM sessions'` prints 1 (one per
-   document session, not per showing). Close B.
+   document session, not per showing). Change a layer's opacity in B and File › Save; after
+   a second, `sqlite3 "$CONV/<B id>.sqlite" 'SELECT revision, saved_revision FROM sessions'`
+   prints one row whose `saved_revision` is set and above `revision` (the save was recorded
+   for reconciliation; still one row). Close B.
 8b. With the app quit, `printf 'not a database' > "$CONV/<B id>.sqlite"`; open B; Map ›
    Conversation History…: "history unavailable …", Delete All… enabled, its alert reads
    "Removes this map's unreadable conversation history file from this Mac …"; confirm: the
@@ -171,7 +200,16 @@ behind #324 Acceptance bullet 2, and the FileVault/permissions attestation) and 
 ## Contract deviations
 
 - `EffectReconciler.reconcile(store:jobs:currentRevision:now:)` takes the reopened
-  document's revision (needed for `notInDocument`).
+  document's revision (the start of the chain of recorded saves).
+- Committed-effect proof (review round 3): `EffectFlag.inDocument`,
+  `ReconciliationReport.inDocument`, `EffectRecord.sessionID`, `ConversationStore.sessionID`
+  and `recordSave(revision:)`, `DocumentConversationSession.documentWritten`,
+  `takeWrittenSave()` and `recordSave(documentID:revision:packagePath:)`, the engine's
+  `PreparedPackageContents.revision()`, and schema-1 columns `sessions.opened_seq`,
+  `saved_revision`, `saved_seq`, `saved_at` and `effects.session_id` (added on open to a
+  file an earlier development build wrote). A committed effect not provably in the document
+  is `unknown` + `requiresInspection` (with `notInDocument` when its session never saved it),
+  not `committed` + `notInDocument` as before.
 - `ConversationStore.setEffect` gains a defaulted `capabilityID:` (a new effect otherwise
   takes it from the latest event with its key).
 - Extra readers/writers beyond the contract: `runs(conversationID:)`, `approvals(runID:)`,
@@ -203,6 +241,13 @@ behind #324 Acceptance bullet 2, and the FileVault/permissions attestation) and 
   `pendingApprovals()`, run states or effects; until that first call the file still holds
   what the previous process left. A revert re-reads the package but does not reconcile the
   held store again.
+- The proof that an effect is in the document is conservative: a save the store could not
+  record (history unreadable at the time, the app stopping between the write and the
+  record, an edit on another Mac or of an older copy) leaves every effect before it
+  `unknown`. An undo of an agent effect within its own session is not visible to
+  reconciliation; the runner (#329) must record it on the effect. A second live session on
+  the same store (a Finder copy open in two windows) reconciles the first's committed
+  effects as well as its runs.
 - Imported attachments are newer than the copy's own by insertion order, so the copy's
   per-document budget evicts its own older thumbnails first. Two windows of one Finder-copied
   package (shared id) are two sessions: the second open reconciles the first's live runs.

@@ -4,4 +4,6 @@
   reopen reconciliation that never resumes work, retention, delete, history export,
   metadata-only redacted diagnostics and Map › Conversation History…; a copy made by
   Save As, Save To or Duplicate starts with an empty history and imports the original's
-  only on request (#324).
+  only on request (#324). Only credential syntax is redacted from what is stored, so the
+  user's prose is kept exactly, and an agent change counts as in the map only when a
+  recorded save proves it (otherwise it is marked unknown for inspection).
