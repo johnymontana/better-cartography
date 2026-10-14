@@ -212,7 +212,7 @@ fn capability_list_describe_and_invoke_round_trip() {
             "capability",
             "invoke",
             package,
-            "document.package.open",
+            "agent.history.export",
             "--args",
             r#"{"path": "/tmp/missing.bcarto"}"#,
         ],

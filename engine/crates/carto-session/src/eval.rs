@@ -1777,12 +1777,13 @@ mod tests {
             "layer.lock.set",
             "agent.eval_fixture.run",
             "layer.tree.remove",
+            "document.package.open",
         ] {
             let report = check(scope);
             assert!(report.is_ok(), "{scope}: {report:?}");
         }
         for (scope, says) in [
-            ("document.package.open", "pending-adapter"),
+            ("agent.history.export", "pending-adapter"),
             ("layer.opacity.set", "runs without approval"),
             ("host.document.open", "host-only"),
             ("capability.registry.run", "name the row it dispatches"),

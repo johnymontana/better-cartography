@@ -267,7 +267,163 @@ mod tests {
         assert!(engine.last_native_resource_refusal().is_none());
         let request = engine.begin_native_frame();
         engine.finish_native_frame(request, Some(&error));
-        engine.new_project("replacement clears recovery".into());
+        engine
+            .new_project("replacement clears recovery".into())
+            .unwrap();
+        assert!(engine.last_native_resource_refusal().is_none());
+        engine.finish_native_frame(request, Some(&error));
+        assert!(engine.last_native_resource_refusal().is_none());
+    }
+
+    #[test]
+    fn rejected_session_replacement_preserves_current_native_refusal() {
+        let engine = Engine::new();
+        let request = engine.begin_native_frame();
+        let error = core::SessionError::Render(carto_render::RenderError::NativeResourceRefused {
+            reason: "held model".into(),
+            scope_id: 7,
+            capacity_epoch: 8,
+        });
+        engine.finish_native_frame(request, Some(&error));
+        let before = engine.last_native_resource_refusal();
+        let document_id = engine.document_id();
+        let job = engine
+            .job_registry()
+            .register(core::JobSpec::export(
+                "export.raster.run",
+                core::JobRequest::default(),
+            ))
+            .unwrap();
+        let core::JobTicket::New(job) = job else {
+            panic!("fresh registry must create a new job");
+        };
+        job.start().unwrap();
+        assert!(
+            engine
+                .new_project("active job prevents replacement".into())
+                .is_err()
+        );
+        assert_eq!(engine.document_id(), document_id);
+        assert_eq!(engine.last_native_resource_refusal(), before);
+        job.finish(Ok(()), Vec::new(), None).unwrap();
+        engine.new_project("quiescent replacement".into()).unwrap();
+        assert!(engine.last_native_resource_refusal().is_none());
+    }
+
+    #[test]
+    fn shared_replacement_routes_invalidate_old_frames_only_after_success() {
+        use serde_json::json;
+        for mode in 0..6 {
+            let engine = Engine::new();
+            let document_id = engine.document_id();
+            let request = engine.begin_native_frame();
+            let error =
+                core::SessionError::Render(carto_render::RenderError::NativeResourceRefused {
+                    reason: "held model".into(),
+                    scope_id: 7,
+                    capacity_epoch: 8,
+                });
+            engine.finish_native_frame(request, Some(&error));
+            let before = engine.last_native_resource_refusal();
+            let job = engine
+                .job_registry()
+                .register(core::JobSpec::export(
+                    "export.raster.run",
+                    core::JobRequest::default(),
+                ))
+                .unwrap();
+            let core::JobTicket::New(job) = job else {
+                panic!("fresh registry must create a new job");
+            };
+            job.start().unwrap();
+            engine
+                .grant_scope_json(
+                    json!({
+                        "operations": ["document.project.open_blank"],
+                        "targets": ["unused optional package destination"],
+                        "effects": ["staged_destructive_edit"],
+                        "max_bytes": null,
+                        "revision": engine.revision(),
+                    })
+                    .to_string(),
+                )
+                .unwrap();
+            let invoke = || {
+                let op = "document.project.open_blank";
+                let args = json!({"name":"replacement"});
+                let full = json!({"operation_id":op,"arguments":args});
+                match mode {
+                    0 => engine.invoke(op.into(), args.to_string(), None, None),
+                    1 => engine.invoke_request(full.to_string()),
+                    2 => engine.invoke_agent(op.into(), args.to_string(), None, None),
+                    3 => engine.invoke_agent_for_document(
+                        document_id.clone(),
+                        op.into(),
+                        args.to_string(),
+                        None,
+                        None,
+                    ),
+                    4 => engine.invoke_agent_request(full.to_string()),
+                    _ => engine
+                        .invoke_agent_request_for_document(document_id.clone(), full.to_string()),
+                }
+                .unwrap()
+            };
+            let rejected: serde_json::Value = serde_json::from_str(&invoke()).unwrap();
+            assert_ne!(rejected["outcome"], "success", "mode {mode}: {rejected}");
+            assert_eq!(engine.document_id(), document_id);
+            assert_eq!(engine.last_native_resource_refusal(), before);
+            job.finish(Ok(()), Vec::new(), None).unwrap();
+            let accepted: serde_json::Value = serde_json::from_str(&invoke()).unwrap();
+            assert_eq!(accepted["outcome"], "success", "mode {mode}: {accepted}");
+            assert_ne!(engine.document_id(), document_id);
+            assert!(engine.last_native_resource_refusal().is_none());
+            engine.finish_native_frame(request, Some(&error));
+            assert!(engine.last_native_resource_refusal().is_none());
+        }
+    }
+
+    #[test]
+    fn same_document_package_reopen_invalidates_old_native_frame() {
+        use serde_json::json;
+        let engine = Engine::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("same-document.bcarto");
+        engine.save_package(path.to_string_lossy().into()).unwrap();
+        let document_id = engine.document_id();
+        let request = engine.begin_native_frame();
+        let error = core::SessionError::Render(carto_render::RenderError::NativeResourceRefused {
+            reason: "held model".into(),
+            scope_id: 7,
+            capacity_epoch: 8,
+        });
+        engine.finish_native_frame(request, Some(&error));
+        engine
+            .grant_scope_json(
+                json!({
+                    "operations": ["document.package.open"],
+                    "targets": [path],
+                    "effects": ["staged_destructive_edit"],
+                    "max_bytes": null,
+                    "revision": engine.revision(),
+                })
+                .to_string(),
+            )
+            .unwrap();
+        let result: serde_json::Value = serde_json::from_str(
+            &engine
+                .invoke_agent_request_for_document(
+                    document_id.clone(),
+                    json!({
+                        "operation_id":"document.package.open", "arguments":{"path":path},
+                    })
+                    .to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(result["outcome"], "success", "{result}");
+        assert_eq!(engine.document_id(), document_id);
         assert!(engine.last_native_resource_refusal().is_none());
         engine.finish_native_frame(request, Some(&error));
         assert!(engine.last_native_resource_refusal().is_none());

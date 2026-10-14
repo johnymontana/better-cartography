@@ -127,6 +127,38 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#592 host-only own-registry admission reconciliation, off the engine lock; never a model tool",
     ),
     (
+        "Engine.prepare_package_write_for_document",
+        "native save immutable target binding; same package I/O, not a new model operation",
+    ),
+    (
+        "Engine.invoke_agent_for_document",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
+        "Engine.invoke_agent_request_for_document",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
+        "Engine.prepare_native_host_request_for_document",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
+        "Engine.set_native_host_context",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
+        "Engine.prepare_native_host_request",
+        "native host schema/policy preparation; model dispatch still reports host-only unavailable",
+    ),
+    (
+        "Engine.invoke_agent",
+        "native runtime attribution wrapper over invoke; model arguments cannot select an origin",
+    ),
+    (
+        "Engine.invoke_agent_request",
+        "native authorized replay attribution wrapper; no new tool or authorization grant",
+    ),
+    (
         "initialize_bundled_runtime",
         "app start-up plumbing: points PROJ/GDAL at the bundle's resources once, from main.swift",
     ),

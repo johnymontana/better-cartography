@@ -3,7 +3,7 @@
 # Cloud Compute, no Anthropic or other cloud package, and no download in the inference
 # path. Fail when any of these appear:
 #   - in the agent package's inference directories (Providers, Conversation, Store,
-#     Catalog, Probe, Testing, Tools, Coordination) or anywhere in the app's own sources: Private Cloud Compute under
+#     Catalog, Probe, Testing, Tools, Coordination, Host) or anywhere in the app's own sources: Private Cloud Compute under
 #     any spelling (PrivateCloudCompute…, privateCloudCompute…), Anthropic/anthropic,
 #     the Hugging Face download APIs (HubClient, HubDownloader, HubApi, downloadSnapshot,
 #     snapshot(from:, from(pretrained:, #hubDownloader), networking (URLSession,
@@ -36,6 +36,7 @@ SCANNED=(
   "$AGENT/Sources/CartoAgent/Testing"
   "$AGENT/Sources/CartoAgent/Tools"
   "$AGENT/Sources/CartoAgent/Coordination"
+  "$AGENT/Sources/CartoAgent/Host"
   "app/Sources"
 )
 
@@ -78,7 +79,7 @@ fi
 
 # Installing is reachable from Install/, the probe and the app only; the inference path
 # reads the store and never names the installer.
-for dir in Providers Conversation Store Catalog Testing Coordination; do
+for dir in Providers Conversation Store Catalog Testing Coordination Host; do
   [[ -d "$ROOT/$AGENT/Sources/CartoAgent/$dir" ]] || continue
   if hits="$(grep -rnE --include='*.swift' 'ModelInstaller|ModelManagement|OfflineBundleImporter|HubTransport' "$ROOT/$AGENT/Sources/CartoAgent/$dir")"; then
     echo "error: installer type named outside Install/, Probe/ and app/Sources ($AGENT/Sources/CartoAgent/$dir):" >&2
@@ -97,7 +98,7 @@ if [[ -d "$ROOT/$AGENT/Sources/CartoAgent" ]]; then
   while IFS= read -r dir; do
     name="$(basename "$dir")"
     case "$name" in
-      Install|Providers|Conversation|Store|Catalog|Probe|Testing|Tools|Coordination) ;;
+      Install|Providers|Conversation|Store|Catalog|Probe|Testing|Tools|Coordination|Host) ;;
       *)
         echo "error: $AGENT/Sources/CartoAgent/$name is not covered by this guard; add it to SCANNED (or justify it like Install/)" >&2
         status=1 ;;

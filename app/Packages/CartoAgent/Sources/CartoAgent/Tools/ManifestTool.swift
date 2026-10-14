@@ -35,7 +35,9 @@ public struct ManifestTool: Tool, Sendable {
         text += " [\(row.kind), \(row.effect)"
         if !row.prerequisites.isEmpty { text += "; needs \(row.prerequisites.joined(separator: ", "))" }
         text += "]"
-        if !row.isImplemented {
+        if row.availability.state == "host-only" {
+            text += " Requires the native app host and its actual user/file decision; the standalone engine reports unavailable."
+        } else if !row.isImplemented {
             text += " Not callable in this build: \(row.availabilityText); a call reports unavailable."
         }
         return text

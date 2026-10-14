@@ -685,6 +685,8 @@ impl Default for JobRegistry {
     }
 }
 
+type NativeJobHooks = (Option<Arc<dyn JobObserver>>, Option<Arc<dyn JobAdmission>>);
+
 impl JobRegistry {
     pub fn new() -> Self {
         Self::default()
@@ -922,6 +924,34 @@ impl JobRegistry {
             self.shared.changed.notify_all();
         }
         released
+    }
+
+    /// Native hooks survive replacement of the document, not the old jobs.
+    pub(crate) fn host_hooks(&self) -> NativeJobHooks {
+        let table = self.shared.lock();
+        (table.observer.clone(), table.admission.clone())
+    }
+
+    /// Replacement may retire this registry only when no work remains live.
+    /// Checking and closing admission share the registration mutex: an export
+    /// prepared earlier cannot register after the check and escape accounting.
+    pub(crate) fn retire_if_quiescent(&self) -> Result<(), SessionError> {
+        let mut table = self.shared.lock();
+        if !table.live.is_empty() {
+            return Err(SessionError::JobRefused {
+                reason:
+                    "document replacement needs all queued, running and cancelling jobs to finish"
+                        .into(),
+            });
+        }
+        table.closed = true;
+        Ok(())
+    }
+
+    /// Only a failed replacement's optional initial package write uses this;
+    /// the unchanged old session is still its owner and has not been dropped.
+    pub(crate) fn resume_after_failed_replacement(&self) {
+        self.shared.lock().closed = false;
     }
 
     /// `None` stops the events. A closed registry keeps none.

@@ -67,6 +67,21 @@ final class MapWindowController: NSWindowController {
         attributeTable.animator().isCollapsed.toggle()
     }
 
+    /// Explicit-document native dispatch reports absence rather than routing a
+    /// void responder-chain action to another map's window.
+    func performNativeViewAction(_ operationID: String) -> Bool {
+        switch operationID {
+        case "host.view.toggle_labels_tool":
+            guard canvas != nil else { return false }; toggleLabels(nil)
+        case "host.view.toggle_layers_sidebar":
+            guard layersSidebar != nil else { return false }; toggleLayersSidebar(nil)
+        case "host.view.toggle_attribute_table":
+            guard attributeTable != nil else { return false }; toggleAttributeTable(nil)
+        default: return false
+        }
+        return true
+    }
+
     @IBAction func zoomToFit(_ sender: Any?) { canvas?.zoomToFit(sender) }
     @IBAction func zoomIn(_ sender: Any?) { canvas?.zoomIn(sender) }
     @IBAction func zoomOut(_ sender: Any?) { canvas?.zoomOut(sender) }

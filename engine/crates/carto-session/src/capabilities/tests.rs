@@ -21,6 +21,26 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#639 host-only process startup installs shared native resource admission before engines or canvases; never model callable",
     ),
     (
+        "Session.snapshot_package_write_for_document",
+        "native save immutable target binding; same package I/O, not a new model operation",
+    ),
+    (
+        "Session.invoke_for_document",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
+        "Session.prepare_native_host_request_for_document",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
+        "Session.set_native_host_context",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
+        "Session.prepare_native_host_request",
+        "native adapter schema/policy preparation only; not an agent tool or host consent grant",
+    ),
+    (
         "default_job_journal_directory",
         "where this Mac keeps job journals; the CLI's default root, the app passes its own",
     ),

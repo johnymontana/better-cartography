@@ -31,6 +31,18 @@ final class MapDocument: DraftAwareDocument {
     /// This engine's connection to the process's resource coordinator (#325): job
     /// admission and job events. Detached on close.
     @MainActor private var jobBridge: EngineJobBridge?
+    @MainActor private var nativeHostAdapter: DocumentNativeHostAdapter?
+    @MainActor private var nativeHostClosed = false
+    /// The agent client retains this document-specific adapter and its router.
+    /// No active-window lookup is involved in a tool call or continuation.
+    @MainActor func nativeAgentHost() throws -> DocumentNativeHostAdapter {
+        guard !nativeHostClosed else { throw CocoaError(.fileNoSuchFile) }
+        if let nativeHostAdapter, nativeHostAdapter.router.boundDocumentID == engine.documentId(), !nativeHostAdapter.router.documentID().isEmpty { return nativeHostAdapter }
+        nativeHostAdapter?.close()
+        let adapter = try DocumentNativeHostAdapter(document: self)
+        nativeHostAdapter = adapter
+        return adapter
+    }
     nonisolated override var fileURL: URL? {
         get { super.fileURL }
         set {
@@ -74,6 +86,8 @@ final class MapDocument: DraftAwareDocument {
     }
 
     override func close() {
+        nativeHostClosed = true
+        nativeHostAdapter?.close()
         discardPendingDocumentEdits()
         terrainRequests.close()
         try? engine.closeTerrainAuthoring()
@@ -89,6 +103,10 @@ final class MapDocument: DraftAwareDocument {
     // URL callbacks avoid FileWrapper materializing multi-gigabyte terrain data.
     // The session privately owns its database and managed files after a read.
     nonisolated override func read(from url: URL, ofType typeName: String) throws {
+        guard nativeSaveOwnership.beginReplacement() else {
+            throw NSError(domain:"BetterCartography.NativeHost",code:2,userInfo:[NSLocalizedDescriptionKey:"A native save is still in flight; wait for its actual callback before replacing the document."])
+        }
+        defer { nativeSaveOwnership.finishReplacement() }
         try DocumentPackageIO.read(engine: engine, from: url)
         // Reconciliation compares effects with this revision, however late the
         // history store is first opened (#324).
@@ -99,9 +117,28 @@ final class MapDocument: DraftAwareDocument {
         documentModelDidRead()
     }
 
+    private nonisolated let nativeSaveOwnership = NativeDocumentSaveOwnership()
+
+    func beginNativeDocumentReplacement() -> Bool { nativeSaveOwnership.beginReplacement() }
+    func finishNativeDocumentReplacement() { nativeSaveOwnership.finishReplacement() }
+
     override func save(to url: URL, ofType typeName: String,
                        for saveOperation: NSDocument.SaveOperationType,
                        completionHandler: @escaping (Error?) -> Void) {
+        saveWithReceipt(to: url, ofType: typeName, for: saveOperation) { _, error in completionHandler(error) }
+    }
+
+    /// The exact immutable metadata written by this NSDocument invocation,
+    /// captured before the engine can advance or open another document.
+    func saveWithReceipt(to url: URL, ofType typeName: String,
+                         for saveOperation: NSDocument.SaveOperationType,
+                         nativeBinding: NativeDocumentSaveBinding? = nil,
+                         completionHandler: @escaping (NativeDocumentSaveReceipt?, Error?) -> Void) {
+        guard nativeSaveOwnership.begin(nativeBinding) else {
+            completionHandler(nil, NSError(domain:"BetterCartography.NativeHost",code:1,userInfo:[NSLocalizedDescriptionKey:"Another document save is still in flight; wait for its actual callback."]))
+            return
+        }
+        let saveOwnership = nativeSaveOwnership
         // A copy gets its own identity, adopted only once a Save As
         // succeeded (#496, #324; DocumentIdentitySaves).
         identitySaves.willSave(saveOperation, hasSavedLocation: fileURL != nil)
@@ -110,7 +147,10 @@ final class MapDocument: DraftAwareDocument {
             // Records the save in this map's conversation history, if it has one, so
             // a later reopening can prove which agent effects reached the file. Off
             // the main actor: it may open the history store.
-            if let written = conversationSession.takeWrittenSave(), error == nil {
+            defer { saveOwnership.finish(native: nativeBinding != nil) }
+            let written = conversationSession.takeWrittenSave()
+            let receipt = error == nil ? written.map { NativeDocumentSaveReceipt(documentID: $0.documentID, revision: $0.revision, path: url.path) } : nil
+            if let written, error == nil {
                 Task.detached(priority: .utility) {
                     conversationSession.recordSave(documentID: written.documentID, revision: written.revision,
                                                    packagePath: url.path)
@@ -121,7 +161,7 @@ final class MapDocument: DraftAwareDocument {
                     self.state.refresh(from: self.engine)
                 }
             }
-            completionHandler(error)
+            completionHandler(receipt, error)
         }
     }
 
@@ -139,7 +179,7 @@ final class MapDocument: DraftAwareDocument {
     nonisolated override func write(to url: URL, ofType typeName: String,
                                     for saveOperation: NSDocument.SaveOperationType,
                                     originalContentsURL original: URL?) throws {
-        let contents = try identitySaves.contents(for: saveOperation, engine: engine)
+        let contents = try identitySaves.contents(for: saveOperation, engine: engine, nativeBinding: nativeSaveOwnership.binding(for:saveOperation))
         // Everything after this point uses only immutable metadata/file leases.
         // Never dispatch synchronously to MainActor from a document writer.
         unblockUserInteraction()

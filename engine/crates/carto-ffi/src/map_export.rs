@@ -860,8 +860,18 @@ mod tests {
         let expected =
             shared::ExportLayout::new(options().size.into(), fresh.context.view_extent()).unwrap();
         assert_eq!(job.layout().extent, expected.extent);
+        // A running export must finish/drop before replacement can retire its
+        // registry. Its coordinate proof remains valid after the busy refusal.
+        assert!(
+            engine
+                .replace_session(carto_session::Session::new("busy replacement"))
+                .is_err()
+        );
+        drop(job);
         // Replacing the Session behind the same Engine invalidates the proof.
-        engine.replace_session(carto_session::Session::new("replacement"));
+        engine
+            .replace_session(carto_session::Session::new("replacement"))
+            .unwrap();
         assert!(
             engine
                 .validate_map_export_extent(
