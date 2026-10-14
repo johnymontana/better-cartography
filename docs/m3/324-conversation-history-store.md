@@ -1,7 +1,8 @@
 # #324 conversation storage, operation provenance and privacy controls
 
-Branch `issue-324-conversation-history-store`. Swift only (CartoAgent `Conversation/`
-and a minimal app entry point); the only Rust change is the manifest rows.
+Branch `issue-324-conversation-history-store`. Swift (CartoAgent `Conversation/` and a
+minimal app entry point); the Rust changes are the manifest rows and
+`PreparedPackageContents.revision()` in `carto-ffi`.
 
 ## What shipped
 
@@ -31,10 +32,15 @@ and a minimal app entry point); the only Rust change is the manifest rows.
   stored is the user's own text: `DiagnosticsRedactor.redactCredentials` matches credential
   syntax only (URL userinfo, an `Authorization:`/`Proxy-Authorization:` value, a bare
   `Bearer <token>`, `token=`/`api_key=`/`password=` pairs, JSON `"password": "…"` pairs,
-  `X-Api-Key:` headers, JWTs, `hf_`/`ghp_`/`sk-`/`xox?-` keys, AWS key ids), and a value
-  must look like a credential (a digit or `+/=` in it, or 24+ characters), so prose such as
-  "Authorization: pending approval" or "basic information about the token budget" is kept
-  exactly. The looser "any word after bearer/basic/token" heuristic is applied only to
+  `X-Api-Key:` headers, JWTs, `hf_`/`ghp_`/`sk-`/`xox?-` keys, AWS key ids), and every
+  value must look like a credential: after `Authorization:` and a scheme (`Bearer`,
+  `Basic`, `Digest`, `Token`, …) any token value (`Basic dXNlcjpwYXNz` included); an
+  `Authorization:` value without a scheme, or a bare `Bearer`, 16+ token characters with a
+  digit or `+/=`, or 24+; a credential-named `name=value` or JSON pair, 6+ characters with
+  a digit or symbol, or 24+; an API-key header, 8+ with a digit or `+/=`, or 24+. So prose
+  such as "Authorization: pending approval", "Authorization: 2024-10-13 meeting", "basic
+  information about the token budget", `secret=true`, `token=1` or `{"secret": "garden"}`
+  is kept exactly. The looser "any word after bearer/basic/token" heuristic is applied only to
   diagnostics export output (`redact(text:)`), never to what is stored. Hidden
   reasoning is never stored. The stored transcript bounds tool data like the events do: a
   tool call's arguments over 8 KiB become `{"truncated": true, "bytes", "sha256", "prefix"}`,
@@ -78,7 +84,19 @@ and a minimal app entry point); the only Rust change is the manifest rows.
   `requiresInspection`, plus `notInDocument` when its session recorded no save that includes
   it (event detail `proof: not_saved`), or `proof: unverified_lineage` when it did but no
   recorded chain leads to the reopened file (an unrecorded save, an older copy, another
-  Mac). A newer schema is `incompatibleSchema`, a damaged/foreign file `corrupt`;
+  Mac). The proof is derived again on every reopen, also for an effect an earlier reopen
+  flagged `inDocument`: reopening an older copy or a restored version at a revision the
+  chain does not reach drops `inDocument` and makes the effect `unknown` +
+  `requiresInspection` (event detail `was_in_document`); an effect still proven is not
+  rewritten, so a second reopen at the same revision changes nothing. A re-read of the map
+  while its store is held (File › Revert To, a version restored from Browse All Versions)
+  is a new opening: the held store records a new `sessions` row at the revision read
+  (`documentOpened`), without reconciling the process's own runs and approvals, so a later
+  chain cannot run through the session's earlier opening. The proof compares revision
+  numbers only, with no per-save fingerprint: revisions grow by one per change (undo and
+  redo included), so an unrecorded save that happens to land on the same revision number
+  as the latest recorded save (an older copy edited elsewhere by the same number of
+  changes) passes it. See Limitations. A newer schema is `incompatibleSchema`, a damaged/foreign file `corrupt`;
   both leave the file byte-for-byte unchanged and never touch the engine.
 - **Save As / duplicate / relink policy**: history is keyed by `document_id`. Every in-app
   copy path (Save As, Save To, Duplicate) already forks the id (#496/#520), so a copy starts
@@ -111,19 +129,20 @@ and a minimal app entry point); the only Rust change is the manifest rows.
   `bindings.native = ["MapDocument.manageConversationHistory", "ConversationHistorySheet"]`;
   new rows `agent.diagnostics.export` (action, file_overwrite, file_write + user_consent,
   `path`) and `agent.retention.set` (action, settings_change, user_consent, optional
-  integer `days`, 0 = forever). Manifest now 185 operations: implemented 0,
-  pending-adapter 160, host-only 18, unavailable 7.
+  integer `days`, 0 = forever). Manifest now 185 operations (rebased on #534's
+  registry): implemented 9, pending-adapter 151, host-only 18, unavailable 7.
 
 ## Verification (headless)
 
 | Command | Result |
 |---|---|
-| `make bindings && make app-test` | BetterCartographyTests 130 tests in 19 suites, CartoAgentTests 107 tests in 18 suites, all pass (round 3) |
+| `make bindings && make app-test` | BetterCartographyTests 130 tests in 19 suites, CartoAgentTests 111 tests in 19 suites, all pass, `** TEST SUCCEEDED **` (round 4, rebased on `origin/main` 1c928cb) |
+| `make app` | `** BUILD SUCCEEDED **` (round 4) |
 | `cd engine && cargo fmt --all --check` | clean |
 | `cd engine && cargo clippy --workspace --all-targets -- -D warnings` | clean |
 | `cd engine && cargo test -p carto-session capabilities` | 18 passed |
-| `cd engine && cargo run -p carto-session --example capabilities -- --check` | up to date |
-| `cd engine && cargo nextest run --workspace` | 1375 passed, 6 skipped (round 3; adds `prepared_contents_report_the_revision_they_write`) |
+| `cd engine && cargo run -p carto-session --example capabilities -- --check` | up to date; 185 operations: implemented 9, pending-adapter 151, host-only 18, unavailable 7 |
+| `cd engine && cargo nextest run --workspace` | 1407 passed, 6 skipped (round 4, after the rebase); `cargo test --doc --workspace` ok |
 | `scripts/check-agent-local-only.sh` | `agent local-only guard: ok` |
 
 New Swift tests: `ConversationStoreTests`, `HistoryIsolationTests` (uses the real
@@ -138,6 +157,11 @@ unopened store, import normalisation, bounded transcript tool data, eviction ord
 redacted, the loose heuristic diagnostics-only; an effect stays unknown when a later
 session never opened the store or an unrecorded save breaks the chain, and is proven by a
 recorded chain of saves),
+`StoreReviewRound4Tests` (an older copy reopened at a lower revision loses `inDocument`
+and a second reopen changes nothing; a revert while the store is held starts a new session
+so it cannot prove an earlier save; a read before the store is held only moves the
+opening; a version-1 file from an earlier development build gains the five columns, keeps
+its data, and its committed effect without a session reconciles to `unknown`),
 `TranscriptPersistenceTests`, `BoundedPayloadTests`, and app
 `ConversationHistoryModelTests`.
 
@@ -172,7 +196,10 @@ Debug build (`make app`); `APP` is `app/build/Build/Products/Debug/Better Cartog
    document session, not per showing). Change a layer's opacity in B and File › Save; after
    a second, `sqlite3 "$CONV/<B id>.sqlite" 'SELECT revision, saved_revision FROM sessions'`
    prints one row whose `saved_revision` is set and above `revision` (the save was recorded
-   for reconciliation; still one row). Close B.
+   for reconciliation; still one row). With the sheet shown once, change the opacity
+   again, then File › Revert To › Last Saved Version and confirm: the same query prints a
+   second row whose `revision` is the reverted map's (a re-read while the history is open
+   starts a new session). Close B.
 8b. With the app quit, `printf 'not a database' > "$CONV/<B id>.sqlite"`; open B; Map ›
    Conversation History…: "history unavailable …", Delete All… enabled, its alert reads
    "Removes this map's unreadable conversation history file from this Mac …"; confirm: the
@@ -192,7 +219,7 @@ behind #324 Acceptance bullet 2, and the FileVault/permissions attestation) and 
 - Attesting the OS-protection assumption (FileVault on, per-user home) on the shipping Mac.
 - Runner integration (#329 calls the recorder: prompts, rationale, tool calls, effects),
   `invoke` outcomes feeding `setEffect` (#43/#502), the agent path of the five
-  `agent.*` rows (stay `pending-adapter #324` until `invoke` exists), #497's job registry
+  `agent.*` rows (stay `pending-adapter #324` until their `invoke` adapter exists), #497's job registry
   adopting `JobOutcomeSource` (the app passes `NoJobOutcomes` meanwhile), constraint
   recognition (#44/#508), the full chat/history UI (#45/#507/#508).
 - Detecting a Finder-copied package (shared id) and forking its identity on open.
@@ -222,8 +249,15 @@ behind #324 Acceptance bullet 2, and the FileVault/permissions attestation) and 
   map's name can identify a client); other home paths become `~/…`.
 - `EffectFlag.imported` ("imported") joins the contract's three flags; reconciliation skips
   effects carrying it. `ConversationService.importedReason` names the reason recorded.
-- `DocumentConversationSession.documentOpened(documentID:revision:)` records the opening
-  revision; `store(documentID:…currentRevision:)` uses it for that id's reconciliation.
+- `DocumentConversationSession.documentOpened(documentID:revision:packagePath:)` records
+  the opening revision; `store(documentID:…currentRevision:)` uses it for that id's
+  reconciliation. Called while the id's store is held (round 4), it starts a new session
+  row in that store (internal `ConversationStore.beginSession`); if the row cannot be
+  written the handle records no session, so its later saves are not recorded.
+- Round 4: reconciliation re-derives the proof of every committed effect with a
+  `revisionAfter` on each reopen and demotes one flagged `inDocument` that the current
+  chain does not prove. `MapDocument.write` records no save for `.saveToOperation` or
+  `.autosaveElsewhereOperation`.
 - `ConversationService.scheduleRetention(every:) -> Task<Void, Never>` (launch + daily).
 - `DocumentConversationSession` (CartoAgent) is the per-document entry point the app uses;
   `ConversationStore`/`SQLiteConnection` init gain a defaulted `verify:` (`quick_check`).
@@ -239,13 +273,18 @@ behind #324 Acceptance bullet 2, and the FileVault/permissions attestation) and 
   (the sheet today), against the revision the map was opened at. **Contract for #329:**
   the runner must call `DocumentConversationSession.store(…)` before reading
   `pendingApprovals()`, run states or effects; until that first call the file still holds
-  what the previous process left. A revert re-reads the package but does not reconcile the
-  held store again.
+  what the previous process left. A revert re-reads the package and starts a new session
+  row in the held store, but does not reconcile the store again (its runs and approvals
+  are this process's).
 - The proof that an effect is in the document is conservative: a save the store could not
   record (history unreadable at the time, the app stopping between the write and the
   record, an edit on another Mac or of an older copy) leaves every effect before it
   `unknown`. An undo of an agent effect within its own session is not visible to
-  reconciliation; the runner (#329) must record it on the effect. A second live session on
+  reconciliation; the runner (#329) must record it on the effect. The proof matches
+  revision numbers only (no fingerprint of the saved file): an unrecorded save that lands
+  on the same revision number as the latest recorded save, such as an older copy edited
+  elsewhere by exactly as many changes and then reopened, is indistinguishable from the
+  recorded one and passes. A second live session on
   the same store (a Finder copy open in two windows) reconciles the first's committed
   effects as well as its runs.
 - Imported attachments are newer than the copy's own by insertion order, so the copy's
@@ -255,3 +294,26 @@ behind #324 Acceptance bullet 2, and the FileVault/permissions attestation) and 
   sheet; with the eviction short-circuit and transient opens skipping `quick_check` the
   cost is one schema check per store. Moving them off the main actor belongs with #45's
   history UI.
+
+## Review round 4
+
+- Must fix: every reopen re-derives the proof of each committed effect with a
+  `revisionAfter`; an effect flagged `inDocument` that the current chain does not prove
+  (an older copy or a restored version reopened at a lower revision) loses the flag and
+  becomes `unknown` + `requiresInspection`. Still-proven effects are not rewritten.
+  `StoreReviewRound4Tests.reopeningAnOlderCopyDropsTheProof` (A saves 11, B proves at 11,
+  C reopens at 10 → unknown; a second reopen changes nothing).
+- A re-read while the store is held starts a new `sessions` row
+  (`documentOpened` → `ConversationStore.beginSession`); test
+  `aRevertWhileTheHistoryIsHeldStartsANewSession` (the false proof of the review's
+  scenario is gone).
+- Revision-number-only proof: stated as a limitation (no fingerprint added).
+- Redaction: any token value after `Authorization:` and a scheme; a schemeless
+  `Authorization:` value needs 16+ characters with a digit or `+/=` (or 24+); credential
+  `name=value` and JSON pairs need 6+ characters with a digit or symbol (or 24+). Tests in
+  `StoreReviewRound3Tests` (Basic case, `password=hunter2`, a long quoted password; prose
+  `secret=true`, `token=1`, `{"secret": "garden"}`, "Authorization: 2024-10-13 meeting").
+- Migration test `anEarlyVersion1FileIsMigrated`.
+- Rebased on `origin/main` 1c928cb (#534); `make schemas` up to date; manifest counts
+  updated.
+- `MapDocument.write` skips `.autosaveElsewhereOperation`; `recordSave` comment corrected.

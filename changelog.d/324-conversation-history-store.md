@@ -6,4 +6,7 @@
   Save As, Save To or Duplicate starts with an empty history and imports the original's
   only on request (#324). Only credential syntax is redacted from what is stored, so the
   user's prose is kept exactly, and an agent change counts as in the map only when a
-  recorded save proves it (otherwise it is marked unknown for inspection).
+  recorded chain of saves proves it on that reopening (otherwise it is marked unknown
+  for inspection, also when an older copy or a restored version is reopened later). The
+  proof compares revision numbers, so an unrecorded save that reaches the same revision
+  number as the last recorded one is not detected.
