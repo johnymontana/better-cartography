@@ -397,7 +397,7 @@
       ]
     },
     "HostContextRecord": {
-      "description": "A host context (#323's `HostContext`) as a task scripts it. The runner\nfills `document_id` and `revision` from the open session when they are\nleft out (a fixture's document id is new each time it is generated), and\npushes the result with `Session::set_host_context`; the other fields\nserialize exactly as #323's do.",
+      "description": "A host context (#323's `HostContext`) as a task scripts it. The runner\nfills `document_id` and `revision` from the open session when they are\nleft out (a fixture's document id is new each time it is generated),\nconverts it with `carto_session::eval::host_context_from_record` and\npushes the result with `Session::set_host_context`; the other fields\nserialize exactly as #323's do. Validation requires `view_extent` and\n`canvas_size`, so a validated record always converts.",
       "type": "object",
       "properties": {
         "document_id": {
@@ -463,7 +463,7 @@
           "default": []
         },
         "view_extent": {
-          "description": "In map CRS units.",
+          "description": "The visible extent, in map CRS units. Required by validation\n(`carto eval validate`): finite, with `min_x < max_x` and\n`min_y < max_y`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Bbox"
@@ -475,7 +475,7 @@
           "default": null
         },
         "canvas_size": {
-          "description": "`[width, height]` in points.",
+          "description": "`[width, height]` in points. Required by validation, both positive.",
           "type": [
             "array",
             "null"

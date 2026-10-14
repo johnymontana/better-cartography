@@ -78,28 +78,39 @@ turns:
       selected_layer_ids: ["0b6f1c3e-6f4e-4c55-9d43-2a1c7b1f8e10"]
       selected_feature_ids: [["0b6f1c3e-6f4e-4c55-9d43-2a1c7b1f8e10", 12]]   # [layer_id, feature_id]
       selected_label_ids: []                                               # [layer_id, feature_id]
-      view_extent: {min_x: -2.0e7, min_y: -1.0e7, max_x: 2.0e7, max_y: 1.0e7}  # map CRS units
-      canvas_size: [1200, 800]                                             # points
+      view_extent: {min_x: -2.0e7, min_y: -1.0e7, max_x: 2.0e7, max_y: 1.0e7}  # required; map CRS units
+      canvas_size: [1200, 800]                                             # required; points
       # document_id and revision are optional: left out, the runner fills them from
       # the open session (a fixture's document id is new each time it is generated).
   - turn: manual                  # the user edits through the app's own controls
     operation_id: layer.opacity.set
     arguments: {layer_id: "…", opacity: 0.5}
   - turn: approval                # the answer to an approval prompt (#322)
-    scope: export.map.export      # the operation id of the needs_approval outcome
+    scope: layer.lock.set         # the operation id of the needs_approval outcome
     answer: approve               # approve | deny
-    arguments_subset: {format: png}   # optional: the call's arguments must contain these
+    arguments_subset: {locked: true}  # optional: the call's arguments must contain these
 ```
 
-A **host_context** record serializes as #323's HostContext does (pairs for feature and
-label ids, an extent object, a two-element canvas size), so the runner pushes it with
-Session::set_host_context after filling the document id and revision. A **manual** turn
-is applied by the harness through invoke with change origin manual, between model turns;
-its operation must be implemented. An **approval** turn answers the first needs_approval
+A **host_context** record serializes as #323's HostContext does: feature and label ids
+are `[layer_id, feature_id]` pairs (never objects), the extent is an object and the canvas
+size a two-element array. view_extent and canvas_size are required: the extent is
+finite with min_x < max_x and min_y < max_y, and the canvas has positive width and height
+(code schema at `/turns/<i>/context/view_extent` or `…/canvas_size`). A record that
+validates therefore always converts: the runner calls
+`carto_session::eval::host_context_from_record` with the open session's document id and
+revision (used only where the record leaves them out) and pushes the result with
+Session::set_host_context. A **manual** turn is applied by the harness through invoke
+with change origin manual, between model turns; its operation must be implemented. An **approval** turn answers the first needs_approval
 outcome whose scope is the turn's operation id (and whose arguments contain
 arguments_subset, when given); approvals are named by operation id, never by an approval
-id, which is a hash of the call and unknown until it happens. Its scope must be an
-operation that can need approval (not an inspection).
+id, which is a hash of the call and unknown until it happens. Its scope must be a row a
+call of which can end in needs_approval: an implemented row the policy stages
+(`policy::rule_for` is Approve; `carto capability check <package> <id>` previews the
+decision). A pending-adapter, host-only or unavailable row, a row the policy allows (an
+inspection, a reversible edit other than a protection change, a host-mediated row, a free
+settings row) and
+`capability.registry.run` (staged as the row it dispatches: name that row) are each
+refused with approval_scope, naming the row.
 
 ### Assertions
 
@@ -146,6 +157,9 @@ schema_version, schema, unknown_operation, not_inspection, operation_unavailable
 invalid_arguments, pointer, fixture_missing, fixture_hash, input_missing,
 input_checksum, reference_missing, threshold, approval_scope, budget. Each problem carries
 a JSON pointer into the document (for example /expected/assertions/0/operation_id).
+schema also covers a host_context turn without an extent or canvas size, or with a
+degenerate extent or an empty canvas; approval_scope covers every scope no call can stage
+for approval (unknown, not implemented, or allowed by the policy).
 
 ## Fixtures
 
@@ -174,6 +188,10 @@ its bytes are not reproducible. A recipe that imports a raster records the raste
 absolute path, so its hash is reproducible on one checkout only; vector imports are copied
 into the database and hash the same everywhere. Generation is fast (the empty fixture
 takes well under a second) and runs in CI through the carto-cli integration tests.
+Regenerating over an existing package is atomic: the new package is written into a
+`.carto-fixture-*` directory beside it and swapped in whole (renameatx_np with RENAME_SWAP),
+so a failed generation leaves the old package exactly as it was and no staging directory
+behind. A path that exists and is no package is never replaced.
 
 ## Where expected values come from
 

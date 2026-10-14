@@ -111,6 +111,11 @@ const EXCLUDED: &[(&str, &str)] = &[
         "marks tool results, imported data and skill text as data for the model (#322, \
          consumed by #502/#46/#323); not a user operation",
     ),
+    (
+        "host_context_from_record",
+        "the eval runner's conversion of a validated host_context turn (#553, consumed by \
+         #331); the operation it feeds is Session.set_host_context",
+    ),
 ];
 
 fn crate_dir() -> PathBuf {

@@ -104,9 +104,11 @@ pub enum Turn {
 
 /// A host context (#323's `HostContext`) as a task scripts it. The runner
 /// fills `document_id` and `revision` from the open session when they are
-/// left out (a fixture's document id is new each time it is generated), and
+/// left out (a fixture's document id is new each time it is generated),
+/// converts it with `carto_session::eval::host_context_from_record` and
 /// pushes the result with `Session::set_host_context`; the other fields
-/// serialize exactly as #323's do.
+/// serialize exactly as #323's do. Validation requires `view_extent` and
+/// `canvas_size`, so a validated record always converts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostContextRecord {
@@ -123,10 +125,12 @@ pub struct HostContextRecord {
     /// `[layer_id, feature_id]` pairs of the labels' features.
     #[serde(default)]
     pub selected_label_ids: Vec<(String, i64)>,
-    /// In map CRS units.
+    /// The visible extent, in map CRS units. Required by validation
+    /// (`carto eval validate`): finite, with `min_x < max_x` and
+    /// `min_y < max_y`.
     #[serde(default)]
     pub view_extent: Option<Bbox>,
-    /// `[width, height]` in points.
+    /// `[width, height]` in points. Required by validation, both positive.
     #[serde(default)]
     pub canvas_size: Option<[u32; 2]>,
 }
