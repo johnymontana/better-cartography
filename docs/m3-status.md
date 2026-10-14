@@ -703,3 +703,63 @@ Metal device, exact accepted binary/tree, all pinned USGS bytes, byte-exact vect
 re-derivation and zero RGBA differences from the retained golden. CPU terrain
 parity remains #513. A new native click-through is pending because computer-use
 launch/routing timed out; the earlier #603 native receipt remains valid.
+
+## Round 12 — exact integration and native resource checks (2026-10-14)
+
+The tested order was #641 → #642 → #646 → #657 → #645 → #647 → #651.
+Successful local CI tested `d035b258f6571b54daca828ed33a10fb33f92d86` against base `3485c85e99f126e2657312883f503b86a9429230`.
+After ordered GitHub merges, main `27ba40f95ebae7c96a48b34328b3604ad00afb17` was fetched and verified to have
+the exact tested tree `5f9444c335d87ae4d9f9d83ea25f8f506888b4ff`; the primary checkout was clean.
+
+| PR | Tested head | GitHub merge |
+|---|---|---|
+| #641 | `8afdc36487af547c9c74c6a67b194fe3df97dd73` | `066efc824a06bc31f24e213c23aa33d4e5b6fa9e` |
+| #642 | `20a0f304d86d5464dad779ede85984829f2f433b` | `8fccde651b31510425b84a051952a0527dae7c67` |
+| #646 | `86ef742c39563b767710ca1ba2ad275919e44e9c` | `adb1ea46a4472d98c6e080582eba601c42ee125f` |
+| #657 | `d31f9d86da062b6f98433856e92cd34349c3d6c5` | `399ad1ea0decaaffa6e3c6f5c1ee65952fa37f85` |
+| #645 | `ae48c729424078b6ad58f6c83e960e92a3e93413` | `e9a0edcee574be25fd1b4c789db43be97926069f` |
+| #647 | `1290a24fce67dc7f6fde58a5ce0b11a87b99baed` | `5018a9a5f505518895f17042a8257e5daeb39d23` |
+| #651 | `af205353ce85fc0e6d76afcd69d88ae026bab7f7` | `27ba40f95ebae7c96a48b34328b3604ad00afb17` |
+
+All **1,752 engine tests** passed with GPU required, with six retained skips and
+two ignored doctests. **163 native +343 CartoAgent tests** passed. Strict format,
+workspace Clippy, schema/manifest/deployment/local-only guards, 114 infrastructure
+tests, benchmark budgets, CLI smoke renders and export passed. Scene A/B deltas
+were **+0.5%, +0.1%, +1.3%, −0.4%**, each below +10%; no flaky retry pass was
+reported. The initial run failed because two new replacement regressions used a
+registration ticket instead of its handle; those fixtures were corrected and the
+whole train rerun before merging.
+
+Integration review preserved checked document replacement, resource lifetime
+guards and admission snapshots. A rejected replacement preserves the current
+preview refusal; successful replacement invalidates old frame completion at the
+common locked engine boundary, including all six invoke routes and same-UUID
+package reopen. The corresponding actual regressions passed in this train.
+
+On the actual 64 GiB M3 Max, computer use observed the accepted app's explicit
+preview refusal, Retry preserving it, and vector drawing/no refusal banner in a
+fresh recovery-fixture process. App name **Better Cartography** and bundle ID
+**com.bettercartography.app** are preserved for subsequent checks, as the owner
+requested. The DEBUG fixture changes declared resource policy only; production
+code is identical to the successful build. This is a functional check, not
+same-process or physical-16-GB qualification.
+
+The real Tetons package opened through File > Open. Zoom to Fit drew its vectors,
+but Relief remained white and `Rendering final relief` for several minutes.
+[#659](https://github.com/johnymontana/better-cartography/issues/659) retains the
+failed native gate and process sample. Static diagnosis identifies per-cell
+sampling reservation callbacks as a source of amplification; the fix and native
+rerun remain pending. Undoing only the test view change cleared its edited title;
+closing that clean test document reduced its owned process CPU to 0.3%. Existing
+restored documents were left untouched.
+
+#639/#325 native acceptance remains open for #659. #629/#326 remains open for
+production #329/#44 integration and remaining running-app checks. #44 revocable
+commit/issuance controls, #579 private/external staging, #45 chat and #331 headless
+runner work continue. Actual-model corpus/critical suites, recorded model runs
+and human review remain required. **Physical 16 GB qualification remains UNMET**;
+the owner directed continuing all other work without waiver or extrapolation.
+
+Structured evidence: [`m3/660-round-12-receipts.json`](m3/660-round-12-receipts.json),
+[`m3/660-native-resource-observations.json`](m3/660-native-resource-observations.json),
+and [`m3/660-round-12-closeout.md`](m3/660-round-12-closeout.md).

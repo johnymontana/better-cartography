@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "tested_merge": "d035b258f6571b54daca828ed33a10fb33f92d86",
+  "main": "27ba40f95ebae7c96a48b34328b3604ad00afb17",
+  "tree": "5f9444c335d87ae4d9f9d83ea25f8f506888b4ff",
+  "hardware": {
+    "chip": "Apple M3 Max",
+    "memory_bytes": 68719476736,
+    "macos": "27.0.1 (26A434)"
+  },
+  "app_identity": {
+    "name": "Better Cartography",
+    "bundle_id": "com.bettercartography.app",
+    "owner_instruction": "Preserve app name and bundle ID for computer-use approval continuity."
+  },
+  "variants": [
+    {
+      "app": "/private/tmp/bcarto-native-ci12-original/Better Cartography.app",
+      "original_identity_preserved": true,
+      "bundle_id": "com.bettercartography.app",
+      "display_name": "Better Cartography",
+      "tested_merge": "d035b258f6571b54daca828ed33a10fb33f92d86",
+      "tree": "5f9444c335d87ae4d9f9d83ea25f8f506888b4ff",
+      "original_executable_sha256": {
+        "Better Cartography": "6d4cdb24d63720f489f17416019d44682f38e4b8354e3973cadcd0f4226e199a",
+        "Better Cartography.debug.dylib": "c467fe38afb52f19873ae972b06e9780c9881fb10cae75e9af4c9a92cbac9c3a",
+        "__preview.dylib": "562e498bbcc2efe7c3409c47b549dc3a636d7638b76b9219dc44dea5ff48a9fb"
+      },
+      "debug_fixture": "/private/tmp/bcarto-639-qa/refused.json",
+      "production_code_changed": false,
+      "ad_hoc_resigned": true
+    },
+    {
+      "app": "/private/tmp/bcarto-native-ci12-original-recovery/Better Cartography.app",
+      "original_identity_preserved": true,
+      "bundle_id": "com.bettercartography.app",
+      "display_name": "Better Cartography",
+      "tested_merge": "d035b258f6571b54daca828ed33a10fb33f92d86",
+      "tree": "5f9444c335d87ae4d9f9d83ea25f8f506888b4ff",
+      "original_executable_sha256": {
+        "Better Cartography": "6d4cdb24d63720f489f17416019d44682f38e4b8354e3973cadcd0f4226e199a",
+        "Better Cartography.debug.dylib": "c467fe38afb52f19873ae972b06e9780c9881fb10cae75e9af4c9a92cbac9c3a",
+        "__preview.dylib": "562e498bbcc2efe7c3409c47b549dc3a636d7638b76b9219dc44dea5ff48a9fb"
+      },
+      "debug_fixture": "/private/tmp/bcarto-639-qa/recovered.json",
+      "production_code_changed": false,
+      "ad_hoc_resigned": true
+    }
+  ],
+  "observations": [
+    {
+      "check": "preview refusal",
+      "status": "observed",
+      "action": "Dismiss Models with Done; inspect restored vector document",
+      "actual": "Preview paused. Shared resources are in use; unload a local model or retry when running work finishes",
+      "button": "Retry Preview"
+    },
+    {
+      "check": "explicit retry while unchanged budget",
+      "status": "observed",
+      "action": "Click Retry Preview",
+      "actual": "Same explicit refusal remained; no profile/quality selection was made."
+    },
+    {
+      "check": "vector capacity recovery",
+      "status": "observed",
+      "action": "Separate fresh process using recovery DEBUG fixture; dismiss Models with Done",
+      "actual": "Vector map drew and the preview-refusal banner was absent. This is not same-process recovery."
+    },
+    {
+      "check": "Tetons native terrain",
+      "status": "unresolved",
+      "action": "File > Open approved recipe package; View > Zoom to Fit; select Relief",
+      "actual": "Vectors drew. Terrain remained white with Rendering final relief for several minutes.",
+      "followup_issue": 659
+    },
+    {
+      "check": "test cleanup",
+      "status": "observed",
+      "action": "Undo only the test Zoom to Fit; close the now-clean Tetons document",
+      "actual": "Title became unedited, then window closed. Owned process CPU fell to 0.3%; restored other documents were not edited or closed."
+    }
+  ],
+  "diagnostic_sample": {
+    "path": "/tmp/bcarto-639-native-terrain-sample.txt",
+    "time": "2026-10-14 15:19:53 -0600",
+    "sample_seconds": 3,
+    "physical_footprint": "371.9 MiB",
+    "peak_footprint": "683.5 MiB",
+    "scope": "diagnostic observations, not qualification"
+  },
+  "limitations": [
+    "Physical 16 GB qualification is UNMET.",
+    "No actual-model, cold/warm latency, human/cartographic or same-process GUI recovery qualification is claimed.",
+    "CPU/footprint sample is diagnostic only.",
+    "Actual AX and screenshots are retained in the computer-use conversation; no synthetic screenshot is substituted."
+  ]
+}
