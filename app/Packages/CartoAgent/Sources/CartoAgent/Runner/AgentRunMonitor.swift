@@ -121,15 +121,18 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     }
 
     func stop(reason: String, kind: HaltKind = .user) {
-        let generation = state.withLock { value in
+        let (generation, beganCancellation, revision) = state.withLock { value in
+            let beganCancellation = !value.stopped && kind != .closed
             if !value.stopped || kind == .persistence {
                 value.stopped = true
                 value.haltKind = kind
                 value.reason = reason
             }
-            return value.generation
+            if beganCancellation { value.stage = .cancelling }
+            return (value.generation, beganCancellation, value.knownRevision)
         }
         generation?.cancel()
+        if beganCancellation { publish(.stage(.cancelling), revision) }
     }
 
     func admitVisualCritique() throws {

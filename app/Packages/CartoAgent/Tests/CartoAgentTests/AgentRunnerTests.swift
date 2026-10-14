@@ -69,6 +69,7 @@ struct AgentRunnerTests {
 
     @Test func stopDuringTheFirstManifestReadRevokesPreparationBeforeInference() async throws {
         let gate = RunnerManifestGate()
+        defer { gate.release() }
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             FakeTurn(steps: [.text("Must never run.")]),
@@ -81,6 +82,15 @@ struct AgentRunnerTests {
         fixture.runner.stop()
         #expect(fixture.host.calls.isEmpty)
         #expect(fixture.provider.model.turnsPlayed == 0)
+        try #require(await fixture.runner.stage == .cancelling)
+        var iterator = stream.makeAsyncIterator()
+        var preparationEvents: [AgentRunEvent] = []
+        while let event = await iterator.next() {
+            preparationEvents.append(event)
+            if case .stage(.cancelling) = event.value { break }
+        }
+        #expect(preparationEvents.contains { if case .stage(.cancelling) = $0.value { true } else { false } })
+        #expect(!preparationEvents.contains { if case .ended = $0.value { true } else { false } })
         gate.release()
         let id = try await starting.value
         let (summary, events) = try await Self.ended(stream)
@@ -90,6 +100,7 @@ struct AgentRunnerTests {
         #expect(fixture.host.calls.isEmpty)
         #expect(fixture.host.manifestReads == 1)
         #expect(fixture.store.run(id)?.state == .cancelled)
+        #expect((preparationEvents + events).filter { if case .stage(.cancelling) = $0.value { true } else { false } }.count == 1)
         #expect(events.filter { if case .ended = $0.value { true } else { false } }.count == 1)
         #expect(!events.contains { if case .model = $0.value { true } else { false } })
         #expect(await fixture.runner.stage == .cancelled)

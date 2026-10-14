@@ -22,6 +22,12 @@ public actor AgentRunner {
     private var starting = false
     private var lifecycleStage: AgentRunStage = .idle
     public var stage: AgentRunStage {
+        switch lifecycleStage {
+        case .completed, .cancelled, .failed, .interrupted: return lifecycleStage
+        default:
+            if activePreparation.withLock({ $0 })?.stopped == true
+                || activeMonitor.withLock({ $0 })?.snapshot.stopped == true { return .cancelling }
+        }
         if lifecycleStage == .planning { return context?.monitor.snapshot.stage ?? lifecycleStage }
         return lifecycleStage
     }
@@ -142,12 +148,13 @@ public actor AgentRunner {
                                       store: store, conversationID: conversationID, initialRevision: revision) { value, knownRevision in
                 broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: knownRevision, value: value))
         }
+        // Publish the initial stage before transferring admission to the monitor,
+        // so its immediate cancelling event can never be followed by stale preparing.
+        broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: revision, value: .stage(.preparing)))
         activeMonitor.withLock { $0 = monitor }
         preparation.install(monitor)
         do {
             // Stop can revoke admission even while the first manifest/schema read waits.
-            lifecycleStage = .preparing
-            broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: revision, value: .stage(.preparing)))
             // Catalog/schema work is synchronous; keep it off Swift's cooperative
             // workers so cancellation and unrelated document actors stay responsive.
             let bridge: ToolBridge? = try await withCheckedThrowingContinuation { continuation in
@@ -690,7 +697,8 @@ public actor AgentRunner {
 
     private func settleStopped(_ monitor: AgentRunMonitor) async {
         guard let current = context, current.monitor === monitor else { return }
-        setStage(.cancelling, runID: current.id)
+        // The synchronous monitor already published the one cancelling event.
+        lifecycleStage = .cancelling
         await current.task?.value
         guard context?.id == current.id else { return }
         let jobIDs = monitor.snapshot.pendingJobIDs

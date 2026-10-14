@@ -122,6 +122,11 @@ On the actual host/toolchain, against main `0c50f64a` plus both reviewed #625 co
   inference turns and invoked `layer.tree.list` despite Stop. The corrected 27-test
   runner suite passes. The current-main hostless Xcode scheme also passes all 156
   app tests and 317 agent tests (79.820 seconds for the agent suite), TEST SUCCEEDED.
+  A second review tightened observable Stop: while that first read remains gated,
+  the public stage is immediately `cancelling` and exactly one cancelling event is
+  published from the monitor's known revision without another host read. The test
+  consumes that event before releasing metadata; the prior startup correction fails
+  the extended public-stage assertion. All 27 corrected runner tests pass again.
   Scripted inference is state-machine evidence only.
 - No new native chat/command-bar UI is added here. GUI checks of consuming clients
   are required when #45/#507/#331/#629 wire the shared runtime. The package tests are
