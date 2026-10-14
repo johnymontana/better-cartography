@@ -1,0 +1,114 @@
+[
+  {
+    "pr": 570,
+    "title": "Resume interrupted Hugging Face downloads from the staged offset",
+    "head": "6cfe3d7797ab5831173a70faa67d24b13278baa5",
+    "merge": "563b797936936a6802cafb89123c64bcddc912c3",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/570#issuecomment-6166393916",
+    "receipt": "LOCAL CI PASSED f477c110620a3260f8c5402954e9698d16107e47 base a3f0d489c93fa22dfba083f631fa439569829782 heads 6cfe3d7797ab5831173a70faa67d24b13278baa5,eb0deb8b1432b799cd6ceb8b68e3a4c5fe0c9822,4726775dc003297981dec3ccf4f5a6184b2779e0,f39b20ae52206c3b8b60e81807790f1d9bffde46,3523a6f642f2e5e980b0ed065cea821d40c7177b \u2014 train of #570, #571, #572, #574 and #580, tree 7d3c9dfa83fd0db114e01589aa7a876cf8a4209f; merging in that order."
+  },
+  {
+    "pr": 571,
+    "title": "Generalise the network-denied launcher for agent probe and runner runs",
+    "head": "eb0deb8b1432b799cd6ceb8b68e3a4c5fe0c9822",
+    "merge": "6d9e7f4ffb09b30a1e909bab692ce8a0b2ea4af7",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/571#issuecomment-6166394357",
+    "receipt": "LOCAL CI PASSED f477c110620a3260f8c5402954e9698d16107e47 base a3f0d489c93fa22dfba083f631fa439569829782 heads 6cfe3d7797ab5831173a70faa67d24b13278baa5,eb0deb8b1432b799cd6ceb8b68e3a4c5fe0c9822,4726775dc003297981dec3ccf4f5a6184b2779e0,f39b20ae52206c3b8b60e81807790f1d9bffde46,3523a6f642f2e5e980b0ed065cea821d40c7177b \u2014 train of #570, #571, #572, #574 and #580, tree 7d3c9dfa83fd0db114e01589aa7a876cf8a4209f; merging in that order."
+  },
+  {
+    "pr": 572,
+    "title": "Harden capability manifest consent, types and reserved rows",
+    "head": "4726775dc003297981dec3ccf4f5a6184b2779e0",
+    "merge": "11237cd0a9423a465ecdc2fe5bddddee2557bc66",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/572#issuecomment-6166394790",
+    "receipt": "LOCAL CI PASSED f477c110620a3260f8c5402954e9698d16107e47 base a3f0d489c93fa22dfba083f631fa439569829782 heads 6cfe3d7797ab5831173a70faa67d24b13278baa5,eb0deb8b1432b799cd6ceb8b68e3a4c5fe0c9822,4726775dc003297981dec3ccf4f5a6184b2779e0,f39b20ae52206c3b8b60e81807790f1d9bffde46,3523a6f642f2e5e980b0ed065cea821d40c7177b \u2014 train of #570, #571, #572, #574 and #580, tree 7d3c9dfa83fd0db114e01589aa7a876cf8a4209f; merging in that order."
+  },
+  {
+    "pr": 573,
+    "title": "Keep the local CI receipt from aborting when a run has no engine log",
+    "head": "ffd27c5e520009d7dea0ee961667ea8229477278",
+    "merge": "a3f0d489c93fa22dfba083f631fa439569829782",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/573#issuecomment-6165395163",
+    "receipt": "LOCAL CI PASSED 4d1c65bb38bfb97f33bccfc1ecdeb9bd29e7eb71 base 1a1a8580e07bde37b39e44ed8d9d8292db868d57 heads f3c8d6df35041c802521e76d5568c0d0fced67e2,ffd27c5e520009d7dea0ee961667ea8229477278 \u2014 train of #569 and #573, tree 8ee7fc20b9bf39cfd5aa5f92e08801080a129303; merging in that order."
+  },
+  {
+    "pr": 574,
+    "title": "Harden eval approval scopes, host_context records and fixture overwrite",
+    "head": "f39b20ae52206c3b8b60e81807790f1d9bffde46",
+    "merge": "07b2d6da117ca03475ebb80b8a887d46c37219db",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/574#issuecomment-6166395262",
+    "receipt": "LOCAL CI PASSED f477c110620a3260f8c5402954e9698d16107e47 base a3f0d489c93fa22dfba083f631fa439569829782 heads 6cfe3d7797ab5831173a70faa67d24b13278baa5,eb0deb8b1432b799cd6ceb8b68e3a4c5fe0c9822,4726775dc003297981dec3ccf4f5a6184b2779e0,f39b20ae52206c3b8b60e81807790f1d9bffde46,3523a6f642f2e5e980b0ed065cea821d40c7177b \u2014 train of #570, #571, #572, #574 and #580, tree 7d3c9dfa83fd0db114e01589aa7a876cf8a4209f; merging in that order."
+  },
+  {
+    "pr": 575,
+    "title": "Add revision-aware agent change-sets to the engine",
+    "head": "61331b4c54304d375bd14c864fa4b15be66cf834",
+    "merge": "b9815485605b1d7a8a00634888a84b026385edda",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/575#issuecomment-6167096712",
+    "receipt": "LOCAL CI PASSED 47190d70c608a08dcdc4a7f4546556234c2cb839 base c5c6811613757d17fb8f898500daa0aaf11fdb2a heads 61331b4c54304d375bd14c864fa4b15be66cf834,be0b00f3c1f88daa4c9016afeb5f4a3e450ff8fe \u2014 train of #575 and #581, tree 7649fdcf182ec64042feb4c9d9b0c29272f11897; merging in that order."
+  },
+  {
+    "pr": 580,
+    "title": "Bound the slow-raster cache test by a generous wait instead of 5 s",
+    "head": "3523a6f642f2e5e980b0ed065cea821d40c7177b",
+    "merge": "c5c6811613757d17fb8f898500daa0aaf11fdb2a",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/580#issuecomment-6166395721",
+    "receipt": "LOCAL CI PASSED f477c110620a3260f8c5402954e9698d16107e47 base a3f0d489c93fa22dfba083f631fa439569829782 heads 6cfe3d7797ab5831173a70faa67d24b13278baa5,eb0deb8b1432b799cd6ceb8b68e3a4c5fe0c9822,4726775dc003297981dec3ccf4f5a6184b2779e0,f39b20ae52206c3b8b60e81807790f1d9bffde46,3523a6f642f2e5e980b0ed065cea821d40c7177b \u2014 train of #570, #571, #572, #574 and #580, tree 7d3c9dfa83fd0db114e01589aa7a876cf8a4209f; merging in that order."
+  },
+  {
+    "pr": 581,
+    "title": "Give the terrain HTTP tests a generous worker-start bound",
+    "head": "be0b00f3c1f88daa4c9016afeb5f4a3e450ff8fe",
+    "merge": "83603e52242278f920e8fe0ff5a87d82c5412e5f",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/581#issuecomment-6167097116",
+    "receipt": "LOCAL CI PASSED 47190d70c608a08dcdc4a7f4546556234c2cb839 base c5c6811613757d17fb8f898500daa0aaf11fdb2a heads 61331b4c54304d375bd14c864fa4b15be66cf834,be0b00f3c1f88daa4c9016afeb5f4a3e450ff8fe \u2014 train of #575 and #581, tree 7649fdcf182ec64042feb4c9d9b0c29272f11897; merging in that order."
+  },
+  {
+    "pr": 583,
+    "title": "Pin the Natural Earth fixture fetch to a commit with checksums",
+    "head": "90ffd0817c8c5b1188b80e3b37d579122f2ee021",
+    "merge": "19f8cbbcaddb53059978478d1974d09a734306e8",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/583#issuecomment-6167796801",
+    "receipt": "LOCAL CI PASSED f77a8cd1454f5f2d4646a89dc2dcae531a007424 base 83603e52242278f920e8fe0ff5a87d82c5412e5f heads 90ffd0817c8c5b1188b80e3b37d579122f2ee021,cda09288147ce1b9c04bcc4f87386a75bd03ab2f,c28a0ef47e6fa6029bfb7a95c5041c7d7af8f04d,5a940857bebb0edd2c1262e5ba915cfbaf247eef,c2a4eea235482e4c884e35e21284c61659fcec40 \u2014 train of #583, #584, #585, #586 and #593, tree 218451b5bbd5f5981d681758d04680470e740ec3; merging in that order."
+  },
+  {
+    "pr": 584,
+    "title": "Prove ordering in render cache and engine-lock tests, bound only hangs",
+    "head": "cda09288147ce1b9c04bcc4f87386a75bd03ab2f",
+    "merge": "9216d815874549d77fcc9c5c171ee8dafddc0bb1",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/584#issuecomment-6167797407",
+    "receipt": "LOCAL CI PASSED f77a8cd1454f5f2d4646a89dc2dcae531a007424 base 83603e52242278f920e8fe0ff5a87d82c5412e5f heads 90ffd0817c8c5b1188b80e3b37d579122f2ee021,cda09288147ce1b9c04bcc4f87386a75bd03ab2f,c28a0ef47e6fa6029bfb7a95c5041c7d7af8f04d,5a940857bebb0edd2c1262e5ba915cfbaf247eef,c2a4eea235482e4c884e35e21284c61659fcec40 \u2014 train of #583, #584, #585, #586 and #593, tree 218451b5bbd5f5981d681758d04680470e740ec3; merging in that order."
+  },
+  {
+    "pr": 585,
+    "title": "Close warning-pressure races and seed memory pressure in the coordinator",
+    "head": "c28a0ef47e6fa6029bfb7a95c5041c7d7af8f04d",
+    "merge": "899267a178aad1798e5d371c5d1179b376266655",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/585#issuecomment-6167797867",
+    "receipt": "LOCAL CI PASSED f77a8cd1454f5f2d4646a89dc2dcae531a007424 base 83603e52242278f920e8fe0ff5a87d82c5412e5f heads 90ffd0817c8c5b1188b80e3b37d579122f2ee021,cda09288147ce1b9c04bcc4f87386a75bd03ab2f,c28a0ef47e6fa6029bfb7a95c5041c7d7af8f04d,5a940857bebb0edd2c1262e5ba915cfbaf247eef,c2a4eea235482e4c884e35e21284c61659fcec40 \u2014 train of #583, #584, #585, #586 and #593, tree 218451b5bbd5f5981d681758d04680470e740ec3; merging in that order."
+  },
+  {
+    "pr": 586,
+    "title": "Harden the tool bridge: concurrent revisions, unions, fences, fallbacks",
+    "head": "5a940857bebb0edd2c1262e5ba915cfbaf247eef",
+    "merge": "d98b078300e6eb8d8ffb3b32e37e51d488583620",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/586#issuecomment-6167798300",
+    "receipt": "LOCAL CI PASSED f77a8cd1454f5f2d4646a89dc2dcae531a007424 base 83603e52242278f920e8fe0ff5a87d82c5412e5f heads 90ffd0817c8c5b1188b80e3b37d579122f2ee021,cda09288147ce1b9c04bcc4f87386a75bd03ab2f,c28a0ef47e6fa6029bfb7a95c5041c7d7af8f04d,5a940857bebb0edd2c1262e5ba915cfbaf247eef,c2a4eea235482e4c884e35e21284c61659fcec40 \u2014 train of #583, #584, #585, #586 and #593, tree 218451b5bbd5f5981d681758d04680470e740ec3; merging in that order."
+  },
+  {
+    "pr": 587,
+    "title": "Fix job journal reader race, list cost and re-key outcome",
+    "head": "9837b74553a7d4b8953aa2191b170e6fb2c32811",
+    "merge": "d9a1b6f6c77d25da0d0e4e8545aa8a3681b4a610",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/587#issuecomment-6167992362",
+    "receipt": "LOCAL CI PASSED 23cec2a783f395e0acbc86bb8a1fdacda388379b base 825529f4363203cb599606c5290c7e3eb442d2ee head 9837b74553a7d4b8953aa2191b170e6fb2c32811 \u2014 LOCAL CI tree c6d78100646996b0a30b756f64fdb8ca6ef3e1c2; prs 587; app job: skipped (no app-affecting path changed; CARTO_LOCAL_CI_FULL=1 forces it); tests: cargo nextest run + cargo test --doc; jobs: concurrent. Merging."
+  },
+  {
+    "pr": 593,
+    "title": "Raise the job-registry tests' hang guard from 5 s to 60 s",
+    "head": "c2a4eea235482e4c884e35e21284c61659fcec40",
+    "merge": "825529f4363203cb599606c5290c7e3eb442d2ee",
+    "receipt_comment_url": "https://github.com/johnymontana/better-cartography/pull/593#issuecomment-6167798793",
+    "receipt": "LOCAL CI PASSED f77a8cd1454f5f2d4646a89dc2dcae531a007424 base 83603e52242278f920e8fe0ff5a87d82c5412e5f heads 90ffd0817c8c5b1188b80e3b37d579122f2ee021,cda09288147ce1b9c04bcc4f87386a75bd03ab2f,c28a0ef47e6fa6029bfb7a95c5041c7d7af8f04d,5a940857bebb0edd2c1262e5ba915cfbaf247eef,c2a4eea235482e4c884e35e21284c61659fcec40 \u2014 train of #583, #584, #585, #586 and #593, tree 218451b5bbd5f5981d681758d04680470e740ec3; merging in that order."
+  }
+]
