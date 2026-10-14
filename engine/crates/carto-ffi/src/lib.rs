@@ -648,10 +648,6 @@ pub struct Engine {
     observer: Mutex<Option<carto_session::SceneObserver>>,
     /// What `set_change_observer` set; kept across sessions like `observer`.
     change_observer: Mutex<Option<std::sync::Arc<dyn ChangeObserver>>>,
-    /// What `set_job_observer` set; kept across sessions like `observer`.
-    job_observer: Mutex<Option<std::sync::Arc<dyn JobObserver>>>,
-    /// What `set_job_admission` set; kept across sessions like `job_observer`.
-    job_admission: Mutex<Option<std::sync::Arc<dyn jobs::JobAdmission>>>,
     /// The current session's job registry, replaced with the session, so
     /// `cancel_job` and the export jobs reach it without the engine lock.
     jobs: jobs::CurrentRegistry,
@@ -847,8 +843,6 @@ impl Engine {
             session: Mutex::new(session),
             observer: Mutex::new(None),
             change_observer: Mutex::new(None),
-            job_observer: Mutex::new(None),
-            job_admission: Mutex::new(None),
             jobs: jobs::CurrentRegistry::new(jobs),
             outbox: Mutex::new(Outbox::default()),
             job_journal_directory: Mutex::new(None),

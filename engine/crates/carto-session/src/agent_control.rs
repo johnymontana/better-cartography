@@ -15,11 +15,23 @@ use crate::{InvokeRequest, Outcome, Session, SessionError};
 mod native;
 pub use native::NativeSaveEffectPreparation;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct AgentEpoch {
+    incarnation: uuid::Uuid,
     controls: Mutex<Vec<Weak<RunState>>>,
     publication: Mutex<()>,
     invalidated: AtomicBool,
+}
+
+impl Default for AgentEpoch {
+    fn default() -> Self {
+        Self {
+            incarnation: uuid::Uuid::new_v4(),
+            controls: Default::default(),
+            publication: Default::default(),
+            invalidated: Default::default(),
+        }
+    }
 }
 
 /// Captured native document lifecycle, independent of Engine.session. It carries
@@ -30,6 +42,15 @@ pub struct AgentDocumentControl {
     document_id: carto_core::DocumentId,
 }
 impl AgentDocumentControl {
+    pub fn document_id(&self) -> carto_core::DocumentId {
+        self.document_id
+    }
+    pub fn incarnation_id(&self) -> uuid::Uuid {
+        self.epoch.incarnation
+    }
+    pub fn is_closed(&self) -> bool {
+        self.epoch.invalidated.load(Ordering::Acquire)
+    }
     pub fn invalidate(&self) {
         self.epoch.invalidate();
     }
@@ -42,18 +63,23 @@ pub(crate) enum NativeEffectRefusal {
     Replaced,
     NotIssued,
     Scope,
+    StateChanged,
     Stale { expected: u64, actual: u64 },
 }
 impl NativeEffectRefusal {
     pub(crate) fn outcome(self, scope: &str) -> Outcome {
         match self {
             Self::Stale { expected, actual } => Outcome::StaleRevision { expected, actual },
+            Self::StateChanged => Outcome::Denied {
+                reason_code: "host.native_effect_state_changed".into(),
+                scope: scope.into(),
+            },
             other => Outcome::Denied {
                 reason_code: match other {
                     Self::Replaced => "host.document_closed_or_replaced",
                     Self::NotIssued => "host.native_effect_not_issued",
                     Self::Scope => "host.native_effect_scope_mismatch",
-                    Self::Stale { .. } => unreachable!(),
+                    Self::Stale { .. } | Self::StateChanged => unreachable!(),
                 }
                 .into(),
                 scope: scope.into(),
@@ -593,6 +619,10 @@ impl Session {
                 expected: proof.version.revision,
                 actual: self.revision(),
             });
+        }
+        let actual = proof.clock.version();
+        if actual != proof.version {
+            return Err(NativeEffectRefusal::StateChanged);
         }
         Ok(())
     }

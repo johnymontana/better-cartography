@@ -1153,6 +1153,50 @@ mod tests {
         assert!(session.take_change_events().is_empty());
     }
     #[test]
+    fn issued_selection_cannot_overwrite_newer_manual_context_at_the_same_revision() {
+        let mut session = Session::new("Preserve newer selection");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let revision = session.revision();
+        let proof = session
+            .prepare_native_effect(
+                &control,
+                InvokeRequest {
+                    expected_revision: Some(revision),
+                    idempotency_key: Some("old-selection".into()),
+                    ..InvokeRequest::new("host.selection.set", json!({"layer_ids":[]}))
+                },
+                "selection",
+            )
+            .unwrap();
+        assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
+        let older = crate::HostContext {
+            document_id: session.document_id().to_string(),
+            revision,
+            selected_layer_ids: vec![],
+            selected_feature_ids: vec![],
+            selected_label_ids: vec![],
+            view_extent: crate::Bbox::new(0., 0., 1., 1.),
+            canvas_size: (800, 600),
+        };
+        let mut newer = older.clone();
+        newer.view_extent = crate::Bbox::new(10., 10., 20., 20.);
+        session.set_native_host_context(newer).unwrap();
+        assert_eq!(session.revision(), revision);
+        let before = serde_json::to_value(session.host_context().unwrap()).unwrap();
+        let outcome = session.set_native_host_context_for_effect(&proof, older);
+        assert!(
+            matches!(outcome, Outcome::Denied { ref reason_code, .. } if reason_code == "host.native_effect_state_changed")
+        );
+        assert_eq!(
+            serde_json::to_value(session.host_context().unwrap()).unwrap(),
+            before
+        );
+        assert!(session.take_change_events().is_empty());
+    }
+
+    #[test]
     fn issued_native_close_refuses_changed_revision_and_replacement_token() {
         let mut session = Session::new("Close exact scope");
         let original = session.agent_document_control();

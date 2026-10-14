@@ -17,6 +17,15 @@ pub struct DocumentLifecycleControl {
 }
 #[uniffi::export]
 impl DocumentLifecycleControl {
+    pub fn document_id(&self) -> String {
+        self.control.document_id().to_string()
+    }
+    pub fn incarnation_id(&self) -> String {
+        self.control.incarnation_id().to_string()
+    }
+    pub fn is_closed(&self) -> bool {
+        self.control.is_closed()
+    }
     pub fn invalidate(&self) {
         self.control.invalidate();
     }

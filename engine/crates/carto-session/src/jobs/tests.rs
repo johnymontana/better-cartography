@@ -1464,3 +1464,191 @@ fn map_export_cancelled_through_the_registry_at_the_publish_boundary_publishes_n
     // The last strip is written: the next step is publication.
     cancel_map_export_at(|done, total| done == total);
 }
+
+#[test]
+fn captured_registration_retirement_acknowledges_entered_admission_and_aborts_its_grant() {
+    struct GatedAdmission {
+        entered: Mutex<Option<mpsc::Sender<()>>>,
+        release: Mutex<mpsc::Receiver<()>>,
+        aborted: std::sync::atomic::AtomicUsize,
+    }
+    impl JobAdmission for GatedAdmission {
+        fn admit(&self, _: &JobSpec, _: &[JobRecord], _: &JobAdmissionIdentity) -> Admission {
+            self.entered
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .send(())
+                .unwrap();
+            self.release.lock().unwrap().recv_timeout(WAIT).unwrap();
+            Admission::Admit
+        }
+        fn registration_aborted(&self, _: &JobSpec, _: &JobAdmissionIdentity) {
+            self.aborted
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
+    }
+    let registry = Arc::new(JobRegistry::new());
+    let owner = Arc::new(JobHookRegistration::default());
+    let (entered, reached) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let hook = Arc::new(GatedAdmission {
+        entered: Mutex::new(Some(entered)),
+        release: Mutex::new(gate),
+        aborted: Default::default(),
+    });
+    registry.set_host_hooks(NativeJobHooks {
+        registration: Some(owner.clone()),
+        observer: None,
+        admission: Some(hook.clone()),
+    });
+    let worker_registry = registry.clone();
+    let worker = std::thread::spawn(move || {
+        worker_registry.register(JobSpec::export("export.raster.run", JobRequest::default()))
+    });
+    reached.recv_timeout(WAIT).unwrap();
+    let close_owner = owner.clone();
+    let (closed, acknowledgement) = mpsc::channel();
+    let close = std::thread::spawn(move || {
+        close_owner.retire();
+        closed.send(()).unwrap();
+    });
+    let immediate = acknowledgement.recv_timeout(Duration::from_secs(2)).is_ok();
+    // Always unblock the worker, including a deliberately broken negative control.
+    release.send(()).unwrap();
+    close.join().unwrap();
+    assert!(matches!(
+        worker.join().unwrap(),
+        Err(SessionError::JobRefused { .. })
+    ));
+    assert!(
+        immediate,
+        "retirement waited for admission holding registry Table"
+    );
+    assert_eq!(hook.aborted.load(std::sync::atomic::Ordering::Acquire), 1);
+    let snapshot = registry.retirement_snapshot_for(&owner);
+    assert!(
+        snapshot.settled && snapshot.physical_live_job_ids.is_empty() && snapshot.jobs.is_empty()
+    );
+    registry.clear_host_hooks(&owner);
+    assert!(matches!(
+        registry.register(JobSpec::export("export.raster.run", JobRequest::default())),
+        Err(SessionError::JobRefused { .. })
+    ));
+}
+
+#[test]
+fn retirement_tracks_initial_callback_and_stops_a_released_held_job_before_start() {
+    struct Hold;
+    impl JobAdmission for Hold {
+        fn admit(&self, _: &JobSpec, _: &[JobRecord], _: &JobAdmissionIdentity) -> Admission {
+            Admission::Hold
+        }
+    }
+    struct GatedObserver {
+        entered: Mutex<Option<mpsc::Sender<()>>>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+    impl JobObserver for GatedObserver {
+        fn job_event(&self, _: &JobEvent) {
+            if let Some(entered) = self.entered.lock().unwrap().take() {
+                entered.send(()).unwrap();
+                self.release.lock().unwrap().recv_timeout(WAIT).unwrap();
+            }
+        }
+    }
+    let registry = Arc::new(JobRegistry::new());
+    let owner = Arc::new(JobHookRegistration::default());
+    let (entered, reached) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    registry.set_host_hooks(NativeJobHooks {
+        registration: Some(owner.clone()),
+        observer: Some(Arc::new(GatedObserver {
+            entered: Mutex::new(Some(entered)),
+            release: Mutex::new(gate),
+        })),
+        admission: Some(Arc::new(Hold)),
+    });
+    let worker_registry = registry.clone();
+    let worker = std::thread::spawn(move || {
+        new_handle(
+            worker_registry
+                .register(JobSpec::export("export.raster.run", JobRequest::default()))
+                .unwrap(),
+        )
+    });
+    reached.recv_timeout(WAIT).unwrap();
+    let pending = registry.retirement_snapshot_for(&owner);
+    assert!(!pending.settled);
+    assert_eq!(pending.physical_live_job_ids.len(), 1);
+    let id = pending.jobs[0].job.id.to_string();
+    assert!(registry.release(&id));
+    owner.retire();
+    release.send(()).unwrap();
+    let handle = worker.join().unwrap();
+    assert!(matches!(handle.start(), Err(SessionError::Cancelled)));
+    assert_eq!(registry.record(&id).unwrap().state, JobState::Cancelled);
+    assert_eq!(
+        registry
+            .retirement_snapshot_for(&owner)
+            .physical_live_job_ids,
+        vec![id]
+    );
+    drop(handle);
+    let settled = registry.retirement_snapshot_for(&owner);
+    assert!(settled.settled && settled.physical_live_job_ids.is_empty());
+}
+
+#[test]
+fn physical_handle_survives_logical_unknown_and_actual_issued_callback_updates_original_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::new("Issued callback survives close");
+    session.set_job_journal_directory(Some(dir.path().to_path_buf()));
+    let registry = session.jobs();
+    let project = session.project_json().unwrap();
+    let request = JobRequest {
+        idempotency_key: Some("issued-close-key".into()),
+        ..Default::default()
+    };
+    let handle = new_handle(
+        registry
+            .register(JobSpec::export("document.save", request.clone()))
+            .unwrap(),
+    );
+    let id = handle.id().to_string();
+    handle.start().unwrap();
+    handle.mark_external_issued();
+    registry.close();
+    assert_eq!(registry.record(&id).unwrap().state, JobState::UnknownEffect);
+    assert_eq!(
+        registry.retirement_snapshot().physical_live_job_ids,
+        vec![id.clone()]
+    );
+    let output = dir.path().join("actual.bcarto");
+    handle
+        .finish(
+            Ok(()),
+            published(std::slice::from_ref(&output)),
+            Some(serde_json::json!({"saved":true,"path":output})),
+        )
+        .unwrap();
+    let actual = registry.record(&id).unwrap();
+    assert_eq!(actual.state, JobState::Completed);
+    assert_eq!(actual.result.as_ref().unwrap()["saved"], true);
+    assert!(
+        registry
+            .retirement_snapshot()
+            .physical_live_job_ids
+            .is_empty()
+    );
+    // A fresh process/session reads the verified original key; it cannot replay
+    // filesystem publication merely because close once recorded unknown.
+    drop(session);
+    let mut reopened = Session::new("Inspect callback");
+    reopened.load_project_json(&project).unwrap();
+    reopened.set_job_journal_directory(Some(dir.path().to_path_buf()));
+    assert!(
+        matches!(reopened.jobs().register(JobSpec::export("document.save", request)).unwrap(), JobTicket::Existing(record) if record.state == JobState::Completed && record.id.as_str() == id)
+    );
+}

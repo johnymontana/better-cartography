@@ -115,6 +115,46 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Engine.attach_job_registration",
+        "#579 native atomic callback attachment with captured private ownership; ADR0013",
+    ),
+    (
+        "JobRegistrationControl.retire",
+        "#579 lock-only captured registration seal; no model authority; ADR0013",
+    ),
+    (
+        "JobRegistrationControl.clear_hooks",
+        "#579 exact-owner background callback cleanup after physical quiescence; ADR0013",
+    ),
+    (
+        "JobRegistrationControl.job_admission_snapshot",
+        "#579 captured registry-only admission evidence; no model authority; ADR0013",
+    ),
+    (
+        "JobRegistrationControl.job_retirement_snapshots",
+        "#579 physical runner and provisional registration ownership; ADR0013",
+    ),
+    (
+        "JobRegistrationControl.release_job",
+        "#579 native captured-registry held job release; ADR0013",
+    ),
+    (
+        "JobRegistrationControl.cancel_job",
+        "#579 native captured-registry cancel without retargeting; ADR0013",
+    ),
+    (
+        "DocumentLifecycleControl.document_id",
+        "#504/#579 immutable captured document identity; no model authority; ADR0013",
+    ),
+    (
+        "DocumentLifecycleControl.incarnation_id",
+        "#504/#579 captured epoch identity shared with event publication; ADR0013",
+    ),
+    (
+        "DocumentLifecycleControl.is_closed",
+        "#504/#579 captured epoch close evidence; no model authority; ADR0013",
+    ),
+    (
         "NativeEffectProof.close_document",
         "#579 exact issued native Close token/revision gate without Engine.session; model cannot choose authority; ADR0013",
     ),

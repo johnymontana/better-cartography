@@ -1640,7 +1640,7 @@ impl Session {
             return Err(error);
         }
         let scene_observer = self.scene.observer();
-        let (observer, admission) = self.jobs.host_hooks();
+        let hooks = self.jobs.host_hooks();
         let journal_root = self.job_journal_root.clone();
         replacement.set_change_origin(self.change_origin());
         replacement.continue_revision(self.document_id(), self.revision());
@@ -1670,8 +1670,7 @@ impl Session {
         // Drop the old session (and release its journal lock) before opening
         // the journal of a reloaded package with the same document identity.
         self.set_scene_observer(scene_observer);
-        self.set_job_observer(observer);
-        self.set_job_admission(admission);
+        self.jobs.set_host_hooks(hooks);
         self.set_job_journal_directory(journal_root);
         Ok(())
     }
@@ -10650,8 +10649,9 @@ mod jobs;
 mod native_resources;
 pub use jobs::{
     Admission, JobAdmission, JobAdmissionEntry, JobAdmissionIdentity, JobAdmissionSnapshot,
-    JobEvent, JobHandle, JobId, JobKind, JobObserver, JobOutput, JobProgress, JobRecord,
-    JobRegistry, JobRequest, JobSpec, JobState, JobTicket, Started,
+    JobEvent, JobHandle, JobHookRegistration, JobId, JobKind, JobObserver, JobOutput, JobProgress,
+    JobRecord, JobRegistry, JobRequest, JobRetirementSnapshot, JobSpec, JobState, JobTicket,
+    NativeJobHooks, Started,
 };
 pub use native_resources::*;
 
