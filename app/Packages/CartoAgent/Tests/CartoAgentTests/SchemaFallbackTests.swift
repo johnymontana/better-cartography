@@ -75,6 +75,30 @@ struct SchemaFallbackTests {
         #expect(bridged.fallbacks.allSatisfy { $0.reason.hasPrefix("whole schema: ") })
     }
 
+    /// The SDK refusing even the string-only schema (level 3) still never throws: the row
+    /// takes no arguments, every argument is listed, and a call reaches the engine with
+    /// `{}` so its validation error names what is missing.
+    @Test func aRefusedLevelThreeFallsBackToNoArguments() throws {
+        var builds = 0
+        let bridged = try SchemaBridge.generationSchema(argumentSchema: try JSONValue.parse(Self.schema), rowID: "",
+                                                        order: ["amount", "name", "box"]) { _, _ in
+            builds += 1
+            throw Refused()
+        }
+        #expect(builds == 3)
+        #expect(bridged.jsonTextProperties.isEmpty)
+        #expect(bridged.fallbacks.map(\.argument) == ["amount", "name", "box"])
+        #expect(bridged.fallbacks.allSatisfy { $0.reason.hasPrefix("whole schema: no arguments could be bridged: ") })
+
+        let invoker = ScriptedInvoker(manifestJSON: Self.manifest(id: "map.box.set", arguments: ["amount", "name", "box"]),
+                                      outcomes: ["map.box.set": [#"{"outcome": "unchanged", "revision": 0}"#]])
+        let manifest = try CapabilityManifest.load(from: invoker)
+        let row = try #require(manifest.row(id: "map.box.set"))
+        let tool = ManifestTool(row: row, bridged: bridged, invoker: invoker, turn: TurnContext(runID: UUID(), startingRevision: 0))
+        _ = tool.invoke(argumentsJSON: "{}")
+        #expect(try JSONValue.parse(try #require(invoker.calls.last).argumentsJSON) == .object([:]))
+    }
+
     @Test func theRealManifestNeverReachesLevelThree() throws {
         let (catalog, _) = try BridgeFixtures.catalog(invoker: Engine())
         #expect(!catalog.fallbacks.contains { $0.reason.hasPrefix("whole schema: ") || $0.reason.hasPrefix("combined schema: ") })

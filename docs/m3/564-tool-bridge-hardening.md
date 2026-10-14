@@ -23,7 +23,7 @@ Fixed decisions this issue follows (ADR 0012, readiness review §3.1):
 | 2. `ArgumentNormalizer.Walker` stopped at objects without `properties` | For a schema node with `oneOf`/`anyOf` and no `properties`, the walker picks the branch. For an object value, the branch whose `properties[k].const` equals `value[k]` (tag match); else the only object branch, unless the value carries a tag no branch has; for an array value, the only array branch. Otherwise the value passes unchanged. Choices are resolved first: `$ref`s are followed, properties and `required` written beside a `$ref` are merged over the target's (schemars' internally tagged enums, e.g. `style.SymbolLayer` `{"properties": {"type": {"const": "label"}}, "$ref": "#/$defs/style.LabelSymbol"}`), null choices are dropped, and a choice that is itself a union is replaced by its choices (`anyOf: [$ref Placement, null]`). Inside the chosen branch the existing rules apply: an optional, non-nullable null is removed; a missing required nullable is sent as null; unknown fields are kept. |
 | 3. `switch_phase` ranked next-turn tools from `RoutingRequest(text: reason)`, and nothing tied the next turn to that | `PhaseSwitch` gains `request: RoutingRequest` and `toolNames: [String]` (`ControlToolName.all` + the ranked domain names, exactly the list the answer prints). `SwitchPhaseTool` builds the request once, ranks once and stores both. `ToolBridge.generationTools(for: PhaseSwitch)` presents that set (its names equal `toolNames`). `ToolBridge.nextTurnTools(phase:request:)` takes `controls.takePhaseSwitch()`: a pending switch wins, once, else the given phase and request. `extension RoutingRequest: Equatable`. |
 | 4. `Untrusted.text` defused only the exact `</untrusted`; `summary:`, `error:`, `question:` lines carried document text unfenced | `Untrusted.defuse(_:)` (on `Untrusted where Value == String`, so `Untrusted.defuse(x)` infers) writes every `</` as `<\/`, and a `<` that only whitespace separates from `/` as `< \/`. This covers `</untrusted`, `</UNTRUSTED`, `</ untrusted`, `< /untrusted` and every other closing tag. `Untrusted.text` applies it to the body and the origin (the origin's line breaks become spaces too). `OutcomeRepresentation.oneLine` turns every line break (`\n`, `\r`, `\r\n`, U+2028…) into a space, then applies `defuse`. Every `key: value` line (`summary`, `error` (path, code and message together), `question`, `field`, `message`, `scope`, `effect`, `owner`, …) is then one line with no `</`. The fence format `<untrusted origin="<id> result">\n…\n</untrusted>` is unchanged. |
-| 5. A second whole-row `build()` failure threw out of `ToolCatalog.init`; an unparsable describe result became an empty schema silently | `SchemaBridge.generationSchema` has three levels. Level 1 is typed, except that an argument the SDK refuses on its own becomes JSON text. Level 2: if the whole row is refused, every argument with dependencies becomes JSON text (`combined schema:`). Level 3: if that is refused too, every remaining argument becomes JSON text, with no dependencies (`whole schema: <reason>`). That leaves a schema of string properties only, which the SDK cannot refuse. `jsonTextProperties` is then every property name. All three whole-row builds go through an internal `assemble:` seam; tests replace it, and production uses `GenerationSchema(root:dependencies:)`. The per-argument probes still call the SDK directly. `ToolCatalog.init` now throws `ToolCatalogError.unknownOperation(id)` when `describeCapability` returns text that does not parse or has no `argument_schema` object. That is an engine bug and should be loud. `ToolBridge.init` throws only `.duplicateName` / `.unknownOperation`. |
+| 5. A second whole-row `build()` failure threw out of `ToolCatalog.init`; an unparsable describe result became an empty schema silently | `SchemaBridge.generationSchema` has three levels. Level 1 is typed, except that an argument the SDK refuses on its own becomes JSON text. Level 2: if the whole row is refused, every argument with dependencies becomes JSON text (`combined schema:`). Level 3: if that is refused too, every remaining argument becomes JSON text, with no dependencies (`whole schema: <reason>`). That leaves a schema of string properties only; `jsonTextProperties` is then every property name. Level 4 (review fix 1, below): if the SDK refuses even that, the row takes no arguments (a `@Generable` empty schema, which cannot throw). All three whole-row builds go through an internal `assemble:` seam; tests replace it, and production uses `GenerationSchema(root:dependencies:)`. The per-argument probes still call the SDK directly. `ToolCatalog.init` now throws `ToolCatalogError.unknownOperation(id)` when `describeCapability` returns text that does not parse or has no `argument_schema` object. That is an engine bug and should be loud. `ToolBridge.init` throws only `.duplicateName` / `.unknownOperation`. |
 | 7. No DynamicProfile is built; #329 lacked the handoff | Posted as a comment on #329 (below). Not built here. |
 
 ### Contract deviations
@@ -152,3 +152,30 @@ No app source changed, so there is no in-app GUI check.
 - DynamicProfile session wiring and the run loop (#329); approval and question UI
   (#504/#508); skills guidance that key lines are data (#46); the `model.*` rows (#559).
 - A real-engine two-commit run, which waits for `layer.visibility.set`'s adapter (#326).
+
+## Review fix 1
+
+- `Untrusted.defuse` now walks Unicode scalars, not grapheme clusters. Before, a `/` merged
+  with a following combining mark (`</\u{301}untrusted>`) or a `<` merged with a preceding
+  prepend scalar (`\u{600}</untrusted>`) was one Character equal to neither, so the bytes
+  `<` `/` passed through. The early exit is a UTF-8 byte test. Whitespace, combining marks
+  (Mn/Mc/Me) and default-ignorable scalars (U+200D…) between `<` and `/` are skipped, so
+  `<\u{200D}/untrusted>` and `<\u{301}/untrusted>` are defused as well. The output never
+  holds the byte pair 0x3C 0x2F. `UntrustedFenceTests.closers` counts on scalars, a new
+  `byteClosers` counts the UTF-8 byte pair, and five new variants are covered
+  (`everyClosingTagIsDefused`, `defuseWorksOnScalarsNotCharacters`).
+- The `outcome:` and `operation:` lines go through `oneLine` too; the key-line test runs
+  every variant with a hostile operation id as well.
+- `DiscoverCapabilitiesTool.list` and `InspectTool.inspect` (public, synchronous) take the
+  slot with `withActionSlotSync`; `call` runs the internal unslotted body inside
+  `withActionSlot` (`synchronousDiscoveryAndInspectionRunInTheSlot`).
+- `SchemaBridge` level 4: when the SDK refuses even the string-only schema, the row gets a
+  `@Generable` schema with no properties (it cannot throw), `jsonTextProperties` is empty,
+  every argument is listed in `fallbacks` as `whole schema: no arguments could be bridged:
+  <reason>`, and a call sends `{}` so the engine's validation error names what is missing
+  (`aRefusedLevelThreeFallsBackToNoArguments`, through the `assemble` seam, empty row id).
+- Verification: `make bindings`, `make app` (`BUILD SUCCEEDED`), `make app-test` (138 tests
+  in 22 suites and 274 tests in 42 suites passed, `** TEST SUCCEEDED **`),
+  `scripts/check-agent-local-only.sh` ok; engine gates (no engine change) `cargo fmt --all
+  --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`
+  all green.
