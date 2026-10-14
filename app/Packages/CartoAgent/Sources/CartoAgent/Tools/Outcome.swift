@@ -122,4 +122,34 @@ public enum Outcome: Decodable, Sendable, Equatable {
         default: nil
         }
     }
+
+    /// The same wire vocabulary for bounded conversation evidence. This serializes
+    /// already-verified answers; it does not determine or validate an engine outcome.
+    public var jsonText: String {
+        var value: [String: String] = ["outcome": JSONValue.string(tag).jsonText]
+        func text(_ name: String, _ text: String?) { if let text { value[name] = JSONValue.string(text).jsonText } }
+        // UInt64 revision and progress values must not round through Double.
+        func number(_ name: String, _ number: UInt64?) { if let number { value[name] = String(number) } }
+        switch self {
+        case .success(let revision, let result, let summary):
+            number("revision", revision); value["result"] = result.jsonText; text("summary", summary)
+        case .unchanged(let revision): number("revision", revision)
+        case .validationError(let problems):
+            value["errors"] = JSONValue.array(problems.map { .object(["path": .string($0.path), "code": .string($0.code),
+                                                                       "message": .string($0.message)]) }).jsonText
+        case .staleRevision(let expected, let actual): number("expected", expected); number("actual", actual)
+        case .denied(let reason, let scope): text("reason_code", reason); text("scope", scope)
+        case .needsInput(let field, let question): text("field", field); text("question", question)
+        case .needsApproval(let id, let effect, let scope): text("approval_id", id); text("effect", effect); text("scope", scope)
+        case .unavailable(let state, let owner, let milestone):
+            text("state", state); text("owner", owner); text("milestone", milestone)
+        case .cancelled(let id): text("job_id", id)
+        case .jobStarted(let id, let kind): text("job_id", id); text("kind", kind)
+        case .jobProgress(let id, let stage, let done, let total):
+            text("job_id", id); text("stage", stage); number("done", done); number("total", total)
+        case .failed(let message): text("message", message)
+        }
+        return "{" + value.keys.sorted().map { JSONValue.string($0).jsonText + ":" + (value[$0] ?? "null") }
+            .joined(separator: ",") + "}"
+    }
 }

@@ -153,6 +153,17 @@ public final class ConversationStore: Sendable {
 
     // MARK: - Runs
 
+    /// Replace the provisional requested-model identity after the coordinator actually
+    /// acquires a local provider. The run-start event remains the truthful request at
+    /// that time; the run record names what ran, including fake providers in tests.
+    public func resolveRunModel(_ runID: UUID, model: ModelIdentity) throws(ConversationStoreError) {
+        try transaction { (db) throws(ConversationStoreError) in
+            _ = try Self.conversation(ofRun: runID, on: db)
+            try db.run("UPDATE runs SET model_json = ? WHERE id = ?",
+                       [.optional(ConversationCoding.string(model)), .text(runID.key)])
+        }
+    }
+
     public func beginRun(conversationID: UUID, model: ModelIdentity, goal: String?,
                          baseRevision: UInt64) throws(ConversationStoreError) -> UUID {
         let id = UUID()

@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoEngine
 import Foundation
+import FoundationModels
 import Synchronization
 
 /// The shared resource coordinator (#325): the single policy owner for local model
@@ -324,6 +325,29 @@ public actor ResourceCoordinator {
             await self?.generationEnded(id)
         }
         return handle
+    }
+
+    /// Prepare history for the actual leased provider at a quiescent boundary. The
+    /// configured ceiling caps a provider's declared window; an unknown window uses
+    /// that explicit ceiling. Fresh goal/constraint instructions are counted as input
+    /// and never interpreted as fresh authorization.
+    public func prepareTranscript(_ transcript: Transcript, lease: ModelLease, contextTokens: Int,
+                                  reservedOutputTokens: Int, additionalPrompt: String) async throws(ProviderError) -> HandoffPlan {
+        guard leases[lease.id] != nil, let loaded = resident[lease.role], loaded.identity == lease.identity else {
+            throw .generationFailed("The context handoff's model lease expired.")
+        }
+        let declared = await loaded.provider.capabilityReport().declared
+        guard leases[lease.id] != nil, resident[lease.role]?.identity == lease.identity else {
+            throw .generationFailed("The context handoff's model changed.")
+        }
+        let counter = (loaded.provider as? any TokenCountingProvider)?.tokenCounter()
+        let overhead = counter?(additionalPrompt) ?? ((additionalPrompt.count + 3) / 4)
+        let ceiling = min(contextTokens, declared.contextTokens ?? contextTokens)
+        let available = ceiling - reservedOutputTokens - overhead
+        guard available >= 0 else { throw .contextExceeded }
+        let history = Transcript(entries: transcript.filter { if case .instructions = $0 { false } else { true } })
+        return try ConversationHandoff.prepare(transcript: history, from: loaded.provider, to: loaded.provider,
+                                               budget: ContextBudget(contextTokens: available, reservedOutputTokens: 0), inFlight: nil)
     }
 
     /// Cancel at once: never waits on the actor.

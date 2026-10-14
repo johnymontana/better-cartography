@@ -45,7 +45,7 @@ public struct DiscoverCapabilitiesTool: Tool, Sendable {
     public func call(arguments: Arguments) async throws -> String {
         let (domain, state, query) = (arguments.domain, arguments.state, arguments.query)
         let tool = self
-        return await turn.withActionSlot { _ in tool.unslottedList(domain: domain, state: state, query: query) }
+        return await turn.withActionSlot { _ in tool.unslottedList(domain: domain, state: state, query: query, includeKey: true) }
     }
 
     /// `call`, blocking: takes the run's action slot, so no other call of the run runs an
@@ -55,8 +55,9 @@ public struct DiscoverCapabilitiesTool: Tool, Sendable {
     }
 
     /// The body; the caller holds the action slot.
-    func unslottedList(domain: String?, state: String?, query: String?) -> String {
+    func unslottedList(domain: String?, state: String?, query: String?, includeKey: Bool = false) -> String {
         let key = turn.nextKey(operationID: name)
+        return (includeKey ? "operation_key: \(key)\n" : "") + { () -> String in
         var args: [String: JSONValue] = [:]
         if let domain = domain?.trimmingCharacters(in: .whitespaces).lowercased(), !domain.isEmpty {
             args["domain"] = .string(domain)
@@ -100,6 +101,7 @@ public struct DiscoverCapabilitiesTool: Tool, Sendable {
             lines.append("… \(rows.count - Self.lineLimit) more; narrow with domain, state or query.")
         }
         return lines.joined(separator: "\n")
+            }()
     }
 
     static let domainList = Set(ToolPhase.allCases.flatMap(\.domains)).sorted().joined(separator: ", ")
@@ -130,7 +132,7 @@ public struct InspectTool: Tool, Sendable {
     public func call(arguments: Arguments) async throws -> String {
         let toolName = arguments.tool_name
         let tool = self
-        return await turn.withActionSlot { _ in tool.unslottedInspect(toolName: toolName) }
+        return await turn.withActionSlot { _ in tool.unslottedInspect(toolName: toolName, includeKey: true) }
     }
 
     /// `call`, blocking: takes the run's action slot, so no other call of the run runs an
@@ -140,8 +142,9 @@ public struct InspectTool: Tool, Sendable {
     }
 
     /// The body; the caller holds the action slot.
-    func unslottedInspect(toolName: String) -> String {
+    func unslottedInspect(toolName: String, includeKey: Bool = false) -> String {
         let key = turn.nextKey(operationID: name)
+        return (includeKey ? "operation_key: \(key)\n" : "") + { () -> String in
         let trimmed = toolName.trimmingCharacters(in: .whitespacesAndNewlines)
         if ControlToolName.all.contains(trimmed) {
             return "\(trimmed) is a control tool; its arguments are in its own description."
@@ -189,6 +192,7 @@ public struct InspectTool: Tool, Sendable {
             }
         }
         return lines.joined(separator: "\n")
+            }()
     }
 }
 
@@ -214,11 +218,12 @@ public struct SwitchPhaseTool: Tool, Sendable {
     let turn: TurnContext
 
     public func call(arguments: Arguments) async throws -> String {
-        switchPhase(to: arguments.phase, reason: arguments.reason)
+        switchPhase(to: arguments.phase, reason: arguments.reason, includeKey: true)
     }
 
-    public func switchPhase(to raw: String, reason: String) -> String {
-        _ = turn.nextKey(operationID: name)
+    public func switchPhase(to raw: String, reason: String, includeKey: Bool = false) -> String {
+        let key = turn.nextKey(operationID: name)
+        return (includeKey ? "operation_key: \(key)\n" : "") + { () -> String in
         guard let phase = ToolPhase(rawValue: raw.trimmingCharacters(in: .whitespaces).lowercased()) else {
             return "Unknown phase \(raw). Phases: \(ToolPhase.allCases.map(\.rawValue).joined(separator: ", "))."
         }
@@ -228,6 +233,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
         let names = ControlToolName.all + ranking.domainTools(for: phase, request: request).map(\.name)
         state.record(PhaseSwitch(phase: phase, reason: reason, request: request, toolNames: names))
         return "phase \(phase.rawValue) is active from the next turn; tools: " + names.joined(separator: ", ")
+            }()
     }
 }
 
@@ -250,13 +256,15 @@ public struct AskUserTool: Tool, Sendable {
     let turn: TurnContext
 
     public func call(arguments: Arguments) async throws -> String {
-        ask(PendingQuestion(question: arguments.question, field: arguments.field, options: arguments.options ?? []))
+        ask(PendingQuestion(question: arguments.question, field: arguments.field, options: arguments.options ?? []), includeKey: true)
     }
 
-    public func ask(_ question: PendingQuestion) -> String {
-        _ = turn.nextKey(operationID: name)
+    public func ask(_ question: PendingQuestion, includeKey: Bool = false) -> String {
+        let key = turn.nextKey(operationID: name)
+        return (includeKey ? "operation_key: \(key)\n" : "") + { () -> String in
         state.record(question)
         return "The user will be asked: \(question.question) End this turn now and wait for the answer."
+            }()
     }
 }
 
@@ -277,15 +285,17 @@ public struct FinishTool: Tool, Sendable {
     let turn: TurnContext
 
     public func call(arguments: Arguments) async throws -> String {
-        finish(summary: arguments.summary, outcome: arguments.outcome)
+        finish(summary: arguments.summary, outcome: arguments.outcome, includeKey: true)
     }
 
-    public func finish(summary: String, outcome raw: String) -> String {
-        _ = turn.nextKey(operationID: name)
+    public func finish(summary: String, outcome raw: String, includeKey: Bool = false) -> String {
+        let key = turn.nextKey(operationID: name)
+        return (includeKey ? "operation_key: \(key)\n" : "") + { () -> String in
         guard let kind = CompletionKind(rawValue: raw.trimmingCharacters(in: .whitespaces).lowercased()) else {
             return "Unknown outcome \(raw). Use done, blocked or refused."
         }
         state.record(Completion(summary: summary, outcome: kind))
         return "Recorded: \(kind.rawValue)."
+            }()
     }
 }

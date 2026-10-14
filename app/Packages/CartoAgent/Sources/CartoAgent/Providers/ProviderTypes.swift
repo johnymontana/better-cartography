@@ -176,16 +176,20 @@ public struct GenerationRequest: Sendable {
     public var options: GenerationOptions
     /// Structured output when non-nil.
     public var schema: GenerationSchema?
+    /// When present, use the macOS 27 DynamicProfile session and its trusted runtime
+    /// hooks. Tool routing still comes from the bridge's tools for this turn.
+    public var profile: GenerationProfile?
 
     public init(transcript: Transcript? = nil, instructions: String? = nil, prompt: Prompt,
                 tools: [any Tool] = [], options: GenerationOptions = GenerationOptions(),
-                schema: GenerationSchema? = nil) {
+                schema: GenerationSchema? = nil, profile: GenerationProfile? = nil) {
         self.transcript = transcript
         self.instructions = instructions
         self.prompt = prompt
         self.tools = tools
         self.options = options
         self.schema = schema
+        self.profile = profile
     }
 }
 

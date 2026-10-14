@@ -143,7 +143,7 @@ struct SchemaRoundTripTests {
         let f = try Fixture()
         let opening = try f.call("agent_history_export", "{}")
         #expect(opening.outcome == .unavailable(state: "pending-adapter", owner: "#324", milestone: nil))
-        #expect(opening.text == "outcome: unavailable\noperation: agent.history.export\nstate: pending-adapter\nowner: #324")
+        #expect(opening.text == "outcome: unavailable\noperation: agent.history.export\nstate: pending-adapter\nowner: #324\noperation_key: \(OperationKey(runID: f.turn.runID, index: 1))")
         let retouch = try f.call("terrain_retouch_apply", "{}")
         guard case .unavailable(let state, _, let milestone) = retouch.outcome else {
             Issue.record("expected unavailable, got \(retouch.text)")
@@ -167,7 +167,7 @@ struct SchemaRoundTripTests {
         #expect(f.engine.revision() == 2)
         let second = run.invoke(argumentsJSON: #"{"id": "layer.tree.list", "arguments": "{}"}"#)
         #expect(second.outcome == .staleRevision(expected: 1, actual: 2))
-        #expect(second.text == "outcome: stale_revision\noperation: capability.registry.run\nexpected: 1\nactual: 2")
+        #expect(second.text == "outcome: stale_revision\noperation: capability.registry.run\nexpected: 1\nactual: 2\noperation_key: \(OperationKey(runID: f.turn.runID, index: 2))")
         // A stale call does not move the agent's revision; reading again does.
         #expect(f.turn.lastKnownRevision == 1)
         _ = try f.call("layer_tree_list", "{}")

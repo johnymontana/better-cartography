@@ -1,0 +1,113 @@
+# #329 — shared agent runner core
+
+## Status
+
+Implementation draft for review; #329 remains open. The shared runtime exists in
+`CartoAgent`, but the engine-owned late-commit acceptance gate is not implemented
+by this Swift admission gate. #44 must provide short prepare/commit revalidation
+and cancellation admission before #329 can claim that an edit storm or Stop
+cannot cause a late commit. Consuming chat/command-bar/headless adapters remain
+#45/#507/#331; native lifecycle continuations are #629.
+
+## Runtime contract
+
+- One `AgentRunner` per explicit document/conversation, one `ToolBridge` per run.
+  Chat, command bar and headless clients consume `AgentRunEvent`/subscribe streams.
+  Model text, SDK proposals, key correlation, actual engine answers, job records
+  and final summaries are different typed events. Named stages carry known
+  document revision context; no invented percentage or hidden reasoning is emitted.
+- Each model turn uses an actual `LanguageModelSession.DynamicProfile`, through
+  the additive `GenerationRequest.profile`, on the production SessionRunner used
+  by system, MLX and protocol fakes. Tools come from `nextTurnTools` and the
+  selected phase; `beginTurn` resynchronizes the current revision.
+- SDK call ids correlate to exact operation keys carried in trusted output headers,
+  never transcript/execution ordinal position. The SDK onToolOutput hook runs
+  before transcript append on this toolchain; paused turns retain the actual
+  callback call/output pair and remove unanswered proposals of that interrupted
+  turn. A question, approval, phase switch or finish ends inference immediately.
+- Defaults are 20 model tool proposals, 2 repairs per operation, 3 native visual
+  critiques, 120 seconds of active inference/compute, and a 256 MiB KV declaration.
+  Limits are optional per-profile configuration and emitted at run start. Limits
+  persist through phase/repair turns and exclude user waits and model installation.
+  The explicit context ceiling is 4096 tokens with 512 reserved for output; a
+  provider-declared smaller window wins. Context handoff uses the loaded tokenizer
+  when provided, otherwise reports approximate counting. Tool schemas still rely
+  on the provider's authoritative context-limit check; descriptions are counted in
+  the preflight overhead, and a provider refusal fails truthfully.
+- Models and KV reservations use the process-wide coordinator. Provider identity
+  is checked against the explicit selected profile and recorded after acquisition;
+  an unacquired provider is never mislabeled as an actual runtime. Visual critique
+  is a native read-only boundary operation with no engine tools/transaction.
+- `stop` synchronously revokes new admissions and cancels inference, without waiting
+  for the runner actor. Calls already inside the engine remain in-flight until the
+  real answer. Already verified effects remain in the partial summary and evidence.
+  No transaction is held during inference, approvals, questions or UI pickers.
+- The removable `EngineJobBridge` subscription queues callbacks off the engine lock.
+  `job_started` waits for a terminal registry record before completing; published
+  outputs on a failed/cancelled job become unknown effects requiring inspection.
+  Stale sequence callbacks and other runs/documents cannot retarget the run. Stop
+  requests native job cancellation; an unfinished effect remains explicitly in-flight.
+  Ended monitors stay subscribed until their actual terminal job evidence arrives.
+- Engine refusals and validation failures are actual evidence. Repairs are bounded
+  before normalization as well as before dispatch. External/import/job effects are
+  protected against blind repeats, including generic registry wrappers. A failed
+  mutation that advances revision is treated conservatively as unknown; reads stay
+  available, and subsequent commits require inspection. Recoverable failures clear
+  only after a verified success for the same request; historical outcomes remain.
+- `approve` reuses the staged exact arguments, revision and operation key through
+  Rust's grant/invokeRequest path. The local approval UUID is separate from the
+  engine's SHA256 binding. Stop/decline/closure revoke pending approvals. Persisting
+  prepared evidence is required before dispatch; persistence failure prevents a call
+  or marks an answered run failed without hiding its verified effects.
+- Recovery consumes reconciled ConversationStore records, requires explicit resume,
+  and refuses unknown/prepared effects until inspected. Goal correction and model
+  selection quiesce the old run before creating a new operation-key lease. Resuming
+  an old goal/model handoff records no fresh user-prompt authority. Compaction restates
+  the saved goal and active constraints as facts, never as new authorization.
+
+## Trusted native adapters
+
+`dispatchTrusted(operationID:arguments:authorize:)` hands an immutable
+`NativeCapabilityRequest` (document/revision/key/exact JSON) only to a native closure.
+For #556, the closure calls the real `authorizeHostContextRequest` or
+`authorizeUserConstraintRequest` host-only API, returning its exact receipt JSON;
+the runner consumes that approval id directly. Opaque scope ids and proof state
+never enter model tools, prompts or stored events. The host remains responsible for
+proving an actual fresh user constraint event. A single event cannot be silently
+reminted after its revision changed; multi-constraint batching is #508.
+
+`resumeHostInput(handler:)` resumes a native picker/package flow with its original
+immutable staged request, document and expected revision/key. UI gathers its
+one-use decision outside the serial engine slot; the handler performs only the
+short authorized effect and returns the real typed outcome. #629 owns asynchronous
+AppKit completion, file authorization and immediate native revision/key validation.
+Plain `answer(text:)` is clarification, not an assertion that a picker effect ran.
+
+## Validation recorded so far
+
+On the actual host/toolchain, against main `0c50f64a` plus both reviewed #625 commits:
+
+- Fresh `make bindings` packaged the actual Engine lease APIs.
+- `cargo fmt --all --check` and clippy with `-D warnings` passed.
+- GPU-required workspace tests: 1697 passed, 8 ignored, 1705 total.
+- 23 focused runner tests passed in 6.158 seconds. These include real SDK
+  DynamicProfile execution over protocol fake providers, actual Engine host-context
+  exact-lease dispatch, truthful failures/stop/approval/recovery, terminal jobs,
+  stale callbacks/two documents, model switch, visual limit/coordinator release and
+  compaction. Scripted outcomes are state-machine evidence, not model qualification.
+- A full Swift suite exposed expected output-format assertions (updated to assert
+  exact keys) and the existing critical-pressure test recorder timeout under load.
+  The latter passes alone in 0.068 seconds. Final whole-package/Xcode verification
+  after the last repair/pairing additions remains pending the exclusive CI train's
+  benchmark-clear signal; this draft does not claim those checks passed.
+- No new native chat/command-bar UI is added here. GUI checks of consuming clients
+  are required when #45/#507/#331/#629 wire the shared runtime. The package tests are
+  not evidence of a GUI click-through or real local-model/hardware qualification.
+
+## Acceptance still required
+
+The #44 engine cancellation/revision commit guard, edit-storm/late-commit integration
+regressions, actual renderer interruption, and native/headless client wiring must be
+completed before #329 closes. Swift admission and job cancellation are insufficient
+proof for an engine call already entered. Owner-approved implementation will finish
+these gates; they have not been waived or relabeled as complete.

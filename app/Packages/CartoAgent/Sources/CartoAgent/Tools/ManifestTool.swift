@@ -65,19 +65,32 @@ public struct ManifestTool: Tool, Sendable {
     /// One call inside the slot: the next key, normalisation, `invoke`, `observe`.
     func run(argumentsJSON: String, expectedRevision: UInt64?) -> OutcomeRepresentation {
         let key = turn.nextKey(operationID: row.id)
+        let observer = invoker as? any ToolInvocationObserver
+        var normalizedJSON = argumentsJSON
         let outcome: Outcome
-        switch ArgumentNormalizer.normalize(argumentsJSON, bridged: bridged) {
+        if let refusal = observer?.beforeNormalization(operationID: row.id, key: key) {
+            outcome = refusal
+        } else { switch ArgumentNormalizer.normalize(argumentsJSON, bridged: bridged) {
         case .invalid(let problems):
             outcome = .validationError(problems)
         case .arguments(let json):
-            do {
-                outcome = Outcome.decode(try invoker.invoke(operationID: row.id, argumentsJSON: json,
-                                                            expectedRevision: expectedRevision, idempotencyKey: key))
-            } catch {
-                outcome = .failed(message: String(describing: error))
+            normalizedJSON = json
+            if let refusal = observer?.beforeInvocation(operationID: row.id, argumentsJSON: json,
+                                                        expectedRevision: expectedRevision, key: key) {
+                outcome = refusal
+            } else {
+                do {
+                    outcome = Outcome.decode(try invoker.invoke(operationID: row.id, argumentsJSON: json,
+                                                                expectedRevision: expectedRevision, idempotencyKey: key))
+                } catch {
+                    outcome = .failed(message: String(describing: error))
+                }
             }
         }
+        }
         turn.observe(outcome)
-        return OutcomeRepresentation(operationID: row.id, toolName: name, outcome: outcome)
+        observer?.resolved(operationID: row.id, argumentsJSON: normalizedJSON,
+                           expectedRevision: expectedRevision, key: key, outcome: outcome)
+        return OutcomeRepresentation(operationID: row.id, toolName: name, outcome: outcome, operationKey: key)
     }
 }
