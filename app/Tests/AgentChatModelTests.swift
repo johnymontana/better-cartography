@@ -60,6 +60,14 @@ struct AgentChatModelTests {
         model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: .modelText(String(repeating: "é", count: AgentChatModel.textLimit + 100))))
         #expect(model.rows.last?.text.hasSuffix("See Conversation History for the recorded text.") == true)
     }
+    @Test func truncatedHistoricalOutcomeIsNotMisreportedAsAnEngineFailure() throws {
+        let event = ConversationEvent(conversationID: UUID(), kind: .toolResult, capabilityID: "data.query.read",
+                                      payload: .bounded(#"{"outcome":"success","result":"large"}"#, limit: 8))
+        let row = try #require(AgentChatModel.historyRow(event))
+        #expect(row.kind == .verified && row.text.contains("truncated"))
+        #expect(!row.text.contains("failed") && !row.text.contains("success"))
+    }
+
     @Test func localResourceRefusalsAreActionableWithoutDebugDataOrAutomaticFallback() {
         let missing = ResourceRefusal(reason: .providerUnavailable(.assetsMissing(repo: "local/model", expectedPath: "/private/hidden/path")), choices: [.retry])
         let text = AgentChatModel.errorText(missing)

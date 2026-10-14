@@ -267,12 +267,20 @@ final class AgentChatModel {
     static func bounded(_ text: String) -> String { text.count <= textLimit ? text : String(text.prefix(textLimit)) + "\n… See Conversation History for the recorded text." }
     static func historyRow(_ event: ConversationEvent) -> AgentChatRow? {
         switch event.kind {
-        case .userPrompt, .questionAnswered: .init(kind: .user, text: bounded(event.text ?? ""), runID: event.runID)
-        case .agentResponse, .agentRationale: .init(kind: .generated, text: bounded(event.text ?? ""), runID: event.runID)
+        case .userPrompt, .questionAnswered:
+            return .init(kind: .user, text: bounded(event.text ?? ""), runID: event.runID)
+        case .agentResponse, .agentRationale:
+            return .init(kind: .generated, text: bounded(event.text ?? ""), runID: event.runID)
         case .toolResult:
-            event.payload.map { .init(kind: .verified, text: bounded((event.capabilityID ?? "Tool") + ": " + Outcome.decode($0.json).tag), runID: event.runID, operationKey: event.operationKey?.description) }
-        case .runInterrupted, .effectUnknown: .init(kind: .status, text: "Interrupted work requires inspection before an explicit resume.", runID: event.runID)
-        default: nil
+            guard let payload = event.payload else { return nil }
+            let details: String
+            if payload.truncated { details = "Recorded result details were truncated; inspect History and the map. No outcome is inferred from partial JSON." }
+            else if let outcome = try? JSONDecoder().decode(Outcome.self, from: Data(payload.json.utf8)) { details = outcome.tag }
+            else { details = "The recorded result format cannot be read by this runtime; inspect History and the map." }
+            return .init(kind: .verified, text: bounded((event.capabilityID ?? "Tool") + ": " + details), runID: event.runID, operationKey: event.operationKey?.description)
+        case .runInterrupted, .effectUnknown:
+            return .init(kind: .status, text: "Interrupted work requires inspection before an explicit resume.", runID: event.runID)
+        default: return nil
         }
     }
     static func outcomeText(_ completion: AgentToolCompletion) -> String {
