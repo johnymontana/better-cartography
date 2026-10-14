@@ -5,15 +5,31 @@ import Synchronization
 
 /// The engine calls the coordinator needs (#497's job registry, #325's admission
 /// hook). `Engine` conforms; tests use a fake.
-public protocol JobControl: AnyObject, Sendable {
-    func setJobObserver(observer: JobObserver?)
-    func setJobAdmission(admission: JobAdmission?)
+public protocol JobOperations: AnyObject, Sendable {
     func releaseJob(jobId: String) -> Bool
     func cancelJob(jobId: String) throws -> Bool
     func jobAdmissionSnapshot() -> JobAdmissionSnapshot
 }
 
-extension Engine: JobControl {}
+public protocol JobControl: JobOperations {
+    func attachJobBridge(observer: any JobObserver, admission: any JobAdmission) -> any JobRegistration
+}
+
+/// One exact hook attachment. Retiring freezes its registry ownership without
+/// waiting for an engine operation; later snapshots and cleanup stay on that owner.
+public protocol JobRegistration: JobOperations {
+    func retire()
+    func clearHooks() -> Bool
+    func jobRetirementSnapshots() -> [JobRetirementSnapshot]
+}
+
+extension Engine: JobControl {
+    public func attachJobBridge(observer: any JobObserver, admission: any JobAdmission) -> any JobRegistration {
+        attachJobRegistration(observer: observer, admission: admission)
+    }
+}
+
+extension JobRegistrationControl: JobRegistration {}
 
 /// What the admission hook decides from: the coordinator refreshes pressure, declared
 /// bytes and budget; the job counts are process-wide, summed over every attached bridge
@@ -203,18 +219,30 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
     }
 
     enum Message: Sendable {
-        case attached(any JobControl, EngineJobBridge)
+        case attached(any JobOperations, EngineJobBridge)
         /// `held` when the admission hook held this (newly registered) job.
         case event(JobEvent, held: Bool, admission: AdmissionBox.Decision?)
         case admissionsChanged
         case registrationAbsent(String)
+        case ownershipEnded(String)
         case refused(JobKind, String)
+        case retiring
         case detached
     }
 
     private struct State {
-        weak var control: (any JobControl)?
+        var registration: (any JobRegistration)?
+        var starting = true
+        var startupMessages: [Message] = []
+        /// UI subscriptions end immediately at close. Registry accounting continues
+        /// until a retirement snapshot proves no actual worker owns resources.
         var attached = true
+        var accounting = true
+        var retirementTask: Task<Void, Never>?
+        /// A terminal/unknown record describes the logical outcome. A handle may
+        /// still own an issued worker until its actual callback and drop finish.
+        var physicalPending: Set<String> = []
+        var registryIDs: [String: String] = [:]
         /// Age triggers authoritative reconciliation, never blind grant removal.
         var pendingAdmissions: [PendingAdmission] = []
         var expiryTask: Task<Void, Never>?
@@ -238,7 +266,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         var inFlight: Set<String> = []
         /// Running (or cancelling) mirrored terrain renders.
         var terrainRunning: Set<String> = []
-        var observers: [any JobObserver] = []
+        var observers: [UUID: any JobObserver] = [:]
 
         /// Admitted heavy requests whose job has not reported yet count as in flight too.
         var heavyCount: Int {
@@ -270,9 +298,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
          pendingAdmissionMaxAge: Duration = EngineJobBridge.pendingAdmissionMaxAge) {
         self.admission = admission
         self.pendingMaxAge = pendingAdmissionMaxAge
-        var initial = State()
-        initial.control = control
-        state = Mutex(initial)
+        state = Mutex(State())
         let (stream, continuation) = AsyncStream.makeStream(of: Message.self, bufferingPolicy: .unbounded)
         inbox = continuation
         let id = self.id
@@ -284,54 +310,204 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
     }
 
     deinit {
-        state.withLock { $0.expiryTask?.cancel() }
+        state.withLock {
+            $0.expiryTask?.cancel()
+            $0.retirementTask?.cancel()
+        }
         admission.remove(id)
         inbox.finish()
     }
 
     /// Take the engine's observer and admission slots.
     func start(control: any JobControl) {
-        inbox.yield(.attached(control, self))
-        control.setJobObserver(observer: self)
-        control.setJobAdmission(admission: self)
+        let registration = control.attachJobBridge(observer: self, admission: self)
+        let retired = state.withLock { state in
+            state.registration = registration
+            // Callbacks may race the atomic hook installation. Publish the receipt
+            // first, then their evidence, so the actor never loses an early job.
+            inbox.yield(.attached(registration, self))
+            for message in state.startupMessages { inbox.yield(message) }
+            state.startupMessages.removeAll()
+            state.starting = false
+            return !state.attached
+        }
+        if retired { beginRetirement(registration) }
+        else { beginOwnershipWatch(registration) }
     }
 
     /// Also hear every job event, on the engine's thread (same rules as the engine's
     /// observer: never call the engine synchronously).
-    public func add(observer: any JobObserver) {
-        state.withLock { $0.observers.append(observer) }
+    @discardableResult
+    public func add(observer: any JobObserver) -> UUID {
+        let id = UUID()
+        state.withLock { state in
+            if state.attached { state.observers[id] = observer }
+        }
+        return id
     }
 
-    /// Give the engine's slots back and stop forwarding. Idempotent. The coordinator then
-    /// releases every job it still holds for this engine (nobody would release them
-    /// otherwise, and a job not started from the UI has no Cancel to end it): from here
-    /// on that engine's jobs are admitted without coordination.
+    public func removeObserver(_ id: UUID) {
+        _ = state.withLock { $0.observers.removeValue(forKey: id) }
+    }
+
+    /// Remove document UI listeners immediately. Issued work keeps its exact registry
+    /// observation and admission counts until physical ownership has actually ended.
+    /// No engine/session lock, registry read or hook cleanup runs on this caller.
     public func detach() {
-        let control: (any JobControl)? = state.withLock { state in
+        let detached = state.withLock { state -> ((any JobRegistration)?, [UUID: any JobObserver])? in
             guard state.attached else { return nil }
             state.attached = false
-            state.observers = []
-            state.expiryTask?.cancel()
-            state.expiryTask = nil
-            return state.control
+            let observers = state.observers
+            state.observers = [:]
+            if state.starting { state.startupMessages.append(.retiring) }
+            else { inbox.yield(.retiring) }
+            return (state.registration, observers)
         }
-        admission.remove(id)
-        guard let control else { return }
-        control.setJobObserver(observer: nil)
-        control.setJobAdmission(admission: nil)
-        inbox.yield(.detached)
-        inbox.finish()
+        if let registration = detached?.0 { beginRetirement(registration) }
+        // Subscriber deinitializers may reenter this bridge. Their owners leave only
+        // after the bridge mutex is released.
+        withExtendedLifetime(detached?.1) {}
     }
 
     /// Cancel a job at once, without the coordinator: exports and imports through the
     /// registry, a terrain render through its controller (`Engine.cancelJob`).
     public func cancel(jobID: String) throws -> Bool {
-        guard let control = state.withLock({ $0.control }) else { return false }
+        guard let control = state.withLock({ $0.registration }) else { return false }
         return try control.cancelJob(jobId: jobID)
     }
 
     /// Internal scheduling diagnostic; observing it takes no engine/registry lock.
     var isReconciling: Bool { state.withLock { $0.reconciling } }
+
+    private func send(_ message: Message) {
+        state.withLock { state in
+            if state.starting { state.startupMessages.append(message) }
+            else { inbox.yield(message) }
+        }
+    }
+
+    private func beginRetirement(_ registration: any JobRegistration) {
+        // This freezes/seals only the captured owner. It is a tiny mirror gate;
+        // snapshot reads and hook cleanup below run on background GCD workers.
+        registration.retire()
+        beginOwnershipWatch(registration)
+    }
+
+    private func beginOwnershipWatch(_ registration: any JobRegistration) {
+        state.withLock { state in
+            guard state.accounting, state.retirementTask == nil,
+                  !state.attached || !state.physicalPending.isEmpty else { return }
+            state.retirementTask = Task.detached(priority: .utility) { [self, registration] in
+                while !Task.isCancelled {
+                    let snapshots = await Self.retirementSnapshots(registration)
+                    let progress = reconcilePhysicalOwnership(snapshots)
+                    if progress == .readyToRetire,
+                       await Self.clearRetiredHooks(registration) {
+                        finishRetirement()
+                        return
+                    }
+                    if progress == .idle { return }
+                    do { try await Task.sleep(for: .milliseconds(100)) }
+                    catch { return }
+                }
+            }
+        }
+    }
+
+    private static func retirementSnapshots(_ registration: any JobRegistration) async -> [JobRetirementSnapshot] {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(returning: registration.jobRetirementSnapshots())
+            }
+        }
+    }
+
+    private static func clearRetiredHooks(_ registration: any JobRegistration) async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(returning: registration.clearHooks())
+            }
+        }
+    }
+
+    private enum OwnershipProgress { case watching, idle, readyToRetire }
+
+    private func finishRetirement() {
+        state.withLock { state in
+            state.accounting = false
+            state.expiryTask?.cancel()
+            state.expiryTask = nil
+            state.retirementTask = nil
+            state.registration = nil
+            admission.remove(id)
+        }
+        send(.detached)
+        inbox.finish()
+    }
+
+    private func reconcilePhysicalOwnership(_ snapshots: [JobRetirementSnapshot]) -> OwnershipProgress {
+        var ended: [String] = []
+        let progress = state.withLock { state -> OwnershipProgress in
+            guard state.accounting else { return .idle }
+            if !state.attached {
+                for snapshot in snapshots {
+                    for entry in snapshot.jobs where snapshot.physicalLiveJobIds.contains(entry.job.id) {
+                        let job = entry.job
+                        state.registryIDs[job.id] = snapshot.registryId
+                        if job.kind.isHeavy,
+                           !state.pendingAdmissions.contains(where: { $0.request.jobId == job.id }),
+                           !state.held.contains(job.id) { state.inFlight.insert(job.id) }
+                        if job.kind == .terrainRender, job.state.isRunning { state.terrainRunning.insert(job.id) }
+                        state.physicalPending.insert(job.id)
+                    }
+                }
+            }
+            for id in state.physicalPending {
+                let registryID = state.registryIDs[id]
+                let matching = registryID.map { expected in snapshots.filter { $0.registryId == expected } } ?? snapshots
+                guard !matching.isEmpty,
+                      matching.allSatisfy({ !$0.physicalLiveJobIds.contains(id) }),
+                      matching.contains(where: { $0.sequence >= (state.sequences[id] ?? 0) }) else { continue }
+                remove(&state, id: id)
+            }
+            if !state.attached {
+                // A sealed owner cannot register later. An authoritative settled
+                // snapshot may therefore prove a provisional grant never issued,
+                // even after session close suppressed its final observer delivery.
+                for pending in state.pendingAdmissions {
+                    let request = pending.request
+                    guard let snapshot = snapshots.first(where: { $0.registryId == request.registryId }),
+                          snapshot.settled, !snapshot.physicalLiveJobIds.contains(request.jobId) else { continue }
+                    state.pendingAdmissions.removeAll { $0.request == request }
+                    remove(&state, id: request.jobId)
+                    ended.append(request.jobId)
+                }
+                for id in state.live {
+                    let registryID = state.registryIDs[id]
+                    let matching = registryID.map { expected in snapshots.filter { $0.registryId == expected } } ?? snapshots
+                    guard !matching.isEmpty,
+                          matching.allSatisfy({ $0.settled && !$0.physicalLiveJobIds.contains(id) }),
+                          matching.contains(where: { $0.sequence >= (state.sequences[id] ?? 0) }) else { continue }
+                    remove(&state, id: id)
+                    ended.append(id)
+                }
+            }
+            publish(state)
+            let quiescent = !snapshots.isEmpty && snapshots.allSatisfy { $0.settled && $0.physicalLiveJobIds.isEmpty }
+            if !state.attached, quiescent, state.pendingAdmissions.isEmpty,
+               state.physicalPending.isEmpty, state.live.isEmpty {
+                return .readyToRetire
+            }
+            if state.attached, state.physicalPending.isEmpty {
+                state.retirementTask = nil
+                return .idle
+            }
+            return .watching
+        }
+        for id in ended { send(.ownershipEnded(id)) }
+        send(.admissionsChanged)
+        return progress
+    }
 
     // MARK: - Coordinator bookkeeping
 
@@ -352,7 +528,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
     /// until an authoritative same-registry snapshot or terminal callback proves end.
     func releaseUncertain(_ jobID: String) {
         state.withLock { state in
-            guard state.attached else { return }
+            guard state.accounting else { return }
             state.uncertain.insert(jobID)
         }
         beginReconciliation()
@@ -368,7 +544,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
     }
 
     private func publish(_ state: State) {
-        guard state.attached else { return }
+        guard state.accounting else { return }
         let pending = state.pendingAdmissions.filter(\.held).map { $0.decision.sequence }
         let reported = state.heldAdmissions.values.map(\.sequence)
         admission.setCounts(id, heavy: state.heavyCount, terrain: state.terrainRunning.count,
@@ -379,7 +555,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
 
     public func admit(request: JobAdmissionRequest, live: [JobRecord]) -> Admission {
         let decision = state.withLock { state -> Admission in
-            guard state.attached else { return .admit }
+            guard state.attached else { return .refuse(reason: "document closed: no new job admission") }
             guard state.pendingAdmissions.count < Self.pendingAdmissionLimit else {
                 return .refuse(reason: "pending registration limit reached: wait for job evidence or inspect the local registry")
             }
@@ -395,7 +571,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
             }
             return decision.admission
         }
-        if case .refuse(let reason) = decision { inbox.yield(.refused(request.kind, reason)) }
+        if case .refuse(let reason) = decision { send(.refused(request.kind, reason)) }
         return decision
     }
 
@@ -403,13 +579,13 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
     /// published. Runs without engine/registry locks and emits no terminal job.
     public func registrationAborted(request: JobAdmissionRequest) {
         let removed = state.withLock { state -> Bool in
-            guard state.attached, !state.live.contains(request.jobId), state.grants[request.jobId] == nil,
+            guard state.accounting, !state.live.contains(request.jobId), state.grants[request.jobId] == nil,
                   let index = state.pendingAdmissions.firstIndex(where: { $0.request == request }) else { return false }
             state.pendingAdmissions.remove(at: index)
             publish(state)
             return true
         }
-        if removed { inbox.yield(.admissionsChanged) }
+        if removed { send(.admissionsChanged) }
     }
 
     private struct Candidate: Sendable {
@@ -430,9 +606,9 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
     }
 
     private func beginReconciliation() {
-        let captured = state.withLock { state -> ((any JobControl), [Candidate])? in
+        let captured = state.withLock { state -> ((any JobOperations), [Candidate])? in
             state.expiryTask = nil
-            guard state.attached, !state.reconciling, let control = state.control else { return nil }
+            guard state.accounting, !state.reconciling, let control = state.registration else { return nil }
             var candidates = state.pendingAdmissions.filter {
                 $0.decision.admittedAt.duration(to: .now) >= pendingMaxAge
             }.map { Candidate(grant: $0, epoch: state.epochs[$0.request.jobId] ?? 0, pending: true) }
@@ -457,7 +633,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         var absent: [String] = []
         state.withLock { state in
             state.reconciling = false
-            guard state.attached else { return }
+            guard state.accounting else { return }
             for candidate in candidates {
                 let request = candidate.grant.request
                 let id = request.jobId
@@ -480,7 +656,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
                     let event = JobEvent(sequence: snapshot.sequence, job: entry.job)
                     let isHeld = entry.held && entry.job.state == .queued
                     observe(&state, event: event, grant: candidate.grant, held: isHeld)
-                    forwarding.append((event, isHeld, candidate.grant.decision, state.observers))
+                    forwarding.append((event, isHeld, candidate.grant.decision, Array(state.observers.values)))
                 } else {
                     // Matching open registry, read after atomic insertion, proves the
                     // registration absent or already ended and pruned. No fake terminal.
@@ -508,13 +684,16 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         }
         for (event, held, stamp, observers) in forwarding {
             for observer in observers { observer.jobChanged(event: event) }
-            inbox.yield(.event(event, held: held, admission: stamp))
+            send(.event(event, held: held, admission: stamp))
         }
-        for id in absent { inbox.yield(.registrationAbsent(id)) }
-        inbox.yield(.admissionsChanged)
+        for id in absent { send(.registrationAbsent(id)) }
+        send(.admissionsChanged)
+        if let registration = state.withLock({ $0.registration }) { beginOwnershipWatch(registration) }
     }
 
     private func remove(_ state: inout State, id: String) {
+        state.physicalPending.remove(id)
+        state.registryIDs.removeValue(forKey: id)
         state.live.remove(id)
         state.held.remove(id)
         state.heldAdmissions.removeValue(forKey: id)
@@ -534,11 +713,17 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
 
     private func observe(_ state: inout State, event: JobEvent, grant: PendingAdmission?, held: Bool) {
         let job = event.job
+        if let grant { state.registryIDs[job.id] = grant.request.registryId }
         state.nextEpoch += 1
         state.epochs[job.id] = state.nextEpoch
         state.sequences[job.id] = event.sequence
         if job.state.isTerminal {
-            remove(&state, id: job.id)
+            state.live.remove(job.id)
+            if state.inFlight.contains(job.id) || state.terrainRunning.contains(job.id) || state.held.contains(job.id) {
+                state.physicalPending.insert(job.id)
+            } else {
+                remove(&state, id: job.id)
+            }
             state.terminalOrder.append(job.id)
             trimTerminals(&state)
         } else {
@@ -562,17 +747,18 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
 
     public func jobChanged(event: JobEvent) {
         let (forward, held, stamp, observers) = state.withLock { state -> (Bool, Bool, AdmissionBox.Decision?, [any JobObserver]) in
-            guard state.attached, (state.sequences[event.job.id] ?? 0) < event.sequence else { return (false, false, nil, []) }
+            guard state.accounting, (state.sequences[event.job.id] ?? 0) < event.sequence else { return (false, false, nil, []) }
             let index = state.pendingAdmissions.firstIndex { $0.request.jobId == event.job.id }
             let grant = index.map { state.pendingAdmissions.remove(at: $0) } ?? state.grants[event.job.id]
             let held = event.job.state == .queued && (grant?.held ?? state.held.contains(event.job.id))
             observe(&state, event: event, grant: grant, held: held)
             publish(state)
-            return (true, held, grant?.decision, state.observers)
+            return (true, held, grant?.decision, Array(state.observers.values))
         }
         guard forward else { return }
         for observer in observers { observer.jobChanged(event: event) }
-        inbox.yield(.event(event, held: held, admission: stamp))
+        send(.event(event, held: held, admission: stamp))
+        if let registration = state.withLock({ $0.registration }) { beginOwnershipWatch(registration) }
     }
 
 }

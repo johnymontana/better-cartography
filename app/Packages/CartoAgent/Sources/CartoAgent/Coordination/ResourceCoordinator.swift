@@ -85,8 +85,9 @@ public actor ResourceCoordinator {
     }
 
     private struct BridgeEntry {
-        weak var control: (any JobControl)?
+        weak var control: (any JobOperations)?
         weak var bridge: EngineJobBridge?
+        var retiring = false
         var liveOrder: [String] = []
         var live: [String: JobRecord] = [:]
         var sequences: [String: UInt64] = [:]
@@ -473,7 +474,7 @@ public actor ResourceCoordinator {
             jobChanged(id, event, held: held, admission: admission)
         case .admissionsChanged:
             releaseHeld()
-        case .registrationAbsent(let jobID):
+        case .registrationAbsent(let jobID), .ownershipEnded(let jobID):
             if var entry = bridges[id] {
                 entry.live.removeValue(forKey: jobID)
                 entry.liveOrder.removeAll { $0 == jobID }
@@ -489,18 +490,13 @@ public actor ResourceCoordinator {
         case .refused(let kind, let reason):
             guard bridges[id] != nil else { return }
             emit(.jobRefused(kind: kind, reason: reason))
+        case .retiring:
+            bridges[id]?.retiring = true
         case .detached:
-            // Nobody would release this engine's held jobs any more: let them start (its
-            // admission slot is empty now, so they run uncoordinated, like any job
-            // registered after the detach). The entry's control is weak: an engine gone
-            // took its jobs with it.
-            let control = bridges.removeValue(forKey: id)?.control
-            let orphaned = held.filter { $0.bridge == id }
+            // The exact registry receipt proved physical ownership has ended.
+            // Document close alone cannot release or forget an issued worker.
+            bridges.removeValue(forKey: id)
             held.removeAll { $0.bridge == id }
-            for job in orphaned where control?.releaseJob(jobId: job.jobID) == true {
-                emit(.jobReleased(jobID: job.jobID))
-            }
-            // What that engine had in flight no longer counts against the others.
             releaseHeld()
             checkWaits()
         }
@@ -561,6 +557,9 @@ public actor ResourceCoordinator {
     /// or running registrations retain their slots. A later held event stays releasable.
     private func releaseHeld() {
         while let job = held.first {
+            // A document close never starts its queued work. Keep its FIFO/counts
+            // until exact cancellation/absence evidence arrives from that receipt.
+            if bridges[job.bridge]?.retiring == true { return }
             let counts = admission.current
             if let oldest = admission.oldestHeldSequence, oldest < job.sequence { return }
             let constrained = pressureLevel == .warning || thermalLevel >= .serious
