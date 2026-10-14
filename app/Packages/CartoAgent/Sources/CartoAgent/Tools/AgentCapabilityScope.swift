@@ -10,11 +10,17 @@ public struct AgentCapabilityScope: Sendable, Equatable {
     /// nil means the ordinary full manifest. A subset names exact registry IDs;
     /// domains, effects and similarly named wrappers never imply permission.
     public let allowedOperationIDs: Set<String>?
+    /// The engine checks its actual current constraints atomically with a
+    /// controlled mutation; this flag is never inferred from model text.
+    public let refuseConstrainedMutations: Bool
 
-    private init(name: String, allowedOperationIDs: Set<String>?) {
+    public init(name: String, allowedOperationIDs: Set<String>?, refuseConstrainedMutations: Bool = false) {
         self.name = name
         self.allowedOperationIDs = allowedOperationIDs
+        self.refuseConstrainedMutations = refuseConstrainedMutations
     }
+
+    public var isFull: Bool { allowedOperationIDs == nil && !refuseConstrainedMutations }
 
     public static let full = AgentCapabilityScope(name: "Full Agent", allowedOperationIDs: nil)
     public static let interactivePreview = AgentCapabilityScope(
@@ -32,7 +38,7 @@ public struct AgentCapabilityScope: Sendable, Equatable {
             "view.feature_extent.get", "view.fitted_extent.get", "view.feature.query",
             "layer.name.set", "layer.opacity.set", "layer.visibility.set", "layer.blend.set", "layer.scale_range.set",
             "style.simple.set", "view.extent.set", "view.extent.set_to_data", "view.extent.set_to_features",
-        ])
+        ], refuseConstrainedMutations: true)
 
     public func allows(_ id: String) -> Bool { allowedOperationIDs?.contains(id) ?? true }
 

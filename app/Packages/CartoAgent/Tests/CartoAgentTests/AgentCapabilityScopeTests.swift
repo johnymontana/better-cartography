@@ -39,12 +39,22 @@ struct AgentCapabilityScopeTests {
     }
 
     @Test func fullScopeIsAnExactPassthrough() throws {
+        #expect(AgentCapabilityScope.full.isFull && !AgentCapabilityScope.full.refuseConstrainedMutations)
         let text = " {\"operations\":[]} "
         #expect(try AgentCapabilityScope.full.filteredManifestJSON(text) == text)
         let outcome = Outcome.success(revision: 8, result: registry, summary: "actual unmodified summary")
         #expect(try AgentCapabilityScope.full.filteredRegistryListOutcome(outcome) == outcome)
         #expect(AgentCapabilityScope.full.allows("capability.registry.run"))
         #expect(AgentCapabilityScope.full.refusal(for: "document.package.save") == nil)
+    }
+
+    @Test func hostSelectionCarriesOneImmutableConstraintRule() {
+        #expect(scope.refuseConstrainedMutations && !scope.isFull)
+        let custom = AgentCapabilityScope(name: "Host-selected inspection", allowedOperationIDs: ["document.info.describe"])
+        #expect(!custom.refuseConstrainedMutations)
+        #expect(custom.allows("document.info.describe") && !custom.allows("layer.opacity.set"))
+        let constrained = AgentCapabilityScope(name: "Read constrained maps", allowedOperationIDs: nil, refuseConstrainedMutations: true)
+        #expect(!constrained.isFull && constrained.refuseConstrainedMutations)
     }
 
     @Test func previewExcludesAllIndirectAndDeferredMutationPaths() {
