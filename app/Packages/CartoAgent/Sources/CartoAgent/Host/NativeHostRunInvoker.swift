@@ -1,0 +1,65 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+
+/// A host-created run binding. Neither this object nor its authority is Codable,
+/// a model argument, or a conversation fact. Native adapters keep the binding
+/// with the exact pending request so child calls cannot borrow a later run.
+public protocol NativeHostRunInvoker: Sendable {
+    var documentID: String { get }
+    var isStopped: Bool { get }
+    /// Immediate commit revocation; never acquire Engine.session here.
+    func stop()
+    func invoke(operationID: String, argumentsJSON: String,
+                expectedRevision: UInt64?, idempotencyKey: String?) throws -> String
+    func invokeAuthorized(requestJSON: String) throws -> String
+    func prepareNativeHostRequest(requestJSON: String) throws -> String
+    func approve(approvalID: String) throws
+    /// Removes only this binding's unused approval, including after Stop.
+    func revoke(approvalID: String)
+}
+
+public extension Engine {
+    /// Called by the runner's private host factory for a fresh explicit run.
+    func beginNativeAgentRun(documentID: String) throws -> any NativeHostRunInvoker {
+        EngineNativeHostRunInvoker(engine: self, control: try beginAgentRun(documentId: documentID))
+    }
+}
+
+private final class EngineNativeHostRunInvoker: NativeHostRunInvoker, Sendable {
+    private let engine: Engine
+    private let control: AgentRunControl
+    init(engine: Engine, control: AgentRunControl) {
+        self.engine = engine
+        self.control = control
+    }
+    var documentID: String { control.documentId() }
+    var isStopped: Bool { control.isStopped() }
+    func stop() {
+        guard control.stop() else { return }
+        let engine = engine, control = control
+        // Cleanup may wait for an entered Rust call. Stop acknowledgement and
+        // commit revocation have already completed without that engine lock.
+        DispatchQueue.global(qos: .utility).async {
+            _ = engine.revokeAgentApprovals(control: control)
+        }
+    }
+    func invoke(operationID: String, argumentsJSON: String,
+                expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
+        try engine.invokeAgentControlled(control: control, operationId: operationID,
+                                         argumentsJson: argumentsJSON, expectedRevision: expectedRevision,
+                                         idempotencyKey: idempotencyKey)
+    }
+    func invokeAuthorized(requestJSON: String) throws -> String {
+        try engine.invokeAgentRequestControlled(control: control, requestJson: requestJSON)
+    }
+    func prepareNativeHostRequest(requestJSON: String) throws -> String {
+        try engine.prepareNativeHostRequestControlled(control: control, requestJson: requestJSON)
+    }
+    func approve(approvalID: String) throws {
+        _ = try engine.grantAgentApproval(control: control, approvalId: approvalID)
+    }
+    func revoke(approvalID: String) {
+        _ = engine.revokeAgentApproval(control: control, approvalId: approvalID)
+    }
+}

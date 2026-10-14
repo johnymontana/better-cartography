@@ -12,10 +12,55 @@ use crate::{InvokeRequest, Outcome, Session, SessionError};
 #[derive(Debug, Default)]
 pub(crate) struct AgentEpoch(Mutex<Vec<Weak<RunState>>>);
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct RunState {
     commit: CommitControl,
     jobs: Mutex<Vec<(Weak<JobRegistry>, String)>>,
+    cancel: std::sync::mpsc::Sender<Vec<(Weak<JobRegistry>, String)>>,
+}
+
+impl RunState {
+    fn new() -> Result<Self, SessionError> {
+        let (cancel, cancelled) = std::sync::mpsc::channel::<Vec<(Weak<JobRegistry>, String)>>();
+        // Prepare the cancellation worker before inference can start. Stop must
+        // not silently lose scheduling because native thread creation failed.
+        std::thread::Builder::new()
+            .name("agent-job-cancel".into())
+            .spawn(move || {
+                if let Ok(jobs) = cancelled.recv() {
+                    for (registry, id) in jobs {
+                        if let Some(registry) = registry.upgrade() {
+                            // One failing observer must not prevent requests to
+                            // the other owned jobs. Registry state stays actual.
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                let _ = registry.cancel(&id);
+                            }));
+                        }
+                    }
+                }
+            })
+            .map_err(|error| {
+                SessionError::Other(format!("Cannot create agent cancellation worker: {error}"))
+            })?;
+        Ok(Self {
+            commit: CommitControl::default(),
+            jobs: Mutex::new(Vec::new()),
+            cancel,
+        })
+    }
+}
+
+/// Private policy ownership. A stable payload hash cannot select or transfer a
+/// run owner, and keeping a pending approval does not keep a run alive.
+#[derive(Debug, Clone)]
+pub(crate) struct AgentApprovalOwner(Weak<RunState>);
+
+impl AgentApprovalOwner {
+    pub(crate) fn matches(&self, control: &AgentRunControl) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|state| Arc::ptr_eq(&state, &control.state))
+    }
 }
 
 /// An opaque native run, bound to one actual session incarnation. A reopened
@@ -41,19 +86,9 @@ impl AgentRunControl {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        if !jobs.is_empty() {
-            // Acknowledgement never waits for a journal or observer callback.
-            // The registry still reports the actual teardown asynchronously.
-            let _ = std::thread::Builder::new()
-                .name("agent-job-cancel".into())
-                .spawn(move || {
-                    for (registry, id) in jobs {
-                        if let Some(registry) = registry.upgrade() {
-                            let _ = registry.cancel(&id);
-                        }
-                    }
-                });
-        }
+        // The pre-created worker owns delivery; acknowledgement never waits for
+        // a journal or observer callback. It consumes exactly this first batch.
+        let _ = self.state.cancel.send(jobs);
         first
     }
 
@@ -65,6 +100,9 @@ impl AgentRunControl {
     }
     pub(crate) fn commit(&self) -> CommitControl {
         self.state.commit.clone()
+    }
+    pub(crate) fn approval_owner(&self) -> AgentApprovalOwner {
+        AgentApprovalOwner(Arc::downgrade(&self.state))
     }
 
     /// Registration and callbacks never hold commit admission. Either Stop sees
@@ -172,6 +210,12 @@ impl Session {
         approval_id: &str,
     ) -> Result<crate::policy::PendingApproval, Outcome> {
         self.check_agent_control(control, "policy.approval.grant")?;
+        if !self.approvals.owned_by(approval_id, control) {
+            return Err(Outcome::Denied {
+                reason_code: "policy.approval_unknown".into(),
+                scope: "policy.approval.grant".into(),
+            });
+        }
         let previous = self.active_agent_control.replace(control.clone());
         let result = self
             .grant_approval(approval_id)
@@ -183,6 +227,30 @@ impl Session {
             });
         self.active_agent_control = previous;
         result
+    }
+
+    /// Cleanup remains allowed after Stop, but cannot touch a replacement's
+    /// approval or a newer run's identical payload at the same revision.
+    pub fn revoke_agent_approval(&mut self, control: &AgentRunControl, approval_id: &str) -> bool {
+        if !Arc::ptr_eq(&self.agent_epoch, &control.epoch)
+            || control.document_id != self.document_id().to_string()
+            || !self.approvals.owned_by(approval_id, control)
+        {
+            return false;
+        }
+        self.revoke_approval(approval_id)
+    }
+
+    pub fn revoke_agent_approvals(&mut self, control: &AgentRunControl) -> u64 {
+        if !Arc::ptr_eq(&self.agent_epoch, &control.epoch)
+            || control.document_id != self.document_id().to_string()
+        {
+            return 0;
+        }
+        let ids = self.approvals.owned_ids(control);
+        ids.into_iter()
+            .filter(|id| self.revoke_approval(id))
+            .count() as u64
     }
     /// Host-only, called once per explicit new run under the engine lock.
     pub fn begin_agent_run(&self, document_id: &str) -> Result<AgentRunControl, SessionError> {
@@ -202,7 +270,7 @@ impl Session {
                 "Too many live agent run controls for this document".into(),
             ));
         }
-        let state = Arc::new(RunState::default());
+        let state = Arc::new(RunState::new()?);
         controls.push(Arc::downgrade(&state));
         Ok(AgentRunControl {
             document_id: document_id.into(),
@@ -362,6 +430,164 @@ const SAFE_ACTIONS: &[&str] = &[
 mod tests {
     use super::*;
     use serde_json::json;
+
+    struct GatedJobObserver {
+        state: crate::jobs::JobState,
+        reached: std::sync::mpsc::Sender<String>,
+        released: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+    impl crate::jobs::JobObserver for GatedJobObserver {
+        fn job_event(&self, event: &crate::jobs::JobEvent) {
+            if event.job.state == self.state {
+                self.reached.send(event.job.id.to_string()).unwrap();
+                self.released
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(std::time::Duration::from_secs(30))
+                    .unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn stop_during_registration_cancels_the_real_new_job_after_observer_returns() {
+        let mut session = Session::new("Registration race");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        session.active_agent_control = Some(control.clone());
+        let registry = session.jobs();
+        let (reached, registered) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        registry.set_observer(Some(Arc::new(GatedJobObserver {
+            state: crate::jobs::JobState::Queued,
+            reached,
+            released: Mutex::new(released),
+        })));
+        let worker = std::thread::spawn(move || {
+            session.register_job(crate::jobs::JobSpec::import(
+                "data.raster.import",
+                crate::jobs::JobRequest::default(),
+            ))
+        });
+        let id = registered
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        // Registration's real observer is still gated, before run attachment.
+        // Stop has no owned-job callback to wait for and must still win.
+        assert!(control.stop());
+        assert!(control.is_stopped());
+        release.send(()).unwrap();
+        assert!(matches!(
+            worker.join().unwrap(),
+            Err(SessionError::Cancelled)
+        ));
+        let actual = registry.record(&id).unwrap();
+        assert_eq!(actual.state, crate::jobs::JobState::Cancelled);
+        assert!(actual.cancel_requested);
+    }
+
+    #[test]
+    fn stop_acknowledges_before_running_job_observer_or_teardown_completes() {
+        let mut session = Session::new("Cancellation callback race");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        session.active_agent_control = Some(control.clone());
+        let JobTicket::New(handle) = session
+            .register_job(crate::jobs::JobSpec::import(
+                "data.raster.import",
+                crate::jobs::JobRequest::default(),
+            ))
+            .unwrap()
+        else {
+            panic!("new owned job expected")
+        };
+        handle.start().unwrap();
+        let registry = session.jobs();
+        let (reached, cancelling) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        registry.set_observer(Some(Arc::new(GatedJobObserver {
+            state: crate::jobs::JobState::Cancelling,
+            reached,
+            released: Mutex::new(released),
+        })));
+        assert!(control.stop());
+        let id = cancelling
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        // A real cancel callback is now in flight. More Stop requests are local
+        // acknowledgements; no synthetic terminal event has been reported.
+        assert!(!control.stop());
+        assert_eq!(
+            registry.record(&id).unwrap().state,
+            crate::jobs::JobState::Cancelling
+        );
+        release.send(()).unwrap();
+        assert!(matches!(
+            handle.finish::<()>(Err(SessionError::Cancelled), Vec::new(), None),
+            Err(SessionError::Cancelled)
+        ));
+        assert_eq!(
+            registry.record(&id).unwrap().state,
+            crate::jobs::JobState::Cancelled
+        );
+    }
+
+    #[test]
+    fn old_cleanup_cannot_revoke_a_new_runs_identical_pending_or_granted_request() {
+        let mut session = Session::new("Run approval ownership");
+        let document = session.document_id().to_string();
+        let context = json!({"context": {
+            "document_id": document, "revision": 0,
+            "selected_layer_ids": [], "selected_feature_ids": [], "selected_label_ids": [],
+            "view_extent": {"min_x": 0, "min_y": 0, "max_x": 1, "max_y": 1}, "canvas_size": [800, 600],
+        }});
+        let request = InvokeRequest::new("host.context.set", context);
+        let old = session.begin_agent_run(&document).unwrap();
+        let Outcome::NeedsApproval { approval_id, .. } =
+            session.invoke_agent_controlled(&old, request.clone())
+        else {
+            panic!("old controlled request must stage")
+        };
+        session.grant_agent_approval(&old, &approval_id).unwrap();
+        old.stop();
+
+        let newer = session.begin_agent_run(&document).unwrap();
+        let Outcome::NeedsApproval {
+            approval_id: newer_id,
+            ..
+        } = session.invoke_agent_controlled(&newer, request.clone())
+        else {
+            panic!("new run needs its own actual user decision")
+        };
+        assert_eq!(
+            approval_id, newer_id,
+            "identical payload/revision must exercise the hash collision"
+        );
+        assert!(!session.revoke_agent_approval(&old, &approval_id));
+        assert_eq!(session.revoke_agent_approvals(&old), 0);
+        assert_eq!(session.pending_approvals().len(), 1);
+        session.grant_agent_approval(&newer, &newer_id).unwrap();
+        assert!(!session.revoke_agent_approval(&old, &approval_id));
+        assert_eq!(session.revoke_agent_approvals(&old), 0);
+
+        let mut replay = request;
+        replay.approval_id = Some(newer_id.clone());
+        let other = session.begin_agent_run(&document).unwrap();
+        assert!(
+            matches!(session.invoke_agent_controlled(&other, replay.clone()),
+            Outcome::Denied { ref reason_code, .. } if reason_code == "policy.approval_unknown")
+        );
+        assert!(session.invoke_agent_controlled(&newer, replay).is_ok());
+        assert!(session.host_context().is_some());
+        assert_eq!(session.revision(), 0);
+        assert_eq!(
+            session.revoke_agent_approvals(&newer),
+            0,
+            "successful replay consumes ownership"
+        );
+    }
 
     #[test]
     fn old_run_cannot_grant_an_identical_approval_in_a_same_uuid_replacement() {

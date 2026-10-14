@@ -57,7 +57,7 @@
 //! an `approval_id` that matches a grant. Claimed constraint provenance never
 //! authorizes an invoke call; runner scopes give no ambient tool privilege.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -442,6 +442,8 @@ pub struct Approvals {
     user_event_window: Option<UserEventWindow>,
     host_context_scope: Option<HostContextScope>,
     trusted_epoch: u64,
+    /// Host-only run identity, deliberately absent from every policy wire.
+    agent_owners: HashMap<String, crate::agent_control::AgentApprovalOwner>,
 }
 
 /// A one-use grant minted only by a trusted host, never by a manifest tool.
@@ -492,17 +494,56 @@ impl Approvals {
         self.trusted_epoch = self.trusted_epoch.saturating_add(1);
         self.host_context_scope = None;
     }
-    fn stage(&mut self, approval: PendingApproval) {
-        self.pending
-            .retain(|p| p.approval_id != approval.approval_id);
-        while self.pending.len() >= MAX_PENDING {
-            self.pending.pop_front();
+    fn prepare_stage(
+        &self,
+        approval: PendingApproval,
+        owner: Option<crate::agent_control::AgentApprovalOwner>,
+    ) -> (
+        VecDeque<PendingApproval>,
+        Vec<PendingApproval>,
+        HashMap<String, crate::agent_control::AgentApprovalOwner>,
+    ) {
+        let mut pending = self.pending.clone();
+        let mut granted = self.granted.clone();
+        let mut owners = self.agent_owners.clone();
+        pending.retain(|p| p.approval_id != approval.approval_id);
+        // A fresh controlled stage cannot inherit an old unused grant merely
+        // because its payload hash and project revision are identical.
+        if owner.is_some() {
+            granted.retain(|grant| grant.approval_id != approval.approval_id);
         }
-        self.pending.push_back(approval);
+        owners.remove(&approval.approval_id);
+        if let Some(owner) = owner {
+            owners.insert(approval.approval_id.clone(), owner);
+        }
+        while pending.len() >= MAX_PENDING {
+            if let Some(evicted) = pending.pop_front()
+                && !granted.iter().any(|g| g.approval_id == evicted.approval_id)
+            {
+                owners.remove(&evicted.approval_id);
+            }
+        }
+        pending.push_back(approval);
+        (pending, granted, owners)
+    }
+
+    pub(crate) fn owned_by(&self, id: &str, control: &crate::AgentRunControl) -> bool {
+        self.agent_owners
+            .get(id)
+            .is_some_and(|owner| owner.matches(control))
+    }
+
+    pub(crate) fn owned_ids(&self, control: &crate::AgentRunControl) -> Vec<String> {
+        self.agent_owners
+            .iter()
+            .filter(|(_, owner)| owner.matches(control))
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// Ends a grant once its call did what was asked.
     pub(crate) fn consume(&mut self, approval_id: &str) {
+        self.agent_owners.remove(approval_id);
         self.granted.retain(|g| g.approval_id != approval_id);
         self.trusted
             .retain(|g| g.authorization.approval_id != approval_id);
@@ -567,6 +608,14 @@ fn decide(
     let id = binding.id();
     let revision = session.revision();
     if let Some(given) = request.approval_id.as_deref() {
+        if let Some(control) = session.active_agent_run()
+            && session.approvals.agent_owners.contains_key(given)
+            && !session.approvals.owned_by(given, &control)
+        {
+            return Decision::Deny {
+                reason_code: "policy.approval_unknown".into(),
+            };
+        }
         return match session.approvals.verdict(
             given,
             &id,
@@ -618,10 +667,18 @@ fn decide(
         revision,
         summary,
     };
-    if session
-        .publish_agent_state(|session| session.approvals.stage(pending))
-        .is_err()
-    {
+    let owner = session
+        .active_agent_run()
+        .map(|control| control.approval_owner());
+    let (pending, granted, owners) = session.approvals.prepare_stage(pending, owner);
+    let displaced = session.publish_agent_state(|session| {
+        (
+            std::mem::replace(&mut session.approvals.pending, pending),
+            std::mem::replace(&mut session.approvals.granted, granted),
+            std::mem::replace(&mut session.approvals.agent_owners, owners),
+        )
+    });
+    if displaced.is_err() {
         return Decision::Deny {
             reason_code: "agent.cancelled".into(),
         };
@@ -758,10 +815,16 @@ impl Session {
         let mut granted = self.approvals.granted.clone();
         granted.retain(|grant| grant.approval_id != approval_id);
         granted.push(approval.clone());
+        let mut owners = self.approvals.agent_owners.clone();
+        owners.remove(approval_id);
+        if let Some(control) = self.active_agent_run() {
+            owners.insert(approval_id.into(), control.approval_owner());
+        }
         let publish = |session: &mut Session| {
             (
                 std::mem::replace(&mut session.approvals.pending, pending),
                 std::mem::replace(&mut session.approvals.granted, granted),
+                std::mem::replace(&mut session.approvals.agent_owners, owners),
             )
         };
         let displaced = if let Some(control) = self.active_agent_run() {
@@ -778,6 +841,7 @@ impl Session {
     /// Decline or cancel `approval_id`: it is no longer waiting or granted,
     /// so the call can never run with it. `false` when there was nothing.
     pub fn revoke_approval(&mut self, approval_id: &str) -> bool {
+        self.approvals.agent_owners.remove(approval_id);
         let before = self.approvals.pending.len()
             + self.approvals.granted.len()
             + self.approvals.trusted.len();

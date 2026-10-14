@@ -1973,9 +1973,9 @@ impl Session {
             .index(operation_id)
             .ok_or_else(|| not_found(operation_id))?;
         let now = self.revision();
-        let record = &mut self.changesets.entries[index].record;
+        let mut record = self.changesets.entries[index].record.clone();
         record.observed_revision = now;
-        Ok(match record.state {
+        let outcome = match record.state {
             ChangeSetState::Prepared | ChangeSetState::Conflict | ChangeSetState::Cancelled => {
                 record.state = ChangeSetState::Cancelled;
                 ChangeSetOutcome::Cancelled(record.clone())
@@ -1986,7 +1986,12 @@ impl Session {
             ChangeSetState::Unchanged => ChangeSetOutcome::Unchanged(record.clone()),
             ChangeSetState::Failed => ChangeSetOutcome::Failed(record.clone()),
             ChangeSetState::IntegrityError => ChangeSetOutcome::IntegrityError(record.clone()),
-        })
+        };
+        let displaced = self.publish_agent_state(|session| {
+            std::mem::replace(&mut session.changesets.entries[index].record, record)
+        })?;
+        drop(displaced);
+        Ok(outcome)
     }
 
     /// One change-set's record.

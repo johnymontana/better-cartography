@@ -46,10 +46,15 @@ with an identical project UUID cannot use one.
   retains the actual committed change-set for a later explicit revert.
 - Approval staging and grant publish bounded prepared memory. Controlled grant
   validates the same run epoch atomically; an equal-revision replacement with an
-  identical pending binding cannot inherit an old run's authorization.
+  identical pending binding cannot inherit an old run's authorization. Private
+  weak run ownership accompanies pending/granted metadata without changing JSON.
+  A newer run's identical payload/revision needs its own decision; an older run's
+  deferred cleanup cannot revoke it. Successful replay consumes ownership.
 - New registered jobs attach to the run. Either Stop sees the job or attachment
   notices Stop and cancels the newly created ticket. The token acknowledges commit
-  revocation before asynchronous journal/observer cancellation. Existing retry jobs
+  revocation before asynchronous journal/observer cancellation. The worker is
+  created during run preparation, which fails if creation fails; Stop queues one
+  bounded batch and never creates a thread or waits for delivery. Existing retry jobs
   keep their actual identity. Controls are bounded at 64 live objects per session;
   dropped ones are weakly pruned, and owned job links are bounded at 256 per control.
 - The controlled runtime explicitly refuses unaudited action paths. File/vector/
@@ -71,6 +76,8 @@ try engine.invokeAgentControlled(control: control, operationId: id,
     argumentsJson: arguments, expectedRevision: revision, idempotencyKey: key)
 try engine.invokeAgentRequestControlled(control: control, requestJson: exactRequest)
 try engine.grantAgentApproval(control: control, approvalId: pendingID)
+engine.revokeAgentApproval(control: control, approvalId: unusedID)
+engine.revokeAgentApprovals(control: control) // deferred cleanup, exact owner only
 ```
 
 These are declared Rust/UniFFI signatures; regenerated Swift bindings and their
@@ -80,6 +87,10 @@ revoke it before waiting for an action slot. A shared ambient router control is 
 permitted. Native pending entries retain the originating binding; their effect
 handles forward controlled child imports and approvals. UI state never holds this
 authority. Already-issued NSDocument saves keep #629's actual callback semantics.
+`NativeHostRunInvoker` declares the private Swift invocation/preparation/approval
+surface; its concrete Engine binding retains the control and queues cleanup after
+immediate Stop. Controlled native preparation/issuance APIs still need integration
+with the final #629 source; the declaration is not a generated-binding receipt.
 
 Crate-private staged adapters can capture `active_agent_run`, validate with
 `check_agent_control`, and record only owned issued memory through
@@ -109,7 +120,8 @@ On this Mac, with immutable cache seeding and `CARGO_INCREMENTAL=0`:
 - Session/FFI source is **not yet compiled or tested**. Its regressions cover old
   controls after same-UUID reload/Save As/foreign engine, bounded control lifetime,
   commandless state refusal, identical replacement approval bindings, actual shared
-  grant publication and gated FFI Stop storms while Rust owns Engine.session.
+  grant publication, old-cleanup/new-stage/new-replay ownership overlap, real gated
+  registration/cancel callbacks, and FFI Stop storms while Rust owns Engine.session.
 - Full workspace fmt/Clippy/GPU-required tests, generated bindings and exact-train
   local CI remain required after the current CI12 benchmark hold.
 - #329 must acquire and use the actual control through its per-run host binding.

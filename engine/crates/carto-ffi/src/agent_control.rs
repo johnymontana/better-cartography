@@ -27,6 +27,22 @@ impl AgentRunControl {
 
 #[uniffi::export]
 impl Engine {
+    pub fn revoke_agent_approval(
+        &self,
+        control: Arc<AgentRunControl>,
+        approval_id: String,
+    ) -> bool {
+        self.with_infallible(|session| {
+            session.revoke_agent_approval(&control.control, &approval_id)
+        })
+    }
+
+    /// Deferred cleanup after immediate Stop. Exact owner matching means a late
+    /// cleanup cannot remove a newer run's identical payload/revision grant.
+    pub fn revoke_agent_approvals(&self, control: Arc<AgentRunControl>) -> u64 {
+        self.with_infallible(|session| session.revoke_agent_approvals(&control.control))
+    }
+
     pub fn grant_agent_approval(
         &self,
         control: Arc<AgentRunControl>,
