@@ -1,0 +1,67 @@
+{
+  "base": "76b42e9c76f06789adfd9ce86819e7767e6f9bfd",
+  "tested_merge": "ec69020deed41e3a07f6ff41cebef5c2bc8ce232",
+  "tested_tree": "1cb28400e239df8e1bd68302a501cd4cc6945554",
+  "merges": [
+    {
+      "pr": 661,
+      "head": "3b6d7abdf7e185533e1c8ac60e6d3ae2369a02bd",
+      "merge": "fd1e9c426a62eff48e2687491e2603ca393f2f45"
+    },
+    {
+      "pr": 663,
+      "head": "a80cb2e7c894e575c1aaa45d6a96f497d512a436",
+      "merge": "d669bc1b366103c51170a594bf3a5b0f63f9db2d"
+    },
+    {
+      "pr": 665,
+      "head": "81a6df052bcee4e62d8c60c50d5d371cc22359dc",
+      "merge": "25c0d7e8a14665f10e7f7b4fd5aa21913c6d556a"
+    }
+  ],
+  "main": "25c0d7e8a14665f10e7f7b4fd5aa21913c6d556a",
+  "verified_tree": "1cb28400e239df8e1bd68302a501cd4cc6945554",
+  "schema_version": 1,
+  "initial_passing_run": {
+    "merge": "ca868980c88802b1d4d4cf88caaa945cc6226dbb",
+    "base": "27ba40f95ebae7c96a48b34328b3604ad00afb17",
+    "tree": "bfdde3acf155b8aefde81de8aee90064ff4cb768",
+    "superseded_reason": "Main advanced through brand-only658/664 before any M3 merge; guard refused and every CI step reran."
+  },
+  "ci": {
+    "engine_passed": 1756,
+    "retained_skips": 6,
+    "ignored_doctests": 2,
+    "native_passed": 164,
+    "agent_passed": 343,
+    "infrastructure_passed": 114,
+    "gpu_required": true,
+    "scene_deltas_percent": [
+      0.3,
+      0.0,
+      -0.5,
+      -0.6
+    ],
+    "test_failure_retry": false,
+    "workflow_changed_by_intervening_merges": false
+  },
+  "logs": [
+    {
+      "path": "/tmp/bcarto-m3-train-13.log",
+      "sha256": "6f1f7e7ab700b89429bdedd4e5537a5a732961bb1e3d8a9372dd10701b11bc41"
+    },
+    {
+      "path": "/tmp/bcarto-m3-train-13-retry.log",
+      "sha256": "bda9a7a1ceb08ad44e731596168878054eb8cdbeb39cf939c75ae86dabd90f01"
+    }
+  ],
+  "native_receipt": "docs/m3/659-native-observations.json",
+  "unmet_gates": [
+    "actual16GBhardware",
+    "formal latency qualification",
+    "actual model/terrain simultaneous resource qualification",
+    "human corpus/cartographic review",
+    "three real>=95percent corpus runs",
+    "ownerM3acceptance"
+  ]
+}
