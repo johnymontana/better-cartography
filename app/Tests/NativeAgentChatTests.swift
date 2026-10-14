@@ -33,6 +33,123 @@ struct NativeAgentChatTests {
         return AgentChatModel(backend: backend)
     }
 
+    private func lineFixture(document: MapDocument, root: URL) throws -> String {
+        let source = root.appendingPathComponent("river.geojson")
+        try #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"River"},"geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}]}"#
+            .write(to: source, atomically: true, encoding: .utf8)
+        let layer = try document.engine.importVector(path: source.path, name: "River")
+        document.state.refresh(from: document.engine)
+        return layer.id
+    }
+
+    private func save(_ document: MapDocument, to destination: URL) async throws {
+        document.fileType = "com.bettercartography.bcarto.project"
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            document.save(to: destination, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume() }
+            }
+        }
+    }
+
+    /// #504 must deliver the actual Agent-origin commit to dirty/Undo state;
+    /// Chat's verified-result reducer deliberately does not call changed/registerUndo.
+    @Test func actualPreviewSimpleEditMirrorsNativeUndoAndSaveWithoutTouchingAnotherMap() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); let other = MapDocument(); defer { document.close(); other.close() }
+        let layer = try lineFixture(document: document, root: root)
+        let initial = try #require(try document.engine.simpleStyle(layerId: layer))
+        let package = root.appendingPathComponent("preview-edited.bcarto")
+        try await save(document, to: package)
+        #expect(!document.isDocumentEdited)
+        let baseline = document.engine.revision(); let otherRevision = other.engine.revision()
+        let model = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: #"{"layer_id":"\#(layer)","width":0.25}"#)]),
+            FakeTurn(steps: [.text("The engine changed this river's stroke width.")]),
+        ])
+        model.composer = "Make this river's stroke thinner"; model.send()
+        try await eventually { !model.busy }
+        #expect(model.stage == .completed)
+        #expect(try document.engine.simpleStyle(layerId: layer)?.strokeWidth == 0.25)
+        #expect(document.engine.revision() == baseline + 1)
+        #expect(model.rows.contains { $0.kind == .verified && $0.operationKey != nil && $0.text.contains("style.simple.set") })
+        try await eventually { document.isDocumentEdited && document.undoManager?.canUndo == true }
+        #expect(other.engine.revision() == otherRevision && other.engine.listLayers().isEmpty)
+        try await save(document, to: package)
+        #expect(!document.isDocumentEdited)
+        let reopened = Engine(); try reopened.openPackage(path: package.path)
+        #expect(try reopened.simpleStyle(layerId: layer)?.strokeWidth == 0.25)
+        #expect(reopened.documentId() == document.engine.documentId())
+        document.undoManager?.undo()
+        try await eventually { document.engine.revision() == baseline + 2 }
+        #expect(try document.engine.simpleStyle(layerId: layer) == initial)
+        #expect(document.isDocumentEdited, "Chronological Undo away from the saved edit is dirty")
+        #expect(other.engine.revision() == otherRevision)
+    }
+
+    @Test func excludedModelWrapperCannotIssueAnEditThroughTheActualSDKCatalog() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); defer { document.close() }
+        let layer = try lineFixture(document: document, root: root)
+        let before = try document.engine.projectJson(); let revision = document.engine.revision()
+        let model = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "capability_registry_run", argumentsJSON:
+                #"{"id":"layer.style.set","arguments":{"layer_id":"\#(layer)","style":{}}}"#)]),
+            FakeTurn(steps: [.text("Unsupported model claim")]),
+        ])
+        model.composer = "Use capability_registry_run to replace this layer's style"; model.send()
+        try await eventually { !model.busy }
+        #expect(document.engine.revision() == revision)
+        #expect(try document.engine.projectJson() == before)
+        #expect(!model.rows.contains { $0.kind == .verified && $0.text.contains("Style changed") })
+        #expect(model.stage != .committing)
+    }
+
+    @Test func actualActiveConstraintKeepsPreviewChatReadOnly() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); defer { document.close() }
+        let layer = try lineFixture(document: document, root: root)
+        // A deterministic trusted-host fixture event, never a model argument or
+        // restored transcript. The normal exact #556 authorization path owns it.
+        let request: JSONValue = .object([
+            "operation_id": .string("agent.constraint.add"),
+            "arguments": .object(["record": .object([
+                "id": .string(""), "kind": .string("preserve_manual_labels"), "text": .string("Keep my labels"),
+                "value": .null, "scope": .object([
+                    "document_id": .string(document.engine.documentId()), "layer_ids": .array([]),
+                    "region": .null, "stale_layer_ids": .array([]),
+                ]),
+                "provenance": .object([
+                    "source": .string("user_explicit"), "event_id": .integer(9),
+                    "stated_at_revision": .integer(Int64(document.engine.revision())),
+                ]),
+                "lifetime": .object(["kind": .string("document"), "expires_at_revision": .null]), "active": .bool(true),
+            ])]),
+            "expected_revision": .integer(Int64(document.engine.revision())), "idempotency_key": .string("fixture-user-event-9"),
+        ])
+        let receipt = try JSONValue.parse(document.engine.authorizeUserConstraintRequest(requestJson: request.jsonText, userEventId: 9))
+        var authorized = try #require(request.objectValue)
+        authorized["approval_id"] = try #require(receipt["approval_id"])
+        #expect(Outcome.decode(try document.engine.invokeRequest(requestJson: JSONValue.object(authorized).jsonText)).tag == "success")
+        let revision = document.engine.revision(); let before = try document.engine.projectJson()
+        let model = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: #"{"layer_id":"\#(layer)","width":0.25}"#)]),
+            FakeTurn(steps: [.text("The preview cannot edit a constrained map.")]),
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The constrained map still has its river layer.")]),
+        ])
+        model.composer = "Use style_simple_set to make this river's stroke thinner"; model.send()
+        try await eventually { !model.busy }
+        #expect(document.engine.revision() == revision)
+        #expect(try document.engine.projectJson() == before)
+        #expect(model.rows.contains { $0.kind == .verified && $0.text.contains("active constraints") && $0.text.contains("cannot edit") })
+        #expect(!model.rows.contains { $0.kind == .verified && $0.text.contains("Style changed") })
+        model.composer = "List this map's layers"; model.send()
+        try await eventually { !model.busy }
+        #expect(model.rows.contains { $0.kind == .verified && $0.text.contains("layer.tree.list") })
+        #expect(document.engine.revision() == revision)
+    }
+
     @Test func actualDocumentRunnerAndHostingPanelStreamVerifiedReadAndReopenHistoryWithoutRunning() async throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let first = MapDocument(); let other = MapDocument(); defer { first.close(); other.close() }

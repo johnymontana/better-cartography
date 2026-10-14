@@ -62,6 +62,12 @@ whole-row filtering, retained evidence, exact full-scope passthrough, malformed
 metadata, omitted wrapper/deferred paths and the actual selected registry rows.
 They have **not run** during the Data #579 build window.
 
+Additional native SDK/Engine/router tests are drafted for a constant stroke edit
+whose real Agent-origin observer supplies dirty/Undo state, native Save/reopen,
+an excluded registry wrapper with no effect, and an actual trusted-host constraint
+that refuses edits while retaining inspection. These tests do not add Chat-owned
+Undo/dirty bookkeeping and are unrun until #637/#672/#504 are integrated.
+
 #637 owns actual binding/dispatch/replay/describe enforcement and scope retention
 across start/steer/model switch/recovery. The actual Rust active-constraint boundary,
 #44/#579 control integration and #504 native chronological Undo/dirty events remain
