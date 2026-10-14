@@ -8,9 +8,27 @@ import Testing
 /// The real engine's manifest through the bridge (#502): every row becomes a tool, names
 /// are unique, and the arguments the SDK cannot type are a pinned list.
 struct ManifestFixtureTests {
+    /// Compare structural JSON, not row counts: a packaged engine with the same number
+    /// of rows can still predate an argument or availability change. #filePath anchors
+    /// the fixture to this checkout under both SwiftPM and Xcode's test host.
+    static func currentManifest(from engine: Engine) throws -> CapabilityManifest {
+        let fixture = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../../../schemas/capabilities.json").standardized
+        let expectedJSON = try String(contentsOf: fixture, encoding: .utf8)
+        let actualJSON = engine.capabilitiesJson()
+        let matches = try JSONValue.parse(actualJSON) == JSONValue.parse(expectedJSON)
+        try #require(matches,
+            "The linked engine differs from \(fixture.path). Rebuild the engine bindings in this checkout before testing.")
+        return try CapabilityManifest(json: actualJSON)
+    }
+
+    @Test func theLinkedEngineMatchesTheCheckedInManifest() throws {
+        _ = try Self.currentManifest(from: Engine())
+    }
+
     @Test func everyManifestRowBecomesOneUniquelyNamedTool() throws {
         let engine = Engine()
-        let manifest = try CapabilityManifest.load(from: engine)
+        let manifest = try Self.currentManifest(from: engine)
         #expect(manifest.rows.count > 100)
         let (catalog, _) = try BridgeFixtures.catalog(invoker: engine)
         #expect(catalog.tools.count == manifest.rows.count)
@@ -41,7 +59,7 @@ struct ManifestFixtureTests {
     /// - values of any JSON type (`{}` or `true` schemas): a constraint's `value`
     ///   (`agent.constraint.add record`, `agent.constraint.set patch`), a reference's
     ///   `target` (`agent.reference.query conversation_refs`), an eval recipe step's
-    ///   `arguments` (`agent.eval_fixture.run recipe`), a whole eval task
+    ///   `arguments` (`agent.eval_fixture.run recipe`, `agent.eval_task.check recipe`), a whole eval task
     ///   (`agent.eval_task.check task`), a change-set step's `arguments`, which are
     ///   another row's (`agent.changeset.begin steps`, #44).
     ///
@@ -52,6 +70,7 @@ struct ManifestFixtureTests {
         "agent.constraint.add record",
         "agent.constraint.set patch",
         "agent.eval_fixture.run recipe",
+        "agent.eval_task.check recipe",
         "agent.eval_task.check task",
         "agent.reference.query conversation_refs",
         "host.context.set context",
@@ -59,13 +78,15 @@ struct ManifestFixtureTests {
     ]
 
     @Test func theFallbackListIsPinned() throws {
-        let (catalog, _) = try BridgeFixtures.catalog(invoker: Engine())
+        let engine = Engine()
+        let manifest = try Self.currentManifest(from: engine)
+        let turn = TurnContext(runID: UUID(), startingRevision: engine.currentRevision())
+        let catalog = try ToolCatalog(manifest: manifest, invoker: engine, turn: turn)
         let actual = catalog.fallbacks.map { "\($0.operationID) \($0.argument)" }.sorted()
         for fallback in catalog.fallbacks.sorted(by: { ($0.operationID, $0.argument) < ($1.operationID, $1.argument) }) {
             print("fallback: \(fallback.operationID) \(fallback.argument): \(fallback.reason)")
         }
         // Every free-form object argument of the manifest is a fallback, for that reason.
-        let manifest = try CapabilityManifest.load(from: Engine())
         let objects = Set(manifest.rows.flatMap { row in
             row.arguments.filter { $0.type == "object" }.map { "\(row.id) \($0.name)" }
         })
