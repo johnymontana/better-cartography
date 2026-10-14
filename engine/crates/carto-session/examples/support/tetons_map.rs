@@ -22,7 +22,8 @@ pub const LAYERS: [(&str, &str); 4] = [
     ("Towns", "vector"),
 ];
 pub const GOLDEN: &str = "tetons-relief";
-pub const SKIP: &str = "skipped tetons map: run `python3 testdata/tetons/fetch.py --fetch tetons-n44w111`";
+pub const SKIP: &str =
+    "skipped tetons map: run `python3 testdata/tetons/fetch.py --fetch tetons-n44w111`";
 const PRESET: &str = "swiss-generalization-v1-100000";
 /// Where recipe.sh pins the Colter Bay Village label (EPSG:4326, the layer's
 /// CRS): automatic placement finds no room for it beside Jackson Lake.
