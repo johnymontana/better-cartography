@@ -1,5 +1,9 @@
 # #541 Resume interrupted Hugging Face model downloads from the interrupted offset
 
+**2026-10-14 qualification update:** the owner-approved real cancellation and
+two-process SIGKILL runs now pass; see the measured results appended below.
+The pending-permission sections remain as the historical PR #570 record.
+
 Follows #42 review round 3 (docs/m3/42-model-store.md, "Interrupted Hugging Face
 download"). That round measured a 2.26 GB `model.safetensors`, cancelled at 20.7 %, that
 restarted from byte zero.
@@ -247,3 +251,20 @@ catalog SHA-256 still gates `goLive`. Deterministic coverage is `HubTransportTes
 (14 tests, using `FakeHubProtocol`). The measured Hugging Face cancel run and two-process
 kill run wait for the owner's permission (docs/m3/541-hub-resume.md). #42's
 resumable-download task stays unticked until then.
+
+## Measured qualification completed — #576, 2026-10-14
+
+The owner approved both real downloads in the takeover chat. On Apple M3 Max,
+64 GiB, macOS 27.0.1, pinned weights of 2,263,022,417 bytes resumed from exactly
+453,149,703 bytes after cancellation and 458,295,563 bytes in a new process after
+SIGKILL. The CDN received the exact saved-offset `Range` and returned HTTP 206
+with matching `Content-Range` in both modes. Only the remainders were written;
+both files matched the catalog SHA-256. Resume durations were 36.624221 and
+25.993359 seconds respectively. The process-kill runner crash was deliberate;
+the separate resume process passed.
+
+Full commands, source/build hashes, timings, safe log excerpts and assertions
+are in [#576 evidence](576-measured-hub-resume.md) and
+[machine-readable measurements](576-hub-resume-results.json). These results
+supersede the historical pending qualification and permit the owner-approved
+#42 task/changelog update when the measured-evidence PR merges.
