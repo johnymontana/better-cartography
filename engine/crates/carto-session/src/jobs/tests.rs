@@ -283,11 +283,14 @@ fn raster_export_job_reports_queued_running_completed_with_outputs() {
             published: true
         }]
     );
-    // Only the terminal event carries outputs.
+    // Issued work may report its planned output; only verified completion
+    // marks it published.
     assert!(
-        events[..events.len() - 1]
+        events[..events.len() - 1].iter().all(|e| e
+            .job
+            .outputs
             .iter()
-            .all(|e| e.job.outputs.is_empty())
+            .all(|output| !output.published))
     );
     // The event is the record flattened, with its sequence.
     let json = serde_json::to_value(events.last().unwrap()).unwrap();
@@ -347,7 +350,10 @@ fn cancel_is_acknowledged_before_teardown_and_leaves_no_file_or_late_event() {
     let acknowledged = session.job_record(id.as_str()).unwrap();
     assert_eq!(acknowledged.state, JobState::Cancelling);
     assert!(acknowledged.cancel_requested);
-    assert!(path.exists(), "teardown has not run yet");
+    assert!(
+        !path.exists(),
+        "preparation stays private before final issuance"
+    );
     // A second cancel is still acknowledged and changes nothing.
     assert!(session.cancel_job(id.as_str()).unwrap());
     release.send(()).unwrap();
@@ -1641,6 +1647,11 @@ fn physical_handle_survives_logical_unknown_and_actual_issued_callback_updates_o
     let actual = registry.record(&id).unwrap();
     assert_eq!(actual.state, JobState::Completed);
     assert_eq!(actual.result.as_ref().unwrap()["saved"], true);
+    assert_eq!(
+        original_observer.events().last().unwrap().job.state,
+        JobState::Completed
+    );
+    assert!(replacement_observer.events().is_empty());
     assert!(
         registry
             .retirement_snapshot()
@@ -1656,4 +1667,77 @@ fn physical_handle_survives_logical_unknown_and_actual_issued_callback_updates_o
     assert!(
         matches!(reopened.jobs().register(JobSpec::export("document.save", request)).unwrap(), JobTicket::Existing(record) if record.state == JobState::Completed && record.id.as_str() == id)
     );
+}
+
+#[test]
+fn closed_issued_callbacks_survive_terminal_ring_eviction_until_actual_handle_drop() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut session = Session::new("Many issued callbacks");
+    session.set_job_journal_directory(Some(directory.path().to_path_buf()));
+    let registry = session.jobs();
+    let recorder = Arc::new(Recorder::default());
+    registry.set_observer(Some(recorder.clone()));
+    let mut handles = Vec::new();
+    for index in 0..(TERMINAL_RECORDS + 6) {
+        let handle = new_handle(
+            registry
+                .register(JobSpec::export(
+                    "document.save",
+                    JobRequest {
+                        idempotency_key: Some(format!("issued-ring-{index}")),
+                        ..Default::default()
+                    },
+                ))
+                .unwrap(),
+        );
+        handle.start().unwrap();
+        handle.mark_external_issued();
+        handles.push(handle);
+    }
+    let first = handles[0].id().to_string();
+    registry.close();
+    assert_eq!(
+        registry.record(&first).unwrap().state,
+        JobState::UnknownEffect
+    );
+    assert_eq!(
+        registry.retirement_snapshot().physical_live_job_ids.len(),
+        TERMINAL_RECORDS + 6
+    );
+    let callback = handles.remove(0);
+    callback
+        .finish(
+            Ok(()),
+            Vec::new(),
+            Some(serde_json::json!({"verified":true})),
+        )
+        .unwrap();
+    assert!(
+        recorder
+            .events()
+            .iter()
+            .any(|event| event.job.id.as_str() == first && event.job.state == JobState::Completed)
+    );
+    let journal = crate::job_journal::JobJournal::read_all(directory.path(), session.document_id());
+    assert!(
+        journal
+            .iter()
+            .any(|record| record.id.as_str() == first && record.state == JobState::Completed)
+    );
+    assert!(
+        registry.record(&first).is_none(),
+        "evicted record ends when its actual handle drops"
+    );
+    for handle in handles {
+        handle.finish(Ok(()), Vec::new(), None).unwrap();
+    }
+    assert!(
+        registry
+            .retirement_snapshot()
+            .physical_live_job_ids
+            .is_empty()
+    );
+    let table = registry.shared.lock();
+    assert!(table.physically_retained_terminal.is_empty());
+    assert_eq!(table.jobs.len(), TERMINAL_RECORDS);
 }

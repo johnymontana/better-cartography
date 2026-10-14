@@ -235,7 +235,7 @@ impl Session {
                         recovery_directory: staging_path,
                     });
                 }
-                return Err(error.into());
+                return Err(error);
             }
         };
         // Retired connections/temp directories and their possible I/O are

@@ -138,10 +138,9 @@ impl Session {
         columns: Option<&[String]>,
         prefix: Option<&str>,
     ) -> Result<Vec<(String, String)>, SessionError> {
-        let command =
+        let mut command =
             self.join_command(id, path, key, other_key, columns, prefix, String::new())?;
-        Ok(command
-            .columns
+        Ok(std::mem::take(&mut command.columns)
             .into_iter()
             .map(|(source, target, _)| (source, target))
             .collect())
@@ -571,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn successful_and_rejected_joins_invalidate_export_snapshots() {
+    fn committed_joins_invalidate_snapshots_and_rejected_private_candidates_preserve_them() {
         let Some((mut session, id, dir)) = project() else {
             return;
         };
@@ -592,13 +591,15 @@ mod tests {
                 succeeds
             );
             let stale = Err(SessionError::Other("stale column binding".into()));
-            assert_eq!(
-                session
-                    .complete_svg_export(version, &stale)
-                    .unwrap_err()
-                    .to_string(),
-                "Map data changed during export; try again"
-            );
+            let validation = session.complete_svg_export(version, &stale);
+            if succeeds {
+                assert_eq!(
+                    validation.unwrap_err().to_string(),
+                    "Map data changed during export; try again"
+                );
+            } else {
+                validation.unwrap();
+            }
         }
     }
 

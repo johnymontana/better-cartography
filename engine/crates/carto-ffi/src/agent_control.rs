@@ -566,13 +566,11 @@ mod tests {
             let engine = engine.clone();
             let gate = gate.clone();
             std::thread::spawn(move || {
-                engine
-                    .with(|session| {
-                        gate.wait();
-                        gate.wait();
-                        session.load_project_json(&json)
-                    })
-                    .unwrap()
+                engine.with(|session| {
+                    gate.wait();
+                    gate.wait();
+                    session.load_project_json(&json)
+                })
             })
         };
         gate.wait();
@@ -589,15 +587,25 @@ mod tests {
         // Always release entered work, even in a negative control that wrongly
         // makes the cached accessor wait on Engine.session.
         gate.wait();
-        worker.join().unwrap();
+        let late_replacement = worker.join().unwrap();
         closer.join().unwrap();
         let old = acknowledged
             .expect("Close token capture/revocation cannot wait for entered engine work");
+        assert!(
+            late_replacement.is_err(),
+            "entered legacy read cannot publish after close wins"
+        );
         assert_eq!(engine.document_id(), original);
+        assert!(engine.close_agent_document_resources(old));
+        let engine = Engine::new();
+        let json = engine.project_json().unwrap();
+        let original = engine.document_id();
+        let old = engine.document_lifecycle_control();
+        engine.load_project_json(json).unwrap();
+        old.invalidate();
         assert!(!engine.close_agent_document_resources(old.clone()));
         let current = engine.document_lifecycle_control();
         assert!(!old.control.same_document(&current.control));
-        // Observable native authoring state remains alive in the replacement.
         let error = engine
             .begin_terrain_edit(uuid::Uuid::new_v4().to_string())
             .err()

@@ -523,6 +523,10 @@ struct Table {
     /// so canvas churn never evicts an export's or import's record (and the
     /// idempotency key it answers).
     terrain_terminal: VecDeque<(u64, JobId)>,
+    // Ring eviction cannot discard the original record of an issued callback
+    // which is still physically owned. Its final result is reconciled once;
+    // the actual handle Drop removes this exceptional retention.
+    physically_retained_terminal: VecDeque<(u64, JobId)>,
     sequence: u64,
     /// Mirrored terrain renders by (layer, request id).
     terrain: HashMap<(LayerId, String), JobId>,
@@ -635,8 +639,12 @@ impl Table {
                 None
             };
             self.live.retain(|live| live != id);
-            if let Some((_, old)) = evicted {
-                self.jobs.remove(&old);
+            if let Some((sequence, old)) = evicted {
+                if self.physical_live.contains_key(&old) {
+                    self.physically_retained_terminal.push_back((sequence, old));
+                } else {
+                    self.jobs.remove(&old);
+                }
             }
         }
         self.emit(id);
@@ -671,6 +679,7 @@ impl Table {
             .terminal
             .iter()
             .chain(self.terrain_terminal.iter())
+            .chain(self.physically_retained_terminal.iter())
             .collect();
         ended.sort_by_key(|(sequence, _)| *sequence);
         ended
@@ -686,6 +695,7 @@ impl Table {
             .collect()
     }
 
+    #[cfg(test)]
     fn insert(&mut self, record: JobRecord, entry: (Option<CancelHook>, bool)) -> JobId {
         let id = record.id.clone();
         self.jobs.insert(
@@ -836,6 +846,14 @@ impl Shared {
 /// engine lock.
 pub struct JobRegistry {
     shared: Arc<Shared>,
+}
+
+impl std::fmt::Debug for JobRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JobRegistry")
+            .field("registry_id", &self.shared.registry_id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for JobRegistry {
@@ -994,6 +1012,22 @@ impl JobRegistry {
             };
             let id_string = record.id.to_string();
             let mut prepared = Some(table.prepare_registration(record, spec.on_cancel, held));
+            let owned_job = match owner {
+                Some((registry, control)) => {
+                    match control.prepare_owned_job(registry, &id_string) {
+                        Ok(prepared) => Some(prepared),
+                        Err(error) => {
+                            drop(table);
+                            drop(prepared);
+                            if let Some((hook, spec, identity)) = abort {
+                                hook.registration_aborted(&spec, &identity);
+                            }
+                            return Err(error);
+                        }
+                    }
+                }
+                None => None,
+            };
             let registration_owner = table.hook_registration.clone();
             let registration_permit = registration_owner.as_ref().map(|owner| {
                 owner
@@ -1007,6 +1041,7 @@ impl JobRegistry {
             {
                 drop(registration_permit);
                 drop(table);
+                drop(owned_job);
                 drop(prepared);
                 if let Some((hook, spec, identity)) = abort {
                     hook.registration_aborted(&spec, &identity);
@@ -1015,16 +1050,14 @@ impl JobRegistry {
                     reason: "native registration retired".into(),
                 });
             }
-            let published = match owner {
-                Some((registry, control)) => {
-                    control.publish_owned_job(registry, &id_string, || {
-                        table.publish_registration(
-                            prepared
-                                .take()
-                                .expect("prepared registration is published once"),
-                        )
-                    })
-                }
+            let published = match owned_job {
+                Some(owned_job) => owned_job.publish(|| {
+                    table.publish_registration(
+                        prepared
+                            .take()
+                            .expect("prepared registration is published once"),
+                    )
+                }),
                 None => Ok(table.publish_registration(
                     prepared
                         .take()
@@ -1057,6 +1090,7 @@ impl JobRegistry {
                     hook_owner: registration_owner,
                     original_journal: table.journal.clone(),
                     original_observer: table.observer.clone(),
+                    publication_progress: Mutex::new(None),
                 }),
                 owner_lease,
             )
@@ -1860,7 +1894,22 @@ struct PhysicalJobLease {
 }
 impl Drop for PhysicalJobLease {
     fn drop(&mut self) {
-        self.shared.lock().physical_live.remove(&self.id);
+        let mut table = self.shared.lock();
+        table.physical_live.remove(&self.id);
+        let retained = table
+            .physically_retained_terminal
+            .iter()
+            .any(|(_, id)| id == &self.id);
+        let displaced = if retained {
+            table
+                .physically_retained_terminal
+                .retain(|(_, id)| id != &self.id);
+            table.jobs.remove(&self.id)
+        } else {
+            None
+        };
+        drop(table);
+        drop(displaced);
     }
 }
 
@@ -1873,6 +1922,7 @@ pub struct JobHandle {
     hook_owner: Option<Arc<JobHookRegistration>>,
     original_journal: Option<Arc<JobJournal>>,
     original_observer: Option<Arc<dyn JobObserver>>,
+    publication_progress: Mutex<Option<JobProgress>>,
     // Drop last, after callback/journal owners; also runs during unwinding.
     #[allow(dead_code)]
     physical: PhysicalJobLease,
@@ -2132,7 +2182,16 @@ impl JobHandle {
         outputs: Vec<JobOutput>,
         recovery_directory: Option<PathBuf>,
     ) {
-        self.shared.lock().advance(&self.id, |record| {
+        let mut table = self.shared.lock();
+        let previous = table
+            .jobs
+            .get(&self.id)
+            .and_then(|entry| entry.record.progress.clone());
+        *self
+            .publication_progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = previous;
+        table.advance(&self.id, |record| {
             record.progress = Some(JobProgress {
                 stage: "external-effect-issued".into(),
                 done: 0,
@@ -2141,6 +2200,7 @@ impl JobHandle {
             record.outputs = outputs;
             record.recovery_directory = recovery_directory;
         });
+        drop(table);
         self.shared.deliver();
     }
 
@@ -2178,8 +2238,16 @@ impl JobHandle {
             }) => Some(recovery_directory.clone()),
             _ => None,
         };
+        let prior_progress = self
+            .publication_progress
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         self.end(|r| {
             r.state = state;
+            if state == JobState::Completed && prior_progress.is_some() {
+                r.progress = prior_progress;
+            }
             r.diagnostic = diagnostic;
             r.outputs = outputs;
             r.result = value;

@@ -217,7 +217,8 @@ final class DocumentNativeHostAdapter {
                        !document.engine.listLayers().contains(where: { $0.id == layer }) {
                         return .completed(result:.object(["outcomes":.array(results),"complete":.bool(false)]),summary:"The recorded import no longer has a layer in this document; no file was imported again")
                     }
-                    if operation == "data.file.import", revision != expected { document.registerEngineUndo(actionName:"Import “\(file.lastPathComponent)”") }
+                    // The Agent change-event observer registers this actual
+                    // History step once; the picker never adds a second undo.
                     else if operation == "asset.file.import" { document.markDocumentNonUndoableChange() }
                     expected=revision
                     document.changed()

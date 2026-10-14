@@ -228,9 +228,6 @@ impl AgentNativeEffectProof {
         self.control.epoch.finish_invalidation();
         NativeEffectAdmission::Issued
     }
-    pub(crate) fn publication_epoch(&self) -> Arc<AgentEpoch> {
-        self.control.epoch.clone()
-    }
     pub(crate) fn operation_id(&self) -> &str {
         &self.state.operation_id
     }
@@ -256,10 +253,10 @@ impl AgentNativeEffectProof {
         }
         match self.clock.claim_once(self.version, &self.state.issued) {
             Ok(true) => {
-                if let Some(checkpoint) = self.state.checkpoint.get() {
-                    if !checkpoint.initial_package {
-                        checkpoint.mark_issued();
-                    }
+                if let Some(checkpoint) = self.state.checkpoint.get()
+                    && !checkpoint.initial_package
+                {
+                    checkpoint.mark_issued();
                 }
                 permit.published();
                 NativeEffectAdmission::Issued
@@ -347,12 +344,11 @@ impl AgentRunControl {
         AgentApprovalOwner(Arc::downgrade(&self.state))
     }
 
-    pub(crate) fn publish_owned_job<T>(
-        &self,
+    pub(crate) fn prepare_owned_job<'a>(
+        &'a self,
         registry: &Arc<JobRegistry>,
         id: &str,
-        publish: impl FnOnce() -> T,
-    ) -> Result<T, SessionError> {
+    ) -> Result<PreparedOwnedJob<'a>, SessionError> {
         let ownership = (Arc::downgrade(registry), id.to_string());
         let mut jobs = self
             .state
@@ -365,17 +361,37 @@ impl AgentRunControl {
             ));
         }
         jobs.reserve(1);
-        // The registry table and this metadata slot are already acquired. The
-        // callback performs only prepared queue insertion, never admission/I/O.
-        let mut permit = self.state.commit.admit()?;
+        Ok(PreparedOwnedJob {
+            control: &self.state.commit,
+            jobs,
+            ownership,
+        })
+    }
+}
+
+pub(crate) struct PreparedOwnedJob<'a> {
+    control: &'a CommitControl,
+    jobs: std::sync::MutexGuard<'a, Vec<(Weak<JobRegistry>, String)>>,
+    ownership: (Weak<JobRegistry>, String),
+}
+impl PreparedOwnedJob<'_> {
+    pub(crate) fn publish<T>(mut self, publish: impl FnOnce() -> T) -> Result<T, SessionError> {
+        let mut permit = self.control.admit()?;
         let result = publish();
-        jobs.push(ownership);
+        self.jobs.push(self.ownership);
         permit.published();
         Ok(result)
     }
 }
 
 impl AgentEpoch {
+    pub(crate) fn mark_invalidated(&self) {
+        self.invalidated.store(true, Ordering::Release);
+    }
+    pub(crate) fn is_invalidated(&self) -> bool {
+        self.invalidated.load(Ordering::Acquire)
+    }
+
     pub(crate) fn publication(&self) -> std::sync::MutexGuard<'_, ()> {
         self.publication
             .lock()
@@ -388,7 +404,7 @@ impl AgentEpoch {
         }
         self.finish_invalidation();
     }
-    fn finish_invalidation(&self) {
+    pub(crate) fn finish_invalidation(&self) {
         let controls = std::mem::take(
             &mut *self
                 .controls
@@ -438,6 +454,8 @@ impl Session {
         scope: &str,
         mark_owned_issued: impl FnOnce(&mut Self) -> T,
     ) -> Result<T, Outcome> {
+        let epoch = self.agent_epoch.clone();
+        let _epoch = epoch.publication();
         self.check_agent_control(control, scope)?;
         let previous = self.active_agent_control.replace(control.clone());
         let result = self
@@ -445,6 +463,17 @@ impl Session {
             .map_err(|_| Outcome::Cancelled { job_id: None });
         self.active_agent_control = previous;
         result
+    }
+
+    pub(crate) fn claim_manual_external_effect<T>(
+        &self,
+        publish: impl FnOnce() -> T,
+    ) -> Result<T, SessionError> {
+        let _epoch = self.agent_epoch.publication();
+        if self.agent_epoch.invalidated.load(Ordering::Acquire) {
+            return Err(SessionError::Cancelled);
+        }
+        Ok(publish())
     }
 
     /// Exact native decision, bound atomically to the run's session incarnation.
@@ -1150,7 +1179,7 @@ mod tests {
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("must-not-exist");
-        let request = InvokeRequest::new("document.package.save", json!({"path":missing}));
+        let request = InvokeRequest::new("export.raster.run", json!({"path":missing}));
         assert!(
             matches!(session.invoke_agent_controlled(&control,request),Outcome::Unavailable {ref owner,..} if owner.as_deref()==Some("#579"))
         );

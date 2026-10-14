@@ -703,7 +703,7 @@ fn native_registration_retains_prior_registry_and_close_never_waits_for_entered_
     let receipt = engine.attach_job_registration(None, None);
     let first = receipt.job_admission_snapshot().registry_id;
     let project = engine.project_json().unwrap();
-    engine.load_project_json(project.clone()).unwrap();
+    engine.new_project("Real replacement".into()).unwrap();
     let before_close = receipt.job_retirement_snapshots();
     assert_eq!(before_close.len(), 1);
     assert_ne!(before_close[0].registry_id, first);

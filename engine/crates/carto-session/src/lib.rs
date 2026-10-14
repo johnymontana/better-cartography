@@ -17,7 +17,7 @@ use carto_core::display_list::{
     BlendMode, DisplayList, FeatureRef as DrawnFeature, Group, Item, TextItem,
 };
 use carto_core::library;
-use carto_core::package::{self, Manifest, PackageError};
+use carto_core::package::{Manifest, PackageError};
 use carto_core::{
     Asset, Assets, Crs, Layer, LayerId, LayerKind, Project, RasterSource, RasterStyle,
     VectorSource, VectorStyle, View,
@@ -1661,10 +1661,23 @@ impl Session {
             gate.wait();
         }
         let proof = self.active_native_document_effect.clone();
-        let epoch = proof
-            .as_ref()
-            .map(AgentNativeEffectProof::publication_epoch);
-        let publication = epoch.as_ref().map(|epoch| epoch.publication());
+        let epoch = self.agent_epoch.clone();
+        let publication = epoch.publication();
+        if epoch.is_invalidated() {
+            drop(publication);
+            self.jobs.resume_after_failed_replacement();
+            let message = proof.as_ref().map_or_else(
+                || "Document incarnation closed before replacement publication".into(),
+                |proof| {
+                    Outcome::Denied {
+                        reason_code: "host.document_closed_or_replaced".into(),
+                        scope: proof.operation_id().into(),
+                    }
+                    .to_json()
+                },
+            );
+            return Err(SessionError::Other(message));
+        }
         if let Some(proof) = &proof
             && let Err(refusal) = self.probe_native_effect(proof, proof.operation_id())
         {
@@ -1811,15 +1824,48 @@ impl Session {
     /// Replace the project model (used by the app's document loading). The
     /// undo history is cleared.
     pub fn load_project_json(&mut self, json: &str) -> Result<(), SessionError> {
-        let project = Project::from_json(json)?;
+        let mut project = Project::from_json(json)?;
+        let epoch = self.agent_epoch.clone();
+        if epoch.is_invalidated() {
+            return Err(SessionError::Other("Document incarnation is closed".into()));
+        }
+        // All validation, authoring teardown and metadata copies precede the
+        // bounded owner move. Close acknowledgement never waits for this work.
         self.approvals.invalidate_trusted();
         self.close_terrain_authoring();
-        self.terrain_authoring = terrain::TerrainAuthoringState::default();
-        self.terrain_assets = TerrainAssetStore::default();
-        let (document, revision) = (self.project.document_id, self.project.revision);
-        self.history = History::new_at(project.revision);
-        self.project = project;
-        self.continue_revision(document, revision);
+        let authoring = terrain::TerrainAuthoringState::default();
+        let assets = TerrainAssetStore::default();
+        let mut history = History::new_at(project.revision);
+        if project.document_id == self.document_id() {
+            let base = project.revision.max(self.revision());
+            project.revision = base;
+            history = History::new_at(base + 1);
+            history.note_external_change(
+                &mut project,
+                "Replace document",
+                carto_core::command::ChangeSet::whole_document(),
+            );
+        }
+        let next_epoch = std::sync::Arc::new(agent_control::AgentEpoch::default());
+        let publication = epoch.publication();
+        if epoch.is_invalidated() {
+            drop(publication);
+            return Err(SessionError::Other(
+                "Document incarnation closed before JSON publication".into(),
+            ));
+        }
+        let displaced = (
+            std::mem::replace(&mut self.history, history),
+            std::mem::replace(&mut self.project, project),
+            std::mem::replace(&mut self.terrain_authoring, authoring),
+            std::mem::replace(&mut self.terrain_assets, assets),
+            std::mem::replace(&mut self.agent_epoch, next_epoch),
+        );
+        epoch.mark_invalidated();
+        drop(publication);
+        epoch.finish_invalidation();
+        self.changesets.document_replaced();
+        drop(displaced);
         self.scene.invalidate();
         self.sync_job_journal();
         Ok(())
@@ -4820,7 +4866,7 @@ mod tests {
 
         let package = dir.path().join("Map.bcarto");
         s.save_package(&package).unwrap();
-        let assets = package.join(package::ASSETS_DIR);
+        let assets = package.join(carto_core::package::ASSETS_DIR);
         assert_eq!(
             std::fs::read(assets.join("pin-2.svg")).unwrap(),
             PIN.as_bytes()
@@ -5188,7 +5234,7 @@ mod tests {
             .export_svg(&missing, 160, 100, &SvgExportOptions::default())
             .unwrap_err();
         assert!(
-            matches!(&err, SessionError::Write { path, .. } if *path == missing),
+            matches!(&err, SessionError::Write { path, .. } if Some(path.as_path()) == missing.parent()),
             "{err}"
         );
         assert!(err.to_string().starts_with("writing "), "{err}");

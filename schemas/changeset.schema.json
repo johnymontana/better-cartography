@@ -280,6 +280,16 @@
       "description": "A change-set: what was prepared and what happened to it.",
       "type": "object",
       "properties": {
+        "rollback_scope": {
+          "$ref": "#/$defs/ChangeSetRollbackScope",
+          "default": "document-only"
+        },
+        "recovery_directory": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "operation_id": {
           "type": "string"
         },
@@ -356,6 +366,13 @@
         "steps",
         "conflicts",
         "observed_revision"
+      ]
+    },
+    "ChangeSetRollbackScope": {
+      "description": "History/compensation restores document model and its working data. Issued\nfilesystem effects are separate jobs/checkpoints and are never undone by it.",
+      "type": "string",
+      "enum": [
+        "document-only"
       ]
     },
     "ChangeSetState": {

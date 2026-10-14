@@ -3438,6 +3438,8 @@ mod tests {
             record: ChangeSetRecord {
                 operation_id,
                 label: "Prepared ledger entry".into(),
+                rollback_scope: ChangeSetRollbackScope::DocumentOnly,
+                recovery_directory: None,
                 document_id: "document".into(),
                 prepared_revision: 0,
                 state,

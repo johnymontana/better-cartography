@@ -9,7 +9,7 @@ use std::{
     time::SystemTime,
 };
 
-use crate::{JobHandle, JobOutput, Session, SessionError};
+use crate::{JobHandle, JobOutput, JobSpec, JobTicket, Session, SessionError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DestinationBasis {
@@ -321,21 +321,24 @@ fn rename_pinned_with(
             },
         )
     };
-    #[cfg(not(target_os = "macos"))]
-    let result = if exchange {
-        return Err(SessionError::Other(
-            "Atomic pinned exchange requires macOS".into(),
-        ));
-    } else {
-        unsafe {
-            libc::renameat(
-                source.file.as_raw_fd(),
-                a.as_ptr(),
-                target.file.as_raw_fd(),
-                b.as_ptr(),
-            )
-        }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let result = unsafe {
+        libc::renameat2(
+            source.file.as_raw_fd(),
+            a.as_ptr(),
+            target.file.as_raw_fd(),
+            b.as_ptr(),
+            if exchange {
+                libc::RENAME_EXCHANGE
+            } else {
+                libc::RENAME_NOREPLACE
+            },
+        )
     };
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
+    let result = return Err(SessionError::Other(
+        "This platform has no audited atomic exclusive/exchange publisher".into(),
+    ));
     if result != 0 {
         return Err(io(destination, std::io::Error::last_os_error()));
     }
@@ -352,6 +355,9 @@ fn io(path: &Path, error: std::io::Error) -> SessionError {
 /// Retains candidate/old destination recovery until the actual publication is
 /// known. Destruction after an issued but uncompleted effect keeps recovery;
 /// ordinary preparation failure/cancellation deletes the owned private stage.
+#[cfg(test)]
+type BeforeRename = Box<dyn FnOnce(&Path) + Send>;
+
 pub(crate) struct PublicationStage {
     destination: PathBuf,
     directory: Option<tempfile::TempDir>,
@@ -363,12 +369,13 @@ pub(crate) struct PublicationStage {
     finished: bool,
     created_parents: Vec<PathBuf>,
     #[cfg(test)]
-    before_rename: Option<Box<dyn FnOnce(&Path) + Send>>,
+    before_rename: Option<BeforeRename>,
     #[cfg(test)]
     fail_rename: bool,
     #[cfg(test)]
     fail_sync: bool,
 }
+#[derive(Debug)]
 pub(crate) struct PublicationFailure {
     pub error: SessionError,
     pub published: bool,
@@ -465,18 +472,20 @@ impl PublicationStage {
         }
         Ok(())
     }
-    pub(crate) fn publish(&mut self) -> Result<(), PublicationFailure> {
+    pub(crate) fn publish(&mut self) -> Result<(), Box<PublicationFailure>> {
         if !self.issued {
-            return Err(PublicationFailure {
+            return Err(Box::new(PublicationFailure {
                 error: SessionError::Other("External publication was not admitted".into()),
                 published: false,
                 recovery_directory: None,
-            });
+            }));
         }
-        let _publication = publication_lock(&mut || false).map_err(|error| PublicationFailure {
-            error: io(&self.destination, error),
-            published: false,
-            recovery_directory: None,
+        let _publication = publication_lock(&mut || false).map_err(|error| {
+            Box::new(PublicationFailure {
+                error: io(&self.destination, error),
+                published: false,
+                recovery_directory: None,
+            })
         })?;
         let result = (|| {
             self.verify_basis()?;
@@ -531,11 +540,11 @@ impl PublicationStage {
                 {
                     let recovery = self.directory.take().map(tempfile::TempDir::keep);
                     self.finished = true;
-                    Err(PublicationFailure {
+                    Err(Box::new(PublicationFailure {
                         error,
                         published: true,
                         recovery_directory: recovery,
-                    })
+                    }))
                 } else {
                     // No rename/exchange succeeded. Owned private output is
                     // safe to remove; actual failure is not a clean Stop.
@@ -548,11 +557,11 @@ impl PublicationStage {
                             self.created_parents
                         ))
                     };
-                    Err(PublicationFailure {
+                    Err(Box::new(PublicationFailure {
                         error,
                         published: false,
                         recovery_directory: None,
-                    })
+                    }))
                 }
             }
         }
@@ -588,8 +597,10 @@ impl Session {
             })
             .map_err(|_| SessionError::Cancelled)?;
         } else {
-            stage.mark_issued();
-            handle.mark_external_issued();
+            self.claim_manual_external_effect(|| {
+                stage.mark_issued();
+                handle.mark_external_issued();
+            })?;
         }
         handle.record_external_issued(stage.outputs(), Some(stage.recovery_directory()));
         Ok(())
@@ -747,7 +758,8 @@ mod tests {
                 |_| json!(null),
                 |_, _| {}
             ),
-            Err(SessionError::Cancelled)
+            Err(SessionError::Cancelled
+                | SessionError::Command(carto_core::command::CommandError::Cancelled))
         ));
         assert!(!later.exists());
     }

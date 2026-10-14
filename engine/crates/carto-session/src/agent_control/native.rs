@@ -1065,10 +1065,11 @@ mod tests {
         let proof = blank_proof(&mut session, &control, "same-uuid-replace");
         assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
         session.load_project_json(&before).unwrap();
+        let replaced = session.project_json().unwrap();
         assert!(
             matches!(session.apply_native_document_effect(&proof,None),Outcome::Denied{ref reason_code,..} if reason_code=="host.document_closed_or_replaced")
         );
-        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.project_json().unwrap(), replaced);
     }
     #[test]
     fn issued_native_replacement_is_authoritative_after_stop_but_never_applies_twice() {
@@ -1131,8 +1132,9 @@ mod tests {
             .begin_agent_run(&session.document_id().to_string())
             .unwrap();
         let replacement = blank_proof(&mut session, &control, "close-replacement");
+        let revision = session.revision();
         let request = |key: &str| InvokeRequest {
-            expected_revision: Some(session.revision()),
+            expected_revision: Some(revision),
             idempotency_key: Some(key.into()),
             ..InvokeRequest::new("host.document.save", json!({}))
         };
@@ -1625,7 +1627,10 @@ mod tests {
         };
         let mut newer = older.clone();
         newer.view_extent = crate::Bbox::new(10., 10., 20., 20.);
-        session.set_native_host_context(newer).unwrap();
+        assert!(matches!(
+            session.set_native_host_context(newer, revision),
+            Outcome::Success { .. } | Outcome::Unchanged { .. }
+        ));
         assert_eq!(session.revision(), revision);
         let before = serde_json::to_value(session.host_context().unwrap()).unwrap();
         let outcome = session.set_native_host_context_for_effect(&proof, older);

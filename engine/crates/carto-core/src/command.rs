@@ -407,6 +407,10 @@ impl History {
             for cmd in t.commands.iter_mut().rev() {
                 if let Err(error) = cmd.revert(project) {
                     self.commit(project, CommitKind::Apply, &t);
+                    // The actual state diverged from the saved redo basis.
+                    // The unused publication closure has already released its
+                    // DataLink slot; destructors run outside any commit permit.
+                    self.redo.clear();
                     return Err(error);
                 }
             }
@@ -2078,6 +2082,28 @@ mod tests {
         });
         assert_eq!(p.revision, 2);
         assert!(h.take_committed().is_empty());
+    }
+
+    #[test]
+    fn failed_transaction_compensation_invalidates_the_old_redo_basis() {
+        let mut project = Project::new("Integrity");
+        let mut history = History::new();
+        let id = add(&mut history, &mut project, "A");
+        history
+            .execute(&mut project, Box::new(RenameLayer::new(id, "Redo")))
+            .unwrap();
+        history.undo(&mut project).unwrap();
+        assert!(history.can_redo());
+        let before = project.revision;
+        let result =
+            history.transaction(&mut project, "Failed compensation", |history, project| {
+                history.execute(project, Box::new(RenameStuck(id)))?;
+                history.execute(project, Box::new(Fails))
+            });
+        assert!(result.is_err());
+        assert_eq!(project.revision, before + 1);
+        assert_eq!(project.layer(id).unwrap().name, "Stuck");
+        assert!(!history.can_redo());
     }
 
     /// Moving a layer into or out of a group bumps that group's revision,
