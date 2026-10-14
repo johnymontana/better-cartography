@@ -10517,7 +10517,7 @@ pub use revision::{
 mod agent_control;
 mod invoke;
 mod native_host;
-pub use agent_control::AgentRunControl;
+pub use agent_control::{AgentNativeEffectProof, AgentRunControl, NativeEffectAdmission};
 pub use invoke::{InvokeRequest, Outcome, ValidationProblem};
 pub use native_host::NativeHostPreparation;
 

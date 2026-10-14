@@ -62,6 +62,16 @@ with an identical project UUID cannot use one.
   render-control paths need their own #44 admission. Native/CLI implementations
   remain usable through their existing declared contracts. These refusals are
   temporary integration work, not completion of the M3 coverage gate.
+- Native issuance is prepared off MainActor as an opaque one-use proof of the
+  normalized request, document incarnation, revision and host subeffect key.
+  `claim()` uses only the run gate and a tiny authoritative revision clock, with
+  no Engine.session lock. History advances the clock at final Apply/Undo/Redo/
+  external publication; short state publications advance its generation without
+  inventing a project revision. Observer delays cannot make an old proof current.
+  Actual engine New/Open/Revert effects still call `validate_native_effect` under
+  serialization before mutation. A manual commit after claim is preserved. Save
+  retains its bound snapshot and actual callback contract; claim linearizes
+  issuance and never holds a mutex through AppKit or filesystem I/O.
 
 ## Host API
 
@@ -78,6 +88,10 @@ try engine.invokeAgentRequestControlled(control: control, requestJson: exactRequ
 try engine.grantAgentApproval(control: control, approvalId: pendingID)
 engine.revokeAgentApproval(control: control, approvalId: unusedID)
 engine.revokeAgentApprovals(control: control) // deferred cleanup, exact owner only
+try engine.prepareNativeHostRequestControlled(control: control, requestJson: request)
+let proof = try engine.prepareNativeEffect(control: control,
+    requestJson: request, effectKey: hostSubeffectKey) // off MainActor
+proof.claim() // typed issued/stopped/replaced/stale/state-changed/already-issued
 ```
 
 These are declared Rust/UniFFI signatures; regenerated Swift bindings and their
@@ -89,8 +103,9 @@ handles forward controlled child imports and approvals. UI state never holds thi
 authority. Already-issued NSDocument saves keep #629's actual callback semantics.
 `NativeHostRunInvoker` declares the private Swift invocation/preparation/approval
 surface; its concrete Engine binding retains the control and queues cleanup after
-immediate Stop. Controlled native preparation/issuance APIs still need integration
-with the final #629 source; the declaration is not a generated-binding receipt.
+immediate Stop. Its `prepareEffect` returns a `NativeHostEffectClaim`. These
+declarations still need integration with final #629 source and regenerated
+bindings; they are not a generated-binding receipt.
 
 Crate-private staged adapters can capture `active_agent_run`, validate with
 `check_agent_control`, and record only owned issued memory through
@@ -99,7 +114,9 @@ completion remains authoritative.
 
 ## Verification completed
 
-On this Mac, with immutable cache seeding and `CARGO_INCREMENTAL=0`:
+On original core guard head `3157b78f`, with immutable cache seeding and
+`CARGO_INCREMENTAL=0` (the subsequent revision-clock additions remain untested
+during the CI12 build hold):
 
 - Core formatting is clean; strict `cargo clippy -p carto-core --all-targets --
   -D warnings` passes (`/tmp/m3-44-core-clippy.log`).
@@ -122,6 +139,10 @@ On this Mac, with immutable cache seeding and `CARGO_INCREMENTAL=0`:
   commandless state refusal, identical replacement approval bindings, actual shared
   grant publication, old-cleanup/new-stage/new-replay ownership overlap, real gated
   registration/cancel callbacks, and FFI Stop storms while Rust owns Engine.session.
+- Subsequent clock/native-proof regressions are drafted, including actual held
+  manual application before publication, both claim/publication orders before
+  observer delivery, final mutation rejection, same-UUID replacement, one-use
+  claims, scope mismatch and commandless state invalidation. They are untested.
 - Full workspace fmt/Clippy/GPU-required tests, generated bindings and exact-train
   local CI remain required after the current CI12 benchmark hold.
 - #329 must acquire and use the actual control through its per-run host binding.

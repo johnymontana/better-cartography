@@ -4,6 +4,7 @@
 //! Only publication of a completed mutation does. A Stop therefore wins against
 //! any uncommitted application, or follows an already recorded real commit.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::CommandError;
@@ -15,6 +16,61 @@ pub struct CommitControl(Arc<Mutex<State>>);
 struct State {
     stopped: bool,
     published: u64,
+}
+
+/// Authoritative final publication version. Generation also distinguishes short
+/// commandless publications whose project revision intentionally stays the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RevisionVersion {
+    pub revision: u64,
+    pub generation: u64,
+}
+
+/// A native issuance proof reads this tiny clock without Engine.session. History
+/// updates it at actual publication, before any observer delivery; no SQL, I/O,
+/// command application, callback or destructor occurs while its mutex is held.
+#[derive(Debug, Clone, Default)]
+pub struct RevisionClock(Arc<Mutex<RevisionVersion>>);
+
+impl RevisionClock {
+    pub fn new(revision: u64) -> Self {
+        Self(Arc::new(Mutex::new(RevisionVersion {
+            revision,
+            generation: 0,
+        })))
+    }
+    pub fn version(&self) -> RevisionVersion {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    pub fn publish(&self, revision: u64) {
+        let mut version = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        version.revision = revision;
+        version.generation = version.generation.saturating_add(1);
+    }
+    /// The clock check and one-use claim share one bounded section. A manual
+    /// publication either precedes this claim or follows its issuance point.
+    pub fn claim_once(
+        &self,
+        expected: RevisionVersion,
+        claimed: &AtomicBool,
+    ) -> Result<bool, RevisionVersion> {
+        let actual = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *actual != expected {
+            return Err(*actual);
+        }
+        Ok(claimed
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok())
+    }
 }
 
 /// Owns only the short publication section. Drop it before callbacks or I/O.

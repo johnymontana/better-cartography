@@ -804,6 +804,7 @@ impl Session {
         };
         if approval.revision != revision {
             self.approvals.pending.remove(at);
+            self.approvals.agent_owners.remove(approval_id);
             return Err(PolicyError::Stale {
                 expected: approval.revision,
                 actual: revision,
@@ -854,10 +855,14 @@ impl Session {
         self.approvals
             .trusted
             .retain(|g| g.authorization.approval_id != approval_id);
-        before
+        let removed = before
             != self.approvals.pending.len()
                 + self.approvals.granted.len()
-                + self.approvals.trusted.len()
+                + self.approvals.trusted.len();
+        if removed {
+            self.history.revision_clock().publish(self.revision());
+        }
+        removed
     }
 
     /// Authorise the exact constraint action the user just typed, without a

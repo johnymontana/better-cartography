@@ -33,7 +33,7 @@ use crate::project::{LabelOverride, Layer, LayerId, LayerKind, Project, View};
 use crate::style::{RasterStyle, VectorStyle};
 
 mod control;
-pub use control::{CommitControl, CommitPermit};
+pub use control::{CommitControl, CommitPermit, RevisionClock, RevisionVersion};
 #[cfg(test)]
 mod cancel_tests;
 
@@ -246,9 +246,13 @@ pub struct History {
     /// Installed only for one host-bound agent invocation. Native and CLI edits
     /// keep ordinary history behavior; this is never serialized into a project.
     commit_control: Option<CommitControl>,
+    revision_clock: RevisionClock,
 }
 
 impl History {
+    pub fn revision_clock(&self) -> RevisionClock {
+        self.revision_clock.clone()
+    }
     pub fn set_commit_control(&mut self, control: Option<CommitControl>) -> Option<CommitControl> {
         std::mem::replace(&mut self.commit_control, control)
     }
@@ -267,6 +271,7 @@ impl History {
     pub fn new_at(revision: u64) -> Self {
         History {
             revision_baseline: revision,
+            revision_clock: RevisionClock::new(revision),
             ..Self::default()
         }
     }
@@ -335,6 +340,9 @@ impl History {
             changes,
             operation_id,
         });
+        // This is the final publication point, not the later take_committed or
+        // native observer delivery. Only two integers move under the clock lock.
+        self.revision_clock.publish(revision);
     }
 
     /// Revert and drop the commands of the open transaction, if any, so a

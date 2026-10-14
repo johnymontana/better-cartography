@@ -55,6 +55,50 @@ fn fixture() -> (Project, History, LayerId) {
 }
 
 #[test]
+fn native_revision_clock_updates_at_real_apply_undo_redo_and_external_publication() {
+    let (mut project, mut history, id) = fixture();
+    let clock = history.revision_clock();
+    let before = clock.version();
+    assert_eq!(before.revision, project.revision);
+    history
+        .execute(&mut project, Box::new(RenameLayer::new(id, "Manual green")))
+        .unwrap();
+    let applied = clock.version();
+    assert_eq!(applied.revision, before.revision + 1);
+    assert!(applied.generation > before.generation);
+    assert_eq!(
+        clock.claim_once(before, &AtomicBool::new(false)),
+        Err(applied)
+    );
+    // No committed events have been drained since the actual apply.
+    history.undo(&mut project).unwrap();
+    let undone = clock.version();
+    assert_eq!(undone.revision, applied.revision + 1);
+    history.redo(&mut project).unwrap();
+    let redone = clock.version();
+    assert_eq!(redone.revision, undone.revision + 1);
+    history.note_external_change(
+        &mut project,
+        "Identity",
+        ChangeSet::document(ChangeFacet::Document),
+    );
+    let external = clock.version();
+    assert_eq!(external.revision, redone.revision + 1);
+    assert_eq!(history.take_committed().len(), 4);
+    let once = AtomicBool::new(false);
+    assert_eq!(clock.claim_once(external, &once), Ok(true));
+    assert_eq!(clock.claim_once(external, &once), Ok(false));
+    clock.publish(external.revision);
+    let short_state = clock.version();
+    assert_eq!(short_state.revision, external.revision);
+    assert!(short_state.generation > external.generation);
+    assert_eq!(
+        clock.claim_once(external, &AtomicBool::new(false)),
+        Err(short_state)
+    );
+}
+
+#[test]
 fn stop_storm_wins_during_real_applied_command_before_commit() {
     for grouped in [false, true] {
         let (project, mut history, id) = fixture();

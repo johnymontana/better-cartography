@@ -14,10 +14,17 @@ public protocol NativeHostRunInvoker: Sendable {
                 expectedRevision: UInt64?, idempotencyKey: String?) throws -> String
     func invokeAuthorized(requestJSON: String) throws -> String
     func prepareNativeHostRequest(requestJSON: String) throws -> String
+    /// Prepare off MainActor. The proof's claim takes only tiny admission locks.
+    func prepareEffect(requestJSON: String, effectKey: String) throws -> any NativeHostEffectClaim
     func approve(approvalID: String) throws
     /// Removes only this binding's unused approval, including after Stop.
     func revoke(approvalID: String)
 }
+
+public protocol NativeHostEffectClaim: Sendable {
+    func claim() -> NativeEffectAdmission
+}
+extension NativeEffectProof: NativeHostEffectClaim {}
 
 public extension Engine {
     /// Called by the runner's private host factory for a fresh explicit run.
@@ -55,6 +62,9 @@ private final class EngineNativeHostRunInvoker: NativeHostRunInvoker, Sendable {
     }
     func prepareNativeHostRequest(requestJSON: String) throws -> String {
         try engine.prepareNativeHostRequestControlled(control: control, requestJson: requestJSON)
+    }
+    func prepareEffect(requestJSON: String, effectKey: String) throws -> any NativeHostEffectClaim {
+        try engine.prepareNativeEffect(control: control, requestJson: requestJSON, effectKey: effectKey)
     }
     func approve(approvalID: String) throws {
         _ = try engine.grantAgentApproval(control: control, approvalId: approvalID)

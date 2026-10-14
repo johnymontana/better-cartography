@@ -11,6 +11,43 @@ pub struct AgentRunControl {
     control: carto_session::AgentRunControl,
 }
 
+#[derive(uniffi::Enum)]
+pub enum NativeEffectAdmission {
+    Issued,
+    Stopped,
+    Replaced,
+    StaleRevision { expected: u64, actual: u64 },
+    StateChanged { revision: u64 },
+    AlreadyIssued,
+}
+
+#[derive(uniffi::Object)]
+pub struct NativeEffectProof {
+    pub(crate) proof: carto_session::AgentNativeEffectProof,
+}
+
+#[uniffi::export]
+impl NativeEffectProof {
+    /// No document engine lock: safe for the last native action admission on
+    /// MainActor. Issued callbacks report actual completion after this returns.
+    pub fn claim(&self) -> NativeEffectAdmission {
+        match self.proof.claim() {
+            carto_session::NativeEffectAdmission::Issued => NativeEffectAdmission::Issued,
+            carto_session::NativeEffectAdmission::Stopped => NativeEffectAdmission::Stopped,
+            carto_session::NativeEffectAdmission::Replaced => NativeEffectAdmission::Replaced,
+            carto_session::NativeEffectAdmission::StaleRevision { expected, actual } => {
+                NativeEffectAdmission::StaleRevision { expected, actual }
+            }
+            carto_session::NativeEffectAdmission::StateChanged { revision } => {
+                NativeEffectAdmission::StateChanged { revision }
+            }
+            carto_session::NativeEffectAdmission::AlreadyIssued => {
+                NativeEffectAdmission::AlreadyIssued
+            }
+        }
+    }
+}
+
 #[uniffi::export]
 impl AgentRunControl {
     /// Immediate commit revocation; never acquires the document engine lock.
@@ -27,6 +64,38 @@ impl AgentRunControl {
 
 #[uniffi::export]
 impl Engine {
+    pub fn prepare_native_host_request_controlled(
+        &self,
+        control: Arc<AgentRunControl>,
+        request_json: String,
+    ) -> Result<String, EngineError> {
+        let request = match InvokeRequest::from_request_json(&request_json) {
+            Ok(request) => request,
+            Err(outcome) => return Ok(serde_json::json!({"outcome":outcome}).to_string()),
+        };
+        self.with(|session| {
+            serde_json::to_string(
+                &session.prepare_native_host_request_controlled(&control.control, request),
+            )
+            .map_err(Into::into)
+        })
+    }
+
+    pub fn prepare_native_effect(
+        &self,
+        control: Arc<AgentRunControl>,
+        request_json: String,
+        effect_key: String,
+    ) -> Result<Arc<NativeEffectProof>, EngineError> {
+        let request = InvokeRequest::from_request_json(&request_json)
+            .map_err(|outcome| EngineError::Failed(outcome.to_json()))?;
+        let proof = self
+            .with(|session| {
+                Ok(session.prepare_native_effect(&control.control, request, &effect_key))
+            })?
+            .map_err(|outcome| EngineError::Failed(outcome.to_json()))?;
+        Ok(Arc::new(NativeEffectProof { proof }))
+    }
     pub fn revoke_agent_approval(
         &self,
         control: Arc<AgentRunControl>,

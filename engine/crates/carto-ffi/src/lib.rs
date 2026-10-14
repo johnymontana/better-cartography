@@ -14,7 +14,7 @@ mod terrain_runtime;
 pub use terrain_runtime::*;
 mod agent_control;
 mod changeset;
-pub use agent_control::AgentRunControl;
+pub use agent_control::{AgentRunControl, NativeEffectAdmission, NativeEffectProof};
 mod classes;
 mod context;
 mod contours;

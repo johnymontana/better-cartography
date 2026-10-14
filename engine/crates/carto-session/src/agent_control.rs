@@ -3,11 +3,14 @@
 
 use std::sync::{Arc, Mutex, Weak};
 
-use carto_core::command::CommitControl;
+use carto_core::command::{CommitControl, RevisionClock, RevisionVersion};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::capabilities::{Capability, Kind};
 use crate::jobs::{JobRegistry, JobTicket};
 use crate::{InvokeRequest, Outcome, Session, SessionError};
+
+mod native;
 
 #[derive(Debug, Default)]
 pub(crate) struct AgentEpoch(Mutex<Vec<Weak<RunState>>>);
@@ -17,6 +20,8 @@ struct RunState {
     commit: CommitControl,
     jobs: Mutex<Vec<(Weak<JobRegistry>, String)>>,
     cancel: std::sync::mpsc::Sender<Vec<(Weak<JobRegistry>, String)>>,
+    invalidated: AtomicBool,
+    native_effects: Mutex<std::collections::HashMap<String, Arc<NativeEffectState>>>,
 }
 
 impl RunState {
@@ -46,7 +51,100 @@ impl RunState {
             commit: CommitControl::default(),
             jobs: Mutex::new(Vec::new()),
             cancel,
+            invalidated: AtomicBool::new(false),
+            native_effects: Mutex::new(Default::default()),
         })
+    }
+    fn stop(&self, invalidated: bool) -> bool {
+        if invalidated {
+            self.invalidated.store(true, Ordering::Release);
+        }
+        let first = self.commit.stop();
+        if first {
+            let jobs = self
+                .jobs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            let _ = self.cancel.send(jobs);
+        }
+        first
+    }
+}
+
+impl Drop for RunState {
+    fn drop(&mut self) {
+        if self.commit.stop() {
+            let jobs = std::mem::take(
+                self.jobs
+                    .get_mut()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            let _ = self.cancel.send(jobs);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct NativeEffectState {
+    request: String,
+    operation_id: String,
+    issued: AtomicBool,
+}
+
+/// Native-only proof prepared away from MainActor. Issuance is a one-use logical
+/// ownership point; AppKit and actual completion are always outside its gate.
+#[derive(Debug, Clone)]
+pub struct AgentNativeEffectProof {
+    control: AgentRunControl,
+    state: Arc<NativeEffectState>,
+    clock: RevisionClock,
+    version: RevisionVersion,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeEffectAdmission {
+    Issued,
+    Stopped,
+    Replaced,
+    StaleRevision { expected: u64, actual: u64 },
+    StateChanged { revision: u64 },
+    AlreadyIssued,
+}
+
+impl AgentNativeEffectProof {
+    /// Only tiny run/clock locks, no Engine.session. The clock linearizes this
+    /// claim against actual manual publication, before delayed observers.
+    pub fn claim(&self) -> NativeEffectAdmission {
+        let mut permit = match self.control.state.commit.admit() {
+            Ok(permit) => permit,
+            Err(_) => {
+                return if self.control.state.invalidated.load(Ordering::Acquire) {
+                    NativeEffectAdmission::Replaced
+                } else {
+                    NativeEffectAdmission::Stopped
+                };
+            }
+        };
+        if self.control.state.invalidated.load(Ordering::Acquire) {
+            return NativeEffectAdmission::Replaced;
+        }
+        match self.clock.claim_once(self.version, &self.state.issued) {
+            Ok(true) => {
+                permit.published();
+                NativeEffectAdmission::Issued
+            }
+            Ok(false) => NativeEffectAdmission::AlreadyIssued,
+            Err(actual) if actual.revision != self.version.revision => {
+                NativeEffectAdmission::StaleRevision {
+                    expected: self.version.revision,
+                    actual: actual.revision,
+                }
+            }
+            Err(actual) => NativeEffectAdmission::StateChanged {
+                revision: actual.revision,
+            },
+        }
     }
 }
 
@@ -76,20 +174,9 @@ impl AgentRunControl {
     /// Does not acquire Session/Engine. Only the tiny publication gate is shared
     /// with commits; job cancellation/journal/observer callbacks happen after it.
     pub fn stop(&self) -> bool {
-        let first = self.state.commit.stop();
-        if !first {
-            return false;
-        }
-        let jobs = self
-            .state
-            .jobs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
         // The pre-created worker owns delivery; acknowledgement never waits for
         // a journal or observer callback. It consumes exactly this first batch.
-        let _ = self.state.cancel.send(jobs);
-        first
+        self.state.stop(false)
     }
 
     pub fn is_stopped(&self) -> bool {
@@ -152,9 +239,9 @@ impl AgentEpoch {
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
         for state in controls.into_iter().filter_map(|weak| weak.upgrade()) {
-            // Replacement may not wait on callbacks while holding Session. Jobs
-            // are already quiescent at replacement; invalidate commit admission.
-            state.commit.stop();
+            // Replacement may not wait on callbacks while holding Session.
+            // Revoke admission now and queue owned cancellation off that lock.
+            state.stop(true);
         }
     }
 }
@@ -326,10 +413,48 @@ impl Session {
             .map(AgentRunControl::commit);
         let mut admission = control.as_ref().map(CommitControl::admit).transpose()?;
         let value = publish(self);
+        self.history.revision_clock().publish(self.revision());
         if let Some(admission) = &mut admission {
             admission.published();
         }
         Ok(value)
+    }
+
+    /// Final native engine effects must revalidate under the engine lock even
+    /// after issuance. A manual edit after claim cannot be discarded by Open or
+    /// Revert. Stop after issuance does not invent rollback of an issued callback.
+    pub fn validate_native_effect(
+        &self,
+        proof: &AgentNativeEffectProof,
+        scope: &str,
+    ) -> Result<(), Outcome> {
+        if !Arc::ptr_eq(&self.agent_epoch, &proof.control.epoch)
+            || proof.control.document_id != self.document_id().to_string()
+        {
+            return Err(Outcome::Denied {
+                reason_code: "host.document_closed_or_replaced".into(),
+                scope: scope.into(),
+            });
+        }
+        if !proof.state.issued.load(Ordering::Acquire) {
+            return Err(Outcome::Denied {
+                reason_code: "host.native_effect_not_issued".into(),
+                scope: scope.into(),
+            });
+        }
+        if proof.state.operation_id != scope {
+            return Err(Outcome::Denied {
+                reason_code: "host.native_effect_scope_mismatch".into(),
+                scope: scope.into(),
+            });
+        }
+        if self.revision() != proof.version.revision {
+            return Err(Outcome::StaleRevision {
+                expected: proof.version.revision,
+                actual: self.revision(),
+            });
+        }
+        Ok(())
     }
 
     pub(crate) fn guard_agent_dispatch(&self, row: &Capability) -> Result<(), Outcome> {
