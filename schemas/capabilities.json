@@ -1799,7 +1799,10 @@
         "path_arguments_refuse_remote_locations"
       ],
       "bindings": {
-        "session": [],
+        "session": [
+          "import_into_database",
+          "default_table_name"
+        ],
         "ffi": [],
         "cli": [
           "import"
@@ -1848,7 +1851,9 @@
         "path_arguments_refuse_remote_locations"
       ],
       "bindings": {
-        "session": [],
+        "session": [
+          "query_database"
+        ],
         "ffi": [],
         "cli": [
           "sql"

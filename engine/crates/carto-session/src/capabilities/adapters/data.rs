@@ -281,16 +281,8 @@ fn database_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, Sessi
     let path = args.local_path("path")?;
     let database = args.local_path("database")?;
     let table = args.opt_str("table")?;
-    let path = Path::new(&path);
-    let table = table.unwrap_or_else(|| {
-        let stem = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
-        carto_data::sanitize_table_name(&stem)
-    });
-    let db = carto_data::Database::open(Path::new(&database))?;
-    let imported = db.import_vector(path, &table)?;
+    let imported =
+        crate::import_into_database(Path::new(&path), Path::new(&database), table.as_deref())?;
     let result = json!({
         "table": imported.table,
         "rows": imported.rows,
@@ -305,20 +297,14 @@ fn database_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, Sessi
 fn database_query(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let database = args.local_path("database")?;
     let query = args.str("query")?;
-    if !Path::new(&database).is_file() {
-        return Err(SessionError::Other(format!(
-            "no database file at {database}"
-        )));
-    }
-    let db = carto_data::Database::open(Path::new(&database))?;
-    let lines = match db.query_json(&query) {
+    let lines = match crate::query_database(Path::new(&database), &query) {
         Ok(lines) => lines,
-        Err(carto_data::DataError::Db(e)) => {
+        Err(SessionError::Data(carto_data::DataError::Db(e))) => {
             let message = e.to_string();
             let first = message.lines().next().unwrap_or_default().trim_end();
             return Err(args.refuse("query", "format", first.to_string()));
         }
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(e),
     };
     let rows = lines
         .iter()

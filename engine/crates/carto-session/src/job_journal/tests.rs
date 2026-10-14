@@ -25,6 +25,18 @@ fn square_session(dir: &Path) -> Session {
     session
 }
 
+/// The fixture's own import (a `data.vector.import` job since #505).
+const FIXTURE_IMPORT: Option<&str> = Some("data.vector.import");
+
+/// `session`'s jobs other than the fixture's import.
+fn exports(session: &Session) -> Vec<JobRecord> {
+    session
+        .job_list()
+        .into_iter()
+        .filter(|r| r.operation_id.as_deref() != FIXTURE_IMPORT)
+        .collect()
+}
+
 /// Many strips, so a test can hold the export at its first one.
 fn tall() -> RasterExportOptions {
     RasterExportOptions {
@@ -211,7 +223,7 @@ fn another_session_lists_a_live_job_of_this_process_as_running_then_completed() 
     assert_eq!(seen[0].state, JobState::Completed);
     assert!(seen[0].outputs[0].published);
     // A's own list holds its job once, not again from the journal.
-    assert_eq!(a.job_list().len(), 1);
+    assert_eq!(exports(&a).len(), 1);
 }
 
 #[test]
@@ -275,7 +287,7 @@ fn a_keyed_export_of_another_session_is_existing_and_starts_nothing() {
         .run_registered(&a.jobs(), keyed("op:run:1"), &first, &mut |_| true)
         .unwrap();
     assert!(matches!(started, Started::New(_)), "a new key starts a job");
-    let id = a.job_list()[0].id.clone();
+    let id = exports(&a)[0].id.clone();
     assert!(first.exists());
 
     let second = dir.path().join("second.png");
@@ -683,7 +695,12 @@ fn host_context_cards_list_other_processes_live_jobs_only() {
         b.context_snapshot().jobs.is_empty(),
         "another process's finished job leaves the cards"
     );
-    assert_eq!(a.context_snapshot().jobs.len(), 1, "a session's own stays");
+    let own = a.context_snapshot().jobs;
+    let own: Vec<_> = own
+        .iter()
+        .filter(|c| c.operation_id.as_deref() != FIXTURE_IMPORT)
+        .collect();
+    assert_eq!(own.len(), 1, "a session's own stays");
 }
 
 #[test]
@@ -713,7 +730,7 @@ fn save_as_during_a_running_job_keeps_it_live_under_the_original_id() {
         }
         _ => panic!("a keyed retry against the original returns the running job"),
     }
-    assert_eq!(a.job_list().len(), 1, "the app's own list has it");
+    assert_eq!(exports(&a).len(), 1, "the app's own list has it");
 
     held.release.send(()).unwrap();
     assert!(held.finished.recv_timeout(WAIT).expect("the export ends"));

@@ -933,17 +933,32 @@ fn prepare_join(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionE
     let columns: Option<Vec<String>> = a.opt("columns")?;
     let prefix = a.opt_str("prefix")?;
     let target = StepTarget::Layer(layer_target(s, &id)?);
-    let command = s.prepare_join_table(
+    let file = std::path::Path::new(&path);
+    let joined = s.join_targets(
         &id,
-        std::path::Path::new(&path),
+        file,
         &key,
         &other_key,
         columns.as_deref(),
         prefix.as_deref(),
     )?;
-    let joined: Vec<&str> = command.columns.iter().map(|(_, t, _)| t.as_str()).collect();
-    let path = joined_path(&joined);
-    prepared(s, target, path, Some(Box::new(command)))
+    // The file columns the join takes are pinned into the step's
+    // arguments: `columns` omitted means "every column but the key" of
+    // the file as it is at `begin`, and the commit, which prepares the
+    // step again, joins exactly those (a column the file gains while the
+    // change-set waits is not added behind the step's value).
+    let sources: Vec<String> = joined.iter().map(|(source, _)| source.clone()).collect();
+    a.pin("columns", json!(sources));
+    let command = s.prepare_join_table(
+        &id,
+        file,
+        &key,
+        &other_key,
+        Some(&sources),
+        prefix.as_deref(),
+    )?;
+    let names: Vec<&str> = joined.iter().map(|(_, target)| target.as_str()).collect();
+    prepared(s, target, joined_path(&names), command)
 }
 
 /// The step path of the columns a join adds: `/columns/{a,b}` (a column
@@ -1615,11 +1630,32 @@ impl Session {
         // lock taken since is refused as the direct call refuses it.
         let steps = self.changesets.entries[index].record.steps.clone();
         let mut commands = Vec::new();
+        let mut moved = Vec::new();
         for (i, step) in steps.iter().enumerate() {
             let prepared = self.prepare_step(&step.operation, &step.arguments)?;
+            // A step that would now write another value than the one its
+            // record names (a join whose columns would get other names)
+            // is a conflict: its revert could not take back what it wrote.
+            if prepared.path != step.path {
+                moved.push(Conflict {
+                    step: Some(i),
+                    kind: ConflictKind::ValueChanged,
+                    path: Some(step.path.clone()),
+                    expected: Some(json!(step.path)),
+                    actual: Some(json!(prepared.path)),
+                    revision: now,
+                });
+                continue;
+            }
             if let Some(command) = prepared.command {
                 commands.push(self.changesets.wrap(operation_id, i, command));
             }
+        }
+        if !moved.is_empty() {
+            let record = &mut self.changesets.entries[index].record;
+            record.state = ChangeSetState::Conflict;
+            record.conflicts = moved;
+            return Ok(ChangeSetOutcome::Conflict(record.clone()));
         }
         if commands.is_empty() {
             let record = &mut self.changesets.entries[index].record;
@@ -1629,11 +1665,14 @@ impl Session {
         let label = self.changesets.entries[index].record.label.clone();
         let then = self.revision();
         let terrain = steps.iter().any(|s| s.operation.starts_with("terrain."));
+        let snapshots = self.join_snapshots();
         let result = self.run_change_set(label, operation_id.to_string(), commands);
         if terrain && self.revision() != then {
-            // As after every direct terrain edit: previews and comparisons
-            // of the edited documents end.
             self.invalidate_terrain_edits();
+        }
+        if result.is_err() && self.revision() == then {
+            // A rolled-back join snapshot is referenced by no History command.
+            self.drop_join_snapshots_since(&snapshots);
         }
         let after = self.values_after(index);
         let now = self.revision();
@@ -1925,6 +1964,44 @@ impl Session {
                 });
         self.after_history();
         result
+    }
+
+    /// The join snapshot tables of the project database.
+    fn join_snapshots(&self) -> Vec<String> {
+        let Some(db) = &self.db else {
+            return Vec::new();
+        };
+        db.list_tables()
+            .map(|tables| {
+                tables
+                    .into_iter()
+                    .map(|t| t.name)
+                    .filter(|name| name.starts_with(carto_data::join::JOIN_SNAPSHOT_PREFIX))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Drop the join snapshots that are not among `before` (#505): those
+    /// a change-set's commands made in a transaction that was rolled back.
+    fn drop_join_snapshots_since(&mut self, before: &[String]) {
+        let stray: Vec<String> = self
+            .join_snapshots()
+            .into_iter()
+            .filter(|name| !before.contains(name))
+            .collect();
+        if stray.is_empty() {
+            return;
+        }
+        self.invalidate_data();
+        if let Some(db) = &self.db {
+            for name in stray {
+                let _ = db.execute_batch(&format!(
+                    "DROP TABLE IF EXISTS {};",
+                    carto_data::quote_ident(&name)
+                ));
+            }
+        }
     }
 
     /// Each step's value now, `None` where it cannot be read.
@@ -3860,5 +3937,156 @@ mod data_step_tests {
             "{locked:?}"
         );
         assert_eq!(columns(&s, &layer), ["geom", "name"]);
+    }
+
+    /// A join step pins the file columns it takes at `begin`: a column the
+    /// file gains while the change-set waits for approval is not joined,
+    /// so the revert takes back everything the commit added.
+    #[test]
+    fn a_join_step_commits_the_columns_it_was_begun_with() {
+        let (mut s, dir, layer) = session_with_layer();
+        let csv = dir.path().join("stats.csv");
+        std::fs::write(&csv, "code,score\na,7\n").unwrap();
+        let join = spec(
+            "op-pinned",
+            vec![(
+                "data.join.apply",
+                json!({"layer_id": layer, "path": csv, "key": "name", "other_key": "code"}),
+            )],
+        );
+        let record = s.begin_change_set(join).unwrap();
+        assert_eq!(record.steps[0].path, "/columns/{score}");
+        assert_eq!(record.steps[0].arguments["columns"], json!(["score"]));
+        // The file gains a column before the user approves.
+        std::fs::write(&csv, "code,score,rank\na,7,1\n").unwrap();
+        let ChangeSetOutcome::Committed(record) = s.commit_change_set("op-pinned").unwrap() else {
+            panic!("not committed");
+        };
+        assert_eq!(columns(&s, &layer), ["geom", "name", "score"]);
+        assert_eq!(record.steps[0].after.as_ref().unwrap()[0]["name"], "score");
+        let ChangeSetOutcome::Committed(_) = s.revert_change_set("op-pinned").unwrap() else {
+            panic!("not reverted");
+        };
+        assert_eq!(columns(&s, &layer), ["geom", "name"], "nothing left behind");
+
+        // A pinned column the file lost by then fails the commit and
+        // applies nothing.
+        std::fs::write(&csv, "code,score\na,7\n").unwrap();
+        let join = spec(
+            "op-lost",
+            vec![(
+                "data.join.apply",
+                json!({"layer_id": layer, "path": csv, "key": "name", "other_key": "code",
+                       "prefix": "x_"}),
+            )],
+        );
+        s.begin_change_set(join).unwrap();
+        std::fs::write(&csv, "code,rank\na,1\n").unwrap();
+        let revision = s.revision();
+        assert!(s.commit_change_set("op-lost").is_err());
+        assert_eq!(s.revision(), revision);
+        assert_eq!(columns(&s, &layer), ["geom", "name"]);
+    }
+
+    /// A step whose column would get another name at commit than the one
+    /// its record names (and its revert would remove) is a conflict: here
+    /// the value check finds the user's column at the step's path first;
+    /// the path check at commit is the backstop for any change that leaves
+    /// the recorded value alone.
+    #[test]
+    fn a_step_whose_path_moved_since_begin_is_a_conflict() {
+        let (mut s, dir, layer) = session_with_layer();
+        let csv = dir.path().join("stats.csv");
+        std::fs::write(&csv, "code,score\na,7\n").unwrap();
+        let join = spec(
+            "op-moved",
+            vec![(
+                "data.join.apply",
+                json!({"layer_id": layer, "path": csv, "key": "name", "other_key": "code"}),
+            )],
+        );
+        s.begin_change_set(join).unwrap();
+        // A user column named like the joined one: the join would now
+        // name its column `stats_score`.
+        s.add_column(&layer, "score", None, "1").unwrap();
+        let ChangeSetOutcome::Conflict(record) = s.commit_change_set("op-moved").unwrap() else {
+            panic!("committed under another name");
+        };
+        assert_eq!(
+            record.conflicts[0].path.as_deref(),
+            Some("/columns/{score}")
+        );
+        assert_eq!(columns(&s, &layer), ["geom", "name", "score"]);
+    }
+
+    /// A join step's file keys are checked at `begin`, as `join_table`
+    /// checks them: duplicates (also after conversion) are refused before
+    /// the user is asked, and the file is not imported.
+    #[test]
+    fn a_join_step_with_duplicate_file_keys_is_refused_at_begin() {
+        let (mut s, dir, layer) = session_with_layer();
+        for (file, body) in [
+            ("dup.csv", "code,score\na,7\na,8\n"),
+            // "01" and "1" collide once converted to the layer key's type.
+            ("conv.csv", "code,score\n01,7\n1,8\n"),
+        ] {
+            let csv = dir.path().join(file);
+            std::fs::write(&csv, body).unwrap();
+            let key = if file == "dup.csv" { "name" } else { "n" };
+            if key == "n" && !columns(&s, &layer).contains(&"n".to_string()) {
+                s.add_column(&layer, "n", Some("BIGINT"), "1").unwrap();
+            }
+            let direct = s.join_table(&layer, &csv, key, "code", None, None);
+            let direct = direct.expect_err("the direct call joined").to_string();
+            assert!(direct.contains("duplicate values"), "{direct}");
+            let begun = s.begin_change_set(spec(
+                &format!("op-{file}"),
+                vec![(
+                    "data.join.apply",
+                    json!({"layer_id": layer, "path": csv, "key": key, "other_key": "code"}),
+                )],
+            ));
+            let Err(ChangeSetError::Session(e)) = begun else {
+                panic!("{file}: {begun:?}");
+            };
+            assert_eq!(e.to_string(), direct, "{file}");
+            assert_eq!(snapshots(&s), 0, "{file}: nothing imported");
+        }
+    }
+
+    /// A change-set rolled back after its join applied leaves no join
+    /// snapshot behind, as a failed `join_table` leaves none.
+    #[test]
+    fn a_rolled_back_join_step_leaves_no_snapshot() {
+        let (mut s, dir, layer) = session_with_layer();
+        let csv = dir.path().join("extra.csv");
+        std::fs::write(&csv, "code,score\na,7\n").unwrap();
+        s.begin_change_set(add_and_join(&layer, &csv)).unwrap();
+        // The column add (step 0) and the join (step 1, which imports its
+        // snapshot) apply, then step 2 fails and the set is rolled back.
+        let mut three = add_and_join(&layer, &csv);
+        three.operation_id = "op-three".into();
+        three.steps.push(ChangeStep {
+            operation: "layer.opacity.set".into(),
+            arguments: json!({"layer_id": layer, "opacity": 0.5}),
+        });
+        s.begin_change_set(three).unwrap();
+        s.inject_change_set_failure("op-three", 2, FailWhen::Apply);
+        let revision = s.revision();
+        let ChangeSetOutcome::Failed(_) = s.commit_change_set("op-three").unwrap() else {
+            panic!("not failed");
+        };
+        assert_eq!(s.revision(), revision);
+        assert_eq!(columns(&s, &layer), ["geom", "name"]);
+        assert_eq!(snapshots(&s), 0, "the rolled-back join left its snapshot");
+        // A committed join keeps its snapshot, for redo.
+        let ChangeSetOutcome::Committed(_) = s.commit_change_set("op-data").unwrap() else {
+            panic!("not committed");
+        };
+        assert_eq!(snapshots(&s), 1);
+        s.undo().unwrap();
+        assert_eq!(snapshots(&s), 1, "undo keeps it");
+        s.redo().unwrap();
+        assert_eq!(columns(&s, &layer), ["geom", "name", "score", "twice"]);
     }
 }

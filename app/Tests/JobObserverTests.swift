@@ -26,6 +26,12 @@ final class RecordingJobObserver: JobObserver {
     }
 }
 
+/// The engine's export jobs: the fixture's import is an import job of its
+/// own since #505.
+private func exportJobs(_ engine: Engine) -> [JobRecord] {
+    engine.jobList().filter { $0.kind == .export }
+}
+
 /// Cancels the export at its first strip, as the export sheet's Cancel does.
 final class CancellingListener: ExportListener {
     func progress(done: UInt32, total: UInt32) -> Bool { false }
@@ -69,7 +75,7 @@ struct JobObserverTests {
         _ = try job.run(path: output.path, listener: nil)
 
         #expect(FileManager.default.fileExists(atPath: output.path))
-        let jobs = engine.jobList()
+        let jobs = exportJobs(engine)
         #expect(jobs.count == 1)
         let record = try #require(jobs.first)
         #expect(record.kind == .export)
@@ -96,7 +102,7 @@ struct JobObserverTests {
         }
 
         #expect(!FileManager.default.fileExists(atPath: output.path))
-        let record = try #require(engine.jobList().first)
+        let record = try #require(exportJobs(engine).first)
         #expect(record.state == .cancelled)
         #expect(record.outputs.isEmpty)
         #expect(observer.states(of: record.id) == [.queued, .running, .cancelled])
@@ -138,7 +144,7 @@ struct HeldExportCancelTests {
         }
         var held: JobRecord?
         for _ in 0..<500 {
-            held = engine.jobList().first
+            held = exportJobs(engine).first
             if held != nil { break }
             try await Task.sleep(for: .milliseconds(10))
         }

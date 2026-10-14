@@ -59,14 +59,16 @@ impl Session {
         prepared: PreparedPmtiles,
         spec: PmtilesSpec,
     ) -> Result<LayerSummary, SessionError> {
-        self.insert_prepared_pmtiles(prepared, spec)
+        self.add_prepared_pmtiles_job(prepared, spec, JobRequest::default())?
+            .into_new()
     }
 
     /// [`add_prepared_pmtiles`](Self::add_prepared_pmtiles) as an inline
     /// import job (#497, #505) of `tile.pmtiles.import`, its result
     /// `{"layer_id": …}` (the group's id for `all_layers`). A retried
     /// idempotency key returns the recorded job and adds nothing. The
-    /// `tile.pmtiles.import` row runs it; the plain call records no job.
+    /// `tile.pmtiles.import` row runs it; the plain call delegates with
+    /// `JobRequest::default()`.
     pub fn add_prepared_pmtiles_job(
         &mut self,
         prepared: PreparedPmtiles,

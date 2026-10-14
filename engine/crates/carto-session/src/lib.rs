@@ -35,6 +35,8 @@ use serde::{Deserialize, Serialize};
 
 pub mod capabilities;
 mod data_commands;
+mod database_files;
+pub use database_files::{default_table_name, import_into_database, query_database};
 pub mod derived_terrain;
 pub mod map_export;
 mod pmtiles;
@@ -1987,20 +1989,17 @@ impl Session {
         path: &Path,
         name: Option<&str>,
     ) -> Result<LayerSummary, SessionError> {
-        if is_raster_file(path) {
-            self.import_raster(path, name)
-        } else {
-            self.add_vector(path, name)
-        }
+        self.import_file_job(path, name, JobRequest::default())?
+            .into_new()
     }
 
     /// [`import_file`](Self::import_file) as an inline import job (#497,
     /// #505) of `data.file.import`, as
     /// [`import_prepared_raster_job`](Self::import_prepared_raster_job) is:
     /// a retried idempotency key returns the recorded job and adds no
-    /// second layer. The `data.file.import` row runs it; the plain call
-    /// records no job (but a raster's goes through
-    /// [`import_raster`](Self::import_raster), which does), as before #505.
+    /// second layer. The plain call delegates here with
+    /// `JobRequest::default()`, so every import is one journaled job
+    /// whatever the file type.
     pub fn import_file_job(
         &mut self,
         path: &Path,
@@ -2030,16 +2029,18 @@ impl Session {
         path: &Path,
         name: Option<&str>,
     ) -> Result<LayerSummary, SessionError> {
-        self.add_vector(path, name)
+        self.import_vector_job(path, name, JobRequest::default())?
+            .into_new()
     }
 
     /// [`import_vector`](Self::import_vector) as an inline import job
     /// (#497, #505) of `data.vector.import`: registered, run and recorded,
     /// its result `{"layer_id": …}`. A retried idempotency key returns the
     /// recorded job and imports nothing: no second table, no second layer.
-    /// The `data.vector.import` row runs it; the plain call records no job,
-    /// so the CLI's, the app's and fixtures' imports leave the job registry,
-    /// its journal and the agent's context as they were.
+    /// The `data.vector.import` row runs it with the call's key; the plain
+    /// call delegates with `JobRequest::default()`, so the CLI's, the app's
+    /// and fixtures' imports are journaled jobs too (their `operation_id`
+    /// is the row id, which listings filter on).
     pub fn import_vector_job(
         &mut self,
         path: &Path,
@@ -10581,11 +10582,25 @@ mod import_job_tests {
         };
         assert_eq!(record.state, JobState::Failed);
         assert!(record.diagnostic.is_some());
-        // The plain calls record no job, as before #505.
+        // The plain calls delegate with `JobRequest::default()`: one
+        // unkeyed job each, under the row's id.
         let jobs = s.job_list().len();
         s.import_vector(&file, None).unwrap();
         s.import_file(&file, None).unwrap();
         assert_eq!(s.list_layers().len(), 4);
-        assert_eq!(s.job_list().len(), jobs);
+        let list = s.job_list();
+        assert_eq!(list.len(), jobs + 2);
+        let plain: Vec<_> = list
+            .iter()
+            .filter(|r| r.idempotency_key.is_none())
+            .map(|r| (r.operation_id.as_deref(), r.state))
+            .collect();
+        assert_eq!(
+            plain,
+            [
+                (Some("data.vector.import"), JobState::Completed),
+                (Some("data.file.import"), JobState::Completed)
+            ]
+        );
     }
 }

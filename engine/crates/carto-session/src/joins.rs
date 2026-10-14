@@ -5,6 +5,7 @@ use crate::{
     ColumnInfo, Database, JoinColumns, Session, SessionError, check_column_name,
     sanitize_table_name,
 };
+use carto_core::command::Command;
 use carto_data::join::JOIN_SNAPSHOT_PREFIX;
 use carto_data::{JoinSummary, quote_ident};
 
@@ -70,11 +71,13 @@ impl Session {
     }
 
     /// [`join_table`](Self::join_table)'s checks and command, for the
-    /// `data.join.apply` change-set step (#505), unboxed so that the step
-    /// reads the names the joined columns get (its value is theirs). It
-    /// holds `&self`, so it imports nothing: the command snapshots `path`
-    /// when it first runs (under a snapshot name no other join has), then
-    /// joins as the direct call does, refusing duplicate file keys.
+    /// `data.join.apply` change-set step (#505), with the signature of
+    /// every #44 preparer. It holds `&self`, so it imports nothing: the
+    /// file's keys are checked where the file is (duplicate keys, also
+    /// after conversion, are refused here as the direct call refuses them),
+    /// and the command snapshots `path` when it first runs (under a
+    /// snapshot name no other join has). The names the joined columns get
+    /// come from [`join_targets`](Self::join_targets).
     pub(crate) fn prepare_join_table(
         &self,
         id: &str,
@@ -83,12 +86,38 @@ impl Session {
         other_key: &str,
         columns: Option<&[String]>,
         prefix: Option<&str>,
-    ) -> Result<JoinColumns, SessionError> {
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let other_table = format!("{JOIN_SNAPSHOT_PREFIX}{}", uuid::Uuid::new_v4().as_u128());
         let mut command =
             self.join_command(id, path, key, other_key, columns, prefix, other_table)?;
+        self.db
+            .as_ref()
+            .ok_or(SessionError::NoDatabase)?
+            .check_join_file_keys(&command.table, &command.key, path, &command.other_key)?;
         command.source = Some(path.to_path_buf());
-        Ok(command)
+        Ok(Some(Box::new(command)))
+    }
+
+    /// The `(file column, layer column)` names of the join
+    /// [`prepare_join_table`](Self::prepare_join_table) prepares on the
+    /// same arguments, in order, after the same layer, lock and column
+    /// checks: what a change-set step pins and names its path after.
+    pub(crate) fn join_targets(
+        &self,
+        id: &str,
+        path: &Path,
+        key: &str,
+        other_key: &str,
+        columns: Option<&[String]>,
+        prefix: Option<&str>,
+    ) -> Result<Vec<(String, String)>, SessionError> {
+        let command =
+            self.join_command(id, path, key, other_key, columns, prefix, String::new())?;
+        Ok(command
+            .columns
+            .into_iter()
+            .map(|(source, target, _)| (source, target))
+            .collect())
     }
 
     /// The join's checks, in order: the layer (a vector layer of the

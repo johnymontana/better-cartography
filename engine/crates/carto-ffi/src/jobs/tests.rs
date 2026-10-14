@@ -66,6 +66,16 @@ fn engine_with_square(dir: &std::path::Path) -> Arc<Engine> {
     engine
 }
 
+/// The engine's jobs other than the fixture's import, which is a
+/// `data.vector.import` job since #505.
+fn exports(engine: &Engine) -> Vec<JobRecord> {
+    engine
+        .job_list()
+        .into_iter()
+        .filter(|r| r.operation_id.as_deref() != Some("data.vector.import"))
+        .collect()
+}
+
 fn tall_png() -> RasterExportOptions {
     RasterExportOptions {
         format: RasterFormat::Png,
@@ -92,7 +102,7 @@ fn engine_job_observer_sees_export_lifecycle_and_cancel_job_acknowledges() {
     let path = dir.path().join("whole.png");
     let job = engine.prepare_raster_export(tall_png()).unwrap();
     job.run(path.to_string_lossy().into(), None).unwrap();
-    let records = engine.job_list();
+    let records = exports(&engine);
     assert_eq!(records.len(), 1);
     let done = &records[0];
     assert_eq!(done.kind, JobKind::Export);
@@ -176,10 +186,7 @@ fn job_observer_survives_session_replacement() {
         recorder.states(&queued),
         [JobState::Queued, JobState::Cancelled]
     );
-    assert!(
-        engine.job_list().is_empty(),
-        "a new session, a new registry"
-    );
+    assert!(exports(&engine).is_empty(), "a new session, a new registry");
     // The new session reports to the same observer.
     let path = dir.path().join("square.geojson");
     engine
@@ -191,7 +198,7 @@ fn job_observer_survives_session_replacement() {
         .unwrap()
         .run(out.to_string_lossy().into(), None)
         .unwrap();
-    let records = engine.job_list();
+    let records = exports(&engine);
     let last = records.last().unwrap();
     assert_eq!(last.state, JobState::Completed);
     assert_eq!(
@@ -267,8 +274,13 @@ fn export_prepared_before_session_replacement_runs_in_the_current_registry() {
     engine.set_job_observer(Some(recorder.clone()));
     let out = dir.path().join("replaced.png");
     prepared.run(out.to_string_lossy().into(), None).unwrap();
-    assert!(old.list().is_empty(), "the closed registry took no job");
-    let records = engine.job_list();
+    assert!(
+        old.list()
+            .iter()
+            .all(|r| r.operation_id.as_deref() == Some("data.vector.import")),
+        "the closed registry took no job"
+    );
+    let records = exports(&engine);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].state, JobState::Completed);
     assert_eq!(
@@ -382,7 +394,7 @@ fn admission_hook_holds_an_export_until_release_job() {
     // The export registers and stays queued while held.
     let held = (0..500)
         .find_map(|_| {
-            let found = engine.job_list().into_iter().next();
+            let found = exports(&engine).into_iter().next();
             if found.is_none() {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -437,10 +449,7 @@ fn admission_hook_refuses_and_an_inline_hold_is_refused() {
         .run(out.to_string_lossy().into(), None);
     let message = format!("{:?}", refused.expect_err("refused"));
     assert!(message.contains("memory pressure critical"), "{message}");
-    assert!(
-        engine.job_list().is_empty(),
-        "a refused job is not recorded"
-    );
+    assert!(exports(&engine).is_empty(), "a refused job is not recorded");
     assert!(!out.exists());
     // An inline job (it runs under the engine lock) cannot wait: the
     // registry refuses a Hold of it rather than block.
@@ -478,9 +487,10 @@ fn admission_hook_survives_session_replacement() {
         .unwrap()
         .run(out.to_string_lossy().into(), None)
         .unwrap();
+    // The import (an inline import job since #505) and the export.
     assert_eq!(
         policy.asked.lock().unwrap().len(),
-        1,
+        2,
         "the new session asks"
     );
     engine.set_job_admission(None);
@@ -491,7 +501,7 @@ fn admission_hook_survives_session_replacement() {
         .unwrap();
     assert_eq!(
         policy.asked.lock().unwrap().len(),
-        1,
+        2,
         "None admits without asking"
     );
 }
@@ -519,7 +529,7 @@ impl ExportListener for Relay {
 fn first_job(engine: &Engine) -> JobRecord {
     (0..500)
         .find_map(|_| {
-            let found = engine.job_list().into_iter().next();
+            let found = exports(engine).into_iter().next();
             if found.is_none() {
                 std::thread::sleep(Duration::from_millis(10));
             }

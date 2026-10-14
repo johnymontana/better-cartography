@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use carto_data::Database;
 use carto_session::{
     Bbox, Color, ExportSize, RasterExportOptions, RasterFormat, SimpleStyle, SvgExportOptions,
     SvgUnit, TiffCompression,
@@ -1623,13 +1622,8 @@ fn main() -> Result<()> {
             }
         }
         Command::Import { file, db, table } => {
-            let database = Database::open(&db).context("opening database")?;
-            let stem = file
-                .file_stem()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_default();
-            let table = table.unwrap_or_else(|| carto_data::sanitize_table_name(&stem));
-            let s = database.import_vector(&file, &table).context("importing")?;
+            let s = carto_session::import_into_database(&file, &db, table.as_deref())
+                .context("importing")?;
             println!(
                 "imported {} rows into {} (geometry: {}, type: {})",
                 s.rows,
@@ -1639,8 +1633,7 @@ fn main() -> Result<()> {
             );
         }
         Command::Sql { db, query } => {
-            let database = Database::open(&db).context("opening database")?;
-            for line in database.query_json(&query).context("running query")? {
+            for line in carto_session::query_database(&db, &query).context("running query")? {
                 println!("{line}");
             }
         }
