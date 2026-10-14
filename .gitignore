@@ -45,6 +45,8 @@ app/DerivedData/
 app/Packages/CartoEngine/Sources/CartoEngine/*.swift
 app/Packages/CartoEngine/Generated/
 app/Packages/CartoEngine/*.xcframework
+# Resolved by Xcode with the app (app/project.yml pins the versions); not committed.
+app/Packages/CartoAgent/Package.resolved
 
 # ---------------------------------------------------------------- Native dependency builds (deps/)
 deps/vcpkg/

@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# The agent runs local models only (ADR 0004, amendment of 2026-10-13; #41): no Private
+# Cloud Compute, no Anthropic or other cloud package, and no download in the inference
+# path. Fail when any of these appear:
+#   - in the agent package's inference directories (Providers, Conversation, Store,
+#     Probe, Testing) or anywhere in the app's own sources: Private Cloud Compute under
+#     any spelling (PrivateCloudCompute…, privateCloudCompute…), Anthropic/anthropic,
+#     the Hugging Face download APIs (HubClient, HubDownloader, HubApi, downloadSnapshot,
+#     snapshot(from:, from(pretrained:, #hubDownloader), networking (URLSession,
+#     URLRequest, NWConnection), or `import HuggingFace|Hub|Network|MLXHuggingFace`;
+#   - `ModelFetch` (the explicit test-prep download) outside Install/ and Probe/;
+#   - a Swift file in Install/ that is not wrapped in `#if DEBUG` (no download code in a
+#     release build);
+#   - a package URL containing "anthropic", or an MLXHuggingFace product (its macros
+#     download), in the agent's Package.swift or app/project.yml (comments excepted).
+# Install/ is the only agent directory allowed to import HuggingFace and download (#42).
+# CI's Engine job ("Agent local-only guard") and `make test` run it.
+#
+#   scripts/check-agent-local-only.sh [ROOT]   # ROOT defaults to the repository
+set -euo pipefail
+ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
+AGENT="app/Packages/CartoAgent"
+
+PATTERN='PrivateCloudCompute|privateCloudCompute|[Aa]nthropic|HubClient|HubDownloader|HubApi|downloadSnapshot|snapshot\(from|from\(pretrained|#hubDownloader|URLSession|URLRequest|NWConnection|import[[:space:]]+(HuggingFace|Hub|Network|MLXHuggingFace)([[:space:];]|$)'
+SCANNED=(
+  "$AGENT/Sources/CartoAgent/Providers"
+  "$AGENT/Sources/CartoAgent/Conversation"
+  "$AGENT/Sources/CartoAgent/Store"
+  "$AGENT/Sources/CartoAgent/Probe"
+  "$AGENT/Sources/CartoAgent/Testing"
+  "app/Sources"
+)
+
+status=0
+found_any=0
+for dir in "${SCANNED[@]}"; do
+  [[ -d "$ROOT/$dir" ]] || continue
+  found_any=1
+  if hits="$(grep -rnE --include='*.swift' "$PATTERN" "$ROOT/$dir")"; then
+    echo "error: cloud or download reference in the agent's inference path ($dir):" >&2
+    echo "${hits//$ROOT\//}" >&2
+    status=1
+  fi
+done
+# The test-prep download is reachable from the probe alone.
+for dir in "${SCANNED[@]}"; do
+  [[ -d "$ROOT/$dir" && "$dir" != "$AGENT/Sources/CartoAgent/Probe" ]] || continue
+  if hits="$(grep -rnE --include='*.swift' 'ModelFetch' "$ROOT/$dir")"; then
+    echo "error: ModelFetch (the explicit test-prep download) used outside Install/ and Probe/ ($dir):" >&2
+    echo "${hits//$ROOT\//}" >&2
+    status=1
+  fi
+done
+
+# Download code compiles into debug builds only.
+if [[ -d "$ROOT/$AGENT/Sources/CartoAgent/Install" ]]; then
+  while IFS= read -r file; do
+    if ! grep -qE '^#if DEBUG([[:space:]]|$)' "$file"; then
+      echo "error: ${file#$ROOT/} is not wrapped in #if DEBUG; Install/ must not ship in a release build" >&2
+      status=1
+    fi
+  done < <(find "$ROOT/$AGENT/Sources/CartoAgent/Install" -name '*.swift')
+fi
+
+if [[ $found_any -eq 0 ]]; then
+  echo "error: none of the scanned directories exist under $ROOT" >&2
+  exit 1
+fi
+
+# Any other agent source directory than Install/ and the scanned ones is unreviewed.
+if [[ -d "$ROOT/$AGENT/Sources/CartoAgent" ]]; then
+  while IFS= read -r dir; do
+    name="$(basename "$dir")"
+    case "$name" in
+      Install|Providers|Conversation|Store|Probe|Testing) ;;
+      *)
+        echo "error: $AGENT/Sources/CartoAgent/$name is not covered by this guard; add it to SCANNED (or justify it like Install/)" >&2
+        status=1 ;;
+    esac
+  done < <(find "$ROOT/$AGENT/Sources/CartoAgent" -mindepth 1 -maxdepth 1 -type d)
+  if loose="$(find "$ROOT/$AGENT/Sources/CartoAgent" -mindepth 1 -maxdepth 1 -name '*.swift')" && [[ -n "$loose" ]]; then
+    echo "error: Swift files at the top of $AGENT/Sources/CartoAgent are not covered by this guard:" >&2
+    echo "${loose//$ROOT\//}" >&2
+    status=1
+  fi
+fi
+
+for manifest in "$AGENT/Package.swift" "app/project.yml"; do
+  [[ -f "$ROOT/$manifest" ]] || continue
+  if hits="$(grep -nEi 'https?://[^"[:space:]]*anthropic' "$ROOT/$manifest")"; then
+    echo "error: $manifest references a cloud-model package:" >&2
+    echo "$hits" >&2
+    status=1
+  fi
+  # Comment lines (Swift // or YAML #) may name it to explain why it is absent.
+  if hits="$(grep -nE 'MLXHuggingFace' "$ROOT/$manifest" | grep -vE '^[0-9]+:[[:space:]]*(//|#)')"; then
+    echo "error: $manifest uses the MLXHuggingFace product, whose macros download:" >&2
+    echo "$hits" >&2
+    status=1
+  fi
+done
+
+if [[ $status -eq 0 ]]; then
+  echo "agent local-only guard: ok"
+fi
+exit $status

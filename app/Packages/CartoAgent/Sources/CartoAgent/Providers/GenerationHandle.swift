@@ -1,0 +1,358 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import Foundation
+import FoundationModels
+import Synchronization
+
+/// A running generation: its events, its result and cancellation.
+///
+/// `events` has a single consumer and ends after exactly one terminal event:
+/// `.completed`, `.failed` or, once `cancel()` was called before the generation
+/// finished, `.canceled(latency:)` with the time from `cancel()` to the end of
+/// the generation task. Reasoning text never appears in an event.
+///
+/// A generation that ends early (cancelled or failed) may already have run tools.
+/// Those effects are committed and must not run again, so the handle keeps what the
+/// session recorded: `partialTranscript` (the session's transcript when it ended,
+/// tool calls and their outputs included) and `committedToolCalls` (each call whose
+/// output is in it, with its call id). Both are set before the terminal event is
+/// sent, so a consumer that sees `.canceled` or `.failed` can read them at once and
+/// hand the conversation on (`ConversationHandoff`) without re-executing anything.
+public final class GenerationHandle: Sendable {
+    /// One generation. Nested rather than a top-level `GenerationID`, which would
+    /// shadow FoundationModels' own `GenerationID` and break every `@Generable`
+    /// expansion in a module that imports both.
+    public struct ID: Hashable, Codable, Sendable {
+        public let rawValue: UUID
+        public init(rawValue: UUID = UUID()) { self.rawValue = rawValue }
+    }
+
+    public let id: ID
+    public let events: AsyncStream<GenerationEvent>
+
+    private let continuation: AsyncStream<GenerationEvent>.Continuation
+    private let state = Mutex(State())
+
+    private struct State {
+        var task: Task<GenerationResult, any Error>?
+        var cancelRequestedAt: ContinuousClock.Instant?
+        var finished = false
+        var transcript: Transcript?
+        var turnStart = 0
+    }
+
+    private init(id: ID) {
+        self.id = id
+        (events, continuation) = AsyncStream.makeStream(of: GenerationEvent.self, bufferingPolicy: .unbounded)
+    }
+
+    /// Start `body` in a task; it reports progress through `emit` and returns the result.
+    static func start(_ body: @escaping @Sendable (GenerationHandle) async throws -> GenerationResult) -> GenerationHandle {
+        let handle = GenerationHandle(id: ID())
+        let task = Task { try await handle.drive(body) }
+        let cancelEarly = handle.state.withLock { state in
+            state.task = task
+            return state.cancelRequestedAt != nil
+        }
+        if cancelEarly { task.cancel() }
+        return handle
+    }
+
+    /// True once the terminal event was sent.
+    public var isFinished: Bool { state.withLock { $0.finished } }
+
+    /// The session's transcript when the generation ended, whatever the outcome: the
+    /// request's history plus every entry this turn added (prompt, tool calls, tool
+    /// outputs, any response). nil while running, and when no session started (a
+    /// request refused before inference, such as a capability mismatch), in which
+    /// case the caller's transcript is unchanged.
+    public var partialTranscript: Transcript? { state.withLock { $0.transcript } }
+
+    /// The tool calls of this turn whose outputs the session recorded, in order: those
+    /// tools ran and their effects are committed, also after a cancel or a failure.
+    /// Calls from earlier turns of `partialTranscript` are not listed.
+    public var committedToolCalls: [CommittedToolCall] {
+        let (transcript, turnStart) = state.withLock { ($0.transcript, $0.turnStart) }
+        guard let transcript else { return [] }
+        return CommittedToolCall.committed(in: Transcript(entries: Array(transcript.dropFirst(turnStart))))
+    }
+
+    /// Record the session's transcript and where this turn's entries start; the
+    /// runner calls it before the turn ends.
+    func recordTranscript(_ transcript: Transcript, turnStart: Int) {
+        state.withLock {
+            $0.transcript = transcript
+            $0.turnStart = turnStart
+        }
+    }
+
+    /// Idempotent; a no-op once the generation finished.
+    public func cancel() {
+        let task: Task<GenerationResult, any Error>? = state.withLock { state in
+            guard !state.finished, state.cancelRequestedAt == nil else { return nil }
+            state.cancelRequestedAt = .now
+            return state.task
+        }
+        task?.cancel()
+    }
+
+    /// The result; throws `CancellationError` after `cancel()`, else a `ProviderError`.
+    public func result() async throws -> GenerationResult {
+        guard let task = state.withLock({ $0.task }) else { throw ProviderError.notLoaded }
+        return try await task.value
+    }
+
+    func emit(_ event: GenerationEvent) {
+        continuation.yield(event)
+    }
+
+    private func drive(_ body: @Sendable (GenerationHandle) async throws -> GenerationResult) async throws -> GenerationResult {
+        emit(.started(id, at: .now))
+        do {
+            let result = try await body(self)
+            if let latency = finishIfCanceled() { finish(.canceled(latency: latency)); throw CancellationError() }
+            finish(.completed(result))
+            return result
+        } catch {
+            if let latency = finishIfCanceled() { finish(.canceled(latency: latency)); throw CancellationError() }
+            let failure = ProviderError(error)
+            finish(.failed(failure))
+            throw failure
+        }
+    }
+
+    /// The cancel latency when `cancel()` was called before the generation ended.
+    private func finishIfCanceled() -> Duration? {
+        let requested = state.withLock { $0.cancelRequestedAt }
+        return requested.map { $0.duration(to: .now) }
+    }
+
+    private func finish(_ terminal: GenerationEvent) {
+        state.withLock { $0.finished = true }
+        continuation.yield(terminal)
+        continuation.finish()
+    }
+}
+
+extension ProviderError {
+    /// Map a Foundation Models or loader error onto the provider vocabulary. The
+    /// messages name the error kind only, never prompt or response text: no error
+    /// value, associated value or description is interpolated, since a decoding or
+    /// loader error can carry generated JSON or file contents.
+    init(_ error: any Error) {
+        switch error {
+        case let error as ProviderError:
+            self = error
+        case let error as LanguageModelError:
+            switch error {
+            case .contextSizeExceeded: self = .contextExceeded
+            case .unsupportedCapability(let detail): self = .capabilityMismatch(required: detail.capability.name)
+            case .unsupportedLanguageOrLocale: self = .generationFailed("unsupportedLanguageOrLocale")
+            case .unsupportedTranscriptContent: self = .generationFailed("unsupportedTranscriptContent")
+            case .unsupportedGenerationGuide: self = .generationFailed("unsupportedGenerationGuide")
+            case .guardrailViolation: self = .generationFailed("guardrailViolation")
+            case .refusal: self = .generationFailed("refusal")
+            case .rateLimited: self = .generationFailed("rateLimited")
+            case .timeout: self = .generationFailed("timeout")
+            @unknown default: self = .generationFailed("languageModelError")
+            }
+        case let error as LanguageModelSession.ToolCallError:
+            self = .generationFailed("toolCallFailed: \(error.tool.name)")
+        case let error as LanguageModelSession.Error:
+            switch error {
+            case .concurrentRequests: self = .generationFailed("session.concurrentRequests")
+            case .transcriptMutationWhileResponding: self = .generationFailed("session.transcriptMutationWhileResponding")
+            @unknown default: self = .generationFailed("session")
+            }
+        default:
+            self = .generationFailed(Self.kind(of: error))
+        }
+    }
+
+    /// The type of an error and its bridged domain and code; never its description.
+    static func kind(of error: any Error) -> String {
+        let bridged = error as NSError
+        return "\(String(describing: type(of: error))) (\(bridged.domain) \(bridged.code))"
+    }
+}
+
+/// A tool call whose output the session recorded: the tool ran.
+public struct CommittedToolCall: Sendable, Equatable {
+    /// The call id the model's tool-call entry carries; the output entry answers it.
+    public var callID: String
+    public var toolName: String
+
+    public init(callID: String, toolName: String) {
+        self.callID = callID
+        self.toolName = toolName
+    }
+
+    /// Every call in `transcript` that has an output entry, in call order. An output
+    /// answers the call with the same id, or else the next unanswered call of the same
+    /// tool (executors that give outputs their own ids).
+    public static func committed(in transcript: Transcript) -> [CommittedToolCall] {
+        var calls: [CommittedToolCall] = []
+        var answered: [Bool] = []
+        for entry in transcript {
+            switch entry {
+            case .toolCalls(let toolCalls):
+                for call in toolCalls {
+                    calls.append(CommittedToolCall(callID: call.id, toolName: call.toolName))
+                    answered.append(false)
+                }
+            case .toolOutput(let output):
+                if let index = calls.indices.first(where: { !answered[$0] && calls[$0].callID == output.id })
+                    ?? calls.indices.first(where: { !answered[$0] && calls[$0].toolName == output.toolName }) {
+                    answered[index] = true
+                }
+            default:
+                break
+            }
+        }
+        return calls.indices.filter { answered[$0] }.map { calls[$0] }
+    }
+}
+
+extension LanguageModelCapabilities.Capability {
+    /// The `ProviderCapabilities` field name of a capability.
+    var name: String {
+        switch self {
+        case .toolCalling: "toolCalling"
+        case .guidedGeneration: "guidedGeneration"
+        case .vision: "vision"
+        case .reasoning: "reasoning"
+        default: "unknown"
+        }
+    }
+}
+
+/// Runs one turn through a `LanguageModelSession` on any `LanguageModel`, the same
+/// code for every provider (and the fakes), so events and results agree.
+enum SessionRunner {
+    static func generate(model: some LanguageModel, declared: ProviderCapabilities,
+                         request: GenerationRequest) -> GenerationHandle {
+        GenerationHandle.start { handle in
+            try preflight(declared: declared, request: request)
+            let session: LanguageModelSession
+            if let transcript = request.transcript, !transcript.isEmpty {
+                session = LanguageModelSession(model: model, tools: request.tools, transcript: transcript)
+            } else {
+                session = LanguageModelSession(model: model, tools: request.tools,
+                                               instructions: request.instructions.map { Instructions($0) })
+            }
+            // Keep what a cancelled or failed turn already did (tool calls and their
+            // outputs) instead of reverting to the transcript before the prompt.
+            session.transcriptErrorHandlingPolicy = .preserveTranscript
+            let turnStart = session.transcript.count
+            defer { handle.recordTranscript(session.transcript, turnStart: turnStart) }
+            return try await run(session: session, request: request, handle: handle)
+        }
+    }
+
+    /// Requests that need a capability the provider lacks fail before any inference.
+    static func preflight(declared: ProviderCapabilities, request: GenerationRequest) throws(ProviderError) {
+        if !request.tools.isEmpty, !declared.toolCalling { throw .capabilityMismatch(required: "toolCalling") }
+        if request.schema != nil, !declared.guidedGeneration { throw .capabilityMismatch(required: "guidedGeneration") }
+        if !declared.vision, let transcript = request.transcript, transcript.contains(where: \.hasAttachment) {
+            throw .capabilityMismatch(required: "vision")
+        }
+    }
+
+    private static func run(session: LanguageModelSession, request: GenerationRequest,
+                            handle: GenerationHandle) async throws -> GenerationResult {
+        let before = session.transcript.count
+        let start = ContinuousClock.now
+        var firstVisible: Duration?
+        var text = ""
+        var structured: GeneratedContent?
+        var usage: LanguageModelSession.Usage?
+        var seenCalls = Set<String>()
+        var names: [String] = []
+
+        func observe(_ entries: some Sequence<Transcript.Entry>) {
+            for case .toolCalls(let calls) in entries {
+                for call in calls where seenCalls.insert(call.id).inserted {
+                    names.append(call.toolName)
+                    handle.emit(.progress(.callingTool(name: call.toolName)))
+                    handle.emit(.toolCalled(name: call.toolName))
+                }
+            }
+        }
+        func visible() {
+            guard firstVisible == nil else { return }
+            firstVisible = start.duration(to: .now)
+            handle.emit(.progress(.streaming))
+        }
+
+        handle.emit(.progress(.waitingForFirstOutput))
+        if let schema = request.schema {
+            let stream = session.streamResponse(to: request.prompt, schema: schema, options: request.options)
+            for try await snapshot in stream {
+                observe(snapshot.transcriptEntries)
+                usage = snapshot.usage
+                structured = snapshot.rawContent
+                if !snapshot.rawContent.jsonString.isEmpty { visible() }
+            }
+            text = structured?.jsonString ?? ""
+        } else {
+            let stream = session.streamResponse(to: request.prompt, options: request.options)
+            for try await snapshot in stream {
+                observe(snapshot.transcriptEntries)
+                usage = snapshot.usage
+                if !snapshot.content.isEmpty, snapshot.content != text {
+                    visible()
+                    text = snapshot.content
+                    handle.emit(.partialText(text))
+                }
+            }
+        }
+        try Task.checkCancellation()
+        handle.emit(.progress(.finishing))
+        let transcript = session.transcript
+        observe(transcript.dropFirst(before))
+        return GenerationResult(transcript: transcript, text: text, structured: structured,
+                                toolCallNames: names, firstVisibleOutput: firstVisible,
+                                total: start.duration(to: .now), usage: usage.flatMap(GenerationUsage.init))
+    }
+}
+
+extension GenerationUsage {
+    /// nil when the executor reported no counts; reasoning tokens only when reported.
+    init?(_ usage: LanguageModelSession.Usage) {
+        guard usage.input.totalTokenCount > 0 || usage.output.totalTokenCount > 0 else { return nil }
+        self.init(inputTokens: usage.input.totalTokenCount,
+                  outputTokens: usage.output.totalTokenCount,
+                  reasoningTokens: usage.output.reasoningTokenCount > 0 ? usage.output.reasoningTokenCount : nil)
+    }
+}
+
+extension Transcript.Entry {
+    /// The entry's segments, for every kind that has them.
+    var segments: [Transcript.Segment] {
+        switch self {
+        case .instructions(let value): value.segments
+        case .prompt(let value): value.segments
+        case .toolOutput(let value): value.segments
+        case .response(let value): value.segments
+        case .reasoning(let value): value.segments
+        case .toolCalls: []
+        @unknown default: []
+        }
+    }
+
+    var hasAttachment: Bool {
+        segments.contains { if case .attachment = $0 { true } else { false } }
+    }
+
+    /// A stable name of the entry kind, for logs that must not carry content.
+    public var kindName: String {
+        switch self {
+        case .instructions: "instructions"
+        case .prompt: "prompt"
+        case .toolCalls: "toolCalls"
+        case .toolOutput: "toolOutput"
+        case .response: "response"
+        case .reasoning: "reasoning"
+        @unknown default: "unknown"
+        }
+    }
+}

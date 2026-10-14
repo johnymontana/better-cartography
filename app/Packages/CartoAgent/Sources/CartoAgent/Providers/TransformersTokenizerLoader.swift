@@ -1,34 +1,14 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
-import HuggingFace
 import MLXLMCommon
 import Tokenizers
 
-// Hugging Face downloads and tokenizers for MLX models. `MLXHuggingFace`
-// generates these two adapters with package macros, which `xcodebuild` will
-// not run without `-skipMacroValidation`; they are written out here instead
-// (after mlx-swift-lm 3.32.3's `#hubDownloader` and
-// `#huggingFaceTokenizerLoader`).
-
-/// Downloads model snapshots through a `HubClient`, into its cache.
-struct HubDownloader: MLXLMCommon.Downloader {
-    let hub: HubClient
-
-    func download(
-        id: String,
-        revision: String?,
-        matching patterns: [String],
-        useLatest: Bool,
-        progressHandler: @Sendable @escaping (Progress) -> Void
-    ) async throws -> URL {
-        guard let repo = Repo.ID(rawValue: id) else {
-            throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "Not a Hugging Face repository id: \(id)"])
-        }
-        return try await hub.downloadSnapshot(
-            of: repo, revision: revision ?? "main", matching: patterns,
-            progressHandler: { @MainActor progress in progressHandler(progress) })
-    }
-}
+// Tokenizers for MLX models. `MLXHuggingFace` generates this adapter with a
+// package macro, which `xcodebuild` will not run without `-skipMacroValidation`;
+// it is written out here instead (after mlx-swift-lm 3.32.3's
+// `#huggingFaceTokenizerLoader`). Moved unchanged from the #4 spike. It reads a
+// local model folder only (`AutoTokenizer.from(modelFolder:)`, never
+// the pretrained-repository download), so it belongs to the inference path, not Install/.
 
 /// Loads a model folder's tokenizer with swift-transformers.
 struct TransformersTokenizerLoader: MLXLMCommon.TokenizerLoader {

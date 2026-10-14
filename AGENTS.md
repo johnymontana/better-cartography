@@ -127,9 +127,10 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
 ## Known constraints
 
 - Minimum macOS is 27 (ADR 0006): the app (`app/project.yml`), the engine
-  (`engine/.cargo/config.toml`), its Swift package (`app/Packages/CartoEngine/Package.swift`)
-  and the static vcpkg dependencies (`deps/triplets/arm64-osx-release.cmake`) all target 27.0,
-  and both CI jobs run on the macOS 27 image (`xcode-27`). Keep the four equal and raise them
+  (`engine/.cargo/config.toml`), its Swift package (`app/Packages/CartoEngine/Package.swift`),
+  the agent package (`app/Packages/CartoAgent/Package.swift`) and the static vcpkg dependencies
+  (`deps/triplets/arm64-osx-release.cmake`) all target 27.0, and both CI jobs run on the
+  macOS 27 image (`xcode-27`). Keep the five equal and raise them
   together; `scripts/check-deployment-target.sh` (run by CI and `make test`) fails if they differ.
 - The `gdal` crate is pinned to a git revision until a crates.io release supports GDAL 3.13.
 - `skia-bindings` is vendored in `vendor/` with a build-script patch that keeps Skia's
@@ -141,5 +142,9 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   `GEOMETRY` columns; its layers' CRS is still in `project.json`, which is what rendering uses.
 - The GitHub Actions budget ran out on 2026-10-10: hosted CI jobs fail in seconds without
   starting. Until the budget is raised, merges are gated on `scripts/local-ci.sh` (above).
+- The agent runs local models only (ADR 0004, amendment of 2026-10-13): no cloud provider,
+  Private Cloud Compute or download in its inference path. `scripts/check-agent-local-only.sh`
+  (CI and `make test`) enforces it; only `app/Packages/CartoAgent/Sources/CartoAgent/Install`
+  may import HuggingFace.
 - `NSDocument` writes packages atomically, so the database works on a per-document copy and is
   exported into the package on save (ADR 0003).
