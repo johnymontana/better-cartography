@@ -11,20 +11,29 @@ the issues it depends on. Pick issues labelled `agent-ready` in the earliest ope
 in the approved execution sequence below, not by GitHub milestone number.
 `docs/m1-status.md` records the accepted baseline, retained limitations and local merge policy.
 `docs/m2-status.md` tracks the active terrain work and its engineering/native/human gates.
-Read both first. The owner-approved October 12 sequence is **M2 Terrain v1 → M3 Agents v1
-→ M3.5 Terrain v2 → M4**, then the existing M5 → M5.5 → M6 → M7 sequence. Finish narrowed
+Read both first. The owner-approved October 14 sequence is **M2 Terrain v1 → M3 Interactive
+Agent Preview → M3.1 Full Agent → M3.5 Terrain v2 → M4**, then the existing
+M5 → M5.5 → M6 → M7 sequence. Finish narrowed
 M2 [#40](https://github.com/johnymontana/better-cartography/issues/40), then start M3
 [#321](https://github.com/johnymontana/better-cartography/issues/321)/[#41](https://github.com/johnymontana/better-cartography/issues/41)
-under [#50](https://github.com/johnymontana/better-cartography/issues/50). Do not wait for
+under preview acceptance [#670](https://github.com/johnymontana/better-cartography/issues/670).
+Full-agent acceptance [#50](https://github.com/johnymontana/better-cartography/issues/50) and
+the deferred requirements remain in [M3.1, milestone 14](https://github.com/johnymontana/better-cartography/milestone/14). Do not wait for
 milestone 12 (required Terrain v2) or milestone 10 (optional neural research) to finish M2
-or begin M3. After M3, complete milestone 12 under
+or begin M3. After M3 preview and M3.1 full-agent acceptance, complete milestone 12 under
 [#479](https://github.com/johnymontana/better-cartography/issues/479) before M4.
 
 #317/#318/#477/#478/#479 are retained pre-1.0 requirements, not current M2 blockers.
 M2 retains local-input integrity #476 and baseline qualification #320. Older M3 #328/#50
-references to required M2 mean revised #40: expose every implemented v1 capability,
+references to required M2 mean revised #40. M3.1 retains complete v1 capability coverage;
+M3 preview exposes a bounded host-selected subset, with unsupported operations unavailable.
+Enforce the subset in controlled engine dispatch (#672); active constraints with unfinished
+enforcement refuse preview mutations while inspection remains available. In M3.1, expose
+every implemented v1 capability,
 report unavailable v2 operations honestly, and add their coverage through #477 when they
 ship. The exact mapping and proposed M3 issue wording are in `docs/m2-status.md`.
+The exact current preview and deferral mapping is in `docs/m3/671-interactive-preview-scope.md`
+and `docs/m3.1-status.md`. The missing actual 16 GB qualification is an unmet M3.1 gate.
 Explicit issue dependencies, current review/CI/native rules and owner authorization still
 apply; a scope move or this documentation handoff does not authorize code or release work.
 

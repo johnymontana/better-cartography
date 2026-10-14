@@ -1,5 +1,16 @@
 # M3 Agent v1 — handover (2026-10-14)
 
+> **Current owner-approved scope — 2026-10-14:** M3 is the Interactive Agent Preview
+> under [#670](https://github.com/johnymontana/better-cartography/issues/670).
+> Full-agent requirements and [#50](https://github.com/johnymontana/better-cartography/issues/50)
+> are retained in [M3.1 milestone14](https://github.com/johnymontana/better-cartography/milestone/14).
+> Read [the current scope/mapping](m3/671-interactive-preview-scope.md),
+> [M3.1 retained gates](m3.1-status.md) and the latest dated M3 status checkpoint first.
+> The original paused handover below is historical; later merged receipts and approved
+> constraints/context/resource/revert/download/Tetons rulings supersede its pending list.
+> Actual 16 GB qualification remains unmet. Keep Better Cartography's app identity unchanged.
+
+
 State of the autonomous implementation loop when it was paused, written for the next
 coding agent. Read `AGENTS.md`, `docs/m3-readiness-review.md` (architecture decisions
 §3), `docs/m3-status.md` (evidence index) and epic #50 first. GitHub issues are the
