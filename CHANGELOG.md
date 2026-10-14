@@ -5,6 +5,7 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
 
 ## [Unreleased]
 
+- Local CI runs the engine and app jobs concurrently, skips the app job for changes that cannot affect it, uses `cargo nextest` when installed, and gates a train of pull requests in one run (`scripts/local-ci.sh A B C`); the receipt names each decision (#526).
 - Commit the M3 capability manifest: every app operation (181 rows) with a stable
   `domain.object.verb` id, typed arguments and units, availability, effect class,
   prerequisites, tests and its Session/FFI/CLI/app bindings, generated into

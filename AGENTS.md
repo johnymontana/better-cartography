@@ -53,7 +53,7 @@ make schemas     # regenerate schemas/*.schema.json after changing a carto-core 
 make bench-labels   # label placement vs. the baseline saved by make bench-labels-baseline
 make bench-scene    # scene build and canvas frame vs. make bench-scene-baseline
 make bench-scene-ab # BASE=<commit>: what CI's scene regression gate runs
-scripts/local-ci.sh <pr>  # CI's steps for a pull request, on this Mac (see below)
+scripts/local-ci.sh <pr> [<pr>...]  # CI's steps for a pull request, or a train of them, on this Mac (see below)
 ```
 
 Before opening a PR, from `engine/`: `cargo fmt --all --check`, `cargo clippy --workspace
@@ -68,9 +68,14 @@ harmless CoreSimulator noise on this toolchain; ignore it. The app links MLX, wh
 shaders need Xcode's Metal toolchain: `xcodebuild -downloadComponent MetalToolchain` once per
 Xcode install.
 When the hosted runners can't be used (an exhausted Actions budget, say), `scripts/local-ci.sh
-<pr>` is the stand-in: it builds the merge commit GitHub would test and runs every `run:` step of
-`ci.yml` from it, both jobs, in a persistent worktree (`.claude/worktrees/localci`). A pull request
-that changes `ci.yml` changes what it runs, so review such changes before relying on it.
+<pr> [<pr>...]` is the stand-in: it builds the merge commit GitHub would test and runs every `run:`
+step of `ci.yml` from it in a persistent worktree (`.claude/worktrees/localci`). Several approved
+pull requests form a train: each head is merged in turn and the steps run once. It runs the engine
+and app jobs concurrently, skips the app job when no app-affecting path changed (the receipt says
+so; `CARTO_LOCAL_CI_FULL=1` forces it) and runs the workspace tests with `cargo nextest` when it is
+installed (`CARTO_LOCAL_CI_NEXTEST=0` keeps `cargo test`); `scripts/local_ci_plan.py` holds those
+rules. A pull request that changes `ci.yml` changes what it runs, so review such changes before
+relying on it.
 Metal tests print `skipped <test>: no Metal device` and pass where there is no GPU (some
 CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a failure.
 
@@ -92,9 +97,11 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   `engine/target` and `app/build` from the worktree when you are done.
 - Start from current `origin/main` (`git fetch origin` and rebase onto it). If `git rev-parse
   --is-shallow-repository` prints `true`, run `git fetch --unshallow origin` before rebasing.
-- Merge one pull request at a time, only after CI passes on the merge commit with the
-  current `main` (the hosted checks, or `scripts/local-ci.sh <pr>` while they can't run). Run
-  it again if `main` moved after the run. `docs/m1-status.md` lists the files that usually
+- Merge only after CI passes on the merge commit with the current `main` (the hosted checks,
+  or `scripts/local-ci.sh <pr>` while they can't run). Run it again if `main` moved after the
+  run. A train (`scripts/local-ci.sh A B C`) gates several pull requests with one run: merge
+  them in that order, then check that `main`'s tree equals the `LOCAL CI tree` the receipt
+  printed; if it differs, run CI again before merging anything else. `docs/m1-status.md` lists the files that usually
   conflict and how to resolve them.
 - App changes need a check in the running app before or soon after merging. The developer's
   screen may be in use: don't drive the GUI (System Events, synthetic clicks) unless the Mac
