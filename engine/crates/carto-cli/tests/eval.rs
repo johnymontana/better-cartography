@@ -231,14 +231,14 @@ fn eval_validate_reports_actionable_problems() {
     assert!(printed.contains("carto capability list"), "{printed}");
 
     // A pending id names the issue that owes its adapter.
-    let out = validate_task(&TASK.replace("OPERATION", "view.feature_extent.get"), true);
+    let out = validate_task(&TASK.replace("OPERATION", "render.svg.render"), true);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let stdout = String::from_utf8(out.stdout.clone()).unwrap();
     let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     let problem = &report[0]["problems"][0];
     assert_eq!(problem["code"], "operation_unavailable");
     assert!(
-        problem["message"].as_str().unwrap().contains("#326"),
+        problem["message"].as_str().unwrap().contains("#506"),
         "{problem}"
     );
 

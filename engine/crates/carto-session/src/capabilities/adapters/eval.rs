@@ -82,7 +82,7 @@ mod tests {
             "expected": {"outcome": "completed", "assertions": [
                 {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "",
                  "expect": {"count": {"count": 1}}},
-                {"assert": "engine", "operation_id": "view.feature_extent.get",
+                {"assert": "engine", "operation_id": "render.svg.render",
                  "arguments": {"layer_id": "0b6f1c3e-6f4e-4c55-9d43-2a1c7b1f8e10",
                                "feature_ids": [0]},
                  "pointer": "", "expect": {"exists": {"exists": true}}}
@@ -128,7 +128,7 @@ mod tests {
             result["problems"][0]["message"]
                 .as_str()
                 .unwrap()
-                .contains("#326")
+                .contains("#506")
         );
         // A document that is no task never reaches the handler.
         let mut bad = task("empty");

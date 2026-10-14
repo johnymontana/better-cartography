@@ -141,9 +141,9 @@ struct SchemaRoundTripTests {
 
     @Test func unavailableRowsSayWhoOwesThem() throws {
         let f = try Fixture()
-        let crs = try f.call("projection_crs_set", #"{"crs": "EPSG:8857"}"#)
-        #expect(crs.outcome == .unavailable(state: "pending-adapter", owner: "#326", milestone: nil))
-        #expect(crs.text == "outcome: unavailable\noperation: projection.crs.set\nstate: pending-adapter\nowner: #326")
+        let opening = try f.call("document_package_open", #"{"path": "/tmp/missing.bcarto"}"#)
+        #expect(opening.outcome == .unavailable(state: "pending-adapter", owner: "#326", milestone: nil))
+        #expect(opening.text == "outcome: unavailable\noperation: document.package.open\nstate: pending-adapter\nowner: #326")
         let retouch = try f.call("terrain_retouch_apply", "{}")
         guard case .unavailable(let state, _, let milestone) = retouch.outcome else {
             Issue.record("expected unavailable, got \(retouch.text)")
@@ -199,8 +199,7 @@ struct SchemaRoundTripTests {
         let invoker = ScriptedInvoker(revision: 7)
         let run = UUID()
         let (catalog, turn) = try BridgeFixtures.catalog(invoker: invoker, run: run)
-        // An action first (pending-adapter: unavailable, which moves no revision), then an
-        // inspection.
+        // A scripted action first (which moves no revision), then an inspection.
         _ = try #require(catalog.tool(named: "layer_opacity_set")).invoke(argumentsJSON: #"{"layer_id": "x", "opacity": 0.5}"#)
         _ = try #require(catalog.tool(named: "layer_tree_list")).invoke(argumentsJSON: "{}")
         let calls = invoker.calls

@@ -253,12 +253,36 @@ mod tests {
             .collect();
         assert_eq!(revisions, [1, 2]);
 
-        // Pending rows are not callable yet.
-        let pending = outcome(
+        // A shared adapter commits and delivers exactly one further event.
+        let edited = outcome(
             &engine
                 .invoke(
                     "layer.opacity.set".into(),
                     json!({"layer_id": layer.id, "opacity": 0.5}).to_string(),
+                    None,
+                    None,
+                )
+                .unwrap(),
+        );
+        assert_eq!(edited["outcome"], "success");
+        assert_eq!(edited["revision"], 3);
+        assert_eq!(engine.list_layers()[0].opacity, 0.5);
+        assert_eq!(events.0.lock().unwrap().len(), 3);
+        let undone = outcome(
+            &engine
+                .invoke("document.history.undo".into(), "{}".into(), Some(3), None)
+                .unwrap(),
+        );
+        assert_eq!(undone["outcome"], "success");
+        assert_eq!(engine.list_layers()[0].opacity, 1.0);
+        assert_eq!(events.0.lock().unwrap().len(), 4);
+
+        // Package replacement remains pending under #629.
+        let pending = outcome(
+            &engine
+                .invoke(
+                    "document.package.open".into(),
+                    json!({"path":"/tmp/missing.bcarto"}).to_string(),
                     None,
                     None,
                 )

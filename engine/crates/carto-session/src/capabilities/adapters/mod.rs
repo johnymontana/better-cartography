@@ -16,9 +16,12 @@ mod label;
 mod layer;
 mod meta;
 mod policy;
+#[cfg(test)]
+mod shared_tests;
 mod style;
 mod terrain;
 mod tile;
+mod view;
 
 pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     document::HANDLERS,
@@ -34,4 +37,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     label::HANDLERS,
     data::HANDLERS,
     tile::HANDLERS,
+    view::HANDLERS,
 ];

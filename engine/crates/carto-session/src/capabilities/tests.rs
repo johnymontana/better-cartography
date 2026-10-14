@@ -508,7 +508,7 @@ fn rows_serialize_as_adr_0012_shows() {
     assert_eq!(row["kind"], "action");
     assert_eq!(
         row["availability"],
-        serde_json::json!({"state": "pending-adapter", "owner": "#326"})
+        serde_json::json!({"state": "implemented"})
     );
     assert_eq!(row["effect"], "reversible_edit");
     assert_eq!(row["undoable"], true);

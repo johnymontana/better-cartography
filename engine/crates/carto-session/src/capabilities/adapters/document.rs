@@ -56,7 +56,37 @@ fn changes(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError>
     Ok(Reply::value(result_json(&events)?, summary))
 }
 
+fn project(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(
+        serde_json::from_str::<serde_json::Value>(&s.project_json()?)?,
+        "Project model",
+    ))
+}
+fn history(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(
+        json!({"can_undo":s.can_undo(), "can_redo":s.can_redo(),
+        "undo_label":s.undo_label(), "redo_label":s.redo_label()}),
+        "Document history",
+    ))
+}
+fn undo(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(
+        result_json(&s.undo()?)?,
+        "Document history undone",
+    ))
+}
+fn redo(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(
+        result_json(&s.redo()?)?,
+        "Document history redone",
+    ))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("document.project.get", project),
+    ("document.history.get", history),
+    ("document.history.undo", undo),
+    ("document.history.redo", redo),
     ("document.identity.get", identity),
     ("document.info.describe", info),
     ("document.revision.check", check),

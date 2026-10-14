@@ -1461,7 +1461,7 @@ mod tests {
         let mut t = task(&sha);
         t.expected.assertions = vec![
             engine("layer.tree.lst", ""),
-            engine("view.feature_extent.get", ""),
+            engine("render.svg.render", ""),
             engine("layer.opacity.set", ""),
         ];
         t.preconditions = vec![engine("render.png.render", "")];
@@ -1481,7 +1481,7 @@ mod tests {
         let m = |i: usize| report.problems[i].message.as_str();
         assert!(m(0).contains("#506"), "{}", m(0));
         assert!(m(1).contains("carto capability list"), "{}", m(1));
-        assert!(m(2).contains("#326"), "{}", m(2));
+        assert!(m(2).contains("#506"), "{}", m(2));
         assert!(m(2).contains(LIST_IMPLEMENTED), "{}", m(2));
         assert!(m(3).contains("not an inspection"), "{}", m(3));
     }
@@ -1587,7 +1587,7 @@ mod tests {
                 answer: ApprovalAnswer::Approve,
                 arguments_subset: json!({"locked": true}),
             },
-            // Pending: no call of it can be staged.
+            // Reversible edits run without an approval turn.
             Turn::Approval {
                 scope: "layer.opacity.set".into(),
                 answer: ApprovalAnswer::Approve,
@@ -1602,7 +1602,8 @@ mod tests {
                 ("/turns/0/scope", "approval_scope"),
                 ("/turns/1/scope", "approval_scope"),
                 ("/turns/1/arguments_subset", "schema"),
-                ("/turns/2/operation_id", "operation_unavailable"),
+                ("/turns/2/arguments/layer_id", "invalid_arguments"),
+                ("/turns/2/arguments/opacity", "invalid_arguments"),
                 ("/turns/4/scope", "approval_scope"),
                 (
                     "/expected/assertions/0/arguments/layer_id",
@@ -1656,7 +1657,8 @@ mod tests {
                 ("/project_sha256", "fixture_hash"),
                 ("/steps/0", "schema"),
                 ("/steps/0/path", "input_missing"),
-                ("/steps/1/operation_id", "operation_unavailable"),
+                ("/steps/1/arguments/layer_id", "invalid_arguments"),
+                ("/steps/1/arguments/opacity", "invalid_arguments"),
             ]
         );
         let err = generate_fixture(&r, dir.path(), &dir.path().join("x.bcarto")).unwrap_err();
@@ -1771,13 +1773,17 @@ mod tests {
     fn approval_scopes_follow_the_policy() {
         let (dir, sha) = root();
         let check = |scope: &str| validate_task(&one_turn(&sha, approval(scope)), dir.path());
-        for scope in ["layer.lock.set", "agent.eval_fixture.run"] {
+        for scope in [
+            "layer.lock.set",
+            "agent.eval_fixture.run",
+            "layer.tree.remove",
+        ] {
             let report = check(scope);
             assert!(report.is_ok(), "{scope}: {report:?}");
         }
         for (scope, says) in [
-            ("layer.opacity.set", "pending-adapter"),
-            ("layer.tree.remove", "pending-adapter"),
+            ("document.package.open", "pending-adapter"),
+            ("layer.opacity.set", "runs without approval"),
             ("host.document.open", "host-only"),
             ("capability.registry.run", "name the row it dispatches"),
             ("layer.tree.list", "runs without approval"),
@@ -2264,8 +2270,8 @@ mod tests {
             "{report:?}"
         );
 
-        // A manual turn may reference a layer too; the row being
-        // pending-adapter is reported, never the reference.
+        // A manual turn may reference a layer too; newly implemented
+        // shared edit rows validate with the same fixture reference.
         let mut t = referencing_task(&sha, 0);
         t.turns = vec![Turn::Manual {
             operation_id: "layer.lock.set".into(),
@@ -2276,10 +2282,7 @@ mod tests {
             operation_id: "layer.opacity.set".into(),
             arguments: json!({"layer_id": SQUARE, "opacity": 0.5}),
         }];
-        assert_eq!(
-            codes(&validate_task(&t, dir.path())),
-            [("/turns/0/operation_id", "operation_unavailable")]
-        );
+        assert!(validate_task(&t, dir.path()).is_ok());
         assert!(validate_task_references(&t, &r).is_ok());
     }
 

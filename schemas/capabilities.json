@@ -2466,8 +2466,7 @@
         "shape": "can_undo, can_redo (booleans) and undo_label, redo_label (strings or null)."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -2477,6 +2476,7 @@
       "undoable": false,
       "owner": "#326",
       "tests": [
+        "document_project_and_history_adapters_match_session",
         "set_crs_is_one_undo_step",
         "unchanged_layer_edits_record_nothing"
       ],
@@ -2508,8 +2508,7 @@
         "type": "string"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -2519,6 +2518,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "document_project_and_history_adapters_match_session",
         "prepared_import_keeps_unrelated_edit_and_one_history_step_with_managed_redo",
         "svg_data_versions_notice_commands_undo_redo_and_imports",
         "typed_tint_stops_roundtrip_and_invalid_edit_preserves_redo"
@@ -2548,8 +2548,7 @@
         "type": "string"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -2559,6 +2558,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "document_project_and_history_adapters_match_session",
         "set_crs_is_one_undo_step",
         "style_presets_apply_and_undo",
         "style_json_round_trip_and_undo"
@@ -2786,8 +2786,7 @@
         "schema": "project.schema.json"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -2796,7 +2795,9 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#326",
-      "tests": [],
+      "tests": [
+        "document_project_and_history_adapters_match_session"
+      ],
       "bindings": {
         "session": [
           "Session.project_json"
@@ -4131,16 +4132,15 @@
           "type": "path",
           "unit": "none",
           "required": false,
-          "doc": "The journal root; null for this Mac's default."
+          "doc": "The journal root; omit to disable journaling."
         }
       ],
       "result": {
         "type": "object",
-        "shape": "Nothing; success or an error."
+        "shape": "path (the chosen absolute local directory, null for the session default)."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "settings_change",
       "prerequisites": [
@@ -4150,6 +4150,7 @@
       "undoable": false,
       "owner": "#326",
       "tests": [
+        "host_directory_adapters_are_policy_gated_local_and_not_undo_steps",
         "journal_writes_a_header_then_one_event_per_line",
         "save_as_rekeys_the_journal_to_the_new_document_id",
         "engine_job_list_includes_journaled_jobs_of_another_engine"
@@ -4222,16 +4223,15 @@
           "type": "path",
           "unit": "none",
           "required": false,
-          "doc": "The cache root; null for the default."
+          "doc": "The cache root; omit for the default."
         }
       ],
       "result": {
         "type": "object",
-        "shape": "Nothing; success or an error."
+        "shape": "path (the chosen absolute local directory, null for the session default)."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "settings_change",
       "prerequisites": [
@@ -4241,6 +4241,7 @@
       "undoable": false,
       "owner": "#326",
       "tests": [
+        "host_directory_adapters_are_policy_gated_local_and_not_undo_steps",
         "document_cache_root_does_not_redirect_the_database_or_enter_project_json",
         "published_package_location_is_atomic_and_distinct_from_cache_only_location"
       ],
@@ -4923,15 +4924,16 @@
         }
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
       "owner": "#326",
-      "tests": [],
+      "tests": [
+        "layer_tree_page_is_bounded_revision_aware_and_keeps_tree_positions"
+      ],
       "bindings": {
         "session": [
           "blend_modes"
@@ -4981,8 +4983,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -4993,6 +4994,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "layer_adapter_edits_match_session_and_one_history_step",
         "opacity_and_blend_composite_the_layer"
       ],
       "bindings": {
@@ -5096,8 +5098,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -5108,6 +5109,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "layer_adapter_edits_match_session_and_one_history_step",
         "layer_tree_edits_are_listed_and_undoable",
         "unchanged_layer_edits_record_nothing"
       ],
@@ -5152,8 +5154,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -5164,6 +5165,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "layer_adapter_edits_match_session_and_one_history_step",
         "opacity_and_blend_composite_the_layer"
       ],
       "bindings": {
@@ -5201,22 +5203,21 @@
           "type": "number",
           "unit": "scale_denominator",
           "required": false,
-          "doc": "Hidden when zoomed in beyond 1 : min_scale; null leaves it open."
+          "doc": "Hidden when zoomed in beyond 1 : min_scale; omitting it leaves it open."
         },
         {
           "name": "max_scale",
           "type": "number",
           "unit": "scale_denominator",
           "required": false,
-          "doc": "Hidden when zoomed out beyond 1 : max_scale; null leaves it open."
+          "doc": "Hidden when zoomed out beyond 1 : max_scale; omitting it leaves it open."
         }
       ],
       "result": {
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -5227,6 +5228,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "layer_adapter_edits_match_session_and_one_history_step",
         "scale_range_hides_a_layer_outside_it",
         "layer_and_ancestor_scale_range_edits_retire_pending_windows_without_draw"
       ],
@@ -5456,8 +5458,7 @@
         "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -5468,6 +5469,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "layer_group_adapter_matches_session_and_returns_stable_ids",
         "layer_tree_edits_through_the_engine",
         "layer_tree_edits_are_listed_and_undoable"
       ],
@@ -5548,7 +5550,7 @@
           "type": "layer_id",
           "unit": "none",
           "required": false,
-          "doc": "The group to move into; the top level when null."
+          "doc": "The group to move into; the top level when omitted."
         },
         {
           "name": "index",
@@ -5562,8 +5564,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -5574,6 +5575,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "layer_adapter_edits_match_session_and_one_history_step",
         "layer_tree_edits_through_the_engine",
         "layer_tree_edits_are_listed_and_undoable"
       ],
@@ -5591,6 +5593,54 @@
           "LayerListView",
           "LayerDropDelegate"
         ]
+      }
+    },
+    {
+      "id": "layer.tree.query",
+      "version": 1,
+      "domain": "layer",
+      "kind": "inspect",
+      "summary": "A bounded page of the layer tree, depth first in drawing order. Parent IDs and absolute tree depths are retained across page boundaries; use expected_revision when continuing a page so manual edits cannot silently reorder it.",
+      "arguments": [
+        {
+          "name": "offset",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Zero-based row offset; 0 by default."
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Between 1 and 500 rows; 100 by default."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "layers (LayerSummary array), offset, limit, total, next_offset (null at end), revision."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#326",
+      "tests": [
+        "layer_tree_page_is_bounded_revision_aware_and_keeps_tree_positions"
+      ],
+      "bindings": {
+        "session": [
+          "Session.list_layers"
+        ],
+        "ffi": [],
+        "cli": [],
+        "native": []
       }
     },
     {
@@ -5615,8 +5665,7 @@
         "type": "integer"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "staged_destructive_edit",
       "prerequisites": [
@@ -5627,6 +5676,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "layer_adapter_edits_match_session_and_one_history_step",
         "removing_several_layers_is_one_undo_step",
         "removing_several_layers_refuses_all_for_one_locked_or_missing"
       ],
@@ -5667,8 +5717,7 @@
         "shape": "Nothing; success or an error."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -5679,6 +5728,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "layer_adapter_edits_match_session_and_one_history_step",
         "layer_tree_edits_are_listed_and_undoable"
       ],
       "bindings": {
@@ -5723,8 +5773,7 @@
         "shape": "Nothing; success or an error."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -5734,6 +5783,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "layer_adapter_edits_match_session_and_one_history_step",
         "locked_layers_can_be_shown_hidden_and_unlocked_only"
       ],
       "bindings": {
@@ -6095,8 +6145,7 @@
         "type": "crs"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -6105,7 +6154,9 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#326",
-      "tests": [],
+      "tests": [
+        "view_and_projection_inspections_match_session_without_mutation"
+      ],
       "bindings": {
         "session": [
           "Session.crs"
@@ -6126,7 +6177,7 @@
       "version": 1,
       "domain": "projection",
       "kind": "inspect",
-      "summary": "A PNG of the map in another CRS, zoomed to the data, without changing the project.",
+      "summary": "A PNG of the map in another CRS, zoomed to the data, without changing the project; returns a base64-encoded PNG string.",
       "arguments": [
         {
           "name": "crs",
@@ -6140,22 +6191,21 @@
           "type": "integer",
           "unit": "pixels",
           "required": true,
-          "doc": "Image width."
+          "doc": "Image width, between 1 and 1024 pixels."
         },
         {
           "name": "height",
           "type": "integer",
           "unit": "pixels",
           "required": true,
-          "doc": "Image height."
+          "doc": "Image height, between 1 and 1024 pixels."
         }
       ],
       "result": {
         "type": "bytes"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -6165,6 +6215,7 @@
       "undoable": false,
       "owner": "#326",
       "tests": [
+        "view_and_projection_inspections_match_session_without_mutation",
         "previews_change_nothing",
         "a_preview_without_data_is_the_paper",
         "crs_search_suggest_and_preview_through_the_engine"
@@ -6204,16 +6255,15 @@
           "type": "integer",
           "unit": "none",
           "required": false,
-          "doc": "At most this many; 20 by default."
+          "doc": "Between 1 and 100; 20 by default."
         }
       ],
       "result": {
         "type": "object",
-        "shape": "An array of {crs, name, kind, deprecated, area}."
+        "shape": "An array of {crs, name, kind, deprecated, area, bounds, method}; bounds are min_x/min_y/max_x/max_y in longitude/latitude degrees, and may cross the antimeridian."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
@@ -6221,6 +6271,7 @@
       "undoable": false,
       "owner": "#326",
       "tests": [
+        "view_and_projection_inspections_match_session_without_mutation",
         "crs_search_suggest_and_preview_through_the_engine"
       ],
       "bindings": {
@@ -6257,8 +6308,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -6268,6 +6318,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "view_and_projection_actions_match_session_and_undo_exactly",
         "set_crs_is_one_undo_step",
         "set_crs_reports_unchanged_and_invalid",
         "set_crs_reprojects_the_view_and_undoes_with_it"
@@ -6300,8 +6351,7 @@
         "shape": "An array of {crs, name, reason}."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -6311,6 +6361,7 @@
       "undoable": false,
       "owner": "#326",
       "tests": [
+        "view_and_projection_inspections_match_session_without_mutation",
         "suggestions_follow_the_data"
       ],
       "bindings": {
@@ -11148,8 +11199,7 @@
         "schema": "project.schema.json#/$defs/Bbox"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -11159,6 +11209,7 @@
       "undoable": false,
       "owner": "#326",
       "tests": [
+        "view_and_projection_inspections_match_session_without_mutation",
         "data_extent_is_the_zoom_to_all_view",
         "basemap_inserts_below_data_undoes_and_reopens_without_changing_extent",
         "exporting_an_extent_leaves_the_view_and_history_alone"
@@ -11186,8 +11237,7 @@
         "schema": "project.schema.json#/$defs/Bbox"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -11197,6 +11247,7 @@
       "undoable": false,
       "owner": "#326",
       "tests": [
+        "view_and_projection_inspections_match_session_without_mutation",
         "export_extent_and_warnings",
         "data_extent_is_the_zoom_to_all_view",
         "exporting_an_extent_leaves_the_view_and_history_alone"
@@ -11235,8 +11286,7 @@
         "shape": "Nothing; success or an error."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -11246,6 +11296,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "view_and_projection_actions_match_session_and_undo_exactly",
         "data_extent_is_the_zoom_to_all_view",
         "exporting_an_extent_leaves_the_view_and_history_alone"
       ],
@@ -11276,8 +11327,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -11287,6 +11337,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "view_and_projection_actions_match_session_and_undo_exactly",
         "data_extent_is_the_zoom_to_all_view",
         "zoom_to_all_frames_rasters_and_vectors"
       ],
@@ -11332,8 +11383,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -11344,6 +11394,7 @@
       "undoable": true,
       "owner": "#326",
       "tests": [
+        "view_and_projection_actions_match_session_and_undo_exactly",
         "zoom_to_one_point_centres_the_view",
         "table_pages_carry_typed_cells_and_zoom_undoes"
       ],
@@ -11468,8 +11519,7 @@
         "schema": "project.schema.json#/$defs/Bbox"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -11479,7 +11529,9 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#326",
-      "tests": [],
+      "tests": [
+        "view_and_projection_inspections_match_session_without_mutation"
+      ],
       "bindings": {
         "session": [
           "Session.features_extent"
@@ -11511,14 +11563,14 @@
           "type": "number",
           "unit": "points",
           "required": true,
-          "doc": "Page width; only the ratio matters."
+          "doc": "Positive page width, at most 100000 points; only the ratio matters."
         },
         {
           "name": "height",
           "type": "number",
           "unit": "points",
           "required": true,
-          "doc": "Page height; only the ratio matters."
+          "doc": "Positive page height, at most 100000 points; only the ratio matters."
         }
       ],
       "result": {
@@ -11526,15 +11578,16 @@
         "schema": "project.schema.json#/$defs/Bbox"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
       "owner": "#326",
-      "tests": [],
+      "tests": [
+        "view_and_projection_inspections_match_session_without_mutation"
+      ],
       "bindings": {
         "session": [
           "fit_extent"
@@ -11558,22 +11611,21 @@
           "type": "integer",
           "unit": "points",
           "required": true,
-          "doc": "Canvas width in points."
+          "doc": "Canvas width, between 1 and 100000 points."
         },
         {
           "name": "height",
           "type": "integer",
           "unit": "points",
           "required": true,
-          "doc": "Canvas height in points."
+          "doc": "Canvas height, between 1 and 100000 points."
         }
       ],
       "result": {
         "type": "number"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -11583,6 +11635,7 @@
       "undoable": false,
       "owner": "#326",
       "tests": [
+        "view_and_projection_inspections_match_session_without_mutation",
         "layers_hidden_by_scale_are_the_ones_the_scene_leaves_out"
       ],
       "bindings": {
@@ -11610,14 +11663,14 @@
           "type": "integer",
           "unit": "points",
           "required": true,
-          "doc": "Canvas width in points."
+          "doc": "Canvas width, between 1 and 100000 points."
         },
         {
           "name": "height",
           "type": "integer",
           "unit": "points",
           "required": true,
-          "doc": "Canvas height in points."
+          "doc": "Canvas height, between 1 and 100000 points."
         }
       ],
       "result": {
@@ -11625,8 +11678,7 @@
         "shape": "An array of {id, hidden_by}."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -11636,6 +11688,7 @@
       "undoable": false,
       "owner": "#326",
       "tests": [
+        "view_and_projection_inspections_match_session_without_mutation",
         "layers_hidden_by_scale_are_the_ones_the_scene_leaves_out"
       ],
       "bindings": {
