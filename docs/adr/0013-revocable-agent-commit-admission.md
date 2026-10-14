@@ -29,6 +29,16 @@ entry. Stop revokes its small commit-admission mutex without acquiring
 controls. Approvals retain private weak run ownership so delayed cleanup cannot
 revoke a newer identical request or transfer an old grant.
 
+The same control owns each #556 trusted constraint/context lease. The existing
+schema, exact-request binding, provenance and fresh actual user-event watermark
+rules prepare a private candidate policy state outside admission. Final admission
+publishes that candidate and weak run ownership together. Stop refuses both the
+lease and any unpublished event-watermark advancement. Runtime leases require
+their originating controlled replay; generic invocation or grant cannot transfer
+them. The opaque control supplies the trusted runner context scope without
+replacing the independent native UI synchronizer's scope. Cleanup removes only
+the old run's unused leases, including after Stop.
+
 Preparation, Command.apply/revert, SQL, native I/O, callbacks and displaced-owner
 destruction occur outside admission. History acquires the final permit only to
 publish prepared state, revision, undo/history and committed-event metadata.
@@ -45,6 +55,9 @@ registration-aborted host callback releases the exact provisional resource
 reservation after the locks are released, without inventing a terminal job.
 Cancellation delivery uses a worker prepared before inference, while actual job
 completion remains authoritative.
+Caller-sized job strings and observer/journal event copies are prepared while the
+registry table is serialized, before acquiring admission. The final section moves
+the prepared records/events into reserved containers and changes bounded state.
 
 Native effects prepare an opaque one-use issuance proof off MainActor, bound to
 the normalized request, document incarnation, actual revision and host subeffect

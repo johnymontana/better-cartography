@@ -50,6 +50,83 @@ fn observed(session: &Session) -> Arc<Recorder> {
     recorder
 }
 
+#[test]
+fn prepared_registration_moves_large_metadata_and_events_without_copying_at_publication() {
+    let observer = Arc::new(Recorder::default());
+    let mut table = Table {
+        observer: Some(observer),
+        ..Default::default()
+    };
+    let label = "label".repeat(512 * 1024);
+    let key = "retry".repeat(512 * 1024);
+    let label_pointer = label.as_ptr();
+    let key_pointer = key.as_ptr();
+    let record = JobRecord {
+        id: JobId::new(),
+        kind: JobKind::Import,
+        operation_id: Some("data.raster.import".into()),
+        idempotency_key: Some(key),
+        label,
+        state: JobState::Queued,
+        cancel_requested: false,
+        progress: None,
+        outputs: Vec::new(),
+        result: None,
+        diagnostic: None,
+        recovery_directory: None,
+    };
+    let prepared = table.prepare_registration(record, None, false);
+    let event = &prepared.event.targets[0].as_ref().unwrap().1;
+    let event_label_pointer = event.job.label.as_ptr();
+    let event_key_pointer = event.job.idempotency_key.as_ref().unwrap().as_ptr();
+    let control = carto_core::command::CommitControl::default();
+    let mut permit = control.admit().unwrap();
+    let id = table.publish_registration(prepared);
+    permit.published();
+    drop(permit);
+    let actual = &table.jobs[&id].record;
+    assert_eq!(actual.label.as_ptr(), label_pointer);
+    assert_eq!(
+        actual.idempotency_key.as_ref().unwrap().as_ptr(),
+        key_pointer
+    );
+    let published = &table.outbox[0].1;
+    assert_eq!(published.job.label.as_ptr(), event_label_pointer);
+    assert_eq!(
+        published.job.idempotency_key.as_ref().unwrap().as_ptr(),
+        event_key_pointer
+    );
+    assert_eq!(published.sequence, table.sequence);
+    assert_eq!(published.job.label, actual.label);
+    assert_eq!(published.job.idempotency_key, actual.idempotency_key);
+    let mut running = actual.clone();
+    running.state = JobState::Running;
+    let event = table.prepare_job_event(running);
+    let event_label_pointer = event.targets[0].as_ref().unwrap().1.job.label.as_ptr();
+    let event_key_pointer = event.targets[0]
+        .as_ref()
+        .unwrap()
+        .1
+        .job
+        .idempotency_key
+        .as_ref()
+        .unwrap()
+        .as_ptr();
+    let mut permit = control.admit().unwrap();
+    table.jobs.get_mut(&id).unwrap().record.state = JobState::Running;
+    table.publish_job_event(event);
+    permit.published();
+    drop(permit);
+    let running = &table.outbox[1].1;
+    assert_eq!(running.job.label.as_ptr(), event_label_pointer);
+    assert_eq!(
+        running.job.idempotency_key.as_ref().unwrap().as_ptr(),
+        event_key_pointer
+    );
+    assert_eq!(running.sequence, table.sequence);
+    assert_eq!(running.job.state, table.jobs[&id].record.state);
+}
+
 fn square_session(dir: &Path) -> Session {
     let path = dir.join("square.geojson");
     std::fs::write(&path, SQUARE).unwrap();

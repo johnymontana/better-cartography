@@ -115,6 +115,14 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Engine.authorize_agent_user_constraint_request",
+        "#44/#556 exact fresh host user-event lease, run/Stop bound; never model callable; ADR0013",
+    ),
+    (
+        "Engine.authorize_agent_host_context_request",
+        "#44/#556 exact host-built context lease, opaque run scope; never model authority; ADR0013",
+    ),
+    (
         "AgentRunControl.document_id",
         "#44 opaque host runtime identity, never a model argument; ADR0013",
     ),

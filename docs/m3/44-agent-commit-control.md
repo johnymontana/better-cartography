@@ -119,7 +119,7 @@ completion remains authoritative.
 
 ## Verification completed
 
-On the current foundation after rebasing onto CI12, with immutable cache seeding,
+On tested foundation `2a7c778a`, after rebasing onto CI12, with immutable cache seeding,
 `CARGO_INCREMENTAL=0`, and `CARTO_REQUIRE_GPU=1` for engine checks:
 
 - Full workspace `cargo test --workspace` passes: aggregate **1,778 passed,
@@ -158,9 +158,17 @@ control, retained because the final admission behavior is unchanged:
 
 ## Required next checks and integration
 
-- Controlled #556 constraint/context lease minting and private run ownership remain
-  to integrate; Stop and replacement must reject minting while ordinary native UI
-  synchronization keeps its existing trusted path. Do not synthesize user events.
+- The subsequent source correction prepares registration/start job events before
+  admission, including caller-sized strings. A drafted pointer-identity regression
+  verifies publication moves the existing record/event buffers; the gated aborted
+  admission regression now carries large metadata. These changes await checks.
+- Controlled #556 constraint/context mint wrappers now prepare the same policy
+  rules off the gate and publish exact weak run ownership with the candidate
+  lease/event watermark. Generic invocation/grant cannot transfer runtime leases;
+  stopped-run cleanup preserves later leases and independent native UI scopes.
+  Four Session and one public FFI regressions are drafted for actual event rules,
+  final-mint Stop, overlapping runs, and same-UUID reload/Save As. These changes
+  await checks; no new validation result is claimed yet. No events are synthesized.
 - Regenerated bindings, Swift callback/binding tests and exact-train local CI remain
   required. Two Swift admission-abort/FIFO/late-wrong-registry tests are drafted.
 - #329 must acquire and use the actual control through its per-run host binding.

@@ -633,10 +633,17 @@ mod tests {
         });
         registry.set_admission(Some(admission.clone()));
         let worker = std::thread::spawn(move || {
-            let result = session.register_job(crate::jobs::JobSpec::import(
+            // Direct Rust requests can carry caller-sized metadata. Stop does
+            // not wait for any of its copying/cleanup under the commit permit.
+            let mut spec = crate::jobs::JobSpec::import(
                 "data.raster.import",
-                crate::jobs::JobRequest::default(),
-            ));
+                crate::jobs::JobRequest {
+                    idempotency_key: Some("retry".repeat(512 * 1024)),
+                    ..Default::default()
+                },
+            );
+            spec.label = "large metadata".repeat(256 * 1024);
+            let result = session.register_job(spec);
             (session, result)
         });
         let identity = identity

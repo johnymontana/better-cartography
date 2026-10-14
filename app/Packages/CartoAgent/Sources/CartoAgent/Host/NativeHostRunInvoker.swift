@@ -13,6 +13,10 @@ public protocol NativeHostRunInvoker: Sendable {
     func invoke(operationID: String, argumentsJSON: String,
                 expectedRevision: UInt64?, idempotencyKey: String?) throws -> String
     func invokeAuthorized(requestJSON: String) throws -> String
+    /// Attest only a fresh durable host user event, never restored facts.
+    func authorizeUserConstraintRequest(requestJSON: String, userEventID: Int64) throws -> String
+    /// Mint one exact trusted-built context request for this immutable run.
+    func authorizeHostContextRequest(requestJSON: String) throws -> String
     func prepareNativeHostRequest(requestJSON: String) throws -> String
     /// Prepare off MainActor. The proof's claim takes only tiny admission locks.
     func prepareEffect(requestJSON: String, effectKey: String) throws -> any NativeHostEffectClaim
@@ -59,6 +63,13 @@ private final class EngineNativeHostRunInvoker: NativeHostRunInvoker, Sendable {
     }
     func invokeAuthorized(requestJSON: String) throws -> String {
         try engine.invokeAgentRequestControlled(control: control, requestJson: requestJSON)
+    }
+    func authorizeUserConstraintRequest(requestJSON: String, userEventID: Int64) throws -> String {
+        try engine.authorizeAgentUserConstraintRequest(control: control, requestJson: requestJSON,
+                                                      userEventId: userEventID)
+    }
+    func authorizeHostContextRequest(requestJSON: String) throws -> String {
+        try engine.authorizeAgentHostContextRequest(control: control, requestJson: requestJSON)
     }
     func prepareNativeHostRequest(requestJSON: String) throws -> String {
         try engine.prepareNativeHostRequestControlled(control: control, requestJson: requestJSON)

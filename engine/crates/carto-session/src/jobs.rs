@@ -478,6 +478,21 @@ struct Table {
     closed: bool,
 }
 
+/// All variable-sized copies and observer ownership are prepared before final
+/// run admission. Publication moves these values into pre-reserved containers.
+struct PreparedRegistration {
+    id: JobId,
+    map_id: JobId,
+    live_id: JobId,
+    entry: Entry,
+    event: PreparedJobEvent,
+}
+
+struct PreparedJobEvent {
+    sequence: u64,
+    targets: [Option<(Arc<dyn JobObserver>, JobEvent)>; 2],
+}
+
 impl Table {
     /// Queue the event of `id`'s current record.
     fn emit(&mut self, id: &JobId) {
@@ -619,6 +634,77 @@ impl Table {
         self.emit(&id);
         id
     }
+
+    fn prepare_registration(
+        &mut self,
+        record: JobRecord,
+        on_cancel: Option<CancelHook>,
+        held: bool,
+    ) -> PreparedRegistration {
+        let id = record.id.clone();
+        // A newly-created UUID is not in a retired journal's identity set.
+        // Hold Table throughout preparation and publication: sequence and
+        // observer/journal targets cannot change between these two phases.
+        let event = self.prepare_job_event(record.clone());
+        self.jobs.reserve(1);
+        self.live.reserve(1);
+        PreparedRegistration {
+            map_id: id.clone(),
+            live_id: id.clone(),
+            id,
+            entry: Entry {
+                record,
+                on_cancel,
+                held,
+                terrain: None,
+            },
+            event,
+        }
+    }
+
+    /// Registration and queued-to-running are nonterminal. Their original
+    /// journal remains retained, so preparation never drops a retired owner.
+    fn prepare_job_event(&mut self, record: JobRecord) -> PreparedJobEvent {
+        debug_assert!(!record.state.is_terminal());
+        let sequence = self.sequence + 1;
+        let journal = self
+            .retired
+            .iter()
+            .find(|(_, ids)| ids.contains(&record.id))
+            .map(|(journal, _)| journal.clone())
+            .or_else(|| self.journal.clone());
+        let event = JobEvent {
+            sequence,
+            job: record,
+        };
+        let observer = self
+            .observer
+            .as_ref()
+            .map(|observer| (observer.clone(), event.clone()));
+        let journal = journal.map(|journal| (journal as Arc<dyn JobObserver>, event));
+        self.outbox.reserve(2);
+        PreparedJobEvent {
+            sequence,
+            targets: [observer, journal],
+        }
+    }
+
+    fn publish_job_event(&mut self, event: PreparedJobEvent) {
+        self.sequence = event.sequence;
+        for target in event.targets.into_iter().flatten() {
+            self.outbox.push_back(target);
+        }
+    }
+
+    fn publish_registration(&mut self, prepared: PreparedRegistration) -> JobId {
+        // The id was checked while this same table lock was held. No displaced
+        // record, string copy, callback, journal I/O or allocation runs here.
+        debug_assert!(!self.jobs.contains_key(&prepared.map_id));
+        self.jobs.insert(prepared.map_id, prepared.entry);
+        self.live.push(prepared.live_id);
+        self.publish_job_event(prepared.event);
+        prepared.id
+    }
 }
 
 struct Shared {
@@ -736,10 +822,13 @@ impl JobRegistry {
             {
                 return Ok(JobTicket::Existing(entry.record.clone()));
             }
-            let identity = JobAdmissionIdentity {
+            let mut identity = JobAdmissionIdentity {
                 registry_id: self.shared.registry_id.clone(),
                 job_id: JobId::new(),
             };
+            while table.jobs.contains_key(&identity.job_id) {
+                identity.job_id = JobId::new();
+            }
             let abort = table
                 .admission
                 .clone()
@@ -777,15 +866,13 @@ impl JobRegistry {
                 diagnostic: None,
                 recovery_directory: None,
             };
-            table.jobs.reserve(1);
-            table.live.reserve(1);
-            table.outbox.reserve(2);
             let id = match owner {
                 Some((registry, control)) => {
                     let id = record.id.to_string();
-                    match control.publish_owned_job(registry, &id, || {
-                        table.insert(record, (spec.on_cancel, held))
-                    }) {
+                    let prepared = table.prepare_registration(record, spec.on_cancel, held);
+                    match control
+                        .publish_owned_job(registry, &id, || table.publish_registration(prepared))
+                    {
                         Ok(id) => id,
                         Err(error) => {
                             drop(table);
@@ -933,6 +1020,11 @@ impl JobRegistry {
             let hook = entry.on_cancel.clone();
             match entry.record.state {
                 JobState::Queued => {
+                    // Caller-sized strings and both event targets are copied
+                    // while Table is held, before acquiring the Stop permit.
+                    let mut running = entry.record.clone();
+                    running.state = JobState::Running;
+                    let event = table.prepare_job_event(running);
                     table.update(&id, |r| {
                         r.cancel_requested = true;
                         r.state = JobState::Cancelled;
@@ -1508,7 +1600,10 @@ impl JobHandle {
                             return Err(SessionError::Cancelled);
                         }
                     };
-                    table.update(&self.id, |r| r.state = JobState::Running);
+                    if let Some(entry) = table.jobs.get_mut(&self.id) {
+                        entry.record.state = JobState::Running;
+                    }
+                    table.publish_job_event(event);
                     if let Some(permit) = &mut permit {
                         permit.published();
                     }

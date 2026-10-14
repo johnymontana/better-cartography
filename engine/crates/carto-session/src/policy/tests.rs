@@ -782,6 +782,189 @@ fn context_request(s: &Session) -> InvokeRequest {
 }
 
 #[test]
+fn agent_trusted_leases_require_exact_run_and_preserve_native_context_scope() {
+    let mut s = Session::new("Distinct host authority");
+    let native_scope = s.grant_host_context_scope();
+    let request = context_request(&s);
+    let native = s
+        .authorize_host_context_request(&native_scope.scope_id, &request)
+        .unwrap();
+    let old = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let old_lease = s
+        .authorize_agent_host_context_request(&old, &request)
+        .unwrap();
+    let old_request = with_approval(request.clone(), &old_lease.approval_id);
+    assert_eq!(
+        s.invoke(old_request.clone()),
+        denied("policy.approval_unknown", "host.context.set")
+    );
+    assert!(s.grant_approval(&old_lease.approval_id).is_err());
+    let newer = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    assert_eq!(
+        s.invoke_agent_controlled(&newer, old_request),
+        denied("policy.approval_unknown", "host.context.set")
+    );
+    let new_lease = s
+        .authorize_agent_host_context_request(&newer, &request)
+        .unwrap();
+    assert_ne!(old_lease.approval_id, new_lease.approval_id);
+    assert!(old.stop());
+    assert_eq!(s.revoke_agent_approvals(&old), 1);
+    assert!(!s.revoke_agent_approval(&old, &new_lease.approval_id));
+    let mut forged = with_approval(request.clone(), &new_lease.approval_id);
+    forged.arguments["context"]["canvas_size"] = json!([999, 999]);
+    assert_eq!(
+        s.invoke_agent_controlled(&newer, forged),
+        denied("policy.approval_mismatch", "host.context.set")
+    );
+    assert!(
+        s.invoke_agent_controlled(
+            &newer,
+            with_approval(request.clone(), &new_lease.approval_id)
+        )
+        .is_ok()
+    );
+    assert!(
+        s.invoke(with_approval(request.clone(), &native.approval_id))
+            .is_ok(),
+        "stopped-run cleanup cannot revoke independent native UI authority"
+    );
+    assert!(
+        s.authorize_host_context_request(&native_scope.scope_id, &request)
+            .is_ok()
+    );
+    assert!(matches!(
+        s.authorize_agent_host_context_request(&old, &request),
+        Err(Outcome::Cancelled { .. })
+    ));
+}
+
+#[test]
+fn agent_constraint_authorization_keeps_fresh_event_and_one_use_rules() {
+    let mut s = Session::new("Actual host event");
+    let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let mut request = constraint_request(&s, 7, "user_explicit");
+    request.expected_revision = Some(s.revision());
+    request.idempotency_key = Some("actual-user-7".into());
+    assert!(
+        s.authorize_agent_user_constraint_request(
+            &run,
+            &constraint_request(&s, 7, "user_confirmed"),
+            7
+        )
+        .is_err()
+    );
+    assert!(
+        s.authorize_agent_user_constraint_request(&run, &request, 8)
+            .is_err()
+    );
+    let lease = s
+        .authorize_agent_user_constraint_request(&run, &request, 7)
+        .unwrap();
+    assert_eq!(lease.user_event_id, Some(7));
+    assert_eq!(
+        s.invoke(with_approval(request.clone(), &lease.approval_id)),
+        denied("policy.approval_unknown", "agent.constraint.add")
+    );
+    assert!(
+        s.invoke_agent_controlled(&run, with_approval(request.clone(), &lease.approval_id))
+            .is_ok()
+    );
+    assert_eq!(s.constraints().len(), 1);
+    assert!(
+        s.authorize_agent_user_constraint_request(&run, &request, 7)
+            .is_err(),
+        "a retry/restored fact is not another actual user event"
+    );
+    assert_eq!(
+        s.revoke_agent_approvals(&run),
+        0,
+        "one-use lease ownership is consumed with the actual commit"
+    );
+}
+
+#[test]
+fn stop_after_trusted_preparation_publishes_neither_lease_nor_user_event_watermark() {
+    use std::sync::{Arc, Barrier, mpsc};
+    let mut s = Session::new("Final trusted mint admission");
+    let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let worker_run = run.clone();
+    let gate = Arc::new(Barrier::new(2));
+    let worker_gate = gate.clone();
+    let (prepared, ready) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let request = constraint_request(&s, 7, "user_explicit");
+        let result = s.authorize_agent_trusted_request_with(
+            &worker_run,
+            &request.operation_id,
+            |session| session.authorize_user_constraint_request(&request, 7),
+            || {
+                prepared.send(()).unwrap();
+                worker_gate.wait();
+            },
+        );
+        (s, result)
+    });
+    ready
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert!(run.stop());
+    gate.wait();
+    let (mut s, result) = worker.join().unwrap();
+    assert!(matches!(result, Err(Outcome::Cancelled { .. })));
+    assert!(s.approvals.trusted.is_empty());
+    assert!(s.approvals.agent_owners.is_empty());
+    assert!(s.approvals.user_event_window.is_none());
+    let fresh_run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    assert!(
+        s.authorize_agent_user_constraint_request(
+            &fresh_run,
+            &constraint_request(&s, 7, "user_explicit"),
+            7
+        )
+        .is_ok(),
+        "refused mint did not falsely attest the actual event"
+    );
+}
+
+#[test]
+fn old_trusted_mint_and_cleanup_cannot_follow_same_uuid_reload_or_save_as() {
+    let mut s = Session::new("Epoch-bound trusted host");
+    let old = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let old_request = context_request(&s);
+    s.authorize_agent_host_context_request(&old, &old_request)
+        .unwrap();
+    let project = s.project_json().unwrap();
+    s.load_project_json(&project).unwrap();
+    let current = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let current_request = context_request(&s);
+    let current_lease = s
+        .authorize_agent_host_context_request(&current, &current_request)
+        .unwrap();
+    assert!(matches!(
+        s.authorize_agent_host_context_request(&old, &old_request),
+        Err(Outcome::Denied { .. })
+    ));
+    assert_eq!(s.revoke_agent_approvals(&old), 0);
+    assert!(
+        s.invoke_agent_controlled(
+            &current,
+            with_approval(current_request, &current_lease.approval_id)
+        )
+        .is_ok()
+    );
+    s.fork_document_identity();
+    assert!(matches!(
+        s.authorize_agent_user_constraint_request(
+            &current,
+            &constraint_request(&s, 8, "user_explicit"),
+            8
+        ),
+        Err(Outcome::Denied { .. })
+    ));
+}
+
+#[test]
 fn user_provenance_fields_never_self_authorize() {
     let mut s = Session::new("untrusted claims");
     let scope = s.grant_host_context_scope();

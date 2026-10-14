@@ -64,6 +64,41 @@ impl AgentRunControl {
 
 #[uniffi::export]
 impl Engine {
+    pub fn authorize_agent_user_constraint_request(
+        &self,
+        control: Arc<AgentRunControl>,
+        request_json: String,
+        user_event_id: i64,
+    ) -> Result<String, EngineError> {
+        let request = InvokeRequest::from_request_json(&request_json)
+            .map_err(|outcome| EngineError::Failed(outcome.to_json()))?;
+        let receipt = self
+            .with(|session| {
+                Ok(session.authorize_agent_user_constraint_request(
+                    &control.control,
+                    &request,
+                    user_event_id,
+                ))
+            })?
+            .map_err(|outcome| EngineError::Failed(outcome.to_json()))?;
+        serde_json::to_string(&receipt).map_err(|error| EngineError::Failed(error.to_string()))
+    }
+
+    pub fn authorize_agent_host_context_request(
+        &self,
+        control: Arc<AgentRunControl>,
+        request_json: String,
+    ) -> Result<String, EngineError> {
+        let request = InvokeRequest::from_request_json(&request_json)
+            .map_err(|outcome| EngineError::Failed(outcome.to_json()))?;
+        let receipt = self
+            .with(|session| {
+                Ok(session.authorize_agent_host_context_request(&control.control, &request))
+            })?
+            .map_err(|outcome| EngineError::Failed(outcome.to_json()))?;
+        serde_json::to_string(&receipt).map_err(|error| EngineError::Failed(error.to_string()))
+    }
+
     pub fn prepare_native_host_request_controlled(
         &self,
         control: Arc<AgentRunControl>,
@@ -312,5 +347,82 @@ mod tests {
         assert!(!engine.capabilities_json().contains("begin_agent_run"));
         engine.undo().unwrap();
         assert_eq!(engine.list_layers()[0].opacity, 1.0);
+    }
+
+    #[test]
+    fn public_trusted_host_leases_use_the_same_control_and_survive_only_exact_cleanup() {
+        let engine = Engine::new();
+        let old = engine.begin_agent_run(engine.document_id()).unwrap();
+        let mut request = json!({"operation_id":"host.context.set", "arguments":{"context":{
+            "document_id":engine.document_id(), "revision":engine.revision(),
+            "selected_layer_ids":[], "selected_feature_ids":[], "selected_label_ids":[],
+            "view_extent":{"min_x":0,"min_y":0,"max_x":1,"max_y":1},"canvas_size":[800,600]
+        }}, "expected_revision":engine.revision(), "idempotency_key":"trusted-context"});
+        let old_receipt: Value = serde_json::from_str(
+            &engine
+                .authorize_agent_host_context_request(old.clone(), request.to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let current = engine.begin_agent_run(engine.document_id()).unwrap();
+        let receipt: Value = serde_json::from_str(
+            &engine
+                .authorize_agent_host_context_request(current.clone(), request.to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_ne!(old_receipt["approval_id"], receipt["approval_id"]);
+        assert!(old.stop());
+        assert_eq!(engine.revoke_agent_approvals(old.clone()), 1);
+        assert!(
+            engine
+                .authorize_agent_host_context_request(old.clone(), request.to_string())
+                .is_err()
+        );
+        assert!(
+            !engine.revoke_agent_approval(old, receipt["approval_id"].as_str().unwrap().into())
+        );
+        request["approval_id"] = receipt["approval_id"].clone();
+        let result: Value = serde_json::from_str(
+            &engine
+                .invoke_agent_request_controlled(current.clone(), request.to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            result["outcome"].as_str(),
+            Some("success" | "unchanged")
+        ));
+        assert_eq!(engine.revoke_agent_approvals(current.clone()), 0);
+        let mut constraint = json!({"operation_id":"agent.constraint.add", "arguments":{"record":{
+            "id":"", "kind":"preserve_manual_labels", "text":"keep my labels", "value":null,
+            "scope":{"document_id":engine.document_id(),"layer_ids":[],"region":null,"stale_layer_ids":[]},
+            "provenance":{"source":"user_explicit","event_id":7,"stated_at_revision":engine.revision()},
+            "lifetime":{"kind":"document","expires_at_revision":null}, "active":true
+        }}, "expected_revision":engine.revision(),"idempotency_key":"actual-user-7"});
+        let receipt: Value = serde_json::from_str(
+            &engine
+                .authorize_agent_user_constraint_request(current.clone(), constraint.to_string(), 7)
+                .unwrap(),
+        )
+        .unwrap();
+        constraint["approval_id"] = receipt["approval_id"].clone();
+        let result: Value = serde_json::from_str(
+            &engine
+                .invoke_agent_request_controlled(current.clone(), constraint.to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            result["outcome"].as_str(),
+            Some("success" | "unchanged")
+        ));
+        current.stop();
+        constraint.as_object_mut().unwrap().remove("approval_id");
+        assert!(
+            engine
+                .authorize_agent_user_constraint_request(current, constraint.to_string(), 8)
+                .is_err()
+        );
     }
 }
