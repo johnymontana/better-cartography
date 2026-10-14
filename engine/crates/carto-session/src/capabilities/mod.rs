@@ -852,7 +852,7 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 5] {
+pub fn files() -> [(&'static str, String); 6] {
     [
         ("capabilities.json", to_file_contents()),
         ("capabilities.schema.json", schema_file_contents()),
@@ -863,6 +863,11 @@ pub fn files() -> [(&'static str, String); 5] {
         ),
         ("context.schema.json", context_schema_file_contents()),
         ("changeset.schema.json", changeset_schema_file_contents()),
+        // `layer.style.set_patch`'s operations (#327).
+        (
+            "style-patch.schema.json",
+            crate::style_patch::schema_file_contents(),
+        ),
     ]
 }
 

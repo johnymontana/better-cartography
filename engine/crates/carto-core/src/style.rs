@@ -575,11 +575,15 @@ impl StyleError {
 /// --fill/--stroke/--width` edit. Read with [`VectorStyle::simple_style`],
 /// where `None` means the rule has no such property; written with
 /// [`VectorStyle::set_simple_style`], where `None` leaves it unchanged.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+///
+/// Serialized as `{"fill", "stroke", "width"}` (colours as `#rrggbb[aa]`,
+/// `null` where absent), as `style.simple.get` returns it.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
 pub struct SimpleStyle {
     pub fill: Option<Color>,
     pub stroke: Option<Color>,
     /// Points, like [`StrokeSymbol::width`].
+    #[serde(rename = "width")]
     pub stroke_width: Option<f64>,
 }
 

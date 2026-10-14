@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StylePatchSchemas",
+  "description": "The `$defs` of `schemas/style-patch.schema.json`.",
+  "type": "object",
+  "properties": {
+    "op": {
+      "$ref": "#/$defs/StylePatchOp"
+    }
+  },
+  "required": [
+    "op"
+  ],
+  "$defs": {
+    "StylePatchOp": {
+      "description": "One operation of a style patch.",
+      "type": "object",
+      "properties": {
+        "op": {
+          "$ref": "#/$defs/StylePatchKind"
+        },
+        "path": {
+          "description": "An RFC 6901 JSON pointer into the style document, such as\n`/rules/0/symbol/layers/1/width`; `\"\"` is the whole document.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The new value, for `replace` and `add`; absent for `remove`."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "path"
+      ]
+    },
+    "StylePatchKind": {
+      "description": "What one operation does at its `path`: `replace` sets the value there,\nwhich must exist; `add` sets a member of an existing object (adding or\nreplacing it) or inserts into an existing array at an index (`-`\nappends); `remove` removes the member or array item there, which must\nexist.",
+      "type": "string",
+      "enum": [
+        "replace",
+        "add",
+        "remove"
+      ]
+    }
+  }
+}

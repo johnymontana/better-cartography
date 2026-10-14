@@ -5,8 +5,9 @@
 #
 # The assertions use implemented inspections only. Two more return when
 # their operations ship, and are not invented before:
-# - the style assertion (rule 0's fill colour is SQL) needs the style.simple.get
-#   inspection, pending on #327;
+# - the style assertion (rule 0's fill colour is SQL, style.simple.get null)
+#   needs the imported layer's id in its arguments, which `$layer:` references
+#   (#545) provide; style.simple.get itself is implemented (#327);
 # - the image assertion (a 1200 x 800 render scored by dssim against
 #   golden/001.png within 0.02) needs render.png.render, pending on #506,
 #   and the golden image and its recipe, which #174 owns.

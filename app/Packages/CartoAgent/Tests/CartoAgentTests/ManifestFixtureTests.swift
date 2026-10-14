@@ -76,6 +76,7 @@ struct ManifestFixtureTests {
         "agent.eval_task.check task",
         "agent.reference.query conversation_refs",
         "host.context.set context",
+        "layer.style.set_patch patch",
         "style.raster.set style",
         "terrain.layer.import sources",
     ]

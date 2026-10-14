@@ -82,8 +82,9 @@ mod tests {
             "expected": {"outcome": "completed", "assertions": [
                 {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "",
                  "expect": {"count": {"count": 1}}},
-                {"assert": "engine", "operation_id": "style.simple.get",
-                 "arguments": {"layer_id": "0b6f1c3e-6f4e-4c55-9d43-2a1c7b1f8e10"},
+                {"assert": "engine", "operation_id": "view.feature_extent.get",
+                 "arguments": {"layer_id": "0b6f1c3e-6f4e-4c55-9d43-2a1c7b1f8e10",
+                               "feature_ids": [0]},
                  "pointer": "", "expect": {"exists": {"exists": true}}}
             ]},
             "budgets": {"wall_seconds": 60, "tool_calls": 5},
@@ -111,7 +112,7 @@ mod tests {
             assert_inspect_matches(&mut s, "agent.eval_task.check", args.clone(), direct);
             conformance::assert_reads_every_argument(&mut s, "agent.eval_task.check", args);
         }
-        // The pending style inspection is reported with its owner.
+        // The pending view inspection is reported with its owner.
         let args = json!({"task": task("empty"), "root": dir.path()});
         let Outcome::Success { result, .. } =
             s.invoke(InvokeRequest::new("agent.eval_task.check", args))
@@ -127,7 +128,7 @@ mod tests {
             result["problems"][0]["message"]
                 .as_str()
                 .unwrap()
-                .contains("#327")
+                .contains("#326")
         );
         // A document that is no task never reaches the handler.
         let mut bad = task("empty");

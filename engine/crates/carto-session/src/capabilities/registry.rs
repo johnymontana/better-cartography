@@ -320,6 +320,9 @@ fn schema_file(file: &str) -> Option<Value> {
         "changeset.schema.json" => {
             return serde_json::from_str(&super::changeset_schema_file_contents()).ok();
         }
+        "style-patch.schema.json" => {
+            return serde_json::from_str(&crate::style_patch::schema_file_contents()).ok();
+        }
         _ => return None,
     };
     serde_json::to_value(generated).ok()
@@ -523,6 +526,103 @@ fn problem(path: String, code: &str, message: String) -> ValidationProblem {
     }
 }
 
+/// Every problem `validator` finds in `instance`, each at `prefix` and the
+/// JSON pointer of the value it is about, with the registry's codes:
+/// `unknown_field`, `missing_required`, `type`, `range`, `enum` or
+/// `format`. A value matching no branch of a `oneOf`/`anyOf` (a tagged
+/// union such as a style's symbol layer) is reported inside the one branch
+/// whose `"type"` tag it carries; with no such branch (the tag missing or
+/// unknown) it is a `type` problem at the value itself.
+pub(crate) fn schema_problems(
+    validator: &jsonschema::Validator,
+    instance: &Value,
+    prefix: &str,
+) -> Vec<ValidationProblem> {
+    let mut problems = Vec::new();
+    for e in validator.iter_errors(instance) {
+        push_problems(&e, prefix, &mut problems);
+    }
+    problems
+}
+
+fn push_problems(
+    e: &jsonschema::ValidationError<'_>,
+    prefix: &str,
+    problems: &mut Vec<ValidationProblem>,
+) {
+    use jsonschema::error::ValidationErrorKind as K;
+    let path = format!("{prefix}{}", e.instance_path());
+    let message = e.to_string();
+    match e.kind() {
+        K::AdditionalProperties { unexpected } | K::UnevaluatedProperties { unexpected } => {
+            for field in unexpected {
+                problems.push(problem(
+                    format!("{path}/{}", pointer_segment(field)),
+                    "unknown_field",
+                    format!("unknown field {field:?}"),
+                ));
+            }
+        }
+        K::Required { property } => {
+            let name = property.as_str().unwrap_or_default();
+            problems.push(problem(
+                format!("{path}/{}", pointer_segment(name)),
+                "missing_required",
+                message,
+            ));
+        }
+        K::Type { .. } => problems.push(problem(path, "type", message)),
+        K::Minimum { .. }
+        | K::Maximum { .. }
+        | K::ExclusiveMinimum { .. }
+        | K::ExclusiveMaximum { .. }
+        | K::MinLength { .. }
+        | K::MaxLength { .. }
+        | K::MinItems { .. }
+        | K::MaxItems { .. }
+        | K::MinProperties { .. }
+        | K::MaxProperties { .. } => problems.push(problem(path, "range", message)),
+        K::Enum { .. } | K::Constant { .. } => problems.push(problem(path, "enum", message)),
+        K::OneOfNotValid { context } | K::AnyOf { context } => {
+            let at = e.instance_path().to_string();
+            let tag = format!("{at}/type");
+            let has_tag = e.instance().get("type").is_some();
+            // The branches whose tag the value carries: none of their
+            // problems is about the tag.
+            let matching: Vec<&Vec<jsonschema::ValidationError<'static>>> = context
+                .iter()
+                .filter(|branch| {
+                    has_tag
+                        && !branch.iter().any(|b| {
+                            let p = b.instance_path().to_string();
+                            p == tag
+                                || (p == at
+                                    && matches!(b.kind(), K::Required { property } if property == "type"))
+                        })
+                })
+                .collect();
+            if let [branch] = matching.as_slice()
+                && !branch.is_empty()
+            {
+                for b in branch.iter() {
+                    push_problems(b, prefix, problems);
+                }
+            } else {
+                let message = match e.instance().get("type") {
+                    None if e.instance().is_object() => format!(
+                        "{} has no \"type\" tag saying which kind it is",
+                        e.instance()
+                    ),
+                    Some(t) => format!("{t} is not a kind this value may be ({message})"),
+                    None => message,
+                };
+                problems.push(problem(path, "type", message));
+            }
+        }
+        _ => problems.push(problem(path, "format", message)),
+    }
+}
+
 /// Validates `arguments` against `row`'s [`argument_schema`]: every
 /// problem, each with the JSON pointer of the value it is about (`/opacity`,
 /// `""` for the whole object, `/<name>` for a missing or unknown field) and
@@ -540,45 +640,8 @@ pub(crate) fn validate_in(
     arguments: &Value,
     registry: Registry,
 ) -> Result<Arguments, Vec<ValidationProblem>> {
-    use jsonschema::error::ValidationErrorKind as K;
     let validator = validator(row).map_err(|e| vec![problem(String::new(), "engine", e)])?;
-    let mut problems = Vec::new();
-    for e in validator.iter_errors(arguments) {
-        let path = e.instance_path().to_string();
-        let message = e.to_string();
-        match e.kind() {
-            K::AdditionalProperties { unexpected } | K::UnevaluatedProperties { unexpected } => {
-                for field in unexpected {
-                    problems.push(problem(
-                        format!("{path}/{}", pointer_segment(field)),
-                        "unknown_field",
-                        format!("unknown field {field:?}"),
-                    ));
-                }
-            }
-            K::Required { property } => {
-                let name = property.as_str().unwrap_or_default();
-                problems.push(problem(
-                    format!("{path}/{}", pointer_segment(name)),
-                    "missing_required",
-                    message,
-                ));
-            }
-            K::Type { .. } => problems.push(problem(path, "type", message)),
-            K::Minimum { .. }
-            | K::Maximum { .. }
-            | K::ExclusiveMinimum { .. }
-            | K::ExclusiveMaximum { .. }
-            | K::MinLength { .. }
-            | K::MaxLength { .. }
-            | K::MinItems { .. }
-            | K::MaxItems { .. }
-            | K::MinProperties { .. }
-            | K::MaxProperties { .. } => problems.push(problem(path, "range", message)),
-            K::Enum { .. } | K::Constant { .. } => problems.push(problem(path, "enum", message)),
-            _ => problems.push(problem(path, "format", message)),
-        }
-    }
+    let problems = schema_problems(&validator, arguments, "");
     if !problems.is_empty() {
         return Err(problems);
     }

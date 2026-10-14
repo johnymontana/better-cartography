@@ -40,7 +40,7 @@
       "version": 1,
       "domain": "agent",
       "kind": "action",
-      "summary": "Prepare a change-set: steps of layer.opacity.set, layer.blend.set, layer.visibility.set, layer.name.set, layer.scale_range.set, layer.style.set, label.override.set, label.override.remove and view.extent.set, each with exactly that row's arguments, checked as the direct call checks them and recorded with the values they replace. Nothing is applied and nothing is undoable until agent.changeset.commit; the same operation_id and steps again return the same record. Terrain steps (#328), each writing the layer's /terrain value: terrain.scale.set, terrain.pipeline.set, terrain.node.set, terrain.node.set_parameter, terrain.node.set_port, terrain.node.add, terrain.node.remove, terrain.node.move, terrain.node.set_enabled, terrain.output.set, terrain.preset.apply and terrain.builtin_preset.apply.",
+      "summary": "Prepare a change-set: steps of layer.opacity.set, layer.blend.set, layer.visibility.set, layer.name.set, layer.scale_range.set, layer.style.set, label.override.set, label.override.remove, view.extent.set, style.simple.set, style.raster.set, style.preset.apply, label.layer_overrides.remove and layer.style.set_patch, each with exactly that row's arguments, checked as the direct call checks them and recorded with the values they replace. Nothing is applied and nothing is undoable until agent.changeset.commit; the same operation_id and steps again return the same record. Terrain steps (#328), each writing the layer's /terrain value: terrain.scale.set, terrain.pipeline.set, terrain.node.set, terrain.node.set_parameter, terrain.node.set_port, terrain.node.add, terrain.node.remove, terrain.node.move, terrain.node.set_enabled, terrain.output.set, terrain.preset.apply and terrain.builtin_preset.apply.",
       "arguments": [
         {
           "name": "operation_id",
@@ -4576,8 +4576,7 @@
         "shape": "[x, y] in the layer's CRS."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -4589,6 +4588,7 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "label_placed_and_anchor_need_a_drawn_frame",
         "placed_labels_and_anchors_come_from_the_last_canvas_frame"
       ],
       "bindings": {
@@ -4598,7 +4598,9 @@
         "ffi": [
           "Engine.label_anchor_from_canvas"
         ],
-        "cli": [],
+        "cli": [
+          "capability invoke"
+        ],
         "native": [
           "CanvasLabelEditor"
         ]
@@ -4623,8 +4625,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -4636,6 +4637,8 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "label_layer_overrides_remove_matches_session",
+        "style_and_label_step_rows_commit_and_revert",
         "label_overrides_are_undoable_edits",
         "label_overrides_round_trip_through_the_engine"
       ],
@@ -4674,8 +4677,7 @@
         "shape": "An array of {feature_id, override}."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -4686,6 +4688,7 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "label_override_list_matches_session",
         "label_overrides_are_undoable_edits",
         "label_overrides_round_trip_through_the_engine"
       ],
@@ -4731,8 +4734,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -4744,6 +4746,7 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "label_override_set_and_remove_match_session",
         "natural_earth_label_override",
         "label_overrides_are_undoable_edits",
         "label_overrides_round_trip_through_the_engine"
@@ -4797,8 +4800,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -4810,6 +4812,7 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "label_override_set_and_remove_match_session",
         "natural_earth_label_override",
         "label_overrides_are_undoable_edits",
         "label_overrides_round_trip_through_the_engine"
@@ -4843,8 +4846,7 @@
         "shape": "An array of PlacedLabel: layer_id, feature_id, text, box."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -4855,6 +4857,7 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "label_placed_and_anchor_need_a_drawn_frame",
         "placed_labels_and_anchors_come_from_the_last_canvas_frame"
       ],
       "bindings": {
@@ -4864,7 +4867,9 @@
         "ffi": [
           "Engine.placed_labels"
         ],
-        "cli": [],
+        "cli": [
+          "capability invoke"
+        ],
         "native": [
           "CanvasLabelEditor"
         ]
@@ -5226,8 +5231,7 @@
         "schema": "style.schema.json"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -5237,6 +5241,7 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "layer_style_get_matches_style_json",
         "style_json_round_trip_and_undo",
         "style_rules_edit_and_undo_through_the_engine",
         "style_presets_apply_and_undo"
@@ -5264,7 +5269,7 @@
       "version": 1,
       "domain": "layer",
       "kind": "action",
-      "summary": "Replace a layer's whole style with validated JSON or typed rules: rules, filters, symbol layers, labels, SQL properties.",
+      "summary": "Replace a vector layer's whole style with validated JSON or typed rules: rules, filters, symbol layers (each tagged with its \"type\"), labels, SQL properties. A raster layer's style is style.raster.set's.",
       "arguments": [
         {
           "name": "layer_id",
@@ -5279,25 +5284,27 @@
           "schema": "style.schema.json",
           "unit": "none",
           "required": true,
-          "doc": "The complete style; a raster layer takes a raster style."
+          "doc": "The complete vector style (schemas/style.schema.json)."
         }
       ],
       "result": {
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
         "open_document",
+        "vector_layer",
         "unlocked"
       ],
       "cancellable": false,
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "layer_style_set_refuses_untagged_symbol_layers_at_their_pointer",
+        "style_edits_refuse_stale_and_locked_layers",
         "style_json_round_trip_and_undo",
         "joined_columns_feed_rendered_styles",
         "raster_styles_change_as_one_undo_step"
@@ -5321,6 +5328,68 @@
           "SymbolLayerControls",
           "LabelLayerEditor"
         ]
+      }
+    },
+    {
+      "id": "layer.style.set_patch",
+      "version": 1,
+      "domain": "layer",
+      "kind": "action",
+      "summary": "Edit part of a vector layer's style: replace, add or remove values at JSON pointers into layer.style.get's document, in order; the result is validated as layer.style.set validates a style, and every value the patch does not touch is kept.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "patch",
+          "type": "array",
+          "of": {
+            "type": "json",
+            "schema": "style-patch.schema.json#/$defs/StylePatchOp"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "Operations {op: replace|add|remove, path: \"/rules/0/symbol/layers/1/width\", value}; add at an array index inserts, \"-\" appends."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "vector_layer",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#327",
+      "tests": [
+        "layer_style_set_patch_changes_only_what_it_names",
+        "layer_style_set_patch_refuses_before_mutation",
+        "style_edits_refuse_stale_and_locked_layers",
+        "style_and_label_step_rows_commit_and_revert",
+        "replace_add_and_remove_follow_rfc_6901",
+        "document_problems_point_into_the_style"
+      ],
+      "bindings": {
+        "session": [
+          "Session.style_json",
+          "Session.set_style",
+          "apply_style_patch"
+        ],
+        "ffi": [],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
       }
     },
     {
@@ -6433,8 +6502,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -6446,6 +6514,8 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "style_preset_apply_matches_session_and_refuses_unknown_presets",
+        "style_and_label_step_rows_commit_and_revert",
         "apply_style_preset_is_one_undo_step",
         "style_presets_apply_and_undo",
         "the_places_preset_fits_the_columns"
@@ -6477,8 +6547,7 @@
         "shape": "An array of {id, name, geometry}."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
@@ -6486,6 +6555,7 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "style_library_lists_match_session",
         "the_style_library_is_listed",
         "style_presets_apply_and_undo"
       ],
@@ -6516,8 +6586,7 @@
         "shape": "An array of ColorRamp."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
@@ -6525,6 +6594,7 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "style_library_lists_match_session",
         "the_style_library_is_listed"
       ],
       "bindings": {
@@ -6563,8 +6633,7 @@
         "schema": "project.schema.json#/$defs/RasterStyle"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -6575,6 +6644,7 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "style_raster_get_and_set_match_session",
         "raster_styles_change_as_one_undo_step",
         "raster_styles_round_trip_through_the_records",
         "prepared_raster_style_refuses_changes_during_metadata_read"
@@ -6586,7 +6656,9 @@
         "ffi": [
           "Engine.raster_style"
         ],
-        "cli": [],
+        "cli": [
+          "capability invoke"
+        ],
         "native": [
           "RasterInspectorView"
         ]
@@ -6619,8 +6691,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -6632,6 +6703,8 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "style_raster_get_and_set_match_session",
+        "style_and_label_step_rows_commit_and_revert",
         "raster_styles_change_as_one_undo_step",
         "raster_styles_round_trip_through_the_records",
         "prepared_raster_style_refuses_changes_during_metadata_read"
@@ -6676,8 +6749,7 @@
         "shape": "SimpleStyle: fill, stroke (colors), width (points)."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -6688,6 +6760,7 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "style_simple_get_matches_session",
         "simple_style_edits_are_undoable_and_saved",
         "simple_style_edit_and_undo_through_the_engine"
       ],
@@ -6698,7 +6771,9 @@
         "ffi": [
           "Engine.simple_style"
         ],
-        "cli": [],
+        "cli": [
+          "capability invoke"
+        ],
         "native": []
       }
     },
@@ -6742,8 +6817,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -6755,6 +6829,9 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "style_simple_set_matches_session_and_undoes",
+        "style_edits_refuse_stale_and_locked_layers",
+        "style_and_label_step_rows_commit_and_revert",
         "simple_style_edits_are_undoable_and_saved",
         "simple_style_edit_and_undo_through_the_engine"
       ],
@@ -6810,8 +6887,7 @@
         "type": "string"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -6822,6 +6898,7 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "style_sql_check_matches_session",
         "check_style_sql_reports_what_the_render_would_warn",
         "describe_and_check_through_the_engine"
       ],
@@ -6854,8 +6931,7 @@
         }
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
@@ -6863,6 +6939,7 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "style_library_lists_match_session",
         "describe_and_check_through_the_engine"
       ],
       "bindings": {
@@ -6872,7 +6949,9 @@
         "ffi": [
           "Engine.style_sql_helpers"
         ],
-        "cli": [],
+        "cli": [
+          "capability invoke"
+        ],
         "native": [
           "ExpressionField",
           "SQLCompletion"
@@ -6891,8 +6970,7 @@
         "shape": "An array of Swatch."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
@@ -6900,6 +6978,7 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "style_library_lists_match_session",
         "the_style_library_is_listed"
       ],
       "bindings": {
@@ -6953,8 +7032,7 @@
         "schema": "style.schema.json#/$defs/SymbolLayer"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#327"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -6965,6 +7043,7 @@
       "undoable": false,
       "owner": "#327",
       "tests": [
+        "style_symbol_default_get_matches_session",
         "new_label_without_a_name_column_is_constant"
       ],
       "bindings": {
@@ -6974,7 +7053,9 @@
         "ffi": [
           "Engine.new_symbol_layer"
         ],
-        "cli": [],
+        "cli": [
+          "capability invoke"
+        ],
         "native": [
           "StyleEditor",
           "SymbolLayerStack"
@@ -11231,6 +11312,86 @@
           "Engine.zoom_to_features"
         ],
         "cli": [],
+        "native": []
+      }
+    },
+    {
+      "id": "view.feature.query",
+      "version": 1,
+      "domain": "view",
+      "kind": "inspect",
+      "summary": "The features under a point or inside a rectangle of the map, in the map CRS (the host context's view_extent space): {layer_id, feature_id} pairs, top-most layer first, then by feature id. Without layer_ids, every visible vector layer of the project database.",
+      "arguments": [
+        {
+          "name": "layer_ids",
+          "type": "array",
+          "of": {
+            "type": "layer_id"
+          },
+          "unit": "none",
+          "required": false,
+          "doc": "Only these vector layers (whatever their visibility)."
+        },
+        {
+          "name": "point",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "map_units",
+          "required": false,
+          "doc": "[x, y] in the map CRS; give point or rect."
+        },
+        {
+          "name": "tolerance",
+          "type": "number",
+          "unit": "map_units",
+          "required": false,
+          "doc": "How far from the point a feature may be; default 0 (under it)."
+        },
+        {
+          "name": "rect",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": false,
+          "doc": "A rectangle in the map CRS; features that intersect it."
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "The most features returned, 1 to 1000; default 100."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "{features: [{layer_id, feature_id}], truncated}: feature ids are rowids, as table.page.query, label.override.* and view.feature_extent.get take them."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#327",
+      "tests": [
+        "view_feature_query_finds_features_in_tree_order",
+        "features_at_finds_the_square_by_point_and_rect",
+        "features_at_finds_points_and_rectangles_in_rowid_order"
+      ],
+      "bindings": {
+        "session": [
+          "Session.features_at"
+        ],
+        "ffi": [],
+        "cli": [
+          "capability invoke"
+        ],
         "native": []
       }
     },

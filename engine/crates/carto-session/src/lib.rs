@@ -13,7 +13,9 @@ use carto_core::command::{
     SetView, UngroupLayers,
 };
 use carto_core::command::{ClearLabelOverrides, SetLabelOverride, SetRasterStyle, SetStyle};
-use carto_core::display_list::{BlendMode, DisplayList, FeatureRef, Group, Item, TextItem};
+use carto_core::display_list::{
+    BlendMode, DisplayList, FeatureRef as DrawnFeature, Group, Item, TextItem,
+};
 use carto_core::library;
 use carto_core::package::{self, Manifest, PackageError};
 use carto_core::{
@@ -246,6 +248,20 @@ pub enum SessionError {
     /// No job of this session has the id.
     #[error("job not found: {0}")]
     JobNotFound(String),
+    /// The caller's input is refused, each problem at the JSON pointer of
+    /// the argument it is about (an unknown style preset at `/preset_id`, a
+    /// style patch's problems under `/style` and `/patch`); `invoke`
+    /// reports it as a `validation_error` (#327).
+    #[error("{}", validation_messages(.0))]
+    Validation(Vec<ValidationProblem>),
+}
+
+fn validation_messages(problems: &[ValidationProblem]) -> String {
+    problems
+        .iter()
+        .map(|p| p.message.as_str())
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// A style preset of the library, as [`Session::list_style_presets`]
@@ -388,7 +404,7 @@ struct CanvasLabels {
 
 #[derive(Debug, Clone)]
 struct SceneLabel {
-    feature: FeatureRef,
+    feature: DrawnFeature,
     text: String,
     quad: [[f32; 2]; 4],
     anchor: [f32; 2],
@@ -2935,6 +2951,100 @@ impl Session {
         )?)
     }
 
+    /// The features under a point or inside a rectangle of the map, in the
+    /// map CRS (the host context's `view_extent` space, #323): for each
+    /// layer, top-most first in the layer tree, the `rowid`s of its features
+    /// whose geometry (reprojected to the map CRS) is within the point's
+    /// tolerance or intersects the rectangle, ascending
+    /// ([`Database::features_at`]). `layer_ids` `None` looks in every
+    /// visible vector layer whose features are in the project database
+    /// (vector tile and file layers are skipped); named layers are looked
+    /// in whatever their visibility, in tree order, and one that is not such
+    /// a layer is [`SessionError::NotVectorLayer`]. At most `limit` features
+    /// are returned; `truncated` says more were found.
+    pub fn features_at(
+        &self,
+        layer_ids: Option<&[String]>,
+        probe: FeatureProbe,
+        limit: usize,
+    ) -> Result<FeatureHits, SessionError> {
+        fn walk(layers: &[Layer], visible: bool, out: &mut Vec<(LayerId, bool)>) {
+            for l in layers.iter().rev() {
+                let shown = visible && l.visible;
+                out.push((l.id, shown));
+                if let Some(children) = l.children() {
+                    walk(children, shown, out);
+                }
+            }
+        }
+        let mut tree = Vec::new();
+        walk(&self.project.layers, true, &mut tree);
+        let table_layer = |id: LayerId| {
+            self.project.layer(id).is_some_and(|l| {
+                matches!(
+                    l.kind,
+                    LayerKind::Vector {
+                        source: VectorSource::Table { .. },
+                        ..
+                    }
+                )
+            })
+        };
+        let targets: Vec<LayerId> = match layer_ids {
+            None => tree
+                .iter()
+                .filter(|(id, shown)| *shown && table_layer(*id))
+                .map(|(id, _)| *id)
+                .collect(),
+            Some(ids) => {
+                let mut named = Vec::new();
+                for id in ids {
+                    let layer = self.existing_layer(id)?;
+                    if !table_layer(layer) {
+                        return Err(SessionError::NotVectorLayer(id.clone()));
+                    }
+                    named.push(layer);
+                }
+                tree.iter()
+                    .map(|(id, _)| *id)
+                    .filter(|id| named.contains(id))
+                    .collect()
+            }
+        };
+        let mut hits = FeatureHits::default();
+        if targets.is_empty() {
+            return Ok(hits);
+        }
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        let target_crs = self.project.crs.to_auth_string();
+        for layer in targets {
+            let id = layer.to_string();
+            let (table, geometry_column, crs) = self.layer_table(&id)?;
+            let remaining = limit - hits.features.len();
+            let mut found = db.features_at(
+                table,
+                geometry_column,
+                probe,
+                &crs.to_auth_string(),
+                &target_crs,
+                remaining,
+            )?;
+            if found.len() > remaining {
+                found.truncate(remaining);
+                hits.truncated = true;
+            }
+            hits.features
+                .extend(found.into_iter().map(|feature_id| FeatureRef {
+                    layer_id: id.clone(),
+                    feature_id,
+                }));
+            if hits.truncated {
+                break;
+            }
+        }
+        Ok(hits)
+    }
+
     /// Set the view to the [features' extent](Self::features_extent), padded
     /// by 5 % as [`zoom_to_all`](Self::zoom_to_all) pads, as one undo step.
     /// The extent of one point has no size: the view then keeps its size
@@ -3223,8 +3333,22 @@ impl Session {
     /// is validated ([`RasterStyle::validate`]) against the raster's band
     /// count when the raster can be read. Refused when the layer is locked.
     pub fn set_raster_style(&mut self, id: &str, style: RasterStyle) -> Result<bool, SessionError> {
+        let command = self.prepare_raster_style(id, style)?;
+        self.execute_command(command)
+    }
+
+    /// [`set_raster_style`](Self::set_raster_style)'s checks and command:
+    /// the raster's metadata is read (file or network I/O) to validate the
+    /// style against its band count, then the command is prepared as
+    /// [`apply_prepared_raster_style`](Self::apply_prepared_raster_style)
+    /// prepares it.
+    pub(crate) fn prepare_raster_style(
+        &self,
+        id: &str,
+        style: RasterStyle,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let prepared = self.raster_source_snapshot(id)?.prepare_style(style)?;
-        self.apply_prepared_raster_style(id, prepared)
+        self.prepare_raster_style_command(id, prepared)
     }
 
     /// Commit without I/O. Do not overwrite a source change, Undo or an edit
@@ -3397,15 +3521,30 @@ impl Session {
     /// Remove every label override of a vector layer, as one undo step.
     /// Returns `false` when it had none. Refused when the layer is locked.
     pub fn clear_label_overrides(&mut self, id: &str) -> Result<bool, SessionError> {
+        let command = self.prepare_clear_label_overrides(id)?;
+        self.execute_command(command)
+    }
+
+    /// [`clear_label_overrides`](Self::clear_label_overrides)'s checks and
+    /// command.
+    pub(crate) fn prepare_clear_label_overrides(
+        &self,
+        id: &str,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let empty = self.overrides_of(id)?.is_empty();
         let layer = Self::parse_id(id)?;
         self.check_unlocked(layer)?;
         if empty {
-            return Ok(false);
+            return Ok(None);
         }
-        self.history
-            .execute(&mut self.project, Box::new(ClearLabelOverrides::new(layer)))?;
-        Ok(true)
+        Ok(Some(Box::new(ClearLabelOverrides::new(layer))))
+    }
+
+    /// Whether a canvas frame has been drawn: what
+    /// [`placed_labels`](Self::placed_labels) and
+    /// [`label_anchor_from_canvas`](Self::label_anchor_from_canvas) read.
+    pub(crate) fn canvas_frame_drawn(&self) -> bool {
+        self.canvas_labels.viewport.is_some()
     }
 
     /// The labels the last canvas frame
@@ -3487,17 +3626,30 @@ impl Session {
     /// geometry still applies: the caller asked for it. The `places`
     /// preset's label is fitted to the layer's columns as on import.
     pub fn apply_style_preset(&mut self, id: &str, preset_id: &str) -> Result<bool, SessionError> {
+        let command = self.prepare_style_preset(id, preset_id)?;
+        self.execute_command(command)
+    }
+
+    /// [`apply_style_preset`](Self::apply_style_preset)'s checks and
+    /// command. An unknown preset is a [`SessionError::Validation`]
+    /// `missing_target` at `/preset_id`.
+    pub(crate) fn prepare_style_preset(
+        &self,
+        id: &str,
+        preset_id: &str,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let preset = library::preset(preset_id).ok_or_else(|| {
             let ids: Vec<&str> = library::presets().iter().map(|p| p.id.as_str()).collect();
-            SessionError::Other(format!(
-                "no style preset “{preset_id}” (one of {})",
-                ids.join(", ")
-            ))
+            SessionError::Validation(vec![ValidationProblem {
+                path: "/preset_id".into(),
+                code: "missing_target".into(),
+                message: format!("no style preset “{preset_id}” (one of {})", ids.join(", ")),
+            }])
         })?;
         let columns = self.vector_columns(id)?.unwrap_or_default();
         let columns: Vec<&str> = columns.iter().map(String::as_str).collect();
         let style = library::fit_preset(preset, &columns);
-        self.set_style(id, style)
+        self.prepare_style(id, style)
     }
 
     /// The column names of a vector layer's table, or `None` when the
@@ -3557,9 +3709,37 @@ impl Session {
         id: &str,
         simple: &SimpleStyle,
     ) -> Result<bool, SessionError> {
+        let command = self.prepare_simple_style(id, simple)?;
+        self.execute_command(command)
+    }
+
+    /// [`set_simple_style`](Self::set_simple_style)'s checks and command.
+    pub(crate) fn prepare_simple_style(
+        &self,
+        id: &str,
+        simple: &SimpleStyle,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let mut style = self.vector_style(id)?.clone();
         style.set_simple_style(simple);
-        self.set_style(id, style)
+        self.prepare_style(id, style)
+    }
+
+    /// The style JSON of vector layer `id` with the JSON Patch-like `ops`
+    /// applied in order ([`style_patch::apply_style_patch`]), checked
+    /// against `schemas/style.schema.json` and [`VectorStyle::validate`],
+    /// then prepared as [`set_style`](Self::set_style) prepares it (locks,
+    /// unchanged). Fields the ops do not touch keep their values. The
+    /// problems are a [`SessionError::Validation`]: each at its JSON
+    /// pointer under `/style` (in the patched document) or `/patch/<i>`.
+    pub(crate) fn prepare_style_patch(
+        &self,
+        id: &str,
+        ops: &[style_patch::StylePatchOp],
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        let current = serde_json::to_value(self.vector_style(id)?)?;
+        let patched =
+            style_patch::apply_style_patch(&current, ops).map_err(SessionError::Validation)?;
+        self.prepare_style(id, serde_json::from_value(patched)?)
     }
 
     /// Draw the map at `extent` into a Metal texture: the interactive canvas.
@@ -9356,6 +9536,71 @@ mod tests {
     /// The raster style is one undo step, validated against the raster,
     /// refused when locked, and `false` when unchanged; the style JSON
     /// commands serve it.
+    /// The hit-test on the conformance square (#327): a point inside and
+    /// outside it, a rectangle across its corner, in the map CRS.
+    #[test]
+    fn features_at_finds_the_square_by_point_and_rect() {
+        let (s, _dir, layer) = crate::capabilities::conformance::session_with_layer();
+        let square = s.features_extent(&layer, &[0]).unwrap().unwrap();
+        let (w, h) = (square.width(), square.height());
+        let found = |probe| s.features_at(None, probe, 10).unwrap();
+        let hit = FeatureHits {
+            features: vec![FeatureRef {
+                layer_id: layer.clone(),
+                feature_id: 0,
+            }],
+            truncated: false,
+        };
+        let inside = FeatureProbe::Point {
+            x: square.min_x + w / 2.0,
+            y: square.min_y + h / 2.0,
+            tolerance: 0.0,
+        };
+        assert_eq!(found(inside), hit);
+        let outside = FeatureProbe::Point {
+            x: square.max_x + w,
+            y: square.max_y + h,
+            tolerance: 0.0,
+        };
+        assert_eq!(found(outside), FeatureHits::default());
+        let near = FeatureProbe::Point {
+            x: square.max_x + w,
+            y: square.max_y,
+            tolerance: 1.5 * w,
+        };
+        assert_eq!(found(near), hit);
+        let corner = FeatureProbe::Rect(Bbox::new(
+            square.max_x - w / 4.0,
+            square.max_y - h / 4.0,
+            square.max_x + w,
+            square.max_y + h,
+        ));
+        assert_eq!(found(corner), hit);
+        assert_eq!(
+            s.features_at(Some(std::slice::from_ref(&layer)), corner, 10)
+                .unwrap(),
+            hit
+        );
+        let away = FeatureProbe::Rect(Bbox::new(
+            square.max_x + w,
+            square.max_y + h,
+            square.max_x + 2.0 * w,
+            square.max_y + 2.0 * h,
+        ));
+        assert_eq!(found(away), FeatureHits::default());
+        // A limit of zero still says whether anything was there.
+        let none = s.features_at(None, inside, 0).unwrap();
+        assert!(none.features.is_empty() && none.truncated);
+        assert!(matches!(
+            s.features_at(
+                Some(&["3f0c1b2a-0000-4000-8000-000000000001".into()]),
+                inside,
+                10
+            ),
+            Err(SessionError::LayerNotFound(_))
+        ));
+    }
+
     #[test]
     fn raster_styles_change_as_one_undo_step() {
         let dir = tempfile::tempdir().unwrap();
@@ -10042,6 +10287,10 @@ pub use revision::{
 };
 mod invoke;
 pub use invoke::{InvokeRequest, Outcome, ValidationProblem};
+
+mod feature_hits;
+pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
+pub mod style_patch;
 
 mod jobs;
 pub use jobs::{

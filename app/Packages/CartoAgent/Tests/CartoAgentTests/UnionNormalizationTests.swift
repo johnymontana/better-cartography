@@ -101,8 +101,8 @@ struct UnionNormalizationTests {
 
     /// The real manifest: `layer.style.set`'s `style` is typed (not JSON text), and a
     /// label `Placement` written with a null optional `offset` reaches the engine without
-    /// it. The row is pending-adapter (#327), so the outcome is `unavailable`; the
-    /// assertion is on what the engine received.
+    /// it. The engine has no such layer, so the outcome is `validation_error`
+    /// (`missing_target`, #327); the assertion is on what the engine received.
     @Test func aStylePlacementNullOffsetIsStripped() throws {
         let invoker = ScriptedInvoker()
         let (catalog, _) = try BridgeFixtures.catalog(invoker: invoker)
@@ -114,7 +114,8 @@ struct UnionNormalizationTests {
               {"type": "fill", "color": "#336699"}]}}]}
             """#
         let outcome = tool.invoke(argumentsJSON: #"{"layer_id": "\#(ToolBridgeHardeningTests.layerID)", "style": \#(style)}"#)
-        #expect(outcome.outcome.tag == "unavailable", "\(outcome.text)")
+        #expect(outcome.outcome.tag == "validation_error", "\(outcome.text)")
+        #expect(outcome.text.contains("missing_target"), "\(outcome.text)")
         let sent = try JSONValue.parse(try #require(invoker.calls.last).argumentsJSON)
         let label = try #require(sent["style"]?["rules"]?.arrayValue?.first?["symbol"]?["layers"]?.arrayValue?.first)
         #expect(label["placement"] == (try Self.json(#"{"type": "point"}"#)))
