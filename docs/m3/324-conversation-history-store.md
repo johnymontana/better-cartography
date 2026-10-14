@@ -28,11 +28,18 @@ and a minimal app entry point); the only Rust change is the manifest rows.
   Credentials are redacted before anything is written to the file: event text and payloads,
   run and conversation goals, conversation titles, and every string of a stored transcript
   (prompts, tool arguments, tool outputs; structure kept so it still decodes). Hidden
-  reasoning is never stored.
+  reasoning is never stored. The stored transcript bounds tool data like the events do: a
+  tool call's arguments over 8 KiB become `{"truncated": true, "bytes", "sha256", "prefix"}`,
+  and a tool output's segments share one 16 KiB budget, cut with
+  `… [truncated: N bytes, sha256 …]` (a structured segment over it becomes text).
 - **Bounds**: attachment ≤ 512 KiB (`overBudget`), ≤ 32 MiB per document and ≤ 256 MiB
-  across the root, evicted oldest first (`blob = NULL, evicted = 1`, the record and an
-  `attachment.evicted` event stay). Retention (`Keep forever` / 30 / 90 days) deletes
-  conversations unused for longer; it runs at open and when changed.
+  across the root, evicted oldest first by when each was added (per document: insertion
+  order; across documents: the `attachment.added` event's time), not by the event it belongs
+  to (`blob = NULL, evicted = 1`, the record and an `attachment.evicted` event stay).
+  Retention (`Keep forever` / 30 / 90 days) deletes conversations unused for longer, for
+  every map: when the setting changes, when a map's store opens, and through
+  `ConversationService.scheduleRetention()`, which `AppDelegate` starts at launch (first
+  pass at once, then daily, off the main actor), so a map never reopened is pruned too.
 - **Reopen**: `ConversationService.store(for:…)` checks the schema, prunes, reconciles and
   records the session (package path redacted). The app reaches it only through the
   document's `DocumentConversationSession` (`MapDocument.conversationSession`), which calls
@@ -40,7 +47,11 @@ and a minimal app entry point); the only Rust change is the manifest rows.
   after the history is deleted), so showing the sheet again never interrupts a live run,
   expires a current approval or adds a `sessions` row. Transient opens (retention, eviction)
   reuse an open store or skip the full-file `quick_check`; cross-document eviction opens
-  nothing while the directory's total size is within the budget. Reconciliation only records: running →
+  nothing while the directory's total size is within the budget. Reconciliation compares
+  effects with the revision the map was *opened* at: `MapDocument.read(from:)` reports it
+  with `DocumentConversationSession.documentOpened(documentID:revision:)`, so edits made
+  before the history is first opened do not hide an earlier session's unsaved effects; the
+  `sessions.revision` row records the same value. Reconciliation only records: running →
   `interrupted`; pending approval → `expired("reopened")` (and can never be granted
   afterwards); prepared without job → flagged `abandoned`; prepared with job → completed
   `committed`, failed/cancelled `failed`, anything else `unknown` + `requiresInspection`
@@ -51,7 +62,11 @@ and a minimal app entry point); the only Rust change is the manifest rows.
   copy path (Save As, Save To, Duplicate) already forks the id (#496/#520), so a copy starts
   with an empty store recording `parent_document_id` in `meta`. History is shared only by
   the explicit "Import history from original…" (`importHistory`, copies rows once, remaps
-  provenance, pending approvals arrive expired, records `history.imported`). A Finder-level
+  provenance, records `history.imported`). Nothing arrives live: pending approvals arrive
+  expired ("imported"), running runs interrupted (with `run.interrupted`), and every effect
+  is flagged `imported` — an unfinished one without a job also `abandoned`, one with a job
+  (or already unknown) `unknown` + `requiresInspection` — and the copy's reconciliation
+  leaves imported effects alone (their revisions and jobs are the original's). A Finder-level
   copy keeps the id and therefore shares one store; each session records its package path
   (hashed) so the audit shows both. Detecting that and forking on open is out of scope
   (limitation below).
@@ -81,7 +96,7 @@ and a minimal app entry point); the only Rust change is the manifest rows.
 
 | Command | Result |
 |---|---|
-| `make bindings && make app-test` | BetterCartographyTests and CartoAgentTests pass (see PR) |
+| `make bindings && make app-test` | BetterCartographyTests 130 tests in 19 suites, CartoAgentTests 99 tests in 17 suites, all pass (round 2) |
 | `cd engine && cargo fmt --all --check` | clean |
 | `cd engine && cargo clippy --workspace --all-targets -- -D warnings` | clean |
 | `cd engine && cargo test -p carto-session capabilities` | 18 passed |
@@ -94,7 +109,10 @@ New Swift tests: `ConversationStoreTests`, `HistoryIsolationTests` (uses the rea
 `RedactionTests` (incl. a static check that no agent source and no app
 `Sources/Document/Conversation*` source calls a logging API outside `#if DEBUG` regions,
 which are stripped rather than whole files skipped), `StoreReviewFixTests` (raw-column
-redaction, once-per-session open, import provenance, export mode, empty files), `TranscriptPersistenceTests`, `BoundedPayloadTests`, and app
+redaction, once-per-session open, import provenance, export mode, empty files),
+`StoreReviewRound2Tests` (opening-revision reconciliation, scheduled retention of an
+unopened store, import normalisation, bounded transcript tool data, eviction order),
+`TranscriptPersistenceTests`, `BoundedPayloadTests`, and app
 `ConversationHistoryModelTests`.
 
 ## Native check (needs a person or GUI agent)
@@ -131,9 +149,14 @@ Debug build (`make app`); `APP` is `app/build/Build/Products/Debug/Better Cartog
    "Removes this map's unreadable conversation history file from this Mac …"; confirm: the
    file is gone, the sheet says "This map has no conversation history.", B still edits.
 9. Release build (`xcodebuild -configuration Release`) once #45 has a chat UI: run a
-   conversation and confirm Console and `~/Library/Logs` contain no prompt text.
+   conversation and confirm Console and `~/Library/Logs` contain no prompt text (tracked
+   by #540).
 
 ## Deferred (not doable headlessly, or owned elsewhere)
+
+Tracked by #540 (runner, invoke and job-registry integration, the Release logging check
+behind #324 Acceptance bullet 2, and the FileVault/permissions attestation) and #537
+(Finder copies).
 
 - Native Save As / Save To / Duplicate / Revert sequence in the running app (steps above).
 - Release-build Console/`~/Library/Logs` inspection during a real conversation (needs #45).
@@ -159,6 +182,11 @@ Debug build (`make app`); `APP` is `app/build/Build/Products/Debug/Better Cartog
   `ConversationService.init(rootDirectory:clock:)`.
 - `DiagnosticsRedactor.redact(path:)` always hashes a `.bcarto` path, even under home (a
   map's name can identify a client); other home paths become `~/…`.
+- `EffectFlag.imported` ("imported") joins the contract's three flags; reconciliation skips
+  effects carrying it. `ConversationService.importedReason` names the reason recorded.
+- `DocumentConversationSession.documentOpened(documentID:revision:)` records the opening
+  revision; `store(documentID:…currentRevision:)` uses it for that id's reconciliation.
+- `ConversationService.scheduleRetention(every:) -> Task<Void, Never>` (launch + daily).
 - `DocumentConversationSession` (CartoAgent) is the per-document entry point the app uses;
   `ConversationStore`/`SQLiteConnection` init gain a defaulted `verify:` (`quick_check`).
 - The app unit-test bundle compiles `ConversationHistoryModel.swift` (pure, no CartoAgent
@@ -170,8 +198,13 @@ Debug build (`make app`); `APP` is `app/build/Build/Products/Debug/Better Cartog
   later issue detects it and forks the identity on open; sessions record both paths
   (hashed) so the history shows it.
 - The store is opened (and reconciled) lazily, at the first use in a document session
-  (the sheet today); #329's runner uses the same `DocumentConversationSession`, so its
-  first use reconciles before any run is recorded. Two windows of one Finder-copied
+  (the sheet today), against the revision the map was opened at. **Contract for #329:**
+  the runner must call `DocumentConversationSession.store(…)` before reading
+  `pendingApprovals()`, run states or effects; until that first call the file still holds
+  what the previous process left. A revert re-reads the package but does not reconcile the
+  held store again.
+- Imported attachments are newer than the copy's own by insertion order, so the copy's
+  per-document budget evicts its own older thumbnails first. Two windows of one Finder-copied
   package (shared id) are two sessions: the second open reconciles the first's live runs.
 - Store opens, retention and export still run synchronously on the main actor from the
   sheet; with the eviction short-circuit and transient opens skipping `quick_check` the
