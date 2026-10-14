@@ -1,0 +1,57 @@
+{
+  "contrast": [
+    {
+      "pair": "ink/paper",
+      "ratio": 10.14,
+      "minimum": 4.5
+    },
+    {
+      "pair": "muted/paper",
+      "ratio": 5.33,
+      "minimum": 4.5
+    },
+    {
+      "pair": "white/teal",
+      "ratio": 5.64,
+      "minimum": 4.5
+    },
+    {
+      "pair": "teal/paper",
+      "ratio": 4.96,
+      "minimum": 4.5
+    },
+    {
+      "pair": "error/paper",
+      "ratio": 6.12,
+      "minimum": 4.5
+    },
+    {
+      "pair": "success/paper",
+      "ratio": 6.33,
+      "minimum": 4.5
+    },
+    {
+      "pair": "border/white",
+      "ratio": 3.79,
+      "minimum": 3
+    },
+    {
+      "pair": "border/paper",
+      "ratio": 3.33,
+      "minimum": 3
+    },
+    {
+      "pair": "focus/paper",
+      "ratio": 6.02,
+      "minimum": 3
+    }
+  ],
+  "svg_count": 29,
+  "catalog_images": 10,
+  "limits": [
+    "No Xcode actool or Icon Composer validation in Linux",
+    "No native Dock/Finder appearance check",
+    "No browser/VoiceOver validation",
+    "No full repository merge CI"
+  ]
+}

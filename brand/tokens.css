@@ -1,0 +1,29 @@
+/* Better Cartography identity v0.1 — D + G. Decorative map colors are not UI status colors. */
+:root {
+  --bc-paper: #f4f0e6; --bc-surface: #ffffff; --bc-ink: #253d40;
+  --bc-muted: #526668; --bc-teal: #287178; --bc-teal-hover: #1f5b61;
+  --bc-sage: #a8b9a2; --bc-sand: #cbb486; --bc-border: #758781;
+  --bc-danger: #963d35; --bc-success: #32613f; --bc-focus: #145e95;
+  --bc-display: Georgia, 'Times New Roman', serif;
+  --bc-body: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --bc-text-sm: .875rem; --bc-text-base: 1rem;
+  --bc-title: clamp(2.5rem, 5vw, 5.5rem); --bc-section: clamp(2rem, 3vw, 3rem);
+  --bc-space-1: .25rem; --bc-space-2: .5rem; --bc-space-3: .75rem;
+  --bc-space-4: 1rem; --bc-space-6: 1.5rem; --bc-space-8: 2rem;
+  --bc-space-12: 3rem; --bc-space-16: 4rem;
+  --bc-radius: .375rem; --bc-pill: 999px; --bc-measure: 68ch; --bc-content: 76rem;
+}
+.bc-surface { background: var(--bc-paper); color: var(--bc-ink); font: 1rem/1.6 var(--bc-body); }
+.bc-title { font: 400 var(--bc-title)/1.04 var(--bc-display); letter-spacing: -.035em; }
+.bc-section { font: 400 var(--bc-section)/1.15 var(--bc-display); }
+.bc-link { color: var(--bc-teal); text-decoration: underline; text-underline-offset: .2em; }
+.bc-button { display: inline-flex; justify-content: center; align-items: center; min-height: 44px; padding: .65rem 1.4rem; border: 2px solid transparent; border-radius: var(--bc-pill); background: var(--bc-teal); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.bc-button:hover { background: var(--bc-teal-hover); }
+.bc-button:disabled { cursor: not-allowed; background: var(--bc-muted); }
+.bc-input { box-sizing: border-box; max-width: 100%; min-height: 44px; padding: .65rem .8rem; background: var(--bc-surface); color: var(--bc-ink); border: 1px solid var(--bc-border); border-radius: var(--bc-radius); font: inherit; }
+.bc-input[aria-invalid='true'] { border: 2px solid var(--bc-danger); }
+.bc-error { color: var(--bc-danger); }
+.bc-panel { padding: var(--bc-space-6); border: 1px solid var(--bc-border); border-radius: var(--bc-radius); }
+.bc-rule { border: 0; border-top: 1px solid var(--bc-border); }
+:where(.bc-button,.bc-input,.bc-link):focus-visible { outline: 3px solid var(--bc-focus); outline-offset: 4px; }
+@media (prefers-reduced-motion: reduce) { .bc-surface *, .bc-surface *::before, .bc-surface *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
